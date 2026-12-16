@@ -5,6 +5,7 @@ import { createTextBatcher } from './chatStream'
 import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Settings, SettingsPatch, Status, StudioImage, TrashItem } from '../api/types'
 import { basePrompt, matchesView, sizeByKey, type GalleryFilter } from '../lib/format'
 import { inChunks } from '../lib/palette'
+import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/projekt'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -113,6 +114,8 @@ interface GalleryState {
 export interface GalleryView {
   filter: GalleryFilter
   q: string
+  /** Active project: the gallery shows only its images, new jobs belong to it (null = all). */
+  projekt: string | null
 }
 
 interface TrashState {
@@ -198,6 +201,9 @@ interface StudioValue {
   defaultSize: { width: number; height: number }
 }
 
+/** Server events about the night shift ({ id, phase, … }), re-sent as a window event. */
+export const NACHTSCHICHT_EVENT = 'studio:nachtschicht'
+
 /** Server events about chats (e.g. a new AI title: { id, title }), re-sent as a window event for useChats. */
 export const CHAT_EVENT = 'studio:chat'
 
@@ -259,6 +265,7 @@ function viewQuery(v: GalleryView): ImageQuery {
   if (v.filter === 'entwurf' || v.filter === 'final') q.preset = v.filter
   if (v.filter === 'favoriten') q.favorit = true
   if (v.filter === 'alle' && !v.q.trim()) q.stapeln = true
+  if (v.projekt) q.projekt = v.projekt
   return q
 }
 
@@ -283,7 +290,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     error: null,
     counts: null,
   })
-  const [view, setViewState] = useState<GalleryView>({ filter: 'alle', q: '' })
+  const [view, setViewState] = useState<GalleryView>(() => ({ filter: 'alle', q: '', projekt: storedProjekt() }))
   const viewRef = useRef(view)
   viewRef.current = view
   /** Every reload gets a number; an answer for an older view is dropped. */
@@ -385,7 +392,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       const known = g.images.some((i) => i.id === img.id)
       let images = g.images
       let total = g.total
-      if (!known && matchesView(img, v.filter, v.q)) {
+      if (!known && matchesView(img, v.filter, v.q, v.projekt)) {
         images = insertSorted(images, img)
         if (total != null) total += 1
       }
@@ -395,7 +402,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         if (total != null && images.length < before) total -= before - images.length
       }
       const counts =
-        g.counts && opts.count !== false && !known
+        g.counts && opts.count !== false && !known && (!v.projekt || img.projekt_id === v.projekt)
           ? {
               ...g.counts,
               alle: g.counts.alle + 1,
@@ -416,7 +423,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     const v = viewRef.current
     setGallery((g) => {
       const old = g.images.find((i) => i.id === img.id)
-      const fits = matchesView(img, v.filter, v.q)
+      const fits = matchesView(img, v.filter, v.q, v.projekt)
       let images = g.images
       let total = g.total
       if (old && fits) images = images.map((i) => (i.id === img.id ? { ...i, ...img } : i))
@@ -587,7 +594,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const setView = useCallback(
     (patch: Partial<GalleryView>) => {
       const next = { ...viewRef.current, ...patch }
-      if (next.filter === viewRef.current.filter && next.q === viewRef.current.q) return
+      if (next.filter === viewRef.current.filter && next.q === viewRef.current.q && next.projekt === viewRef.current.projekt) return
+      if (next.projekt !== viewRef.current.projekt) storeProjekt(next.projekt)
       viewRef.current = next
       setViewState(next)
       // the old list never shows under the new view: start empty and load
@@ -694,6 +702,21 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     es.addEventListener('job', (e) => {
       const j = parse(e as MessageEvent)
       if (j) upsertJob(j.job ?? j)
+    })
+    es.addEventListener('projekt', (e) => {
+      // a project changed, or chats/images moved into one: the project list reloads
+      const d = parse(e as MessageEvent)
+      window.dispatchEvent(new CustomEvent(PROJEKT_EVENT, { detail: d }))
+    })
+    es.addEventListener('nachtschicht', (e) => {
+      // the night shift moved on (rated, Finals queued, done): sidebar and page reload
+      const d = parse(e as MessageEvent)
+      window.dispatchEvent(new CustomEvent(NACHTSCHICHT_EVENT, { detail: d }))
+    })
+    es.addEventListener('storyboard', (e) => {
+      // Qwen finished (or stopped) planning a storyboard: lists and the open page reload
+      const d = parse(e as MessageEvent)
+      window.dispatchEvent(new CustomEvent('studio:storyboard', { detail: d }))
     })
     es.addEventListener('chat', (e) => {
       const d = parse(e as MessageEvent)
@@ -832,6 +855,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       ...extra,
     }
     if (seedNum !== undefined) payload.seed = seedNum
+    if (viewRef.current.projekt) payload.projekt_id = viewRef.current.projekt
     if (draft.vorlage) {
       payload.vorlage =
         draft.vorlage.rolle === 'ausgang'
@@ -1180,7 +1204,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       try {
         await postStream(
           '/api/prompt-helper',
-          { idea: text },
+          viewRef.current.projekt ? { idea: text, projekt_id: viewRef.current.projekt } : { idea: text },
           (ev) => {
             switch (ev.event) {
               case 'waiting':

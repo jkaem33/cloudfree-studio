@@ -24,7 +24,7 @@ import secrets
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .storage import now_iso, read_json, write_json, write_private_text
 
@@ -362,6 +362,8 @@ class ChatContext:
         self.system = SystemPromptStore(daten_dir / SYSTEM_PROMPT_FILE)
         self.personas = PersonaStore(daten_dir / PERSONAS_FILE)
         self.notes = NoteStore(daten_dir / NOTES_FILE)
+        # Projekt eines Chats (projekte.py setzt das): Kontext und Stil gehen an Qwen
+        self.project_for: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None
 
     def ensure_files(self) -> None:
         self.system.ensure()
@@ -378,10 +380,20 @@ class ChatContext:
         persona = self.persona_for(chat)
         notes = self.notes.list()
         summary = (chat or {}).get("summary")
+        projekt = None
+        if self.project_for is not None:
+            try:
+                projekt = self.project_for(chat)
+            except Exception:  # noqa: BLE001 - ohne Projektkontext antworten ist besser als gar nicht
+                projekt = None
         values = date_values(now)
         parts = [render_template(template, now)]
         if persona and persona.get("prompt"):
             parts.append(f"Rolle für diesen Chat ({persona['name']}):\n{persona['prompt']}")
+        if projekt:
+            from .projekte import context_text
+
+            parts.append(context_text(projekt))
         if notes:
             lines = "\n".join(f"- {n['text']}" for n in notes if n.get("text"))
             parts.append(
@@ -399,6 +411,8 @@ class ChatContext:
                 "persona": persona and {"name": persona["name"], "prompt": persona["prompt"]},
                 "notes": [n["text"] for n in notes],
                 "summary": summary if isinstance(summary, str) else None,
+                # nur mit Projekt: ohne bleibt der Schlüssel wie bisher (bestehende Prompt-Caches gelten weiter)
+                **({"projekt": {k: projekt.get(k) for k in ("name", "kontext", "stil")}} if projekt else {}),
             },
             ensure_ascii=False,
             sort_keys=True,

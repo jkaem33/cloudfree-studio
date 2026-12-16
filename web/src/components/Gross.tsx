@@ -1,0 +1,1417 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Clapperboard,
+  Hourglass,
+  ImageOff,
+  LayoutGrid,
+  ListOrdered,
+  Menu,
+  Plus,
+  RotateCw,
+  Sparkles,
+  Square,
+  Trash2,
+  WandSparkles,
+} from 'lucide-react'
+import { api, ApiError } from '../api/client'
+import { getStream } from '../api/sse'
+import type { ChatAuftrag, Job, Storyboard, StoryboardShot, StoryboardSummary, StudioImage } from '../api/types'
+import { FinalDeclined, errorText, useStudio } from '../state/studio'
+import { SIZES, approx, chatDate, integer, jobProgress, progressLine, remainingLine } from '../lib/format'
+import { MenuButton, type MenuEntry } from './ChatExtras'
+import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
+
+/* ---------- shared: open an image in the viewer from anywhere (App navigates) ---------- */
+
+export const OPEN_IMAGE_EVENT = 'studio:open-image'
+export function openImage(id: string) {
+  window.dispatchEvent(new CustomEvent(OPEN_IMAGE_EVENT, { detail: { id } }))
+}
+
+/** Server pushed a storyboard change (planning finished); lists and pages reload. */
+export const STORYBOARD_EVENT = 'studio:storyboard'
+function storyboardsChanged(detail?: unknown) {
+  window.dispatchEvent(new CustomEvent(STORYBOARD_EVENT, { detail }))
+}
+
+/** Live job (SSE) for a job id, falling back to what the chat or storyboard stored. */
+function useLiveJob(jobId: string | null | undefined): {
+  job: Job | null
+  at: number
+} {
+  const { jobs } = useStudio()
+  const t = jobId ? jobs.find((x) => x.job.id === jobId) : undefined
+  return { job: t?.job ?? null, at: t?.at ?? 0 }
+}
+
+function useImage(id: string | null | undefined, initial?: StudioImage | null): StudioImage | null {
+  const { imageById, ensureImage, missingImages } = useStudio()
+  const img = (id ? imageById.get(id) : null) ?? (initial && initial.id === id ? initial : null)
+  useEffect(() => {
+    if (id && !img && !missingImages.has(id)) ensureImage(id)
+  }, [id, img, ensureImage, missingImages])
+  return img
+}
+
+const ACTIVE = new Set(['wartet', 'laedt_modell', 'druckt'])
+
+/* ---------- Bilder im Chat: job cards under Qwen's answer ---------- */
+
+export function ChatAuftraege({
+  auftraege,
+  chatId,
+  messageId,
+  zuViele,
+}: {
+  auftraege: ChatAuftrag[]
+  chatId?: string | null
+  messageId?: string
+  /** Qwen asked for more drafts than Studio orders per answer (4): how many were dropped. */
+  zuViele?: number | null
+}) {
+  if (!auftraege.length) return null
+  return (
+    <>
+      <ul
+        className={cx('auftraege', auftraege.length > 1 && 'auftraege--many')}
+        aria-label={auftraege.length === 1 ? 'Bildauftrag' : 'Bildaufträge'}
+      >
+        {auftraege.map((a, i) => (
+          <li key={a.job_id ?? `x${i}`}>
+            <AuftragCard a={a} chatId={chatId ?? null} messageId={messageId} index={i} />
+          </li>
+        ))}
+      </ul>
+      {!!zuViele && zuViele > 0 && (
+        <p className="auftraege__note">
+          Qwen wollte {zuViele === 1 ? 'noch einen weiteren Entwurf' : `noch ${integer(zuViele)} weitere Entwürfe`}. Studio bestellt
+          höchstens 4 pro Antwort.
+        </p>
+      )}
+    </>
+  )
+}
+
+/** Coarse words for the screen reader: announced once per change, not every second. */
+function coarseState(state: string | null | undefined, hasImage: boolean): string {
+  if (state === 'fertig') return hasImage ? 'fertig' : 'fertig, Bild lädt'
+  if (state === 'fehler' || !state) return 'fehlgeschlagen'
+  if (state === 'abgebrochen') return 'abgebrochen'
+  if (state === 'vorschlag') return 'vorgeschlagen, noch nicht bestellt'
+  if (state === 'verworfen') return 'verworfen'
+  if (state === 'wartet') return 'wartet'
+  return 'rechnet'
+}
+
+function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; chatId: string | null; messageId?: string; index: number }) {
+  const studio = useStudio()
+  const toast = useToast()
+  // a proposal the owner ordered or dropped here (the chat copy updates on the next load)
+  const [decided, setDecided] = useState<ChatAuftrag | null>(null)
+  const a = decided ?? given
+  const { job, at } = useLiveJob(a.job_id)
+  const state = job?.state ?? a.state
+  const imageId = job?.image_id ?? a.image_id ?? null
+  const img = useImage(state === 'fertig' ? imageId : null)
+  const gone = state === 'fertig' && !!imageId && studio.missingImages.has(imageId)
+  const now = useNow(!!job && ACTIVE.has(job.state), 1000)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [finalQueued, setFinalQueued] = useState(false)
+  const w = job?.width ?? a.width ?? 1216
+  const h = job?.height ?? a.height ?? 896
+  const sheet = job?.sheet ?? a.sheet
+  const error = job?.error ?? a.error
+  const proposal = state === 'vorschlag'
+
+  const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
+    setBusy(key)
+    try {
+      await fn()
+      if (done) toast(done)
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setBusy(null)
+    }
+  }
+  const decide = (aktion: 'bestellen' | 'verwerfen') =>
+    act(
+      aktion,
+      async () => {
+        if (!chatId || !messageId) throw new Error('Die Antwort ist noch nicht gespeichert. Versuch es gleich noch einmal.')
+        const res = await api.decideChatAuftrag(chatId, {
+          message_id: messageId,
+          index,
+          aktion,
+        })
+        setDecided(res.auftrag)
+      },
+      aktion === 'bestellen' ? 'Entwurf eingereiht' : undefined,
+    )
+  const makeFinal = async () => {
+    if (!a.job_id) return
+    setBusy('final')
+    try {
+      await studio.finalFromJob(a.job_id)
+      setFinalQueued(true)
+      toast('Final eingereiht')
+    } catch (err) {
+      // backing out of the battery question is not an error
+      if (!(err instanceof FinalDeclined)) toast(errorText(err), 'error')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  let body: React.ReactNode
+  let line: string
+  if (proposal) {
+    line = 'Vorschlag'
+    body = (
+      <span className="auftrag__empty">
+        <WandSparkles width={20} height={20} strokeWidth={1.75} aria-hidden />
+      </span>
+    )
+  } else if (state === 'verworfen') {
+    line = 'Nicht bestellt'
+    body = (
+      <span className="auftrag__empty">
+        <ImageOff width={20} height={20} strokeWidth={1.75} aria-hidden />
+      </span>
+    )
+  } else if (state === 'fertig' && img) {
+    line = 'Entwurf fertig'
+    body = (
+      <button type="button" className="auftrag__open" onClick={() => openImage(img.id)} aria-label={`${sheet ?? 'Entwurf'} groß ansehen`}>
+        <img src={img.thumb_url ?? img.url} alt="" loading="lazy" draggable={false} />
+      </button>
+    )
+  } else if (state === 'fertig' && gone) {
+    line = 'Bild liegt im Papierkorb'
+    body = (
+      <span className="auftrag__empty">
+        <ImageOff width={20} height={20} strokeWidth={1.75} aria-hidden />
+      </span>
+    )
+  } else if (state === 'fertig') {
+    // done, the picture itself is still on its way (e.g. reopening an older chat)
+    line = imageId ? 'Entwurf fertig · Bild lädt …' : 'Entwurf fertig'
+    body = <span className="auftrag__empty auftrag__empty--loading" aria-hidden />
+  } else if (state === 'fehler' || state === 'abgebrochen' || !state) {
+    line = state === 'abgebrochen' ? 'Abgebrochen' : 'Fehlgeschlagen'
+    body = (
+      <span className="auftrag__empty auftrag__empty--err">
+        <ImageOff width={20} height={20} strokeWidth={1.75} aria-hidden />
+      </span>
+    )
+  } else if (job && (job.state === 'druckt' || job.state === 'laedt_modell')) {
+    const p = jobProgress(job, at, now)
+    const left = remainingLine(p)
+    line = [progressLine(p), left].filter(Boolean).join(' · ')
+    body = (
+      <span className="auftrag__empty auftrag__empty--run">
+        <span className="auftrag__bar" aria-hidden>
+          <span style={{ transform: `scaleX(${Math.max(0.02, p.progress)})` }} />
+        </span>
+      </span>
+    )
+  } else {
+    // waiting (or the live job is not known yet)
+    const secs = job?.expected_seconds ?? null
+    line = job?.hold ? job.hold : secs ? `Wartet · rechnet ~${approx(secs)}` : 'Wartet'
+    body = (
+      <span className="auftrag__empty">
+        <Hourglass width={18} height={18} strokeWidth={1.75} aria-hidden />
+      </span>
+    )
+  }
+
+  const active = !!state && ACTIVE.has(state)
+  return (
+    <figure className={cx('auftrag', active && 'is-active', (proposal || state === 'verworfen') && 'is-proposal')}>
+      <div className="auftrag__frame" style={{ aspectRatio: `${w} / ${h}` } as CSSProperties}>
+        {body}
+      </div>
+      <figcaption className="auftrag__cap">
+        <span className="auftrag__head">
+          <span className="auftrag__sheet">{sheet ?? 'Entwurf'}</span>
+          <span className={cx('auftrag__state', (state === 'fehler' || !state) && 'is-err')}>{line}</span>
+        </span>
+        <span className="sr-only" aria-live="polite">
+          {`${sheet ?? 'Entwurf'} ${coarseState(state, !!img)}`}
+        </span>
+        <span className="auftrag__prompt" lang="en" title={a.prompt}>
+          {a.prompt}
+        </span>
+        {proposal && (
+          <span className="auftrag__hint">
+            Die Antwort stützt sich auf Dokumente oder Wissen. Darum rechnet Studio erst, wenn du bestellst.
+          </span>
+        )}
+        {error && (state === 'fehler' || !state) && <span className="auftrag__err">{error}</span>}
+        <span className="auftrag__actions">
+          {proposal && (
+            <>
+              <button type="button" className="btn btn--secondary btn--xs" disabled={!!busy} onClick={() => void decide('bestellen')}>
+                {busy === 'bestellen' ? <Spinner size={12} /> : <WandSparkles width={13} height={13} aria-hidden />}
+                Entwurf bestellen
+              </button>
+              <button type="button" className="btn btn--ghost btn--xs" disabled={!!busy} onClick={() => void decide('verwerfen')}>
+                Verwerfen
+              </button>
+            </>
+          )}
+          {state === 'fertig' && img && (
+            <>
+              <button type="button" className="btn btn--secondary btn--xs" onClick={() => openImage(img.id)}>
+                Ansehen
+              </button>
+              {a.job_id && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--xs"
+                  disabled={busy === 'final' || finalQueued}
+                  title={finalQueued ? 'Das Final steht in der Warteschlange' : 'Rechnet aus diesem Entwurf ein Final (~70 s)'}
+                  onClick={() => void makeFinal()}
+                >
+                  {busy === 'final' ? <Spinner size={12} /> : <Sparkles width={13} height={13} aria-hidden />}
+                  {finalQueued ? 'Final eingereiht' : 'Als Final'}
+                </button>
+              )}
+            </>
+          )}
+          {active && a.job_id && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--xs"
+              disabled={busy === 'cancel'}
+              onClick={() => act('cancel', () => studio.cancelJob(a.job_id as string))}
+            >
+              Abbrechen
+            </button>
+          )}
+          {(state === 'fehler' || state === 'abgebrochen') && job && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--xs"
+              disabled={busy === 'retry'}
+              onClick={() => act('retry', () => studio.retryJob(job), 'Entwurf neu eingereiht. Er erscheint in der Galerie.')}
+            >
+              <RotateCw width={13} height={13} aria-hidden />
+              Erneut
+            </button>
+          )}
+        </span>
+      </figcaption>
+    </figure>
+  )
+}
+
+/* ---------- Storyboards: sidebar list ---------- */
+
+export function useStoryboards(enabled = true): {
+  list: StoryboardSummary[] | null
+  reload: () => void
+} {
+  const [list, setList] = useState<StoryboardSummary[] | null>(null)
+  const reload = useCallback(() => {
+    api
+      .storyboards()
+      .then(setList)
+      .catch(() => setList((l) => l ?? []))
+  }, [])
+  useEffect(() => {
+    if (!enabled) return
+    reload()
+    const on = () => reload()
+    window.addEventListener(STORYBOARD_EVENT, on)
+    return () => window.removeEventListener(STORYBOARD_EVENT, on)
+  }, [enabled, reload])
+  // shots that finish change the counts
+  const { subscribeJobTransitions } = useStudio()
+  useEffect(() => subscribeJobTransitions((t) => (t.job.storyboard_id ? reload() : undefined)), [subscribeJobTransitions, reload])
+  return { list, reload }
+}
+
+export function StoryboardNav({ activeId, open, onOpen }: { activeId: string | null; open: boolean; onOpen: (id: string | null) => void }) {
+  const { list } = useStoryboards()
+  const icon = {
+    width: 16,
+    height: 16,
+    strokeWidth: 1.75,
+    'aria-hidden': true,
+  } as const
+  return (
+    <section className="side-group" aria-labelledby="side-storyboards">
+      <h2 className="sidebar__label" id="side-storyboards">
+        Storyboards
+      </h2>
+      <ul className="side-views">
+        <li>
+          <button
+            type="button"
+            className={cx('nav-item', open && activeId === null && 'is-on')}
+            aria-current={open && activeId === null ? 'page' : undefined}
+            onClick={() => onOpen(null)}
+          >
+            <Clapperboard {...icon} />
+            <span>Neues Storyboard</span>
+          </button>
+        </li>
+        {(list ?? []).slice(0, 12).map((s) => (
+          <li key={s.id}>
+            <button
+              type="button"
+              className={cx('nav-item sb-nav', open && activeId === s.id && 'is-on')}
+              aria-current={open && activeId === s.id ? 'page' : undefined}
+              onClick={() => onOpen(s.id)}
+              title={s.titel}
+            >
+              {s.cover ? (
+                <img className="sb-nav__cover" src={s.cover} alt="" />
+              ) : (
+                <span className="sb-nav__cover sb-nav__cover--none" aria-hidden />
+              )}
+              <span className="sb-nav__title">{s.titel}</span>
+              <span className="nav-item__count">
+                {s.planning ? <Spinner size={12} label="Qwen plant" /> : s.shots ? `${integer(s.fertig)}/${integer(s.shots)}` : null}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/* ---------- Storyboard page ---------- */
+
+const SB_FORMATS = ['breit', 'quer', 'quadrat', 'hoch', 'story', 'kino'] as const
+const formatLabel = (key: string) => {
+  const s = SIZES.find((x) => x.key === key)
+  const ratio: Record<string, string> = {
+    breit: '16:9',
+    quer: '4:3',
+    quadrat: '1:1',
+    hoch: '3:4',
+    story: '9:16',
+    kino: '21:9',
+  }
+  return s ? `${s.label}${ratio[key] && s.label !== ratio[key] ? ` · ${ratio[key]}` : ''}` : key
+}
+const SHOT_COUNTS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+/** One draft ≈ 45 s on the M5 (Entwurf, Turbo 8 steps). */
+const DRAFT_SECONDS = 45
+
+type ShotDraft = {
+  key: string
+  id?: string
+  titel: string
+  beschreibung: string
+  prompt: string
+}
+let shotKey = 0
+const toDrafts = (shots: StoryboardShot[]): ShotDraft[] =>
+  shots.map((s) => ({
+    key: s.id,
+    id: s.id,
+    titel: s.titel,
+    beschreibung: s.beschreibung,
+    prompt: s.prompt,
+  }))
+const sameShots = (a: ShotDraft[], b: StoryboardShot[]) =>
+  a.length === b.length &&
+  a.every((d, i) => d.id === b[i].id && d.titel === b[i].titel && d.beschreibung === b[i].beschreibung && d.prompt === b[i].prompt)
+
+export function StoryboardPage({
+  active,
+  id,
+  showMenuButton,
+  onOpenDrawer,
+  onOpen,
+}: {
+  active: boolean
+  id: string | null
+  showMenuButton: boolean
+  onOpenDrawer: (e?: React.MouseEvent) => void
+  onOpen: (id: string | null, replace?: boolean) => void
+}) {
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const [sb, setSb] = useState<Storyboard | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const toast = useToast()
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!id) return
+      try {
+        const next = await api.storyboard(id, signal)
+        setSb(next)
+        setLoadError(null)
+      } catch (err) {
+        if (signal?.aborted) return
+        if (err instanceof ApiError && err.status === 404) {
+          toast('Dieses Storyboard gibt es nicht mehr.')
+          onOpen(null, true)
+          return
+        }
+        setLoadError(errorText(err))
+      }
+    },
+    [id, onOpen, toast],
+  )
+
+  useEffect(() => {
+    setSb((s) => (s && s.id === id ? s : null))
+    setLoadError(null)
+    if (!active || !id) return
+    const ctrl = new AbortController()
+    void load(ctrl.signal)
+    return () => ctrl.abort()
+  }, [active, id, load])
+
+  // the page took the main area: focus its heading, like a new page
+  useEffect(() => {
+    if (active) requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
+  }, [active, id])
+
+  // a shot finished or failed: reload (images, states); server events about planning too
+  const { subscribeJobTransitions } = useStudio()
+  useEffect(() => {
+    if (!active || !id) return
+    const off = subscribeJobTransitions((t) => {
+      if (t.job.storyboard_id === id) void load()
+    })
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { id?: string } | undefined
+      if (!d?.id || d.id === id) void load()
+    }
+    window.addEventListener(STORYBOARD_EVENT, on)
+    return () => {
+      off()
+      window.removeEventListener(STORYBOARD_EVENT, on)
+    }
+  }, [active, id, load, subscribeJobTransitions])
+
+  const title = id ? (sb?.titel ?? 'Storyboard') : 'Neues Storyboard'
+  return (
+    <main className="pane settings sb-page" aria-label={title} hidden={!active || undefined}>
+      <header className="pane-head">
+        {showMenuButton && (
+          <IconButton label="Seitenleiste öffnen" onClick={onOpenDrawer} className="pane-head__menu">
+            <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
+          </IconButton>
+        )}
+        <h1 className="pane-head__title" ref={headingRef} tabIndex={-1}>
+          {title}
+        </h1>
+        {sb && <StoryboardMenu sb={sb} onChanged={setSb} onDeleted={() => onOpen(null, true)} />}
+      </header>
+      <div className="settings__scroll">
+        <div className={cx('sb-body', sb && sb.shots.length > 0 && 'sb-body--wide')}>
+          {!id && active && (
+            <NewStoryboard
+              onCreated={(made) => {
+                setSb(made)
+                storyboardsChanged()
+                onOpen(made.id, true)
+              }}
+            />
+          )}
+          {id && !sb && !loadError && (
+            <p className="settings__loading">
+              <Spinner size={16} /> Storyboard wird geladen …
+            </p>
+          )}
+          {id && loadError && <ErrorNote onRetry={() => void load()}>{loadError}</ErrorNote>}
+          {id && sb && sb.id === id && <StoryboardView sb={sb} onChange={setSb} reload={load} />}
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function StoryboardMenu({ sb, onChanged, onDeleted }: { sb: Storyboard; onChanged: (sb: Storyboard) => void; onDeleted: () => void }) {
+  const toast = useToast()
+  const [ask, setAsk] = useState<'delete' | 'replan' | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const planning = sb.state === 'plant' || sb.planning
+  const items: MenuEntry[] = [
+    {
+      key: 'replan',
+      label: 'Neu planen …',
+      icon: <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: planning,
+      onSelect: () => setAsk('replan'),
+    },
+    {
+      key: 'delete',
+      label: 'Storyboard löschen …',
+      icon: <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      danger: true,
+      separated: true,
+      onSelect: () => setAsk('delete'),
+    },
+  ]
+  const confirm = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      if (ask === 'delete') {
+        await api.deleteStoryboard(sb.id)
+        storyboardsChanged()
+        toast(`„${sb.titel}“ gelöscht. Die Bilder bleiben in der Galerie.`)
+        setAsk(null)
+        onDeleted()
+      } else if (ask === 'replan') {
+        onChanged(await api.replanStoryboard(sb.id))
+        storyboardsChanged()
+        setAsk(null)
+      }
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <MenuButton label="Storyboard-Aktionen" className="icon-btn icon-btn--md" items={items}>
+        <EllipsisIcon />
+      </MenuButton>
+      <ConfirmDialog
+        open={!!ask}
+        title={ask === 'delete' ? 'Storyboard löschen?' : 'Neu planen?'}
+        confirmLabel={ask === 'delete' ? 'Löschen' : 'Neu planen'}
+        danger={ask === 'delete'}
+        busy={busy}
+        error={error}
+        onCancel={() => {
+          setAsk(null)
+          setError(null)
+        }}
+        onConfirm={confirm}
+      >
+        <p>
+          {ask === 'delete'
+            ? `„${sb.titel}“ wird gelöscht. Die gerenderten Bilder bleiben in der Galerie.`
+            : 'Qwen plant die Shotliste aus derselben Geschichte neu und ersetzt deine Änderungen. Gerenderte Bilder bleiben in der Galerie.'}
+        </p>
+      </ConfirmDialog>
+    </>
+  )
+}
+
+function EllipsisIcon() {
+  return (
+    <svg width={18} height={18} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <circle cx="5" cy="12" r="1.6" />
+      <circle cx="12" cy="12" r="1.6" />
+      <circle cx="19" cy="12" r="1.6" />
+    </svg>
+  )
+}
+
+function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
+  const { connection } = useStudio()
+  const [story, setStory] = useState('')
+  const [count, setCount] = useState(6)
+  const [format, setFormat] = useState<string>('breit')
+  const [stil, setStil] = useState('')
+  const [sameSeed, setSameSeed] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const ids = {
+    story: useId(),
+    count: useId(),
+    format: useId(),
+    stil: useId(),
+    hint: useId(),
+  }
+  const ok = story.trim().length > 0 && story.length <= 6000
+
+  const submit = async () => {
+    if (!ok || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      onCreated(
+        await api.createStoryboard({
+          geschichte: story.trim(),
+          anzahl: count,
+          format,
+          stil: stil.trim() || undefined,
+          seed_modus: sameSeed ? 'gleich' : 'zufall',
+        }),
+      )
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className="sb-new"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+    >
+      <p className="sb-lead">
+        Erzähl die Geschichte. Qwen plant daraus in einem Lauf eine Shotliste. Du passt sie an, dann rechnet Studio alle Shots als Entwürfe
+        in einen Kontaktbogen.
+      </p>
+      <div className="cs-field">
+        <label className="field__label" htmlFor={ids.story}>
+          Geschichte
+        </label>
+        <textarea
+          id={ids.story}
+          className="input cs-textarea sb-story"
+          value={story}
+          rows={9}
+          maxLength={6000}
+          placeholder="Ein alter Uhrmacher findet in seiner Werkstatt eine Uhr, die rückwärts läuft. Er folgt ihr durch die nächtliche Stadt bis zum Bahnhof …"
+          aria-describedby={ids.hint}
+          onChange={(e) => setStory(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              void submit()
+            }
+          }}
+        />
+        <p className="sb-hint" id={ids.hint}>
+          <span>
+            Figuren mit <code>@Name</code> behalten Beschreibung, Foto und festen Seed in allen Shots.
+          </span>
+          <span className="sb-hint__count">{integer(story.length)} / 6.000</span>
+        </p>
+      </div>
+      <div className="sb-new__row">
+        <div className="cs-field">
+          <label className="field__label" htmlFor={ids.count}>
+            Shots
+          </label>
+          <span className="cs-select-wrap">
+            <select id={ids.count} className="input cs-select" value={count} onChange={(e) => setCount(Number(e.target.value))}>
+              {SHOT_COUNTS.map((n) => (
+                <option key={n} value={n}>
+                  {n} Shots
+                </option>
+              ))}
+            </select>
+            <ChevronDown width={16} height={16} strokeWidth={1.75} className="cs-select-wrap__chev" aria-hidden />
+          </span>
+        </div>
+        <div className="cs-field">
+          <label className="field__label" htmlFor={ids.format}>
+            Format
+          </label>
+          <span className="cs-select-wrap">
+            <select id={ids.format} className="input cs-select" value={format} onChange={(e) => setFormat(e.target.value)}>
+              {SB_FORMATS.map((f) => (
+                <option key={f} value={f}>
+                  {formatLabel(f)}
+                </option>
+              ))}
+            </select>
+            <ChevronDown width={16} height={16} strokeWidth={1.75} className="cs-select-wrap__chev" aria-hidden />
+          </span>
+        </div>
+        <div className="cs-field sb-new__stil">
+          <label className="field__label" htmlFor={ids.stil}>
+            Stil <span className="field__opt">(optional, englisch)</span>
+          </label>
+          <input
+            id={ids.stil}
+            className="input"
+            lang="en"
+            spellCheck={false}
+            value={stil}
+            maxLength={300}
+            placeholder="soft watercolor, muted colors"
+            onChange={(e) => setStil(e.target.value)}
+          />
+        </div>
+      </div>
+      <label className="sb-check">
+        <input type="checkbox" checked={sameSeed} onChange={(e) => setSameSeed(e.target.checked)} />
+        <span>
+          Gleicher Seed für alle Shots
+          <span className="sb-check__hint">Die Bilder wirken einheitlicher. Ein Shot lässt sich später einzeln neu würfeln.</span>
+        </span>
+      </label>
+      {error && <ErrorNote>{error}</ErrorNote>}
+      <div className="sb-new__actions">
+        <button type="submit" className="btn btn--primary" disabled={!ok || busy || connection === 'offline'}>
+          {busy ? <Spinner size={14} /> : <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />}
+          Shotliste planen
+        </button>
+        <span className="sb-new__note">Qwen3.6 plant alle {count} Shots in einem Lauf, ohne zwischendurch neu zu laden.</span>
+      </div>
+    </form>
+  )
+}
+
+/** Live view of the planning run (SSE): waiting, loading, how many shots Qwen has written. */
+function usePlanning(sb: Storyboard, reload: () => Promise<void>) {
+  const planning = sb.state === 'plant'
+  const [phase, setPhase] = useState<{
+    kind: 'waiting' | 'loading' | 'writing' | 'start'
+    note: string | null
+    shots: number
+  }>({
+    kind: 'start',
+    note: null,
+    shots: 0,
+  })
+  useEffect(() => {
+    if (!planning) return
+    const ctrl = new AbortController()
+    let text = ''
+    setPhase({ kind: 'start', note: null, shots: 0 })
+    getStream(
+      `/api/storyboards/${encodeURIComponent(sb.id)}/stream`,
+      (ev) => {
+        if (ev.event === 'waiting') {
+          const d = (ev.data ?? {}) as { reason?: string }
+          setPhase((p) => ({ ...p, kind: 'waiting', note: d.reason ?? null }))
+        } else if (ev.event === 'loading') setPhase((p) => ({ ...p, kind: 'loading', note: null }))
+        else if (ev.event === 'token') {
+          text += String((ev.data as { text?: string } | null)?.text ?? '')
+          const shots = (text.match(/"prompt"\s*:/g) ?? []).length
+          setPhase((p) => (p.kind === 'writing' && p.shots === shots ? p : { kind: 'writing', note: null, shots }))
+        }
+      },
+      ctrl.signal,
+      { idleMs: 0 },
+    )
+      .catch(() => undefined)
+      .finally(() => {
+        if (!ctrl.signal.aborted) {
+          void reload()
+          storyboardsChanged()
+        }
+      })
+    return () => ctrl.abort()
+  }, [planning, sb.id, reload])
+  return phase
+}
+
+function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (sb: Storyboard) => void; reload: () => Promise<void> }) {
+  const planning = sb.state === 'plant'
+  const hasJobs = sb.shots.some((s) => s.job_id || s.image)
+  const [tab, setTab] = useState<'liste' | 'bogen'>(hasJobs ? 'bogen' : 'liste')
+  const lastId = useRef(sb.id)
+  useEffect(() => {
+    if (lastId.current !== sb.id) {
+      lastId.current = sb.id
+      setTab(sb.shots.some((s) => s.job_id || s.image) ? 'bogen' : 'liste')
+    }
+  }, [sb])
+  const phase = usePlanning(sb, reload)
+  const now = useNow(planning, 1000)
+  // the shot list saves 700 ms after typing; "rendern" first saves what is still pending
+  const flushRef = useRef<(() => Promise<boolean>) | null>(null)
+  const startedAt = useRef(Date.now())
+  useEffect(() => {
+    if (planning) startedAt.current = Date.now()
+  }, [planning])
+
+  if (planning) {
+    const secs = Math.max(0, Math.round((now - startedAt.current) / 1000))
+    // for the screen reader: only phase changes, not the seconds counter
+    const spoken =
+      phase.kind === 'waiting'
+        ? 'Wartet'
+        : phase.kind === 'loading'
+          ? 'Qwen3.6 lädt'
+          : phase.kind === 'writing'
+            ? `Shot ${integer(Math.min(sb.anzahl, phase.shots + (phase.shots < sb.anzahl ? 1 : 0)))} von ${integer(sb.anzahl)}`
+            : 'Startet'
+    const line =
+      phase.kind === 'waiting'
+        ? (phase.note ?? 'Wartet, bis der Bildauftrag fertig ist.')
+        : phase.kind === 'loading'
+          ? `Qwen3.6 wird geladen … ${secs} s`
+          : phase.kind === 'writing'
+            ? `Shot ${integer(Math.min(sb.anzahl, phase.shots + (phase.shots < sb.anzahl ? 1 : 0)))} von ${integer(sb.anzahl)} …`
+            : 'Startet …'
+    return (
+      <div className="sb-planning">
+        <span className="sr-only" role="status">
+          {spoken}
+        </span>
+        <div className="sb-planning__status">
+          <Spinner size={18} />
+          <div>
+            <p className="sb-planning__title">Qwen plant {integer(sb.anzahl)} Shots</p>
+            <p className="sb-planning__line">{line}</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            onClick={async () => {
+              try {
+                onChange(await api.stopStoryboard(sb.id))
+              } catch {
+                void reload()
+              }
+            }}
+          >
+            <Square width={12} height={12} fill="currentColor" aria-hidden />
+            Stoppen
+          </button>
+        </div>
+        <div className="sb-planning__ticks" aria-hidden>
+          {Array.from({ length: sb.anzahl }, (_, i) => (
+            <span key={i} className={cx(i < phase.shots && 'is-done')} />
+          ))}
+        </div>
+        <details className="sb-story-peek">
+          <summary>Geschichte</summary>
+          <p>{sb.geschichte}</p>
+        </details>
+      </div>
+    )
+  }
+
+  if (!sb.shots.length) {
+    return (
+      <div className="sb-planning">
+        <ErrorNote
+          retryLabel="Neu planen"
+          onRetry={async () => {
+            try {
+              onChange(await api.replanStoryboard(sb.id))
+              storyboardsChanged()
+            } catch {
+              void reload()
+            }
+          }}
+        >
+          {sb.error ?? 'Qwen hat noch keine Shots geplant.'}
+        </ErrorNote>
+        <details className="sb-story-peek" open>
+          <summary>Geschichte</summary>
+          <p>{sb.geschichte}</p>
+        </details>
+      </div>
+    )
+  }
+
+  return (
+    <div className="sb-view">
+      {sb.error && <ErrorNote>{sb.error}</ErrorNote>}
+      <RenderBar
+        sb={sb}
+        onChange={onChange}
+        onRendered={() => setTab('bogen')}
+        flush={() => flushRef.current?.() ?? Promise.resolve(true)}
+      />
+      <div className="sb-tabs">
+        <Segmented
+          name={`sb-tab-${sb.id}`}
+          label="Ansicht"
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          options={[
+            {
+              value: 'liste',
+              label: (
+                <span className="sb-tab">
+                  <ListOrdered width={14} height={14} strokeWidth={1.75} aria-hidden /> Shotliste
+                </span>
+              ),
+            },
+            {
+              value: 'bogen',
+              label: (
+                <span className="sb-tab">
+                  <LayoutGrid width={14} height={14} strokeWidth={1.75} aria-hidden /> Kontaktbogen
+                </span>
+              ),
+            },
+          ]}
+        />
+        <span className="sb-tabs__meta">
+          {formatLabel(sb.format)} · {sb.seed_modus === 'gleich' ? `Seed ${sb.seed}` : 'Seed zufällig'}
+          {sb.stil ? ` · ${sb.stil}` : ''}
+        </span>
+      </div>
+      {tab === 'liste' ? <ShotEditor sb={sb} onChange={onChange} flushRef={flushRef} /> : <ContactSheet sb={sb} onChange={onChange} />}
+    </div>
+  )
+}
+
+function RenderBar({
+  sb,
+  onChange,
+  onRendered,
+  flush,
+}: {
+  sb: Storyboard
+  onChange: (sb: Storyboard) => void
+  onRendered: () => void
+  /** Saves pending shot-list edits; false = they could not be saved (then nothing renders). */
+  flush: () => Promise<boolean>
+}) {
+  const toast = useToast()
+  const { jobs, status } = useStudio()
+  const [busy, setBusy] = useState(false)
+  const live = (s: StoryboardShot) => jobs.find((t) => t.job.id === s.job_id)?.job.state ?? s.state
+  const running = sb.shots.filter((s) => ACTIVE.has(String(live(s)))).length
+  const missing = sb.shots.filter((s) => !s.image && !ACTIVE.has(String(live(s)))).length
+  const done = sb.shots.filter((s) => s.image).length
+  const all = sb.shots.length
+  const first = done === 0 && running === 0
+  const render = async () => {
+    setBusy(true)
+    try {
+      if (!(await flush())) {
+        toast('Erst die Shotliste speichern: Jeder Shot braucht einen Prompt.', 'error')
+        return
+      }
+      const res = await api.renderStoryboard(sb.id)
+      onChange(res.storyboard)
+      storyboardsChanged()
+      onRendered()
+      toast(res.gestartet === 1 ? '1 Entwurf eingereiht' : `${integer(res.gestartet)} Entwürfe eingereiht`)
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="sb-render">
+      <div className="sb-render__text">
+        <p className="sb-render__title">
+          {running > 0
+            ? `${integer(done)} von ${integer(all)} fertig · ${integer(running)} in Arbeit`
+            : done === all
+              ? `Kontaktbogen fertig · ${integer(all)} Shots`
+              : first
+                ? `${integer(all)} Shots bereit`
+                : `${integer(done)} von ${integer(all)} fertig`}
+        </p>
+        <p className="sb-render__hint">
+          {missing > 0
+            ? `${
+                missing === all
+                  ? `Alle ${integer(all)} Shots als Entwurf`
+                  : missing === 1
+                    ? '1 fehlender Shot'
+                    : `${integer(missing)} fehlende Shots`
+              }: etwa ${approx(missing * DRAFT_SECONDS)}.${status?.llm && status.llm.state !== 'unloaded' ? ' Qwen wird dafür entladen.' : ''}`
+            : running > 0
+              ? 'Die Entwürfe laufen in der Warteschlange. Du kannst die Seite verlassen.'
+              : 'Einen Shot neu würfeln oder als Final rechnen: im Kontaktbogen am Bild.'}
+        </p>
+      </div>
+      {missing > 0 && (
+        <button type="button" className="btn btn--primary" onClick={render} disabled={busy}>
+          {busy ? <Spinner size={14} /> : <Clapperboard width={15} height={15} strokeWidth={1.75} aria-hidden />}
+          {first ? `Alle ${integer(missing)} rendern` : `${integer(missing)} fehlende rendern`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+const PROMPT_MISSING = 'Jeder Shot braucht einen Prompt.'
+
+function ShotEditor({
+  sb,
+  onChange,
+  flushRef,
+}: {
+  sb: Storyboard
+  onChange: (sb: Storyboard) => void
+  flushRef: React.MutableRefObject<(() => Promise<boolean>) | null>
+}) {
+  const [drafts, setDrafts] = useState<ShotDraft[]>(() => toDrafts(sb.shots))
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [error, setError] = useState<string | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const pending = useRef<ShotDraft[] | null>(null)
+  const inflight = useRef<Promise<boolean> | null>(null)
+  const listRef = useRef<HTMLOListElement>(null)
+  const [announce, setAnnounce] = useState('')
+  // prompts the owner left empty (blur): only those show the error
+  const [touched, setTouched] = useState<Set<string>>(() => new Set())
+
+  // the server copy changed (job states, reload) and nothing is pending: follow it,
+  // keeping new rows that are not saved yet (no id, prompt still empty)
+  useEffect(() => {
+    if (pending.current) return
+    setDrafts((d) => {
+      const saved = d.filter((x) => x.id)
+      if (sameShots(saved, sb.shots)) return d
+      return [...toDrafts(sb.shots), ...d.filter((x) => !x.id)]
+    })
+  }, [sb.shots])
+
+  const save = useCallback(
+    async (next: ShotDraft[]): Promise<boolean> => {
+      // a new row without a prompt is not sent yet; a saved shot cannot lose its prompt
+      if (next.some((d) => d.id && !d.prompt.trim())) {
+        setState('error')
+        setError(PROMPT_MISSING)
+        return false
+      }
+      const sent = next.filter((d) => d.id || d.prompt.trim())
+      setState('saving')
+      const run = (async () => {
+        try {
+          const res = await api.patchStoryboard(sb.id, {
+            shots: sent.map((d) => ({
+              id: d.id,
+              titel: d.titel,
+              beschreibung: d.beschreibung,
+              prompt: d.prompt,
+            })),
+          })
+          if (pending.current === next) pending.current = null
+          // new shots got their id: match by the row key (rows may have moved meanwhile)
+          const idFor = new Map(sent.map((d, i) => [d.key, res.shots[i]?.id]))
+          setDrafts((cur) => cur.map((d) => (d.id || !idFor.get(d.key) ? d : { ...d, id: idFor.get(d.key) })))
+          onChange(res)
+          setState('saved')
+          setError(null)
+          return true
+        } catch (err) {
+          setState('error')
+          setError(errorText(err))
+          return false
+        }
+      })()
+      inflight.current = run
+      try {
+        return await run
+      } finally {
+        if (inflight.current === run) inflight.current = null
+      }
+    },
+    [sb.id, onChange],
+  )
+
+  // "Alle rendern": save now what waits for the 700 ms timer (or is on its way)
+  useEffect(() => {
+    flushRef.current = async () => {
+      window.clearTimeout(timer.current)
+      if (inflight.current && !(await inflight.current)) return false
+      if (pending.current) return save(pending.current)
+      return true
+    }
+    return () => {
+      flushRef.current = null
+    }
+  }, [flushRef, save])
+
+  const change = (next: ShotDraft[], now = false) => {
+    setDrafts(next)
+    pending.current = next
+    setState('idle')
+    window.clearTimeout(timer.current)
+    if (now) void save(next)
+    else timer.current = window.setTimeout(() => void save(next), 700)
+  }
+  // leaving the page saves what is still pending
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current)
+      if (pending.current) void save(pending.current)
+    },
+    [save],
+  )
+
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir
+    if (j < 0 || j >= drafts.length) return
+    const next = [...drafts]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    change(next, true)
+    setAnnounce(`Shot ${i + 1} ist jetzt Shot ${j + 1}.`)
+    requestAnimationFrame(() => {
+      const row = listRef.current?.querySelectorAll<HTMLElement>('.sb-shot')[j]
+      const btn = row?.querySelector<HTMLElement>(dir < 0 ? '[data-move="up"]' : '[data-move="down"]')
+      ;(btn && !btn.hasAttribute('disabled') ? btn : row?.querySelector<HTMLElement>('[data-move]'))?.focus()
+    })
+  }
+  const remove = (i: number) => {
+    const next = drafts.filter((_, k) => k !== i)
+    change(next, true)
+    setAnnounce(`Shot ${i + 1} entfernt.`)
+    requestAnimationFrame(() => {
+      const items = listRef.current?.querySelectorAll<HTMLElement>('.sb-shot textarea')
+      items?.[Math.min(i, (items?.length ?? 1) - 1)]?.focus()
+    })
+  }
+  const add = () => {
+    const next = [...drafts, { key: `n${++shotKey}`, titel: '', beschreibung: '', prompt: '' }]
+    // not sent until it has a prompt; reloads (job events) keep it (see the sync effect above)
+    setDrafts(next)
+    requestAnimationFrame(() => {
+      const items = listRef.current?.querySelectorAll<HTMLElement>('.sb-shot__title')
+      items?.[items.length - 1]?.focus()
+    })
+  }
+
+  const byId = useMemo(() => new Map(sb.shots.map((s) => [s.id, s])), [sb.shots])
+  const missingShown = drafts.some((d) => !d.prompt.trim() && touched.has(d.key))
+  return (
+    <div className="sb-editor">
+      <ol className="sb-shots" ref={listRef}>
+        {drafts.map((d, i) => {
+          const shot = d.id ? byId.get(d.id) : undefined
+          return (
+            <li key={d.key} className="sb-shot">
+              <div className="sb-shot__thumb" style={{ aspectRatio: `${sb.width} / ${sb.height}` }}>
+                {shot?.image ? (
+                  <button
+                    type="button"
+                    className="sb-shot__open"
+                    onClick={() => openImage(shot.image!.id)}
+                    aria-label={`Shot ${i + 1} ansehen`}
+                  >
+                    <img src={shot.image.thumb_url ?? shot.image.url} alt="" loading="lazy" />
+                  </button>
+                ) : (
+                  <span className="sb-shot__num" aria-hidden>
+                    {i + 1}
+                  </span>
+                )}
+              </div>
+              <div className="sb-shot__fields">
+                <div className="sb-shot__top">
+                  <span className="sb-shot__label">Shot {i + 1}</span>
+                  <input
+                    className="input sb-shot__title"
+                    value={d.titel}
+                    maxLength={60}
+                    placeholder="Titel"
+                    aria-label={`Titel von Shot ${i + 1}`}
+                    onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, titel: e.target.value } : x)))}
+                  />
+                  <span className="sb-shot__tools">
+                    <IconButton label={`Shot ${i + 1} nach oben`} size="sm" data-move="up" disabled={i === 0} onClick={() => move(i, -1)}>
+                      <ArrowUp width={15} height={15} strokeWidth={1.75} aria-hidden />
+                    </IconButton>
+                    <IconButton
+                      label={`Shot ${i + 1} nach unten`}
+                      size="sm"
+                      data-move="down"
+                      disabled={i === drafts.length - 1}
+                      onClick={() => move(i, 1)}
+                    >
+                      <ArrowDown width={15} height={15} strokeWidth={1.75} aria-hidden />
+                    </IconButton>
+                    <IconButton label={`Shot ${i + 1} entfernen`} size="sm" disabled={drafts.length <= 1} onClick={() => remove(i)}>
+                      <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
+                    </IconButton>
+                  </span>
+                </div>
+                <input
+                  className="input sb-shot__desc"
+                  value={d.beschreibung}
+                  maxLength={300}
+                  placeholder="Was man sieht (deutsch, für dich)"
+                  aria-label={`Beschreibung von Shot ${i + 1}`}
+                  onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, beschreibung: e.target.value } : x)))}
+                />
+                <textarea
+                  className={cx('input cs-textarea sb-shot__prompt', !d.prompt.trim() && touched.has(d.key) && 'is-invalid')}
+                  aria-invalid={!d.prompt.trim() && touched.has(d.key) ? true : undefined}
+                  onBlur={() => {
+                    if (!d.prompt.trim()) setTouched((t) => (t.has(d.key) ? t : new Set(t).add(d.key)))
+                  }}
+                  lang="en"
+                  spellCheck={false}
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  rows={3}
+                  value={d.prompt}
+                  maxLength={2000}
+                  placeholder="English prompt for this shot"
+                  aria-label={`Prompt von Shot ${i + 1} (englisch)`}
+                  onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, prompt: e.target.value } : x)))}
+                />
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+      <div className="sb-editor__foot">
+        <button type="button" className="btn btn--secondary btn--sm" onClick={add} disabled={drafts.length >= 12}>
+          <Plus width={15} height={15} strokeWidth={1.75} aria-hidden />
+          Shot hinzufügen
+        </button>
+        <span className={cx('sb-save', (missingShown || (state === 'error' && error !== PROMPT_MISSING)) && 'is-err')} role="status">
+          {missingShown
+            ? PROMPT_MISSING
+            : state === 'saving'
+              ? 'Speichert …'
+              : state === 'saved'
+                ? 'Gespeichert'
+                : state === 'error' && error !== PROMPT_MISSING
+                  ? error
+                  : ''}
+        </span>
+      </div>
+      <span className="sr-only" aria-live="polite">
+        {announce}
+      </span>
+    </div>
+  )
+}
+
+function ContactSheet({ sb, onChange }: { sb: Storyboard; onChange: (sb: Storyboard) => void }) {
+  const wide = sb.width / sb.height >= 1.6
+  return (
+    <ol className={cx('sb-sheet', wide && 'sb-sheet--wide', sb.height > sb.width && 'sb-sheet--tall')}>
+      {sb.shots.map((s) => (
+        <li key={s.id}>
+          <SheetTile sb={sb} shot={s} onChange={onChange} />
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardShot; onChange: (sb: Storyboard) => void }) {
+  const studio = useStudio()
+  const toast = useToast()
+  const { job, at } = useLiveJob(shot.job_id)
+  const state = job?.state ?? shot.state
+  const img = useImage(state === 'fertig' ? (job?.image_id ?? shot.image_id) : null, shot.image)
+  const now = useNow(!!job && ACTIVE.has(job.state), 1000)
+  const [busy, setBusy] = useState(false)
+  // one Final per shot image from here; a re-roll gives a new image (and a new chance)
+  const [finalQueued, setFinalQueued] = useState(false)
+  useEffect(() => setFinalQueued(false), [shot.job_id])
+
+  const rerender = async () => {
+    setBusy(true)
+    try {
+      const res = await api.renderStoryboard(sb.id, {
+        shot_ids: [shot.id],
+        neuer_seed: true,
+      })
+      onChange(res.storyboard)
+      toast(`Shot ${shot.nummer} wird neu gewürfelt`)
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  let body: React.ReactNode
+  let line: string | null = null
+  let unrendered = false
+  if (img) {
+    body = (
+      <button
+        type="button"
+        className="sb-tile__open"
+        onClick={() => openImage(img.id)}
+        aria-label={`Shot ${shot.nummer} ansehen: ${shot.titel}`}
+      >
+        <img src={img.thumb_url ?? img.url} alt="" loading="lazy" draggable={false} />
+      </button>
+    )
+  } else if (job && (job.state === 'druckt' || job.state === 'laedt_modell')) {
+    const p = jobProgress(job, at, now)
+    line = [progressLine(p), remainingLine(p)].filter(Boolean).join(' · ')
+    body = (
+      <span className="sb-tile__empty is-run">
+        <span className="auftrag__bar" aria-hidden>
+          <span style={{ transform: `scaleX(${Math.max(0.02, p.progress)})` }} />
+        </span>
+      </span>
+    )
+  } else if (state === 'wartet') {
+    line = 'Wartet'
+    body = (
+      <span className="sb-tile__empty">
+        <Hourglass width={18} height={18} strokeWidth={1.75} aria-hidden />
+      </span>
+    )
+  } else if (state === 'fehler' || state === 'abgebrochen' || state === 'weg') {
+    line = state === 'weg' ? 'Bild im Papierkorb' : state === 'abgebrochen' ? 'Abgebrochen' : 'Fehlgeschlagen'
+    body = (
+      <span className="sb-tile__empty is-err">
+        <ImageOff width={18} height={18} strokeWidth={1.75} aria-hidden />
+      </span>
+    )
+  } else {
+    line = 'Noch nicht gerendert'
+    unrendered = true
+    body = <span className="sb-tile__empty sb-tile__num">{shot.nummer}</span>
+  }
+
+  const items: MenuEntry[] = [
+    {
+      key: 'neu',
+      label: 'Neu würfeln',
+      hint: 'Gleicher Prompt, neuer Seed',
+      icon: <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: busy || (!!state && ACTIVE.has(state)),
+      onSelect: () => void rerender(),
+    },
+    ...(img && shot.job_id
+      ? [
+          {
+            key: 'final',
+            label: finalQueued ? 'Final eingereiht' : 'Als Final rechnen',
+            disabled: finalQueued,
+            icon: <Sparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
+            onSelect: async () => {
+              try {
+                await studio.finalFromJob(job?.id ?? (shot.job_id as string))
+                setFinalQueued(true)
+                toast('Final eingereiht')
+              } catch (err) {
+                if (!(err instanceof FinalDeclined)) toast(errorText(err), 'error')
+              }
+            },
+          } satisfies MenuEntry,
+        ]
+      : []),
+  ]
+  return (
+    <figure className="sb-tile">
+      <div className="sb-tile__frame" style={{ aspectRatio: `${sb.width} / ${sb.height}` }}>
+        {body}
+        {!unrendered && (
+          <span className="sb-tile__badge" aria-hidden>
+            {shot.nummer}
+          </span>
+        )}
+      </div>
+      <figcaption className="sb-tile__cap">
+        <span className="sb-tile__head">
+          <span className="sb-tile__title">{shot.titel || `Shot ${shot.nummer}`}</span>
+          <MenuButton label={`Shot ${shot.nummer}: Aktionen`} className="icon-btn icon-btn--sm sb-tile__menu" items={items}>
+            <EllipsisIcon />
+          </MenuButton>
+        </span>
+        {shot.beschreibung && <span className="sb-tile__desc">{shot.beschreibung}</span>}
+        <span className={cx('sb-tile__meta', (state === 'fehler' || state === 'weg') && 'is-err')}>
+          {line ?? job?.sheet ?? shot.sheet ?? ''}
+          {!line && img && chatDate(img.created_at) ? ` · ${chatDate(img.created_at)}` : ''}
+        </span>
+        {shot.error && state === 'fehler' && <span className="sb-tile__err">{shot.error}</span>}
+      </figcaption>
+    </figure>
+  )
+}

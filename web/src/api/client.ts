@@ -1,4 +1,4 @@
-import type { Chat, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
+import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
 
 /** Server answered with an error status. `detail` is the German text from the server. */
 export class ApiError extends Error {
@@ -89,7 +89,8 @@ export const api = {
   diagnose: () => json<Diagnose>('/api/diagnose'),
 
   chats: async () => unwrapList<ChatSummary>(await json('/api/chats'), 'chats'),
-  createChat: (personaId?: string | null) => json<Chat>('/api/chats', body(personaId ? { persona_id: personaId } : {})),
+  createChat: (personaId?: string | null, projektId?: string | null) =>
+    json<Chat>('/api/chats', body({ ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}) })),
   /** Persona for this chat; null = Standard. */
   setChatPersona: (id: string, personaId: string | null) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ persona_id: personaId }) }),
@@ -205,6 +206,7 @@ export const api = {
     if (query.favorit) q.set('favorit', 'true')
     if (query.q?.trim()) q.set('q', query.q.trim())
     if (query.stapeln) q.set('stapeln', 'true')
+    if (query.projekt) q.set('projekt', query.projekt)
     const data = await json<unknown>(`/api/images?${q}`, { signal })
     const images = unwrapList<StudioImage>(data, 'images')
     const obj = (data && !Array.isArray(data) ? data : {}) as Record<string, unknown>
@@ -243,10 +245,58 @@ export const api = {
     }),
   deleteVorlage: (id: string) => json<unknown>(`/api/vorlagen/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   figuren: async () => (await json<{ figuren: Figur[] }>('/api/figuren')).figuren,
-  createFigur: (f: { name: string; beschreibung: string; vorlage_id: string | null }) => json<Figur>('/api/figuren', body(f)),
-  updateFigur: (id: string, f: Partial<{ name: string; beschreibung: string; vorlage_id: string | null }>) =>
+  createFigur: (f: { name: string; beschreibung: string; vorlage_id: string | null; seed?: number; fester_seed?: boolean }) =>
+    json<Figur>('/api/figuren', body(f)),
+  updateFigur: (id: string, f: Partial<{ name: string; beschreibung: string; vorlage_id: string | null; seed: number; fester_seed: boolean }>) =>
     json<Figur>(`/api/figuren/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(f) }),
   deleteFigur: (id: string) => json<unknown>(`/api/figuren/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /* ---------- projects: chats, images and a style bundled; the context goes to Qwen ---------- */
+  projekte: async () => (await json<{ projekte: Projekt[] }>('/api/projekte')).projekte,
+  createProjekt: (p: ProjektInput) => json<Projekt>('/api/projekte', body(p)),
+  patchProjekt: (id: string, p: Partial<ProjektInput>) =>
+    json<Projekt>(`/api/projekte/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(p) }),
+  deleteProjekt: (id: string) => json<unknown>(`/api/projekte/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Into a project (null: out of any project). */
+  assignProjekt: (projektId: string | null, opts: { chat_ids?: string[]; image_ids?: string[] }) =>
+    json<{ projekt_id: string | null; chats: string[]; images: string[] }>('/api/projekte/zuordnen', body({ projekt_id: projektId, ...opts })),
+
+  /* ---------- night shift: many drafts overnight, Qwen rates them, the best become Finals ---------- */
+  nachtschichten: (signal?: AbortSignal) =>
+    json<{ nachtschichten: NachtschichtSummary[]; aktiv: string | null }>('/api/nachtschicht', { signal }),
+  nachtschicht: (id: string, signal?: AbortSignal) => json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}`, { signal }),
+  nachtschichtSchaetzung: (entwuerfe: number, finals: number, format: string, signal?: AbortSignal) =>
+    json<NachtschichtSchaetzung>(
+      `/api/nachtschicht/schaetzung?${new URLSearchParams({ entwuerfe: String(entwuerfe), finals: String(finals), format })}`,
+      { signal },
+    ),
+  createNachtschicht: (n: NachtschichtInput) => json<Nachtschicht>('/api/nachtschicht', body(n)),
+  seenNachtschicht: (id: string) =>
+    json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ gesehen: true }) }),
+  cancelNachtschicht: (id: string) => json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}/abbrechen`, { method: 'POST' }),
+  nachtschichtJetzt: (id: string) => json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}/jetzt`, { method: 'POST' }),
+  deleteNachtschicht: (id: string) => json<unknown>(`/api/nachtschicht/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /** A draft Qwen only proposed (documents or Wissen in the context): order it, or drop it. */
+  decideChatAuftrag: (chatId: string, d: { message_id: string; index: number; aktion: 'bestellen' | 'verwerfen' }) =>
+    json<{ auftrag: ChatAuftrag }>(`/api/chats/${encodeURIComponent(chatId)}/auftraege`, body(d)),
+  /* ---------- storyboards: Qwen plans a shot list, all shots go as drafts into a contact sheet ---------- */
+  storyboards: async () => (await json<{ storyboards: StoryboardSummary[] }>('/api/storyboards')).storyboards,
+  storyboard: (id: string, signal?: AbortSignal) => json<Storyboard>(`/api/storyboards/${encodeURIComponent(id)}`, { signal }),
+  /** Creates the storyboard and lets Qwen plan it at once (state 'plant'). */
+  createStoryboard: (sb: { geschichte: string; anzahl: number; format: string; stil?: string; seed_modus?: 'gleich' | 'zufall' }) =>
+    json<Storyboard>('/api/storyboards', body(sb)),
+  replanStoryboard: (id: string, changes: { geschichte?: string; anzahl?: number; format?: string; stil?: string } = {}) =>
+    json<Storyboard>(`/api/storyboards/${encodeURIComponent(id)}/planen`, body(changes)),
+  stopStoryboard: (id: string) => json<Storyboard>(`/api/storyboards/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+  patchStoryboard: (
+    id: string,
+    patch: Partial<{ titel: string; format: string; stil: string; seed_modus: 'gleich' | 'zufall'; shots: { id?: string; titel: string; beschreibung: string; prompt: string }[] }>,
+  ) => json<Storyboard>(`/api/storyboards/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  /** All shots without a picture (or the given ones) as drafts; `neuer_seed` rolls a new seed. */
+  renderStoryboard: (id: string, opts: { shot_ids?: string[]; neuer_seed?: boolean } = {}) =>
+    json<{ storyboard: Storyboard; gestartet: number }>(`/api/storyboards/${encodeURIComponent(id)}/rendern`, body(opts)),
+  deleteStoryboard: (id: string) => json<unknown>(`/api/storyboards/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
 
 export type BulkAction = 'papierkorb' | 'favorit' | 'kein_favorit' | 'wiederherstellen'
@@ -257,6 +307,8 @@ export interface ImageQuery {
   q?: string
   /** Drafts that have a Final hide under it (the Final carries `draft`). */
   stapeln?: boolean
+  /** Only this project's images (counts too). */
+  projekt?: string
 }
 
 /** Download with a speaking file name; `metadaten: false` strips prompt, seed and model from the PNG. */

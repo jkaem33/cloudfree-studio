@@ -106,6 +106,12 @@ from .workbench import Workbench
 from .beschreiben import Describer
 from .beschreiben import clean_work_dir as clean_describe_dir
 from .wissen_api import register as register_wissen
+from .gross_api import Gross
+from .gross_api import register as register_gross
+from .nachtschicht import Nachtschicht
+from .nachtschicht import register as register_nachtschicht
+from .projekte import Projekte, helper_context
+from .projekte import register as register_projekte
 from .leerlauf import IdleGate
 from .wissen import (
     EMBED_IDLE_SECONDS,
@@ -163,6 +169,8 @@ Profile = Literal["praezise", "normal", "kreativ"]
 class ChatCreateIn(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     persona_id: str | None = Field(default=None, max_length=40)
+    # Projekt (projekte.py): Kontext und Stil gehen an Qwen
+    projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class ChatPatchIn(BaseModel):
@@ -170,6 +178,8 @@ class ChatPatchIn(BaseModel):
     pinned: bool | None = None
     # None = Standard (keine Persona); Feld weglassen = unverändert
     persona_id: str | None = Field(default=None, max_length=40)
+    # None = kein Projekt; Feld weglassen = unverändert
+    projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class MessageIn(BaseModel):
@@ -222,6 +232,8 @@ class NoteIn(BaseModel):
 
 class PromptHelperIn(BaseModel):
     idea: str = Field(min_length=1, max_length=4000)
+    # Projekt, aus dem der Helfer gestartet wird: Kontext und Stil gehen mit
+    projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class ChatImageFromGalleryIn(BaseModel):
@@ -253,6 +265,8 @@ class JobIn(BaseModel):
     # Verfeinern: 0,35 (nah am Entwurf) bis 0,75 (frei)
     strength: float | None = Field(default=None, ge=0.0, le=1.0)
     vorlage: VorlageIn | None = None
+    # Projekt (projekte.py): Auftrag und Bild gehören dazu, der Bildstil kommt an den Prompt
+    projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class VariantsIn(JobIn):
@@ -293,12 +307,17 @@ class FigurIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     beschreibung: str = Field(default="", max_length=600)
     vorlage_id: str | None = Field(default=None, max_length=40)
+    # Konsistente Figuren: fester Seed (fehlt er, würfelt Studio einen) und ob er gilt
+    seed: StrictInt | None = None
+    fester_seed: StrictBool = True
 
 
 class FigurPatchIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=40)
     beschreibung: str | None = Field(default=None, max_length=600)
     vorlage_id: str | None = Field(default=None, max_length=40)
+    seed: StrictInt | None = None
+    fester_seed: StrictBool | None = None
 
 
 class JobPatchIn(BaseModel):
@@ -323,6 +342,7 @@ class EinstellungenIn(BaseModel):
     abkuehlen_minuten: StrictInt | None = None
     bilder_beschreiben: StrictBool | None = None
     wissen_indizieren: StrictBool | None = None
+    bilder_im_chat: StrictBool | None = None
 
 
 # ---- Zustand ---------------------------------------------------------------
@@ -501,6 +521,12 @@ class Studio:
         )
         # Wartet ein Render auf Speicher, gehen untätige kleine Modelle (Helfer, Diktat) zuerst
         self.jobs.free_small_models = self._free_small_models
+        # Große Ideen: Bilder direkt aus dem Chat (Werkzeug „bild_erzeugen“) und Storyboards
+        self.gross = Gross(self)
+        # Projekte: Chats, Bilder und ein Stil gebündelt, Kontext an Qwen (projekte.py)
+        self.projekte = Projekte(self)
+        # Nachtschicht: viele Entwürfe über Nacht, Qwen bewertet, die besten werden Finals
+        self.nachtschicht = Nachtschicht(self)
         # Leerlauf: nur wenn Studio nichts anderes tut (leerlauf.py), nie über die Werkbank
         self.idle_gate = IdleGate(
             workbench=self.workbench,
@@ -508,7 +534,12 @@ class Studio:
             llm=self.llm,
             betrieb=self.betrieb,
             helpers=(self.helper, self.diktat),
-            extra=lambda: "Qwen antwortet" if self.assistant.chat_runs or self.assistant.summary_runs else None,
+            extra=lambda: (
+                "Qwen antwortet"
+                if self.assistant.chat_runs or self.assistant.summary_runs or self.assistant.storyboard_runs
+                or self.assistant.rating_runs
+                else None
+            ),
             **({"idle_after": idle_after} if idle_after is not None else {}),
         )
         idle_slot = asyncio.Lock()
@@ -1024,6 +1055,8 @@ class Studio:
             self._spawn_supervised("studio-dokumente", self._document_prune_loop)
             self._spawn_supervised("studio-beschreiben", self.describer.run)
             self._spawn_supervised("studio-wissen", self.wissen.run)
+            self.nachtschicht.recover()
+            self._spawn_supervised("studio-nachtschicht", self.nachtschicht.run)
             self._tasks.append(asyncio.create_task(self._health_loop(), name="studio-health"))
 
     async def stop(self) -> None:
@@ -1216,6 +1249,11 @@ def create_app(
 
     # ---- Wissen: Ordner, Leerlauf-Arbeit, Bilder besprechen (wissen_api.py) ----
     register_wissen(app, studio)
+    # ---- Bilder aus dem Chat, Storyboards (gross_api.py) ---------------------
+    register_gross(app, studio)
+    # ---- Projekte (projekte.py) und Nachtschicht (nachtschicht.py) ------------
+    register_projekte(app, studio)
+    register_nachtschicht(app, studio, get_project=studio.projekte.check_id)
 
     # ---- Status & Ereignisse ---------------------------------------------
     @app.get("/api/status")
@@ -1369,7 +1407,8 @@ def create_app(
     @app.post("/api/chats", status_code=201)
     async def create_chat(body: ChatCreateIn | None = None):
         persona = check_persona(body.persona_id if body else None)
-        return chat_view(studio.chats.create(body.title if body else None, persona_id=persona))
+        projekt = studio.projekte.check_id(body.projekt_id if body else None)
+        return chat_view(studio.chats.create(body.title if body else None, persona_id=persona, projekt_id=projekt))
 
     @app.get("/api/chats/suche")
     async def search_chats(q: str = Query(default="", max_length=QUERY_MAX)):
@@ -1397,6 +1436,9 @@ def create_app(
             chat = studio.chats.rename(chat_id, body.title)
         if "persona_id" in fields:
             chat = studio.chats.patch(chat_id, {"persona_id": check_persona(body.persona_id)})
+        if "projekt_id" in fields:
+            chat = studio.chats.patch(chat_id, {"projekt_id": studio.projekte.check_id(body.projekt_id)})
+            studio.bus.publish("projekt", {"id": body.projekt_id or ""})
         if "pinned" in fields:
             if body.pinned is None:
                 raise HTTPException(422, "Anheften braucht true oder false.")
@@ -1617,7 +1659,8 @@ def create_app(
         idea = body.idea.strip()
         if not idea:
             raise HTTPException(422, "Die Idee ist leer.")
-        run = studio.assistant.start_prompt_helper(idea)
+        projekt = studio.projekte.store.get(studio.projekte.check_id(body.projekt_id))
+        run = studio.assistant.start_prompt_helper(idea, context=helper_context(projekt))
         return EventSourceResponse(
             studio.assistant.stream(run, stop_on_disconnect=True),
             ping=SSE_PING_SECONDS,
@@ -1703,6 +1746,7 @@ def create_app(
             strength=body.strength,
             source_image_id=body.source_image_id,
             vorlage=vorlage,
+            origin={"projekt_id": studio.projekte.check_id(body.projekt_id)} if body.projekt_id else None,
         )
 
     @app.post("/api/jobs", status_code=201)
@@ -1779,11 +1823,14 @@ def create_app(
         q: str | None = Query(default=None, max_length=200),
         stapeln: bool = False,
         gruppe: str | None = Query(default=None, max_length=40),
+        projekt: str | None = Query(default=None, max_length=20),
     ):
-        """Eine Seite der Galerie. Filter und Suche gelten über alle Bilder (nicht nur geladene Seiten)."""
+        """Eine Seite der Galerie. Filter und Suche gelten über alle Bilder (nicht nur geladene Seiten).
+
+        `projekt`: nur Bilder dieses Projekts; die Zahlen (`counts`) gelten dann auch nur dafür."""
         page = studio.images.list(cursor=cursor or None, limit=limit, preset=preset, favorit=favorit,
-                                  sterne=sterne, q=q, stapeln=stapeln, gruppe=gruppe)
-        page["counts"] = studio.images.counts()
+                                  sterne=sterne, q=q, stapeln=stapeln, gruppe=gruppe, projekt=projekt or None)
+        page["counts"] = studio.images.counts(projekt=projekt or None)
         return page
 
     @app.get("/api/images/blatt/{blatt}")
@@ -1995,7 +2042,7 @@ def create_app(
 
     @app.post("/api/figuren", status_code=201)
     async def create_figur(body: FigurIn):
-        return public_figur(studio.figuren.create(body.model_dump()))
+        return public_figur(studio.figuren.create(body.model_dump(exclude_none=True)))
 
     @app.patch("/api/figuren/{figur_id}")
     async def patch_figur(figur_id: str, body: FigurPatchIn):

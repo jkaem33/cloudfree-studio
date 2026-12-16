@@ -127,7 +127,9 @@ class ImageStore:
 
     @staticmethod
     def _matches(meta: dict[str, Any], preset: str | None, favorit: bool | None, sterne: int | None,
-                 terms: list[str], gruppe: str | None) -> bool:
+                 terms: list[str], gruppe: str | None, projekt: str | None = None) -> bool:
+        if projekt and meta.get("projekt_id") != projekt:
+            return False
         if preset and meta.get("preset") != preset:
             return False
         if favorit is not None and bool(meta.get("favorit")) != favorit:
@@ -156,6 +158,7 @@ class ImageStore:
         q: str | None = None,
         stapeln: bool = False,
         gruppe: str | None = None,
+        projekt: str | None = None,
     ) -> dict[str, Any]:
         """Eine Seite der Galerie, neueste zuerst. Filter gelten über alle Bilder, nicht nur die Seite.
 
@@ -168,7 +171,7 @@ class ImageStore:
         final_of = pairs[0]
         ids = [
             i for i in self._sorted_ids()
-            if self._matches(self._index[i], preset, favorit, sterne, terms, gruppe)
+            if self._matches(self._index[i], preset, favorit, sterne, terms, gruppe, projekt)
             and not (stapeln and i in final_of and final_of[i] in self._index)
         ]
         total = len(ids)
@@ -182,20 +185,73 @@ class ImageStore:
             "total_all": len(self._index),
         }
 
-    def counts(self) -> dict[str, int]:
-        """Zahlen für die Ansichten der Seitenleiste."""
+    def counts(self, projekt: str | None = None) -> dict[str, int]:
+        """Zahlen für die Ansichten der Seitenleiste (mit `projekt` nur die Bilder dieses Projekts)."""
         self._refresh()
-        items = list(self._index.values())
+        items = [m for m in self._index.values() if not projekt or m.get("projekt_id") == projekt]
         final_of, _ = self._pairs()
+        stacked = sum(1 for d, f in final_of.items() if d in self._index
+                      and (not projekt or (self._index[d].get("projekt_id") == projekt
+                                           and self._index.get(f, {}).get("projekt_id") == projekt)))
         return {
             "alle": len(items),
             # „Alle“ zeigt Entwürfe mit Final unter ihrem Final: so viele Kacheln hat die Ansicht
-            "gestapelt": len(items) - sum(1 for d in final_of if d in self._index),
+            "gestapelt": len(items) - stacked,
             "entwurf": sum(1 for m in items if m.get("preset") == "entwurf"),
             "final": sum(1 for m in items if m.get("preset") == "final"),
             "favoriten": sum(1 for m in items if m.get("favorit")),
             "papierkorb": self.trash_count(),
         }
+
+    def project_counts(self) -> dict[str, int]:
+        """Bilder je Projekt (Projekt-Id -> Zahl)."""
+        self._refresh()
+        out: dict[str, int] = {}
+        for meta in self._index.values():
+            pid = meta.get("projekt_id")
+            if isinstance(pid, str) and pid:
+                out[pid] = out.get(pid, 0) + 1
+        return out
+
+    def set_project(self, image_ids: list[str], projekt_id: str | None) -> list[dict[str, Any]]:
+        """Bilder einem Projekt zuordnen (None: aus dem Projekt nehmen). Gibt die geänderten zurück."""
+        changed: list[dict[str, Any]] = []
+        for image_id in image_ids:
+            meta = self.get(image_id)
+            if meta is None or not (self.dir / f"{image_id}.json").is_file():
+                continue
+            record = {k: v for k, v in meta.items() if k not in VIEW_FIELDS}
+            if projekt_id:
+                record["projekt_id"] = projekt_id
+            else:
+                record.pop("projekt_id", None)
+            write_json(self.dir / f"{image_id}.json", record)
+            record["url"] = meta.get("url")
+            record["thumb_url"] = meta.get("thumb_url")
+            self._index[image_id] = record
+            changed.append(record)
+        if changed:
+            self._remember_mtime()
+        pairs = self._pairs()
+        return [self.decorate(r, pairs) for r in changed]
+
+    def drop_group(self, image_ids: list[str]) -> int:
+        """Bilder aus ihrer Gruppe (Kontaktbogen) nehmen, z. B. wenn ein Storyboard-Shot neu
+        gerendert wird: sonst stünden im Kontaktbogen zwei Bilder mit derselben Nummer."""
+        n = 0
+        for image_id in image_ids:
+            meta = self.get(image_id)
+            if meta is None or not meta.get("group") or not (self.dir / f"{image_id}.json").is_file():
+                continue
+            record = {k: v for k, v in meta.items() if k not in VIEW_FIELDS and k not in ("group", "group_index", "group_size")}
+            write_json(self.dir / f"{image_id}.json", record)
+            record["url"] = meta.get("url")
+            record["thumb_url"] = meta.get("thumb_url")
+            self._index[image_id] = record
+            n += 1
+        if n:
+            self._remember_mtime()
+        return n
 
     def count(self) -> int:
         self._refresh()

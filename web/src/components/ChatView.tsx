@@ -30,7 +30,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile } from '../api/types'
-import { BusyError, KNOWLEDGE_NOTE, PROFILE_LABELS, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
+import { BusyError, KNOWLEDGE_NOTE, PROFILE_LABELS, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { approx, decimal, integer, loadingText } from '../lib/format'
@@ -44,6 +44,8 @@ import { KnowledgeChip, MessageSources, PassageDialog, sourceName, useKnowledgeT
 import type { ChatImage } from '../api/types'
 import { CHAT_FOCUS_EVENT, highlightTerms, type ChatFocus } from '../lib/chatSearch'
 import { ModelPill } from './ModelPill'
+import { ChatAuftraege } from './Gross'
+import { ProjektTag, useActiveProjekt } from './Projekte'
 import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useNow, useToast } from './ui'
 
 /** Stable empty list, so effects that depend on the messages do not re-run every render. */
@@ -189,6 +191,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   const remoteHere = !!active?.remote && !streamingHere
 
   const title = activeSummary?.title || (activeId ? 'Chat' : 'Neuer Chat')
+  // the open chat's project (a new chat joins the active one): its context goes to Qwen
+  const { list: projektList, projekt: activeProjekt } = useActiveProjekt()
+  const chatProjekt = activeId ? (projektList?.find((p) => p.id === activeSummary?.projekt_id) ?? null) : activeProjekt
   const messages = active?.messages ?? NO_MESSAGES
   const meta = active?.meta
   const continuedFrom = meta?.summary && meta.summary_of ? meta.summary_of : null
@@ -679,6 +684,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
           </IconButton>
         )}
         <h1 className="pane-head__title">{title}</h1>
+        <ProjektTag projekt={chatProjekt} />
         <ContextMeter ctx={meta?.context} />
         <MenuButton label="Chat-Aktionen" className="icon-btn" items={headerItems}>
           <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
@@ -719,6 +725,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
                 <div key={m.key} className="msg-turn" data-msg-id={m.id}>
                   <AssistantMessage
                     m={m}
+                    chatId={activeId}
                     live={streamingHere && !!m.pending}
                     stream={stream}
                     last={m.key === lastAssistantKey}
@@ -1270,6 +1277,7 @@ function ConversationSkeleton() {
 
 function AssistantMessage({
   m,
+  chatId,
   live,
   stream,
   last,
@@ -1284,6 +1292,8 @@ function AssistantMessage({
   onOpenSource,
 }: {
   m: UiMessage
+  /** The open chat (job cards order proposed drafts in it). */
+  chatId?: string | null
   live: boolean
   stream: ChatsApi['stream']
   last: boolean
@@ -1353,7 +1363,7 @@ function AssistantMessage({
           <span>{m.note || 'Qwen antwortet auf dem Mac …'}</span>
         </div>
       )
-    if (!live || m.content) return null
+    if (!live || m.content || stream?.note === TOOL_NOTE) return null
     if (phase === 'waiting') {
       const elapsed = (now - (stream?.waitAt ?? startedAt.current)) / 1000
       const left = stream?.waitSeconds != null ? Math.max(0, stream.waitSeconds - elapsed) : null
@@ -1403,7 +1413,7 @@ function AssistantMessage({
   if (stats?.tokens != null) statParts.push(`${integer(stats.tokens)} Token`)
   const cut = stats?.finish_reason === 'length'
   if (cut && !onContinue) statParts.push('gekürzt')
-  const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted || cut)
+  const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted || cut || !!m.auftraege?.length)
 
   return (
     <div
@@ -1446,6 +1456,15 @@ function AssistantMessage({
             sourceLabel={sourceLabel}
             maxSource={sources?.length ?? 0}
           />
+        )}
+        {live && stream?.note === TOOL_NOTE && (
+          <div className="msg-status">
+            <Spinner size={15} />
+            <span>Bestellt einen Entwurf …</span>
+          </div>
+        )}
+        {m.auftraege && m.auftraege.length > 0 && (
+          <ChatAuftraege auftraege={m.auftraege} chatId={chatId} messageId={m.id} zuViele={m.auftraege_zu_viele} />
         )}
         {remotePending && m.content && (
           <div className="msg-status">

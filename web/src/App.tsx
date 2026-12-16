@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
 import type { ChatImage, Job, StudioImage } from './api/types'
-import { StudioProvider, errorText, useStudio } from './state/studio'
+import { NACHTSCHICHT_EVENT, StudioProvider, errorText, useStudio } from './state/studio'
 import { AkkuFinalDialog } from './components/Betrieb'
 import { useChats } from './state/chats'
 import { SIZES, basePrompt, isActive, jobProgress, queueCompare, type GalleryFilter } from './lib/format'
@@ -13,6 +13,8 @@ import { Viewer } from './components/Viewer'
 import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useMediaQuery, useNow, useToast } from './components/ui'
 import { CommandPalette, ShortcutsDialog, isTypingTarget, modalOpen } from './components/Bedienung'
 import { SettingsPage } from './components/Einstellungen'
+import { OPEN_IMAGE_EVENT, StoryboardPage } from './components/Gross'
+import { NachtschichtPage } from './components/Nachtschicht'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 
 /** Studio runs only on this Mac (127.0.0.1/::1): no login, the app starts right away. */
@@ -27,12 +29,16 @@ export default function App() {
   )
 }
 
-/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId, /einstellungen ---------- */
+/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId, /storyboard(/:id), /nachtschicht(/:id), /einstellungen ---------- */
 
 type Route =
   | { mode: 'chat'; /** undefined: "/" (last chat), null: new chat */ chatId: string | null | undefined }
   | { mode: 'bild'; imageId: string | null }
   | { mode: 'einstellungen' }
+  /** A storyboard page (null: new storyboard); the sidebar stays in Bild mode. */
+  | { mode: 'storyboard'; id: string | null }
+  /** The night shift page (null: plan a new one); the sidebar stays in Bild mode. */
+  | { mode: 'nachtschicht'; id: string | null }
 
 const SETTINGS_PATH = '/einstellungen'
 
@@ -40,6 +46,8 @@ function parseRoute(path: string): Route {
   const [first, second] = path.split('/').filter(Boolean)
   const id = second ? safeDecode(second) : null
   if (first === 'einstellungen') return { mode: 'einstellungen' }
+  if (first === 'storyboard') return { mode: 'storyboard', id }
+  if (first === 'nachtschicht') return { mode: 'nachtschicht', id }
   if (first === 'bild') return { mode: 'bild', imageId: id }
   if (first === 'chat') return { mode: 'chat', chatId: id }
   return { mode: 'chat', chatId: undefined }
@@ -54,6 +62,8 @@ function safeDecode(s: string) {
 }
 
 const chatPath = (id: string | null) => (id ? `/chat/${encodeURIComponent(id)}` : '/chat')
+const storyboardPath = (id: string | null) => (id ? `/storyboard/${encodeURIComponent(id)}` : '/storyboard')
+const nachtschichtPath = (id: string | null) => (id ? `/nachtschicht/${encodeURIComponent(id)}` : '/nachtschicht')
 const imagePath = (id: string) => `/bild/${encodeURIComponent(id)}`
 
 /** history.state marker: this entry was pushed by opening the viewer, so closing it can go back. */
@@ -87,12 +97,20 @@ function Shell() {
   const drawerFocus = useRef<string | null>(null)
   const sidebarSlot = useRef<HTMLDivElement>(null)
   // the settings page keeps the sidebar of the mode it was opened from
-  const lastMode = useRef<Mode>(route.mode === 'einstellungen' ? 'chat' : route.mode)
-  if (route.mode !== 'einstellungen') lastMode.current = route.mode
+  const lastMode = useRef<Mode>(
+    route.mode === 'einstellungen' ? 'chat' : route.mode === 'storyboard' || route.mode === 'nachtschicht' ? 'bild' : route.mode,
+  )
+  if (route.mode === 'chat' || route.mode === 'bild') lastMode.current = route.mode
+  else if (route.mode === 'storyboard' || route.mode === 'nachtschicht') lastMode.current = 'bild'
   const settingsOpen = route.mode === 'einstellungen'
-  const mode: Mode = route.mode === 'einstellungen' ? lastMode.current : route.mode
-  const settingsRef = useRef(settingsOpen)
-  settingsRef.current = settingsOpen
+  const storyboardOpen = route.mode === 'storyboard'
+  const storyboardId = route.mode === 'storyboard' ? route.id : null
+  const nachtschichtOpen = route.mode === 'nachtschicht'
+  const nachtschichtId = route.mode === 'nachtschicht' ? route.id : null
+  const mode: Mode =
+    route.mode === 'einstellungen' ? lastMode.current : route.mode === 'storyboard' || route.mode === 'nachtschicht' ? 'bild' : route.mode
+  const settingsRef = useRef(settingsOpen || storyboardOpen || nachtschichtOpen)
+  settingsRef.current = settingsOpen || storyboardOpen || nachtschichtOpen
   const modeRef = useRef(mode)
   modeRef.current = mode
   const activeIdRef = useRef(chats.activeId)
@@ -204,11 +222,55 @@ function Shell() {
     studio.requestPromptFocus()
   }, [studio, navigate, route, toast])
 
+  /** Storyboard page (null: new storyboard). `replace`: no extra history entry (after create or delete). */
+  const openStoryboard = useCallback(
+    (id: string | null, replace = false) => {
+      setDrawerOpen(false)
+      navigate(storyboardPath(id), { replace })
+    },
+    [navigate],
+  )
+
+  /** Night shift page (null: plan a new one). */
+  const openNachtschicht = useCallback(
+    (id: string | null, replace = false) => {
+      setDrawerOpen(false)
+      navigate(nachtschichtPath(id), { replace })
+    },
+    [navigate],
+  )
+
+  // the night shift is done (often while nobody looks): a toast, and a Mac notification when away
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { id?: string; phase?: string; gesehen?: boolean; zahlen?: { finals_fertig?: number; fertig?: number } } | undefined
+      if (!d?.id || d.phase !== 'fertig' || d.gesehen) return
+      const id = d.id
+      if (parseRoute(window.location.pathname).mode === 'nachtschicht') return
+      const finals = d.zahlen?.finals_fertig ?? 0
+      const text = finals ? `Nachtschicht fertig · ${finals === 1 ? '1 Final' : `${finals} Finals`}` : 'Nachtschicht fertig'
+      if (studioInBackground()) notifyMac(text, 'Klick für die Übersicht.', { tag: `ns-${id}`, onOpen: () => openNachtschicht(id) })
+      toast(text, 'neutral', { label: 'Übersicht', onClick: () => openNachtschicht(id) })
+    }
+    window.addEventListener(NACHTSCHICHT_EVENT, on)
+    return () => window.removeEventListener(NACHTSCHICHT_EVENT, on)
+  }, [openNachtschicht, toast])
+
+  // a job card in the chat or a contact sheet tile opens the image in the viewer
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent).detail?.id
+      if (typeof id === 'string') navigate(imagePath(id), { mark: { viewer: true } })
+    }
+    window.addEventListener(OPEN_IMAGE_EVENT, on)
+    return () => window.removeEventListener(OPEN_IMAGE_EVENT, on)
+  }, [navigate])
+
   const openSettingsPage = useCallback(() => {
     setDrawerOpen(false)
     setPaletteOpen(false)
     setKeysOpen(false)
-    if (!settingsRef.current) navigate(SETTINGS_PATH)
+    if (parseRoute(window.location.pathname).mode !== 'einstellungen') navigate(SETTINGS_PATH)
   }, [navigate])
 
   // ⌘K palette · ⌘⇧O new chat · ⌘1 Chat · ⌘2 Bild · ? shortcuts · Esc closes the drawer
@@ -599,16 +661,32 @@ function Shell() {
             setDrawerOpen(false)
           }}
           onNewImage={newImage}
+          storyboardOpen={storyboardOpen}
+          storyboardId={storyboardId}
+          onOpenStoryboard={openStoryboard}
+          nachtschichtOpen={nachtschichtOpen}
+          nachtschichtId={nachtschichtId}
+          onOpenNachtschicht={openNachtschicht}
           filter={filter}
           onFilter={(f) => {
             setFilter(f)
             setDrawerOpen(false)
+            // a gallery view leaves a storyboard (or the settings) for the gallery itself
+            if (route.mode === 'storyboard' || route.mode === 'nachtschicht' || route.mode === 'einstellungen') navigate('/bild')
           }}
         />
       </div>
 
       <div className="main-slot" inert={behindDrawer}>
         <SettingsPage active={settingsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} />
+        <StoryboardPage active={storyboardOpen} id={storyboardId} showMenuButton={drawerMode} onOpenDrawer={openDrawer} onOpen={openStoryboard} />
+        <NachtschichtPage
+          active={nachtschichtOpen}
+          id={nachtschichtId}
+          showMenuButton={drawerMode}
+          onOpenDrawer={openDrawer}
+          onOpen={openNachtschicht}
+        />
         <ChatView
           chats={chats}
           active={mode === 'chat' && !settingsOpen}
@@ -620,7 +698,7 @@ function Shell() {
           incoming={incoming}
         />
         <ImageMode
-          active={mode === 'bild' && !settingsOpen}
+          active={mode === 'bild' && !settingsOpen && !storyboardOpen && !nachtschichtOpen}
           filter={filter}
           stream={chats.stream}
           onOpenImage={openImage}

@@ -350,7 +350,7 @@ export function WaitingRow({
   const engineDown = engine ? !engine.ready : false
   // short on purpose: the composer warning and the footer already say which engine and why
   const hold = job.hold_kind === 'nutzer' ? null : (job.hold ?? null)
-  const variant = job.group_index && job.group_size ? ` · Variante ${job.group_index}/${job.group_size}` : ''
+  const variant = job.group_index && job.group_size ? ` · ${job.storyboard_id ? 'Shot' : 'Variante'} ${job.group_index}/${job.group_size}` : ''
   const when =
     finishIn != null && finishIn >= CLOCK_FROM_SECONDS ? `fertig gegen ${clockAt(finishIn)}` : `~${approx(est)}`
   const line = engineDown

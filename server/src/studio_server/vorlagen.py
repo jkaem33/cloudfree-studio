@@ -160,7 +160,14 @@ def public_vorlage(meta: dict[str, Any]) -> dict[str, Any]:
 
 # ---- Figuren --------------------------------------------------------------------
 class FigurenStore:
-    """daten/figuren.json: [{id, name, beschreibung, vorlage_id, created_at, updated_at}]."""
+    """daten/figuren.json: [{id, name, beschreibung, vorlage_id, seed, fester_seed, created_at, updated_at}].
+
+    Konsistente Figuren: Die Beschreibung geht in den Prompt, das Referenzfoto als weiteres
+    Bild mit (Labor e: wirkt, aber nicht als exakte Identität), und jede Figur hat einen
+    festen Seed. Ist `fester_seed` an (Standard), rechnet jedes Bild mit der Figur mit diesem
+    Seed, solange du keinen eigenen Seed angibst. Ohne Foto ist das die Notlösung „gleicher
+    Text plus gleicher Seed“. Ältere Figuren bekommen ihren Seed beim ersten Lesen.
+    """
 
     def __init__(self, path: Path, vorlagen: VorlagenStore) -> None:
         self.path = path
@@ -170,7 +177,18 @@ class FigurenStore:
         raw = read_json(self.path, [])
         if not isinstance(raw, list):
             return []
-        return [f for f in raw if isinstance(f, dict) and FIGUR_ID_RE.match(str(f.get("id") or ""))]
+        items = [f for f in raw if isinstance(f, dict) and FIGUR_ID_RE.match(str(f.get("id") or ""))]
+        missing = [f for f in items if not _valid_seed(f.get("seed"))]
+        if missing:
+            # Figuren von vor dem festen Seed: einmal würfeln und festhalten
+            for f in missing:
+                f["seed"] = secrets.randbelow(2**32)
+                f.setdefault("fester_seed", True)
+            try:
+                self._write(items)
+            except OSError:
+                pass
+        return items
 
     def _write(self, items: list[dict[str, Any]]) -> None:
         write_json(self.path, items, mode=0o600)
@@ -201,15 +219,24 @@ class FigurenStore:
                 if meta is None or meta.get("zweck") != "foto":
                     raise VorlageError(422, "Das Referenzfoto gibt es nicht (mehr). Bitte neu hochladen.")
             out["vorlage_id"] = vid or None
+        if "seed" in data and data["seed"] is not None:
+            if not _valid_seed(data["seed"]):
+                raise VorlageError(422, "Der Seed ist eine ganze Zahl von 0 bis 4294967295.")
+            out["seed"] = int(data["seed"])
+        if "fester_seed" in data and data["fester_seed"] is not None:
+            if not isinstance(data["fester_seed"], bool):
+                raise VorlageError(422, "„fester_seed“ braucht true oder false.")
+            out["fester_seed"] = data["fester_seed"]
         return out
 
     def create(self, data: dict[str, Any]) -> dict[str, Any]:
         items = self.list()
         if len(items) >= MAX_FIGUREN:
             raise VorlageError(409, f"Höchstens {MAX_FIGUREN} Figuren.")
-        fields = self._check({"beschreibung": "", "vorlage_id": None, **data})
+        fields = self._check({"beschreibung": "", "vorlage_id": None, "fester_seed": True, **data})
         if "name" not in fields:
             raise VorlageError(422, "Die Figur braucht einen Namen.")
+        fields.setdefault("seed", secrets.randbelow(2**32))
         figur = {"id": "f-" + secrets.token_hex(6), **fields, "created_at": now_iso(), "updated_at": now_iso()}
         items.append(figur)
         self._write(items)
@@ -259,6 +286,11 @@ class FigurenStore:
 
 
 def public_figur(f: dict[str, Any]) -> dict[str, Any]:
-    out = {k: f.get(k) for k in ("id", "name", "beschreibung", "vorlage_id", "created_at", "updated_at")}
+    out = {k: f.get(k) for k in ("id", "name", "beschreibung", "vorlage_id", "seed", "created_at", "updated_at")}
+    out["fester_seed"] = f.get("fester_seed", True) is not False
     out["bild_url"] = f"/api/vorlagen/{f['vorlage_id']}/bild" if f.get("vorlage_id") else None
     return out
+
+
+def _valid_seed(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**32 - 1

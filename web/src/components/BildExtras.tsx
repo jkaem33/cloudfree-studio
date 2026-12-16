@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react'
-import { AtSign, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Trash2, UserRound, X } from 'lucide-react'
+import { AtSign, Dices, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Trash2, UserRound, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Figur, StudioImage, TrashItem } from '../api/types'
 import { errorText, useStudio, type DraftVorlage } from '../state/studio'
-import { PRESET_LABEL, VORLAGE, chatDate, strengthText, integer, shortPrompt } from '../lib/format'
+import { PRESET_LABEL, VORLAGE, chatDate, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast } from './ui'
 
@@ -451,13 +451,22 @@ export function FigurenChip({ onInsert, onEdit }: { onInsert: (name: string) => 
     },
   ]
   return (
-    <MenuButton label="Figur einsetzen" title="Figur einsetzen (@Name): Beschreibung und Foto gehen mit" className="chip chip--icon" items={items} placement="up">
+    <MenuButton label="Figur einsetzen" title="Figur einsetzen (@Name): Beschreibung, Foto und fester Seed gehen mit" className="chip chip--icon" items={items} placement="up">
       <AtSign width={15} height={15} strokeWidth={1.75} aria-hidden />
     </MenuButton>
   )
 }
 
-type FigurDraft = { id: string | null; name: string; beschreibung: string; vorlage_id: string | null; bild_url: string | null }
+type FigurDraft = {
+  id: string | null
+  name: string
+  beschreibung: string
+  vorlage_id: string | null
+  bild_url: string | null
+  /** Fixed seed as typed (digits); empty = Studio rolls one. */
+  seed: string
+  fester_seed: boolean
+}
 
 export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -486,7 +495,18 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
     setBusy(true)
     setFormError(null)
     try {
-      const data = { name: edit.name.trim().replace(/^@/, ''), beschreibung: edit.beschreibung.trim(), vorlage_id: edit.vorlage_id }
+      const seed = edit.seed.trim() === '' ? undefined : Number(edit.seed)
+      if (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 4294967295)) {
+        setFormError('Der Seed ist eine ganze Zahl von 0 bis 4294967295.')
+        return
+      }
+      const data = {
+        name: edit.name.trim().replace(/^@/, ''),
+        beschreibung: edit.beschreibung.trim(),
+        vorlage_id: edit.vorlage_id,
+        fester_seed: edit.fester_seed,
+        ...(seed !== undefined ? { seed } : {}),
+      }
       if (edit.id) await api.updateFigur(edit.id, data)
       else await api.createFigur(data)
       toast(`@${data.name} gespeichert`)
@@ -550,8 +570,9 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
         <div className="bt__body cs-body">
           <div className="cs-sec">
             <p className="cs-intro">
-              Schreib <code>@Name</code> in den Prompt: Studio setzt die Beschreibung ein und gibt das Foto als Referenz mit.
-              Das hält eine Figur ähnlich, aber nicht identisch. Höchstens zwei Figuren pro Bild.
+              Schreib <code>@Name</code> in den Prompt: Studio setzt die Beschreibung ein, gibt das Foto als Referenz mit und
+              rechnet mit dem festen Seed der Figur, solange du keinen eigenen Seed angibst. Das hält eine Figur ähnlich, aber
+              nicht identisch. Ohne Foto bleiben nur Beschreibung und Seed. Höchstens zwei Figuren pro Bild.
             </p>
             {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
             {list === null && !error && (
@@ -587,6 +608,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                         <div className="cs-row__title">
                           <span className="cs-row__name">@{f.name}</span>
                           {!f.bild_url && <span className="cs-badge">ohne Foto</span>}
+                          {f.fester_seed && <span className="cs-badge cs-badge--num">Seed {f.seed}</span>}
                         </div>
                         <p className="cs-row__text">{f.beschreibung || 'Keine Beschreibung.'}</p>
                       </div>
@@ -605,7 +627,17 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                           <IconButton
                             label={`@${f.name} bearbeiten`}
                             size="sm"
-                            onClick={() => setEdit({ id: f.id, name: f.name, beschreibung: f.beschreibung, vorlage_id: f.vorlage_id, bild_url: f.bild_url })}
+                            onClick={() =>
+                              setEdit({
+                                id: f.id,
+                                name: f.name,
+                                beschreibung: f.beschreibung,
+                                vorlage_id: f.vorlage_id,
+                                bild_url: f.bild_url,
+                                seed: f.seed != null ? String(f.seed) : '',
+                                fester_seed: f.fester_seed !== false,
+                              })
+                            }
                           >
                             <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
                           </IconButton>
@@ -637,7 +669,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                 <button
                   type="button"
                   className="btn btn--secondary btn--sm"
-                  onClick={() => setEdit({ id: null, name: '', beschreibung: '', vorlage_id: null, bild_url: null })}
+                  onClick={() => setEdit({ id: null, name: '', beschreibung: '', vorlage_id: null, bild_url: null, seed: '', fester_seed: true })}
                 >
                   <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />
                   Neue Figur
@@ -680,6 +712,7 @@ function FigurForm({
   onCancel: () => void
 }) {
   const nameOk = /^@?[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_-]{0,31}$/.test(value.name.trim())
+  const seedId = useId()
   return (
     <form
       className="cs-form"
@@ -729,6 +762,38 @@ function FigurForm({
               onChange={(e) => onChange({ ...value, beschreibung: e.target.value })}
             />
           </label>
+          <div className="fig-seed">
+            <label className="fig-seed__check">
+              <input
+                type="checkbox"
+                checked={value.fester_seed}
+                onChange={(e) => onChange({ ...value, fester_seed: e.target.checked })}
+              />
+              <span>Gleicher Seed für jedes Bild</span>
+            </label>
+            <span className="fig-seed__field">
+              <label className="sr-only" htmlFor={seedId}>
+                Seed der Figur
+              </label>
+              <input
+                id={seedId}
+                className="input fig-seed__input"
+                inputMode="numeric"
+                value={value.seed}
+                placeholder="wird gewürfelt"
+                disabled={!value.fester_seed}
+                onChange={(e) => onChange({ ...value, seed: e.target.value.replace(/[^\d]/g, '').slice(0, 10) })}
+              />
+              <IconButton
+                label="Neuen Seed würfeln"
+                size="sm"
+                disabled={!value.fester_seed}
+                onClick={() => onChange({ ...value, seed: String(randomSeed()) })}
+              >
+                <Dices width={15} height={15} strokeWidth={1.75} aria-hidden />
+              </IconButton>
+            </span>
+          </div>
         </div>
       </div>
       {error && <ErrorNote>{error}</ErrorNote>}

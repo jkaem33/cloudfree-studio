@@ -57,6 +57,11 @@ MAX_TOKENS_THINKING = 16384
 # Obergrenze für den Kontext eines Chats. Qwen3.6 könnte mehr, aber der Speicher für
 # den Verlauf wächst mit (grob 2,6 GB bei 128k neben ~20 GB Modell).
 CONTEXT_LIMIT = 65536
+# So viel Arbeitsspeicher muss frei sein, bevor Studio Qwen3.6 unbeaufsichtigt im Bildmodus
+# lädt (Nachtschicht-Bewertung): Footprint 23,0 GB (Labor, mlx-vlm) plus etwas Luft.
+VISION_MEMORY_NEEDED_BYTES = 24 * 1024**3
+# Ein Text-Qwen (mlx-lm) belegt grob so viel; er wird vor dem Bildmodus entladen.
+TEXT_MEMORY_BYTES = 20 * 1024**3
 # Ab diesem Anteil schlägt Studio „Zusammenfassen und neu weiter“ vor
 CONTEXT_WARN = 0.75
 
@@ -235,15 +240,20 @@ class MlxBackend:
         except Exception:  # noqa: BLE001
             log.exception("Aufräumen nach dem Entladen fehlgeschlagen")
 
-    def render_prompt(self, messages: list[dict[str, Any]], enable_thinking: bool) -> str:
+    def render_prompt(
+        self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None
+    ) -> str:
         if self.mode == "vision" and self.model is not None and self.processor is not None:
+            # Im Bildmodus gibt es kein Werkzeug (der Weg über mlx-vlm ist dafür nicht geprüft)
             return self._vision_prompt(messages, enable_thinking)
         self._ensure_tokenizer()
+        extra: dict[str, Any] = {"tools": tools} if tools else {}
         return self.tokenizer.apply_chat_template(
-            [{"role": m["role"], "content": m["content"]} for m in messages],
+            [_template_message(m) for m in messages],
             add_generation_prompt=True,
             tokenize=False,
             enable_thinking=enable_thinking,
+            **extra,
         )
 
     def _vision_prompt(self, messages: list[dict[str, Any]], enable_thinking: bool) -> str:
@@ -389,6 +399,14 @@ class MlxBackend:
                 # Der Cache enthält jetzt Prompt + jedes ausgegebene Token
                 session.tokens.extend(ids)
                 session.tokens.extend(seen)
+
+
+def _template_message(m: dict[str, Any]) -> dict[str, Any]:
+    """Nachricht fürs Chat-Template: Rolle, Inhalt und (Antwort) Werkzeug-Aufrufe."""
+    out: dict[str, Any] = {"role": m["role"], "content": m["content"]}
+    if m.get("tool_calls") and m["role"] == "assistant":
+        out["tool_calls"] = m["tool_calls"]
+    return out
 
 
 def vision_capable(model_dir: Path) -> bool:
@@ -766,6 +784,7 @@ class LLMService:
         prefix: str = "",
         prefix_thinking: bool = False,
         images: list[str] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
         """Liefert ("thinking", text), ("token", text) und zum Schluss ("stats", dict).
 
@@ -775,7 +794,11 @@ class LLMService:
         loop = asyncio.get_running_loop()
         started = time.monotonic()
         limit = max_tokens if max_tokens is not None else max_tokens_for(thinking)
-        prompt = await self._run(self.backend.render_prompt, messages, thinking)
+        if tools and not images:
+            # Werkzeuge (Bilder im Chat) gehen nur über das Text-Template (mlx-lm)
+            prompt = await self._run(lambda: self.backend.render_prompt(messages, thinking, tools=tools))
+        else:
+            prompt = await self._run(self.backend.render_prompt, messages, thinking)
         if prefix:
             prompt += prefix
             cache = None

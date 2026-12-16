@@ -65,6 +65,14 @@ export interface Job {
   group?: string | null
   group_index?: number | null
   group_size?: number | null
+  /** Where the job came from: Qwen's tool in a chat, or a storyboard shot. */
+  chat_id?: string | null
+  storyboard_id?: string | null
+  shot_id?: string | null
+  /** Project (its image style was added to the prompt) and night shift it belongs to. */
+  projekt_id?: string | null
+  projekt_stil?: string | null
+  nachtschicht_id?: string | null
   vorlage?: { id: string; rolle: 'ausgang' | 'referenz'; staerke?: number | null } | null
   figuren?: string[] | null
   anweisung?: string | null
@@ -281,6 +289,8 @@ export interface ChatSummary {
   preview?: string
   /** Pinned chats sit in "Angeheftet" at the top of the sidebar. */
   pinned?: boolean
+  /** Project the chat belongs to (its context goes to Qwen). */
+  projekt_id?: string | null
 }
 
 /** A PDF, TXT or Markdown file attached to an own message (only its extracted text is kept). */
@@ -409,6 +419,77 @@ export interface ChatMessage {
   wissen?: KnowledgePassage[]
   /** Why there are no passages (no folders, not indexed yet, no memory …). */
   wissen_hinweis?: string | null
+  /** Answer: drafts Qwen ordered with the tool "bild_erzeugen" (job cards in the chat). */
+  auftraege?: ChatAuftrag[]
+  /** Qwen asked for more drafts than Studio orders per answer; this many were dropped. */
+  auftraege_zu_viele?: number
+}
+
+/** A draft Qwen ordered in the chat. Live state comes from the job; this is what the chat stored. */
+export interface ChatAuftrag {
+  job_id: string | null
+  sheet: string | null
+  prompt: string
+  format: string | null
+  width?: number
+  height?: number
+  seed?: number
+  /** 'vorschlag': only proposed (documents or Wissen in the context), ordered by a click; 'verworfen': dropped. */
+  state: JobState | 'vorschlag' | 'verworfen' | null
+  image_id?: string | null
+  error?: string | null
+}
+
+export type StoryboardState = 'plant' | 'bereit' | 'fehler'
+
+export interface StoryboardShot {
+  id: string
+  nummer: number
+  titel: string
+  beschreibung: string
+  prompt: string
+  job_id: string | null
+  image_id: string | null
+  sheet: string | null
+  /** Job state, or 'weg' when the finished image is in the trash. */
+  state: JobState | 'weg' | null
+  error: string | null
+  seed?: number
+  image: StudioImage | null
+}
+
+export interface Storyboard {
+  id: string
+  titel: string
+  geschichte: string
+  anzahl: number
+  format: string
+  stil: string
+  seed_modus: 'gleich' | 'zufall'
+  seed: number
+  state: StoryboardState
+  error: string | null
+  shots: StoryboardShot[]
+  planning: boolean
+  /** Gallery group of the contact sheet (`gruppe=`). */
+  group: string
+  width: number
+  height: number
+  created_at: string
+  updated_at: string
+}
+
+export interface StoryboardSummary {
+  id: string
+  titel: string
+  state: StoryboardState
+  format: string
+  shots: number
+  fertig: number
+  laufend: number
+  cover: string | null
+  planning: boolean
+  updated_at: string
 }
 
 export interface ChatContextInfo {
@@ -478,6 +559,12 @@ export interface StudioImage {
   group?: string | null
   group_index?: number | null
   group_size?: number | null
+  /** Ordered by Qwen in this chat, or a shot of this storyboard. */
+  chat_id?: string | null
+  storyboard_id?: string | null
+  /** Project and night shift this image belongs to. */
+  projekt_id?: string | null
+  nachtschicht_id?: string | null
   upscale?: number | null
   figuren?: string[] | null
   vorlage?: { rolle: 'ausgang'; staerke?: number | null } | null
@@ -542,6 +629,9 @@ export interface Figur {
   beschreibung: string
   vorlage_id: string | null
   bild_url: string | null
+  /** Fixed seed: every image with this figure uses it unless you set your own seed. */
+  seed: number
+  fester_seed: boolean
 }
 
 /** One network finding: a connection to a non-loopback peer, or a socket open beyond loopback. */
@@ -599,6 +689,8 @@ export interface NewJob {
   source_image_id?: string
   strength?: number
   vorlage?: { id: string; rolle: 'ausgang' | 'referenz'; staerke?: number }
+  /** Active project: the job and its image belong to it, its style goes to the prompt. */
+  projekt_id?: string
 }
 
 /**
@@ -681,6 +773,8 @@ export interface Settings {
   /** Idle-time work; false = paused. */
   bilder_beschreiben: boolean
   wissen_indizieren: boolean
+  /** Qwen may order drafts in the chat (tool "bild_erzeugen"). */
+  bilder_im_chat: boolean
   auswahl: {
     leerlauf_minuten: number[]
     papierkorb_tage: number[]
@@ -702,5 +796,124 @@ export interface Settings {
 }
 
 export type SettingsPatch = Partial<
-  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren'>
+  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat'>
 >
+
+/* ---------- Projekte: chats, images and a style bundled; the context goes to Qwen ---------- */
+
+export interface Projekt {
+  id: string
+  name: string
+  /** What Qwen should know (German, up to 4000 characters). */
+  kontext: string
+  /** Image style in English, added to every image prompt of the project. */
+  stil: string
+  created_at: string
+  updated_at: string
+  chats: number
+  bilder: number
+}
+
+export type ProjektInput = Pick<Projekt, 'name' | 'kontext' | 'stil'>
+
+/* ---------- Nachtschicht: many drafts overnight, Qwen rates, the best become Finals ---------- */
+
+export type NachtschichtPhase = 'geplant' | 'entwuerfe' | 'bewerten' | 'finals' | 'fertig' | 'abgebrochen'
+
+export interface NachtschichtZahlen {
+  entwuerfe: number
+  fertig: number
+  laufend: number
+  fehler: number
+  bewertet: number
+  finals: number
+  finals_fertig: number
+}
+
+export interface NachtschichtSummary {
+  id: string
+  titel: string
+  phase: NachtschichtPhase
+  start: 'nacht' | 'netzteil'
+  zahlen: NachtschichtZahlen
+  hinweis: string | null
+  gesehen: boolean
+  cover: string | null
+  projekt_id: string | null
+  created_at: string
+  finished_at: string | null
+}
+
+export interface NachtschichtEntwurf {
+  nummer: number
+  prompt_index: number
+  job_id: string
+  sheet: string | null
+  seed: number
+  state: JobState | 'weg' | null
+  image_id: string | null
+  image: StudioImage | null
+  error: string | null
+  /** Qwen's rating 1–10 and its one-sentence reason (null: not rated yet or not readable). */
+  punkte: number | null
+  grund: string | null
+  bewertung_fehler?: string | null
+  /** This draft became one of the Finals. */
+  final?: boolean
+}
+
+export interface NachtschichtFinal {
+  job_id: string | null
+  sheet: string | null
+  nummer: number
+  source_image_id: string | null
+  state: JobState | null
+  image_id: string | null
+  image: StudioImage | null
+  error: string | null
+  punkte: number | null
+  grund: string | null
+  prompt_index: number | null
+}
+
+export interface Nachtschicht {
+  id: string
+  titel: string
+  phase: NachtschichtPhase
+  start: 'nacht' | 'netzteil'
+  format: string
+  width: number
+  height: number
+  finals: number
+  projekt_id: string | null
+  prompts: { prompt: string; anzahl: number }[]
+  hinweis: string | null
+  bewertung: { modus: 'qwen' | 'keine' | 'fehler' }
+  entwuerfe: NachtschichtEntwurf[]
+  finals_auftraege: NachtschichtFinal[]
+  zahlen: NachtschichtZahlen
+  bewertet_laeuft: boolean
+  min_punkte: number
+  restdauer_sekunden: number
+  gesehen: boolean
+  created_at: string
+  started_at: string | null
+  rated_at: string | null
+  finished_at: string | null
+}
+
+export interface NachtschichtInput {
+  titel?: string
+  prompts: { prompt: string; anzahl: number }[]
+  format: string
+  finals: number
+  start: 'nacht' | 'netzteil'
+  projekt_id?: string | null
+}
+
+export interface NachtschichtSchaetzung {
+  sekunden: number
+  entwurf_sekunden: number
+  abkuehlen_sekunden: number
+  bewerten: boolean
+}

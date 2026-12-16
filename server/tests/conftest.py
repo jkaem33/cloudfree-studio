@@ -43,6 +43,8 @@ class FakeLLM:
         self.calls: list[dict[str, Any]] = []
         self.commits: list[tuple[str, str]] = []
         self.finish_reason = "stop"
+        # Werkzeuge je render_prompt (Bilder im Chat), None = ohne
+        self.tools: list[Any] = []
 
     def load(self) -> None:
         self.log.append("llm.load")
@@ -56,8 +58,9 @@ class FakeLLM:
         self.log.append("llm.unload")
         self.loaded = False
 
-    def render_prompt(self, messages, enable_thinking: bool) -> str:
+    def render_prompt(self, messages, enable_thinking: bool, tools=None) -> str:
         self.messages.append(messages)
+        self.tools.append(tools)
         tail = "<think>\n" if enable_thinking else "<think>\n\n</think>\n\n"
         prompt = "".join(f"<{m['role']}>{m['content']}" for m in messages) + "<assistant>" + tail
         self.prompts.append(prompt)

@@ -190,6 +190,13 @@ export function SettingsPage({
               <KnowledgeSection settings={s} save={save} row={row} />
 
               <Section title="Chat">
+                <ToggleRow
+                  label="Bilder im Chat"
+                  hint="Bittest du Qwen im Chat um ein Bild, bestellt es selbst einen Entwurf. Die Karte zeigt erst den Auftrag, dann das Bild. Für den Render wird Qwen entladen und bei deiner nächsten Nachricht neu geladen. Ein Final gibt es nur, wenn du es an der Karte anforderst."
+                  checked={s.bilder_im_chat}
+                  onChange={(v) => save('chatbilder', { bilder_im_chat: v })}
+                  {...row('chatbilder')}
+                />
                 <ActionRow
                   label="Grundanweisung"
                   hint="Steht vor jedem Chat: Datum, Sprache, wie Qwen antwortet."
@@ -283,6 +290,43 @@ export function RowState({ busy, saved, error }: { busy?: boolean; saved?: boole
         </div>
       )}
     </>
+  )
+}
+
+function ToggleRow({
+  label,
+  hint,
+  checked,
+  onChange,
+  busy,
+  saved,
+  error,
+}: {
+  label: string
+  hint: string
+  checked: boolean
+  onChange: (v: boolean) => void
+  busy?: boolean
+  saved?: boolean
+  error?: string | null
+}) {
+  const id = useId()
+  return (
+    <div className="set-row">
+      <div className="set-row__text">
+        <span className="set-row__label" id={`${id}-l`}>
+          {label}
+        </span>
+        <p className="set-row__hint" id={`${id}-h`}>
+          {hint}
+        </p>
+      </div>
+      <div className="set-row__control">
+        <RowState busy={busy} saved={saved} />
+        <Switch checked={checked} onChange={onChange} labelledBy={`${id}-l`} describedBy={`${id}-h`} disabled={busy} />
+      </div>
+      {error && <RowState error={error} />}
+    </div>
   )
 }
 

@@ -147,6 +147,7 @@ class ChatStore:
         title: str | None = None,
         *,
         persona_id: str | None = None,
+        projekt_id: str | None = None,
         summary: str | None = None,
         summary_of: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -162,6 +163,8 @@ class ChatStore:
         }
         if persona_id:
             chat["persona_id"] = persona_id
+        if projekt_id:
+            chat["projekt_id"] = projekt_id
         if summary:
             chat["summary"] = summary
             chat["summary_of"] = summary_of or {}
@@ -255,6 +258,7 @@ class ChatStore:
                     "preview": preview(last),
                     "message_count": len(messages),
                     "pinned": bool(chat.get("pinned")),
+                    "projekt_id": chat.get("projekt_id") if isinstance(chat.get("projekt_id"), str) else None,
                 }
             )
         for name in list(self.broken):

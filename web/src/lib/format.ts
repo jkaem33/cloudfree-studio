@@ -349,8 +349,9 @@ export function queueSchedule(runningLeft: number, waiting: Job[], status?: Stat
 export type GalleryFilter = 'alle' | Preset | 'favoriten' | 'papierkorb'
 
 /** Does a (live-arriving) image belong into the view? Mirrors the server's filters. */
-export function matchesView(img: StudioImage, f: GalleryFilter, q = ''): boolean {
+export function matchesView(img: StudioImage, f: GalleryFilter, q = '', projekt: string | null = null): boolean {
   if (f === 'papierkorb') return false
+  if (projekt && img.projekt_id !== projekt) return false
   if (f === 'favoriten' && !img.favorit) return false
   if ((f === 'entwurf' || f === 'final') && img.preset !== f) return false
   const terms = foldSearch(q).split(/\s+/).filter(Boolean)

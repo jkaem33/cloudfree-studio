@@ -134,7 +134,18 @@ describe('parseDone / parseStats', () => {
       stats: { tokens: 12, tokens_per_second: 48.5, seconds: 0.4, thinking_seconds: undefined, finish_reason: 'stop' },
       stopped: false,
       id: 'm1',
+      auftraege: null,
+      zuViele: null,
     })
+  })
+
+  it('carries the drafts Qwen ordered with the tool "bild_erzeugen"', () => {
+    const a = { job_id: 'j1', sheet: 'B-0007', prompt: 'a fox', format: 'hoch', state: 'wartet' as const }
+    expect(parseDone({ message: { id: 'm2', auftraege: [a] } }).auftraege).toEqual([a])
+    expect(parseDone({ message: { id: 'm3', auftraege: 'kaputt' } }).auftraege).toBeNull()
+    // more than 4 calls: the message says how many were dropped
+    expect(parseDone({ message: { id: 'm4', auftraege: [a], auftraege_zu_viele: 2 } }).zuViele).toBe(2)
+    expect(parseDone({ message: { id: 'm5', auftraege: [a], auftraege_zu_viele: 0 } }).zuViele).toBeNull()
   })
 
   it('keeps the length finish, context size and answer style ("Antwort gekürzt", "12k / 64k")', () => {

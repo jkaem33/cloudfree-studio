@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager
 
+from . import chatwerkzeug
 from .chatbilder import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chatkontext import ChatContext, history_key
 from .chats import ChatStore
@@ -53,6 +54,8 @@ SUMMARY_INSTRUCTION = (
     "und was ich als Nächstes vorhatte. Schreib knapp in Stichpunkten auf Deutsch, höchstens "
     "300 Wörter, ohne Einleitung und ohne Schlusssatz."
 )
+# Beim Zusammenfassen steht das Werkzeug nur für den Prompt-Cache im Template
+SUMMARY_NO_TOOL = " Ruf dabei kein Werkzeug auf und bestell keine Bilder."
 SUMMARY_MAX_TOKENS = 2048
 FULL_DETAIL = (
     "Dieser Chat ist voll ({limit} Token). Fass ihn zusammen und mach in einem neuen Chat weiter."
@@ -108,6 +111,8 @@ class Run:
     finished: bool = False
     finished_at: float | None = None
     closed: bool = False
+    # Werkzeug-Aufrufe (Bilder im Chat): alles ab dem ersten <tool_call>, aus dem Stream gefiltert
+    tool_raw: str = ""
 
     @property
     def last_seq(self) -> int:
@@ -192,8 +197,18 @@ class Assistant:
         image_path: Callable[[str], Path | None] | None = None,
         before_load: Callable[[], Awaitable[Any]] | None = None,
         free_idle: Callable[[], Awaitable[bool]] | None = None,
+        image_tool: Callable[[], dict[str, Any] | None] | None = None,
+        order_image: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         self.llm = llm
+        # Bilder im Chat: `image_tool()` liefert die Werkzeug-Beschreibung (None = aus),
+        # `order_image(chat_id, {prompt, format})` legt den Entwurf an und gibt den Auftrag zurück
+        self.image_tool = image_tool
+        self.order_image = order_image
+        # Storyboard: Qwen plant eine Shotliste (je Storyboard höchstens ein Lauf)
+        self.storyboard_runs: dict[str, Run] = {}
+        # Nachtschicht: laufende Bewertungen (Qwen im Bildmodus), für Leerlauf und Anzeige
+        self.rating_runs: set[str] = set()
         # Vor dem Laden von Qwen3.6 (20 GB, im Bildmodus 23 GB): untätige kleine Modelle
         # (Helfer, Whisper, Bildbeschreibung, Embedding) entladen, damit der Mac nicht swappt
         self.before_load = before_load
@@ -281,14 +296,49 @@ class Assistant:
     def _history(chat: dict[str, Any]) -> list[dict[str, Any]]:
         # angehängte Dokumente stehen vor der eigenen Frage (mit Seitenmarken);
         # angehängte Bilder als `images` (Id und Name), aufgelöst in `_vision_history`
+        # Antworten mit Bildaufträgen (Werkzeug „bild_erzeugen“) tragen `auftraege`; daraus
+        # werden in `_with_tools` Werkzeug-Aufrufe samt Ergebnis, sonst Hinweise im Text
         out: list[dict[str, Any]] = []
         for m in chat.get("messages") or []:
-            if m.get("role") not in ("user", "assistant") or not m.get("content"):
+            auftraege = [a for a in (m.get("auftraege") or []) if isinstance(a, dict)] if m.get("role") == "assistant" else []
+            if m.get("role") not in ("user", "assistant") or (not m.get("content") and not auftraege):
                 continue
-            item: dict[str, Any] = {"role": m["role"], "content": message_text(m)}
+            item: dict[str, Any] = {"role": m["role"], "content": message_text(m) or ""}
             images = [i for i in (m.get("images") or []) if isinstance(i, dict) and i.get("id")]
             if images and m["role"] == "user":
                 item["images"] = images
+            if auftraege:
+                item["auftraege"] = auftraege
+            out.append(item)
+        return out
+
+    @staticmethod
+    def _with_tools(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Bildaufträge als Werkzeug-Aufrufe mit `tool`-Ergebnis dahinter (Chat-Template)."""
+        out: list[dict[str, Any]] = []
+        for m in history:
+            auftraege = m.get("auftraege")
+            if not auftraege:
+                out.append(m)
+                continue
+            item = {k: v for k, v in m.items() if k != "auftraege"}
+            item["tool_calls"] = [chatwerkzeug.as_tool_call(a) for a in auftraege]
+            out.append(item)
+            out.extend({"role": "tool", "content": chatwerkzeug.tool_result(a)} for a in auftraege)
+        return out
+
+    @staticmethod
+    def _auftrag_notes(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Bildaufträge als kurzer Hinweis im Antworttext (Bildmodus, Zusammenfassen, Werkzeug aus)."""
+        out: list[dict[str, Any]] = []
+        for m in history:
+            auftraege = m.get("auftraege")
+            if not auftraege:
+                out.append(m)
+                continue
+            notes = "\n".join(chatwerkzeug.auftrag_note(a) for a in auftraege)
+            item = {k: v for k, v in m.items() if k != "auftraege"}
+            item["content"] = f"{m['content']}\n\n{notes}".strip()
             out.append(item)
         return out
 
@@ -298,10 +348,27 @@ class Assistant:
         word = "Bild" if len(images) == 1 else "Bilder"
         return f"[{word} angehängt: {names}{why}]"
 
-    def _as_text(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Verlauf ohne Bilder: Bilder werden zu einem Hinweis im Text (Zusammenfassen, kein Bildmodus)."""
+    def _tool(self) -> dict[str, Any] | None:
+        """Werkzeug „bild_erzeugen“, falls Bilder im Chat an sind (sonst None)."""
+        if self.image_tool is None or self.order_image is None:
+            return None
+        try:
+            return self.image_tool()
+        except Exception:  # noqa: BLE001 - ohne Werkzeug antworten ist besser als gar nicht
+            log.exception("Werkzeug für Bilder im Chat nicht verfügbar")
+            return None
+
+    @staticmethod
+    def _tool_key(system_key: str, tool: dict[str, Any]) -> str:
+        """Fingerabdruck der Systemnachricht samt Werkzeug (für den Prompt-Cache)."""
+        return f"{system_key}|werkzeug:{history_key('', [{'role': 'tool', 'content': repr(tool)}])}"
+
+    def _as_text(self, history: list[dict[str, Any]], keep_auftraege: bool = False) -> list[dict[str, Any]]:
+        """Verlauf ohne Bilder: Bilder werden zu einem Hinweis im Text (Zusammenfassen, kein Bildmodus).
+
+        `keep_auftraege`: Bildaufträge bleiben stehen (werden danach zu Werkzeug-Aufrufen)."""
         out = []
-        for m in history:
+        for m in history if keep_auftraege else self._auftrag_notes(history):
             images = m.get("images")
             if images:
                 out.append({"role": m["role"], "content": f"{self._image_note(images)}\n\n{m['content']}"})
@@ -314,7 +381,7 @@ class Assistant:
         ältere oder fehlende stehen nur als Hinweis im Text."""
         budget = MAX_IMAGES_IN_CONTEXT
         out: list[dict[str, Any]] = []
-        for m in reversed(history):
+        for m in reversed(self._auftrag_notes(history)):
             images = m.get("images") or []
             if not images:
                 out.append(m)
@@ -493,15 +560,26 @@ class Assistant:
         chat = self.chats.get(chat_id)
         if chat is None:
             raise AssistantError(404, "Chat nicht gefunden.")
-        history = self._as_text(self._history(chat))
+        tool = self._tool()
+        history = self._as_text(self._history(chat), keep_auftraege=tool is not None)
         if not any(m["role"] == "assistant" for m in history):
             raise AssistantError(409, "Hier gibt es noch nichts zusammenzufassen.")
         system, system_key = self._system(chat)
-        messages = [*system, *history, {"role": "user", "content": SUMMARY_INSTRUCTION}]
+        instruction = SUMMARY_INSTRUCTION
+        fallback: list[dict[str, Any]] | None = None
+        if tool is not None:
+            # gleiche Systemnachricht wie die Antworten des Chats, damit der Prompt-Cache greift;
+            # bestellen darf Qwen hier nichts (Aufrufe werden verworfen, siehe finish)
+            history = self._with_tools(history)
+            system_key = self._tool_key(system_key, tool)
+            instruction = SUMMARY_INSTRUCTION + SUMMARY_NO_TOOL
+            # Steckt Qwen noch im Bildmodus (ohne Werkzeug): Aufträge als Hinweis, Anweisung am Ende
+            fallback = [*system, *self._as_text(self._history(chat)), {"role": "user", "content": SUMMARY_INSTRUCTION}]
+        messages = [*system, *history, {"role": "user", "content": instruction}]
         cache = CacheUse(
             chat_id=chat_id,
             key=history_key(system_key, history),
-            append_user=SUMMARY_INSTRUCTION,
+            append_user=instruction,
             thinking=False,
         )
         run = Run(kind="summary", chat_id=chat_id)
@@ -512,7 +590,12 @@ class Assistant:
             if stats.get("finish_reason") == "stopped":
                 return {"chat": None}
             summary = answer.strip()
+            if run.tool_raw:
+                # Qwen wollte trotz Anweisung ein Bild bestellen: nichts bestellen, Text davor behalten
+                log.info("Zusammenfassung enthielt einen Werkzeug-Aufruf; er wurde verworfen")
             if not summary:
+                if run.tool_raw:
+                    raise RuntimeError("Qwen wollte ein Bild bestellen statt zusammenzufassen. Versuch es noch einmal.")
                 raise RuntimeError("Qwen hat keine Zusammenfassung geschrieben.")
             new = self.chats.create(
                 f"{old_title} · Fortsetzung",
@@ -524,7 +607,8 @@ class Assistant:
             return {"chat": {"id": new["id"], "title": new["title"], "updated_at": new["updated_at"]}}
 
         self._spawn(
-            run, messages, False, finish, profile="praezise", cache=cache, max_tokens=SUMMARY_MAX_TOKENS
+            run, messages, False, finish, profile="praezise", cache=cache, max_tokens=SUMMARY_MAX_TOKENS,
+            **({"tools": [tool], "tools_fallback": fallback} if tool is not None else {}),
         )
         return run
 
@@ -549,20 +633,35 @@ class Assistant:
                 prefix_thinking = not old_answer
             else:
                 prefix = old_answer
+        # Bilder im Chat: Werkzeug „bild_erzeugen“ (nicht beim „Weiter“, nicht im Bildmodus)
+        tool = self._tool() if mode != "continue" else None
+        fallback: list[dict[str, Any]] | None = None
         vision = any(m.get("images") for m in history)
         if vision and not self.llm.vision:
             # Bilder, aber kein Bildmodus (mehr): Qwen bekommt nur einen Hinweis im Text
             history = self._as_text(history)
             vision = False
         if vision:
+            tool = None
             history = self._vision_history(history)
-        elif mode != "continue" and history and history[-1]["role"] == "user":
-            cache = CacheUse(
-                chat_id=chat_id,
-                key=history_key(system_key, history[:-1]) if len(history) > 1 else None,
-                append_user=history[-1]["content"],
-                thinking=thinking,
-            )
+        else:
+            if tool is not None:
+                # Steckt Qwen beim Start noch im Bildmodus, gilt diese Fassung (ohne Werkzeug)
+                fallback = [*system, *self._auftrag_notes(history)]
+                history = self._with_tools(history)
+                system_key = self._tool_key(system_key, tool)
+            else:
+                history = self._auftrag_notes(history)
+            if mode != "continue" and history and history[-1]["role"] == "user":
+                # Direkt nach einem Bildauftrag kalt rechnen: der gehaltene Cache kennt das Ergebnis
+                # nicht (meist ist er ohnehin weg, weil Qwen für den Render entladen wurde)
+                after_tool = len(history) > 1 and history[-2]["role"] == "tool"
+                cache = CacheUse(
+                    chat_id=chat_id,
+                    key=history_key(system_key, history[:-1]) if len(history) > 1 and not after_tool else None,
+                    append_user=history[-1]["content"],
+                    thinking=thinking,
+                )
         messages = [*system, *history]
         images = flat_images(messages) if vision else []
         run = Run(kind="chat", chat_id=chat_id)
@@ -610,8 +709,47 @@ class Assistant:
             except OSError:
                 log.exception("Abgebrochene Antwort konnte nicht markiert werden")
 
+        # Steht fremder Text im Kontext (angehängte Dokumente, Fundstellen aus deinen Ordnern),
+        # könnte er Qwen zum Bestellen anstiften: Aufrufe werden dann nur Vorschläge, die du
+        # mit einem Klick bestellst. Eingefügter Text in deiner Nachricht zählt als deiner.
+        foreign = any(
+            m.get("role") == "user" and (m.get("documents") or m.get("wissen")) for m in chat.get("messages") or []
+        )
+
+        def order(raw: str) -> tuple[list[dict[str, Any]], int]:
+            """Werkzeug-Aufrufe der Antwort in Entwürfe verwandeln (höchstens MAX_CALLS).
+
+            Gibt die Karten und die Zahl der verworfenen Aufrufe darüber hinaus zurück."""
+            out: list[dict[str, Any]] = []
+            calls = chatwerkzeug.parse_calls(raw)
+            dropped = max(0, len(calls) - chatwerkzeug.MAX_CALLS)
+            if dropped:
+                log.info("Qwen wollte %d Entwürfe in einer Antwort; %d entfallen", len(calls), dropped)
+            for call in calls[: chatwerkzeug.MAX_CALLS]:
+                clean, problem = chatwerkzeug.clean_call(call)
+                if clean is None:
+                    out.append({"job_id": None, "sheet": None, "prompt": str((call.get("arguments") or {}).get("prompt") or ""),
+                                "format": None, "state": "fehler", "error": problem})
+                    continue
+                if foreign:
+                    out.append(chatwerkzeug.proposal(clean))
+                    continue
+                try:
+                    assert self.order_image is not None
+                    out.append(self.order_image(chat_id, clean))
+                except Exception as exc:  # noqa: BLE001 - die Antwort selbst bleibt
+                    log.exception("Entwurf aus dem Chat ließ sich nicht anlegen")
+                    out.append({"job_id": None, "sheet": None, **clean, "state": "fehler",
+                                "error": f"Der Entwurf ließ sich nicht anlegen: {exc}"})
+            return out, dropped
+
         def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
             nonlocal commit_key
+            auftraege: list[dict[str, Any]] = []
+            dropped = 0
+            if tool is not None and cont is None and run.tool_raw and stats.get("finish_reason") != "stopped":
+                # Nur Entwürfe, ohne Nachfrage; gestoppt = nichts bestellen
+                auftraege, dropped = order(run.tool_raw)
             if cont is not None and not answer and not thought:
                 # „Weiter“ ohne neuen Text (gestoppt, bevor Qwen schrieb): Antwort bleibt, wie sie war
                 return {"message": self.chats.update_message(chat_id, cont["id"], {}) if cont.get("id") else cont}
@@ -620,7 +758,7 @@ class Assistant:
                 # Gekürzt: Leerzeichen am Ende behalten, sonst klebt „Weiter“ Wörter zusammen
                 answer = answer.lstrip() if cut else answer.strip()
                 thought = thought.strip()
-                if not answer and not thought:
+                if not answer and not thought and not auftraege:
                     if partial_id is not None:
                         self.chats.remove_message(chat_id, partial_id)
                     return {"message": None}
@@ -642,15 +780,21 @@ class Assistant:
                 "stats": stats,
                 "stopped": stats.get("finish_reason") == "stopped",
             }
+            if auftraege:
+                fields["auftraege"] = auftraege
+            if dropped:
+                fields["auftraege_zu_viele"] = dropped
             msg = None
             if partial_id is not None:
                 msg = self.chats.update_message(chat_id, partial_id, fields, drop=("partial", "interrupted"))
             if msg is None:
                 msg = self.chats.append(chat_id, {"role": "assistant", **fields})
-            if cache is not None and msg is not None and answer and stats.get("finish_reason") != "stopped":
+            if (cache is not None and msg is not None and answer and stats.get("finish_reason") != "stopped"
+                    and not run.tool_raw):
                 # Der Cache enthält jetzt Verlauf + diese Antwort: für die nächste Nachricht bestätigen.
                 # Nach „Stopp“ nicht: Das Backend hat dann womöglich mehr Token gesehen als
-                # gespeichert wurden; die nächste Nachricht rechnet lieber kalt neu.
+                # gespeichert wurden; die nächste Nachricht rechnet lieber kalt neu. Ebenso nach
+                # einem Werkzeug-Aufruf: Dessen Token stehen im Cache, aber nicht im Verlauf.
                 commit_key = history_key(system_key, [*history, {"role": "assistant", "content": answer}])
             if cont is None and msg is not None and self.on_first_answer is not None:
                 if sum(1 for m in history if m["role"] == "user") == 1 and chat.get("auto_title", True):
@@ -678,14 +822,81 @@ class Assistant:
             after=after,
             vision=vision,
             **({"images": images} if images else {}),
+            **({"tools": [tool], "tools_fallback": fallback} if tool is not None else {}),
         )
         return run
 
-    def start_prompt_helper(self, idea: str) -> Run:
+    def start_storyboard(
+        self,
+        sb_id: str,
+        messages: list[dict[str, str]],
+        on_done: Callable[[str, dict[str, Any]], dict[str, Any]],
+        on_fail: Callable[[str], None],
+        max_tokens: int,
+    ) -> Run:
+        """Storyboard planen: Qwen3.6 schreibt die ganze Shotliste in einem Lauf (ohne Denken).
+
+        `on_done(antwort, stats)` speichert die Shots und liefert, was im „done“-Ereignis steht;
+        `on_fail(grund)` markiert das Storyboard (Fehler, Abbruch, Server endet).
+        """
+        if sb_id in self.storyboard_runs:
+            raise AssistantError(409, "Qwen plant dieses Storyboard schon.")
+        run = Run(kind="storyboard", chat_id=sb_id)
+        self.storyboard_runs[sb_id] = run
+
+        def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
+            if stats.get("finish_reason") == "stopped":
+                on_fail("Du hast das Planen gestoppt.")
+                return {"storyboard": None}
+            return on_done(answer, stats)
+
+        def interrupted(answer: str, thought: str, error: str | None) -> None:
+            on_fail(error or "Das Planen ist abgebrochen.")
+
+        self._spawn(run, messages, False, finish, interrupted=interrupted, profile="normal", max_tokens=max_tokens)
+        return run
+
+    def start_bewertung(
+        self,
+        messages: list[dict[str, Any]],
+        on_done: Callable[[str, dict[str, Any]], None],
+        max_tokens: int,
+    ) -> Run:
+        """Nachtschicht: Qwen3.6 sieht einen Entwurf im Bildmodus und bewertet ihn (ohne Denken).
+
+        `on_done(antwort, stats)` bekommt die Antwort, außer bei Stopp oder Fehler.
+        """
+        run = Run(kind="bewertung")
+        self.rating_runs.add(run.id)
+
+        def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
+            if stats.get("finish_reason") != "stopped":
+                on_done(answer, stats)
+            return {}
+
+        self._spawn(run, messages, False, finish, profile="praezise", max_tokens=max_tokens, vision=True,
+                    images=flat_images(messages))
+        task = run.task
+        if task is not None:
+            task.add_done_callback(lambda _t: self.rating_runs.discard(run.id))
+        return run
+
+    def stop_storyboard(self, sb_id: str) -> bool:
+        run = self.storyboard_runs.get(sb_id)
+        if run is None:
+            return False
+        run.request_stop()
+        if run.phase != "generating":
+            # wartet noch auf die Werkbank oder lädt: sofort frei (es wird nichts gespeichert)
+            del self.storyboard_runs[sb_id]
+        return True
+
+    def start_prompt_helper(self, idea: str, context: str = "") -> Run:
+        """`context`: Kontext und Stil eines Projekts (projekte.helper_context), sonst leer."""
         run = Run(kind="prompt")
         messages = [
             {"role": "system", "content": PROMPT_HELPER_SYSTEM},
-            {"role": "user", "content": idea},
+            {"role": "user", "content": f"{context}\n\nIdee: {idea}" if context else idea},
         ]
 
         def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
@@ -901,12 +1112,17 @@ class Assistant:
         thought: list[str] = []
         loaded_now = False
         load_seconds = 0.0
+        fallback_messages = gen.pop("tools_fallback", None)
 
         def waiting_event(info: dict[str, Any]) -> dict[str, Any]:
             reason = info.get("reason") or "Wartet, bis der Bildauftrag fertig ist."
             if info.get("holder") == "bild":
                 # kurz halten: die Modell-Pille sagt schon "Bildmodell aktiv"
-                then = "Verbessern startet danach" if run.kind == "prompt" else "Chat startet danach"
+                then = {
+                    "prompt": "Verbessern startet danach",
+                    "storyboard": "Planen startet danach",
+                    "bewertung": "Bewerten startet danach",
+                }.get(run.kind, "Chat startet danach")
                 reason = f"{reason.rstrip('.')} · {then}"
             return {"reason": reason, "seconds": info.get("seconds"), "holder": info.get("holder")}
 
@@ -982,25 +1198,49 @@ class Assistant:
             if run.stop.is_set():
                 end_stopped()
                 return
+            if gen.get("tools") and self.llm.mode == "vision":
+                # Qwen steckt (kurzer Text-Chat) noch im Bildmodus: dort gibt es kein Werkzeug
+                gen["tools"] = None
+                gen["cache"] = None
+                if fallback_messages is not None:
+                    messages = fallback_messages
+            tool_filter = chatwerkzeug.ToolCallFilter() if gen.get("tools") else None
+            announced = False
             run.phase = "generating"
             stats: dict[str, Any] = {}
             last_save = time.monotonic()
             dirty = False
+
+            def show(text: str) -> None:
+                nonlocal dirty
+                if text:
+                    answer.append(text)
+                    run.emit("token", {"text": text})
+                    dirty = True
+
             async for kind, data in self.llm.generate(messages, thinking, run.stop, **gen):
                 if kind == "thinking":
                     thought.append(data)
                     run.emit("thinking", {"text": data})
                     dirty = True
                 elif kind == "token":
-                    answer.append(data)
-                    run.emit("token", {"text": data})
-                    dirty = True
+                    if tool_filter is None:
+                        show(data)
+                    else:
+                        show(tool_filter.feed(data))
+                        if tool_filter.started and not announced and run.kind == "chat":
+                            announced = True
+                            # Die Oberfläche zeigt „Bestellt einen Entwurf …“, bis die Antwort endet
+                            run.emit("werkzeug", {"name": chatwerkzeug.TOOL_NAME})
                 elif kind == "stats":
                     stats = data
                 if save_partial is not None and dirty and time.monotonic() - last_save >= self.partial_save_seconds:
                     save_partial("".join(answer), "".join(thought))
                     last_save = time.monotonic()
                     dirty = False
+            if tool_filter is not None:
+                show(tool_filter.flush())
+                run.tool_raw = tool_filter.raw
             result = finish("".join(answer), "".join(thought), stats)
             # „Weiter“: die Oberfläche bekommt die zusammengeführten Messwerte der ganzen Antwort
             run.emit("done", {"stats": result.pop("_stats", stats), **result})
@@ -1041,6 +1281,8 @@ class Assistant:
                 del self.chat_runs[run.chat_id]
             if run.chat_id and self.summary_runs.get(run.chat_id) is run:
                 del self.summary_runs[run.chat_id]
+            if run.chat_id and self.storyboard_runs.get(run.chat_id) is run:
+                del self.storyboard_runs[run.chat_id]
             run.close()
             self._remember(run)
 

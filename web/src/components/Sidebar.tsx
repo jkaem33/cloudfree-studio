@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Command, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Settings, Sparkles, SquarePen, Star, Trash2, X, Zap } from 'lucide-react'
+import { CircleAlert, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Settings, Sparkles, SquarePen, Star, Trash2, X, Zap } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, integer, isActive, type GalleryFilter } from '../lib/format'
@@ -8,6 +8,9 @@ import { EngineSettings } from './EngineSettings'
 import { SecurityStatus } from './SecurityStatus'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
 import { BetriebRow } from './Betrieb'
+import { StoryboardNav } from './Gross'
+import { NachtschichtNav } from './Nachtschicht'
+import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projekte'
 import { ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, openPalette, openSettings, usePresence, useToast } from './ui'
 
 export type Mode = 'chat' | 'bild'
@@ -31,6 +34,14 @@ interface Props {
   onFilter: (f: GalleryFilter) => void
   /** "In Arbeit" row: show that job's tile in the feed. */
   onShowJob: (id: string) => void
+  /** Storyboards (Bild mode): the open one, and how to open one (null = new). */
+  storyboardOpen?: boolean
+  storyboardId?: string | null
+  onOpenStoryboard?: (id: string | null) => void
+  /** Night shift (Bild mode): the open one, and how to open one (null = plan a new one). */
+  nachtschichtOpen?: boolean
+  nachtschichtId?: string | null
+  onOpenNachtschicht?: (id: string | null) => void
 }
 
 export function Sidebar(props: Props) {
@@ -62,6 +73,7 @@ export function Sidebar(props: Props) {
           )}
         </div>
         {showSwitch && <ModeSwitch mode={mode} onMode={onMode} instant={instantSwitch} aside={settingsOpen} />}
+        <ProjektSwitch />
       </div>
       {mode === 'chat' ? <ChatNav {...props} /> : <ImageNav {...props} />}
       <div className="sidebar__foot">
@@ -140,22 +152,27 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   const [renaming, setRenaming] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [moving, setMoving] = useState<string | null>(null)
   const deletingChat = chats.chats.find((c) => c.id === deleting)
+  const movingChat = chats.chats.find((c) => c.id === moving)
+  // the active project shows only its chats (the search still looks through all)
+  const { projekt } = useActiveProjekt()
+  const visible = projekt ? chats.chats.filter((c) => c.projekt_id === projekt.id) : chats.chats
   const search = useChatSearch(mode === 'chat')
   const resultsId = useId()
 
   // "Angeheftet" first, then the fixed order Heute, Gestern, Diese Woche, Älter, newest first
   // inside each; a chat with a broken date lands in "Älter" instead of opening a second group
   const byDate = (a: { updated_at: string }, b: { updated_at: string }) => dateValue(b.updated_at) - dateValue(a.updated_at)
-  const pinned = chats.chats.filter((c) => c.pinned).sort(byDate)
+  const pinned = visible.filter((c) => c.pinned).sort(byDate)
   const groups = [
     { label: 'Angeheftet', items: pinned },
     ...CHAT_GROUPS.map((label) => ({
       label,
-      items: chats.chats.filter((c) => !c.pinned && chatGroup(c.updated_at) === label).sort(byDate),
+      items: visible.filter((c) => !c.pinned && chatGroup(c.updated_at) === label).sort(byDate),
     })),
   ].filter((g) => g.items.length > 0)
-  const listLabel = chats.chatsLoaded && chats.chats.length === 0 ? 'chats-label' : undefined
+  const listLabel = chats.chatsLoaded && visible.length === 0 ? 'chats-label' : undefined
   const showSearch = chats.chatsLoaded && chats.chats.length > 0
 
   return (
@@ -203,8 +220,12 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
               </button>
             </div>
           )}
-          {chats.chatsLoaded && chats.chats.length === 0 && (
-            <p className="sidebar__empty">Noch keine Chats. Deine Unterhaltungen erscheinen hier.</p>
+          {chats.chatsLoaded && visible.length === 0 && (
+            <p className="sidebar__empty">
+              {projekt
+                ? `Noch keine Chats in „${projekt.name}“. Ein neuer Chat gehört automatisch dazu, und Qwen kennt den Projektkontext.`
+                : 'Noch keine Chats. Deine Unterhaltungen erscheinen hier.'}
+            </p>
           )}
           <BrokenChats />
           {groups.map((g) => (
@@ -263,6 +284,10 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                           setMenuFor(null)
                           setRenaming(c.id)
                         }}
+                        onProject={() => {
+                          setMenuFor(null)
+                          setMoving(c.id)
+                        }}
                         onDelete={() => {
                           setMenuFor(null)
                           setDeleting(c.id)
@@ -277,6 +302,16 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
         </div>
       )}
 
+      <ProjektPicker
+        open={!!moving}
+        title={`„${movingChat?.title || 'Neuer Chat'}“ in ein Projekt`}
+        current={movingChat?.projekt_id ?? null}
+        chatIds={moving ? [moving] : []}
+        onClose={() => setMoving(null)}
+        onDone={(pid) => {
+          if (moving) chats.setProjekt(moving, pid)
+        }}
+      />
       <ConfirmDialog
         open={!!deleting}
         title="Chat löschen?"
@@ -305,7 +340,18 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   )
 }
 
-function ImageNav({ onNewImage, filter, onFilter, onShowJob }: Props) {
+function ImageNav({
+  onNewImage,
+  filter,
+  onFilter,
+  onShowJob,
+  storyboardOpen,
+  storyboardId,
+  onOpenStoryboard,
+  nachtschichtOpen,
+  nachtschichtId,
+  onOpenNachtschicht,
+}: Props) {
   const { gallery, status } = useStudio()
   // counts come from the server over the whole gallery (not only the loaded pages)
   const c = gallery.counts
@@ -346,8 +392,8 @@ function ImageNav({ onNewImage, filter, onFilter, onShowJob }: Props) {
                 <li key={v.value}>
                   <button
                     type="button"
-                    className={cx('nav-item', filter === v.value && 'is-on')}
-                    aria-pressed={filter === v.value}
+                    className={cx('nav-item', filter === v.value && !storyboardOpen && !nachtschichtOpen && 'is-on')}
+                    aria-pressed={filter === v.value && !storyboardOpen && !nachtschichtOpen}
                     onClick={() => onFilter(v.value)}
                   >
                     {v.icon}
@@ -359,12 +405,16 @@ function ImageNav({ onNewImage, filter, onFilter, onShowJob }: Props) {
             })}
           </ul>
         </section>
+        {onOpenStoryboard && <StoryboardNav open={!!storyboardOpen} activeId={storyboardId ?? null} onOpen={onOpenStoryboard} />}
+        {onOpenNachtschicht && (
+          <NachtschichtNav open={!!nachtschichtOpen} activeId={nachtschichtId ?? null} onOpen={onOpenNachtschicht} />
+        )}
       </div>
     </>
   )
 }
 
-const MENU_H = 124
+const MENU_H = 160
 
 function ChatMenu({
   open,
@@ -373,6 +423,7 @@ function ChatMenu({
   pinned,
   onPin,
   onRename,
+  onProject,
   onDelete,
 }: {
   open: boolean
@@ -381,6 +432,7 @@ function ChatMenu({
   pinned: boolean
   onPin: () => void
   onRename: () => void
+  onProject: () => void
   onDelete: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -477,6 +529,9 @@ function ChatMenu({
           </button>
           <button type="button" role="menuitem" className="menu__item" onClick={onRename}>
             <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /> Umbenennen
+          </button>
+          <button type="button" role="menuitem" className="menu__item" onClick={onProject}>
+            <FolderInput width={15} height={15} strokeWidth={1.75} aria-hidden /> In ein Projekt …
           </button>
           <button type="button" role="menuitem" className="menu__item menu__item--danger" onClick={onDelete}>
             <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden /> Löschen …

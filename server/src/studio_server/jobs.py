@@ -64,9 +64,13 @@ TERMINAL_STATES = {DONE, FAILED, CANCELLED}
 # Was „Erneut“ von einem Auftrag übernimmt (alles, was das Bild bestimmt)
 RETRY_KEYS = ("art", "prompt", "prompt_raw", "prompt_scene", "preset", "run_preset", "width", "height", "steps",
               "strength", "model", "source_image_id", "vorlage", "mask_id", "references", "upscale", "figuren",
-              "anweisung", "seed", "parent_id", "group", "group_index", "group_size")
+              "anweisung", "seed", "parent_id", "group", "group_index", "group_size", "projekt_id", "projekt_stil")
 
 RECENT_LIMIT = 20
+# Herkunft eines Auftrags (Chat-Werkzeug, Storyboard, Projekt, Nachtschicht): steht am Auftrag und am Bild
+ORIGIN_KEYS = ("chat_id", "storyboard_id", "shot_id", "projekt_id", "nachtschicht_id")
+# Aufträge, an deren Prompt der Bildstil eines Projekts gehört (Bearbeiten/Retusche sind Anweisungen)
+STYLE_ARTS = ("text", "vorlage", "verfeinern")
 KEEP_TERMINAL = 500
 MAX_SEED = 2**32 - 1
 
@@ -154,6 +158,10 @@ class JobManager:
         # Kleine Modelle (Helfer, Diktat) entladen, wenn ein Render auf Speicher wartet.
         # Liefert True, wenn etwas entladen wurde (dann wird sofort neu gemessen).
         self.free_small_models: Callable[[], Awaitable[bool]] | None = None
+        # Bildstil eines Projekts (projekte.py setzt das): Projekt-Id -> Stil oder None
+        self.project_style: Callable[[str], str | None] | None = None
+        # Beobachter für Aufträge aus dem Chat oder einem Storyboard (bei jeder gespeicherten Änderung)
+        self.watchers: list[Callable[[dict[str, Any]], None]] = []
         # Gesundheit des Workers: "idle" (wartet auf Arbeit), "sleeping", "working"
         self.worker_state = "stopped"
         self.worker_heartbeat: float | None = None
@@ -351,6 +359,13 @@ class JobManager:
 
     # ---- Ereignisse -------------------------------------------------------
     def _publish(self, job: dict[str, Any], save: bool = True) -> None:
+        if save and self.watchers and any(job.get(k) for k in ORIGIN_KEYS):
+            # Chat-Karte und Storyboard merken sich den Stand ihrer Aufträge
+            for watch in list(self.watchers):
+                try:
+                    watch(job)
+                except Exception:  # noqa: BLE001 - der Auftrag selbst geht vor
+                    log.exception("Beobachter des Auftrags %s fehlgeschlagen", job.get("sheet"))
         if save:
             try:
                 self._save()
@@ -403,7 +418,10 @@ class JobManager:
         anweisung: str | None = None,
         prompt_scene: str | None = None,
         prompt_raw: str | None = None,
+        origin: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Neuer Auftrag. `origin`: woher er kommt ({"chat_id"} aus dem Chat-Werkzeug,
+        {"storyboard_id", "shot_id"} aus einem Storyboard); steht am Auftrag und am Bild."""
         if preset not in PRESETS:
             raise JobError(422, "Unbekannte Qualität. Erlaubt: entwurf, final.")
         if spaeter is not None and spaeter not in LATER_MODES:
@@ -427,7 +445,38 @@ class JobManager:
             spec["prompt_scene"] = prompt_scene
         if prompt_raw and not spec.get("prompt_raw"):
             spec["prompt_raw"] = prompt_raw
+        origin = dict(origin or {})
+        if not origin.get("projekt_id") and spec.get("source_image_id"):
+            # Final, Bearbeitung, Hochskalieren: das Projekt des Ausgangsbildes
+            source = self.images.get(spec["source_image_id"])
+            if source and source.get("projekt_id"):
+                origin["projekt_id"] = source["projekt_id"]
+        for key in ORIGIN_KEYS:
+            if origin.get(key):
+                spec[key] = str(origin[key])
+        self._apply_project_style(spec)
         return self._enqueue(spec, seed=int(seed) & MAX_SEED, parent_id=parent_id, spaeter=spaeter)
+
+    def _apply_project_style(self, spec: dict[str, Any]) -> None:
+        """Bildstil des Projekts an den Prompt hängen (`prompt_raw` behält den getippten Prompt)."""
+        from .projekte import with_style
+
+        pid = spec.get("projekt_id")
+        if not pid or spec.get("art", "text") not in STYLE_ARTS or self.project_style is None:
+            return
+        try:
+            stil = self.project_style(str(pid))
+        except Exception:  # noqa: BLE001 - ohne Stil rechnen ist besser als gar nicht
+            log.exception("Projektstil ließ sich nicht lesen")
+            stil = None
+        if not stil:
+            spec.pop("projekt_stil", None)
+            return
+        styled = with_style(spec["prompt"], stil)
+        if styled != spec["prompt"]:
+            spec.setdefault("prompt_raw", spec["prompt"])
+            spec["prompt"] = styled
+        spec["projekt_stil"] = stil
 
     def _enqueue(self, spec: dict[str, Any], *, seed: int, parent_id: str | None,
                  spaeter: str | None) -> dict[str, Any]:
@@ -549,6 +598,11 @@ class JobManager:
                         for f in found]
                 spec["references"] = [r for r in spec.get("references", []) if r] + [r for r in refs if r["vorlage_id"]]
                 spec["figuren"] = [f["name"] for f in found]
+                # Konsistente Figuren: fester Seed der ersten Figur, die einen hat (ein Seed im
+                # Auftrag selbst geht vor). Bei Verfeinern bleibt der Seed des Entwurfs.
+                fixed = _figure_seed(found)
+                if fixed is not None and art != "verfeinern":
+                    spec["seed"] = fixed
         if len(spec.get("references") or []) > 3:
             raise JobError(422, "Höchstens drei Referenzbilder pro Auftrag.")
         return spec
@@ -607,6 +661,11 @@ class JobManager:
                 spec["references"] = refs
             else:
                 spec.pop("references", None)
+        if spec.get("projekt_stil") and art in STYLE_ARTS:
+            # Stil wie beim ersten Mal (auch wenn das Projekt ihn inzwischen geändert hat)
+            from .projekte import with_style
+
+            spec["prompt"] = with_style(spec["prompt"], spec["projekt_stil"])
         missing = self._missing_input(spec)
         if missing is not None:
             raise JobError(409, missing)
@@ -622,6 +681,12 @@ class JobManager:
         """
         if not 2 <= int(count) <= MAX_VARIANTS:
             raise JobError(422, f"Varianten: 2 bis {MAX_VARIANTS}.")
+        if seed is None and self.figuren is not None and "@" in str(kw.get("prompt") or ""):
+            # Varianten einer Figur starten bei ihrem festen Seed (s…s+3)
+            try:
+                seed = _figure_seed(self.figuren.resolve(str(kw["prompt"]))[1])
+            except Exception:  # noqa: BLE001 - zu viele Figuren meldet create() gleich selbst
+                seed = None
         base = secrets.randbelow(MAX_SEED + 1) if seed is None else int(seed)
         group = {"id": "g-" + secrets.token_hex(6), "size": int(count)}
         jobs = []
@@ -671,7 +736,7 @@ class JobManager:
         return job
 
     def promote(self, job_id: str, spaeter: str | None = None, art: str = "verfeinern",
-                strength: float | None = None) -> dict[str, Any]:
+                strength: float | None = None, origin: dict[str, Any] | None = None) -> dict[str, Any]:
         """Final aus einem Entwurf: standardmäßig als Verfeinerung des Entwurfsbildes (img2img).
 
         art="text" rechnet frei neu (Basismodell, 40 Schritte, anderes Bild).
@@ -688,7 +753,7 @@ class JobManager:
                                     "„Frei neu rechnen“ geht sofort.")
             return self.create(prompt=prompt, preset="final", width=src["width"], height=src["height"],
                                seed=src["seed"], parent_id=src["id"], spaeter=spaeter, art="verfeinern",
-                               strength=strength, source_image_id=image_id)
+                               strength=strength, source_image_id=image_id, origin=origin)
         if art != "text":
             raise JobError(422, "Final geht als Verfeinerung oder frei.")
         return self.create(
@@ -699,6 +764,7 @@ class JobManager:
             seed=src["seed"],
             parent_id=src["id"],
             spaeter=spaeter,
+            origin={**({"projekt_id": src["projekt_id"]} if src.get("projekt_id") else {}), **(origin or {})},
         )
 
     def set_later(self, job_id: str, spaeter: str | None) -> dict[str, Any]:
@@ -1380,7 +1446,7 @@ class JobManager:
             "art": art,
         }
         for key in ("strength", "source_image_id", "group", "group_index", "group_size", "figuren", "anweisung",
-                    "prompt_raw", "prompt_scene"):
+                    "prompt_raw", "prompt_scene", *ORIGIN_KEYS):
             if job.get(key) is not None:
                 meta[key] = job[key]
         if job.get("vorlage"):
@@ -1436,6 +1502,15 @@ class JobManager:
                     self.bus.publish("job", self.view(job))
         except asyncio.CancelledError:
             pass
+
+
+def _figure_seed(found: list[dict[str, Any]]) -> int | None:
+    """Fester Seed der ersten gefundenen Figur, die „gleicher Seed“ an hat."""
+    for f in found:
+        seed = f.get("seed")
+        if f.get("fester_seed", True) and isinstance(seed, int) and not isinstance(seed, bool):
+            return int(seed) & MAX_SEED
+    return None
 
 
 def timing_kind(job: dict[str, Any]) -> str:

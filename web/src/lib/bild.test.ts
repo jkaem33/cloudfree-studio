@@ -22,6 +22,12 @@ describe('gallery views on the client (mirror of the server filters)', () => {
     expect(matchesView(img(), 'favoriten')).toBe(false)
     expect(matchesView(img(), 'papierkorb')).toBe(false)
   })
+  it('keeps only the active project\'s images (null = all projects)', () => {
+    expect(matchesView(img({ projekt_id: 'p-0123456789' }), 'alle', '', 'p-0123456789')).toBe(true)
+    expect(matchesView(img(), 'alle', '', 'p-0123456789')).toBe(false)
+    expect(matchesView(img({ projekt_id: 'p-aaaaaaaaaa' }), 'alle', '', 'p-0123456789')).toBe(false)
+    expect(matchesView(img({ projekt_id: 'p-aaaaaaaaaa' }), 'alle', '', null)).toBe(true)
+  })
   it('searches with and without umlauts, all words, instruction and figures too', () => {
     expect(matchesView(img(), 'alle', 'brücke')).toBe(true)
     expect(matchesView(img(), 'alle', 'bruecke')).toBe(true)

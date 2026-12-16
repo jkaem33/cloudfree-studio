@@ -4,13 +4,14 @@
  * the trash keeps everything, and the toast offers "Rückgängig" like in the viewer.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleCheck, Grid2x2, ImageIcon, Maximize2, PencilLine, Sparkles, Star, StarOff, Trash2, X } from 'lucide-react'
+import { CircleCheck, FolderInput, Grid2x2, ImageIcon, Maximize2, PencilLine, Sparkles, Star, StarOff, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { StudioImage } from '../api/types'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import { REFINE, SIZES, approx, expectedKind, isActive } from '../lib/format'
 import { bilder } from '../lib/palette'
 import { IconButton, Kbd, MOD, Spinner, cx, useToast } from './ui'
+import { ProjektPicker } from './Projekte'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 
@@ -376,7 +377,11 @@ export function SelectionBar({
   const { gallery } = useStudio()
   const bulk = useBulkActions()
   const [busy, setBusy] = useState<'fav' | 'unfav' | 'trash' | null>(null)
+  const [moving, setMoving] = useState(false)
   const favs = ids.filter((id) => gallery.images.find((i) => i.id === id)?.favorit).length
+  // the project the selection is in now (undefined: mixed)
+  const projekte = new Set(ids.map((id) => gallery.images.find((i) => i.id === id)?.projekt_id ?? null))
+  const current = projekte.size === 1 ? [...projekte][0] : undefined
   const run = async (what: 'fav' | 'unfav' | 'trash') => {
     setBusy(what)
     try {
@@ -409,6 +414,10 @@ export function SelectionBar({
           {busy === 'unfav' ? <Spinner size={14} /> : <StarOff {...ICON} />}
           Kein Favorit
         </button>
+        <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy} onClick={() => setMoving(true)}>
+          <FolderInput {...ICON} />
+          Ins Projekt …
+        </button>
         <button type="button" className="btn btn--ghost-danger btn--sm" disabled={!!busy} onClick={() => run('trash')}>
           {busy === 'trash' ? <Spinner size={14} /> : <Trash2 {...ICON} />}
           In den Papierkorb
@@ -418,6 +427,14 @@ export function SelectionBar({
           <X width={16} height={16} aria-hidden />
         </IconButton>
       </div>
+      <ProjektPicker
+        open={moving}
+        title={ids.length === 1 ? '1 Bild in ein Projekt' : `${ids.length.toLocaleString('de-DE')} Bilder in ein Projekt`}
+        current={current}
+        imageIds={ids}
+        onClose={() => setMoving(false)}
+        onDone={() => onClear()}
+      />
     </div>
   )
 }

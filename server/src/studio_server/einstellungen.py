@@ -14,6 +14,8 @@ hier bewusst nicht einstellbar (SPEC „Bild-Engine“).
 - `bilder_beschreiben`: im Leerlauf deutsche Beschreibungen und Schlagwörter für die
   Galerie schreiben (Helfer-Modell); False = pausiert.
 - `wissen_indizieren`: im Leerlauf die freigegebenen Ordner indizieren; False = pausiert.
+- `bilder_im_chat`: Qwen darf im Chat selbst Entwürfe bestellen (Werkzeug „bild_erzeugen“);
+  False = Qwen bekommt das Werkzeug nicht.
 """
 
 from __future__ import annotations
@@ -38,9 +40,11 @@ DEFAULTS: dict[str, Any] = {
     # Leerlauf-Arbeit (Paket Wissen): an, bis du sie pausierst
     "bilder_beschreiben": True,
     "wissen_indizieren": True,
+    # Große Ideen: Bilder direkt im Chat
+    "bilder_im_chat": True,
 }
 # Schalter (true/false) statt Auswahl
-BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren")
+BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren", "bilder_im_chat")
 
 
 class EinstellungenError(ValueError):

@@ -1,0 +1,516 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ChevronDown, FolderOpen, FolderPlus, Pencil, Trash2, X } from 'lucide-react'
+import { api } from '../api/client'
+import type { Projekt, ProjektInput } from '../api/types'
+import { errorText, useStudio } from '../state/studio'
+import { PROJEKT_EVENT } from '../lib/projekt'
+import { integer } from '../lib/format'
+import { MenuButton, type MenuEntry } from './ChatExtras'
+import { ErrorNote, IconButton, Spinner, cx, useToast } from './ui'
+
+/* ---------- list of projects (server), reloaded on server events ---------- */
+
+let cache: Projekt[] | null = null
+
+export function useProjekte(): {
+  list: Projekt[] | null
+  reload: () => Promise<void>
+} {
+  const [list, setList] = useState<Projekt[] | null>(cache)
+  const reload = useCallback(async () => {
+    try {
+      const next = await api.projekte()
+      cache = next
+      setList(next)
+    } catch {
+      // keep what we know; null stays "unknown" (an active project must not be reset by a hiccup)
+    }
+  }, [])
+  useEffect(() => {
+    void reload()
+    const on = () => void reload()
+    window.addEventListener(PROJEKT_EVENT, on)
+    return () => window.removeEventListener(PROJEKT_EVENT, on)
+  }, [reload])
+  return { list, reload }
+}
+
+export function projekteChanged() {
+  window.dispatchEvent(new CustomEvent(PROJEKT_EVENT))
+}
+
+const counts = (p: Projekt) => {
+  const parts = []
+  if (p.chats) parts.push(p.chats === 1 ? '1 Chat' : `${integer(p.chats)} Chats`)
+  if (p.bilder) parts.push(p.bilder === 1 ? '1 Bild' : `${integer(p.bilder)} Bilder`)
+  return parts.join(' · ') || 'Noch leer'
+}
+
+/** The active project, or null. Resets a project that no longer exists (only after a successful load). */
+export function useActiveProjekt(): {
+  projekt: Projekt | null
+  id: string | null
+  list: Projekt[] | null
+} {
+  const { view, setView } = useStudio()
+  const { list } = useProjekte()
+  const projekt = view.projekt ? (list?.find((p) => p.id === view.projekt) ?? null) : null
+  useEffect(() => {
+    if (list && view.projekt && !list.some((p) => p.id === view.projekt)) setView({ projekt: null })
+  }, [list, view.projekt, setView])
+  return { projekt, id: view.projekt, list }
+}
+
+/* ---------- sidebar: switch the active project ---------- */
+
+export function ProjektSwitch() {
+  const { setView } = useStudio()
+  const { projekt, list } = useActiveProjekt()
+  const [dialog, setDialog] = useState<{ edit: Projekt | null } | null>(null)
+  const items: MenuEntry[] = [
+    {
+      key: 'alle',
+      label: 'Alle Projekte',
+      checked: !projekt,
+      onSelect: () => setView({ projekt: null }),
+    },
+    ...(list ?? []).map((p) => ({
+      key: p.id,
+      label: (
+        <span className="pj-menu__label">
+          <span className="pj-menu__name">{p.name}</span>
+          <span className="sr-only">, </span>
+          <span className="pj-menu__meta">{counts(p)}</span>
+        </span>
+      ),
+      checked: projekt?.id === p.id,
+      onSelect: () => setView({ projekt: p.id }),
+    })),
+    {
+      key: 'neu',
+      label: 'Neues Projekt …',
+      icon: <FolderPlus width={16} height={16} strokeWidth={1.75} aria-hidden />,
+      separated: true,
+      onSelect: () => setDialog({ edit: null }),
+    },
+  ]
+  if (projekt)
+    items.push({
+      key: 'bearbeiten',
+      label: `„${projekt.name}“ bearbeiten …`,
+      icon: <Pencil width={16} height={16} strokeWidth={1.75} aria-hidden />,
+      onSelect: () => setDialog({ edit: projekt }),
+    })
+  return (
+    <>
+      <MenuButton
+        label={projekt ? `Projekt: ${projekt.name}` : 'Projekt: Alle Projekte'}
+        title={projekt ? `Projekt „${projekt.name}“ · Chats, Bilder und Stil gebündelt` : 'Projekt wählen'}
+        className={cx('projekt-switch', projekt && 'is-on')}
+        items={items}
+      >
+        <FolderOpen width={16} height={16} strokeWidth={1.75} aria-hidden className="projekt-switch__icon" />
+        <span className="projekt-switch__name">{projekt ? projekt.name : 'Alle Projekte'}</span>
+        <ChevronDown width={14} height={14} strokeWidth={1.75} aria-hidden className="projekt-switch__chev" />
+      </MenuButton>
+      <ProjektDialog
+        open={!!dialog}
+        projekt={dialog?.edit ?? null}
+        onClose={() => setDialog(null)}
+        onSaved={(p, created) => {
+          setDialog(null)
+          projekteChanged()
+          if (created) setView({ projekt: p.id })
+        }}
+        onDeleted={() => {
+          setDialog(null)
+          setView({ projekt: null })
+          projekteChanged()
+        }}
+      />
+    </>
+  )
+}
+
+/** A small tag next to a pane title: the project this view belongs to (with its style as tooltip). */
+export function ProjektTag({ projekt }: { projekt: Projekt | null }) {
+  if (!projekt) return null
+  return (
+    <span
+      className="projekt-tag"
+      title={projekt.stil ? `Projekt „${projekt.name}“ · Bildstil: ${projekt.stil}` : `Projekt „${projekt.name}“`}
+    >
+      <FolderOpen width={13} height={13} strokeWidth={1.75} aria-hidden />
+      <span className="projekt-tag__name">{projekt.name}</span>
+    </span>
+  )
+}
+
+/* ---------- create / edit ---------- */
+
+const EMPTY: ProjektInput = { name: '', kontext: '', stil: '' }
+
+export function ProjektDialog({
+  open,
+  projekt,
+  onClose,
+  onSaved,
+  onDeleted,
+}: {
+  open: boolean
+  /** null: a new project */
+  projekt: Projekt | null
+  onClose: () => void
+  onSaved: (p: Projekt, created: boolean) => void
+  onDeleted: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const ids = {
+    title: useId(),
+    kontext: useId(),
+    stil: useId(),
+    stilHint: useId(),
+    kontextHint: useId(),
+  }
+  const [draft, setDraft] = useState<ProjektInput>(EMPTY)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [askDelete, setAskDelete] = useState(false)
+  const [askDiscard, setAskDiscard] = useState(false)
+  const discardId = useId()
+  const initial = projekt ? { name: projekt.name, kontext: projekt.kontext, stil: projekt.stil } : EMPTY
+  const dirty = draft.name !== initial.name || draft.kontext !== initial.kontext || draft.stil !== initial.stil
+  // Esc, click beside, X, Abbrechen: typed text is never dropped silently
+  const requestClose = () => {
+    if (dirty && !busy) setAskDiscard(true)
+    else onClose()
+  }
+
+  useEffect(() => {
+    const d = ref.current
+    if (!d) return
+    if (open && !d.open) {
+      setDraft(projekt ? { name: projekt.name, kontext: projekt.kontext, stil: projekt.stil } : EMPTY)
+      setError(null)
+      setAskDelete(false)
+      setAskDiscard(false)
+      d.showModal()
+      requestAnimationFrame(() => nameRef.current?.focus())
+    }
+    if (!open && d.open) d.close()
+  }, [open, projekt])
+
+  const save = async () => {
+    if (!draft.name.trim() || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const saved = projekt ? await api.patchProjekt(projekt.id, draft) : await api.createProjekt(draft)
+      onSaved(saved, !projekt)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    if (!projekt) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.deleteProjekt(projekt.id)
+      onDeleted()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      className="confirm pj-dialog"
+      aria-labelledby={ids.title}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (askDelete) setAskDelete(false)
+        else if (askDiscard) setAskDiscard(false)
+        else requestClose()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.stopPropagation()
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) requestClose()
+      }}
+    >
+      <form
+        className="pj-form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save()
+        }}
+      >
+        <header className="pj-form__head">
+          <h2 id={ids.title} className="confirm__title">
+            {projekt ? 'Projekt bearbeiten' : 'Neues Projekt'}
+          </h2>
+          <IconButton label="Schließen" size="sm" onClick={requestClose}>
+            <X width={16} height={16} aria-hidden />
+          </IconButton>
+        </header>
+        {askDiscard && (
+          <div className="cs-discard" role="group" aria-labelledby={discardId}>
+            <p id={discardId} className="cs-discard__text">
+              Änderungen verwerfen?
+            </p>
+            <button type="button" className="btn btn--ghost btn--sm" autoFocus onClick={() => setAskDiscard(false)}>
+              Weiter bearbeiten
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger btn--sm"
+              onClick={() => {
+                setAskDiscard(false)
+                onClose()
+              }}
+            >
+              Verwerfen
+            </button>
+          </div>
+        )}
+        <p className="pj-form__lead">
+          Ein Projekt bündelt Chats, Bilder und einen Bildstil. Was du hier über das Projekt schreibst, bekommt Qwen in jedem Chat des
+          Projekts mit.
+        </p>
+        <label className="cs-field">
+          <span className="field__label">Name</span>
+          <input
+            ref={nameRef}
+            className="input"
+            value={draft.name}
+            maxLength={60}
+            required
+            placeholder="z. B. Hochzeit Lea"
+            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+          />
+        </label>
+        <div className="cs-field">
+          <label className="field__label" htmlFor={ids.kontext}>
+            Was Qwen wissen soll <span className="field__opt">(optional)</span>
+          </label>
+          <textarea
+            id={ids.kontext}
+            className="input cs-textarea"
+            value={draft.kontext}
+            maxLength={4000}
+            rows={6}
+            aria-describedby={ids.kontextHint}
+            placeholder="Worum es geht, wer beteiligt ist, Termine, Farben, was Qwen beachten soll."
+            onChange={(e) => setDraft({ ...draft, kontext: e.target.value })}
+          />
+          <p className="sb-hint" id={ids.kontextHint}>
+            <span>Geht in jedem Chat des Projekts an Qwen und an den Prompt-Helfer.</span>
+            <span className="sb-hint__count">{integer(draft.kontext.length)} / 4.000</span>
+          </p>
+        </div>
+        <div className="cs-field">
+          <label className="field__label" htmlFor={ids.stil}>
+            Bildstil <span className="field__opt">(optional, englisch)</span>
+          </label>
+          <input
+            id={ids.stil}
+            className="input"
+            lang="en"
+            value={draft.stil}
+            maxLength={300}
+            aria-describedby={ids.stilHint}
+            placeholder="z. B. soft watercolor, sage green and cream palette"
+            onChange={(e) => setDraft({ ...draft, stil: e.target.value })}
+          />
+          <p className="sb-hint" id={ids.stilHint}>
+            Kommt an jeden Bild-Prompt in diesem Projekt, auch an Finals und Nachtschicht-Entwürfe.
+          </p>
+        </div>
+        {error && <ErrorNote>{error}</ErrorNote>}
+        {askDelete && projekt ? (
+          <div className="cs-discard" role="group" aria-label="Projekt löschen?">
+            <p className="cs-discard__text">
+              {projekt.chats || projekt.bilder
+                ? `„${projekt.name}“ löschen? ${counts(projekt)} bleiben erhalten und gehören dann zu keinem Projekt mehr.`
+                : `„${projekt.name}“ löschen? Es gehören noch keine Chats oder Bilder dazu.`}
+            </p>
+            <button type="button" className="btn btn--ghost btn--sm" autoFocus onClick={() => setAskDelete(false)}>
+              Nein
+            </button>
+            <button type="button" className="btn btn--danger btn--sm" disabled={busy} onClick={() => void remove()}>
+              Löschen
+            </button>
+          </div>
+        ) : (
+          <div className="pj-form__actions">
+            {projekt && (
+              <button type="button" className="btn btn--ghost-danger btn--sm pj-form__delete" onClick={() => setAskDelete(true)}>
+                <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
+                Projekt löschen …
+              </button>
+            )}
+            {projekt && <span className="pj-form__counts">{counts(projekt)}</span>}
+            <button type="button" className="btn btn--secondary" onClick={requestClose}>
+              Abbrechen
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={busy || !draft.name.trim()}>
+              {busy && <Spinner size={14} />}
+              {projekt ? 'Speichern' : 'Projekt anlegen'}
+            </button>
+          </div>
+        )}
+      </form>
+    </dialog>
+  )
+}
+
+/* ---------- move chats or images into a project ---------- */
+
+export function ProjektPicker({
+  open,
+  title,
+  current,
+  chatIds,
+  imageIds,
+  onClose,
+  onDone,
+}: {
+  open: boolean
+  title: string
+  /** The project the items are in now (null: none, undefined: mixed). */
+  current: string | null | undefined
+  chatIds?: string[]
+  imageIds?: string[]
+  onClose: () => void
+  onDone?: (projektId: string | null) => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const name = useId()
+  const { list } = useProjekte()
+  const toast = useToast()
+  // null: nothing chosen yet (a mixed selection has no common project)
+  const [choice, setChoice] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+
+  useEffect(() => {
+    const d = ref.current
+    if (!d) return
+    if (open && !d.open) {
+      setChoice(current === undefined ? null : (current ?? ''))
+      setCreating(false)
+      setError(null)
+      d.showModal()
+    }
+    if (!open && d.open) d.close()
+  }, [open, current])
+
+  const unchanged = choice === null || (current !== undefined && choice === (current ?? ''))
+  const save = async () => {
+    if (unchanged) return
+    setBusy(true)
+    setError(null)
+    const target = choice || null
+    try {
+      await api.assignProjekt(target, {
+        chat_ids: chatIds,
+        image_ids: imageIds,
+      })
+      const p = list?.find((x) => x.id === target)
+      toast(p ? `In „${p.name}“ verschoben` : target ? 'Ins Projekt verschoben' : 'Aus dem Projekt genommen')
+      projekteChanged()
+      onDone?.(target)
+      onClose()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const options = [{ id: '', name: 'Kein Projekt' }, ...(list ?? [])]
+  return (
+    <>
+      <dialog
+        ref={ref}
+        className="confirm pj-pick"
+        aria-labelledby={titleId}
+        onCancel={(e) => {
+          e.preventDefault()
+          onClose()
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') e.stopPropagation()
+        }}
+        onClick={(e) => {
+          if (e.target === ref.current) onClose()
+        }}
+      >
+        <form
+          className="confirm__box"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save()
+          }}
+        >
+          <h2 id={titleId} className="confirm__title">
+            {title}
+          </h2>
+          {list && list.length === 0 ? (
+            <div className="pj-pick__empty">
+              <p className="confirm__text">Es gibt noch kein Projekt. Leg eins an, dann landet die Auswahl gleich darin.</p>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setCreating(true)}>
+                <FolderPlus width={15} height={15} strokeWidth={1.75} aria-hidden />
+                Neues Projekt …
+              </button>
+            </div>
+          ) : (
+            <fieldset className="pj-pick__list">
+              <legend className="sr-only">Projekt</legend>
+              {options.map((p) => (
+                <label key={p.id || 'none'} className={cx('pj-pick__row', choice === p.id && 'is-on')}>
+                  <input type="radio" name={name} value={p.id} checked={choice === p.id} onChange={() => setChoice(p.id)} />
+                  <span className="pj-pick__name">{p.name}</span>
+                  {'chats' in p && <span className="pj-pick__meta">{counts(p as Projekt)}</span>}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {error && <ErrorNote>{error}</ErrorNote>}
+          <div className="confirm__actions">
+            <button type="button" className="btn btn--secondary" onClick={onClose}>
+              Abbrechen
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={busy || !list || list.length === 0 || unchanged}>
+              {busy && <Spinner size={14} />}
+              Verschieben
+            </button>
+          </div>
+        </form>
+      </dialog>
+      <ProjektDialog
+        open={creating}
+        projekt={null}
+        onClose={() => setCreating(false)}
+        onSaved={(p) => {
+          setCreating(false)
+          projekteChanged()
+          // the new project is the choice; "Verschieben" moves the selection there
+          setChoice(p.id)
+        }}
+        onDeleted={() => setCreating(false)}
+      />
+    </>
+  )
+}

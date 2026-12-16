@@ -4,7 +4,7 @@
  * so all of it runs under Vitest.
  */
 import { parseEventId } from '../api/sse'
-import type { MessageStats } from '../api/types'
+import type { ChatAuftrag, MessageStats } from '../api/types'
 
 // ---- numbered events (resume with ?after=n) --------------------------------------------
 
@@ -131,6 +131,10 @@ export interface DoneInfo {
   stopped: boolean
   /** Id of the saved message, if the server saved one. */
   id: string | null
+  /** Drafts Qwen ordered in this answer (tool "bild_erzeugen"); null = none. */
+  auftraege: ChatAuftrag[] | null
+  /** Calls beyond the 4 drafts Studio orders per answer; null = none dropped. */
+  zuViele: number | null
 }
 
 /** Server: done = {stats: {..., finish_reason}, message: {id, stopped, ...} | null}. */
@@ -143,6 +147,8 @@ export function parseDone(data: unknown, stopping = false): DoneInfo {
     stats: parseStats(data),
     stopped: d.stopped === true || saved.stopped === true || st.finish_reason === 'stopped' || stopping,
     id,
+    auftraege: Array.isArray(saved.auftraege) ? (saved.auftraege as ChatAuftrag[]) : null,
+    zuViele: typeof saved.auftraege_zu_viele === 'number' && saved.auftraege_zu_viele > 0 ? saved.auftraege_zu_viele : null,
   }
 }
 

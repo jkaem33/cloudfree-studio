@@ -45,6 +45,7 @@ import { ModelPill } from './ModelPill'
 import { FailedTile, QueueBlock, RunningTile } from './Jobs'
 import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './BildExtras'
 import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
+import { ProjektTag, useActiveProjekt } from './Projekte'
 import { isTypingTarget } from './Bedienung'
 import { DictateChip } from './Diktat'
 import { nextSelection } from '../lib/palette'
@@ -231,6 +232,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
   focusAfterRef.current = focusAfter
   const menuSelection = menu && selected.size > 1 && selected.has(menu.img.id) ? [...selected] : null
   const compact = useMediaQuery(PHONE_QUERY)
+  const { projekt } = useActiveProjekt()
   const searching = !!view.q.trim()
   // "Alle": the stacked count (drafts under their Final are no tiles), like the grid and the viewer
   const viewCount = filter === 'alle' ? (gallery.counts?.gestapelt ?? gallery.counts?.alle) : gallery.counts?.[filter]
@@ -240,6 +242,8 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     gallery.loaded &&
     filter === 'alle' &&
     !searching &&
+    // inside a project an empty gallery is no first run: Studio has images elsewhere
+    !view.projekt &&
     gallery.images.length === 0 &&
     (gallery.counts?.alle ?? 0) === 0 &&
     !jobs.some((t) => isActive(t.job) || t.job.state === 'fehler')
@@ -256,6 +260,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
           {searching ? SEARCH_TITLE[filter] : FILTER_TITLE[filter]}
           {count != null && (count > 0 || searching) && <span className="pane-head__count">{integer(count)}</span>}
         </h1>
+        <ProjektTag projekt={projekt} />
         {!compact && <GallerySearch />}
         <ModelPill stream={stream} compact={compact} mode="bild" />
         {compact && (
@@ -596,7 +601,9 @@ function Feed({
   const initialLoading = !gallery.loaded && !gallery.error && connection !== 'offline'
   const loadFailed = !gallery.loaded && (!!gallery.error || connection === 'offline')
   const filterEmpty =
-    gallery.loaded && (filter !== 'alle' || searching) && list.length === 0 && !gallery.nextCursor && pendingCount === 0
+    gallery.loaded && (filter !== 'alle' || searching || !!view.projekt) && list.length === 0 && !gallery.nextCursor && pendingCount === 0
+  const { projekt } = useActiveProjekt()
+  const inProject = !!projekt && filter === 'alle' && !searching
 
   return (
     <div className="feed-scroll">
@@ -622,7 +629,9 @@ function Feed({
         {filterEmpty && (
           <div className="feed-empty feed-empty--small">
             <h2 className="feed-empty__title">
-              {searching
+              {inProject
+                ? `Noch keine Bilder in „${projekt.name}“`
+                : searching
                 ? `Nichts gefunden für „${view.q.trim()}“`
                 : filter === 'final'
                   ? 'Noch keine Finals'
@@ -633,7 +642,11 @@ function Feed({
                       : 'Noch keine Entwürfe'}
             </h2>
             <p className="feed-empty__text">
-              {searching
+              {inProject
+                ? projekt.stil
+                  ? 'Neue Bilder gehören automatisch zu diesem Projekt, und sein Bildstil kommt an jeden Prompt. Vorhandene Bilder holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.'
+                  : 'Neue Bilder gehören automatisch zu diesem Projekt. Vorhandene Bilder holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.'
+                : searching
                 ? 'Gesucht wird in Prompts, Blattnummern und Figuren. Studio findet „brücke“ auch als „bruecke“.'
                 : filter === 'final'
                   ? 'Öffne einen Entwurf und wähle „Als Final verfeinern“. Gleiche Komposition, feineres Detail, etwa eine Minute.'
@@ -643,6 +656,11 @@ function Feed({
                       ? 'Alle Bilder hier sind Finals.'
                       : 'Beschreib unten eine Idee und wähle Entwurf.'}
             </p>
+            {inProject && (
+              <button type="button" className="btn btn--secondary btn--sm feed-empty__action" onClick={() => studio.setView({ projekt: null })}>
+                Alle Projekte zeigen
+              </button>
+            )}
           </div>
         )}
 

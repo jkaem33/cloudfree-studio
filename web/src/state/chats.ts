@@ -4,6 +4,7 @@ import { StreamDropError, chunkText, detailText, getStream, postStream, type Sse
 import type { Chat, ChatContextInfo, ChatDocument, ChatImage, ChatMessage, ChatSummary, KnowledgePassage, SamplerProfile } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
+import { storedProjekt } from '../lib/projekt'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 
 export interface UiMessage extends ChatMessage {
@@ -109,6 +110,8 @@ export interface StreamState {
 export const VISION_NOTE = 'vision'
 /** Stream note while Studio searches your folders before the question goes out ("Mit Wissen"). */
 export const KNOWLEDGE_NOTE = 'wissen'
+/** Stream note while Qwen writes a call of the tool "bild_erzeugen" (the call itself stays hidden). */
+export const TOOL_NOTE = 'werkzeug'
 
 const THINK_KEY = 'studio.thinking.v1'
 const ACTIVE_KEY = 'studio.activeChat.v1'
@@ -364,6 +367,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               case 'loading':
                 patchPending((m) => ({ ...m, note: 'Qwen3.6 wird geladen …' }))
                 break
+              case 'werkzeug':
+                patchPending((m) => ({ ...m, note: 'Qwen bestellt einen Entwurf …' }))
+                break
               case 'thinking':
                 batcher.push('thinking', chunkText(ev.data))
                 break
@@ -374,7 +380,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 ended = true
                 batcher.flush()
                 const info = parseDone(ev.data)
-                patchPending((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id }))
+                patchPending((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id, auftraege: info.auftraege ?? m.auftraege, auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele }))
                 break
               }
               case 'error':
@@ -485,10 +491,14 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       }
       if (!id) {
         try {
-          const chat = await api.createChat(draftPersona)
+          // a new chat belongs to the active project (its context goes to Qwen)
+          const chat = await api.createChat(draftPersona, storedProjekt())
           id = chat.id
           // the server titles the chat from the first message; mirror that right away
-          setChats((list) => [{ id: chat.id, title: autoTitle(content), updated_at: chat.updated_at ?? new Date().toISOString() }, ...list])
+          setChats((list) => [
+            { id: chat.id, title: autoTitle(content), updated_at: chat.updated_at ?? new Date().toISOString(), projekt_id: chat.projekt_id ?? null },
+            ...list,
+          ])
           setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true, meta: metaOf(chat) } }))
           setDraftPersona(null)
           rememberActive(chat.id)
@@ -613,6 +623,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             )
             break
           }
+          case 'werkzeug':
+            // Qwen writes a tool call (hidden): "Bestellt einen Entwurf …" until the answer ends
+            setStream((s) => s && { ...s, note: TOOL_NOTE })
+            break
           case 'thinking':
             if (thinkStart == null) thinkStart = Date.now()
             enterPhase('thinking')
@@ -632,7 +646,16 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               const before: UiMessage = continued
               patchAssistant(() => ({ ...before, pending: false }))
             } else {
-              patchAssistant((m) => ({ ...m, pending: false, note: null, stats: info.stats ?? m.stats, stopped: info.stopped, id: info.id ?? m.id }))
+              patchAssistant((m) => ({
+                ...m,
+                pending: false,
+                note: null,
+                stats: info.stats ?? m.stats,
+                stopped: info.stopped,
+                id: info.id ?? m.id,
+                auftraege: info.auftraege ?? m.auftraege,
+                auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele,
+              }))
             }
             patchConv(chatId, (c) => ({ ...c, meta: withContext(c.meta, info.stats) }))
             break
@@ -797,9 +820,16 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   // a new AI title (helper model) arrives over the status stream
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent<{ id?: unknown; title?: unknown }>).detail
-      if (!d || typeof d.id !== 'string' || typeof d.title !== 'string') return
-      const { id, title } = d as { id: string; title: string }
+      const d = (e as CustomEvent<{ id?: unknown; title?: unknown; projekt_id?: unknown }>).detail
+      if (!d || typeof d.id !== 'string') return
+      const id = d.id
+      // moved into (or out of) a project
+      if ('projekt_id' in d) {
+        const projekt_id = typeof d.projekt_id === 'string' ? d.projekt_id : null
+        setChats((list) => list.map((c) => (c.id === id ? { ...c, projekt_id } : c)))
+      }
+      if (typeof d.title !== 'string') return
+      const title = d.title
       setChats((list) => list.map((c) => (c.id === id ? { ...c, title } : c)))
     }
     window.addEventListener(CHAT_EVENT, on)
@@ -883,6 +913,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
   }, [reloadChats])
 
+  /** After "In ein Projekt …" (the server already moved it): the sidebar list follows at once. */
+  const setProjekt = useCallback((id: string, projektId: string | null) => {
+    setChats((list) => list.map((c) => (c.id === id ? { ...c, projekt_id: projektId } : c)))
+  }, [])
+
   /** "Anheften" / "Lösen": the chat moves to or out of "Angeheftet" at once. */
   const setPinned = useCallback(
     async (id: string, pinned: boolean) => {
@@ -944,6 +979,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     cancelSummary,
     rename,
     setPinned,
+    setProjekt,
     remove,
     retryConversation: loadConversation,
   }
