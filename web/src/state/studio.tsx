@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, OfflineError } from '../api/client'
+import { api, ApiError, OfflineError, type ImageQuery } from '../api/client'
 import { chunkText, detailText, postStream } from '../api/sse'
 import { createTextBatcher } from './chatStream'
-import type { Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Status, StudioImage } from '../api/types'
+import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Status, StudioImage, TrashItem } from '../api/types'
+import { basePrompt, matchesView, type GalleryFilter } from '../lib/format'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -16,11 +17,32 @@ export interface TrackedJob {
 
 export interface Draft {
   prompt: string
+  /** No effect at CFG 1 (LABOR.md a): never sent; kept so older saved drafts still parse. */
   negative: string
   preset: Preset
   width: number
   height: number
   seed: string
+  /** Variants ×4: four jobs with seeds s…s+3, shown as a group. */
+  variants: 1 | 4
+  /** Own photo for this prompt: starting picture with a strength, or a reference. */
+  vorlage: DraftVorlage | null
+}
+
+export interface DraftVorlage {
+  id: string
+  name: string
+  url: string
+  width: number
+  height: number
+  rolle: 'ausgang' | 'referenz'
+  staerke: number
+}
+
+/** Final from a draft: refined from its picture (img2img, default) or free (40 steps, new picture). */
+export interface FinalOptions {
+  art?: 'verfeinern' | 'text'
+  strength?: number
 }
 
 export type HelperTarget = 'draft' | 'chat'
@@ -68,9 +90,25 @@ export interface JobTransition {
 interface GalleryState {
   images: StudioImage[]
   nextCursor: string | null
+  /** Matches of the current view (filter and search), over the whole gallery. */
   total: number | null
   loading: boolean
   loaded: boolean
+  error: string | null
+  /** Counts per sidebar view (server-side). */
+  counts: GalleryCounts | null
+}
+
+/** Which images the gallery shows: a sidebar view plus a search (both filtered on the server). */
+export interface GalleryView {
+  filter: GalleryFilter
+  q: string
+}
+
+interface TrashState {
+  items: TrashItem[]
+  loaded: boolean
+  loading: boolean
   error: string | null
 }
 
@@ -92,13 +130,30 @@ interface StudioValue {
   cancelPromptHelper: () => void
   /** Chat target: drop the finished prompt card. */
   dismissHelperResult: () => void
+  /** Starts the composer's job(s); resolves with the first (variants: all four are queued). */
   submitDraft: () => Promise<Job>
   createJob: (job: NewJob) => Promise<Job>
   /** Resolves with the job state the server reports (do not assume 'abgebrochen'). */
   cancelJob: (id: string) => Promise<Job | null>
-  finalFromJob: (id: string) => Promise<Job>
-  finalFromImage: (img: StudioImage) => Promise<Job>
+  finalFromJob: (id: string, opts?: FinalOptions) => Promise<Job>
+  finalFromImage: (img: StudioImage, opts?: FinalOptions) => Promise<Job>
+  /** Moves the image to medien/papierkorb (no confirm; the caller offers "Rückgängig"). */
   deleteImage: (id: string) => Promise<void>
+  /** Back from the trash (trash entry id or the old image id). */
+  restoreImage: (id: string) => Promise<StudioImage>
+  toggleFavorite: (img: StudioImage) => Promise<StudioImage>
+  setStars: (img: StudioImage, sterne: number) => Promise<StudioImage>
+  upscaleImage: (img: StudioImage, faktor: 2 | 4) => Promise<Job>
+  /** "Ändern …": instruction on the picture; with a painted mask only there. */
+  editImage: (img: StudioImage, anweisung: string, mask?: Blob | null) => Promise<Job>
+  /** Four drafts with seeds s+1…s+4 from an image's prompt and size. */
+  variantsFromImage: (img: StudioImage) => Promise<Job[]>
+  /** "Erneut" for a failed job, with its kind (refine, edit, upscale). */
+  retryJob: (job: Job) => Promise<Job>
+  view: GalleryView
+  setView: (patch: Partial<GalleryView>) => void
+  trash: TrashState
+  reloadTrash: () => Promise<void>
   loadMoreImages: () => Promise<void>
   reloadImages: () => Promise<void>
   ensureImage: (id: string) => void
@@ -146,15 +201,49 @@ function isActiveState(state: JobState) {
 const DRAFT_KEY = 'studio.draft.v2'
 
 function loadDraft(): Draft {
-  const fallback: Draft = { prompt: '', negative: '', preset: 'entwurf', width: 1216, height: 896, seed: '' }
+  const fallback: Draft = {
+    prompt: '',
+    negative: '',
+    preset: 'entwurf',
+    width: 1216,
+    height: 896,
+    seed: '',
+    variants: 1,
+    vorlage: null,
+  }
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
     if (!raw) return fallback
     const d = JSON.parse(raw)
-    return { ...fallback, ...d, seed: typeof d.seed === 'string' ? d.seed : '' }
+    return {
+      ...fallback,
+      ...d,
+      negative: '',
+      seed: typeof d.seed === 'string' ? d.seed : '',
+      variants: d.variants === 4 ? 4 : 1,
+      // an uploaded photo is pruned on the server after a day: never restore it from storage
+      vorlage: null,
+    }
   } catch {
     return fallback
   }
+}
+
+/** Server query for a view: "Alle" stacks drafts under their Final. */
+function viewQuery(v: GalleryView): ImageQuery {
+  const q: ImageQuery = { q: v.q }
+  if (v.filter === 'entwurf' || v.filter === 'final') q.preset = v.filter
+  if (v.filter === 'favoriten') q.favorit = true
+  if (v.filter === 'alle' && !v.q.trim()) q.stapeln = true
+  return q
+}
+
+const PAGE = 40
+
+/** Insert keeping the gallery's order (newest id first). */
+function insertSorted(list: StudioImage[], img: StudioImage): StudioImage[] {
+  const i = list.findIndex((x) => x.id < img.id)
+  return i < 0 ? [...list, img] : [...list.slice(0, i), img, ...list.slice(i)]
 }
 
 export function StudioProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
@@ -168,7 +257,16 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     loading: false,
     loaded: false,
     error: null,
+    counts: null,
   })
+  const [view, setViewState] = useState<GalleryView>({ filter: 'alle', q: '' })
+  const viewRef = useRef(view)
+  viewRef.current = view
+  /** Every reload gets a number; an answer for an older view is dropped. */
+  const gallerySeq = useRef(0)
+  const [trash, setTrash] = useState<TrashState>({ items: [], loaded: false, loading: false, error: null })
+  /** Images opened by id that the current view does not list (a draft under its Final, an edit's source). */
+  const [extraImages, setExtraImages] = useState<Record<string, StudioImage>>({})
   const [draft, setDraftState] = useState<Draft>(loadDraft)
   const [helper, setHelper] = useState<HelperState>({
     target: 'draft',
@@ -246,11 +344,93 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [commitJobs],
   )
 
-  const addImage = useCallback((img: StudioImage) => {
+  /**
+   * A new (or restored) image: into the list when it fits the view, counts up either way.
+   * In "Alle" a Final takes its draft's place (the pair is stacked).
+   */
+  const addImage = useCallback((img: StudioImage, opts: { count?: boolean } = {}) => {
     if (!img || !img.id) return
+    const v = viewRef.current
+    // the draft that now hides under its Final stays reachable (an open viewer keeps showing it)
+    const hidden = v.filter === 'alle' && !v.q.trim() && img.draft?.id ? galleryRef.current.images.find((i) => i.id === img.draft?.id) : undefined
+    if (hidden) setExtraImages((x) => ({ ...x, [hidden.id]: { ...hidden, final_id: img.id } }))
     setGallery((g) => {
-      if (g.images.some((i) => i.id === img.id)) return g
-      return { ...g, images: [img, ...g.images], total: g.total != null ? g.total + 1 : g.total }
+      const known = g.images.some((i) => i.id === img.id)
+      let images = g.images
+      let total = g.total
+      if (!known && matchesView(img, v.filter, v.q)) {
+        images = insertSorted(images, img)
+        if (total != null) total += 1
+      }
+      if (v.filter === 'alle' && !v.q.trim() && img.draft?.id) {
+        const before = images.length
+        images = images.filter((i) => i.id !== img.draft?.id)
+        if (total != null && images.length < before) total -= before - images.length
+      }
+      const counts =
+        g.counts && opts.count !== false && !known
+          ? {
+              ...g.counts,
+              alle: g.counts.alle + 1,
+              // a Final from a draft takes the draft's tile: the stacked count stays
+              ...(g.counts.gestapelt != null ? { gestapelt: g.counts.gestapelt + (img.draft?.id ? 0 : 1) } : {}),
+              [img.preset]: (g.counts[img.preset] ?? 0) + 1,
+              favoriten: g.counts.favoriten + (img.favorit ? 1 : 0),
+            }
+          : g.counts
+      return images === g.images && counts === g.counts ? g : { ...g, images, total, counts }
+    })
+  }, [])
+
+  /** Favourite or stars changed (here or on another tab): update the list and the counts. */
+  const changeImage = useCallback((img: StudioImage) => {
+    if (!img || !img.id) return
+    setExtraImages((x) => (x[img.id] ? { ...x, [img.id]: { ...x[img.id], ...img } } : x))
+    const v = viewRef.current
+    setGallery((g) => {
+      const old = g.images.find((i) => i.id === img.id)
+      const fits = matchesView(img, v.filter, v.q)
+      let images = g.images
+      let total = g.total
+      if (old && fits) images = images.map((i) => (i.id === img.id ? { ...i, ...img } : i))
+      else if (old && !fits) {
+        images = images.filter((i) => i.id !== img.id)
+        if (total != null) total = Math.max(0, total - 1)
+      } else if (!old && fits && v.filter === 'favoriten') {
+        images = insertSorted(images, img)
+        if (total != null) total += 1
+      }
+      const wasFav = old ? !!old.favorit : !img.favorit
+      const counts = g.counts && wasFav !== !!img.favorit ? { ...g.counts, favoriten: g.counts.favoriten + (img.favorit ? 1 : -1) } : g.counts
+      return { ...g, images, total, counts }
+    })
+  }, [])
+
+  /** An image went to the trash: out of the list, counts follow. */
+  const dropImage = useCallback((id: string) => {
+    setGallery((g) => {
+      const old = g.images.find((i) => i.id === id)
+      const counts =
+        g.counts && old
+          ? {
+              ...g.counts,
+              alle: Math.max(0, g.counts.alle - 1),
+              // a Final's draft comes back into view: the stacked count stays
+              ...(g.counts.gestapelt != null
+                ? { gestapelt: Math.max(0, g.counts.gestapelt - (old.draft?.id || old.final_id ? 0 : 1)) }
+                : {}),
+              [old.preset]: Math.max(0, (g.counts[old.preset] ?? 1) - 1),
+              favoriten: Math.max(0, g.counts.favoriten - (old.favorit ? 1 : 0)),
+              papierkorb: g.counts.papierkorb + 1,
+            }
+          : g.counts
+      if (!old) return counts === g.counts ? g : { ...g, counts }
+      return {
+        ...g,
+        images: g.images.filter((i) => i.id !== id),
+        total: g.total != null ? Math.max(0, g.total - 1) : g.total,
+        counts,
+      }
     })
   }, [])
 
@@ -319,9 +499,12 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   }, [upsertJob, reconcileRunning])
 
   const reloadImages = useCallback(async () => {
+    const seq = ++gallerySeq.current
+    const v = viewRef.current
     setGallery((g) => ({ ...g, loading: true, error: null }))
     try {
-      const page = await api.images(null)
+      const page = await api.images(null, PAGE, viewQuery(v))
+      if (seq !== gallerySeq.current) return
       setGallery({
         images: page.images,
         nextCursor: page.next_cursor,
@@ -329,8 +512,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         loading: false,
         loaded: true,
         error: null,
+        counts: page.counts ?? null,
       })
     } catch (err) {
+      if (seq !== gallerySeq.current) return
       setGallery((g) => ({ ...g, loading: false, loaded: g.loaded, error: errorText(err) }))
     }
   }, [])
@@ -338,10 +523,12 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const loadMoreImages = useCallback(async () => {
     const cursor = galleryRef.current.nextCursor
     if (!cursor || galleryRef.current.loading) return
+    const seq = gallerySeq.current
     galleryRef.current = { ...galleryRef.current, loading: true }
     setGallery((g) => ({ ...g, loading: true, error: null }))
     try {
-      const page = await api.images(cursor)
+      const page = await api.images(cursor, PAGE, viewQuery(viewRef.current))
+      if (seq !== gallerySeq.current) return
       setGallery((g) => {
         const seen = new Set(g.images.map((i) => i.id))
         return {
@@ -349,22 +536,53 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           images: [...g.images, ...page.images.filter((i) => !seen.has(i.id))],
           nextCursor: page.next_cursor,
           total: page.total ?? g.total,
+          counts: page.counts ?? g.counts,
           loading: false,
         }
       })
     } catch (err) {
+      if (seq !== gallerySeq.current) return
       setGallery((g) => ({ ...g, loading: false, error: errorText(err) }))
     }
   }, [])
 
+  const reloadTrash = useCallback(async () => {
+    setTrash((t) => ({ ...t, loading: true, error: null }))
+    try {
+      const items = await api.trash()
+      setTrash({ items, loaded: true, loading: false, error: null })
+      setGallery((g) => (g.counts && g.counts.papierkorb !== items.length ? { ...g, counts: { ...g.counts, papierkorb: items.length } } : g))
+    } catch (err) {
+      setTrash((t) => ({ ...t, loading: false, error: errorText(err) }))
+    }
+  }, [])
+
+  const setView = useCallback(
+    (patch: Partial<GalleryView>) => {
+      const next = { ...viewRef.current, ...patch }
+      if (next.filter === viewRef.current.filter && next.q === viewRef.current.q) return
+      viewRef.current = next
+      setViewState(next)
+      // the old list never shows under the new view: start empty and load
+      gallerySeq.current++
+      setGallery((g) => ({ ...g, images: [], nextCursor: null, total: null, loaded: false, error: null }))
+      if (next.filter === 'papierkorb') void reloadTrash()
+      else void reloadImages()
+    },
+    [reloadImages, reloadTrash],
+  )
+
   /** Merge the newest page into what is loaded (after a gap in the live events), keeping older pages. */
   const resyncImages = useCallback(async () => {
+    if (viewRef.current.filter === 'papierkorb') return reloadTrash()
     if (!galleryRef.current.loaded) return reloadImages()
+    const seq = gallerySeq.current
     try {
-      const page = await api.images(null)
+      const page = await api.images(null, PAGE, viewQuery(viewRef.current))
+      if (seq !== gallerySeq.current) return
       setGallery((g) => {
         if (!page.next_cursor) {
-          return { ...g, images: page.images, nextCursor: null, total: page.total ?? g.total, error: null }
+          return { ...g, images: page.images, nextCursor: null, total: page.total ?? g.total, counts: page.counts ?? g.counts, error: null }
         }
         const oldest = page.images[page.images.length - 1]?.id ?? ''
         const older = g.images.filter((i) => i.id < oldest)
@@ -374,13 +592,14 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           images: [...page.images, ...older],
           nextCursor: loadedBeyond ? g.nextCursor : page.next_cursor,
           total: page.total ?? g.total,
+          counts: page.counts ?? g.counts,
           error: null,
         }
       })
     } catch {
       /* the next reconnect tries again */
     }
-  }, [reloadImages])
+  }, [reloadImages, reloadTrash])
 
   // initial load + reload after reconnect
   useEffect(() => {
@@ -403,8 +622,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   useEffect(() => {
     if (!enabled || connection !== 'online') return
     loadJobs()
-    reloadImages()
-  }, [enabled, connection, loadJobs, reloadImages])
+    if (viewRef.current.filter === 'papierkorb') reloadTrash()
+    else reloadImages()
+  }, [enabled, connection, loadJobs, reloadImages, reloadTrash])
 
   // --- live events ---
   useEffect(() => {
@@ -449,24 +669,35 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     })
     es.addEventListener('image', (e) => {
       const i = parse(e as MessageEvent)
-      if (i) addImage(i.image ?? i)
+      if (!i) return
+      const img: StudioImage = i.image ?? i
+      setMissingImages((m) => {
+        if (!m.has(img.id)) return m
+        const next = new Set(m)
+        next.delete(img.id)
+        return next
+      })
+      addImage(img)
+      // restored elsewhere: the trash list follows
+      if (viewRef.current.filter === 'papierkorb') void reloadTrash()
+    })
+    es.addEventListener('image_changed', (e) => {
+      const i = parse(e as MessageEvent)
+      if (i) changeImage(i)
     })
     es.addEventListener('image_deleted', (e) => {
       const d = parse(e as MessageEvent)
       const id = d?.id
       if (typeof id !== 'string') return
       markMissing(id)
-      setGallery((g) =>
-        g.images.some((i) => i.id === id)
-          ? { ...g, images: g.images.filter((i) => i.id !== id), total: g.total != null ? Math.max(0, g.total - 1) : g.total }
-          : g,
-      )
+      dropImage(id)
+      if (viewRef.current.filter === 'papierkorb') void reloadTrash()
     })
     return () => {
       esOpen.current = false
       es.close()
     }
-  }, [enabled, connection, upsertJob, addImage, loadJobs, resyncImages, reconcileRunning, markMissing])
+  }, [enabled, connection, upsertJob, addImage, changeImage, dropImage, loadJobs, resyncImages, reconcileRunning, markMissing, reloadTrash])
 
   // back in front (iPad cover opened, iPhone unlocked): catch up right away
   useEffect(() => {
@@ -483,23 +714,27 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
 
   const imageById = useMemo(() => {
     const m = new Map<string, StudioImage>()
+    for (const i of Object.values(extraImages)) m.set(i.id, i)
     for (const i of gallery.images) m.set(i.id, i)
     return m
-  }, [gallery.images])
+  }, [gallery.images, extraImages])
 
+  const extraRef = useRef(extraImages)
+  extraRef.current = extraImages
   const ensureImage = useCallback(
     (id: string) => {
-      if (galleryRef.current.images.some((i) => i.id === id) || pendingImages.current.has(id)) return
+      if (galleryRef.current.images.some((i) => i.id === id) || extraRef.current[id] || pendingImages.current.has(id)) return
       pendingImages.current.add(id)
       api
         .image(id)
-        .then((img) => addImage(img))
+        // shown on its own in the viewer; the list keeps the view's filter and stacking
+        .then((img) => setExtraImages((x) => ({ ...x, [img.id]: img })))
         .catch((err) => {
           if (err instanceof ApiError && err.status === 404) markMissing(id)
         })
         .finally(() => pendingImages.current.delete(id))
     },
-    [addImage, markMissing],
+    [markMissing],
   )
 
   const jobs = useMemo(
@@ -556,40 +791,56 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       height: draft.height,
       ...extra,
     }
-    if (draft.negative.trim()) payload.negative_prompt = draft.negative.trim()
     if (seedNum !== undefined) payload.seed = seedNum
-    // the tile appears at once; the server's job replaces it when the answer arrives
-    const tempId = `tmp-${++optimisticSeq.current}`
-    const temp: Job = {
-      id: tempId,
-      sheet: '…',
-      prompt: payload.prompt,
-      negative_prompt: payload.negative_prompt,
-      preset: payload.preset,
-      width: payload.width,
-      height: payload.height,
-      seed: payload.seed ?? 0,
-      state: 'wartet',
-      created_at: new Date().toISOString(),
-      spaeter: payload.spaeter ?? null,
+    if (draft.vorlage) {
+      payload.vorlage =
+        draft.vorlage.rolle === 'ausgang'
+          ? { id: draft.vorlage.id, rolle: 'ausgang', staerke: draft.vorlage.staerke }
+          : { id: draft.vorlage.id, rolle: 'referenz' }
     }
-    commitJobs({ ...jobMapRef.current, [tempId]: { job: temp, at: Date.now(), optimistic: true } })
-    const dropTemp = () => {
-      if (!jobMapRef.current[tempId]) return
-      const next = { ...jobMapRef.current }
-      delete next[tempId]
-      commitJobs(next)
+    const count = draft.variants === 4 ? 4 : 1
+    // the tiles appear at once; the server's jobs replace them when the answer arrives
+    const temps: string[] = []
+    const stamp = Date.now()
+    let next = { ...jobMapRef.current }
+    for (let i = 0; i < count; i++) {
+      const tempId = `tmp-${++optimisticSeq.current}`
+      temps.push(tempId)
+      next[tempId] = {
+        job: {
+          id: tempId,
+          sheet: '…',
+          prompt: payload.prompt,
+          preset: payload.preset,
+          width: payload.width,
+          height: payload.height,
+          seed: payload.seed ?? 0,
+          state: 'wartet',
+          // keep the queue order of the four
+          created_at: new Date(stamp + i).toISOString(),
+          spaeter: payload.spaeter ?? null,
+          art: draft.vorlage?.rolle === 'ausgang' ? 'vorlage' : 'text',
+        },
+        at: Date.now(),
+        optimistic: true,
+      }
+    }
+    commitJobs(next)
+    const dropTemps = () => {
+      const after = { ...jobMapRef.current }
+      for (const t of temps) delete after[t]
+      commitJobs(after)
     }
     try {
-      const job = await api.createJob(payload)
-      const next = { ...jobMapRef.current }
-      delete next[tempId]
-      if (job && job.id) next[job.id] = { job, at: Date.now() }
+      const jobs = count === 1 ? [await api.createJob(payload)] : (await api.createVariants(payload, count)).jobs
+      next = { ...jobMapRef.current }
+      for (const t of temps) delete next[t]
+      for (const job of jobs) if (job && job.id) next[job.id] = { job, at: Date.now() }
       commitJobs(next)
       setHelper((h) => (h.previous ? { ...h, previous: null } : h))
-      return job
+      return jobs[0]
     } catch (err) {
-      dropTemp()
+      dropTemps()
       throw err
     }
   }, [draft, commitJobs, guardFinal])
@@ -613,9 +864,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   )
 
   const finalFromJob = useCallback(
-    async (id: string) => {
+    async (id: string, opts: FinalOptions = {}) => {
       const extra = await guardFinal()
-      const job = await api.finalFromJob(id, extra.spaeter)
+      const job = await api.finalFromJob(id, { spaeter: extra.spaeter, art: opts.art ?? 'verfeinern', strength: opts.strength })
       upsertJob(job)
       return job
     },
@@ -632,32 +883,113 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   )
 
   const finalFromImage = useCallback(
-    async (img: StudioImage) => {
+    async (img: StudioImage, opts: FinalOptions = {}) => {
+      const art = opts.art ?? 'verfeinern'
       const payload: NewJob = {
-        prompt: img.prompt,
+        prompt: basePrompt(img),
         preset: 'final',
         width: img.width,
         height: img.height,
         seed: img.seed,
       }
-      if (img.negative_prompt) payload.negative_prompt = img.negative_prompt
       if (img.job_id) payload.parent_id = img.job_id
+      if (art === 'verfeinern') {
+        payload.art = 'verfeinern'
+        payload.source_image_id = img.id
+        if (opts.strength != null) payload.strength = opts.strength
+      }
       const extra = await guardFinal()
       return createJob({ ...payload, ...extra })
     },
     [createJob, guardFinal],
   )
 
-  const deleteImage = useCallback(async (id: string) => {
-    await api.deleteImage(id)
-    markMissing(id)
-    // the image_deleted event may have removed it already
-    setGallery((g) =>
-      g.images.some((i) => i.id === id)
-        ? { ...g, images: g.images.filter((i) => i.id !== id), total: g.total != null ? Math.max(0, g.total - 1) : g.total }
-        : g,
-    )
-  }, [markMissing])
+  const deleteImage = useCallback(
+    async (id: string) => {
+      await api.deleteImage(id)
+      markMissing(id)
+      // the image_deleted event may have removed it already
+      dropImage(id)
+    },
+    [markMissing, dropImage],
+  )
+
+  const restoreImage = useCallback(
+    async (id: string) => {
+      const img = await api.restoreImage(id)
+      setMissingImages((m) => {
+        if (!m.has(img.id)) return m
+        const next = new Set(m)
+        next.delete(img.id)
+        return next
+      })
+      addImage(img)
+      setGallery((g) => (g.counts ? { ...g, counts: { ...g.counts, papierkorb: Math.max(0, g.counts.papierkorb - 1) } } : g))
+      setTrash((t) => ({ ...t, items: t.items.filter((x) => x.id !== id && x.image_id !== id) }))
+      return img
+    },
+    [addImage],
+  )
+
+  const toggleFavorite = useCallback(
+    async (img: StudioImage) => {
+      const next = await api.patchImage(img.id, { favorit: !img.favorit })
+      changeImage(next)
+      return next
+    },
+    [changeImage],
+  )
+
+  const setStars = useCallback(
+    async (img: StudioImage, sterne: number) => {
+      const next = await api.patchImage(img.id, { sterne })
+      changeImage(next)
+      return next
+    },
+    [changeImage],
+  )
+
+  const upscaleImage = useCallback(
+    async (img: StudioImage, faktor: 2 | 4) => {
+      const job = await api.upscaleImage(img.id, faktor)
+      upsertJob(job)
+      return job
+    },
+    [upsertJob],
+  )
+
+  const editImage = useCallback(
+    async (img: StudioImage, anweisung: string, mask?: Blob | null) => {
+      let maskId: string | null = null
+      if (mask) maskId = (await api.uploadVorlage(mask, 'maske.png', 'maske')).id
+      const job = await api.editImage(img.id, anweisung, maskId)
+      upsertJob(job)
+      return job
+    },
+    [upsertJob],
+  )
+
+  const variantsFromImage = useCallback(
+    async (img: StudioImage) => {
+      const { jobs: made } = await api.createVariants(
+        { prompt: basePrompt(img), preset: 'entwurf', width: img.width, height: img.height, seed: (img.seed + 1) % 4294967296 },
+        4,
+      )
+      for (const j of made) upsertJob(j)
+      return made
+    },
+    [upsertJob],
+  )
+
+  const retryJob = useCallback(
+    async (job: Job) => {
+      // server-side clone: same kind, instruction, input picture, mask, photo and figure references
+      const again = await api.retryJob(job.id)
+      upsertJob(again)
+      return again
+    },
+    [upsertJob],
+  )
 
   const cancelPromptHelper = useCallback(() => {
     helperAbort.current?.abort()
@@ -834,6 +1166,17 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     finalFromJob,
     finalFromImage,
     deleteImage,
+    restoreImage,
+    toggleFavorite,
+    setStars,
+    upscaleImage,
+    editImage,
+    variantsFromImage,
+    retryJob,
+    view,
+    setView,
+    trash,
+    reloadTrash,
     loadMoreImages,
     reloadImages,
     ensureImage,

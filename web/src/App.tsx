@@ -5,7 +5,7 @@ import type { StudioImage } from './api/types'
 import { StudioProvider, useStudio } from './state/studio'
 import { AkkuFinalDialog } from './components/Betrieb'
 import { useChats } from './state/chats'
-import { filterImages, isActive, type GalleryFilter } from './lib/format'
+import { SIZES, basePrompt, isActive, type GalleryFilter } from './lib/format'
 import { Sidebar, type Mode } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
@@ -68,7 +68,9 @@ function Shell() {
   const [announce, setAnnounce] = useState('')
   /** The drawer was opened by keyboard: focus its first action (a tap focuses the panel itself). */
   const drawerByKey = useRef(false)
-  const [filter, setFilter] = useState<GalleryFilter>('alle')
+  // gallery view (Alle, Entwürfe, Finals, Favoriten, Papierkorb) lives in the studio state: the server filters
+  const filter = studio.view.filter
+  const setFilter = useCallback((f: GalleryFilter) => studio.setView({ filter: f }), [studio])
   const [composerFocus, setComposerFocus] = useState(0)
   const drawerOpener = useRef<HTMLElement | null>(null)
   /** Element to focus when the drawer opens for a specific reason (e.g. the engine popover). */
@@ -86,6 +88,23 @@ function Shell() {
     else if (window.location.pathname !== path) window.history.pushState(state, '', path)
     setRoute(parseRoute(path))
   }, [])
+
+  // a file dropped anywhere but a drop zone (gallery, sidebar, header) must not replace Studio
+  // in the tab, in both modes. Drop zones (chat composer, image composer) handle it first.
+  useEffect(() => {
+    const guard = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return
+      const handled = e.defaultPrevented
+      e.preventDefault()
+      if (e.type === 'drop' && !handled && modeRef.current === 'bild') toast('Fotos zieh bitte aufs Eingabefeld unten.')
+    }
+    window.addEventListener('dragover', guard)
+    window.addEventListener('drop', guard)
+    return () => {
+      window.removeEventListener('dragover', guard)
+      window.removeEventListener('drop', guard)
+    }
+  }, [toast])
 
   // back / forward: the URL drives mode, chat and viewer
   useEffect(() => {
@@ -136,11 +155,11 @@ function Shell() {
     const before = studio.draft
     setDrawerOpen(false)
     if (modeRef.current !== 'bild' || route.mode !== 'bild' || route.imageId) navigate('/bild')
-    if (before.prompt.trim() || before.seed || before.negative) {
-      studio.setDraft({ prompt: '', seed: '', negative: '' })
+    if (before.prompt.trim() || before.seed || before.vorlage) {
+      studio.setDraft({ prompt: '', seed: '', vorlage: null })
       toast('Prompt geleert', 'neutral', {
         label: 'Rückgängig',
-        onClick: () => studio.setDraft({ prompt: before.prompt, seed: before.seed, negative: before.negative }),
+        onClick: () => studio.setDraft({ prompt: before.prompt, seed: before.seed, vorlage: before.vorlage }),
       })
     }
     studio.requestPromptFocus()
@@ -181,7 +200,8 @@ function Shell() {
   useEffect(() => {
     if (!viewerId) setViewerFrom(null)
   }, [viewerId])
-  const filtered = useMemo(() => filterImages(studio.gallery.images, filter), [studio.gallery.images, filter])
+  // the server already filtered and searched: the loaded list is the viewer's list
+  const filtered = studio.gallery.images
   const lastIndex = useRef(0)
 
   const openImage = useCallback(
@@ -234,14 +254,23 @@ function Shell() {
   }, [viewer, filtered, studio])
 
   const takePrompt = (img: StudioImage) => {
+    // an upscaled image has no size Studio offers: keep the composer's size then
+    const offered = SIZES.some((x) => x.w === img.width && x.h === img.height)
+    // edits: the original's scene, not the wrapped instruction; figures stay "@Name"
+    const prompt = basePrompt(img)
+    const fromOriginal = (img.art === 'bearbeiten' || img.art === 'retusche') && prompt !== img.prompt
     studio.setDraft({
-      prompt: img.prompt,
-      negative: img.negative_prompt ?? '',
-      width: img.width,
-      height: img.height,
+      prompt,
+      negative: '',
+      ...(offered ? { width: img.width, height: img.height } : {}),
       seed: String(img.seed),
     })
-    toast('Prompt, Größe und Seed übernommen')
+    const what = fromOriginal ? 'Prompt des Originals' : 'Prompt'
+    toast(
+      offered
+        ? `${what}, Größe und Seed übernommen`
+        : `${what} und Seed übernommen, die Größe bleibt (hochskaliertes Bild)`,
+    )
     const mark = window.history.state as HistoryMark | null
     if (mark?.viewer) {
       // the viewer pushed its own entry: step back instead of stacking a second /bild
@@ -374,7 +403,8 @@ function Shell() {
     (id: string) => {
       setDrawerOpen(false)
       const job = studio.jobs.find((t) => t.job.id === id)?.job
-      if (job && filter !== 'alle' && job.preset !== filter) setFilter('alle')
+      // the job's tile sits in "Alle" (and in its own preset view): leave favourites, trash and search
+      if (job && ((filter !== 'alle' && filter !== job.preset) || studio.view.q)) studio.setView({ filter: 'alle', q: '' })
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           const el = document.querySelector<HTMLElement>(`li[data-job-id="${CSS.escape(id)}"]`)
@@ -385,7 +415,7 @@ function Shell() {
         }),
       )
     },
-    [studio.jobs, filter],
+    [studio, filter],
   )
 
   // a job finished or failed: say so where the owner is looking
@@ -503,6 +533,7 @@ function Shell() {
           onClose={closeViewer}
           onUsePrompt={takePrompt}
           onOpenImage={(img) => navigate(imagePath(img.id), { replace: true, mark: window.history.state })}
+          onOpenId={(id) => navigate(imagePath(id), { replace: true, mark: window.history.state })}
           from={viewerFrom}
         />
       )}

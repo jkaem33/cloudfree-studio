@@ -25,14 +25,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .engine import DRAWTHINGS_ID, PRESETS, REFERENCE_PIXELS
+from .engine import DRAWTHINGS_ID, PRESETS, REFERENCE_PIXELS, RUN_KIND_SECONDS
 from .storage import read_json, write_json
 
 ALPHA = 0.3  # Gewicht der neuesten Messung im exponentiellen Mittel
 
 # Richtwerte bei 1216x896 aus der Messtabelle der Engine (gelten nur ohne eigene Messung)
+# Dazu die Läufe mit Eingabebild (Final als Verfeinerung, Bearbeiten, Hochskalieren)
 START_SECONDS: dict[str, dict[str, float]] = {
-    DRAWTHINGS_ID: {key: float(p["measured_seconds"]) for key, p in PRESETS.items()},
+    DRAWTHINGS_ID: {**{key: float(p["measured_seconds"]) for key, p in PRESETS.items()}, **RUN_KIND_SECONDS},
 }
 
 
@@ -104,7 +105,7 @@ class Timing:
     def start_value(self, preset: str, width: int, height: int, engine: str = DRAWTHINGS_ID) -> float:
         """Richtwert aus der Messtabelle der Engine, skaliert mit der Pixelzahl."""
         table = START_SECONDS.get(engine) or START_SECONDS[DRAWTHINGS_ID]
-        base = table.get(preset) or float(PRESETS[preset]["measured_seconds"])
+        base = table.get(preset) or float(PRESETS[preset]["measured_seconds"] if preset in PRESETS else 60.0)
         return base * (width * height) / REFERENCE_PIXELS
 
     def _scaled(self, preset: str, width: int, height: int, engine: str) -> float | None:

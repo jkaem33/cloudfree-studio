@@ -12,11 +12,23 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from . import bildwerk
 from .engine import (
+    ALLOWED_SIZES,
+    EDIT_STRENGTH,
     ENGINE_LABEL,
     PHASE_LOADING,
     PHASE_WAITING,
     PRESETS,
+    REFINE_STEPS,
+    REFINE_STRENGTH,
+    REFINE_STRENGTH_MAX,
+    REFINE_STRENGTH_MIN,
+    TURBO_MODEL,
+    UPSCALERS,
+    VORLAGE_STRENGTH,
+    VORLAGE_STRENGTH_MAX,
+    VORLAGE_STRENGTH_MIN,
     EngineCancelled,
     EngineError,
     EngineProgress,
@@ -24,6 +36,7 @@ from .engine import (
     EngineStatus,
     EngineUnavailable,
     ImageEngine,
+    RunOptions,
 )
 from .events import EventBus
 from .images import ImageStore
@@ -31,6 +44,7 @@ from .images import ImageStore
 if TYPE_CHECKING:
     from .betrieb import Betrieb
     from .diagnose import Metrics
+    from .vorlagen import FigurenStore, VorlagenStore
 from .llm import LLMService
 from .storage import now_iso, write_json
 from .timing import Timing
@@ -45,10 +59,23 @@ CANCELLED = "abgebrochen"
 
 ACTIVE_STATES = {UNLOADING, RUNNING}
 TERMINAL_STATES = {DONE, FAILED, CANCELLED}
+# Was „Erneut“ von einem Auftrag übernimmt (alles, was das Bild bestimmt)
+RETRY_KEYS = ("art", "prompt", "prompt_raw", "prompt_scene", "preset", "run_preset", "width", "height", "steps",
+              "strength", "model", "source_image_id", "vorlage", "mask_id", "references", "upscale", "figuren",
+              "anweisung", "seed", "parent_id", "group", "group_index", "group_size")
 
 RECENT_LIMIT = 20
 KEEP_TERMINAL = 500
 MAX_SEED = 2**32 - 1
+
+# Art eines Auftrags (was mit Eingabebildern passiert), siehe LABOR.md:
+# text = nur Prompt; verfeinern = Final aus dem Entwurf (img2img); bearbeiten = Anweisung
+# auf ein Bild (Turbo, Stärke 1,0); retusche = dasselbe nur in einer Maske; hochskalieren
+# = ESRGAN ohne Sampling; vorlage = eigenes Foto als Ausgangsbild mit Stärke.
+ARTS = ("text", "verfeinern", "bearbeiten", "retusche", "hochskalieren", "vorlage")
+MAX_VARIANTS = 4
+# Hochskalierte Bilder dürfen höchstens so breit werden (5K-Hintergrund: 5120 px)
+MAX_UPSCALED_SIDE = 6144
 
 WAIT_FOR_TEXT_NOTE = "Wartet, bis die laufende Chat-Antwort fertig ist."
 RECOVERED_NOTE = "Nach einem Fehler im Bild-Worker erneut eingereiht."
@@ -91,6 +118,8 @@ class JobManager:
         cancel_wait_seconds: float = 20.0,
         ops: "Betrieb | None" = None,
         metrics: "Metrics | None" = None,
+        vorlagen: "VorlagenStore | None" = None,
+        figuren: "FigurenStore | None" = None,
     ) -> None:
         self.jobs_file = jobs_file
         self.engine = engine
@@ -108,6 +137,9 @@ class JobManager:
         # Betriebsregeln (Akku, Platz, Speicher, Später rechnen); None = keine
         self.ops = ops
         self.metrics = metrics
+        # Eigene Fotos und Masken (daten/vorlagen) und Figuren („@Mia“)
+        self.vorlagen = vorlagen
+        self.figuren = figuren
         # Gesundheit des Workers: "idle" (wartet auf Arbeit), "sleeping", "working"
         self.worker_state = "stopped"
         self.worker_heartbeat: float | None = None
@@ -172,7 +204,7 @@ class JobManager:
                 # Wartender Auftrag einer früheren Engine: läuft auf dieser Engine
                 job["engine"] = self.engine.id
                 try:
-                    job["expected_seconds"] = self.expected_seconds(job["preset"], job["width"], job["height"])
+                    job["expected_seconds"] = self.expected_for(job)
                 except (KeyError, TypeError, ValueError):
                     pass
                 requeued = True
@@ -199,7 +231,13 @@ class JobManager:
         """Auftrag für API und Ereignisse, mit Phase, Schritt und Restzeit."""
         out = dict(job)
         out["engine_label"] = self.engine.label if job.get("engine") == self.engine.id else None
-        steps = int(job.get("steps") or PRESETS[job["preset"]]["steps"])
+        out.setdefault("art", "text")
+        source = self.images.get(job["source_image_id"]) if job.get("source_image_id") else None
+        # Live-Vorschau gibt die CLI nicht her (Labor h): die Kachel zeigt das Ausgangsbild gedimmt
+        out["source_thumb_url"] = source.get("thumb_url") if source else None
+        out["source_sheet"] = source.get("sheet") if source else None
+        raw_steps = job.get("steps")
+        steps = int(raw_steps) if isinstance(raw_steps, int) else int(PRESETS[job["preset"]]["steps"])
         expected = float(job.get("expected_seconds") or 0)
         state = job["state"]
         out["steps"] = steps
@@ -307,6 +345,11 @@ class JobManager:
     def expected_seconds(self, preset: str, width: int, height: int) -> float:
         return round(self.timing.expected(preset, width, height, engine=self.engine.id), 1)
 
+    def expected_for(self, job: dict[str, Any]) -> float:
+        """Erwartete Dauer nach Art des Laufs (Verfeinern, Bearbeiten, Hochskalieren haben eigene Messungen)."""
+        kind = timing_kind(job)
+        return round(self.timing.expected(kind, job["width"], job["height"], engine=self.engine.id), 1)
+
     # ---- Befehle ----------------------------------------------------------
     def create(
         self,
@@ -319,34 +362,71 @@ class JobManager:
         seed: int | None = None,
         parent_id: str | None = None,
         spaeter: str | None = None,
+        art: str = "text",
+        strength: float | None = None,
+        source_image_id: str | None = None,
+        vorlage: dict[str, Any] | None = None,
+        mask_id: str | None = None,
+        upscale: int | None = None,
+        group: dict[str, Any] | None = None,
+        anweisung: str | None = None,
+        prompt_scene: str | None = None,
+        prompt_raw: str | None = None,
     ) -> dict[str, Any]:
         if preset not in PRESETS:
             raise JobError(422, "Unbekannte Qualität. Erlaubt: entwurf, final.")
         if spaeter is not None and spaeter not in LATER_MODES:
             raise JobError(422, "Unbekannter Wert für „Später rechnen“. Erlaubt: netzteil, nacht.")
+        spec = self._resolve(prompt=prompt, preset=preset, width=width, height=height, art=art, strength=strength,
+                             source_image_id=source_image_id, vorlage=vorlage, mask_id=mask_id, upscale=upscale)
+        if seed is None:
+            seed = spec.pop("seed", None)
         if seed is None:
             seed = secrets.randbelow(MAX_SEED + 1)
+        if parent_id is None:
+            parent_id = spec.pop("parent_id", None)
+        spec.pop("seed", None)
+        spec.pop("parent_id", None)
+        if group:
+            spec.update(group=group["id"], group_index=group["index"], group_size=group["size"])
+        if anweisung:
+            spec["anweisung"] = anweisung
+        if prompt_scene:
+            # Bearbeiten/Retusche: der Szenen-Prompt des Originals (für Varianten, Final, Übernehmen)
+            spec["prompt_scene"] = prompt_scene
+        if prompt_raw and not spec.get("prompt_raw"):
+            spec["prompt_raw"] = prompt_raw
+        return self._enqueue(spec, seed=int(seed) & MAX_SEED, parent_id=parent_id, spaeter=spaeter)
+
+    def _enqueue(self, spec: dict[str, Any], *, seed: int, parent_id: str | None,
+                 spaeter: str | None) -> dict[str, Any]:
+        """Neuen Auftrag mit Blattnummer anlegen und in die Schlange stellen."""
+        spec = dict(spec)
+        steps = spec.pop("steps", None)
+        if steps is None:  # Aufträge aus einer älteren jobs.json
+            steps = int(PRESETS[spec.get("preset") or "entwurf"]["steps"])
         sheet = f"B-{self.next_sheet:04d}"
         self.next_sheet += 1
         job = {
             "id": secrets.token_hex(8),
             "sheet": sheet,
-            "prompt": prompt,
-            "negative_prompt": negative_prompt or "",
-            "preset": preset,
-            "width": width,
-            "height": height,
-            "seed": int(seed),
+            "prompt": spec.pop("prompt"),
+            # Bei CFG 1,0 wirkungslos (Labor a): wird nicht mehr gespeichert und nicht übergeben
+            "negative_prompt": "",
+            "preset": spec.pop("preset"),
+            "width": spec.pop("width"),
+            "height": spec.pop("height"),
+            "seed": seed,
             "state": WAITING,
             "phase": PHASE_WAITING,
             "created_at": now_iso(),
             "started_at": None,
             "finished_at": None,
-            "expected_seconds": self.expected_seconds(preset, width, height),
+            "expected_seconds": 0.0,
             "progress": 0.0,
             "step": None,
             "step_estimate": 0,
-            "steps": PRESETS[preset]["steps"],
+            "steps": steps,
             "image_id": None,
             "error": None,
             "note": None,
@@ -358,11 +438,163 @@ class JobManager:
             # Warum der Auftrag gerade nicht startet (Akku, Platz, Speicher, Später): Text und Art
             "hold": None,
             "hold_kind": None,
+            # art, strength, source_image_id, vorlage, mask_id, references, upscale, run_preset, …
+            **spec,
         }
+        job["expected_seconds"] = self.expected_for(job)
         self.jobs[job["id"]] = job
         self._publish(job)
         self._wake.set()
         return job
+
+    def _resolve(self, *, prompt: str, preset: str, width: int, height: int, art: str, strength: float | None,
+                 source_image_id: str | None, vorlage: dict[str, Any] | None, mask_id: str | None,
+                 upscale: int | None) -> dict[str, Any]:
+        """Auftrag prüfen und vervollständigen (Größe, Modell, Stärke, Eingabebilder)."""
+        if art not in ARTS:
+            raise JobError(422, "Unbekannte Art. Erlaubt: " + ", ".join(ARTS) + ".")
+        spec: dict[str, Any] = {"art": art, "prompt": prompt, "preset": preset, "width": width, "height": height,
+                                "steps": int(PRESETS[preset]["steps"]), "strength": None, "source_image_id": None}
+        source = None
+        if art in ("verfeinern", "bearbeiten", "retusche", "hochskalieren"):
+            if not source_image_id:
+                raise JobError(422, "Dafür fehlt das Ausgangsbild.")
+            source = self.images.get(source_image_id)
+            if source is None:
+                raise JobError(404, "Das Ausgangsbild gibt es nicht (mehr).")
+            if not str(source.get("file") or "").lower().endswith(".png"):
+                raise JobError(422, "Dieses Bild ist kein PNG und lässt sich nicht als Ausgangsbild nutzen.")
+            src_size = (int(source.get("width") or 0), int(source.get("height") or 0))
+            spec.update(source_image_id=source["id"], width=src_size[0], height=src_size[1],
+                        parent_id=source.get("job_id"))
+            if art != "hochskalieren" and src_size not in ALLOWED_SIZES:
+                raise JobError(422, "Hochskalierte Bilder lassen sich nicht weiter bearbeiten. Nimm das Original.")
+        if art == "verfeinern":
+            s = REFINE_STRENGTH if strength is None else float(strength)
+            if not REFINE_STRENGTH_MIN <= s <= REFINE_STRENGTH_MAX:
+                raise JobError(422, "Die Stärke fürs Verfeinern liegt zwischen 0,35 und 0,75.")
+            spec.update(preset="final", strength=round(s, 2), steps=REFINE_STEPS,
+                        seed=source.get("seed") if source else None)
+        elif art in ("bearbeiten", "retusche"):
+            spec.update(preset="entwurf", strength=EDIT_STRENGTH, steps=int(PRESETS["entwurf"]["steps"]),
+                        model=TURBO_MODEL, seed=source.get("seed") if source else None)
+            if art == "retusche":
+                meta = self.vorlagen.get(mask_id) if (self.vorlagen is not None and mask_id) else None
+                if meta is None or meta.get("zweck") != "maske":
+                    raise JobError(422, "Die Maske fehlt. Markier zuerst die Stelle, die sich ändern soll.")
+                if not meta.get("anteil"):
+                    raise JobError(422, "Die Maske ist leer. Markier zuerst die Stelle, die sich ändern soll.")
+                spec["mask_id"] = mask_id
+        elif art == "hochskalieren":
+            assert source is not None
+            if upscale not in UPSCALERS:
+                raise JobError(422, "Hochskalieren geht mit 2× oder 4×.")
+            if source.get("upscale") or source.get("art") == "hochskalieren":
+                raise JobError(422, "Dieses Bild ist schon hochskaliert.")
+            if max(spec["width"], spec["height"]) * int(upscale) > MAX_UPSCALED_SIDE:
+                raise JobError(422, f"So groß geht es nicht (höchstens {MAX_UPSCALED_SIDE} Pixel Kante).")
+            problem = self.engine.upscaler_problem(int(upscale))
+            if problem:
+                raise JobError(409, problem)
+            spec.update(preset=source.get("preset") if source.get("preset") in PRESETS else "entwurf",
+                        run_preset="entwurf", strength=0.0, steps=0, upscale=int(upscale),
+                        prompt=source.get("prompt") or prompt, seed=source.get("seed"))
+        elif art == "vorlage" or vorlage:
+            spec.update(self._resolve_vorlage(vorlage, preset))
+        # Figuren („@Mia“): Beschreibung in den Prompt, Referenzfoto als weiteres Bild
+        if art in ("text", "vorlage", "verfeinern") and self.figuren is not None and "@" in spec["prompt"]:
+            from .vorlagen import VorlageError
+
+            try:
+                text, found = self.figuren.resolve(spec["prompt"])
+            except VorlageError as exc:
+                raise JobError(exc.status, exc.detail) from exc
+            if found:
+                spec["prompt_raw"] = spec["prompt"]  # mit „@Name“: für Erneut, Varianten, Übernehmen
+                spec["prompt"] = text
+                refs = [{"art": "figur", "figur_id": f["id"], "name": f["name"], "vorlage_id": f.get("vorlage_id")}
+                        for f in found]
+                spec["references"] = [r for r in spec.get("references", []) if r] + [r for r in refs if r["vorlage_id"]]
+                spec["figuren"] = [f["name"] for f in found]
+        if len(spec.get("references") or []) > 3:
+            raise JobError(422, "Höchstens drei Referenzbilder pro Auftrag.")
+        return spec
+
+    def _resolve_vorlage(self, vorlage: dict[str, Any] | None, preset: str) -> dict[str, Any]:
+        if not vorlage or not vorlage.get("id"):
+            raise JobError(422, "Dafür fehlt das Foto.")
+        meta = self.vorlagen.get(str(vorlage["id"])) if self.vorlagen is not None else None
+        if meta is None or meta.get("zweck") != "foto":
+            raise JobError(422, "Das Foto gibt es nicht (mehr). Bitte neu hochladen.")
+        rolle = vorlage.get("rolle") or "ausgang"
+        if rolle == "referenz":
+            return {"art": "text", "references": [{"art": "foto", "vorlage_id": meta["id"]}]}
+        if rolle != "ausgang":
+            raise JobError(422, "Unbekannte Rolle. Erlaubt: ausgang, referenz.")
+        s = vorlage.get("staerke")
+        s = VORLAGE_STRENGTH if s is None else float(s)
+        if not VORLAGE_STRENGTH_MIN <= s <= VORLAGE_STRENGTH_MAX:
+            raise JobError(422, "Die Stärke für ein Foto liegt zwischen 0,3 und 1,0.")
+        steps = REFINE_STEPS if preset == "final" else int(PRESETS["entwurf"]["steps"])
+        return {"art": "vorlage", "strength": round(s, 2), "steps": steps,
+                "vorlage": {"id": meta["id"], "rolle": "ausgang", "staerke": round(s, 2)}}
+
+    def retry(self, job_id: str) -> dict[str, Any]:
+        """„Erneut“: einen fehlgeschlagenen oder abgebrochenen Auftrag mit genau seiner Art neu anlegen.
+
+        Übernimmt Art, Eingabebilder (Ausgangsbild, Foto, Maske, Referenzen), Stärke,
+        Anweisung, Seed und Gruppe. Figuren („@Mia“) werden aus dem ursprünglichen Prompt
+        neu aufgelöst, damit ihr aktuelles Referenzfoto mitgeht.
+        """
+        old = self.jobs.get(job_id)
+        if old is None:
+            raise JobError(404, "Auftrag nicht gefunden.")
+        if old["state"] not in (FAILED, CANCELLED):
+            raise JobError(409, "Nur fehlgeschlagene oder abgebrochene Aufträge lassen sich erneut starten.")
+        spec = {k: json.loads(json.dumps(old[k])) for k in RETRY_KEYS if k in old}
+        spec.setdefault("art", "text")
+        art = spec["art"]
+        if art == "hochskalieren":
+            problem = self.engine.upscaler_problem(int(spec.get("upscale") or 2))
+            if problem:
+                raise JobError(409, problem)
+        raw = spec.get("prompt_raw")
+        if raw and art in ("text", "vorlage", "verfeinern") and self.figuren is not None:
+            from .vorlagen import VorlageError
+
+            try:
+                text, found = self.figuren.resolve(raw)
+            except VorlageError as exc:
+                raise JobError(exc.status, exc.detail) from exc
+            refs = [r for r in spec.get("references") or [] if r.get("art") != "figur"]
+            refs += [{"art": "figur", "figur_id": f["id"], "name": f["name"], "vorlage_id": f.get("vorlage_id")}
+                     for f in found if f.get("vorlage_id")]
+            spec.update(prompt=text, figuren=[f["name"] for f in found] or None)
+            if refs:
+                spec["references"] = refs
+            else:
+                spec.pop("references", None)
+        missing = self._missing_input(spec)
+        if missing is not None:
+            raise JobError(409, missing)
+        seed = int(spec.pop("seed", 0) or 0) & MAX_SEED
+        parent_id = spec.pop("parent_id", None)
+        return self._enqueue(spec, seed=seed, parent_id=parent_id, spaeter=None)
+
+    def create_variants(self, count: int, *, seed: int | None = None, **kw: Any) -> list[dict[str, Any]]:
+        """Varianten ×n: n einzelne Aufträge mit Seed s…s+n-1, als Gruppe.
+
+        Einzelaufträge statt batchCount: batchCount ignoriert die CLI, batchSize ist
+        langsamer als einzelne Läufe (Labor d). Einzelne Läufe sind bitgenau reproduzierbar.
+        """
+        if not 2 <= int(count) <= MAX_VARIANTS:
+            raise JobError(422, f"Varianten: 2 bis {MAX_VARIANTS}.")
+        base = secrets.randbelow(MAX_SEED + 1) if seed is None else int(seed)
+        group = {"id": "g-" + secrets.token_hex(6), "size": int(count)}
+        jobs = []
+        for i in range(int(count)):
+            jobs.append(self.create(seed=(base + i) & MAX_SEED, group={**group, "index": i + 1}, **kw))
+        return jobs
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         """Wartende Aufträge sofort abbrechen, laufende zum Abbruch anmelden.
@@ -405,13 +637,29 @@ class JobManager:
             raise JobError(409, "Der Auftrag ist schon beendet.")
         return job
 
-    def promote(self, job_id: str, spaeter: str | None = None) -> dict[str, Any]:
+    def promote(self, job_id: str, spaeter: str | None = None, art: str = "verfeinern",
+                strength: float | None = None) -> dict[str, Any]:
+        """Final aus einem Entwurf: standardmäßig als Verfeinerung des Entwurfsbildes (img2img).
+
+        art="text" rechnet frei neu (Basismodell, 40 Schritte, anderes Bild).
+        """
         src = self.jobs.get(job_id)
         if src is None:
             raise JobError(404, "Auftrag nicht gefunden.")
+        # Mit „@Figur“ (wird neu aufgelöst) bzw. bei Bearbeitungen der Szenen-Prompt, nicht die Anweisung
+        prompt = src.get("prompt_raw") or src.get("prompt_scene") or src["prompt"]
+        if art == "verfeinern":
+            image_id = src.get("image_id")
+            if not image_id or self.images.get(image_id) is None:
+                raise JobError(409, "Der Entwurf ist noch nicht fertig. Verfeinern geht erst mit dem Bild; "
+                                    "„Frei neu rechnen“ geht sofort.")
+            return self.create(prompt=prompt, preset="final", width=src["width"], height=src["height"],
+                               seed=src["seed"], parent_id=src["id"], spaeter=spaeter, art="verfeinern",
+                               strength=strength, source_image_id=image_id)
+        if art != "text":
+            raise JobError(422, "Final geht als Verfeinerung oder frei.")
         return self.create(
-            prompt=src["prompt"],
-            negative_prompt=src.get("negative_prompt") or "",
+            prompt=prompt,
             preset="final",
             width=src["width"],
             height=src["height"],
@@ -467,7 +715,7 @@ class JobManager:
             self._set_hold(job, gate)
             if gate or chosen is not None or job["id"] in skip:
                 continue
-            hint = status.blocking(job["preset"])
+            hint = status.blocking(job.get("run_preset") or job["preset"])
             if hint is None:
                 chosen = job
             else:
@@ -481,7 +729,7 @@ class JobManager:
             self._set_hold(job, reason)
             if reason or chosen is not None or job["id"] in skip:
                 continue
-            hint = status.blocking(job["preset"])
+            hint = status.blocking(job.get("run_preset") or job["preset"])
             if hint is None:
                 chosen = job
             else:
@@ -594,7 +842,7 @@ class JobManager:
     async def process(self, job: dict[str, Any]) -> bool:
         """Einen Auftrag abarbeiten. True = später erneut versuchen (Engine nicht bereit)."""
         status = await self.refresh_engine()
-        hint = status.blocking(job["preset"])
+        hint = status.blocking(job.get("run_preset") or job["preset"])
         if hint:
             self._set_note(job, hint)
             return True
@@ -629,6 +877,13 @@ class JobManager:
             job["note"] = None
             job["hold"] = None
             job["hold_kind"] = None
+            # Eingaben (Ausgangsbild, Foto, Maske, Referenzen) billig prüfen, bevor Qwen
+            # entladen wird: fehlt eins (Papierkorb, aufgeräumt), scheitert der Auftrag gleich.
+            missing = self._missing_input(job)
+            if missing is not None:
+                job.update(state=FAILED, phase=None, finished_at=now_iso(), error=missing, hold=None, hold_kind=None)
+                self._publish(job)
+                return False
             if self.ops is not None:
                 # Billige Prüfungen (Platz, Akku-Pause, Engine-Prüfung) vor dem Entladen:
                 # sonst wird Qwen für einen Render entladen, der gar nicht startet.
@@ -659,7 +914,21 @@ class JobManager:
             if self._cancelled_now(job, run):
                 return False
 
-            job["expected_seconds"] = self.expected_seconds(job["preset"], job["width"], job["height"])
+            job["expected_seconds"] = self.expected_for(job)
+            try:
+                prep, options = await asyncio.to_thread(self._prepare_inputs, job)
+            except (JobError, bildwerk.BildwerkError, OSError) as exc:
+                if self._cancelled_now(job, run):  # Abbruch während der Vorbereitung: nicht als Fehler
+                    return False
+                detail = exc.detail if isinstance(exc, JobError) else str(exc)
+                job.update(state=FAILED, phase=None, finished_at=now_iso(), error=detail, hold=None, hold_kind=None)
+                self._publish(job)
+                return False
+            if self._cancelled_now(job, run):
+                # Abbruch kam, während die Eingabebilder vorbereitet wurden: Engine nicht starten
+                if prep is not None:
+                    shutil.rmtree(prep, ignore_errors=True)
+                return False
             job.update(state=RUNNING, phase=PHASE_LOADING, started_at=now_iso(), progress=0.0,
                        step=None, step_estimate=0, error=None)
             self._started[job["id"]] = self.clock()
@@ -675,14 +944,15 @@ class JobManager:
 
             try:
                 result = await engine.generate(
-                    preset=job["preset"],
+                    preset=job.get("run_preset") or job["preset"],
                     prompt=job["prompt"],
-                    negative_prompt=job.get("negative_prompt") or "",
+                    negative_prompt="",
                     width=job["width"],
                     height=job["height"],
                     seed=job["seed"],
                     on_progress=on_progress,
                     cancel=run.cancel,
+                    options=options,
                 )
             except EngineCancelled:
                 job.update(state=CANCELLED, phase=None, finished_at=now_iso(), note=None, error=None)
@@ -713,12 +983,15 @@ class JobManager:
                         # Abbruch kam nach dem Rechnen (beim Speichern): Wunsch gilt, Bild verwerfen
                         job.update(state=CANCELLED, phase=None, finished_at=now_iso(), note=None, error=None)
                     else:
-                        self._store_result(job, result)
+                        await self._store_result(job, result, prep, options,
+                                                 last_progress[0] if last_progress else None)
                         self._record_metrics(job, result, last_progress[0] if last_progress else None)
                 finally:
                     engine.discard(result)
             finally:
                 ticker.cancel()
+                if prep is not None:
+                    shutil.rmtree(prep, ignore_errors=True)
                 self._started.pop(job["id"], None)
                 self._progress.pop(job["id"], None)
                 if self.ops is not None:
@@ -817,31 +1090,161 @@ class JobManager:
                 per_step = max(0.0, end - progress.sampling_started) / progress.steps
                 steps = progress.steps
         try:
-            self.metrics.record_render(preset=job["preset"], seconds=result.seconds, steps=steps,
+            self.metrics.record_render(preset=job["preset"] if job.get("art", "text") == "text" else timing_kind(job),
+                                       seconds=result.seconds, steps=steps,
                                        seconds_per_step=per_step, sheet=job.get("sheet"))
         except Exception:  # noqa: BLE001 - Messwerte sind zweitrangig
             log.exception("Messwerte des Renders nicht gespeichert")
 
-    def _store_result(self, job: dict[str, Any], result: EngineResult) -> None:
+    def _prepare_inputs(self, job: dict[str, Any]) -> tuple[Path | None, RunOptions | None]:
+        """Eingabebilder für den Lauf in einen privaten Ordner legen (im Thread).
+
+        Ausgangsbild exakt in Ausgabegröße, Referenzen in anderem Seitenverhältnis,
+        bei der Retusche mit Transparenz an den markierten Stellen.
+        """
+        art = job.get("art") or "text"
+        refs = job.get("references") or []
+        if art == "text" and not refs:
+            return None, None
+        import tempfile
+
+        self.engine.work_dir.mkdir(parents=True, exist_ok=True)
+        prep = Path(tempfile.mkdtemp(prefix=f"eingabe-{job['id']}-", dir=self.engine.work_dir))
+        try:
+            images: list[Path] = []
+            w, h = int(job["width"]), int(job["height"])
+            if art in ("verfeinern", "bearbeiten", "retusche", "hochskalieren"):
+                src = self._source_path(job)
+                canvas = prep / "ausgang.png"
+                if art == "retusche":
+                    mask = self._vorlage_path(job.get("mask_id"), "Die Maske")
+                    bildwerk.fit_cover(src, w, h, prep / "original.png")
+                    (prep / "maske.png").write_bytes(mask.read_bytes())
+                    bildwerk.masked_canvas(prep / "original.png", prep / "maske.png", canvas)
+                else:
+                    bildwerk.fit_cover(src, w, h, canvas)
+                images.append(canvas)
+            elif art == "vorlage":
+                photo = self._vorlage_path((job.get("vorlage") or {}).get("id"), "Das Foto")
+                canvas = prep / "ausgang.png"
+                bildwerk.fit_cover(photo, w, h, canvas)
+                images.append(canvas)
+            for i, ref in enumerate(refs):
+                path = self._vorlage_path(ref.get("vorlage_id"), "Das Referenzfoto")
+                dest = prep / f"referenz-{i + 1}.png"
+                bildwerk.reference_crop(path, w, h, dest)
+                images.append(dest)
+            upscale = job.get("upscale")
+            options = RunOptions(
+                images=images,
+                strength=job.get("strength") if job.get("strength") is not None else 1.0,
+                steps=int(job["steps"]) if job.get("steps") else None,
+                model=job.get("model"),
+                upscaler=UPSCALERS.get(int(upscale)) if upscale else None,
+                upscale_factor=int(upscale or 1),
+            )
+            return prep, options
+        except BaseException:
+            shutil.rmtree(prep, ignore_errors=True)
+            raise
+
+    def _missing_input(self, job: dict[str, Any]) -> str | None:
+        """Fehlt ein Eingabebild des Auftrags? Dann die Fehlermeldung, sonst None (nur Dateiprüfung)."""
+        art = job.get("art") or "text"
+        try:
+            if art in ("verfeinern", "bearbeiten", "retusche", "hochskalieren"):
+                self._source_path(job)
+                if art == "retusche":
+                    self._vorlage_path(job.get("mask_id"), "Die Maske")
+            elif art == "vorlage":
+                self._vorlage_path((job.get("vorlage") or {}).get("id"), "Das Foto")
+            for ref in job.get("references") or []:
+                self._vorlage_path(ref.get("vorlage_id"), "Das Referenzfoto")
+        except JobError as exc:
+            return exc.detail
+        return None
+
+    def _source_path(self, job: dict[str, Any]) -> Path:
+        source = self.images.get(job.get("source_image_id") or "")
+        path = self.images.media_path(source["file"]) if source else None
+        if path is None:
+            raise JobError(404, "Das Ausgangsbild gibt es nicht mehr (Papierkorb?).")
+        return path
+
+    def _vorlage_path(self, vorlage_id: str | None, what: str) -> Path:
+        path = self.vorlagen.path(vorlage_id) if (self.vorlagen is not None and vorlage_id) else None
+        if path is None:
+            raise JobError(404, f"{what} gibt es nicht mehr. Bitte neu hochladen.")
+        return path
+
+    def vorlagen_in_use(self) -> set[str]:
+        """Vorlagen und Masken, die nicht beendete Aufträge noch brauchen (nicht aufräumen)."""
+        used: set[str] = set()
+        for job in self.jobs.values():
+            if job.get("state") in TERMINAL_STATES:
+                continue
+            if job.get("mask_id"):
+                used.add(str(job["mask_id"]))
+            if (job.get("vorlage") or {}).get("id"):
+                used.add(str(job["vorlage"]["id"]))
+            for ref in job.get("references") or []:
+                if ref.get("vorlage_id"):
+                    used.add(str(ref["vorlage_id"]))
+        return used
+
+    async def _store_result(self, job: dict[str, Any], result: EngineResult, prep: Path | None = None,
+                            options: RunOptions | None = None, progress: EngineProgress | None = None) -> None:
         engine = self.engine
         try:
-            self.timing.record(job["preset"], job["width"], job["height"], result.seconds, engine=engine.id)
+            self.timing.record(timing_kind(job), job["width"], job["height"], result.seconds, engine=engine.id)
         except Exception:  # noqa: BLE001 - Schätzung ist zweitrangig, das Bild nicht
             log.exception("timing.json konnte nicht geschrieben werden")
+        art = job.get("art") or "text"
+        out_w, out_h = options.output_size(job["width"], job["height"]) if options else (job["width"], job["height"])
         meta = {
             "job_id": job["id"],
             "parent_id": job.get("parent_id"),
             "prompt": job["prompt"],
-            "negative_prompt": job.get("negative_prompt") or "",
             "preset": job["preset"],
-            "width": job["width"],
-            "height": job["height"],
+            "width": out_w,
+            "height": out_h,
             "seed": job["seed"],
             # engine (id), engine_label, engine_version, model, steps, sampler, …
-            **engine.metadata(job["preset"]),
+            **engine.metadata(job.get("run_preset") or job["preset"], options),
             "seconds": round(result.seconds, 1),
             "created_at": now_iso(),
+            "art": art,
         }
+        for key in ("strength", "source_image_id", "group", "group_index", "group_size", "figuren", "anweisung",
+                    "prompt_raw", "prompt_scene"):
+            if job.get(key) is not None:
+                meta[key] = job[key]
+        if job.get("vorlage"):
+            meta["vorlage"] = {"rolle": "ausgang", "staerke": job["vorlage"].get("staerke")}
+        if job.get("references"):
+            meta["referenzen"] = len(job["references"])
+        if progress is not None and progress.steps and art != "text":
+            meta["steps_sampled"] = progress.steps  # die CLI rechnet bei Stärke < 1 nur einen Teil
+        source = self.images.get(job["source_image_id"]) if job.get("source_image_id") else None
+        if art == "hochskalieren":
+            meta["upscale"] = job.get("upscale")
+            meta["upscaler"] = options.upscaler if options else None
+            meta.pop("strength", None)
+            if source:
+                # Gleiches Bild, nur größer: Modell, Schritte und Stärke des Originals
+                for key in ("model", "model_name", "steps", "strength", "prompt_raw", "prompt_scene", "anweisung",
+                            "figuren"):
+                    if source.get(key) is not None:
+                        meta[key] = source[key]
+        try:
+            # Pillow-Arbeit und PNG neu schreiben (bis 6144 px Kante) im Thread, nie auf der Ereignisschleife
+            await asyncio.to_thread(self._postprocess_file, art, result.path, prep,
+                                    bildwerk.metadata_items({**meta, "sheet": job["sheet"]}))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Bild %s konnte nicht nachbearbeitet werden", job["sheet"])
+            job.update(state=FAILED, phase=None, finished_at=now_iso(),
+                       error=f"Bild konnte nicht gespeichert werden: {exc}")
+            return
         try:
             image = self.images.adopt(result.path, meta, job["sheet"])
         except Exception as exc:  # noqa: BLE001
@@ -851,7 +1254,14 @@ class JobManager:
         else:
             job.update(state=DONE, phase=None, finished_at=now_iso(), image_id=image["id"],
                        progress=1.0, step=job["steps"], step_estimate=job["steps"])
-            self.bus.publish("image", image)
+            self.bus.publish("image", self.images.decorate(image))
+
+    @staticmethod
+    def _postprocess_file(art: str, path: Path, prep: Path | None, items: dict[str, str]) -> None:
+        if art == "retusche" and prep is not None:
+            # Außerhalb der Maske das Original zurückmischen (Labor f: außen bitgleich)
+            bildwerk.blend_back(prep / "original.png", path, prep / "maske.png", path)
+        path.write_bytes(bildwerk.add_png_text(path.read_bytes(), items))
 
     async def _tick(self, job: dict[str, Any]) -> None:
         """Während des Laufs höchstens alle tick_seconds (0,5 s) ein Ereignis senden."""
@@ -862,6 +1272,18 @@ class JobManager:
                     self.bus.publish("job", self.view(job))
         except asyncio.CancelledError:
             pass
+
+
+def timing_kind(job: dict[str, Any]) -> str:
+    """Schlüssel für timing.json: Läufe mit Eingabebild dauern anders als reine Prompt-Läufe."""
+    art = job.get("art") or "text"
+    if art == "hochskalieren":
+        return f"hochskalieren-x{int(job.get('upscale') or 2)}"
+    if art == "verfeinern" or (art == "vorlage" and job.get("preset") == "final"):
+        return "final-verfeinern"
+    if art in ("bearbeiten", "retusche", "vorlage"):
+        return "entwurf-bild"
+    return job["preset"]
 
 
 def _sheet_number(sheet: Any) -> int | None:

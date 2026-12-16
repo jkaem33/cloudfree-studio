@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Sparkles, SquarePen, Trash2, X, Zap } from 'lucide-react'
+import { CircleAlert, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Sparkles, SquarePen, Star, Trash2, X, Zap } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
-import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, filterImages, integer, isActive, type GalleryFilter } from '../lib/format'
+import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, integer, isActive, type GalleryFilter } from '../lib/format'
 import { SideJobs } from './Jobs'
 import { EngineSettings } from './EngineSettings'
 import { SecurityStatus } from './SecurityStatus'
@@ -278,19 +278,23 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
 
 function ImageNav({ onNewImage, filter, onFilter, onShowJob }: Props) {
   const { gallery, status } = useStudio()
-  const total = status?.images_total ?? gallery.total ?? (gallery.loaded && !gallery.nextCursor ? gallery.images.length : null)
-  // per-preset counts are only exact when every page is loaded
-  const exact = gallery.loaded && !gallery.nextCursor
+  // counts come from the server over the whole gallery (not only the loaded pages)
+  const c = gallery.counts
   const counts: Record<GalleryFilter, number | null> = {
-    alle: total,
-    entwurf: exact ? filterImages(gallery.images, 'entwurf').length : null,
-    final: exact ? filterImages(gallery.images, 'final').length : null,
+    // drafts under their Final are no tiles in "Alle": count like the grid
+    alle: c?.gestapelt ?? c?.alle ?? status?.images_total ?? null,
+    entwurf: c?.entwurf ?? null,
+    final: c?.final ?? null,
+    favoriten: c?.favoriten ?? null,
+    papierkorb: c?.papierkorb ?? null,
   }
   const icon = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
   const views: { value: GalleryFilter; label: string; icon: React.ReactNode }[] = [
     { value: 'alle', label: 'Alle Bilder', icon: <Images {...icon} /> },
     { value: 'entwurf', label: 'Entwürfe', icon: <Zap {...icon} /> },
     { value: 'final', label: 'Finals', icon: <Sparkles {...icon} /> },
+    { value: 'favoriten', label: 'Favoriten', icon: <Star {...icon} /> },
+    { value: 'papierkorb', label: 'Papierkorb', icon: <Trash2 {...icon} /> },
   ]
   return (
     <>

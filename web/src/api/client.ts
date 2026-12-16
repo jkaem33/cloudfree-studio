@@ -1,4 +1,4 @@
-import type { Chat, ChatDocument, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, ImagePage, Job, LaterMode, LlmStatus, NewJob, Note, Persona, SecurityStatus, Status, StudioImage, SystemPrompt } from './types'
+import type { Chat, ChatDocument, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, LlmStatus, NewJob, Note, Persona, SecurityStatus, Status, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
 
 /** Server answered with an error status. `detail` is the German text from the server. */
 export class ApiError extends Error {
@@ -136,24 +136,74 @@ export const api = {
   createJob: (job: NewJob) => json<Job>('/api/jobs', body(job)),
   /** Returns the job as the server left it: normally 'abgebrochen'; 409 if it had already finished. */
   cancelJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  finalFromJob: (id: string, spaeter?: LaterMode | null) =>
-    json<Job>(`/api/jobs/${encodeURIComponent(id)}/final`, spaeter ? body({ spaeter }) : { method: 'POST' }),
+  /** "Erneut": the server clones the failed job with its kind, input pictures and figures. */
+  retryJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}/erneut`, { method: 'POST' }),
+  /** Final from a draft job: refined from its picture by default, or `art: 'text'` = free (40 steps). */
+  finalFromJob: (id: string, opts: { spaeter?: LaterMode | null; art?: 'verfeinern' | 'text'; strength?: number } = {}) =>
+    json<Job>(`/api/jobs/${encodeURIComponent(id)}/final`, body(Object.fromEntries(Object.entries(opts).filter(([, v]) => v != null)))),
+  /** Variants ×n: n jobs with seeds s…s+n-1 as one group. */
+  createVariants: (job: NewJob, anzahl = 4) => json<{ group: string; jobs: Job[] }>('/api/jobs/varianten', body({ ...job, anzahl })),
   /** Später rechnen on or off for a waiting job (409 once it started). */
   setJobLater: (id: string, spaeter: LaterMode | null) =>
     json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ spaeter }) }),
 
-  images: async (cursor: string | null, limit = 40): Promise<ImagePage> => {
+  images: async (cursor: string | null, limit = 40, query: ImageQuery = {}, signal?: AbortSignal): Promise<ImagePage> => {
     const q = new URLSearchParams({ limit: String(limit) })
     if (cursor) q.set('cursor', cursor)
-    const data = await json<unknown>(`/api/images?${q}`)
+    if (query.preset) q.set('preset', query.preset)
+    if (query.favorit) q.set('favorit', 'true')
+    if (query.q?.trim()) q.set('q', query.q.trim())
+    if (query.stapeln) q.set('stapeln', 'true')
+    const data = await json<unknown>(`/api/images?${q}`, { signal })
     const images = unwrapList<StudioImage>(data, 'images')
     const obj = (data && !Array.isArray(data) ? data : {}) as Record<string, unknown>
     const next = (obj.next_cursor ?? obj.cursor ?? null) as string | null
     const total = typeof obj.total === 'number' ? obj.total : undefined
-    return { images, next_cursor: next, total }
+    const total_all = typeof obj.total_all === 'number' ? obj.total_all : undefined
+    const counts = (obj.counts && typeof obj.counts === 'object' ? obj.counts : undefined) as GalleryCounts | undefined
+    return { images, next_cursor: next, total, total_all, counts }
   },
   image: (id: string) => json<StudioImage>(`/api/images/${encodeURIComponent(id)}`),
   deleteImage: (id: string) => json<unknown>(`/api/images/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Favourite and stars (written into the image's .json). */
+  patchImage: (id: string, patch: { favorit?: boolean; sterne?: number }) =>
+    json<StudioImage>(`/api/images/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  /** ESRGAN 2× or 4× as its own job (~15 s, no sampling). 409 when the upscaler file is missing. */
+  upscaleImage: (id: string, faktor: 2 | 4) => json<Job>(`/api/images/${encodeURIComponent(id)}/hochskalieren`, body({ faktor })),
+  /** "Ändern …": an instruction on the picture; with a mask only there (Retusche). */
+  editImage: (id: string, anweisung: string, maskId?: string | null) =>
+    json<Job>(`/api/images/${encodeURIComponent(id)}/aendern`, body(maskId ? { anweisung, mask_id: maskId } : { anweisung })),
+  trash: async () => (await json<{ items: TrashItem[] }>('/api/papierkorb')).items,
+  /** Back from the trash; accepts the trash entry id or the old image id. */
+  restoreImage: (id: string) => json<StudioImage>(`/api/papierkorb/${encodeURIComponent(id)}/wiederherstellen`, { method: 'POST' }),
+  /** Own photo (PNG, JPEG, WebP, HEIC) or a painted mask (PNG) as raw body; stored without EXIF/GPS. */
+  uploadVorlage: (file: Blob, name: string, zweck: 'foto' | 'maske' = 'foto', signal?: AbortSignal) =>
+    json<Vorlage>(`/api/vorlagen?${new URLSearchParams({ name, zweck })}`, {
+      method: 'POST',
+      body: file,
+      signal,
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
+  deleteVorlage: (id: string) => json<unknown>(`/api/vorlagen/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  figuren: async () => (await json<{ figuren: Figur[] }>('/api/figuren')).figuren,
+  createFigur: (f: { name: string; beschreibung: string; vorlage_id: string | null }) => json<Figur>('/api/figuren', body(f)),
+  updateFigur: (id: string, f: Partial<{ name: string; beschreibung: string; vorlage_id: string | null }>) =>
+    json<Figur>(`/api/figuren/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(f) }),
+  deleteFigur: (id: string) => json<unknown>(`/api/figuren/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}
+
+export interface ImageQuery {
+  preset?: 'entwurf' | 'final'
+  favorit?: boolean
+  q?: string
+  /** Drafts that have a Final hide under it (the Final carries `draft`). */
+  stapeln?: boolean
+}
+
+/** Download with a speaking file name; `metadaten: false` strips prompt, seed and model from the PNG. */
+export function downloadUrl(img: Pick<StudioImage, 'id'>, metadaten = true): string {
+  const base = `/api/images/${encodeURIComponent(img.id)}/download`
+  return metadaten ? base : `${base}?metadaten=false`
 }
 
 /** Download link for the export archive (streamed ZIP, never secrets). */

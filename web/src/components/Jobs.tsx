@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { ChevronDown, CircleAlert, MoonStar, RotateCw, X } from 'lucide-react'
 import { ApiError } from '../api/client'
 import type { Job } from '../api/types'
@@ -6,6 +6,8 @@ import { errorText, useStudio, type TrackedJob } from '../state/studio'
 import {
   PRESET_LABEL,
   approx,
+  artAction,
+  artLabel,
   clock,
   engineName,
   expectedSeconds,
@@ -15,6 +17,7 @@ import {
   progressLine,
   remainingLine,
   shortPrompt,
+  shownPrompt,
   stepShort,
   type JobProgress,
 } from '../lib/format'
@@ -145,11 +148,11 @@ function SideRunning({ tracked, onShow }: { tracked: TrackedJob; onShow: (id: st
         type="button"
         className="side-job"
         onClick={() => onShow(job.id)}
-        title={job.prompt}
+        title={shownPrompt(job)}
         aria-label={`${job.sheet} ${PRESET_LABEL[job.preset]}: ${progressLine(p)}${left ? `, ${left}` : ''}. Im Feed zeigen`}
       >
         <span className="side-job__row">
-          <span className="side-job__name">{shortPrompt(job.prompt, 60)}</span>
+          <span className="side-job__name">{shortPrompt(shownPrompt(job), 60)}</span>
           <span className="side-job__step">
             {stepShort(p)}
             {p.remaining != null && p.kind !== 'saving' && !p.overdue && p.remaining > 0 && <> · {clock(p.remaining)}</>}
@@ -199,19 +202,42 @@ export function SideJobs({ onShow }: { onShow: (id: string) => void }) {
 
 /* ---------- feed tiles: placeholders the shape of the image they become ---------- */
 
+/** Tag of a job: its kind when it has an input picture ("Verfeinert", "2×"), else the preset. */
+function JobTag({ job }: { job: Job }) {
+  const art = artLabel(job.art, job.upscale)
+  return <span className={cx('tag', job.preset === 'final' && 'tag--final')}>{art && job.art !== 'verfeinern' ? art : PRESET_LABEL[job.preset]}</span>
+}
+
 export function RunningTile({ tracked }: { tracked: TrackedJob }) {
   const { job } = tracked
   const p = useJobProgress(tracked)
   const left = remainingLine(p)
+  const action = artAction(job)
+  // draw-things-cli has no live preview (LABOR.md h): the input picture stands in, dimmed under the progress
+  const source = job.source_thumb_url
   return (
-    <div className="tile tile--job" aria-label={`${job.sheet} in Arbeit: ${shortPrompt(job.prompt, 80)}`} role="group">
+    <div
+      className={cx('tile tile--job', source && 'has-source')}
+      aria-label={`${job.sheet} in Arbeit${action ? ` (${action})` : ''}: ${shortPrompt(shownPrompt(job), 80)}`}
+      role="group"
+    >
+      {source && <img className="tile__job-source" src={source} alt="" aria-hidden decoding="async" />}
+      {/* progress veil: the part still to come stays under a lighter veil that recedes with each step */}
+      {source && (
+        <span
+          className={cx('tile__job-veil', p.estimated && 'is-estimated')}
+          style={{ '--p': Math.min(1, Math.max(0, p.progress)) } as CSSProperties}
+          aria-hidden
+        />
+      )}
       <div className="tile__job">
         <div className="tile__job-top">
-          <span className={cx('tag', job.preset === 'final' && 'tag--final')}>{PRESET_LABEL[job.preset]}</span>
+          <JobTag job={job} />
           <span className="tile__job-sheet">{job.sheet}</span>
           <CancelJob job={job} className="tile__dismiss" />
         </div>
-        <p className="tile__job-prompt">{job.prompt}</p>
+        {action && <p className="tile__job-action">{action}</p>}
+        <p className="tile__job-prompt">{shownPrompt(job)}</p>
         <p className="tile__job-line">
           <span className="tile__job-long">
             <span className="tile__job-step">{progressLine(p)}</span>
@@ -250,14 +276,14 @@ export function WaitingRow({ tracked, position }: { tracked: TrackedJob; positio
         ? job.note
         : job.spaeter
           ? 'Später rechnen'
-          : `Platz ${position} · ~${approx(est)}`
+          : `Platz ${position} · ~${approx(est)}${job.group_index && job.group_size ? ` · Variante ${job.group_index}/${job.group_size}` : ''}`
   const waitTone = engineDown || !!job.note || (!!hold && job.hold_kind !== 'spaeter')
   return (
-    <div className="qrow" role="group" aria-label={`${job.sheet} wartet: ${shortPrompt(job.prompt, 80)}`}>
-      <span className={cx('tag', job.preset === 'final' && 'tag--final')}>{PRESET_LABEL[job.preset]}</span>
+    <div className="qrow" role="group" aria-label={`${job.sheet} wartet: ${shortPrompt(shownPrompt(job), 80)}`}>
+      <JobTag job={job} />
       <span className="qrow__body">
-        <span className="qrow__prompt" title={job.prompt}>
-          {job.prompt}
+        <span className="qrow__prompt" title={shownPrompt(job)}>
+          {shownPrompt(job)}
         </span>
         <span className={cx('qrow__meta', waitTone && 'qrow__meta--wait')} title={engineDown ? `${engineName(engine)} nicht bereit` : (hold ?? job.note ?? undefined)}>
           <span className="qrow__sheet">{job.sheet}</span>
@@ -339,7 +365,7 @@ export function QueueMore({
 }
 
 export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
-  const { createJob } = useStudio()
+  const { retryJob } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const [showError, setShowError] = useState(false)
@@ -370,15 +396,7 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
             onClick={async () => {
               setBusy(true)
               try {
-                const again = await createJob({
-                  prompt: job.prompt,
-                  negative_prompt: job.negative_prompt || undefined,
-                  preset: job.preset,
-                  width: job.width,
-                  height: job.height,
-                  seed: job.seed,
-                  parent_id: job.parent_id || undefined,
-                })
+                const again = await retryJob(job)
                 toast(`${again.sheet} · erneut in der Warteschlange`)
                 onDismiss()
               } catch (err) {

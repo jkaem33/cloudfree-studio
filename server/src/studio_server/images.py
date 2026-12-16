@@ -1,4 +1,10 @@
-"""Galerie: Bilder in medien/bilder mit je einer .json-Metadatei."""
+"""Galerie: Bilder in medien/bilder mit je einer .json-Metadatei.
+
+Dazu (16.12.2026): Favorit und Sterne in der .json (`update`), Filter und Suche über
+die ganze Galerie (`list` mit preset, favorit, sterne, q), Entwurf und Final als
+Paar (`decorate`: draft/final_id, `stapeln` blendet Entwürfe mit Final aus) und ein
+Papierkorb mit Wiederherstellen (`trash_list`, `restore`).
+"""
 
 from __future__ import annotations
 
@@ -10,12 +16,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .bildwerk import fold, search_text
 from .storage import now_iso, read_json, unique_target, write_json
 
 SHEET_IN_NAME_RE = re.compile(r"B-(\d{1,9})(?![0-9])")
 THUMB_SIZE = 512
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")
 MEDIA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.(png|jpg|jpeg|webp)$", re.IGNORECASE)
+MAX_STARS = 5
+# Felder, die nur die Ansicht braucht (nie in die .json schreiben)
+VIEW_FIELDS = ("url", "thumb_url", "draft", "final_id", "source")
 
 
 def _extension(data: bytes) -> str:
@@ -33,6 +43,7 @@ class ImageStore:
         self.thumbs = thumbs_dir or bilder_dir.parent / "vorschau"
         self._index: dict[str, dict[str, Any]] = {}
         self._mtime: int | None = None
+        self._trash_cache: tuple[int, list[tuple[str, dict[str, Any]]]] | None = None
 
     # ---- Index ------------------------------------------------------------
     def _refresh(self) -> None:
@@ -64,17 +75,114 @@ class ImageStore:
     def _sorted_ids(self) -> list[str]:
         return sorted(self._index, reverse=True)
 
-    # ---- Lesen ------------------------------------------------------------
-    def list(self, cursor: str | None = None, limit: int = 50) -> dict[str, Any]:
+    def _pairs(self) -> tuple[dict[str, str], dict[str, str]]:
+        """(Entwurfsbild -> neuestes Final, Final -> Entwurfsbild) über parent_id bzw. source_image_id."""
+        by_job = {m.get("job_id"): i for i, m in self._index.items() if m.get("job_id")}
+        draft_of: dict[str, str] = {}
+        final_of: dict[str, str] = {}
+        for image_id in sorted(self._index):  # älteste zuerst: das neueste Final gewinnt
+            meta = self._index[image_id]
+            if meta.get("preset") != "final" or meta.get("art") in ("hochskalieren", "bearbeiten", "retusche"):
+                continue
+            draft = meta.get("source_image_id") if meta.get("art") == "verfeinern" else None
+            draft = draft or by_job.get(meta.get("parent_id"))
+            if not draft or draft not in self._index or self._index[draft].get("preset") != "entwurf":
+                continue
+            draft_of[image_id] = draft
+            final_of[draft] = image_id
+        return final_of, draft_of
+
+    def decorate(self, meta: dict[str, Any], pairs: tuple[dict[str, str], dict[str, str]] | None = None) -> dict[str, Any]:
+        """Eintrag für API und Ereignisse: Favorit/Sterne immer gesetzt, Paar und Ausgangsbild verlinkt."""
         self._refresh()
-        ids = self._sorted_ids()
+        final_of, draft_of = pairs if pairs is not None else self._pairs()
+        out = dict(meta)
+        out["favorit"] = bool(meta.get("favorit"))
+        out["sterne"] = int(meta.get("sterne") or 0)
+        image_id = meta.get("id")
+        if image_id in final_of:
+            out["final_id"] = final_of[image_id]
+        draft_id = draft_of.get(image_id)
+        if draft_id:
+            d = self._index[draft_id]
+            out["draft"] = {"id": draft_id, "sheet": d.get("sheet"), "url": d.get("url"), "thumb_url": d.get("thumb_url"),
+                            "width": d.get("width"), "height": d.get("height")}
+        src_id = meta.get("source_image_id")
+        if src_id and src_id in self._index and src_id != draft_id:
+            s = self._index[src_id]
+            out["source"] = {"id": src_id, "sheet": s.get("sheet"), "thumb_url": s.get("thumb_url")}
+        return out
+
+    @staticmethod
+    def _matches(meta: dict[str, Any], preset: str | None, favorit: bool | None, sterne: int | None,
+                 terms: list[str], gruppe: str | None) -> bool:
+        if preset and meta.get("preset") != preset:
+            return False
+        if favorit is not None and bool(meta.get("favorit")) != favorit:
+            return False
+        if sterne and int(meta.get("sterne") or 0) < sterne:
+            return False
+        if gruppe and meta.get("group") != gruppe:
+            return False
+        if terms:
+            hay = search_text(" ".join(str(meta.get(k) or "") for k in ("prompt", "sheet", "beschreibung", "art", "anweisung")) + " " +
+                       " ".join(str(t) for t in (meta.get("tags") or []) if isinstance(t, str)) + " " +
+                       " ".join(str(t) for t in (meta.get("figuren") or []) if isinstance(t, str)))
+            if not all(t in hay for t in terms):
+                return False
+        return True
+
+    # ---- Lesen ------------------------------------------------------------
+    def list(
+        self,
+        cursor: str | None = None,
+        limit: int = 50,
+        *,
+        preset: str | None = None,
+        favorit: bool | None = None,
+        sterne: int | None = None,
+        q: str | None = None,
+        stapeln: bool = False,
+        gruppe: str | None = None,
+    ) -> dict[str, Any]:
+        """Eine Seite der Galerie, neueste zuerst. Filter gelten über alle Bilder, nicht nur die Seite.
+
+        `stapeln`: Entwürfe, zu denen es ein Final gibt, fehlen; das Final trägt `draft`.
+        `total` zählt die Treffer, `total_all` alle Bilder.
+        """
+        self._refresh()
+        terms = [t for t in fold(q or "").split() if t][:8]
+        pairs = self._pairs()
+        final_of = pairs[0]
+        ids = [
+            i for i in self._sorted_ids()
+            if self._matches(self._index[i], preset, favorit, sterne, terms, gruppe)
+            and not (stapeln and i in final_of and final_of[i] in self._index)
+        ]
+        total = len(ids)
         if cursor:
             ids = [i for i in ids if i < cursor]
         page = ids[:limit]
         return {
-            "items": [self._index[i] for i in page],
+            "items": [self.decorate(self._index[i], pairs) for i in page],
             "next_cursor": page[-1] if len(ids) > limit and page else None,
-            "total": len(self._index),
+            "total": total,
+            "total_all": len(self._index),
+        }
+
+    def counts(self) -> dict[str, int]:
+        """Zahlen für die Ansichten der Seitenleiste."""
+        self._refresh()
+        items = list(self._index.values())
+        final_of, _ = self._pairs()
+        return {
+            "alle": len(items),
+            # „Alle“ zeigt Entwürfe mit Final unter ihrem Final: so viele Kacheln hat die Ansicht
+            "gestapelt": len(items) - sum(1 for d in final_of if d in self._index),
+            "entwurf": sum(1 for m in items if m.get("preset") == "entwurf"),
+            "final": sum(1 for m in items if m.get("preset") == "final"),
+            "favoriten": sum(1 for m in items if m.get("favorit")),
+            "papierkorb": self.trash_count(),
         }
 
     def count(self) -> int:
@@ -91,6 +199,28 @@ class ImageStore:
             return None
         self._refresh()
         return self._index.get(image_id)
+
+    def update(self, image_id: str, *, favorit: bool | None = None, sterne: int | None = None) -> dict[str, Any] | None:
+        """Favorit und Sterne in die bestehende .json schreiben."""
+        meta = self.get(image_id)
+        if meta is None:
+            return None
+        record = {k: v for k, v in meta.items() if k not in VIEW_FIELDS}
+        record.update(favorit=bool(meta.get("favorit")), sterne=int(meta.get("sterne") or 0))
+        if favorit is not None:
+            record["favorit"] = bool(favorit)
+        if sterne is not None:
+            record["sterne"] = max(0, min(MAX_STARS, int(sterne)))
+        write_json(self.dir / f"{image_id}.json", record)
+        record["url"] = meta.get("url")
+        record["thumb_url"] = meta.get("thumb_url")
+        self._index[image_id] = record
+        # Nur diese Datei hat sich geändert: Index behalten statt alles neu zu lesen
+        try:
+            self._mtime = self.dir.stat().st_mtime_ns
+        except OSError:
+            self._mtime = None
+        return self.decorate(record)
 
     def media_path(self, filename: str) -> Path | None:
         """Nur einfache Dateinamen direkt in medien/bilder (kein Pfad-Durchgriff)."""
@@ -150,8 +280,8 @@ class ImageStore:
             "created_at": meta.get("created_at") or now_iso(),
             "bytes": size,
         }
-        record.pop("url", None)
-        record.pop("thumb_url", None)
+        for key in VIEW_FIELDS:
+            record.pop(key, None)
         write_json(self.dir / f"{image_id}.json", record)
         record["url"] = f"/media/{file}"
         record["thumb_url"] = f"/media/vorschau/{file}"
@@ -160,14 +290,24 @@ class ImageStore:
         return record
 
     def delete(self, image_id: str) -> bool:
+        """In den Papierkorb (medien/papierkorb) verschieben; wiederherstellbar mit `restore`."""
         meta = self.get(image_id)
         if meta is None:
             return False
         self.trash.mkdir(parents=True, exist_ok=True)
-        for name in (meta["file"], f"{image_id}.json"):
-            src = self.dir / name
-            if src.exists():
-                shutil.move(str(src), str(unique_target(self.trash, name)))
+        image_target = unique_target(self.trash, meta["file"])
+        json_target = unique_target(self.trash, f"{image_id}.json")
+        src_image = self.dir / meta["file"]
+        if src_image.exists():
+            shutil.move(str(src_image), str(image_target))
+        # Die .json im Papierkorb merkt sich, wo die Datei liegt und wann sie kam
+        record = {k: v for k, v in meta.items() if k not in VIEW_FIELDS}
+        record.update(trashed_at=now_iso(), trash_file=image_target.name)
+        write_json(json_target, record)
+        try:
+            (self.dir / f"{image_id}.json").unlink()
+        except FileNotFoundError:
+            pass
         self._index.pop(image_id, None)
         self._mtime = None
         # Vorschau ist nur ein Cache und kann weg
@@ -176,6 +316,102 @@ class ImageStore:
         except OSError:
             pass
         return True
+
+    # ---- Papierkorb --------------------------------------------------------
+    def _trash_entries(self) -> list[tuple[str, dict[str, Any]]]:
+        """(Eintrags-ID = Name der .json im Papierkorb, Metadaten) mit vorhandener Bilddatei."""
+        try:
+            mtime = self.trash.stat().st_mtime_ns
+        except OSError:
+            return []
+        cached = getattr(self, "_trash_cache", None)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        try:
+            paths = list(self.trash.glob("*.json"))
+        except OSError:
+            return []
+        out = []
+        for meta_path in paths:
+            entry_id = meta_path.stem
+            if not ID_RE.match(entry_id):
+                continue
+            meta = read_json(meta_path)
+            if not isinstance(meta, dict):
+                continue
+            file = meta.get("trash_file") or meta.get("file")
+            if not isinstance(file, str) or not MEDIA_RE.match(file) or not (self.trash / file).is_file():
+                continue
+            out.append((entry_id, meta))
+        self._trash_cache = (mtime, out)
+        return out
+
+    def trash_count(self) -> int:
+        return len(self._trash_entries())
+
+    def trash_list(self) -> list[dict[str, Any]]:
+        """Bilder im Papierkorb, zuletzt hineingelegte zuerst."""
+        items = []
+        for entry_id, meta in self._trash_entries():
+            file = meta.get("trash_file") or meta["file"]
+            items.append({
+                **{k: v for k, v in meta.items() if k not in VIEW_FIELDS},
+                "id": entry_id,
+                "image_id": meta.get("id") or entry_id,
+                "url": f"/media/papierkorb/{file}",
+                "thumb_url": f"/media/papierkorb/vorschau/{file}",
+            })
+        items.sort(key=lambda m: (m.get("trashed_at") or "", m["id"]), reverse=True)
+        return items
+
+    def restore(self, entry_id: str) -> dict[str, Any] | None:
+        """Aus dem Papierkorb zurück in die Galerie (unter der alten ID, sonst einer freien)."""
+        if not ID_RE.match(entry_id or ""):
+            return None
+        entries = dict(self._trash_entries())
+        if entry_id not in entries:
+            # Rückgängig aus der Oberfläche kennt nur die alte Bild-ID: den neuesten Eintrag dazu nehmen
+            matches = sorted((m.get("trashed_at") or "", e) for e, m in entries.items() if m.get("id") == entry_id)
+            if not matches:
+                return None
+            entry_id = matches[-1][1]
+        meta = entries[entry_id]
+        meta_path = self.trash / f"{entry_id}.json"
+        file = meta.get("trash_file") or meta.get("file")
+        image_id = str(meta.get("id") or entry_id)
+        ext = os.path.splitext(file)[1].lower()
+        if not ID_RE.match(image_id) or (self.dir / f"{image_id}.json").exists() or any(
+            (self.dir / f"{image_id}{e}").exists() for e in (".png", ".jpg", ".jpeg", ".webp")
+        ):
+            image_id = self._new_id(str(meta.get("sheet") or "B"))
+        self.dir.mkdir(parents=True, exist_ok=True)
+        new_file = f"{image_id}{ext}"
+        shutil.move(str(self.trash / file), str(self.dir / new_file))
+        record = {k: v for k, v in meta.items() if k not in VIEW_FIELDS and k not in ("trashed_at", "trash_file")}
+        record.update(id=image_id, file=new_file, restored_at=now_iso())
+        write_json(self.dir / f"{image_id}.json", record)
+        meta_path.unlink(missing_ok=True)
+        try:
+            (self.trash_thumbs / _thumb_name(file)).unlink(missing_ok=True)
+        except OSError:
+            pass
+        self._mtime = None
+        self._refresh()
+        restored = self._index.get(image_id)
+        return self.decorate(restored) if restored else None
+
+    @property
+    def trash_thumbs(self) -> Path:
+        return self.thumbs / "papierkorb"
+
+    def trash_media_path(self, filename: str) -> Path | None:
+        if not filename or not MEDIA_RE.match(filename):
+            return None
+        base = self.trash.resolve()
+        path = (base / filename).resolve()
+        if path.parent != base or not path.is_file():
+            return None
+        return path
 
     def max_sheet_number(self) -> int:
         """Höchste Blattnummer in Galerie und Papierkorb (aus den Dateinamen)."""
@@ -191,17 +427,18 @@ class ImageStore:
         return highest
 
     # ---- Vorschaubilder -------------------------------------------------
-    def thumb_path(self, filename: str) -> Path | None:
-        """Vorschau (WebP, max. 512 px) zu einem Bild in medien/bilder.
+    def thumb_path(self, filename: str, trash: bool = False) -> Path | None:
+        """Vorschau (WebP, max. 512 px) zu einem Bild in medien/bilder (oder im Papierkorb).
 
         Wird beim ersten Abruf erzeugt und in medien/vorschau zwischengespeichert.
         None, wenn das Bild nicht existiert. Lässt es sich nicht dekodieren, kommt
         das Original zurück.
         """
-        source = self.media_path(filename)
+        source = self.trash_media_path(filename) if trash else self.media_path(filename)
         if source is None:
             return None
-        target = self.thumbs / _thumb_name(filename)
+        folder = self.trash_thumbs if trash else self.thumbs
+        target = folder / _thumb_name(filename)
         try:
             if target.is_file() and target.stat().st_mtime_ns >= source.stat().st_mtime_ns:
                 return target
@@ -211,7 +448,7 @@ class ImageStore:
         try:
             from PIL import Image
 
-            self.thumbs.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True)
             with Image.open(source) as im:
                 im.thumbnail((THUMB_SIZE, THUMB_SIZE))
                 out = im if im.mode in ("RGB", "RGBA") else im.convert("RGBA" if "A" in im.getbands() else "RGB")

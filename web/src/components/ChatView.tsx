@@ -139,19 +139,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     if (visible && connection !== 'offline') void loadPersonas()
   }, [visible, connection, loadPersonas])
 
-  // a file dropped next to the chat (sidebar, header) must not replace Studio in the tab
-  useEffect(() => {
-    if (!visible) return
-    const guard = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
-    }
-    window.addEventListener('dragover', guard)
-    window.addEventListener('drop', guard)
-    return () => {
-      window.removeEventListener('dragover', guard)
-      window.removeEventListener('drop', guard)
-    }
-  }, [visible])
+  // a file dropped next to the chat (sidebar, header): App's window guard keeps Studio in the tab
 
   // another chat: no edit box, no note draft from the previous one
   useEffect(() => {

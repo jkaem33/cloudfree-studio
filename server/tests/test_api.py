@@ -33,7 +33,8 @@ def test_status_shape(client):
     assert "drawthings" not in s
     assert s["queue"] == {"waiting": 0, "later": 0, "running": None}
     assert s["workbench"] == "frei"
-    assert s["estimates"] == {"entwurf": 45, "final": 257}
+    assert s["estimates"] == {"entwurf": 45, "final": 257, "final-verfeinern": 71, "entwurf-bild": 70,
+                              "hochskalieren-x2": 15, "hochskalieren-x4": 25}
     assert s["images_total"] == 0
 
 
@@ -84,16 +85,18 @@ def test_full_flow_memory_rule(client, fake_llm, fake_engine, log):
     assert image["model"] == "qwen_image_2.1_turbo_i8x.ckpt" and image["sheet"] == "B-0001"
     assert client.get(image["url"]).status_code == 200
 
-    # Final aus Entwurf
+    # Final aus Entwurf: standardmäßig als Verfeinerung (Entwurfsbild als --image, Stärke 0,55, 24 Schritte)
     final = client.post(f"/api/jobs/{job['id']}/final")
     assert final.status_code == 201
     final = final.json()
     assert final["preset"] == "final" and final["seed"] == 42 and final["parent_id"] == job["id"]
-    assert final["sheet"] == "B-0002"
+    assert final["sheet"] == "B-0002" and final["art"] == "verfeinern" and final["strength"] == 0.55
+    assert final["source_image_id"] == done["image_id"] and final["expected_seconds"] == 71
     wait_for(lambda: job_state(client, final["id"]) == "fertig")
     argv = fake_engine.calls[-1]["argv"]
     assert argv[argv.index("--model") + 1] == "qwen_image_2.1_i8x.ckpt"
-    assert '"steps":40' in argv[argv.index("--config-json") + 1]
+    assert '"steps":24' in argv[argv.index("--config-json") + 1]
+    assert argv[argv.index("--strength") + 1] == "0.55" and "--image" in argv
 
     # Chat lädt das Modell wieder
     with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Noch da?"}) as r:
@@ -101,6 +104,10 @@ def test_full_flow_memory_rule(client, fake_llm, fake_engine, log):
     assert events[0][0] == "loading"
     listing = client.get("/api/jobs").json()
     assert [j["sheet"] for j in listing] == ["B-0002", "B-0001"]
+
+    # Freies Final (40 Schritte, ohne Eingabebild) bleibt als Option
+    frei = client.post(f"/api/jobs/{job['id']}/final", json={"art": "text"}).json()
+    assert frei["art"] == "text" and frei["steps"] == 40 and frei["source_image_id"] is None
 
 
 def test_chat_waits_while_image_runs(client, fake_llm, fake_engine, log):

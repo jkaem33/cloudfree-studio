@@ -4,6 +4,13 @@
 export type LlmState = 'unloaded' | 'loading' | 'ready' | 'generating'
 export type Workbench = 'frei' | 'text' | 'bild'
 export type Preset = 'entwurf' | 'final'
+/**
+ * What a job does with input pictures (LABOR.md 16.12.2026): text = prompt only; verfeinern =
+ * Final refined from a draft (img2img); bearbeiten = an instruction on a picture; retusche = the
+ * same inside a painted mask; hochskalieren = ESRGAN without sampling; vorlage = own photo as
+ * starting picture.
+ */
+export type JobArt = 'text' | 'verfeinern' | 'bearbeiten' | 'retusche' | 'hochskalieren' | 'vorlage'
 export type JobState = 'wartet' | 'laedt_modell' | 'druckt' | 'fertig' | 'fehler' | 'abgebrochen'
 
 export interface Job {
@@ -45,6 +52,28 @@ export interface Job {
   /** Why the job does not start right now (battery, disk, memory, später, cool-down). */
   hold?: string | null
   hold_kind?: HoldKind | null
+  art?: JobArt
+  /** img2img strength (verfeinern 0.35–0.75, bearbeiten 1.0, hochskalieren 0). */
+  strength?: number | null
+  source_image_id?: string | null
+  /** The input picture, shown dimmed in the running tile (the engine has no live preview). */
+  source_thumb_url?: string | null
+  source_sheet?: string | null
+  upscale?: number | null
+  mask_id?: string | null
+  /** Variants ×4: the group and this job's place in it. */
+  group?: string | null
+  group_index?: number | null
+  group_size?: number | null
+  vorlage?: { id: string; rolle: 'ausgang' | 'referenz'; staerke?: number | null } | null
+  figuren?: string[] | null
+  anweisung?: string | null
+  /** The prompt as typed, with "@Name" (only when figures were resolved into `prompt`). */
+  prompt_raw?: string | null
+  /** Bearbeiten/Retusche: the original's scene prompt (`prompt` is the wrapped instruction). */
+  prompt_scene?: string | null
+  /** Photo or figure reference pictures sent with the job. */
+  references?: { art: 'foto' | 'figur'; vorlage_id?: string | null; name?: string | null }[] | null
 }
 
 export type LaterMode = 'netzteil' | 'nacht'
@@ -114,8 +143,11 @@ export interface Status {
   engine?: EngineStatus
   queue: { waiting: number; later?: number; running: Job | null }
   workbench: Workbench
-  /** Optional: learned durations in seconds per preset for 1216×896 (timing.json). */
-  estimates?: Partial<Record<Preset, number>>
+  /**
+   * Optional: learned durations in seconds for 1216×896 (timing.json): per preset, plus
+   * "final-verfeinern", "entwurf-bild" (edit/retouch/photo) and "hochskalieren-x2"/"-x4".
+   */
+  estimates?: Partial<Record<Preset | EstimateKind, number>>
   /** Optional: total number of images in the gallery. */
   images_total?: number
 }
@@ -301,12 +333,83 @@ export interface StudioImage {
   engine_label?: string | null
   model_name?: string | null
   steps?: number | null
+  art?: JobArt
+  strength?: number | null
+  /** img2img: steps the engine really sampled (a part of `steps`). */
+  steps_sampled?: number | null
+  source_image_id?: string | null
+  /** Favourite and 0–5 stars (stored in the image's .json). */
+  favorit?: boolean
+  sterne?: number
+  /** A Final made from a draft: that draft (the pair; the draft hides under it in "Alle"). */
+  draft?: { id: string; sheet?: string | null; url?: string; thumb_url?: string; width?: number; height?: number } | null
+  /** A draft with a Final: the newest Final's id. */
+  final_id?: string | null
+  /** Edited or upscaled from this image. */
+  source?: { id: string; sheet?: string | null; thumb_url?: string } | null
+  group?: string | null
+  group_index?: number | null
+  group_size?: number | null
+  upscale?: number | null
+  figuren?: string[] | null
+  vorlage?: { rolle: 'ausgang'; staerke?: number | null } | null
+  /** "Ändern …": the instruction as typed (the prompt adds the scene or "keep the rest"). */
+  anweisung?: string | null
+  /** The prompt as typed, with "@Name" (the server resolves the figures again). */
+  prompt_raw?: string | null
+  /** Bearbeiten/Retusche: the original's scene prompt. */
+  prompt_scene?: string | null
+}
+
+export type EstimateKind = 'final-verfeinern' | 'entwurf-bild' | 'hochskalieren-x2' | 'hochskalieren-x4'
+
+/** Image counts per gallery view (server-side, over the whole gallery). */
+export interface GalleryCounts {
+  alle: number
+  /** Tiles in "Alle": drafts with a Final lie under it and do not count. */
+  gestapelt?: number
+  entwurf: number
+  final: number
+  favoriten: number
+  papierkorb: number
 }
 
 export interface ImagePage {
   images: StudioImage[]
   next_cursor: string | null
+  /** Matches for the current filter or search. */
   total?: number
+  /** All images in the gallery. */
+  total_all?: number
+  counts?: GalleryCounts
+}
+
+/** An image in medien/papierkorb (restorable). `id` is the trash entry, `image_id` the old gallery id. */
+export interface TrashItem extends StudioImage {
+  image_id: string
+  trashed_at?: string | null
+}
+
+/** An own photo (or a painted mask), cleaned server-side: PNG without EXIF or GPS. */
+export interface Vorlage {
+  id: string
+  zweck: 'foto' | 'maske'
+  name: string
+  width: number
+  height: number
+  bytes: number
+  url: string
+  /** Mask only: share of the picture that is painted (0–1). */
+  anteil?: number | null
+}
+
+/** A recurring character: "@Mia" in a prompt becomes "Mia (description)" plus the reference photo. */
+export interface Figur {
+  id: string
+  name: string
+  beschreibung: string
+  vorlage_id: string | null
+  bild_url: string | null
 }
 
 /** One network finding: a connection to a non-loopback peer, or a socket open beyond loopback. */
@@ -351,6 +454,7 @@ export interface SecurityStatus {
 
 export interface NewJob {
   prompt: string
+  /** Has no effect at CFG 1 (LABOR.md a); the server ignores it. Kept for older callers. */
   negative_prompt?: string
   preset: Preset
   width: number
@@ -358,6 +462,11 @@ export interface NewJob {
   seed?: number
   parent_id?: string
   spaeter?: LaterMode
+  /** 'verfeinern': refine `source_image_id` into a Final (img2img). */
+  art?: 'text' | 'verfeinern'
+  source_image_id?: string
+  strength?: number
+  vorlage?: { id: string; rolle: 'ausgang' | 'referenz'; staerke?: number }
 }
 
 /**

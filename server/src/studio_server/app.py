@@ -34,11 +34,21 @@ from .dokumente import (
 )
 from .config import MODEL_NAME, Settings, load_settings
 from .diagnose import Metrics, versions
+from . import bildwerk
 from .engine import (
     ALLOWED_SIZES,
     ENGINE_CURRENT_LINK,
     PRESETS,
+    REFINE_STEPS,
+    REFINE_STRENGTH,
+    REFINE_STRENGTH_MAX,
+    REFINE_STRENGTH_MIN,
+    RUN_KIND_SECONDS,
     SIZES,
+    UPSCALERS,
+    VORLAGE_STRENGTH,
+    VORLAGE_STRENGTH_MAX,
+    VORLAGE_STRENGTH_MIN,
     DrawThingsEngine,
     ImageEngine,
     installed_versions,
@@ -55,6 +65,14 @@ from .llm import CONTEXT_LIMIT, CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, M
 from .netwatch import NetWatch
 from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware
 from .timing import Timing
+from .vorlagen import (
+    MAX_PHOTO_BYTES,
+    FigurenStore,
+    VorlageError,
+    VorlagenStore,
+    public_figur,
+    public_vorlage,
+)
 from .workbench import Workbench
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -73,6 +91,10 @@ log = logging.getLogger("studio.app")
 DOC_UPLOAD_PATH = "/api/dokumente"
 if not any(prefix == DOC_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((DOC_UPLOAD_PATH, MAX_UPLOAD_BYTES + 64 * 1024))
+# Eigene Fotos (Vorlagen) und gemalte Masken: eigenes Größenlimit
+VORLAGE_UPLOAD_PATH = "/api/vorlagen"
+if not any(prefix == VORLAGE_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
+    PATH_BODY_LIMITS.append((VORLAGE_UPLOAD_PATH, MAX_PHOTO_BYTES + 64 * 1024))
 # Wenn nur ein Dokument ohne Text gesendet wird
 DOC_DEFAULT_QUESTION = "Worum geht es? Fasse das Wichtigste kurz zusammen."
 DOCS_DEFAULT_QUESTION = "Worum geht es in diesen Dokumenten? Fasse das Wichtigste kurz zusammen."
@@ -142,8 +164,16 @@ class PromptHelperIn(BaseModel):
     idea: str = Field(min_length=1, max_length=4000)
 
 
+class VorlageIn(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    # ausgang = Ausgangsbild mit Stärke; referenz = nur als Vorbild (anderes Seitenverhältnis)
+    rolle: Literal["ausgang", "referenz"] = "ausgang"
+    staerke: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
 class JobIn(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
+    # Bei CFG 1,0 wirkungslos (Labor a): wird angenommen, aber nicht mehr verwendet
     negative_prompt: str | None = Field(default="", max_length=4000)
     preset: Literal["entwurf", "final"] = "entwurf"
     width: int = 1216
@@ -152,10 +182,52 @@ class JobIn(BaseModel):
     parent_id: str | None = Field(default=None, max_length=64)
     # "netzteil" | "nacht": erst rechnen, wenn nichts anderes wartet (Später rechnen)
     spaeter: Literal["netzteil", "nacht"] | None = None
+    # text (nur Prompt) | verfeinern (Final aus einem Entwurfsbild, img2img)
+    art: Literal["text", "verfeinern"] = "text"
+    source_image_id: str | None = Field(default=None, max_length=128)
+    # Verfeinern: 0,35 (nah am Entwurf) bis 0,75 (frei)
+    strength: float | None = Field(default=None, ge=0.0, le=1.0)
+    vorlage: VorlageIn | None = None
+
+
+class VariantsIn(JobIn):
+    anzahl: int = Field(default=4, ge=2, le=4)
 
 
 class PromoteIn(BaseModel):
     spaeter: Literal["netzteil", "nacht"] | None = None
+    # verfeinern (Standard): Entwurfsbild als Ausgangsbild; text: frei neu rechnen (40 Schritte)
+    art: Literal["verfeinern", "text"] = "verfeinern"
+    strength: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class ImagePatchIn(BaseModel):
+    favorit: bool | None = None
+    sterne: int | None = Field(default=None, ge=0, le=5)
+
+
+class UpscaleIn(BaseModel):
+    faktor: Literal[2, 4] = 2
+    spaeter: Literal["netzteil", "nacht"] | None = None
+
+
+class EditIn2(BaseModel):
+    # „Ändern …“: Anweisung als Prompt (Turbo, Stärke 1,0); mit Maske nur an der Stelle
+    anweisung: str = Field(min_length=1, max_length=4000)
+    mask_id: str | None = Field(default=None, max_length=40)
+    seed: int | None = Field(default=None, ge=0, le=MAX_SEED)
+
+
+class FigurIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    beschreibung: str = Field(default="", max_length=600)
+    vorlage_id: str | None = Field(default=None, max_length=40)
+
+
+class FigurPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=40)
+    beschreibung: str | None = Field(default=None, max_length=600)
+    vorlage_id: str | None = Field(default=None, max_length=40)
 
 
 class JobPatchIn(BaseModel):
@@ -249,6 +321,9 @@ class Studio:
             on_title=lambda chat_id, title: self.bus.publish("chat", {"id": chat_id, "title": title}),
         )
         self.timing = Timing(settings.timing_file)
+        # Eigene Fotos und Masken (bereinigte Kopien) und Figuren („@Mia“)
+        self.vorlagen = VorlagenStore(settings.daten_dir / "vorlagen")
+        self.figuren = FigurenStore(settings.daten_dir / "figuren.json", self.vorlagen)
         self.jobs = JobManager(
             jobs_file=settings.jobs_file,
             engine=self.engine,
@@ -264,7 +339,10 @@ class Studio:
             engine_poll_seconds=engine_poll_seconds,
             ops=self.betrieb,
             metrics=self.metrics,
+            vorlagen=self.vorlagen,
+            figuren=self.figuren,
         )
+        self.prune_vorlagen()
         self.betrieb.on_change = self.publish_status
         self.betrieb.on_resume = self.jobs.wake
         # Erster Stand sofort, damit /api/status nicht erst nach 10 s stimmt
@@ -305,10 +383,32 @@ class Studio:
             log.exception("Alte Dokument-Ablagen ließen sich nicht aufräumen")
             return 0
 
+    def vorlagen_keep(self) -> set[str]:
+        """Vorlagen, die Aufträge oder Figuren noch brauchen (auf der Ereignisschleife berechnen)."""
+        return self.jobs.vorlagen_in_use() | self.figuren.vorlage_ids()
+
+    def prune_vorlagen(self, now: float | None = None, keep: set[str] | None = None) -> int:
+        """Fotos und Masken nach 24 h entfernen, wenn kein Auftrag und keine Figur sie braucht.
+
+        Aufräumen darf nie ein Hochladen scheitern lassen: jeder Fehler wird nur protokolliert.
+        """
+        try:
+            if keep is None:
+                keep = self.vorlagen_keep()
+            return self.vorlagen.prune(keep, now=now)
+        except Exception:  # noqa: BLE001
+            log.exception("Alte Vorlagen ließen sich nicht aufräumen")
+            return 0
+
+    async def prune_vorlagen_async(self) -> int:
+        """Keep-Menge auf der Ereignisschleife (Auftragsliste ändert sich dort), Dateiarbeit im Thread."""
+        return await asyncio.to_thread(self.prune_vorlagen, None, self.vorlagen_keep())
+
     async def _document_prune_loop(self) -> None:
         while True:
             await asyncio.sleep(DOC_PRUNE_SECONDS)
             await asyncio.to_thread(self.prune_documents)
+            await self.prune_vorlagen_async()
 
     def _load_gate(self) -> str | None:
         if self.betrieb.engine_check_pid() is not None:
@@ -349,7 +449,9 @@ class Studio:
             self.metrics.record_chat(stats)
 
     def estimates(self) -> dict[str, int]:
-        return {key: round(self.timing.expected(key, 1216, 896, engine=self.engine.id)) for key in PRESETS}
+        """Erwartete Dauer bei 1216x896: Entwurf, Final und die Läufe mit Eingabebild."""
+        keys = [*PRESETS, *RUN_KIND_SECONDS]
+        return {key: round(self.timing.expected(key, 1216, 896, engine=self.engine.id)) for key in keys}
 
     def detailed_estimates(self) -> dict[str, dict[str, Any]]:
         """Je Preset bei 1216x896: {seconds, count, source: "gemessen"|"Richtwert"}."""
@@ -557,6 +659,21 @@ class Studio:
         }
 
 
+def edit_prompt(anweisung: str, source: dict[str, Any], masked: bool) -> str:
+    """Prompt für „Ändern …“ (wie im Labor, LABOR.md e und f).
+
+    Bearbeiten: die Anweisung plus „der Rest bleibt gleich“. Retusche: Die Engine füllt
+    die markierte Fläche neu und sieht dabei das ganze Bild; darum Anweisung plus der
+    ursprüngliche Prompt als Beschreibung der Szene.
+    """
+    text = anweisung.strip()
+    if masked:
+        scene = str(source.get("prompt_scene") or source.get("prompt") or "").strip()
+        return f"{text}\n\n{scene}" if scene else text
+    end = "" if text.endswith((".", "!", "?")) else "."
+    return f"{text}{end} Keep everything else in the picture exactly the same."
+
+
 def _home_relative(home, path) -> str | None:
     """Pfad relativ zum Studio-Ordner (für die Anzeige, ohne Benutzernamen)."""
     if path is None:
@@ -625,6 +742,10 @@ def create_app(
     async def document_error(_request: Request, exc: DocumentError):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
+    @app.exception_handler(VorlageError)
+    async def vorlage_error(_request: Request, exc: VorlageError):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
     # ---- Status & Ereignisse ---------------------------------------------
     @app.get("/api/status")
     async def get_status():
@@ -654,6 +775,10 @@ def create_app(
                 for key, p in PRESETS.items()
             ],
             "sizes": [{"id": name, "width": w, "height": h} for name, (w, h) in SIZES.items()],
+            "verfeinern": {"strength": REFINE_STRENGTH, "min": REFINE_STRENGTH_MIN, "max": REFINE_STRENGTH_MAX,
+                           "steps": REFINE_STEPS},
+            "vorlage": {"strength": VORLAGE_STRENGTH, "min": VORLAGE_STRENGTH_MIN, "max": VORLAGE_STRENGTH_MAX},
+            "hochskalieren": [f for f in UPSCALERS if studio.engine.upscaler_problem(f) is None],
         }
 
     @app.get("/api/events")
@@ -957,27 +1082,39 @@ def create_app(
     async def list_jobs():
         return studio.jobs.list()
 
-    @app.post("/api/jobs", status_code=201)
-    async def create_job(body: JobIn):
+    def job_args(body: JobIn) -> dict[str, Any]:
         prompt = body.prompt.strip()
         if not prompt:
             raise HTTPException(422, "Der Prompt ist leer.")
-        if (body.width, body.height) not in ALLOWED_SIZES:
+        if body.art == "text" and (body.width, body.height) not in ALLOWED_SIZES:
             allowed = ", ".join(f"{w}×{h}" for w, h in SIZES.values())
             raise HTTPException(422, f"Ungültige Bildgröße. Erlaubt: {allowed}.")
+        vorlage = body.vorlage.model_dump() if body.vorlage else None
         # parent_id ist nur ein Verweis (z. B. Galerie-Bild -> Final). Der Ausgangsauftrag
         # darf schon aus jobs.json herausgefallen sein, deshalb hier keine Prüfung.
-        job = studio.jobs.create(
+        return dict(
             prompt=prompt,
-            negative_prompt=(body.negative_prompt or "").strip(),
             preset=body.preset,
             width=body.width,
             height=body.height,
-            seed=body.seed,
             parent_id=body.parent_id,
             spaeter=body.spaeter,
+            art="vorlage" if (vorlage and vorlage["rolle"] == "ausgang" and body.art == "text") else body.art,
+            strength=body.strength,
+            source_image_id=body.source_image_id,
+            vorlage=vorlage,
         )
+
+    @app.post("/api/jobs", status_code=201)
+    async def create_job(body: JobIn):
+        job = studio.jobs.create(seed=body.seed, **job_args(body))
         return studio.jobs.view(job)
+
+    @app.post("/api/jobs/varianten", status_code=201)
+    async def create_variants(body: VariantsIn):
+        """Varianten ×n: n Aufträge mit Seed s…s+n-1 als Gruppe (einzelne Läufe, siehe LABOR.md d)."""
+        jobs = studio.jobs.create_variants(body.anzahl, seed=body.seed, **job_args(body))
+        return {"group": jobs[0].get("group"), "jobs": [studio.jobs.view(j) for j in jobs]}
 
     @app.get("/api/jobs/{job_id}")
     async def get_job(job_id: str):
@@ -996,28 +1133,199 @@ def create_app(
         # Später rechnen an/aus für einen wartenden Auftrag
         return studio.jobs.view(studio.jobs.set_later(job_id, body.spaeter))
 
+    @app.post("/api/jobs/{job_id}/erneut", status_code=201)
+    async def retry_job(job_id: str):
+        """„Erneut“: fehlgeschlagenen/abgebrochenen Auftrag mit seiner Art, seinen Eingabebildern und Figuren neu anlegen."""
+        return studio.jobs.view(studio.jobs.retry(job_id))
+
     @app.post("/api/jobs/{job_id}/final", status_code=201)
     async def promote_job(job_id: str, body: PromoteIn | None = None):
-        return studio.jobs.view(studio.jobs.promote(job_id, spaeter=body.spaeter if body else None))
+        body = body or PromoteIn()
+        return studio.jobs.view(studio.jobs.promote(job_id, spaeter=body.spaeter, art=body.art, strength=body.strength))
 
     # ---- Galerie ----------------------------------------------------------
     @app.get("/api/images")
-    async def list_images(cursor: str | None = Query(default=None, max_length=200), limit: int = Query(default=50, ge=1, le=200)):
-        return studio.images.list(cursor=cursor or None, limit=limit)
+    async def list_images(
+        cursor: str | None = Query(default=None, max_length=200),
+        limit: int = Query(default=50, ge=1, le=200),
+        preset: Literal["entwurf", "final"] | None = None,
+        favorit: bool | None = None,
+        sterne: int | None = Query(default=None, ge=1, le=5),
+        q: str | None = Query(default=None, max_length=200),
+        stapeln: bool = False,
+        gruppe: str | None = Query(default=None, max_length=40),
+    ):
+        """Eine Seite der Galerie. Filter und Suche gelten über alle Bilder (nicht nur geladene Seiten)."""
+        page = studio.images.list(cursor=cursor or None, limit=limit, preset=preset, favorit=favorit,
+                                  sterne=sterne, q=q, stapeln=stapeln, gruppe=gruppe)
+        page["counts"] = studio.images.counts()
+        return page
 
     @app.get("/api/images/{image_id}")
     async def get_image(image_id: str):
         image = studio.images.get(image_id)
         if image is None:
             raise HTTPException(404, "Bild nicht gefunden.")
+        return studio.images.decorate(image)
+
+    @app.patch("/api/images/{image_id}")
+    async def patch_image(image_id: str, body: ImagePatchIn):
+        """Favorit und Sterne (schreibt in die .json des Bildes)."""
+        if not body.model_fields_set:
+            raise HTTPException(422, "Nichts zu ändern.")
+        image = studio.images.update(image_id, favorit=body.favorit, sterne=body.sterne)
+        if image is None:
+            raise HTTPException(404, "Bild nicht gefunden.")
+        studio.bus.publish("image_changed", image)
         return image
 
     @app.delete("/api/images/{image_id}", status_code=204)
     async def delete_image(image_id: str):
+        """In den Papierkorb (wiederherstellbar über /api/papierkorb/{id}/wiederherstellen)."""
         if not studio.images.delete(image_id):
             raise HTTPException(404, "Bild nicht gefunden.")
         studio.bus.publish("image_deleted", {"id": image_id})
         studio.publish_status()
+        return Response(status_code=204)
+
+    @app.get("/api/images/{image_id}/download")
+    async def download_image(image_id: str, metadaten: bool = True):
+        """PNG mit sprechendem Namen; `metadaten=false` entfernt Prompt, Seed und Modell aus der Datei."""
+        image = studio.images.get(image_id)
+        path = studio.images.media_path(image["file"]) if image else None
+        if image is None or path is None:
+            raise HTTPException(404, "Bild nicht gefunden.")
+        suffix = os.path.splitext(image["file"])[1].lower() or ".png"
+        name = bildwerk.download_name(image, ".png" if suffix == ".png" else suffix)
+        if suffix != ".png" and metadaten:
+            return FileResponse(path, filename=name, headers={"Cache-Control": "no-store"})
+
+        def build() -> bytes:
+            data = path.read_bytes()
+            if suffix != ".png":
+                # JPEG/WebP (ältere Importe): verlustfrei als PNG ohne EXIF, XMP und ICC
+                return bildwerk.clean_png_from_image(data)
+            if not metadaten:
+                return bildwerk.strip_png_metadata(data)
+            if "Description" in bildwerk.read_png_text(data):
+                return data
+            return bildwerk.add_png_text(data, bildwerk.metadata_items(image))
+
+        try:
+            data = await asyncio.to_thread(build)
+        except bildwerk.BildwerkError as exc:
+            raise HTTPException(422, f"Die Bilddatei ist beschädigt: {exc}") from exc
+        if not metadaten:
+            name = os.path.splitext(name)[0] + "_ohne-metadaten.png"
+        return Response(data, media_type="image/png", headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+        })
+
+    @app.post("/api/images/{image_id}/hochskalieren", status_code=201)
+    async def upscale_image(image_id: str, body: UpscaleIn | None = None):
+        """ESRGAN 2× (oder 4×) als eigener Auftrag: ~15 s, ohne Sampling (LABOR.md g)."""
+        body = body or UpscaleIn()
+        image = studio.images.get(image_id)
+        if image is None:
+            raise HTTPException(404, "Bild nicht gefunden.")
+        job = studio.jobs.create(prompt=image.get("prompt") or "Hochskalieren", preset="entwurf", width=0, height=0,
+                                 art="hochskalieren", source_image_id=image_id, upscale=body.faktor,
+                                 spaeter=body.spaeter)
+        return studio.jobs.view(job)
+
+    @app.post("/api/images/{image_id}/aendern", status_code=201)
+    async def edit_image(image_id: str, body: EditIn2):
+        """„Ändern …“: Anweisung auf das Bild (Turbo, Stärke 1,0). Mit Maske nur an dieser Stelle (Retusche)."""
+        anweisung = body.anweisung.strip()
+        if not anweisung:
+            raise HTTPException(422, "Schreib kurz, was sich ändern soll.")
+        source = studio.images.get(image_id)
+        if source is None:
+            raise HTTPException(404, "Bild nicht gefunden.")
+        job = studio.jobs.create(prompt=edit_prompt(anweisung, source, masked=bool(body.mask_id)), preset="entwurf",
+                                 width=0, height=0, seed=body.seed, art="retusche" if body.mask_id else "bearbeiten",
+                                 source_image_id=image_id, mask_id=body.mask_id, anweisung=anweisung,
+                                 prompt_scene=str(source.get("prompt_scene") or source.get("prompt") or "") or None,
+                                 prompt_raw=source.get("prompt_raw"))
+        return studio.jobs.view(job)
+
+    # ---- Papierkorb (Bilder) ---------------------------------------------------
+    @app.get("/api/papierkorb")
+    async def list_trash():
+        return {"items": await asyncio.to_thread(studio.images.trash_list)}
+
+    @app.post("/api/papierkorb/{entry_id}/wiederherstellen")
+    async def restore_image(entry_id: str):
+        image = await asyncio.to_thread(studio.images.restore, entry_id)
+        if image is None:
+            raise HTTPException(404, "Dieses Bild liegt nicht (mehr) im Papierkorb.")
+        studio.bus.publish("image", image)
+        studio.publish_status()
+        return image
+
+    @app.get("/media/papierkorb/vorschau/{filename}")
+    async def trash_thumb(filename: str):
+        path = await asyncio.to_thread(studio.images.thumb_path, filename, True)
+        if path is None:
+            raise HTTPException(404, "Datei nicht gefunden.")
+        return FileResponse(path, headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/media/papierkorb/{filename}")
+    async def trash_media(filename: str):
+        path = studio.images.trash_media_path(filename)
+        if path is None:
+            raise HTTPException(404, "Datei nicht gefunden.")
+        return FileResponse(path, headers={"Cache-Control": "private, no-cache"})
+
+    # ---- Vorlagen (eigene Fotos, Masken) und Figuren ------------------------------
+    @app.post(VORLAGE_UPLOAD_PATH, status_code=201)
+    async def upload_vorlage(
+        request: Request,
+        name: str = Query(default="Foto", min_length=1, max_length=255),
+        zweck: Literal["foto", "maske"] = "foto",
+    ):
+        """Foto (PNG, JPEG, WebP, HEIC) oder Maske (PNG) als roher Body; gespeichert wird eine bereinigte PNG."""
+        data = await request.body()
+        await studio.prune_vorlagen_async()
+        meta = await asyncio.to_thread(studio.vorlagen.save, data, name, zweck)
+        return public_vorlage(meta)
+
+    @app.get(VORLAGE_UPLOAD_PATH + "/{vorlage_id}/bild")
+    async def vorlage_image(vorlage_id: str):
+        path = studio.vorlagen.path(vorlage_id)
+        if path is None:
+            raise HTTPException(404, "Diese Vorlage gibt es nicht (mehr).")
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.delete(VORLAGE_UPLOAD_PATH + "/{vorlage_id}", status_code=204)
+    async def delete_vorlage(vorlage_id: str):
+        if vorlage_id in studio.jobs.vorlagen_in_use() or vorlage_id in studio.figuren.vorlage_ids():
+            raise HTTPException(409, "Ein Auftrag oder eine Figur braucht diese Vorlage noch.")
+        if not studio.vorlagen.delete(vorlage_id):
+            raise HTTPException(404, "Diese Vorlage gibt es nicht (mehr).")
+        return Response(status_code=204)
+
+    @app.get("/api/figuren")
+    async def list_figuren():
+        return {"figuren": [public_figur(f) for f in studio.figuren.list()]}
+
+    @app.post("/api/figuren", status_code=201)
+    async def create_figur(body: FigurIn):
+        return public_figur(studio.figuren.create(body.model_dump()))
+
+    @app.patch("/api/figuren/{figur_id}")
+    async def patch_figur(figur_id: str, body: FigurPatchIn):
+        data = {k: getattr(body, k) for k in body.model_fields_set}
+        figur = studio.figuren.update(figur_id, data)
+        if figur is None:
+            raise HTTPException(404, "Diese Figur gibt es nicht (mehr).")
+        return public_figur(figur)
+
+    @app.delete("/api/figuren/{figur_id}", status_code=204)
+    async def delete_figur(figur_id: str):
+        if not studio.figuren.delete(figur_id):
+            raise HTTPException(404, "Diese Figur gibt es nicht (mehr).")
         return Response(status_code=204)
 
     @app.get("/media/vorschau/{filename}")
@@ -1078,6 +1386,16 @@ _FIELD_NAMES = {
     "seed": "Seed",
     "parent_id": "Ausgangsauftrag",
     "spaeter": "Später rechnen",
+    "strength": "Stärke",
+    "staerke": "Stärke",
+    "art": "Art",
+    "anzahl": "Anzahl",
+    "faktor": "Faktor",
+    "anweisung": "Anweisung",
+    "sterne": "Sterne",
+    "favorit": "Favorit",
+    "name": "Name",
+    "beschreibung": "Beschreibung",
     "title": "Titel",
     "limit": "Anzahl",
     "cursor": "Cursor",

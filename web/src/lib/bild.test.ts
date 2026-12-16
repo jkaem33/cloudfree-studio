@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import type { StudioImage } from '../api/types'
+import { SIZES, artAction, artLabel, basePrompt, expectedKind, foldSearch, matchesView, shownPrompt, sizeName, strengthText } from './format'
+
+const img = (patch: Partial<StudioImage> = {}): StudioImage => ({
+  id: '20261216-120000-B-0001',
+  prompt: 'Eine Brücke im Nebel',
+  preset: 'entwurf',
+  width: 1216,
+  height: 896,
+  seed: 1,
+  created_at: '2026-12-16T12:00:00Z',
+  sheet: 'B-0001',
+  ...patch,
+})
+
+describe('gallery views on the client (mirror of the server filters)', () => {
+  it('matches preset, favourites and the trash', () => {
+    expect(matchesView(img(), 'alle')).toBe(true)
+    expect(matchesView(img(), 'final')).toBe(false)
+    expect(matchesView(img({ favorit: true }), 'favoriten')).toBe(true)
+    expect(matchesView(img(), 'favoriten')).toBe(false)
+    expect(matchesView(img(), 'papierkorb')).toBe(false)
+  })
+  it('searches with and without umlauts, all words, instruction and figures too', () => {
+    expect(matchesView(img(), 'alle', 'brücke')).toBe(true)
+    expect(matchesView(img(), 'alle', 'bruecke')).toBe(true)
+    expect(matchesView(img(), 'alle', 'brucke nebel')).toBe(true)
+    expect(matchesView(img(), 'alle', 'brücke sonne')).toBe(false)
+    expect(matchesView(img({ anweisung: 'Schild sagt Café Luna' }), 'alle', 'cafe')).toBe(true)
+    expect(matchesView(img({ figuren: ['Mia'] }), 'alle', 'mia')).toBe(true)
+    expect(matchesView(img(), 'alle', 'b-0001')).toBe(true)
+    expect(foldSearch('Straße')).toBe('strasse')
+  })
+})
+
+describe('image kinds', () => {
+  it('labels and running lines', () => {
+    expect(artLabel('verfeinern')).toBe('Verfeinert')
+    expect(artLabel('hochskalieren', 4)).toBe('4×')
+    expect(artLabel('text')).toBeNull()
+    expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Skaliert B-0012 2× hoch')
+    expect(artAction({ art: 'retusche', source_sheet: null })).toBe('Retuschiert')
+  })
+  it('strength keeps two decimals and sizes have names', () => {
+    expect(strengthText(0.55)).toBe('0,55')
+    expect(strengthText(1)).toBe('1,0')
+    expect(sizeName(1664, 704)).toBe('21:9')
+    expect(sizeName(2432, 1792)).toBe('2432 × 1792')
+    for (const s of SIZES) expect(s.w % 64 + (s.h % 64)).toBe(0)
+  })
+  it('estimates for runs with an input picture scale with the size', () => {
+    expect(Math.round(expectedKind('final-verfeinern', 1216, 896))).toBe(71)
+    expect(Math.round(expectedKind('hochskalieren-x2', 1216, 896, { estimates: { 'hochskalieren-x2': 18 } } as never))).toBe(18)
+  })
+})
+
+describe('prompts of edits and figures', () => {
+  it('reuses the scene of an edit, never the wrapped instruction', () => {
+    const edit = img({
+      art: 'bearbeiten',
+      prompt: 'Make it night. Keep everything else in the picture exactly the same.',
+      prompt_scene: 'a watchmaker in his workshop',
+      anweisung: 'Make it night',
+    })
+    expect(basePrompt(edit)).toBe('a watchmaker in his workshop')
+    expect(shownPrompt({ ...edit, art: 'bearbeiten' })).toBe('Make it night')
+  })
+  it('keeps "@Name" so the figure photo goes along again', () => {
+    const fig = img({ prompt: 'Mia (a woman with red hair) reads', prompt_raw: '@Mia reads' })
+    expect(basePrompt(fig)).toBe('@Mia reads')
+    expect(shownPrompt({ prompt: fig.prompt, prompt_raw: fig.prompt_raw })).toBe('@Mia reads')
+    expect(basePrompt(img())).toBe('Eine Brücke im Nebel')
+  })
+})

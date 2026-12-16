@@ -105,6 +105,15 @@ record["prompt"] = Path(pf).read_text() if pf else None
 record["prompt_mode"] = oct(os.stat(pf).st_mode & 0o777) if pf else None
 nf = arg("--negative-prompt-file")
 record["negative_prompt"] = Path(nf).read_text() if nf else arg("--negative-prompt")
+record["images"] = [argv[i + 1] for i, a in enumerate(argv) if a == "--image"]
+record["image_sizes"] = []
+record["image_modes"] = []
+for p in record["images"]:
+    from PIL import Image as _I
+    with _I.open(p) as _im:
+        record["image_sizes"].append(list(_im.size))
+        record["image_modes"].append(_im.mode)
+record["strength"] = float(arg("--strength")) if arg("--strength") is not None else None
 with open(me.with_suffix(".calls"), "a") as f:
     f.write(json.dumps(record) + "\n")
 
@@ -130,7 +139,13 @@ bar("Starting...", 0)
 bar("Processing...", 3)
 time.sleep(ctl.get("load_delay", 0.0))
 bar("Processing...", 8)
-steps = json.loads(arg("--config-json"))["steps"]
+cfg = json.loads(arg("--config-json"))
+steps = cfg["steps"]
+strength = record["strength"]
+if record["images"] and strength is not None and strength < 1:
+    # wie draw-things-cli: bei Stärke < 1 nur ein Teil der Schritte, bei 0 gar keiner
+    steps = 0 if strength == 0 else max(1, int(steps * strength) - 3)
+factor = int(cfg.get("upscalerScaleFactor") or 1) if cfg.get("upscaler") else 1
 delay = ctl.get("step_delay", 0.0)
 for k in range(1, steps + 1):
     bar("Sampling... " + str(k) + " / " + str(steps), int(100 * k / (steps + 2)))
@@ -153,9 +168,11 @@ bar("Generated", 100)
 
 if mode != "no_output":
     from PIL import Image
-    w, h = int(arg("--width")), int(arg("--height"))
+    w, h = int(arg("--width")) * factor, int(arg("--height")) * factor
     if mode == "gray":
         im = Image.effect_noise((w, h), 10).convert("RGBA")
+    elif mode == "invert":
+        im = Image.linear_gradient("L").rotate(90).resize((w, h)).convert("RGBA")
     elif mode in ("black", "white"):
         im = Image.new("RGBA", (w, h), (0, 0, 0, 255) if mode == "black" else (255, 255, 255, 255))
     else:
@@ -169,7 +186,8 @@ if mode != "no_output":
     emit("Wrote: " + str(o.resolve()) + "\n")
 emit("Generation timing:\n")
 emit("  Total generation time (including model loading): " + str(ctl.get("total", 44.0)) + " s\n")
-emit("  Sampling step time (" + str(steps) + " step(s)): avg 4.24 s, median 4.01 s\n")
+if steps:
+    emit("  Sampling step time (" + str(steps) + " step(s)): avg 4.24 s, median 4.01 s\n")
 '''
 
 

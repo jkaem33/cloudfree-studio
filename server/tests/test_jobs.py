@@ -140,14 +140,17 @@ async def test_engine_argv_is_offline_and_exact(settings, fake_llm, fake_engine)
     assert out.startswith(str(settings.arbeit_dir))
 
 
-async def test_entwurf_config_and_negative_prompt_file(settings, fake_llm, fake_engine):
+async def test_entwurf_config_and_negative_prompt_is_never_passed(settings, fake_llm, fake_engine):
+    """Labor a: bei CFG 1,0 wirkt der Negativ-Prompt nicht. Er geht nie mit, immer leer."""
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
     job = new_job(mgr, negative_prompt="-blurry, text")
+    assert job["negative_prompt"] == ""
     await mgr.process(job)
     call = fake_engine.calls[0]
     argv = call["argv"]
-    assert "--negative-prompt" not in argv
-    assert call["negative_prompt"] == "-blurry, text"
+    assert argv[argv.index("--negative-prompt") + 1] == ""
+    assert "--negative-prompt-file" not in argv
+    assert call["negative_prompt"] == ""
     cfg = json.loads(argv[argv.index("--config-json") + 1])
     assert (cfg["steps"], cfg["shift"], cfg["resolutionDependentShift"], cfg["sampler"]) == (8, 6.5, False, 16)
     assert argv[argv.index("--model") + 1] == "qwen_image_2.1_turbo_i8x.ckpt"
@@ -247,7 +250,11 @@ async def test_cancel_during_text_model_unload(settings, fake_llm, fake_engine, 
 async def test_promote_to_final_keeps_prompt_seed_size(settings, fake_llm, fake_engine):
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
     draft = new_job(mgr, width=768, height=1344, seed=1234)
-    final = mgr.promote(draft["id"])
+    # Verfeinern braucht das fertige Entwurfsbild
+    with pytest.raises(JobError) as err:
+        mgr.promote(draft["id"])
+    assert err.value.status == 409
+    final = mgr.promote(draft["id"], art="text")
     assert final["preset"] == "final"
     assert (final["prompt"], final["seed"], final["width"], final["height"]) == (
         draft["prompt"], 1234, 768, 1344)

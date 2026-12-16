@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ImageOff, Info, Maximize2, PencilLine, Sparkles, Trash2, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Columns2, Copy, Grid2x2, ImageOff, Info, Maximize2, PencilLine, Star, Trash2, WandSparkles, X } from 'lucide-react'
 import type { StudioImage } from '../api/types'
 import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
-import { FinalDeclined, errorText, useStudio } from '../state/studio'
-import { MODEL_LABEL, PRESET_LABEL, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
-import { ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useToast, useToastHost } from './ui'
+import { errorText, useStudio } from '../state/studio'
+import { MODEL_LABEL, PRESET_LABEL, SIZES, artLabel, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
+import { StarRating, variantLabel } from './BildExtras'
+import { CompareOverlay, DownloadMenu, EditPanel, FinalAction, MaskCanvas, UpscaleMenu, type MaskHandle } from './ViewerTools'
+import { IconButton, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useToast, useToastHost } from './ui'
 
 interface Props {
   list: StudioImage[]
@@ -14,6 +16,8 @@ interface Props {
   onUsePrompt: (img: StudioImage) => void
   /** Open another image (e.g. the Final made from this draft). */
   onOpenImage: (img: StudioImage) => void
+  /** Open an image that may not be loaded yet (the draft under a Final, the source of an edit). */
+  onOpenId: (id: string) => void
   /** Where the picture was in the feed when it was opened: the viewer grows out of it. */
   from?: DOMRect | null
 }
@@ -37,8 +41,8 @@ function tileRect(id: string): DOMRect | null {
   return r
 }
 
-export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage, from }: Props) {
-  const { finalFromImage, deleteImage, jobs, gallery, status } = useStudio()
+export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, from }: Props) {
+  const { deleteImage, restoreImage, toggleFavorite, variantsFromImage, jobs, gallery, status } = useStudio()
   const toast = useToast()
   const dialog = useRef<HTMLDialogElement>(null)
   const frame = useRef<HTMLDivElement>(null)
@@ -47,13 +51,24 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
   const sheet = useRef<HTMLElement>(null)
   const mobile = useMediaQuery(PHONE_QUERY)
   const [infoOpen, setInfoOpen] = useState(!mobile)
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const [finalBusy, setFinalBusy] = useState(false)
-  const [finalSheet, setFinalSheet] = useState<string | null>(null)
-  const [finalError, setFinalError] = useState<string | null>(null)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [variantsBusy, setVariantsBusy] = useState(false)
   const [copied, setCopied] = useState<'prompt' | 'negative' | 'seed' | null>(null)
+  /** "Ändern …" panel, painting a mask, comparing draft and Final (V). */
+  const [editOpen, setEditOpen] = useState(false)
+  const [masking, setMasking] = useState(false)
+  const [painted, setPainted] = useState(false)
+  const [brush, setBrush] = useState(40)
+  const [compare, setCompare] = useState(false)
+  const maskRef = useRef<MaskHandle>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  /** Close "Ändern …" and give focus back to its button (the form unmounts while it holds focus). */
+  const closeEdit = useCallback(() => {
+    setEditOpen(false)
+    setMasking(false)
+    setPainted(false)
+    requestAnimationFrame(() => editButton.current?.focus())
+  }, [])
   const [loaded, setLoaded] = useState(false)
   /** The image file is gone (moved away, never written): say so instead of spinning forever. */
   const [failed, setFailed] = useState(false)
@@ -112,10 +127,12 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
   }, [closing, img, onClose])
 
   useEffect(() => {
-    setFinalSheet(null)
-    setFinalError(null)
     setFailed(false)
     setPromptOpen(false)
+    setEditOpen(false)
+    setMasking(false)
+    setPainted(false)
+    setCompare(false)
   }, [img?.id])
 
   // a cached picture shows at once; a new one fades in over its own preview
@@ -162,11 +179,39 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
   // Arrow keys on the document, not on the dialog: after a button in the dialog gets
   // disabled (e.g. "Als Final rechnen"), focus falls back to <body> and a dialog-level
   // handler would never see the key again. Keyboard steps are instant (frequent action).
+  // F = Favorit, V = Vergleich mit dem Entwurf, ⌫ = Papierkorb (mit Rückgängig).
+  const keyActions = useRef<{ fav: () => void; compare: () => void; trash: () => void }>({ fav: () => {}, compare: () => {}, trash: () => {} })
   useEffect(() => {
-    if (confirmDelete) return
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
-      if ((e.target as HTMLElement | null)?.closest?.('textarea, input, select')) return
+      if ((e.target as HTMLElement | null)?.closest?.('textarea, input, select, [role="slider"], [role="menu"]')) return
+      if (document.querySelector('dialog[open].confirm')) return
+      // "Ändern …" open (typing, painting a mask): no viewer shortcuts. ⌫ there means
+      // "undo my stroke", never "trash the picture" (and never the browser's "back");
+      // arrows must not leave the edit.
+      if (editOpen || masking) {
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault()
+          if (masking) maskRef.current?.undo()
+        }
+        return
+      }
+      const key = e.key.toLowerCase()
+      if (key === 'f') {
+        e.preventDefault()
+        keyActions.current.fav()
+        return
+      }
+      if (key === 'v') {
+        e.preventDefault()
+        keyActions.current.compare()
+        return
+      }
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault()
+        keyActions.current.trash()
+        return
+      }
       const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
       if (!delta) return
       const next = index + delta
@@ -175,7 +220,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [confirmDelete, index, list.length, onIndex])
+  }, [editOpen, masking, index, list.length, onIndex])
 
   /* ---------- swipe: sideways steps through the images, down closes (phone) ---------- */
 
@@ -199,6 +244,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
   }
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // painting a mask or dragging the comparison line is not a swipe
+    if ((e.target as HTMLElement).closest('.mask-canvas, .compare')) return
     pointers.current.add(e.pointerId)
     if (pointers.current.size > 1 || zoomed()) {
       drag.current = null
@@ -301,17 +348,24 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
   const existingFinal = img.job_id
     ? jobs.find(
         (t) =>
-          t.job.parent_id === img.job_id && t.job.preset === 'final' && t.job.state !== 'abgebrochen' && t.job.state !== 'fehler',
+          t.job.parent_id === img.job_id &&
+          t.job.preset === 'final' &&
+          t.job.state !== 'abgebrochen' &&
+          t.job.state !== 'fehler' &&
+          t.job.state !== 'fertig',
       )?.job.sheet
     : undefined
-  // the Final requested here was cancelled or failed (e.g. from another device): offer it again
-  const requestedGone =
-    finalSheet != null &&
-    jobs.some((t) => t.job.sheet === finalSheet && (t.job.state === 'abgebrochen' || t.job.state === 'fehler'))
-  const finalLabel = (requestedGone ? null : finalSheet) ?? existingFinal ?? null
-  // older drafts: the job list holds only the last 20 jobs, the gallery knows the Final
+  // older drafts: the job list holds only the last 20 jobs, the server knows the Final
   const finalImage = img.job_id ? gallery.images.find((i) => i.parent_id === img.job_id && i.preset === 'final') : undefined
+  const finalId = finalImage?.id ?? img.final_id ?? null
   const engine = engineLabel(img.engine, img.engine_label)
+  const art = artLabel(img.art, img.upscale)
+  const variant = variantLabel(img)
+  // edits and upscales need a size Studio offers (an upscaled picture is already final size)
+  const offeredSize = SIZES.some((x) => x.w === img.width && x.h === img.height)
+  const canEdit = offeredSize && !failed
+  // an edit's prompt is the wrapped instruction: no text-to-image variants from it
+  const edited = img.art === 'bearbeiten' || img.art === 'retusche'
 
   // "3 von 123.456" while only the first pages are loaded: the whole gallery counts, not the loaded part
   const wholeGallery = list.length === gallery.images.length && list.length > 1
@@ -327,6 +381,58 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
     }
   }
 
+  const fav = async () => {
+    try {
+      const next = await toggleFavorite(img)
+      toast(next.favorit ? `${img.sheet ?? 'Bild'} ist ein Favorit` : `${img.sheet ?? 'Bild'} ist kein Favorit mehr`)
+    } catch (err) {
+      toast(`Favorit nicht gespeichert: ${errorText(err)}`, 'error')
+    }
+  }
+  // no confirm dialog: the image goes to the trash at once and the toast offers "Rückgängig"
+  const trash = async () => {
+    if (deleting) return
+    setDeleting(true)
+    try {
+      await deleteImage(img.id)
+      const id = img.id
+      const sheet = img.sheet ?? 'Bild'
+      toast(`${sheet} liegt im Papierkorb`, 'neutral', {
+        label: 'Rückgängig',
+        onClick: async () => {
+          try {
+            await restoreImage(id)
+            toast(`${sheet} ist wieder da`)
+          } catch (err) {
+            toast(`Zurückholen ging nicht: ${errorText(err)}`, 'error')
+          }
+        },
+      })
+    } catch (err) {
+      toast(`Papierkorb ging nicht: ${errorText(err)}`, 'error')
+    } finally {
+      setDeleting(false)
+    }
+  }
+  const variants = async () => {
+    setVariantsBusy(true)
+    try {
+      const made = await variantsFromImage(img)
+      toast(`${made[0]?.sheet ?? ''}–${made[made.length - 1]?.sheet ?? ''} · 4 Varianten in der Warteschlange`)
+    } catch (err) {
+      toast(`Varianten gingen nicht: ${errorText(err)}`, 'error')
+    } finally {
+      setVariantsBusy(false)
+    }
+  }
+  keyActions.current = {
+    fav: () => void fav(),
+    compare: () => {
+      if (img.draft) setCompare((c) => !c)
+    },
+    trash: () => void trash(),
+  }
+
   return (
     <dialog
       ref={dialog}
@@ -335,7 +441,9 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
       tabIndex={-1}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        // Esc with "Ändern …" open (focus on the canvas or the dialog itself): close only the panel
+        if (editOpen) closeEdit()
+        else close()
       }}
     >
       <div className={cx('viewer__layout', infoOpen && 'has-info')}>
@@ -399,6 +507,10 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
                   draggable={false}
                 />
               )}
+              {!failed && compare && img.draft?.url && <CompareOverlay src={img.draft.url} label={`Entwurf ${img.draft.sheet ?? ''}`} />}
+              {!failed && editOpen && masking && (
+                <MaskCanvas ref={maskRef} width={img.width} height={img.height} brush={brush} onChange={setPainted} />
+              )}
               {failed ? (
                 <div className="viewer__missing" role="status">
                   <ImageOff width={22} height={22} strokeWidth={1.75} aria-hidden />
@@ -411,12 +523,12 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
             </div>
           </div>
 
-          {!mobile && index > 0 && (
+          {!mobile && index > 0 && !masking && (
             <IconButton label="Vorheriges Bild (←)" onClick={() => go(-1)} className="viewer__nav viewer__nav--prev">
               <ChevronLeft width={22} height={22} strokeWidth={1.75} aria-hidden />
             </IconButton>
           )}
-          {!mobile && index < list.length - 1 && (
+          {!mobile && index < list.length - 1 && !masking && (
             <IconButton label="Nächstes Bild (→)" onClick={() => go(1)} className="viewer__nav viewer__nav--next">
               <ChevronRight width={22} height={22} strokeWidth={1.75} aria-hidden />
             </IconButton>
@@ -438,7 +550,49 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
             <div className="viewer__info-head">
               <h2 className="viewer__title">{img.sheet ?? 'Bild'}</h2>
               <span className={cx('tag', img.preset === 'final' && 'tag--final')}>{PRESET_LABEL[img.preset] ?? img.preset}</span>
+              {art && <span className="tag">{art}</span>}
+              {variant && <span className="tag">Variante {variant}</span>}
+              <IconButton
+                label={img.favorit ? 'Kein Favorit mehr (F)' : 'Als Favorit markieren (F)'}
+                aria-pressed={!!img.favorit}
+                className={cx('viewer__fav', img.favorit && 'is-on')}
+                onClick={fav}
+              >
+                <Star width={18} height={18} strokeWidth={1.75} aria-hidden />
+              </IconButton>
             </div>
+            {(img.draft || img.source) && (
+              <div className="viewer__pair">
+                {img.draft ? (
+                  <>
+                    <span className="viewer__pair-text">
+                      Aus Entwurf{' '}
+                      <button type="button" className="link-btn" onClick={() => onOpenId(img.draft!.id)}>
+                        {img.draft.sheet ?? 'öffnen'}
+                      </button>
+                      {img.art === 'verfeinern' && img.strength != null ? ` verfeinert (Stärke ${strengthText(img.strength)})` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className={cx('btn btn--secondary btn--xs', compare && 'is-pressed')}
+                      aria-pressed={compare}
+                      onClick={() => setCompare((c) => !c)}
+                      title="Entwurf und Final mit einem Schieber vergleichen (V)"
+                    >
+                      <Columns2 width={13} height={13} aria-hidden />
+                      Vergleichen
+                    </button>
+                  </>
+                ) : img.source ? (
+                  <span className="viewer__pair-text">
+                    {img.art === 'hochskalieren' ? 'Hochskaliert aus ' : 'Geändert aus '}
+                    <button type="button" className="link-btn" onClick={() => onOpenId(img.source!.id)}>
+                      {img.source.sheet ?? 'Original'}
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+            )}
 
             <div className="viewer__block">
               <div className="viewer__label-row">
@@ -448,6 +602,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
                   {copied === 'prompt' ? 'Kopiert' : 'Kopieren'}
                 </button>
               </div>
+              {img.anweisung && <p className="viewer__instruction">Anweisung: {img.anweisung}</p>}
               <p className={cx('viewer__prompt', longPrompt && !promptOpen && 'is-clamped')}>{img.prompt}</p>
               {longPrompt && (
                 <button
@@ -493,7 +648,15 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
                 <dt>Qualität</dt>
                 <dd>
                   {PRESET_LABEL[img.preset] ?? img.preset}
-                  {img.steps ? <span className="specs__sub"> · {img.steps} Schritte</span> : null}
+                  {img.steps ? (
+                    <span className="specs__sub">
+                      {' '}
+                      ·{' '}
+                      {img.steps_sampled && img.steps_sampled !== img.steps
+                        ? `${img.steps_sampled} von ${img.steps} Schritten`
+                        : `${img.steps} Schritte`}
+                    </span>
+                  ) : null}
                 </dd>
               </div>
               <div>
@@ -510,100 +673,93 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
                   <dd>{engine}</dd>
                 </div>
               )}
+              {img.strength != null && img.art !== 'hochskalieren' && (
+                <div>
+                  <dt>Stärke</dt>
+                  <dd>{strengthText(img.strength)}</dd>
+                </div>
+              )}
+              {img.figuren && img.figuren.length > 0 && (
+                <div>
+                  <dt>Figuren</dt>
+                  <dd>{img.figuren.map((f) => `@${f}`).join(', ')}</dd>
+                </div>
+              )}
               <div className="specs__wide">
                 <dt>Erstellt</dt>
                 <dd>{fullDate(img.created_at)}</dd>
               </div>
+              <div className="specs__wide">
+                <dt>Bewertung</dt>
+                <dd>
+                  <StarRating img={img} />
+                </dd>
+              </div>
             </dl>
 
-            <div className="viewer__actions">
-              {img.preset === 'entwurf' &&
-                (finalImage ? (
-                  <button type="button" className="btn btn--primary btn--block" onClick={() => onOpenImage(finalImage)}>
-                    <Maximize2 width={16} height={16} strokeWidth={1.75} aria-hidden />
-                    Final {finalImage.sheet ?? ''} ansehen
+            {editOpen ? (
+              <EditPanel
+                img={img}
+                masking={masking}
+                onMasking={(on) => {
+                  setMasking(on)
+                  if (on) setCompare(false)
+                  if (!on) setPainted(false)
+                }}
+                painted={painted}
+                brush={brush}
+                onBrush={setBrush}
+                mask={maskRef}
+                onClose={closeEdit}
+              />
+            ) : (
+              <div className="viewer__actions">
+                {img.preset === 'entwurf' &&
+                  canEdit &&
+                  (finalId ? (
+                    <button type="button" className="btn btn--primary btn--block" onClick={() => onOpenId(finalId)}>
+                      <Maximize2 width={16} height={16} strokeWidth={1.75} aria-hidden />
+                      Final {finalImage?.sheet ?? ''} ansehen
+                    </button>
+                  ) : (
+                    <FinalAction img={img} disabledLabel={existingFinal ? `Final ${existingFinal} ist beauftragt` : null} />
+                  ))}
+                <div className="viewer__actions-row">
+                  <button type="button" className="btn btn--secondary" onClick={() => onUsePrompt(img)}>
+                    <PencilLine width={15} height={15} strokeWidth={1.75} aria-hidden />
+                    Prompt übernehmen
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--block"
-                    disabled={finalBusy || !!finalLabel}
-                    onClick={async () => {
-                      setFinalBusy(true)
-                      setFinalError(null)
-                      try {
-                        const job = await finalFromImage(img)
-                        setFinalSheet(job.sheet)
-                        toast(
-                          job.spaeter
-                            ? `${job.sheet} · Final für später vorgemerkt`
-                            : `${job.sheet} · Final in der Warteschlange`,
-                        )
-                      } catch (err) {
-                        if (!(err instanceof FinalDeclined)) setFinalError(`Final konnte nicht starten: ${errorText(err)}`)
-                      } finally {
-                        setFinalBusy(false)
-                      }
-                    }}
-                  >
-                    {finalBusy ? (
-                      <Spinner size={15} />
-                    ) : finalLabel ? (
-                      <Check width={16} height={16} aria-hidden />
-                    ) : (
-                      <Sparkles width={16} height={16} strokeWidth={1.75} aria-hidden />
-                    )}
-                    {finalLabel ? `Final ${finalLabel} ist beauftragt` : 'Als Final rechnen'}
-                  </button>
-                ))}
-              {finalError && <ErrorNote>{finalError}</ErrorNote>}
-              <div className="viewer__actions-row">
-                <button type="button" className="btn btn--secondary" onClick={() => onUsePrompt(img)}>
-                  <PencilLine width={15} height={15} strokeWidth={1.75} aria-hidden />
-                  Prompt übernehmen
+                  <DownloadMenu img={img} />
+                  {canEdit && (
+                    <button ref={editButton} type="button" className="btn btn--secondary" onClick={() => setEditOpen(true)}>
+                      <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
+                      Ändern …
+                    </button>
+                  )}
+                  {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
+                  {img.preset === 'entwurf' && canEdit && !edited && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary"
+                      disabled={variantsBusy}
+                      onClick={variants}
+                      title="Vier neue Entwürfe mit diesem Prompt und Seed s+1 bis s+4"
+                    >
+                      {variantsBusy ? <Spinner size={14} /> : <Grid2x2 width={15} height={15} strokeWidth={1.75} aria-hidden />}
+                      Varianten ×4
+                    </button>
+                  )}
+                </div>
+                <button type="button" className="btn btn--ghost-danger btn--block" disabled={deleting} onClick={trash}>
+                  {deleting ? <Spinner size={14} /> : <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />}
+                  In den Papierkorb
                 </button>
-                <a className="btn btn--secondary" href={imageUrl(img)} download={img.file ?? img.filename ?? `${img.sheet ?? img.id}.png`}>
-                  <Download width={15} height={15} strokeWidth={1.75} aria-hidden />
-                  Herunterladen
-                </a>
               </div>
-              <button type="button" className="btn btn--ghost-danger btn--block" onClick={() => setConfirmDelete(true)}>
-                <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
-                In den Papierkorb …
-              </button>
-            </div>
+            )}
           </section>
         )}
       </div>
 
-      <ConfirmDialog
-        open={confirmDelete}
-        title="Bild in den Papierkorb legen?"
-        confirmLabel="In den Papierkorb"
-        danger
-        busy={deleting}
-        error={deleteError}
-        onCancel={() => {
-          setConfirmDelete(false)
-          setDeleteError(null)
-        }}
-        onConfirm={async () => {
-          setDeleting(true)
-          setDeleteError(null)
-          try {
-            await deleteImage(img.id)
-            setConfirmDelete(false)
-            toast(`${img.sheet ?? 'Bild'} liegt im Papierkorb`)
-          } catch (err) {
-            // the dialog stays open and shows why
-            setDeleteError(`Löschen fehlgeschlagen: ${errorText(err)}`)
-          } finally {
-            setDeleting(false)
-          }
-        }}
-      >
-        Das Bild wird nach medien/papierkorb verschoben und verschwindet aus der Galerie. Die Datei bleibt dort erhalten.
-      </ConfirmDialog>
     </dialog>
   )
 }

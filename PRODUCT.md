@@ -23,7 +23,7 @@ Studio is a single private interface for local AI on this Mac: text chat with a 
 Built around one specific Mac and its measured limits instead of a generic model zoo. The model choices come from measurements on this machine (2026-12-15, 1216x896, seed 42):
 
 - Draft: Qwen Image 2.1 Turbo, 8-bit, 8 steps, about 45 s (Draw Things Engine).
-- Final: Qwen Image 2.1, 8-bit, 40 steps, about 4 min (Draw Things Engine, 257 s sustained on the fanless Air). 30 steps saves a minute but visibly breaks detail coherence.
+- Final: Qwen Image 2.1, 8-bit. Since 2026-12-16 the default Final is a refinement of the draft (img2img, strength 0.55, 24 steps, about 70 s): same composition and lettering, finer detail. The free Final (40 steps, about 4 min, a different picture) stays as an option. 30 steps saves a minute but visibly breaks detail coherence.
 - Text: Qwen3.6 35B-A3B, MLX 4-bit (about 20 GB).
 
 Text and image models do not fit in 32 GB together, so Studio manages memory itself: it unloads the text model before an image job runs, after 15 minutes without use, or when the owner presses "Entladen" in the model pill. The next chat message loads it again.
@@ -45,7 +45,9 @@ First version:
 - Text chat with streaming answers; conversations saved locally and listed in a sidebar.
 - Image generation with two presets, "Entwurf" (Turbo) and "Final" (base, 40 steps).
 - Prompt helper: the text model turns a short idea (German is fine) into a detailed English image prompt.
-- Draft to final: re-render a draft as a final image with the same prompt and seed.
+- Draft to final: refine a draft into a Final (img2img) or re-render it freely with the same prompt and seed. The Final lies on its draft in the gallery and can be compared with a slider.
+- Since 2026-12-16 (lab-measured, see `medien/labor-2026-12-16/LABOR.md`): variants ×4 as single jobs, more formats, ESRGAN upscaling, edits by instruction and masked retouch, own photos as starting picture or reference (stored without EXIF/GPS), recurring figures ("@Mia"), favourites, stars, server-side search and filters, a restorable trash with undo, PNG metadata and downloads with or without it. Style building blocks (English fragments appended to the prompt), a prompt history on arrow up, English prompt fields without German autocorrect, and a running Final tile that shows its draft under a progress veil and cross-fades into the result. No negative prompt (no effect at CFG 1), no 2-MP Final, no live preview (the engine has none).
+- Review follow-up for images (16.12.): "Erneut" repeats exactly the failed job (kind, instruction, photo, mask, figures), never a doubled prompt. Edited images reuse the original's scene for variants, Final and "Prompt übernehmen"; figures stay "@Name" so their photo goes along again. A job whose input picture is gone fails before Qwen is unloaded, and a cancel during preparation never starts the engine. While "Ändern …" is open, no viewer key touches the picture (⌫ takes back a mask stroke, Esc closes only the panel). A non-image dropped on Studio never replaces it in the tab.
 - Image queue: several image jobs run one after another while chatting continues.
 - Gallery of generated images with their settings.
 

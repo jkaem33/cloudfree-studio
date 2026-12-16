@@ -1,4 +1,4 @@
-import type { Job, Preset, Status, StudioImage } from '../api/types'
+import type { EstimateKind, Job, JobArt, Preset, Status, StudioImage } from '../api/types'
 
 const nf1 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1, minimumFractionDigits: 1 })
 const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 })
@@ -31,7 +31,90 @@ export const SIZES = [
   { w: 1024, h: 1024, label: 'Quadrat' },
   { w: 1344, h: 768, label: 'Breit' },
   { w: 768, h: 1344, label: 'Story' },
+  { w: 960, h: 1216, label: '4:5' },
+  { w: 1344, h: 896, label: '3:2' },
+  { w: 896, h: 1344, label: '2:3' },
+  { w: 1664, h: 704, label: '21:9' },
+  { w: 704, h: 1536, label: 'iPhone-Hintergrund' },
 ] as const
+
+/** Label of a size ("Quer", "21:9"), or "1216 × 896" for one Studio does not offer (upscaled). */
+export function sizeName(w: number, h: number): string {
+  return SIZES.find((s) => s.w === w && s.h === h)?.label ?? `${w} × ${h}`
+}
+
+/* ---------- image kinds (LABOR.md 16.12.2026) ---------- */
+
+/** Final as a refinement of the draft: default strength and range of "nah am Entwurf ↔ frei". */
+export const REFINE = { strength: 0.55, min: 0.35, max: 0.75, steps: 24 } as const
+/** Own photo as starting picture: strength range (1,0 = Qwen takes it as a template). */
+export const VORLAGE = { strength: 0.8, min: 0.3, max: 1 } as const
+
+/** Measured guide values at 1216×896 for runs with an input picture (server: RUN_KIND_SECONDS). */
+const KIND_SECONDS: Record<EstimateKind, number> = {
+  'final-verfeinern': 71,
+  'entwurf-bild': 70,
+  'hochskalieren-x2': 15,
+  'hochskalieren-x4': 25,
+}
+
+/** Expected seconds of a run with an input picture, scaled by size like the presets. */
+export function expectedKind(kind: EstimateKind, w: number, h: number, status?: Status | null): number {
+  const base = status?.estimates?.[kind] ?? KIND_SECONDS[kind]
+  return base * ((w * h) / BASE_PIXELS)
+}
+
+/**
+ * The prompt to reuse for new pictures (variants, Final, "Prompt übernehmen"): with "@Name"
+ * so the server attaches the figure's photo again, and for edits the original scene, never the
+ * wrapped instruction ("… Keep everything else …").
+ */
+export function basePrompt(x: Pick<StudioImage, 'prompt' | 'prompt_raw' | 'prompt_scene'>): string {
+  return x.prompt_raw || x.prompt_scene || x.prompt
+}
+
+/** What to show for a job or image in tiles and rows: the typed instruction for edits. */
+export function shownPrompt(x: Pick<Job, 'prompt' | 'art' | 'anweisung' | 'prompt_raw'>): string {
+  if ((x.art === 'bearbeiten' || x.art === 'retusche') && x.anweisung) return x.anweisung
+  return x.prompt_raw || x.prompt
+}
+
+/** Short German label for what a job or image is ("Verfeinert", "Bearbeitet", "2×"). Null for plain text. */
+export function artLabel(art: JobArt | null | undefined, upscale?: number | null): string | null {
+  switch (art) {
+    case 'verfeinern':
+      return 'Verfeinert'
+    case 'bearbeiten':
+      return 'Bearbeitet'
+    case 'retusche':
+      return 'Retusche'
+    case 'hochskalieren':
+      return `${upscale ?? 2}×`
+    case 'vorlage':
+      return 'Aus Foto'
+    default:
+      return null
+  }
+}
+
+/** What a running job of this kind is doing, for its tile ("Verfeinert B-0012"). */
+export function artAction(job: Pick<Job, 'art' | 'upscale' | 'source_sheet'>): string | null {
+  const from = job.source_sheet ? ` ${job.source_sheet}` : ''
+  switch (job.art) {
+    case 'verfeinern':
+      return `Verfeinert${from}`
+    case 'bearbeiten':
+      return `Ändert${from}`
+    case 'retusche':
+      return `Retuschiert${from}`
+    case 'hochskalieren':
+      return `Skaliert${from} ${job.upscale ?? 2}× hoch`
+    case 'vorlage':
+      return 'Aus deinem Foto'
+    default:
+      return null
+  }
+}
 
 export function parseDate(s: string | null | undefined): Date | null {
   if (!s) return null
@@ -86,6 +169,11 @@ export function duration(seconds: number | null | undefined): string {
 
 export function decimal(n: number) {
   return nf1.format(n)
+}
+const nf2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
+/** img2img strength as set on the slider: "0,55", "0,4", "1,0". */
+export function strengthText(n: number) {
+  return nf2.format(n)
 }
 export function integer(n: number) {
   return nf0.format(n)
@@ -196,10 +284,40 @@ export function remainingLine(p: JobProgress): string | null {
   return p.estimated ? `noch ~${clock(p.remaining)}` : `noch ${clock(p.remaining)}`
 }
 
-export type GalleryFilter = 'alle' | Preset
+/** Gallery views in the sidebar. Filtering happens on the server, over the whole gallery. */
+export type GalleryFilter = 'alle' | Preset | 'favoriten' | 'papierkorb'
 
-export function filterImages(images: StudioImage[], f: GalleryFilter) {
-  return f === 'alle' ? images : images.filter((i) => i.preset === f)
+/** Does a (live-arriving) image belong into the view? Mirrors the server's filters. */
+export function matchesView(img: StudioImage, f: GalleryFilter, q = ''): boolean {
+  if (f === 'papierkorb') return false
+  if (f === 'favoriten' && !img.favorit) return false
+  if ((f === 'entwurf' || f === 'final') && img.preset !== f) return false
+  const terms = foldSearch(q).split(/\s+/).filter(Boolean)
+  if (!terms.length) return true
+  const text = [img.prompt, img.sheet ?? '', img.anweisung ?? '', ...(img.figuren ?? [])].join(' ')
+  const hay = foldSearch(text)
+  const plain = plainSearch(text)
+  return terms.every((t) => hay.includes(t) || plain.includes(t))
+}
+
+/** Same folding as the server: lower case, ä -> ae, ß -> ss, no accents. */
+export function foldSearch(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+function plainSearch(s: string): string {
+  return s.toLowerCase().replace(/ß/g, 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+}
+
+export function filterImages(images: StudioImage[], f: GalleryFilter, q = '') {
+  return f === 'alle' && !q.trim() ? images : images.filter((i) => matchesView(i, f, q))
 }
 
 export function isActive(job: Job) {

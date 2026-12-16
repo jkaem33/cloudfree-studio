@@ -47,7 +47,7 @@ def test_status_engine_estimates_use_measured_runs_and_ignore_unknown_engines(ma
         "entwurf": {"seconds": 44, "count": 3, "source": "gemessen"},
         "final": {"seconds": 257, "count": 0, "source": "Richtwert"},
     }
-    assert status["estimates"] == {"entwurf": 44, "final": 257}
+    assert {k: status["estimates"][k] for k in ("entwurf", "final")} == {"entwurf": 44, "final": 257}
 
 
 def test_status_engine_not_ready_keeps_version_and_estimates(make_app, fake_engine):

@@ -24,6 +24,7 @@ export interface MenuEntry {
 /**
  * A trigger with a menu that opens from it (down-right in the header, upward from the
  * composer). Arrow keys move, Escape closes and returns focus, a click outside closes.
+ * `multi`: checkbox items toggle without closing the menu (several picks in one go).
  */
 export function MenuButton({
   label,
@@ -33,6 +34,7 @@ export function MenuButton({
   placement = 'down',
   title,
   disabled,
+  multi,
 }: {
   label: string
   className: string
@@ -41,6 +43,8 @@ export function MenuButton({
   placement?: 'down' | 'up'
   title?: string
   disabled?: boolean
+  /** Checked items are independent switches (menuitemcheckbox), not one choice of many. */
+  multi?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const { mounted, closing } = usePresence(open, 120)
@@ -55,7 +59,7 @@ export function MenuButton({
     requestAnimationFrame(() => {
       const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
       const checked = items.find((b) => b.getAttribute('aria-checked') === 'true')
-      ;(checked ?? items[0])?.focus()
+      ;((multi ? undefined : checked) ?? items[0])?.focus()
     })
     const onDown = (e: PointerEvent) => {
       if (!wrap.current?.contains(e.target as Node)) setOpen(false)
@@ -91,7 +95,7 @@ export function MenuButton({
       document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey, true)
     }
-  }, [open])
+  }, [open, multi])
 
   return (
     <div className="menu-anchor" ref={wrap}>
@@ -122,11 +126,16 @@ export function MenuButton({
             <button
               key={it.key}
               type="button"
-              role={radio && it.checked !== undefined ? 'menuitemradio' : 'menuitem'}
+              role={radio && it.checked !== undefined ? (multi ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem'}
               aria-checked={it.checked !== undefined ? it.checked : undefined}
               className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep')}
               disabled={it.disabled}
               onClick={() => {
+                // independent switches: stay open for the next pick, focus stays on this item
+                if (multi && it.checked !== undefined) {
+                  it.onSelect()
+                  return
+                }
                 setOpen(false)
                 trigger.current?.focus()
                 it.onSelect()

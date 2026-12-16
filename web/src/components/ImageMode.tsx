@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowUp, ChevronDown, Dices, ImageOff, ImagePlus, Menu, RotateCcw, SlidersHorizontal, Square, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, Dices, History, ImageOff, ImagePlus, Layers, Menu, Palette, RotateCcw, SlidersHorizontal, Square, Star, WandSparkles, X } from 'lucide-react'
 import type { Job, StudioImage } from '../api/types'
 import { imageThumbUrl } from '../api/client'
 import { FinalDeclined, errorText, useStudio, type TrackedJob } from '../state/studio'
@@ -8,13 +8,16 @@ import {
   MODEL_LABEL,
   PRESET_LABEL,
   PRESET_STEPS,
+  REFINE,
   SIZES,
   approx,
+  artLabel,
   chatDate,
+  strengthText,
   engineName as engineNameOf,
   engineProblem,
+  expectedKind,
   expectedSeconds,
-  filterImages,
   integer,
   isActive,
   loadingText,
@@ -23,11 +26,37 @@ import {
   shortPrompt,
   type GalleryFilter,
 } from '../lib/format'
+import {
+  STYLES,
+  englishFieldProps,
+  hasStyle,
+  historyStep,
+  mergeHistory,
+  pushHistory,
+  toggleStyle,
+  wantsHistoryDown,
+  wantsHistoryUp,
+} from '../lib/promptTools'
+import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ModelPill } from './ModelPill'
 import { FailedTile, QueueMore, RunningTile, WaitingRow } from './Jobs'
+import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './BildExtras'
 import { ErrorNote, IconButton, Kbd, MOD, PHONE_QUERY, Segmented, Spinner, cx, openEngineSettings, useMediaQuery, useNow } from './ui'
 
-const FILTER_TITLE: Record<GalleryFilter, string> = { alle: 'Alle Bilder', entwurf: 'Entwürfe', final: 'Finals' }
+const FILTER_TITLE: Record<GalleryFilter, string> = {
+  alle: 'Alle Bilder',
+  entwurf: 'Entwürfe',
+  final: 'Finals',
+  favoriten: 'Favoriten',
+  papierkorb: 'Papierkorb',
+}
+const SEARCH_TITLE: Record<GalleryFilter, string> = {
+  alle: 'Suche in allen Bildern',
+  entwurf: 'Suche in den Entwürfen',
+  final: 'Suche in den Finals',
+  favoriten: 'Suche in den Favoriten',
+  papierkorb: 'Papierkorb',
+}
 
 const IDEAS = [
   { label: 'Leuchtturm im Morgennebel', text: 'Ein Leuchtturm im Morgennebel, ruhige See, Kleinbildfilm' },
@@ -36,6 +65,24 @@ const IDEAS = [
 ]
 
 const DISMISSED_KEY = 'studio.dismissedJobs.v1'
+const HISTORY_KEY = 'studio.promptHistory.v1'
+
+function loadHistory(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]')
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function saveHistory(list: string[]) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list))
+  } catch {
+    /* private mode or full: the history just does not survive a reload */
+  }
+}
 /** Failed jobs stay in the feed for a day (or until dismissed), so a Final that failed overnight is still there. */
 const FAILED_WINDOW_MS = 24 * 3600e3
 /** Longer queues show this many waiting rows, then one row for the rest. */
@@ -65,14 +112,20 @@ interface Props {
 }
 
 export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, onOpenDrawer, onNewImage }: Props) {
-  const { gallery, status, jobs } = useStudio()
+  const { gallery, jobs, view, trash } = useStudio()
   const compact = useMediaQuery(PHONE_QUERY)
-  const total = filter === 'alle' ? (status?.images_total ?? gallery.total) : null
-  const known = filter !== 'alle' && !gallery.nextCursor ? filterImages(gallery.images, filter).length : null
-  const count = total ?? known
+  const searching = !!view.q.trim()
+  // "Alle": the stacked count (drafts under their Final are no tiles), like the grid and the viewer
+  const viewCount = filter === 'alle' ? (gallery.counts?.gestapelt ?? gallery.counts?.alle) : gallery.counts?.[filter]
+  const count = filter === 'papierkorb' ? (trash.loaded ? trash.items.length : null) : searching ? gallery.total : (viewCount ?? gallery.total)
   // first run: nothing made, nothing in progress. The composer sits in the middle with the invitation.
   const firstRun =
-    gallery.loaded && filter === 'alle' && gallery.images.length === 0 && !jobs.some((t) => isActive(t.job) || t.job.state === 'fehler')
+    gallery.loaded &&
+    filter === 'alle' &&
+    !searching &&
+    gallery.images.length === 0 &&
+    (gallery.counts?.alle ?? 0) === 0 &&
+    !jobs.some((t) => isActive(t.job) || t.job.state === 'fehler')
 
   return (
     <main className={cx('pane images', firstRun && 'images--empty')} aria-label="Bilder" hidden={!active || undefined}>
@@ -83,9 +136,10 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
           </IconButton>
         )}
         <h1 className="pane-head__title">
-          {FILTER_TITLE[filter]}
-          {count != null && count > 0 && <span className="pane-head__count">{integer(count)}</span>}
+          {searching ? SEARCH_TITLE[filter] : FILTER_TITLE[filter]}
+          {count != null && (count > 0 || searching) && <span className="pane-head__count">{integer(count)}</span>}
         </h1>
+        {!compact && <GallerySearch />}
         <ModelPill stream={stream} compact={compact} mode="bild" />
         {compact && (
           <IconButton label="Neues Bild" onClick={onNewImage}>
@@ -93,8 +147,8 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
           </IconButton>
         )}
       </header>
-      <Feed filter={filter} onOpenImage={onOpenImage} firstRun={firstRun} />
-      <ImageComposer active={active} compact={compact} firstRun={firstRun} />
+      {filter === 'papierkorb' ? <TrashView /> : <Feed filter={filter} onOpenImage={onOpenImage} firstRun={firstRun} />}
+      {filter !== 'papierkorb' && <ImageComposer active={active} compact={compact} firstRun={firstRun} />}
     </main>
   )
 }
@@ -102,7 +156,8 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
 /* ---------- feed ---------- */
 
 type Item =
-  | { kind: 'image'; key: string; img: StudioImage; fresh: boolean }
+  /** under: the input picture its running tile showed (draft of a Final): the result fades in over it. */
+  | { kind: 'image'; key: string; img: StudioImage; fresh: boolean; under?: string }
   | { kind: 'running'; key: string; tracked: TrackedJob }
   | { kind: 'failed'; key: string; job: Job }
 
@@ -128,6 +183,24 @@ function dayLabel(s: string) {
 
 /** Aspect ratio of an image or a job's output, for the justified rows. */
 const ratio = (w: number, h: number) => (w > 0 && h > 0 ? w / h : 1216 / 896)
+
+/** Neighbouring images of one variant group in their own order (1/4 first), the rest newest first. */
+function orderGroups(images: StudioImage[]): StudioImage[] {
+  const out: StudioImage[] = []
+  let run: StudioImage[] = []
+  const flush = () => {
+    if (run.length > 1) run.sort((a, b) => (a.group_index ?? 0) - (b.group_index ?? 0))
+    out.push(...run)
+    run = []
+  }
+  for (const img of images) {
+    if (run.length && (!img.group || img.group !== run[0].group)) flush()
+    run.push(img)
+    if (!img.group) flush()
+  }
+  flush()
+  return out
+}
 
 /**
  * Tiles that move when something is added or removed glide to their new place (FLIP on
@@ -232,14 +305,20 @@ function Feed({
   firstRun: boolean
 }) {
   const studio = useStudio()
-  const { gallery, loadMoreImages, reloadImages, connection, jobs } = studio
+  const { gallery, loadMoreImages, reloadImages, connection, jobs, view } = studio
   const [dismissed, setDismissed] = useState<string[]>(loadDismissed)
   const [queueOpen, setQueueOpen] = useState(false)
   const sentinel = useRef<HTMLDivElement>(null)
   const feedRef = useRef<HTMLDivElement>(null)
   // jobs seen in progress while this view was open: their images arrive with a reveal
   const seenActive = useRef(new Set<string>())
-  for (const t of jobs) if (isActive(t.job)) seenActive.current.add(t.job.id)
+  // and the input picture their running tile showed, so the result cross-fades out of it
+  const seenSource = useRef(new Map<string, string>())
+  for (const t of jobs)
+    if (isActive(t.job)) {
+      seenActive.current.add(t.job.id)
+      if (t.job.source_thumb_url) seenSource.current.set(t.job.id, t.job.source_thumb_url)
+    }
 
   const dismiss = (id: string) =>
     setDismissed((d) => {
@@ -252,8 +331,11 @@ function Feed({
       return next
     })
 
-  const matches = (preset: string) => filter === 'alle' || preset === filter
-  const list = filterImages(gallery.images, filter)
+  // jobs show where their image will land: Alle and their preset view, not in Favoriten or a search
+  const searching = !!view.q.trim()
+  const matches = (preset: string) => !searching && (filter === 'alle' || preset === filter)
+  // the server filtered and searched; variants of one group read 1, 2, 3, 4 from left to right
+  const list = useMemo(() => orderGroups(gallery.images), [gallery.images])
 
   const groups = useMemo(() => {
     const byJob = new Map<string, StudioImage>()
@@ -285,7 +367,7 @@ function Feed({
         const done = byJob.get(t.job.id)
         if (done) {
           inSlot.add(done.id)
-          return { kind: 'image', key: t.job.id, img: done, fresh: true }
+          return { kind: 'image', key: t.job.id, img: done, fresh: true, under: seenSource.current.get(t.job.id) }
         }
         return { kind: 'running', key: t.job.id, tracked: t }
       })
@@ -305,6 +387,7 @@ function Feed({
         key: img.job_id ?? img.id,
         img,
         fresh: !!img.job_id && seenActive.current.has(img.job_id),
+        under: img.job_id ? seenSource.current.get(img.job_id) : undefined,
       }
       const last = out[out.length - 1]
       if (last && last.key === key) last.items.push(item)
@@ -345,7 +428,8 @@ function Feed({
   )
   const initialLoading = !gallery.loaded && !gallery.error && connection !== 'offline'
   const loadFailed = !gallery.loaded && (!!gallery.error || connection === 'offline')
-  const filterEmpty = gallery.loaded && filter !== 'alle' && list.length === 0 && !gallery.nextCursor && pendingCount === 0
+  const filterEmpty =
+    gallery.loaded && (filter !== 'alle' || searching) && list.length === 0 && !gallery.nextCursor && pendingCount === 0
 
   return (
     <div className="feed-scroll">
@@ -371,14 +455,26 @@ function Feed({
         {filterEmpty && (
           <div className="feed-empty feed-empty--small">
             <h2 className="feed-empty__title">
-              {filter === 'final' ? 'Noch keine Finals' : gallery.images.length > 0 ? 'Keine Entwürfe' : 'Noch keine Entwürfe'}
+              {searching
+                ? `Nichts gefunden für „${view.q.trim()}“`
+                : filter === 'final'
+                  ? 'Noch keine Finals'
+                  : filter === 'favoriten'
+                    ? 'Noch keine Favoriten'
+                    : (gallery.counts?.final ?? 0) > 0
+                      ? 'Keine Entwürfe'
+                      : 'Noch keine Entwürfe'}
             </h2>
             <p className="feed-empty__text">
-              {filter === 'final'
-                ? 'Öffne einen Entwurf und wähle „Als Final rechnen“. Gleicher Prompt, gleicher Seed, 40 Schritte.'
-                : gallery.images.length > 0
-                  ? 'Alle Bilder hier sind Finals.'
-                  : 'Beschreib unten eine Idee und wähle Entwurf.'}
+              {searching
+                ? 'Gesucht wird in Prompts, Blattnummern und Figuren. Studio findet „brücke“ auch als „bruecke“.'
+                : filter === 'final'
+                  ? 'Öffne einen Entwurf und wähle „Als Final verfeinern“. Gleiche Komposition, feineres Detail, etwa eine Minute.'
+                  : filter === 'favoriten'
+                    ? 'Markier im Viewer ein Bild mit dem Stern (Taste F). Favoriten sammeln sich hier.'
+                    : (gallery.counts?.final ?? 0) > 0
+                      ? 'Alle Bilder hier sind Finals.'
+                      : 'Beschreib unten eine Idee und wähle Entwurf.'}
             </p>
           </div>
         )}
@@ -442,7 +538,7 @@ function FeedItem({
       className={cx('feed__item', `feed__item--${item.kind}`)}
       style={{ '--ar': ratio(w, h) } as CSSProperties}
     >
-      {item.kind === 'image' && <ImageTile img={item.img} fresh={item.fresh} onOpen={onOpenImage} />}
+      {item.kind === 'image' && <ImageTile img={item.img} fresh={item.fresh} under={item.fresh ? item.under : undefined} onOpen={onOpenImage} />}
       {item.kind === 'running' && <RunningTile tracked={item.tracked} />}
       {item.kind === 'failed' && <FailedTile job={item.job} onDismiss={() => onDismiss(item.job.id)} />}
     </li>
@@ -473,15 +569,19 @@ function Queue({ waiting, open, onToggle }: { waiting: Waiting[]; open: boolean;
 function ImageTile({
   img,
   fresh,
+  under,
   onOpen,
 }: {
   img: StudioImage
   fresh: boolean
+  under?: string
   onOpen: (img: StudioImage, from?: DOMRect) => void
 }) {
   const [loaded, setLoaded] = useState(false)
   const [missing, setMissing] = useState(false)
   const ref = useRef<HTMLImageElement>(null)
+  const art = artLabel(img.art, img.upscale)
+  const variant = variantLabel(img)
   // cached thumbnails are complete before the first paint: no fade for them
   useLayoutEffect(() => {
     const el = ref.current
@@ -490,10 +590,19 @@ function ImageTile({
   return (
     <button
       type="button"
-      className={cx('tile tile--image', fresh && 'is-fresh', loaded && 'is-loaded', missing && 'is-missing')}
+      className={cx(
+        'tile tile--image',
+        fresh && 'is-fresh',
+        under && 'has-under',
+        loaded && 'is-loaded',
+        missing && 'is-missing',
+        img.draft && 'is-pair',
+      )}
       data-image-id={img.id}
       onClick={() => onOpen(img, ref.current?.getBoundingClientRect())}
     >
+      {/* the dimmed input picture of the running tile stays below until the result has faded in */}
+      {under && <img className="tile__under" src={under} alt="" aria-hidden decoding="async" />}
       <img
         ref={ref}
         src={imageThumbUrl(img)}
@@ -512,13 +621,33 @@ function ImageTile({
         </span>
       )}
       <span className="sr-only">
-        {PRESET_LABEL[img.preset]} {img.sheet ?? ''}: {shortPrompt(img.prompt, 80)}
+        {PRESET_LABEL[img.preset]} {img.sheet ?? ''}
+        {art ? `, ${art}` : ''}
+        {variant ? `, Variante ${variant}` : ''}
+        {img.favorit ? ', Favorit' : ''}
+        {img.draft ? `, mit Entwurf ${img.draft.sheet ?? ''}` : ''}: {shortPrompt(img.prompt, 80)}
         {missing ? ' (Bilddatei fehlt)' : ''}
       </span>
       <span className="tile__meta" aria-hidden>
         {img.preset === 'final' && <span className="tag tag--final">Final</span>}
+        {art && <span className="tag tag--art">{art}</span>}
+        {variant && <span className="tag tag--variant">{variant}</span>}
         {img.sheet && <span className="tag tag--sheet">{img.sheet}</span>}
       </span>
+      {(img.favorit || img.draft) && (
+        <span className="tile__flags" aria-hidden>
+          {img.draft && (
+            <span className="tile__flag" title={`Liegt auf Entwurf ${img.draft.sheet ?? ''}`}>
+              <Layers width={13} height={13} strokeWidth={2} />
+            </span>
+          )}
+          {img.favorit && (
+            <span className="tile__flag tile__flag--fav">
+              <Star width={13} height={13} strokeWidth={2} />
+            </span>
+          )}
+        </span>
+      )}
       <span className="tile__caption" aria-hidden>
         <span className="tile__caption-text">{img.prompt}</span>
       </span>
@@ -558,11 +687,22 @@ function useSlow(busy: boolean, ms = 300) {
 
 function ImageComposer({ active, compact, firstRun }: { active: boolean; compact: boolean; firstRun: boolean }) {
   const studio = useStudio()
-  const { draft, setDraft, helper, status, connection } = studio
+  const { draft, setDraft, helper, status, connection, gallery } = studio
   const [submitting, setSubmitting] = useState(false)
+  // prompt history: what this browser sent, then the gallery's prompts; ↑ in the field walks back
+  const [stored, setStored] = useState<string[]>(loadHistory)
+  // edits carry a wrapped instruction as prompt ("Change … Keep everything else …"): not worth recalling
+  const history = useMemo(
+    () => mergeHistory(stored, gallery.images.filter((i) => !i.art || i.art === 'text' || i.art === 'vorlage').map((i) => i.prompt)),
+    [stored, gallery.images],
+  )
+  const [browse, setBrowse] = useState<{ index: number; saved: string } | null>(null)
   const slow = useSlow(submitting)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [showOptions, setShowOptions] = useState(() => !!draft.negative.trim())
+  const [showOptions, setShowOptions] = useState(false)
+  const [figurenOpen, setFigurenOpen] = useState(false)
+  const photo = usePhotoUpload()
+  const [dragging, setDragging] = useState(false)
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -597,10 +737,25 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     }
   }, [studio.promptFocus])
 
-  // "Prompt übernehmen" with a negative prompt: show it, it changes the result
-  useEffect(() => {
-    if (draft.negative.trim()) setShowOptions(true)
-  }, [draft.negative])
+  /** Last caret position in the prompt (kept on blur, so a menu pick can insert there). */
+  const caret = useRef<number | null>(null)
+  /** "@Mia" at the caret (or at the end), with a space before it when needed. */
+  const insertFigure = (name: string) => {
+    const text = draft.prompt
+    // the menu took focus before this runs: use the caret the prompt had when it lost focus
+    const saved = caret.current
+    const at = saved != null && saved <= text.length ? saved : text.length
+    const before = text.slice(0, at)
+    const piece = `${before && !/\s$/.test(before) ? ' ' : ''}@${name} `
+    setDraft({ prompt: before + piece + text.slice(at) })
+    requestAnimationFrame(() => {
+      const el = promptRef.current
+      if (!el) return
+      el.focus()
+      const pos = before.length + piece.length
+      el.setSelectionRange(pos, pos)
+    })
+  }
 
   // the first job moves the composer from the middle to its place at the bottom (FLIP)
   const wasFirst = useRef(firstRun)
@@ -620,16 +775,72 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     lastTop.current = firstRun ? wrap.getBoundingClientRect().top : null
   })
 
+  // anything else that changes the prompt (typing, Qwen, "Prompt übernehmen") ends the walk
+  useEffect(() => {
+    if (browse && draft.prompt !== history[browse.index]) setBrowse(null)
+  }, [browse, draft.prompt, history])
+
+  const recall = (index: number) => {
+    const text = index < 0 ? (browse?.saved ?? '') : history[index]
+    setBrowse(index < 0 ? null : { index, saved: browse?.saved ?? draft.prompt })
+    setDraft({ prompt: text })
+    // caret at the end, so the next ↑ keeps walking back
+    requestAnimationFrame(() => {
+      const ta = promptRef.current
+      if (ta) ta.setSelectionRange(text.length, text.length)
+    })
+  }
+
+  const onPromptKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || helperRunning) return
+    const ta = e.currentTarget
+    const index = browse?.index ?? -1
+    if (e.key === 'ArrowUp' && wantsHistoryUp(ta.value, ta.selectionStart, ta.selectionEnd, !!browse)) {
+      let next = historyStep(history.length, index, 'up')
+      // the prompt still in the field (just sent) is not a step back
+      if (next != null && !browse && history[next]?.trim() === ta.value.trim()) next = historyStep(history.length, next, 'up')
+      if (next == null) return
+      e.preventDefault()
+      recall(next)
+    } else if (e.key === 'ArrowDown' && wantsHistoryDown(ta.value, ta.selectionStart, ta.selectionEnd, !!browse)) {
+      const next = historyStep(history.length, index, 'down')
+      if (next == null) return
+      e.preventDefault()
+      recall(next)
+    } else if (e.key === 'Escape' && browse) {
+      e.preventDefault()
+      e.stopPropagation()
+      recall(-1)
+    }
+  }
+
+  const activeStyles = STYLES.filter((st) => hasStyle(draft.prompt, st))
+  const styleItems: MenuEntry[] = STYLES.map((st) => ({
+    key: st.key,
+    label: st.label,
+    checked: hasStyle(draft.prompt, st),
+    onSelect: () => setDraft({ prompt: toggleStyle(draft.prompt, st) }),
+  }))
+
   const offline = connection === 'offline'
-  const canGenerate = !!draft.prompt.trim() && !helperRunning && !submitting && !offline
+  const canGenerate = !!draft.prompt.trim() && !helperRunning && !submitting && !offline && !photo.busy
+  // Varianten only as drafts: four Finals would be ~17 minutes of full load
+  const variants = draft.variants === 4 && draft.preset === 'entwurf' ? 4 : 1
 
   // optimistic: the waiting tile is already in the feed, so there is no toast here
   const generate = async () => {
     if (!canGenerate) return
+    const sent = draft.prompt
     setSubmitting(true)
     setSubmitError(null)
     try {
       await studio.submitDraft()
+      setBrowse(null)
+      setStored((list) => {
+        const next = pushHistory(list, sent)
+        saveHistory(next)
+        return next
+      })
     } catch (err) {
       // "Final auf Akku?" closed without a choice: nothing to report
       if (!(err instanceof FinalDeclined)) setSubmitError(errorText(err))
@@ -661,8 +872,14 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
 
   const sizeValue = `${draft.width}x${draft.height}`
   const size = SIZES.find((x) => x.w === draft.width && x.h === draft.height)
-  const estEntwurf = expectedSeconds('entwurf', draft.width, draft.height, status)
-  const estFinal = expectedSeconds('final', draft.width, draft.height, status)
+  // with an own photo as starting picture the run is img2img: measured separately (LABOR.md b, e)
+  const fromPhoto = draft.vorlage?.rolle === 'ausgang'
+  const estEntwurf = fromPhoto
+    ? expectedKind('entwurf-bild', draft.width, draft.height, status)
+    : expectedSeconds('entwurf', draft.width, draft.height, status)
+  const estFinal = fromPhoto
+    ? expectedKind('final-verfeinern', draft.width, draft.height, status)
+    : expectedSeconds('final', draft.width, draft.height, status)
   const engine = status?.engine
   const engineDown = !!status && !!engine && !engine.ready
   const engineName = engine ? engineNameOf(engine) : null
@@ -736,18 +953,21 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     </div>
   )
 
-  const optionsSummary = [draft.seed ? `Seed ${draft.seed}` : null, draft.negative.trim() ? 'Negativ' : null]
-    .filter(Boolean)
-    .join(' · ')
+  const optionsSummary = draft.seed ? `Seed ${draft.seed}` : ''
+  const stepsShown = fromPhoto && draft.preset === 'final' ? REFINE.steps : PRESET_STEPS[draft.preset]
 
   const hint: ReactNode = compact ? (
     <>
-      {PRESET_LABEL[draft.preset]} · ~{approx(draft.preset === 'final' ? estFinal : estEntwurf)} · {draft.width} × {draft.height}
+      {variants === 4 ? '4 Entwürfe' : PRESET_LABEL[draft.preset]} · ~{approx((draft.preset === 'final' ? estFinal : estEntwurf) * variants)} · {draft.width} ×{' '}
+      {draft.height}
     </>
   ) : (
     <>
-      {MODEL_LABEL[draft.preset]} · {PRESET_STEPS[draft.preset]} Schritte
-      {engineName && <> · {engineName}</>}
+      {MODEL_LABEL[draft.preset]} · {stepsShown} Schritte
+      {fromPhoto && draft.vorlage && <> · aus deinem Foto (Stärke {strengthText(draft.vorlage.staerke)})</>}
+      {draft.vorlage?.rolle === 'referenz' && <> · Foto als Referenz</>}
+      {variants === 4 && <> · 4 Varianten, Seed s bis s+3, zusammen ~{approx(estEntwurf * 4)}</>}
+      {variants === 1 && engineName && <> · {engineName}</>}
     </>
   )
 
@@ -784,6 +1004,19 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           Prompt-Helfer läuft im Chat. „Mit Qwen verbessern“ geht wieder, sobald er fertig ist.
         </p>
       )}
+      {/* live region stays mounted (an inserted, pre-filled region is often not read); only its text changes */}
+      <p className="sr-only" id="history-status" role="status">
+        {browse
+          ? `Früherer Prompt ${integer(browse.index + 1)} von ${integer(history.length)}. Pfeil nach unten: neuer. Escape: zurück zu deinem Text.`
+          : ''}
+      </p>
+      {browse && (
+        <p className="composer-info" aria-hidden>
+          <History width={13} height={13} aria-hidden />
+          Früherer Prompt {integer(browse.index + 1)} von {integer(history.length)}
+          <span className="composer-info__keys">↓ neuer · Esc zurück zu deinem Text</span>
+        </p>
+      )}
       {draftHelper && !helper.running && helper.previous && (
         <p className="composer-info">
           <button type="button" className="link-btn link-btn--muted" onClick={studio.restorePreviousPrompt}>
@@ -793,12 +1026,40 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
       )}
       <form
         ref={formRef}
-        className={cx('composer composer--image', offline && 'is-disabled')}
+        className={cx('composer composer--image', offline && 'is-disabled', dragging && 'is-dropping')}
         onSubmit={(e) => {
           e.preventDefault()
           generate()
         }}
+        onDragOver={(e) => {
+          if (![...e.dataTransfer.items].some((i) => i.kind === 'file')) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy'
+          setDragging(true)
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+        }}
+        onDrop={(e) => {
+          setDragging(false)
+          if (!e.dataTransfer.types.includes('Files')) return
+          // always: otherwise the browser opens a dropped PDF or ZIP and Studio leaves the tab
+          e.preventDefault()
+          const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/') || /\.(heic|heif)$/i.test(x.name))
+          if (!f) {
+            photo.fail('Das ist kein Bild. Zieh ein PNG, JPEG, WebP oder HEIC aufs Eingabefeld.')
+            return
+          }
+          if (!offline) void photo.upload(f)
+        }}
       >
+        <VorlageCard
+          vorlage={draft.vorlage}
+          busyName={photo.busy}
+          error={photo.error}
+          onCancel={photo.cancel}
+          onDismissError={photo.clearError}
+        />
         <label htmlFor="image-prompt" className="sr-only">
           Bild-Prompt
         </label>
@@ -810,7 +1071,15 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           value={draft.prompt}
           readOnly={helperRunning}
           aria-busy={helperRunning}
-          aria-describedby={helperStatus ? 'helper-status' : undefined}
+          aria-describedby={helperStatus ? 'helper-status' : browse ? 'history-status' : 'prompt-keys'}
+          {...englishFieldProps(draft.prompt)}
+          onKeyDown={onPromptKey}
+          onSelect={(e) => {
+            caret.current = e.currentTarget.selectionStart
+          }}
+          onBlur={(e) => {
+            caret.current = e.currentTarget.selectionStart
+          }}
           placeholder={
             offline ? 'Server nicht erreichbar' : compact ? 'Was soll aufs Bild?' : 'Was soll auf dem Bild sein? Eine kurze Idee reicht.'
           }
@@ -818,24 +1087,18 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           disabled={offline}
         />
 
+        <span id="prompt-keys" className="sr-only">
+          Pfeil nach oben holt frühere Prompts zurück.
+        </span>
         {showOptions && (
           <div className="composer__opts" id="image-options">
             <div className="composer__opts-row">
               {compact && sizeSelect}
               {seedInput}
-            </div>
-            <div className="composer__neg">
-              <label htmlFor="image-negative" className="composer__neg-label">
-                Negativ-Prompt
-              </label>
-              <textarea
-                id="image-negative"
-                className="composer__neg-input"
-                rows={1}
-                value={draft.negative}
-                placeholder="Was nicht auf dem Bild sein soll (englisch)"
-                onChange={(e) => setDraft({ negative: e.target.value })}
-              />
+              <p className="composer__opts-note">
+                Gleicher Seed, gleicher Prompt, gleiche Größe: gleiches Bild. Einen Negativ-Prompt gibt es nicht mehr, er wirkt bei
+                diesen Modellen nicht.
+              </p>
             </div>
           </div>
         )}
@@ -865,7 +1128,8 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             label="Qualität"
             size="sm"
             value={draft.preset}
-            onChange={(v) => setDraft({ preset: v })}
+            // Final has no variants: leave ×4 off, so it does not come back unnoticed later
+            onChange={(v) => setDraft(v === 'final' ? { preset: v, variants: 1 } : { preset: v })}
             options={[
               {
                 value: 'entwurf',
@@ -888,15 +1152,49 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           {!compact && sizeSelect}
           <button
             type="button"
-            className={cx('chip chip--collapse', (showOptions || optionsSummary) && 'is-on')}
+            className={cx('chip chip--count', variants === 4 && 'is-on')}
+            aria-pressed={variants === 4}
+            aria-label={draft.preset === 'final' ? 'Varianten ×4 (stellt auf Entwurf um)' : 'Varianten ×4'}
+            title={
+              draft.preset === 'final'
+                ? 'Varianten gibt es nur als Entwurf: stellt auf Entwurf um'
+                : 'Vier Entwürfe mit Seed s, s+1, s+2, s+3. Dann den besten als Final verfeinern.'
+            }
+            onClick={() =>
+              // in Final mode the chip switches to Entwurf with four variants (never a dead grey button)
+              setDraft(draft.preset === 'final' ? { preset: 'entwurf', variants: 4 } : { variants: draft.variants === 4 ? 1 : 4 })
+            }
+          >
+            ×4
+          </button>
+          <PhotoChip onFile={(f) => void photo.upload(f)} disabled={offline || !!photo.busy} on={!!draft.vorlage} />
+          <FigurenChip onInsert={insertFigure} onEdit={() => setFigurenOpen(true)} />
+          <MenuButton
+            label={activeStyles.length ? `Stil-Bausteine: ${activeStyles.map((st) => st.label).join(', ')}` : 'Stil-Bausteine'}
+            title={
+              activeStyles.length
+                ? `Im Prompt: ${activeStyles.map((st) => st.label).join(', ')}. Noch einmal wählen nimmt einen Baustein wieder heraus.`
+                : 'Stil-Bausteine: hängen einen englischen Zusatz an den Prompt'
+            }
+            className={cx('chip chip--icon', activeStyles.length > 0 && 'is-on')}
+            items={styleItems}
+            placement="up"
+            multi
+            disabled={helperRunning || offline}
+          >
+            <Palette width={15} height={15} strokeWidth={1.75} aria-hidden />
+          </MenuButton>
+          <button
+            type="button"
+            className={cx('chip chip--collapse chip--seed', (showOptions || optionsSummary) && 'is-on')}
             aria-expanded={showOptions}
             aria-controls="image-options"
-            aria-label={compact ? 'Größe, Seed und Negativ-Prompt' : `Seed und Negativ-Prompt${optionsSummary ? `: ${optionsSummary}` : ''}`}
-            title={optionsSummary || 'Seed und Negativ-Prompt'}
+            aria-label={compact ? 'Größe und Seed' : `Seed${optionsSummary ? `: ${optionsSummary}` : ''}`}
+            title={optionsSummary || 'Seed festlegen'}
             onClick={() => setShowOptions((v) => !v)}
           >
             <SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span className="chip-label">{optionsSummary || 'Seed · Negativ'}</span>
+            <span className="chip-label">{optionsSummary || 'Seed'}</span>
             {optionsSummary && <span className="chip__dot" aria-hidden />}
           </button>
           {compact ? (
@@ -907,7 +1205,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             <button type="submit" className="btn btn--primary composer__go" disabled={!canGenerate}>
               <span className="composer__go-label">
                 {slow ? <Spinner size={15} /> : null}
-                Generieren
+                {variants === 4 ? '4 Entwürfe' : 'Generieren'}
               </span>
               <span className="btn__kbd" aria-hidden>
                 <Kbd>{MOD}</Kbd>
@@ -918,6 +1216,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         </div>
       </form>
       <p className="composer-hint">{hint}</p>
+      <FigurenDialog open={figurenOpen} onClose={() => setFigurenOpen(false)} />
       {firstRun && (
         <div className="suggest-row" aria-label="Ideen">
           {IDEAS.map((idea) => (

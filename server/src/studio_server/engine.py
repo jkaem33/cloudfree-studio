@@ -120,8 +120,39 @@ SIZES: dict[str, tuple[int, int]] = {
     "quadrat": (1024, 1024),
     "breit": (1344, 768),
     "story": (768, 1344),
+    # Weitere Formate (16.12.2026): alle Vielfache von 64, rund 1–1,2 Megapixel
+    "vier-fuenf": (960, 1216),  # 4:5 (0,79)
+    "drei-zwei": (1344, 896),  # 3:2
+    "zwei-drei": (896, 1344),  # 2:3
+    "kino": (1664, 704),  # 21:9 (2,36)
+    "iphone": (704, 1536),  # iPhone-Hintergrund (19,5:9)
 }
 ALLOWED_SIZES = set(SIZES.values())
+
+# ---- Bild zu Bild (Labor 16.12.2026, LABOR.md b, e, f, g) ---------------------------
+# Final als Verfeinerung des Entwurfs: Basismodell, Entwurf als --image in gleicher
+# Größe. Stärke 0,55 mit 24 Schritten (die CLI rechnet davon nur ~10) dauert ~70 s
+# statt ~257 s; Komposition und Schrift bleiben. Der Regler reicht von 0,35 bis 0,75.
+REFINE_STRENGTH = 0.55
+REFINE_STRENGTH_MIN = 0.35
+REFINE_STRENGTH_MAX = 0.75
+REFINE_STEPS = 24
+# Bearbeiten per Anweisung und Retusche: Turbo, Stärke 1,0, gleiche Größe (~70 s)
+EDIT_STRENGTH = 1.0
+# Eigenes Foto als Ausgangsbild: Stärke-Regler (1,0 = Qwen nimmt das Foto als Vorlage
+# und folgt dem Prompt; darunter bleibt mehr vom Foto, mit Turbo ab ~0,7 kaum Wirkung)
+VORLAGE_STRENGTH = 0.8
+VORLAGE_STRENGTH_MIN = 0.3
+VORLAGE_STRENGTH_MAX = 1.0
+# Hochskalieren eines fertigen Bildes: --image mit Stärke 0 plus Upscaler, ohne Sampling
+UPSCALERS: dict[int, str] = {2: "realesrgan_x2plus_f16.ckpt", 4: "realesrgan_x4plus_f16.ckpt"}
+# Richtwerte bei 1216x896 für Läufe mit Eingabebild (gemessen im Labor, siehe LABOR.md)
+RUN_KIND_SECONDS: dict[str, float] = {
+    "final-verfeinern": 71.0,  # Stärke 0,55, 24 Schritte (gemessen 69,5 s)
+    "entwurf-bild": 70.0,  # Turbo mit Eingabebild, Stärke 1,0 (gemessen 68,5–70,9 s)
+    "hochskalieren-x2": 15.0,  # ESRGAN x2 eines fertigen Bildes (gemessen 15,0 s)
+    "hochskalieren-x4": 25.0,  # x4: nicht gemessen, geschätzt
+}
 
 GUIDANCE_SCALE = 1.0
 SAMPLER_NAME = "DDIM Trailing"
@@ -215,11 +246,21 @@ class EngineCancelled(EngineError):
 
 
 # ---- Voreinstellungen und Aufruf (Draw Things) --------------------------------
-def preset_config(preset: str) -> dict[str, Any]:
-    """Vollständige Überschreibung für `--config-json` (JSGenerationConfiguration)."""
+def preset_config(
+    preset: str,
+    *,
+    steps: int | None = None,
+    upscaler: str | None = None,
+    upscale_factor: int | None = None,
+) -> dict[str, Any]:
+    """Vollständige Überschreibung für `--config-json` (JSGenerationConfiguration).
+
+    `steps` überschreibt die Schrittzahl (Final als Verfeinerung: 24). `upscaler`
+    mit `upscale_factor` hängt einen ESRGAN-Hochskalierer an (Datei im Modellordner).
+    """
     p = PRESETS[preset]
-    return {
-        "steps": p["steps"],
+    config = {
+        "steps": int(steps if steps is not None else p["steps"]),
         "guidanceScale": GUIDANCE_SCALE,
         "sampler": SAMPLER_DDIM_TRAILING,
         "shift": p["shift"],
@@ -247,6 +288,37 @@ def preset_config(preset: str) -> dict[str, Any]:
         "colorCalibration": "none",
         "usesSolAttention": False,
     }
+    if upscaler:
+        config["upscaler"] = upscaler
+        config["upscalerScaleFactor"] = int(upscale_factor or 2)
+    return config
+
+
+@dataclass
+class RunOptions:
+    """Zusätze für einen Lauf mit Eingabebildern (alles optional).
+
+    - `images`: Pfade für `--image`. Das erste ist die Arbeitsfläche, wenn es genau
+      die Ausgabegröße hat; weitere (oder eines in anderem Seitenverhältnis) wirken
+      als Referenz.
+    - `strength`: `--strength` (nur mit Eingabebild). 1,0 = Bearbeiten/Füllen,
+      0,55 = Verfeinern, 0 = nur Hochskalieren.
+    - `steps`: Schrittzahl statt der Voreinstellung (die CLI rechnet bei Stärke < 1
+      nur einen Teil davon; der Fortschritt liest N aus „Sampling... k / N“).
+    - `model`: anderes Modell als die Voreinstellung.
+    - `upscaler`/`upscale_factor`: ESRGAN; die Ausgabe ist dann `upscale_factor`-mal so groß.
+    """
+
+    images: list[Path] = field(default_factory=list)
+    strength: float | None = None
+    steps: int | None = None
+    model: str | None = None
+    upscaler: str | None = None
+    upscale_factor: int = 1
+
+    def output_size(self, width: int, height: int) -> tuple[int, int]:
+        f = self.upscale_factor if self.upscaler else 1
+        return width * f, height * f
 
 
 def build_argv(
@@ -260,8 +332,10 @@ def build_argv(
     prompt_file: Path,
     negative_prompt_file: Path | None,
     output: Path,
+    options: RunOptions | None = None,
 ) -> list[str]:
     p = PRESETS[preset]
+    opts = options or RunOptions()
     argv = [
         str(binary),
         "generate",
@@ -271,7 +345,7 @@ def build_argv(
         "--models-dir",
         str(models_dir),
         "--model",
-        p["model"],
+        opts.model or p["model"],
         "--prompt-file",
         str(prompt_file),
     ]
@@ -280,18 +354,23 @@ def build_argv(
         argv += ["--negative-prompt-file", str(negative_prompt_file)]
     else:
         argv += ["--negative-prompt", ""]
+    config = preset_config(preset, steps=opts.steps, upscaler=opts.upscaler, upscale_factor=opts.upscale_factor)
     argv += [
         "--config-json",
-        json.dumps(preset_config(preset), separators=(",", ":")),
+        json.dumps(config, separators=(",", ":")),
         "--width",
         str(int(width)),
         "--height",
         str(int(height)),
         "--seed",
         str(int(seed) & 0xFFFFFFFF),
-        "-o",
-        str(output),
     ]
+    for image in opts.images:
+        argv += ["--image", str(image)]
+    if opts.images:
+        strength = 1.0 if opts.strength is None else float(opts.strength)
+        argv += ["--strength", f"{min(1.0, max(0.0, strength)):.2f}"]
+    argv += ["-o", str(output)]
     return argv
 
 
@@ -620,11 +699,13 @@ class ImageEngine:
         prompt_file: Path,
         negative_prompt_file: Path | None,
         output: Path,
+        options: RunOptions | None = None,
     ) -> list[str]:  # pragma: no cover - abstrakt
         raise NotImplementedError
 
-    def new_progress(self, preset: str, width: int, height: int) -> EngineProgress:
-        return EngineProgress(steps=int(PRESETS[preset]["steps"]), width=width, height=height, started=self.clock())
+    def new_progress(self, preset: str, width: int, height: int, steps: int | None = None) -> EngineProgress:
+        n = int(PRESETS[preset]["steps"]) if steps is None else int(steps)
+        return EngineProgress(steps=n, width=width, height=height, started=self.clock())
 
     def environment(self) -> dict[str, str]:
         return _engine_env()
@@ -643,9 +724,13 @@ class ImageEngine:
         p = PRESETS[preset]
         return {"model": p["model"], "model_name": p["model_name"], "steps": p["steps"]}
 
-    def metadata(self, preset: str) -> dict[str, Any]:
+    def metadata(self, preset: str, options: RunOptions | None = None) -> dict[str, Any]:
         """Einstellungen für die Metadaten eines Bildes."""
         return {"engine": self.id, "engine_label": self.label, "engine_version": self.version}
+
+    def upscaler_problem(self, factor: int) -> str | None:
+        """Grund, warum Hochskalieren mit diesem Faktor nicht geht (Datei fehlt), sonst None."""
+        return "Diese Bild-Engine kann nicht hochskalieren."
 
     def _before_run(self) -> Any:
         return None
@@ -661,7 +746,7 @@ class ImageEngine:
         except FileNotFoundError:
             return
         for entry in entries:
-            if entry.is_dir() and entry.name.startswith("lauf-"):
+            if entry.is_dir() and entry.name.startswith(("lauf-", "eingabe-")):
                 shutil.rmtree(entry, ignore_errors=True)
 
     # ---- Verwaiste Engine (Server hart beendet) -------------------------------
@@ -751,16 +836,25 @@ class ImageEngine:
         seed: int,
         on_progress: Callable[[EngineProgress], None] | None = None,
         cancel: asyncio.Event | None = None,
+        options: RunOptions | None = None,
     ) -> EngineResult:
         """Ein Bild rechnen. Wirft EngineError, EngineUnavailable oder EngineCancelled."""
         if preset not in PRESETS:
             raise EngineError("Unbekannte Qualität.")
         if (width % 64) or (height % 64):
             raise EngineError("Bildgröße muss ein Vielfaches von 64 sein.")
+        opts = options or RunOptions()
         status = await asyncio.to_thread(self.check)
         hint = status.blocking(preset)
         if hint:
             raise EngineUnavailable(hint)
+        if opts.upscaler:
+            problem = self.upscaler_problem(opts.upscale_factor)
+            if problem:
+                raise EngineError(problem)
+        for image in opts.images:
+            if not Path(image).is_file():
+                raise EngineError("Das Eingabebild fehlt (wurde es gelöscht?).")
 
         self.work_dir.mkdir(parents=True, exist_ok=True)
         workdir = Path(tempfile.mkdtemp(prefix="lauf-", dir=self.work_dir))  # 0700
@@ -779,15 +873,19 @@ class ImageEngine:
                 prompt_file=prompt_file,
                 negative_prompt_file=neg_file,
                 output=raw,
+                options=opts,
             )
-            progress = self.new_progress(preset, width, height)
+            # Hochskalieren ohne Sampling: kein Schritt (Fortschritt: Laden, dann Speichern)
+            steps = 0 if (opts.upscaler and opts.strength == 0) else opts.steps
+            progress = self.new_progress(preset, width, height, steps)
             if on_progress:
                 on_progress(progress)
             seconds, produced = await self._run(argv, workdir, raw, progress, on_progress, cancel)
             if not produced.is_file():
                 raise EngineError(f"Die {ENGINE_LABEL} hat kein Bild geschrieben.")
             final = workdir / "bild.png"
-            await asyncio.to_thread(_finalize_png, produced, final, width, height)
+            out_w, out_h = opts.output_size(width, height)
+            await asyncio.to_thread(_finalize_png, produced, final, out_w, out_h)
             ok = True
             return EngineResult(path=final, seconds=seconds, workdir=workdir, engine=self.id)
         finally:
@@ -1014,6 +1112,10 @@ class DrawThingsEngine(ImageEngine):
     id = DRAWTHINGS_ID
     label = DRAWTHINGS_LABEL
     version = ENGINE_VERSION
+    # Bei CFG 1,0 rechnet die Engine den negativen Zweig nicht (Labor a: gleicher Seed
+    # mit und ohne Negativ-Prompt weicht nur im Laufrauschen ab). Darum geht immer
+    # `--negative-prompt ""` mit, damit auch kein empfohlener Negativ-Prompt greift.
+    uses_negative_prompt = False
 
     def __init__(
         self,
@@ -1161,7 +1263,7 @@ class DrawThingsEngine(ImageEngine):
         return True
 
     # ---- Aufruf ----------------------------------------------------------------
-    def build_command(self, *, preset, width, height, seed, prompt_file, negative_prompt_file, output):
+    def build_command(self, *, preset, width, height, seed, prompt_file, negative_prompt_file, output, options=None):
         return build_argv(
             binary=self.binary,
             models_dir=self.models_dir,
@@ -1172,15 +1274,32 @@ class DrawThingsEngine(ImageEngine):
             prompt_file=prompt_file,
             negative_prompt_file=negative_prompt_file,
             output=output,
+            options=options,
         )
 
-    def metadata(self, preset: str) -> dict[str, Any]:
+    def upscaler_problem(self, factor: int) -> str | None:
+        name = UPSCALERS.get(int(factor))
+        if name is None:
+            return "Hochskalieren geht nur mit 2× oder 4×."
+        path = self.models_dir / name
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return f"Der Hochskalierer fehlt: {name} liegt nicht im Modellordner."
+        if size < 1_000_000:
+            return f"Der Hochskalierer {name} ist unvollständig."
+        return None
+
+    def metadata(self, preset: str, options: RunOptions | None = None) -> dict[str, Any]:
         p = PRESETS[preset]
+        opts = options or RunOptions()
+        model = opts.model or p["model"]
+        names = {TURBO_MODEL: "Qwen Image 2.1 Turbo", BASE_MODEL: "Qwen Image 2.1"}
         return {
-            **super().metadata(preset),
-            "model": p["model"],
-            "model_name": p["model_name"],
-            "steps": p["steps"],
+            **super().metadata(preset, options),
+            "model": model,
+            "model_name": names.get(model, p["model_name"]),
+            "steps": int(opts.steps if opts.steps is not None else p["steps"]),
             "seed_mode": SEED_MODE_NAME,
             "shift": p["shift"],
             "resolution_dependent_shift": p["resolution_dependent_shift"],
