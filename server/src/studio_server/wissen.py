@@ -238,11 +238,11 @@ class Folders:
         if not _within(p, root):
             raise WissenError(422, "Nur Ordner in deinem Benutzerordner lassen sich freigeben.")
         if any(_hidden(part) for part in _rel_parts(p, root)):
-            raise WissenError(422, "Versteckte Ordner gibt Studio nicht frei.")
+            raise WissenError(422, "Versteckte Ordner gibt Cloudfree Studio nicht frei.")
         if self._is_library(p):
-            raise WissenError(422, "Die Mediathek und Systemdaten unter „Library“ gibt Studio nicht frei (iCloud Drive schon).")
+            raise WissenError(422, "Die Mediathek und Systemdaten unter „Library“ gibt Cloudfree Studio nicht frei (iCloud Drive schon).")
         if self.is_excluded(p):
-            raise WissenError(422, "Das sind Studios eigene Daten oder Modelle. Die gehören nicht ins Wissen.")
+            raise WissenError(422, "Das sind eigene Daten oder Modelle von Cloudfree Studio. Die gehören nicht ins Wissen.")
         return p
 
     def add(self, raw: str) -> dict[str, Any]:
@@ -292,11 +292,11 @@ class Folders:
             # wie beim Freigeben: nichts Verstecktes (~/.ssh), nichts unter Library außer iCloud Drive,
             # nicht Studios eigene Daten
             if any(_hidden(part) for part in _rel_parts(p, root)):
-                raise WissenError(422, "Versteckte Ordner zeigt Studio nicht.")
+                raise WissenError(422, "Versteckte Ordner zeigt Cloudfree Studio nicht.")
             if self._is_library(p):
-                raise WissenError(422, "Unter „Library“ zeigt Studio nur iCloud Drive.")
+                raise WissenError(422, "Unter „Library“ zeigt Cloudfree Studio nur iCloud Drive.")
             if self.is_excluded(p):
-                raise WissenError(422, "Das sind Studios eigene Daten oder Modelle.")
+                raise WissenError(422, "Das sind eigene Daten oder Modelle von Cloudfree Studio.")
         if not p.is_dir():
             raise WissenError(422, "Das ist kein Ordner.")
         entries: list[dict[str, Any]] = []
@@ -312,7 +312,7 @@ class Folders:
                         continue
                     entries.append({"name": self.label(child), "pfad": str(child)})
         except PermissionError:
-            raise WissenError(403, "Auf diesen Ordner darf Studio nicht zugreifen. Erlaube es in den Systemeinstellungen unter Datenschutz.") from None
+            raise WissenError(403, "Auf diesen Ordner darf Cloudfree Studio nicht zugreifen. Erlaube es in den Systemeinstellungen unter Datenschutz.") from None
         except OSError:
             raise WissenError(422, "Der Ordner ließ sich nicht lesen.") from None
         entries.sort(key=lambda x: x["name"].casefold())

@@ -238,7 +238,7 @@ const UNDO_LIMIT = 15
 
 /**
  * Painting layer over the picture. Internal resolution is the image's own size, so the mask
- * matches pixel for pixel; strokes show as soft indigo. Pointer events stay here (no swipe).
+ * matches pixel for pixel; strokes show as soft Signalblau (--accent). Pointer events stay here (no swipe).
  */
 export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number; brush: number; onChange: (painted: boolean) => void }>(
   function MaskCanvas({ width, height, brush, onChange }, ref) {
@@ -296,7 +296,7 @@ export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number
       const c = canvas.current
       const ctx = c?.getContext('2d')
       if (!c || !ctx) return
-      // the stroke colour only shows on screen (indigo from the CSS); the server reads the alpha channel
+      // the stroke colour only shows on screen (Signalblau from the CSS); the server reads the alpha channel
       const ink = getComputedStyle(c).color
       ctx.strokeStyle = ink
       ctx.fillStyle = ink

@@ -185,7 +185,7 @@ export function TrashView() {
         {trash.items.length > 0 && (
           <>
             <p className="trash__note">
-              Bilder hier liegen in medien/papierkorb. Studio löscht nichts endgültig; das geht nur im Finder.
+              Bilder hier liegen in medien/papierkorb. Cloudfree Studio löscht nichts endgültig; das geht nur im Finder.
             </p>
             <ul className="feed__grid trash__grid">
               {trash.items.map((item) => (
@@ -570,7 +570,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
         <div className="bt__body cs-body">
           <div className="cs-sec">
             <p className="cs-intro">
-              Schreib <code>@Name</code> in den Prompt: Studio setzt die Beschreibung ein, gibt das Foto als Referenz mit und
+              Schreib <code>@Name</code> in den Prompt: Cloudfree Studio setzt die Beschreibung ein, gibt das Foto als Referenz mit und
               rechnet mit dem festen Seed der Figur, solange du keinen eigenen Seed angibst. Das hält eine Figur ähnlich, aber
               nicht identisch. Ohne Foto bleiben nur Beschreibung und Seed. Höchstens zwei Figuren pro Bild.
             </p>

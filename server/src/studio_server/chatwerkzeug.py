@@ -46,11 +46,11 @@ CLOSE_TAG = "</tool_call>"
 def tool_spec(figuren: list[str] | None = None) -> dict[str, Any]:
     """Werkzeug-Beschreibung im Funktionsformat (geht ins Chat-Template)."""
     desc = (
-        "Erzeugt in Studio einen Bildentwurf (Qwen Image 2.1 Turbo, ca. 45 s) aus einem englischen "
+        "Erzeugt in Cloudfree Studio einen Bildentwurf (Qwen Image 2.1 Turbo, ca. 45 s) aus einem englischen "
         "Prompt; der Entwurf erscheint im Chat und in der Galerie. Nur aufrufen, wenn der Nutzer "
         "ausdrücklich ein Bild, Foto, eine Illustration oder einen Entwurf haben will, nicht bei "
         "Fragen über Bilder. Höchstens 4 Aufrufe pro Antwort. Nach dem Aufruf nichts mehr schreiben: "
-        "Studio meldet das Ergebnis selbst."
+        "Cloudfree Studio meldet das Ergebnis selbst."
     )
     if figuren:
         desc += " Bekannte Figuren (genau so in den Prompt schreiben, wenn der Nutzer sie nennt): " + ", ".join(
@@ -186,7 +186,7 @@ def tool_result(auftrag: dict[str, Any]) -> str:
     sheet = auftrag.get("sheet") or "ohne Blatt"
     state = auftrag.get("state")
     if state == PROPOSED:
-        return "Entwurf vorgeschlagen; Studio rechnet ihn erst, wenn der Nutzer ihn bestellt."
+        return "Entwurf vorgeschlagen; Cloudfree Studio rechnet ihn erst, wenn der Nutzer ihn bestellt."
     if state == DISCARDED:
         return "Der Nutzer hat den vorgeschlagenen Entwurf nicht bestellt."
     if auftrag.get("error") and state in (None, "fehler"):

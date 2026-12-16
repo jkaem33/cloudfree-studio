@@ -529,7 +529,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   return (
     <section className="cs-sec" aria-label="Notizen" ref={root}>
       <p className="cs-intro">
-        Notizen über dich gehen mit jeder Antwort an Qwen. Studio speichert nur, was du hier einträgst oder unter einer Antwort mit „Merken“ bestätigst.
+        Notizen über dich gehen mit jeder Antwort an Qwen. Cloudfree Studio speichert nur, was du hier einträgst oder unter einer Antwort mit „Merken“ bestätigst.
       </p>
       {error && <ErrorNote onRetry={load}>{error}</ErrorNote>}
       {!list && !error && (
@@ -687,7 +687,7 @@ function SystemPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   return (
     <section className="cs-sec" aria-label="Grundanweisung">
       <p className="cs-intro">
-        Die Grundanweisung steht vor jedem Chat. {'{wochentag}'}, {'{datum}'} und {'{uhrzeit}'} füllt Studio mit der Zeit des Macs. Sie liegt in{' '}
+        Die Grundanweisung steht vor jedem Chat. {'{wochentag}'}, {'{datum}'} und {'{uhrzeit}'} füllt Cloudfree Studio mit der Zeit des Macs. Sie liegt in{' '}
         <code>{data?.file ?? 'daten/grundanweisung.md'}</code> und lässt sich auch dort ändern.
       </p>
       {error && <ErrorNote onRetry={data ? undefined : load}>{error}</ErrorNote>}
@@ -730,7 +730,7 @@ function SystemPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                 setText(data.default_text)
                 setSaved(false)
               }}
-              title="Setzt die Fassung von Studio ins Feld. Gespeichert wird erst mit „Speichern“."
+              title="Setzt die Fassung von Cloudfree Studio ins Feld. Gespeichert wird erst mit „Speichern“."
             >
               Standard einsetzen
             </button>

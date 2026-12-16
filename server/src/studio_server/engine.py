@@ -1130,7 +1130,7 @@ def release_sha256(engine_root: Path, version: str) -> str | None:
     listed = sha.strip().lower() if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha.strip().lower()) else None
     if version == ENGINE_VERSION:
         if listed is not None and listed != ENGINE_SHA256:
-            log.warning("engine/%s nennt für %s eine andere Prüfsumme als Studio; es gilt die eingebaute",
+            log.warning("engine/%s nennt für %s eine andere Prüfsumme als Cloudfree Studio; es gilt die eingebaute",
                         ENGINE_RELEASES_FILE, version)
         return ENGINE_SHA256
     return listed

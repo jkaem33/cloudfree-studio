@@ -70,7 +70,7 @@ function HtmlPreview({ code }: { code: string }) {
         referrerPolicy="no-referrer"
         loading="lazy"
       />
-      <p className="md-code__seal">Abgeschottet: ohne JavaScript, ohne Netzwerk, ohne Zugriff auf Studio.</p>
+      <p className="md-code__seal">Abgeschottet: ohne JavaScript, ohne Netzwerk, ohne Zugriff auf Cloudfree Studio.</p>
     </div>
   )
 }

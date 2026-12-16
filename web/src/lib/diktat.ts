@@ -104,7 +104,7 @@ export function insertDictation(value: string, start: number, end: number, text:
 export function micErrorText(err: unknown): string {
   const name = err instanceof DOMException || err instanceof Error ? err.name : ''
   if (name === 'NotAllowedError' || name === 'SecurityError')
-    return 'Das Mikrofon ist für Studio gesperrt. Erlaube es in den Website-Einstellungen des Browsers für localhost.'
+    return 'Das Mikrofon ist für Cloudfree Studio gesperrt. Erlaube es in den Website-Einstellungen des Browsers für localhost.'
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Kein Mikrofon gefunden.'
   if (name === 'NotReadableError') return 'Das Mikrofon wird gerade von einer anderen App benutzt.'
   if (name === 'EncodingError') return 'Die Aufnahme ließ sich nicht lesen. Versuch es noch einmal.'

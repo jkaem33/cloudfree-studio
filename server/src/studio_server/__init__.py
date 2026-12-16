@@ -154,13 +154,13 @@ def main() -> None:
         _INSTANCE_LOCK = acquire_instance_lock(settings.daten_dir / "studio.lock")
     except AlreadyRunning as exc:
         pid = f" (PID {exc})" if str(exc).isdigit() else ""
-        print(f"Fehler: Studio läuft schon mit diesem Datenordner{pid}. Erst das andere beenden.", file=sys.stderr)
+        print(f"Fehler: Cloudfree Studio läuft schon mit diesem Datenordner{pid}. Erst das andere beenden.", file=sys.stderr)
         raise SystemExit(1) from None
     except OSError as exc:
         print(f"Fehler: Sperrdatei in {settings.daten_dir} ließ sich nicht anlegen ({exc.strerror}).", file=sys.stderr)
         raise SystemExit(1) from None
     if port_answers(port):
-        print(f"Fehler: Auf Port {port} antwortet schon ein Server (läuft Studio noch?). Erst beenden.",
+        print(f"Fehler: Auf Port {port} antwortet schon ein Server (läuft Cloudfree Studio noch?). Erst beenden.",
               file=sys.stderr)
         raise SystemExit(1)
     try:
@@ -180,7 +180,7 @@ def main() -> None:
     studio = app.state.studio
 
     print(flush=True)
-    print("  Studio läuft.")
+    print("  Cloudfree Studio läuft.")
     print(f"  Adresse:      http://localhost:{port}  (nur auf diesem Mac)")
     print(f"  Bilder:       {settings.bilder_dir}")
     if log_file is not None:
@@ -207,12 +207,12 @@ def main() -> None:
     )
     # uvicorn setzt die Handler seiner Logger in Config neu: Datei und Fehlerliste danach anhängen
     reattach_uvicorn()
-    logging.getLogger("studio").info("Studio gestartet (Port %s, Bild-Engine %s)", port, studio.engine.version)
+    logging.getLogger("studio").info("Cloudfree Studio gestartet (Port %s, Bild-Engine %s)", port, studio.engine.version)
     try:
         uvicorn.Server(config).run(sockets=sockets)
     except KeyboardInterrupt:
         # uvicorn fährt bei Ctrl+C erst sauber herunter und löst das Signal danach erneut
         # aus; das ist ein normales Ende, kein Fehler – also ohne Traceback beenden.
         pass
-    logging.getLogger("studio").info("Studio beendet")
-    print("\n  Studio beendet.", flush=True)
+    logging.getLogger("studio").info("Cloudfree Studio beendet")
+    print("\n  Cloudfree Studio beendet.", flush=True)

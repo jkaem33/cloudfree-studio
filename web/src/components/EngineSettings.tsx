@@ -32,7 +32,7 @@ function TimeRow({ name, est }: { name: string; est: EngineEstimate | null }) {
             ? undefined
             : guide
               ? 'Noch kein Lauf in dieser Größe: Richtwert, nicht gemessen'
-              : `Mittel aus ${runs(est.count)} in Studio, vom Start bis zum fertigen Bild`
+              : `Mittel aus ${runs(est.count)} in Cloudfree Studio, vom Start bis zum fertigen Bild`
         }
       >
         {est ? (
@@ -147,7 +147,7 @@ export function EngineSettings() {
 
           {!engine ? (
             <p className="engine-pop__note">
-              {connection === 'offline' ? 'Studio ist nicht erreichbar.' : 'Zustand wird geladen …'}
+              {connection === 'offline' ? 'Cloudfree Studio ist nicht erreichbar.' : 'Zustand wird geladen …'}
             </p>
           ) : (
             <div className="engine-pop__body">
@@ -184,7 +184,7 @@ export function EngineSettings() {
           )}
 
           <p className="engine-pop__note">
-            Zeiten bei 1216 × 896, gemessen in Studio vom Start bis zum fertigen Bild. Ohne eigenen Lauf steht ein
+            Zeiten bei 1216 × 896, gemessen in Cloudfree Studio vom Start bis zum fertigen Bild. Ohne eigenen Lauf steht ein
             Richtwert da.
           </p>
         </div>

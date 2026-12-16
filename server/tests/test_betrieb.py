@@ -517,7 +517,7 @@ def test_diagnose_has_versions_metrics_and_no_prompts(client, settings, fake_eng
     text = json.dumps(d, ensure_ascii=False)
     assert prompt not in text and "vertrauliche Frage" not in text and "abcdef123456" not in text
     names = {v["name"] for v in d["versions"]}
-    assert {"Studio", "Python"} <= names
+    assert {"Cloudfree Studio", "Python"} <= names
     assert d["engine"]["version"] == ENGINE_VERSION
     assert d["metrics"]["chat"]["count"] == 1
     assert d["metrics"]["render"]["entwurf"]["count"] == 1

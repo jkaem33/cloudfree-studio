@@ -87,7 +87,7 @@ export function ChatAuftraege({
       </ul>
       {!!zuViele && zuViele > 0 && (
         <p className="auftraege__note">
-          Qwen wollte {zuViele === 1 ? 'noch einen weiteren Entwurf' : `noch ${integer(zuViele)} weitere Entwürfe`}. Studio bestellt
+          Qwen wollte {zuViele === 1 ? 'noch einen weiteren Entwurf' : `noch ${integer(zuViele)} weitere Entwürfe`}. Cloudfree Studio bestellt
           höchstens 4 pro Antwort.
         </p>
       )}
@@ -248,7 +248,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
         </span>
         {proposal && (
           <span className="auftrag__hint">
-            Die Antwort stützt sich auf Dokumente oder Wissen. Darum rechnet Studio erst, wenn du bestellst.
+            Die Antwort stützt sich auf Dokumente oder Wissen. Darum rechnet Cloudfree Studio erst, wenn du bestellst.
           </span>
         )}
         {error && (state === 'fehler' || !state) && <span className="auftrag__err">{error}</span>}
@@ -681,7 +681,7 @@ function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
       }}
     >
       <p className="sb-lead">
-        Erzähl die Geschichte. Qwen plant daraus in einem Lauf eine Shotliste. Du passt sie an, dann rechnet Studio alle Shots als Entwürfe
+        Erzähl die Geschichte. Qwen plant daraus in einem Lauf eine Shotliste. Du passt sie an, dann rechnet Cloudfree Studio alle Shots als Entwürfe
         in einen Kontaktbogen.
       </p>
       <div className="cs-field">

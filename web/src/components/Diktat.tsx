@@ -238,7 +238,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
   // 20 seconds before the end: said once, the countdown in the title shows only on hover
   const nearEnd = phase === 'recording' && DIKTAT_MAX_SECONDS - elapsed < 20
   useEffect(() => {
-    if (nearEnd) setAnnounce('Noch 20 Sekunden, dann fügt Studio das Diktat ein.')
+    if (nearEnd) setAnnounce('Noch 20 Sekunden, dann fügt Cloudfree Studio das Diktat ein.')
   }, [nearEnd])
 
   if (!available) return null

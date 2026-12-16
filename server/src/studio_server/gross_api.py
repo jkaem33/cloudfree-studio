@@ -54,7 +54,7 @@ log = logging.getLogger("studio.gross")
 
 SSE_PING_SECONDS = 15
 SSE_HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
-INTERRUPTED_PLAN = "Studio wurde während des Planens beendet. Plan neu."
+INTERRUPTED_PLAN = "Cloudfree Studio wurde während des Planens beendet. Plan neu."
 
 
 class StoryboardIn(BaseModel):

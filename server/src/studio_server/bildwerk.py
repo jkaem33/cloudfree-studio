@@ -151,7 +151,7 @@ def metadata_items(meta: dict[str, Any]) -> dict[str, str]:
         f"Model: {model}" if model else None,
         f"Strength: {meta.get('strength')}" if meta.get("strength") is not None else None,
     ]
-    software = "Studio"
+    software = "Cloudfree Studio"
     if meta.get("engine_label"):
         software += f" · {meta['engine_label']}"
         if meta.get("engine_version"):

@@ -609,7 +609,7 @@ function Shell() {
         const away = studioInBackground()
         if (job.state === 'fehler') {
           // neutral text: macOS keeps notifications in its history and may show them on the lock screen
-          if (away) notifyMac(`${job.sheet} fehlgeschlagen`, 'Was schiefging, steht in Studio.', { tag: job.id })
+          if (away) notifyMac(`${job.sheet} fehlgeschlagen`, 'Was schiefging, steht in Cloudfree Studio.', { tag: job.id })
           toast(`${job.sheet} fehlgeschlagen${job.error ? `: ${job.error}` : ''}`, 'error')
           return
         }
@@ -901,7 +901,7 @@ function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
   }, [])
 
   // the job progress stays in front, then the view, then "Studio"
-  const base = `${viewText} · Studio`
+  const base = `${viewText} · Cloudfree Studio`
   let title = base
   if (!prefs.titel) {
     title = active.length > 0 ? `(${active.length}) ${base}` : base

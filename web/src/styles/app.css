@@ -168,14 +168,15 @@ textarea {
   padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--bg-raised);
-  box-shadow: var(--shadow-pop);
   color: var(--ink);
   font-size: var(--fs-sm);
   font-weight: 500;
   text-decoration: none;
 }
+/* the shadow only with focus: parked above the viewport it would bleed into the sidebar corner */
 .skip-link:focus {
   top: var(--s-3);
+  box-shadow: var(--shadow-pop);
 }
 
 /* two columns: the sidebar, then the active mode (Chat or Bild). Modes swap instantly. */
@@ -382,13 +383,13 @@ textarea {
   transform: none;
 }
 .btn--primary {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary);
+  color: var(--on-primary);
   font-weight: 600;
   box-shadow: var(--shadow-btn);
 }
 .btn--primary:active:not(:disabled) {
-  background: var(--accent-press);
+  background: var(--primary-press);
 }
 /* a primary action that cannot be taken yet stays quiet, like the send button */
 .btn--primary:disabled {
@@ -414,7 +415,7 @@ textarea {
 }
 .btn--danger {
   background: var(--err);
-  color: var(--on-accent);
+  color: var(--on-primary);
   font-weight: 600;
 }
 .btn--danger:active:not(:disabled) {
@@ -451,10 +452,10 @@ textarea {
   margin-left: var(--s-1);
 }
 .btn--primary .kbd {
-  background: var(--on-accent-fill);
-  border-color: var(--on-accent-line);
+  background: var(--on-primary-fill);
+  border-color: var(--on-primary-line);
   box-shadow: none;
-  color: var(--on-accent-dim);
+  color: var(--on-primary-dim);
 }
 .btn--primary:disabled .kbd {
   background: transparent;
@@ -719,7 +720,7 @@ textarea {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   height: 36px;
   padding: 0 6px;
   margin-bottom: var(--s-3);
@@ -729,7 +730,7 @@ textarea {
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  background: var(--accent);
+  background: var(--primary);
   box-shadow: var(--ring-mark), var(--shadow-xs);
 }
 .brand__mark--lg {
@@ -737,11 +738,14 @@ textarea {
   height: 40px;
   border-radius: var(--r-lg);
 }
+/* "Cloudfree Studio" fits the 260 px sidebar on one line next to the two icon buttons */
 .brand__name {
   flex: 1;
-  font-size: var(--fs-lg);
+  min-width: 0;
+  font-size: var(--fs-md);
   font-weight: 700;
-  letter-spacing: var(--track-lg);
+  letter-spacing: var(--track-md);
+  white-space: nowrap;
 }
 .brand__close {
   margin-right: -6px;
@@ -909,7 +913,7 @@ textarea {
   border-radius: var(--r-pill);
   background: var(--line-strong);
   /* off: a 3:1 outline, so the track reads as a control on white */
-  box-shadow: inset 0 0 0 1px #7c8aa0;
+  box-shadow: inset 0 0 0 1px var(--line-control);
   cursor: pointer;
   transition: background-color var(--dur) var(--ease-out);
 }
@@ -933,7 +937,7 @@ textarea {
   height: 20px;
   border-radius: 50%;
   background: var(--bg-raised);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2), 0 1px 1px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--shadow-knob);
   transition: transform var(--dur) var(--ease-out);
 }
 .switch[aria-checked='true'] .switch__thumb {
@@ -1025,11 +1029,11 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 .mode-switch__badge.is-running {
-  background: var(--accent);
+  background: var(--accent-strong);
   color: var(--on-accent);
 }
 
-/* "Neuer Chat" / "Neues Bild": a plain row with an indigo icon, not a card */
+/* "Neuer Chat" / "Neues Bild": a plain row with a graphite icon, not a card (an action, so no Signalblau) */
 .new-chat {
   display: flex;
   align-items: center;
@@ -1046,7 +1050,7 @@ textarea {
   background: var(--bg-muted);
 }
 .new-chat__icon {
-  color: var(--accent);
+  color: var(--ink-2);
 }
 .new-chat__kbd {
   margin-left: auto;
@@ -1134,6 +1138,10 @@ textarea {
 .chat-item.is-on .chat-item__main {
   background: var(--bg-selected);
   color: var(--ink);
+}
+/* hover and selected are close in tone; the heavier title marks the open chat beyond colour */
+.chat-item.is-on .chat-item__title {
+  font-weight: 600;
 }
 .chat-item__title {
   flex: 1;
@@ -2394,7 +2402,7 @@ textarea {
 .md-table.is-wide {
   background:
     linear-gradient(to left, var(--bg) 30%, transparent) right / 24px 100% no-repeat local,
-    radial-gradient(farthest-side at 100% 50%, rgb(15 23 42 / 0.12), transparent) right / 10px 100% no-repeat scroll;
+    radial-gradient(farthest-side at 100% 50%, var(--edge-hint), transparent) right / 10px 100% no-repeat scroll;
 }
 .md-table:focus-visible {
   outline: 2px solid var(--focus);
@@ -2542,7 +2550,8 @@ textarea {
 }
 .chip.is-on {
   background: var(--accent-soft);
-  border-color: var(--accent-soft-2);
+  /* the blue outline marks "an" beyond the tint (4.5:1 on white, 4.05:1 on paper) */
+  border-color: var(--accent);
   color: var(--accent-ink);
 }
 .chip.is-on svg {
@@ -2578,12 +2587,12 @@ textarea {
   width: 36px;
   height: 36px;
   border-radius: var(--r-md);
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary);
+  color: var(--on-primary);
   box-shadow: var(--shadow-btn);
 }
 .send:active:not(:disabled) {
-  background: var(--accent-press);
+  background: var(--primary-press);
   transform: scale(0.96);
 }
 .send:disabled {
@@ -2592,9 +2601,14 @@ textarea {
   box-shadow: none;
 }
 .send--stop {
-  background: var(--ink);
-  color: var(--bg);
-  box-shadow: none;
+  /* the second step: a white sheet with a control outline, so Senden stays the only graphite
+     field and the switch to "Stopp" is plain to see (outline 4.2:1 on white) */
+  background: var(--bg-raised);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-control);
+}
+.send--stop:active:not(:disabled) {
+  background: var(--bg-muted);
 }
 
 /* "Nach unten": appears once the answer runs past the fold */
@@ -2654,8 +2668,12 @@ textarea {
     box-shadow var(--dur-fast) ease;
 }
 .input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--focus);
+}
+/* the --focus ring (2px, 2px offset) like every other control; the border alone is too faint */
+.input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 /* ---------- progress bar ---------- */
@@ -3522,9 +3540,12 @@ textarea {
     border-color var(--dur-fast) ease,
     box-shadow var(--dur-fast) ease;
 }
-.chip-seed:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+.chip-seed:has(.chip-seed__input:focus) {
+  border-color: var(--focus);
+}
+.chip-seed:has(.chip-seed__input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .chip-seed .icon-btn {
   width: 26px;
@@ -3651,7 +3672,7 @@ textarea {
 }
 .helper-card__icon {
   flex: none;
-  color: var(--accent);
+  color: var(--ink-2);
 }
 .helper-card__title {
   flex: none;
@@ -4460,7 +4481,7 @@ textarea {
   height: 17px;
   padding: 0 4px;
   border-radius: var(--r-pill);
-  background: var(--accent);
+  background: var(--accent-strong);
   color: var(--on-accent);
   font-size: var(--fs-2xs);
   font-weight: 700;
@@ -4503,7 +4524,7 @@ textarea {
     color: var(--ink);
   }
   .btn--primary:hover:not(:disabled) {
-    background: var(--accent-hover);
+    background: var(--primary-hover);
   }
   .btn--secondary:hover:not(:disabled) {
     background: var(--bg-hover);
@@ -4627,10 +4648,10 @@ textarea {
     background: var(--bg-hover);
   }
   .send:hover:not(:disabled) {
-    background: var(--accent-hover);
+    background: var(--primary-hover);
   }
   .send--stop:hover:not(:disabled) {
-    background: var(--ink-2);
+    background: var(--bg-hover);
   }
   .jump:hover {
     background: var(--bg-hover);
@@ -5743,8 +5764,11 @@ textarea {
   appearance: none;
 }
 .side-search__input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--focus);
+}
+.side-search__input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .side-search__clear,
 .side-search__end {
@@ -5819,6 +5843,8 @@ textarea {
   line-clamp: 2;
   overflow: hidden;
   width: 100%;
+  /* 24px target even for a one-line snippet; more bottom padding would show the clamped third line */
+  min-height: 24px;
   padding: 2px 10px 3px;
   border-radius: var(--r-xs);
   text-align: left;
@@ -5847,6 +5873,8 @@ textarea {
 .hit-mark {
   background: var(--mark-bg);
   color: var(--mark-ink);
+  /* the tint alone barely lifts off the sidebar; the weight marks the hit too */
+  font-weight: 600;
   border-radius: 3px;
   padding: 0 1px;
   box-decoration-break: clone;
@@ -6450,13 +6478,14 @@ textarea {
 .range:focus-visible {
   outline: none;
 }
+/* the ring sits on the thumb: a white gap, then 2px --focus (at least 3:1 on paper and white) */
 .range:focus-visible::-webkit-slider-thumb {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft-2);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--focus);
 }
 .range:focus-visible::-moz-range-thumb {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft-2);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--focus);
 }
 .range-ends {
   flex: none;
@@ -7373,7 +7402,7 @@ textarea {
   }
 }
 
-/* gallery multi-select: indigo ring plus a check badge; every tile shows its circle while selecting */
+/* gallery multi-select: Signalblau (--accent) ring plus a check badge; every tile shows its circle while selecting */
 .tile--image.is-selected {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -7712,7 +7741,7 @@ textarea {
 }
 
 /* ---------- Wissen (16.12.2026): passages from your folders, idle work, folder picker ---------- */
-/* source chip in an answer: "[W1]" becomes a small indigo pill like the page chips */
+/* source chip in an answer: "[W1]" becomes a small Signalblau pill like the page chips */
 .md-source {
   display: inline-flex;
   align-items: center;
@@ -8961,10 +8990,14 @@ textarea {
   height: 26px;
   padding: 0 10px 0 8px;
   border-radius: var(--r-pill);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  /* a label, not a state: neutral paper, no Signalblau */
+  background: var(--bg-muted);
+  color: var(--ink-2);
   font-size: var(--fs-xs);
   font-weight: 600;
+}
+.projekt-tag svg {
+  color: var(--ink-3);
 }
 .projekt-tag__name {
   min-width: 0;
@@ -9110,8 +9143,8 @@ textarea {
   display: inline-flex;
   align-items: center;
   border-radius: var(--r-pill);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--bg-muted);
+  color: var(--ink-2);
   font-size: var(--fs-2xs);
   font-weight: 600;
 }
@@ -9352,9 +9385,13 @@ textarea {
   .input,
   .chip-select,
   .side-search__input {
-    border-color: #7c8aa0;
+    border-color: var(--line-control);
   }
+  /* the dark resting border and --focus are about as light as each other, so focus gets
+     a real ring here instead of a border colour change */
   .composer:focus-within {
     border-color: var(--focus);
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
 }

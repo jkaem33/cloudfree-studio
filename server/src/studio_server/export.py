@@ -170,7 +170,7 @@ def iter_export(
         zf.writestr(
             "LIESMICH.txt",
             (
-                f"Studio-Export vom {stamp}\n\n"
+                f"Cloudfree-Studio-Export vom {stamp}\n\n"
                 f"Chats: {n_chats} (chats/*.json zum Wiederherstellen, chats/*.md zum Lesen)\n"
                 f"Bilder: {n_images} (bilder/*.png, Metadaten in bilder/*.json)\n\n"
                 + note

@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from studio_server.chatkontext import (
     DEFAULT_SYSTEM_PROMPT,
+    LEGACY_DEFAULT_SYSTEM_PROMPTS,
     ChatContext,
     history_key,
     render_template,
@@ -103,6 +104,18 @@ def test_unreadable_system_prompt_falls_back_to_default(tmp_path):
     (tmp_path / "grundanweisung.md").write_bytes(b"\xff\xfe kaputt")
     text, _key = ctx.build({"messages": []})
     assert text.startswith(render_template(DEFAULT_SYSTEM_PROMPT).split("\n")[0])
+
+
+def test_unchanged_pre_rename_default_reads_as_the_new_default(tmp_path):
+    """Die alte Standardfassung („läufst in Studio“) gilt nach der Umbenennung als Standard."""
+    ctx = ChatContext(tmp_path)
+    path = tmp_path / "grundanweisung.md"
+    path.write_text(LEGACY_DEFAULT_SYSTEM_PROMPTS[0] + "\n", encoding="utf-8")
+    assert ctx.system.view()["is_default"] is True
+    text, _key = ctx.build({"messages": []})
+    assert "Cloudfree Studio" in text and "läufst in Studio," not in text
+    # die Datei des Nutzers bleibt unberührt
+    assert path.read_text(encoding="utf-8").startswith("Du bist Qwen und läufst in Studio,")
 
 
 # ---- Antwortlänge, Antwortstil, „Weiter“ ----------------------------------------------

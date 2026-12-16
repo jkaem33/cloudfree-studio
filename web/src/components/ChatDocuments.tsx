@@ -330,7 +330,7 @@ export function DocumentViewer({
               </section>
             ))}
         </div>
-        <p className="dv__foot">Das ist der Text, den Studio aus der Datei gelesen hat. Die Datei selbst speichert Studio nicht.</p>
+        <p className="dv__foot">Das ist der Text, den Cloudfree Studio aus der Datei gelesen hat. Die Datei selbst wird nicht gespeichert.</p>
       </div>
     </dialog>
   )

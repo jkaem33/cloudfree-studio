@@ -927,7 +927,7 @@ class Studio:
         if hits:
             return [public_passage(h) for h in hits], None
         if self.wissen.index.stats()["chunks"] == 0:
-            return [], "Deine Ordner sind noch nicht indiziert. Studio macht das, wenn der Mac nichts anderes rechnet."
+            return [], "Deine Ordner sind noch nicht indiziert. Cloudfree Studio macht das, wenn der Mac nichts anderes rechnet."
         return [], "In deinen Ordnern stand nichts Passendes."
 
     def _answer_stats(self, kind: str, stats: dict[str, Any]) -> None:
@@ -2114,8 +2114,8 @@ def create_app(
         if index.is_file():
             return FileResponse(index, headers={"Cache-Control": "no-cache"})
         return HTMLResponse(
-            "<!doctype html><html lang='de'><meta charset='utf-8'><title>Studio</title>"
-            "<body style='font-family:system-ui;padding:2rem'><h1>Studio</h1>"
+            "<!doctype html><html lang='de'><meta charset='utf-8'><title>Cloudfree Studio</title>"
+            "<body style='font-family:system-ui;padding:2rem'><h1>Cloudfree Studio</h1>"
             "<p>Die Oberfläche ist noch nicht gebaut. Bitte <code>./start.sh</code> ausführen.</p>"
             "<p>Die API läuft unter <code>/api/status</code>.</p></body></html>",
             status_code=503,

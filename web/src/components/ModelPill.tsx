@@ -348,7 +348,7 @@ export function ModelPill({
               <ErrorNote>{unloadError.text}</ErrorNote>
             ))}
           <p className="pop__note">
-            Qwen und das Bildmodell rechnen nie gleichzeitig. Vor jedem Bildauftrag entlädt Studio Qwen und lädt es bei der
+            Qwen und das Bildmodell rechnen nie gleichzeitig. Vor jedem Bildauftrag entlädt Cloudfree Studio Qwen und lädt es bei der
             nächsten Nachricht wieder. Gemessen wie in der Aktivitätsanzeige.
           </p>
         </div>

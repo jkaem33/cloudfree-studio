@@ -51,7 +51,7 @@ export function Sidebar(props: Props) {
       <div className="sidebar__top">
         <div className="brand">
           <span className="brand__mark" aria-hidden />
-          <span className="brand__name">Studio</span>
+          <span className="brand__name">Cloudfree Studio</span>
           {!drawer && (
             <IconButton label={`Befehle und Suche (${MOD}K)`} size="sm" onClick={openPalette} className="brand__palette">
               <Command width={15} height={15} strokeWidth={1.75} aria-hidden />
@@ -645,9 +645,9 @@ function SystemStatus({ mode }: { mode: Mode }) {
       <div className="sys sys--err" role="status">
         <div className="sys__row">
           <span className="dot dot--err" aria-hidden />
-          <span className="sys__name">Studio-Server nicht erreichbar</span>
+          <span className="sys__name">Cloudfree-Studio-Server nicht erreichbar</span>
         </div>
-        <p className="sys__hint">Auf dem Mac im Projektordner ./start.sh ausführen. Studio verbindet sich dann von selbst.</p>
+        <p className="sys__hint">Auf dem Mac im Projektordner ./start.sh ausführen. Cloudfree Studio verbindet sich dann von selbst.</p>
         <button type="button" className="link-btn" onClick={retryConnection}>
           <RotateCw width={13} height={13} aria-hidden /> Jetzt prüfen
         </button>
@@ -659,7 +659,7 @@ function SystemStatus({ mode }: { mode: Mode }) {
       <div className="sys" role="status">
         <div className="sys__row">
           <span className="dot dot--idle" aria-hidden />
-          <span className="sys__name">Verbinde mit Studio …</span>
+          <span className="sys__name">Verbinde mit Cloudfree Studio …</span>
         </div>
       </div>
     )

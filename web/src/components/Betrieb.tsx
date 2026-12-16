@@ -146,7 +146,7 @@ const PRESETS: [Preset, string][] = [
 function diagnoseText(d: Diagnose): string {
   const b = d.betrieb
   const lines = [
-    `Studio-Diagnose ${new Date().toLocaleString('de-DE')}`,
+    `Cloudfree-Studio-Diagnose ${new Date().toLocaleString('de-DE')}`,
     '',
     ...d.versions.map((v) => `${v.name}: ${v.version}`),
     `Bild-Engine: ${d.engine.version}${d.engine.released ? '' : ' (nicht freigegeben)'}`,
@@ -509,7 +509,7 @@ export function AkkuFinalDialog() {
         </h2>
         {paused ? (
           <div className="confirm__text">
-            Der Akku steht bei {akkuAsk?.percent ?? '?'} %. Unter 20 % pausiert Studio alle Aufträge; am Netzteil oder
+            Der Akku steht bei {akkuAsk?.percent ?? '?'} %. Unter 20 % pausiert Cloudfree Studio alle Aufträge; am Netzteil oder
             ab 25 % geht es weiter. „Einreihen“ stellt das Final in die Warteschlange, „Später rechnen“ wartet aufs
             Netzteil.
           </div>

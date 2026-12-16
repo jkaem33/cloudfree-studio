@@ -121,7 +121,7 @@ export function SettingsPage({
           )}
           {!s && loadFailed && (
             <ErrorNote onRetry={() => reloadSettings().then((x) => setLoadFailed(!x))}>
-              Einstellungen nicht geladen. Studio-Server nicht erreichbar.
+              Einstellungen nicht geladen. Cloudfree-Studio-Server nicht erreichbar.
             </ErrorNote>
           )}
           {s && (
@@ -184,7 +184,7 @@ export function SettingsPage({
               <Section title="Papierkorb">
                 <SelectRow
                   label="Bilder endgültig löschen"
-                  hint="Ohne Frist bleibt alles im Papierkorb, bis du es wiederherstellst. Mit Frist löscht Studio ältere Bilder endgültig, ohne Wiederherstellen."
+                  hint="Ohne Frist bleibt alles im Papierkorb, bis du es wiederherstellst. Mit Frist löscht Cloudfree Studio ältere Bilder endgültig, ohne Wiederherstellen."
                   value={s.papierkorb_tage == null ? '' : String(s.papierkorb_tage)}
                   options={[
                     { value: '', label: 'Nie (Standard)' },
@@ -250,7 +250,7 @@ export function SettingsPage({
         }}
       >
         <p>
-          Bilder, die länger als {trashAsk?.days} Tage im Papierkorb liegen, löscht Studio endgültig. Das lässt sich nicht
+          Bilder, die länger als {trashAsk?.days} Tage im Papierkorb liegen, löscht Cloudfree Studio endgültig. Das lässt sich nicht
           rückgängig machen.{' '}
           {trashAsk?.older == null
             ? ''
@@ -470,7 +470,7 @@ function NotifySection() {
     setPerm(answer)
     if (answer === 'granted') {
       setPrefs({ fertig: true })
-      toast('Mitteilungen an. Studio meldet sich, wenn ein Bild fertig ist und du woanders bist.')
+      toast('Mitteilungen an. Cloudfree Studio meldet sich, wenn ein Bild fertig ist und du woanders bist.')
     } else {
       setPrefs({ fertig: false })
     }
@@ -482,7 +482,7 @@ function NotifySection() {
       ? 'Dieser Browser kann keine Mitteilungen anzeigen.'
       : blocked
         ? 'Der Browser blockiert Mitteilungen für localhost. Erlaube sie in den Website-Einstellungen des Browsers, dann hier einschalten.'
-        : 'Eine Mitteilung vom Mac, wenn ein Bild fertig ist oder fehlschlägt. Nur, wenn Studio gerade nicht vorn ist.'
+        : 'Eine Mitteilung vom Mac, wenn ein Bild fertig ist oder fehlschlägt. Nur, wenn Cloudfree Studio gerade nicht vorn ist.'
   return (
     <Section title="Mitteilungen">
       <div className="set-row">
@@ -499,7 +499,7 @@ function NotifySection() {
               className="link-btn set-row__link"
               onClick={() => {
                 try {
-                  const n = new Notification('Studio', { body: 'So sieht eine Mitteilung aus.', tag: 'studio-probe' })
+                  const n = new Notification('Cloudfree Studio', { body: 'So sieht eine Mitteilung aus.', tag: 'studio-probe' })
                   n.onclick = () => {
                     window.focus()
                     n.close()

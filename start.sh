@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Studio starten: Frontend bei Bedarf bauen, dann den Server.
-# Studio läuft nur auf diesem Mac (http://localhost:8790, gebunden an
+# Cloudfree Studio starten: Frontend bei Bedarf bauen, dann den Server.
+# Cloudfree Studio läuft nur auf diesem Mac (http://localhost:8790, gebunden an
 # 127.0.0.1 und ::1), ohne Login. Ausgegeben werden die Adresse und der Stand
 # der Bild-Engine (Draw Things Engine). Die Draw-Things-App wird nicht gebraucht.
 set -euo pipefail

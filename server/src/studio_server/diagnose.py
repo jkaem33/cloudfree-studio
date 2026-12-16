@@ -22,7 +22,7 @@ log = logging.getLogger("studio.diagnose")
 KEEP = 20
 
 PACKAGES = (
-    ("studio-server", "Studio"),
+    ("studio-server", "Cloudfree Studio"),
     ("mlx", "MLX"),
     ("mlx-lm", "mlx-lm"),
     ("mlx-vlm", "mlx-vlm"),

@@ -84,7 +84,7 @@ def check_bind_host(host: str) -> str:
     value = (host or "").strip().lower().strip("[]")
     if value not in LOOPBACK_BIND:
         raise BindError(
-            f"STUDIO_HOST={host!r} ist nicht erlaubt. Studio läuft nur auf diesem Mac "
+            f"STUDIO_HOST={host!r} ist nicht erlaubt. Cloudfree Studio läuft nur auf diesem Mac "
             "(127.0.0.1 oder ::1)."
         )
     return value
@@ -179,11 +179,11 @@ class LocalOnlyMiddleware:
         port = self.port
 
         if not client or client[0] not in LOOPBACK_CLIENTS:
-            return await _reject(send, 403, "Studio ist nur auf diesem Mac erreichbar.", path)
+            return await _reject(send, 403, "Cloudfree Studio ist nur auf diesem Mac erreichbar.", path)
 
         if not host_allowed(headers.get("host"), port):
             return await _reject(
-                send, 421, f"Studio ist nur unter http://localhost:{port} erreichbar.", path
+                send, 421, f"Cloudfree Studio ist nur unter http://localhost:{port} erreichbar.", path
             )
 
         site = headers.get("sec-fetch-site")

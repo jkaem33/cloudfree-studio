@@ -12,15 +12,15 @@ export class ApiError extends Error {
 /** The server could not be reached at all. */
 export class OfflineError extends Error {
   constructor() {
-    super('Studio-Server nicht erreichbar. Läuft ./start.sh auf dem Mac?')
+    super('Cloudfree-Studio-Server nicht erreichbar. Läuft ./start.sh auf dem Mac?')
   }
 }
 
 function fallbackDetail(status: number): string {
-  if (status === 403 || status === 421) return 'Studio ist nur auf diesem Mac unter localhost erreichbar.'
+  if (status === 403 || status === 421) return 'Cloudfree Studio ist nur auf diesem Mac unter localhost erreichbar.'
   if (status === 404) return 'Nicht gefunden.'
-  if (status >= 500) return 'Studio hatte einen internen Fehler. Versuch es noch einmal; Details stehen unter Betrieb › Letzte Fehler.'
-  if (status === 409) return 'Das geht gerade nicht, weil Studio noch etwas anderes erledigt. Warte kurz und versuch es noch einmal.'
+  if (status >= 500) return 'Cloudfree Studio hatte einen internen Fehler. Versuch es noch einmal; Details stehen unter Betrieb › Letzte Fehler.'
+  if (status === 409) return 'Das geht gerade nicht, weil Cloudfree Studio noch etwas anderes erledigt. Warte kurz und versuch es noch einmal.'
   return `Das hat nicht geklappt (${status}). Versuch es noch einmal.`
 }
 

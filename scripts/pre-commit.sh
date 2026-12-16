@@ -64,7 +64,7 @@ schritt() {
   fi
 }
 
-echo "pre-commit: Studio prüfen …"
+echo "pre-commit: Cloudfree Studio prüfen …"
 
 if [ "$SERVER" = "1" ]; then
   if ! command -v uv >/dev/null 2>&1; then

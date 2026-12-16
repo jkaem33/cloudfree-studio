@@ -55,7 +55,7 @@ ID_RE = re.compile(r"^[a-f0-9]{16}$")
 TEXT_EXTENSIONS = {".txt": "txt", ".text": "txt", ".md": "md", ".markdown": "md"}
 SCAN_HINT = (
     "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. "
-    "Texterkennung kann Studio nicht; hänge eine PDF mit Text an oder kopiere den Text in die Nachricht."
+    "Texterkennung kann Cloudfree Studio nicht; hänge eine PDF mit Text an oder kopiere den Text in die Nachricht."
 )
 
 
@@ -92,7 +92,7 @@ def _kind(name: str, data: bytes) -> str:
         raise DocumentError(422, "Diese Datei heißt .pdf, ist aber kein PDF.")
     if ext in TEXT_EXTENSIONS:
         return TEXT_EXTENSIONS[ext]
-    raise DocumentError(415, "Studio kann PDF, TXT und Markdown (.md) anhängen. Andere Formate gehen nicht.")
+    raise DocumentError(415, "Cloudfree Studio kann PDF, TXT und Markdown (.md) anhängen. Andere Formate gehen nicht.")
 
 
 def clean_text(text: str) -> str:

@@ -225,7 +225,7 @@ export function CommandPalette(props: PaletteProps) {
   const actions = useMemo<Cmd[]>(() => {
     const goBild = (f: GalleryFilter) => () => props.onFilter(f)
     const unloadReason = !llm
-      ? 'Studio-Server nicht erreichbar'
+      ? 'Cloudfree-Studio-Server nicht erreichbar'
       : llm.state === 'ready'
         ? null
         : llm.state === 'unloaded'

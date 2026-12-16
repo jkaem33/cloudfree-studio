@@ -647,7 +647,7 @@ function Feed({
 
         {loadFailed && (
           <div className="feed__state">
-            <ErrorNote onRetry={reloadImages}>Bilder nicht geladen. {gallery.error ?? 'Studio-Server nicht erreichbar.'}</ErrorNote>
+            <ErrorNote onRetry={reloadImages}>Bilder nicht geladen. {gallery.error ?? 'Cloudfree-Studio-Server nicht erreichbar.'}</ErrorNote>
           </div>
         )}
 
@@ -674,7 +674,7 @@ function Feed({
                   ? 'Neue Bilder gehören automatisch zu diesem Projekt, und sein Bildstil kommt an jeden Prompt. Vorhandene Bilder holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.'
                   : 'Neue Bilder gehören automatisch zu diesem Projekt. Vorhandene Bilder holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.'
                 : searching
-                ? 'Gesucht wird in Prompts, Blattnummern und Figuren. Studio findet „brücke“ auch als „bruecke“.'
+                ? 'Gesucht wird in Prompts, Blattnummern und Figuren. Cloudfree Studio findet „brücke“ auch als „bruecke“.'
                 : filter === 'final'
                   ? `Öffne einen Entwurf und wähle „Als Final verfeinern“. Gleiche Komposition, feineres Detail, etwa ${approx(expectedKind('final-verfeinern', studio.draft.width, studio.draft.height, studio.status))}.`
                   : filter === 'favoriten'

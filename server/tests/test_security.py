@@ -61,7 +61,7 @@ def test_non_loopback_client_is_blocked(make_app):
     with local(make_app(), client=("192.168.1.50", 50000)) as c:
         r = c.get("/api/status")
     assert r.status_code == 403
-    assert r.json()["detail"] == "Studio ist nur auf diesem Mac erreichbar."
+    assert r.json()["detail"] == "Cloudfree Studio ist nur auf diesem Mac erreichbar."
 
 
 @pytest.mark.parametrize("value,ok", [("127.0.0.1", True), ("::1", True), ("[::1]", True), ("localhost", True),

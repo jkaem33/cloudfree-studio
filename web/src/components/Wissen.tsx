@@ -36,7 +36,7 @@ export function useKnowledgeToggle(): [boolean, (on: boolean) => void] {
 export function KnowledgeChip({ on, onToggle, status }: { on: boolean; onToggle: (on: boolean) => void; status: KnowledgeStatus }) {
   const empty = status.chunks === 0
   const title = empty
-    ? 'Deine Ordner sind noch nicht indiziert; Studio macht das, wenn der Mac nichts anderes rechnet.'
+    ? 'Deine Ordner sind noch nicht indiziert; Cloudfree Studio macht das, wenn der Mac nichts anderes rechnet.'
     : `Sucht in deinen freigegebenen Ordnern (${integer(status.files)} ${status.files === 1 ? 'Datei' : 'Dateien'}) passende Stellen und gibt sie Qwen mit. Qwen nennt sie als [W1] …`
   return (
     <button type="button" className={cx('chip', on && 'is-on')} aria-pressed={on} onClick={() => onToggle(!on)} title={title}>
@@ -287,7 +287,7 @@ export function KnowledgeSection({
             Ordner indizieren
           </span>
           <p className="set-row__hint" id={`${indexId}-h`}>
-            Studio liest PDF, TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt Qwen die passenden Stellen und nennt sie
+            Cloudfree Studio liest PDF, TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt Qwen die passenden Stellen und nennt sie
             als Quelle. Gerechnet wird nur im Leerlauf und am Netzteil; nichts verlässt den Mac.
           </p>
           <p className={cx('set-row__status', wissen?.state === 'arbeitet' && 'is-busy')}>{knowledgeLine(wissen)}</p>
@@ -316,7 +316,7 @@ export function KnowledgeSection({
                 onClick={async () => {
                   try {
                     await api.reindexKnowledge()
-                    toast('Studio sieht die Ordner im nächsten Leerlauf neu durch.')
+                    toast('Cloudfree Studio sieht die Ordner im nächsten Leerlauf neu durch.')
                   } catch (err) {
                     toast(errorText(err), 'error')
                   }
@@ -334,7 +334,7 @@ export function KnowledgeSection({
         </div>
         {loadError && !data && <ErrorNote onRetry={() => void load()}>Ordner nicht geladen. {loadError}</ErrorNote>}
         {data && folders.length === 0 && (
-          <p className="kn-empty">Noch kein Ordner. Studio liest nur, was du hier freigibst, und nur in deinem Benutzerordner.</p>
+          <p className="kn-empty">Noch kein Ordner. Cloudfree Studio liest nur, was du hier freigibst, und nur in deinem Benutzerordner.</p>
         )}
         {folders.length > 0 && (
           <ul className="kn-folders">
@@ -401,7 +401,7 @@ export function KnowledgeSection({
         onAdded={(f) => {
           setPicker(false)
           void load()
-          toast(`${f.name} freigegeben. Studio liest den Ordner, wenn der Mac nichts anderes rechnet.`)
+          toast(`${f.name} freigegeben. Cloudfree Studio liest den Ordner, wenn der Mac nichts anderes rechnet.`)
           requestAnimationFrame(() => addRef.current?.focus())
         }}
         shortcuts={data?.schnellwahl ?? []}
@@ -433,7 +433,7 @@ export function KnowledgeSection({
           }
         }}
       >
-        <p>Deine Dateien bleiben, wie sie sind. Studio vergisst nur seinen Index für diesen Ordner und nutzt ihn im Chat nicht mehr.</p>
+        <p>Deine Dateien bleiben, wie sie sind. Cloudfree Studio vergisst nur seinen Index für diesen Ordner und nutzt ihn im Chat nicht mehr.</p>
       </ConfirmDialog>
     </Section>
   )
@@ -663,9 +663,9 @@ function FolderPicker({
         <p className="ci-dialog__note">
           {listing && !listing.waehlbar
             ? listing.eltern == null
-              ? 'Den ganzen Benutzerordner gibt Studio nicht frei. Öffne einen Ordner darin.'
-              : 'Diesen Ordner gibt Studio nicht frei (versteckt, Systemdaten oder Studios eigene Daten).'
-            : 'Studio liest PDF, TXT und Markdown darin, auch in Unterordnern, aber keine versteckten Dateien.'}
+              ? 'Den ganzen Benutzerordner gibt Cloudfree Studio nicht frei. Öffne einen Ordner darin.'
+              : 'Diesen Ordner gibt Cloudfree Studio nicht frei (versteckt, Systemdaten oder eigene Daten von Cloudfree Studio).'
+            : 'Cloudfree Studio liest PDF, TXT und Markdown darin, auch in Unterordnern, aber keine versteckten Dateien.'}
         </p>
         <div className="confirm__actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>
@@ -703,7 +703,7 @@ export function ImageDescription({ img }: { img: StudioImage }) {
         </span>
         <p className="viewer__desc-none">
           {describe.enabled
-            ? 'Noch keine. Studio schreibt sie, wenn der Mac nichts anderes rechnet.'
+            ? 'Noch keine. Cloudfree Studio schreibt sie, wenn der Mac nichts anderes rechnet.'
             : 'Noch keine. Bilder beschreiben ist in den Einstellungen pausiert.'}
         </p>
       </div>
@@ -714,7 +714,7 @@ export function ImageDescription({ img }: { img: StudioImage }) {
     try {
       await api.forgetDescription(img.id)
       setAsking(false)
-      toast('Beschreibung verworfen. Studio schreibt eine neue, sobald der Mac frei ist.')
+      toast('Beschreibung verworfen. Cloudfree Studio schreibt eine neue, sobald der Mac frei ist.')
       focusLabel()
     } catch (err) {
       toast(errorText(err), 'error')
@@ -765,7 +765,7 @@ export function ImageDescription({ img }: { img: StudioImage }) {
             <button
               type="button"
               className="link-btn link-btn--muted"
-              title="Beschreibung verwerfen; Studio schreibt im nächsten Leerlauf eine neue"
+              title="Beschreibung verwerfen; Cloudfree Studio schreibt im nächsten Leerlauf eine neue"
               onClick={() => setAsking(true)}
             >
               <RefreshCw width={12} height={12} aria-hidden />

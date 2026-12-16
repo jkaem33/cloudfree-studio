@@ -43,14 +43,28 @@ NOTES_MAX = 50
 
 PROFILES = ("praezise", "normal", "kreativ")
 
-DEFAULT_SYSTEM_PROMPT = """Du bist Qwen und läufst in Studio, einer privaten App auf dem Mac deines Nutzers.
+DEFAULT_SYSTEM_PROMPT = """Du bist Qwen und läufst in Cloudfree Studio, einer privaten App auf dem Mac deines Nutzers.
+Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
+
+- Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
+- Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
+- Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
+- Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Cloudfree Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
+- Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft."""
+
+# Standardfassungen vor der Umbenennung in „Cloudfree Studio“ (2026-12-16). Eine unveränderte
+# alte Standardfassung in daten/grundanweisung.md gilt weiter als Standard und liest sich als
+# die neue; selbst geänderte Fassungen bleiben, wie sie sind.
+LEGACY_DEFAULT_SYSTEM_PROMPTS = (
+    """Du bist Qwen und läufst in Studio, einer privaten App auf dem Mac deines Nutzers.
 Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
 
 - Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
 - Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
 - Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
 - Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
-- Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft."""
+- Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft.""",
+)
 
 DEFAULT_PERSONAS: list[dict[str, Any]] = [
     {
@@ -158,6 +172,8 @@ class SystemPromptStore:
             log.warning("Grundanweisung %s ist nicht lesbar, Standardfassung gilt", self.path.name)
             return DEFAULT_SYSTEM_PROMPT
         text = _clean_block(text, SYSTEM_PROMPT_MAX)
+        if text in LEGACY_DEFAULT_SYSTEM_PROMPTS:
+            return DEFAULT_SYSTEM_PROMPT
         return text or DEFAULT_SYSTEM_PROMPT
 
     def write(self, text: str) -> str:
@@ -197,7 +213,7 @@ class _JsonList:
         data = read_json(self.path, default=None)
         items = data.get(self.key) if isinstance(data, dict) else None
         if not isinstance(items, list):
-            log.warning("%s ist nicht lesbar; Studio arbeitet ohne diese Einträge", self.path.name)
+            log.warning("%s ist nicht lesbar; Cloudfree Studio arbeitet ohne diese Einträge", self.path.name)
             return []
         return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
 

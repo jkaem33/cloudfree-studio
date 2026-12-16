@@ -139,7 +139,7 @@ export function SecurityStatus() {
     try {
       setFresh(await api.acceptModels())
       setConfirm(false)
-      toast('Stand übernommen. Studio rechnet die Prüfsummen neu.')
+      toast('Stand übernommen. Cloudfree Studio rechnet die Prüfsummen neu.')
     } catch (err) {
       setConfirmError(err instanceof Error ? err.message : 'Übernehmen ging nicht.')
     } finally {
@@ -185,7 +185,7 @@ export function SecurityStatus() {
 
           {!security ? (
             <p className="engine-pop__note">
-              {connection === 'offline' ? 'Studio ist nicht erreichbar.' : 'Zustand wird geladen …'}
+              {connection === 'offline' ? 'Cloudfree Studio ist nicht erreichbar.' : 'Zustand wird geladen …'}
             </p>
           ) : (
             <ul className="sec-list">
@@ -317,7 +317,7 @@ export function SecurityStatus() {
           )}
 
           <p className="engine-pop__note">
-            Den Netzverkehr prüft Studio alle 2 s, solange ein Bild rechnet oder Qwen antwortet. Das ist eine Stichprobe,
+            Den Netzverkehr prüft Cloudfree Studio alle 2 s, solange ein Bild rechnet oder Qwen antwortet. Das ist eine Stichprobe,
             kein Filter.
           </p>
         </div>
@@ -335,7 +335,7 @@ export function SecurityStatus() {
           setConfirmError(null)
         }}
       >
-        Studio nimmt die Modelldateien, wie sie jetzt sind, als neue Referenz und rechnet alle Prüfsummen neu. Mach das
+        Cloudfree Studio nimmt die Modelldateien, wie sie jetzt sind, als neue Referenz und rechnet alle Prüfsummen neu. Mach das
         nur, wenn du ein Modell absichtlich ersetzt hast.
       </ConfirmDialog>
     </div>

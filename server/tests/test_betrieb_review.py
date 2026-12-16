@@ -209,7 +209,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@pytest.mark.parametrize("mode,needle", [("500", "HTTP 500"), ("html", "nicht Studio"), ("busy", "arbeitet gerade")])
+@pytest.mark.parametrize("mode,needle", [("500", "HTTP 500"), ("html", "nicht Cloudfree Studio"), ("busy", "arbeitet gerade")])
 def test_studio_busy_fails_closed(mode, needle):
     handler = type("H", (_Handler,), {"mode": mode})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)

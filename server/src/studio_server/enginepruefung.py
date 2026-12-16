@@ -134,26 +134,26 @@ def studio_busy(port: int, timeout: float = 3.0) -> str | None:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=timeout) as res:  # noqa: S310 - nur Loopback
             raw = res.read()
     except urllib.error.HTTPError as exc:
-        return f"Studio antwortet auf Port {port} mit HTTP {exc.code}; sein Zustand ist unklar."
+        return f"Cloudfree Studio antwortet auf Port {port} mit HTTP {exc.code}; sein Zustand ist unklar."
     except OSError as exc:  # URLError, Zeitüberschreitung, Verbindungsabbruch
         if _refused(exc):
             return None  # Studio läuft nicht
-        return f"Studio antwortet auf Port {port} nicht eindeutig ({type(exc).__name__})."
+        return f"Cloudfree Studio antwortet auf Port {port} nicht eindeutig ({type(exc).__name__})."
     try:
         status = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         status = None
     if not isinstance(status, dict):
-        return f"Auf Port {port} antwortet etwas, das nicht Studio ist."
+        return f"Auf Port {port} antwortet etwas, das nicht Cloudfree Studio ist."
     llm = (status.get("llm") or {}).get("state")
     queue = status.get("queue") or {}
     workbench = status.get("workbench")
     if llm != "unloaded":
-        return "Qwen ist in Studio geladen. Erst entladen (Modell-Pille → Jetzt entladen)."
+        return "Qwen ist in Cloudfree Studio geladen. Erst entladen (Modell-Pille → Jetzt entladen)."
     if queue.get("running") or queue.get("waiting"):
-        return "In Studio laufen oder warten Bildaufträge."
+        return "In Cloudfree Studio laufen oder warten Bildaufträge."
     if workbench not in (None, "frei"):
-        return "Studio arbeitet gerade (Chat oder Bild). Bitte warten, bis es fertig ist."
+        return "Cloudfree Studio arbeitet gerade (Chat oder Bild). Bitte warten, bis es fertig ist."
     return None
 
 
@@ -269,7 +269,7 @@ def run_check(
     with check_lock(root):
         # Erst die Sperre, dann Studio fragen: So kann Studio zwischen Frage und Render
         # keinen Auftrag mehr beginnen (es prüft die Sperre vor jedem Engine-Start).
-        say("Während der Prüfung startet Studio keine Bildaufträge und keinen Chat.")
+        say("Während der Prüfung startet Cloudfree Studio keine Bildaufträge und keinen Chat.")
         return _run_presets(
             root=root, refdir=refdir, version=version, binary=binary, models=models, prompt=prompt,
             presets=presets, sha=sha, gate=gate, release=release, force=force,
@@ -357,7 +357,7 @@ def _run_presets(
         os.replace(tmp_file, root / ENGINE_RELEASES_FILE)
         switch_current(root, version)
         report["released"] = True
-        say(f"Freigegeben: engine/{ENGINE_CURRENT_LINK} zeigt jetzt auf {version}. Studio neu starten (./start.sh).")
+        say(f"Freigegeben: engine/{ENGINE_CURRENT_LINK} zeigt jetzt auf {version}. Cloudfree Studio neu starten (./start.sh).")
     return report
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Git-Hook für Studio einrichten (einmalig, nur in diesem Klon):
+# Git-Hook für Cloudfree Studio einrichten (einmalig, nur in diesem Klon):
 #
 #   scripts/install-hooks.sh             # pre-commit-Hook anlegen
 #   scripts/install-hooks.sh --entfernen # wieder entfernen (in den Papierkorb)
@@ -23,7 +23,7 @@ if [ "${1:-}" = "--entfernen" ]; then
     mv "$HOOK" "$ZIEL"
     echo "Hook entfernt (liegt im Papierkorb: $ZIEL)."
   else
-    echo "Kein Studio-Hook installiert, nichts zu tun."
+    echo "Kein Cloudfree-Studio-Hook installiert, nichts zu tun."
   fi
   exit 0
 fi

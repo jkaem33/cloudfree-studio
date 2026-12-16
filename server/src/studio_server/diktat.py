@@ -74,7 +74,7 @@ def read_wav(data: bytes) -> tuple[bytes, float]:
             channels, width, rate, frames = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
             if channels != 1 or width != 2 or rate != SAMPLE_RATE:
                 raise DiktatError(
-                    415, "Studio erwartet ein WAV mit 16 kHz, mono, 16 bit. Lade die Seite neu und versuch es noch einmal."
+                    415, "Cloudfree Studio erwartet ein WAV mit 16 kHz, mono, 16 bit. Lade die Seite neu und versuch es noch einmal."
                 )
             pcm = w.readframes(frames)
     except DiktatError:
