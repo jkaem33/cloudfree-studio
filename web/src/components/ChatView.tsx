@@ -289,10 +289,15 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     const userEl = el.querySelector<HTMLElement>(`[data-turn="${lastUser.key}"]`)
     if (!userEl) return
     pinNext.current = false
-    const px = Math.max(0, el.clientHeight - userEl.offsetHeight - 28 - 16 - 24)
+    // attached images, documents and "Fundstellen" sit above the bubble in the same turn
+    // (.msg-turn is display: contents): pin the turn's first piece, not the bubble, or they
+    // end up scrolled away under the header
+    const first = (userEl.parentElement?.firstElementChild as HTMLElement | null) ?? userEl
+    const turnHeight = userEl.offsetTop + userEl.offsetHeight - first.offsetTop
+    const px = Math.max(0, el.clientHeight - turnHeight - 28 - 16 - 24)
     setTail({ key: answer.key, px })
     requestAnimationFrame(() => {
-      el.scrollTo({ top: Math.max(0, userEl.offsetTop - 16), behavior: reduceMotion() ? 'auto' : 'smooth' })
+      el.scrollTo({ top: Math.max(0, first.offsetTop - 16), behavior: reduceMotion() ? 'auto' : 'smooth' })
     })
   }, [messages])
 

@@ -881,6 +881,26 @@ class Assistant:
             task.add_done_callback(lambda _t: self.rating_runs.discard(run.id))
         return run
 
+    async def write_title(self, messages: list[dict[str, str]], max_tokens: int) -> str | None:
+        """KI-Titel über Qwen3.6, wenn es ohnehin geladen ist: kein Helfer-Modell daneben.
+
+        Smoke-Test 16.12.: Das Helfer-Modell (3,4 GB) neben Qwen3.6 (20–23 GB) trieb den
+        Speicherdruck auf „erhöht“ und die Auslagerung hoch. Lädt nie selbst (`only_loaded`);
+        None, wenn Qwen inzwischen entladen wurde oder der Lauf nichts lieferte.
+        """
+        run = Run(kind="titel")
+        out: dict[str, str] = {}
+
+        def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
+            if stats.get("finish_reason") != "stopped":
+                out["text"] = answer
+            return {}
+
+        self._spawn(run, messages, False, finish, profile="praezise", max_tokens=max_tokens, only_loaded=True)
+        if run.task is not None:
+            await run.task
+        return out.get("text")
+
     def stop_storyboard(self, sb_id: str) -> bool:
         run = self.storyboard_runs.get(sb_id)
         if run is None:
@@ -1113,6 +1133,8 @@ class Assistant:
         loaded_now = False
         load_seconds = 0.0
         fallback_messages = gen.pop("tools_fallback", None)
+        # KI-Titel über Qwen3.6: nie dafür laden (20 GB für fünf Wörter)
+        only_loaded = bool(gen.pop("only_loaded", False))
 
         def waiting_event(info: dict[str, Any]) -> dict[str, Any]:
             reason = info.get("reason") or "Wartet, bis der Bildauftrag fertig ist."
@@ -1163,6 +1185,8 @@ class Assistant:
                 and estimate_tokens(sum(len(str(m.get("content") or "")) for m in messages)) >= TEXT_RELOAD_MIN_TOKENS
             )
             if not self.llm.loaded or (vision and self.llm.mode != "vision") or to_text:
+                if only_loaded:
+                    raise LoadBlocked("Qwen3.6 ist nicht mehr geladen.")
                 blocked = self.load_gate() if self.load_gate is not None else None
                 if blocked:
                     raise LoadBlocked(blocked)

@@ -109,6 +109,7 @@ The mflux code and the engine switch are gone from Studio. The mflux venv, the 8
 
 - Measured timings and test images from 2026-12-15 (see Positioning).
 - Engine comparison from 2026-12-16: two runs per engine and preset, extra seeds and mflux variants, images and raw logs in `~/Projekte/studio/medien/vergleich-2026-12-16/`.
+- Real smoke test from 2026-12-16 with all real models in the browser (1440 and 1024): draft 41–46 s, Final as refinement 82 s, 2× upscale 17 s, Qwen3.6 52–54 tok/s with 2.4–3.2 s to the first token, Whisper 5 s including load, image description, folder knowledge and the chat tool all working. Report in `~/Projekte/studio/material/umsetzung-2026-12-16.md`, screenshots `real-*.png` in `.impeccable/review/`.
 - No users besides the owner, no branding, no logo yet. Do not invent any.
 
 ## Product Principles

@@ -8,7 +8,7 @@ import json
 from fastapi.testclient import TestClient
 
 from studio_server import chatwerkzeug
-from studio_server.storyboard import parse_plan, shot_prompt
+from studio_server.storyboard import drop_invented_mentions, parse_plan, shot_prompt
 
 from conftest import read_sse, wait_for
 
@@ -170,6 +170,16 @@ def plan_storyboard(client, fake_llm, **body):
     assert sb["state"] == "plant"
     wait_for(lambda: client.get(f"/api/storyboards/{sb['id']}").json()["state"] != "plant")
     return client.get(f"/api/storyboards/{sb['id']}").json()
+
+
+def test_plan_drops_invented_mentions():
+    # Smoke-Test 16.12.: Qwen schrieb „@Ella“, obwohl die Geschichte keine Figur mit @ nannte
+    story = "Eine Leuchtturmwärterin findet eine Flaschenpost. @Mia hilft ihr."
+    assert drop_invented_mentions("@Ella walks, @mia waves, mail@home", story) == "Ella walks, @mia waves, mail@home"
+    _, shots = parse_plan('{"shots": [{"titel": "A", "prompt": "wide shot, @Ella and @Mia on the beach"}]}', story)
+    assert shots[0]["prompt"] == "wide shot, Ella and @Mia on the beach"
+    _, shots = parse_plan('{"shots": [{"titel": "A", "prompt": "@Ella"}]}')
+    assert shots[0]["prompt"] == "@Ella"  # ohne Geschichte unverändert
 
 
 def test_parse_plan_variants():

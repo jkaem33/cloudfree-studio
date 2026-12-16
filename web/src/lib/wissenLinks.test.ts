@@ -8,6 +8,12 @@ describe('source markers', () => {
     expect(links).toEqual(['#wissen-1', '#wissen-2', '#wissen-3'])
     expect(out[0]).toEqual({ type: 'text', value: 'Die Miete steht im Vertrag ' })
   })
+  it('takes round brackets around a marker with it, but not a lone one', () => {
+    const out = splitSources('Frau Brandt ([W1]). Siehe (Notiz [W2]) und [W1])', 2)
+    expect(out.map((n) => (n.type === 'link' ? `<${n.url}>` : n.value)).join('')).toBe(
+      'Frau Brandt <#wissen-1>. Siehe (Notiz <#wissen-2>) und <#wissen-1>)',
+    )
+  })
   it('leaves unknown numbers and other brackets as text', () => {
     expect(splitSources('Quelle [W4] und [Anhang]', 3)).toEqual([{ type: 'text', value: 'Quelle [W4] und [Anhang]' }])
   })

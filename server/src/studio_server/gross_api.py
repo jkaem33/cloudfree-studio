@@ -251,7 +251,7 @@ class Gross:
 
         def on_done(answer: str, stats: dict[str, Any]) -> dict[str, Any]:
             try:
-                titel, shots = parse_plan(answer)
+                titel, shots = parse_plan(answer, str(sb.get("geschichte") or ""))
             except ValueError as exc:
                 current = store.get(sb_id) or sb
                 state = READY if current.get("shots") else FAILED

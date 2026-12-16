@@ -80,6 +80,7 @@ from .jobs import FAILED, MAX_SEED, JobError, JobManager
 from .protokoll import ErrorRing, attach, detach
 from .helfer import (
     HELPER_MEMORY_BYTES,
+    TITLE_MEMORY_BYTES,
     HELPER_MODEL_FOLDER,
     HELPER_NAME,
     HelperBackend,
@@ -519,6 +520,9 @@ class Studio:
             before_load=self._free_before_qwen,
             free_idle=self._free_idle_work_models,
         )
+        # KI-Titel: Ist Qwen3.6 geladen und frei, schreibt es den Titel selbst
+        self.titles.use_qwen = self._qwen_free_for_title
+        self.titles.qwen_writer = self.assistant.write_title
         # Wartet ein Render auf Speicher, gehen untätige kleine Modelle (Helfer, Diktat) zuerst
         self.jobs.free_small_models = self._free_small_models
         # Große Ideen: Bilder direkt aus dem Chat (Werkzeug „bild_erzeugen“) und Storyboards
@@ -778,6 +782,13 @@ class Studio:
             return "Bildauftrag wartet"
         if self.llm.state == "loading":
             return "Qwen lädt"
+        if self.llm.loaded:
+            # Qwen3.6 frei: es schreibt den Titel selbst. Arbeitet es, wartet der Titel; das
+            # Helfer-Modell lädt nie daneben (vm_stat zählt Qwens ruhende Seiten als frei).
+            if self._qwen_free_for_title():
+                return None
+            if not self.helper.loaded:
+                return "Qwen3.6 arbeitet"
         if not self.helper.loaded:
             # Frisch messen wie der Speicherwächter der Bild-Engine: Der Wert aus der
             # 30-s-Abfrage kann veraltet sein (gerade eben hat ein Render oder Qwen geladen).
@@ -790,12 +801,18 @@ class Studio:
             memory = self.betrieb.memory or {}
             if memory.get("pressure") == "kritisch":
                 return "Speicherdruck kritisch"
+            if memory.get("pressure") == "erhoeht":
+                return "Speicherdruck erhöht"
             free = memory.get("available")
             if free is None and reader is not None:
                 return "Arbeitsspeicher nicht messbar"
-            if isinstance(free, (int, float)) and free < HELPER_MEMORY_BYTES:
+            if isinstance(free, (int, float)) and free < TITLE_MEMORY_BYTES:
                 return "Zu wenig Arbeitsspeicher frei"
         return None
+
+    def _qwen_free_for_title(self) -> bool:
+        """Qwen3.6 ist geladen und die Werkbank frei: Qwen schreibt den KI-Titel."""
+        return bool(self.llm.loaded and self.workbench.holder is None and not self.workbench.waiting)
 
     def _small_model_gate(self, service: HelperService, need: int) -> str | None:
         """„Klein darf parallel“: darf ein kleines Modell (Helfer, Diktat) jetzt laufen?

@@ -1062,10 +1062,11 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                         className="btn btn--secondary"
                         disabled={discussing != null}
                         onClick={() => void discuss(false)}
+                        aria-label="Im Chat besprechen"
                         title="Neuer Chat mit diesem Bild im Eingabefeld: frag Qwen3.6 etwas dazu"
                       >
                         {discussing === 'chat' ? <Spinner size={14} /> : <MessageSquare width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                        Im Chat besprechen
+                        Besprechen
                       </button>
                       <button
                         type="button"

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from studio_server import dokumente
 from studio_server.chatkontext import SystemPromptStore
 from studio_server.dokumente import DocumentError, DocumentStore, extract_isolated
-from studio_server.helfer import HELPER_MEMORY_BYTES
+from studio_server.helfer import HELPER_MEMORY_BYTES, TITLE_MEMORY_BYTES
 
 from conftest import quiet_betrieb, read_sse, wait_for
 from test_chat_grundlagen import FakeHelper
@@ -139,6 +139,13 @@ def test_title_gate_measures_memory_fresh(make_app, settings):
     readings["value"] = {"available": HELPER_MEMORY_BYTES - 1, "total": 32 * 1024**3, "pressure": "normal"}
     assert studio._title_gate() == "Zu wenig Arbeitsspeicher frei"
     assert len(calls) == n + 1  # nicht der Wert aus der 30-s-Abfrage
+    # Titel sind Kür: neben geladenem Qwen3.6 (~6–8 GB frei) wartet der Titel (Smoke-Test 16.12.)
+    readings["value"] = {"available": TITLE_MEMORY_BYTES - 1, "total": 32 * 1024**3, "pressure": "normal"}
+    assert studio._title_gate() == "Zu wenig Arbeitsspeicher frei"
+    readings["value"] = {"available": TITLE_MEMORY_BYTES, "total": 32 * 1024**3, "pressure": "normal"}
+    assert studio._title_gate() is None
+    readings["value"] = {"available": 20 * 1024**3, "total": 32 * 1024**3, "pressure": "erhoeht"}
+    assert studio._title_gate() == "Speicherdruck erhöht"
     readings["value"] = {"available": 20 * 1024**3, "total": 32 * 1024**3, "pressure": "kritisch"}
     assert studio._title_gate() == "Speicherdruck kritisch"
     readings["value"] = {"available": None, "total": None, "pressure": None}

@@ -3889,7 +3889,8 @@ textarea {
 }
 .viewer__actions-row .btn {
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 8px;
+  gap: 6px;
 }
 .viewer__handle {
   display: none;

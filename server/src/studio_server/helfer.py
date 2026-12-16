@@ -28,7 +28,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Protocol
+from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
 from . import OFFLINE_ENV
 
@@ -38,6 +38,11 @@ HELPER_MODEL_FOLDER = "Qwen3.5-4B-4bit"
 HELPER_NAME = "Qwen3.5 4B"
 # Ungefährer Bedarf beim Laden (Labor: Footprint 3,4 GB) plus Reserve
 HELPER_MEMORY_BYTES = 5 * 1024**3
+# KI-Titel sind Kür: Das Helfer-Modell lädt dafür nur mit deutlich Luft (Smoke-Test 16.12.:
+# neben geladenem Qwen3.6 bei ~6 GB frei stieg der Speicherdruck auf „erhöht“ und die
+# Auslagerung um ~0,8 GB). Sonst wartet der Titel, bis Qwen entladen ist.
+TITLE_MEMORY_BYTES = 9 * 1024**3
+TITLE_MAX_TOKENS = 24
 HELPER_IDLE_SECONDS = 120.0
 # Prompt-Helfer über den Helfer: 60–120 englische Wörter sind ~80–160 Token. Mehr lässt Studio
 # nicht zu, damit ein paralleler Render höchstens ~15 s länger braucht.
@@ -475,6 +480,10 @@ class TitleWriter:
         self.poll_seconds = poll_seconds
         self.pending: list[str] = []
         self._wake = asyncio.Event()
+        # Ist Qwen3.6 ohnehin geladen und frei, schreibt es den Titel selbst (`use_qwen`,
+        # `qwen_writer(messages, max_tokens)`); sonst das Helfer-Modell.
+        self.use_qwen: Callable[[], bool] | None = None
+        self.qwen_writer: Callable[[list[dict[str, str]], int], Awaitable[str | None]] | None = None
 
     def request(self, chat_id: str) -> None:
         if not self.helper.available or chat_id in self.pending:
@@ -514,7 +523,16 @@ class TitleWriter:
         answer = next((m.get("content") or "" for m in msgs if m.get("role") == "assistant" and m.get("content")), "")
         if not question.strip() or not answer.strip():
             return None
-        raw = await self.helper.generate(title_messages(question, answer), max_tokens=24)
+        messages = title_messages(question, answer)
+        if self.qwen_writer is not None and self.use_qwen is not None and self.use_qwen():
+            raw = await self.qwen_writer(messages, TITLE_MAX_TOKENS)
+            if raw is None:
+                # Qwen wurde inzwischen entladen: später noch einmal (dann ggf. der Helfer)
+                if chat_id not in self.pending:
+                    self.pending.append(chat_id)
+                return None
+        else:
+            raw = await self.helper.generate(messages, max_tokens=TITLE_MAX_TOKENS)
         title = clean_title(raw)
         if title is None:
             log.info("KI-Titel verworfen (keine 2–6 Wörter)")

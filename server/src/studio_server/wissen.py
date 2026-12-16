@@ -67,7 +67,9 @@ CHUNK_MAX = 1400
 CHUNK_OVERLAP = 150
 TOP_K = 6
 # Labor: Treffer lagen bei 0,56–0,79; darunter ist es meist Rauschen (Wert nicht an echten Ordnern gemessen)
-MIN_SCORE = 0.35
+# Smoke-Test 16.12. mit dem echten Modell: passende Stelle 0,57, eine unpassende Frage
+# („Was steht auf dem Schild?“ zu Notizen über die Wohnung) traf noch mit 0,36. Labor: 0,56–0,79.
+MIN_SCORE = 0.45
 PASSAGE_MAX_CHARS = 1600
 RESCAN_SECONDS = 600.0
 BROWSE_MAX = 400

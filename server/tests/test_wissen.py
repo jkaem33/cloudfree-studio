@@ -633,3 +633,10 @@ def test_workers_refuse_wrong_arguments(capsys):
 
     assert diktat_worker.main([]) == 2
     assert helfer_worker.main([]) == 2
+
+
+def test_min_score_between_measured_miss_and_hit():
+    # Smoke-Test 16.12. mit Qwen3-Embedding: unpassende Frage 0,362, passende Stelle 0,572
+    from studio_server.wissen import MIN_SCORE
+
+    assert 0.362 < MIN_SCORE < 0.572

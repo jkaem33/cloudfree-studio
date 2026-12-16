@@ -28,6 +28,12 @@ studio-server = "studio_server:main"
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+# torch kommt nur über mlx-whisper herein und wird nicht gebraucht (Labor 16.12.: Whisper,
+# Embedding, mlx-lm und mlx-vlm laufen ohne). Mit torch lädt schon `import mlx_lm` es über
+# transformers mit (~0,5 s und ~170 MB pro Prozessstart); die venv schrumpft von 1,6 auf ~1 GB.
+exclude-dependencies = ["torch"]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",

@@ -63,9 +63,23 @@ PLAN_SYSTEM = (
     "kennt die anderen Shots nicht). Beschreibe jede Figur in jedem Shot wieder mit denselben Merkmalen "
     "(Alter, Haare, Kleidung) und jeden Ort mit denselben Details, damit die Bilder zusammenpassen. "
     "Nenne die Kameraeinstellung (wide shot, medium shot, close-up …), Licht und Stimmung. Wechsle die "
-    "Einstellungen ab. Schrift im Bild steht wörtlich in doppelten Anführungszeichen. Figuren, die mit "
-    "@Name geschrieben sind, übernimmst du genau so mit @ in den prompt."
+    "Einstellungen ab. Schrift im Bild steht wörtlich in doppelten Anführungszeichen. Figuren, die in der "
+    "Geschichte mit @Name geschrieben sind, übernimmst du genau so mit @ in den prompt. Erfinde selbst "
+    "keine @-Namen."
 )
+
+# „@Name“ wie in vorlagen.MENTION_RE (Figuren), aber nicht mitten im Wort („mail@home“)
+_MENTION_RE = re.compile(r"(?<![\w@])@([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_-]{0,31})")
+
+
+def drop_invented_mentions(prompt: str, story: str) -> str:
+    """„@Ella“, das Qwen selbst erfunden hat, wird zu „Ella“ (Smoke-Test 16.12.).
+
+    Nur @-Namen, die schon in der Geschichte mit @ stehen, bleiben Figuren-Verweise. Sonst
+    ginge ein unbekanntes „@Ella“ wörtlich ans Bildmodell.
+    """
+    known = {m.lower() for m in _MENTION_RE.findall(story or "")}
+    return _MENTION_RE.sub(lambda m: m.group(0) if m.group(1).lower() in known else m.group(1), prompt)
 
 
 class StoryboardError(Exception):
@@ -106,8 +120,11 @@ def _json_candidates(text: str) -> list[str]:
     return out
 
 
-def parse_plan(text: str) -> tuple[str, list[dict[str, Any]]]:
-    """Qwens Antwort lesen: (Titel, Shots). ValueError, wenn keine Shotliste darin steht."""
+def parse_plan(text: str, story: str | None = None) -> tuple[str, list[dict[str, Any]]]:
+    """Qwens Antwort lesen: (Titel, Shots). ValueError, wenn keine Shotliste darin steht.
+
+    Mit `story`: selbst erfundene @-Namen verlieren ihr @ (`drop_invented_mentions`).
+    """
     data: Any = None
     for candidate in _json_candidates(text or ""):
         try:
@@ -126,6 +143,8 @@ def parse_plan(text: str) -> tuple[str, list[dict[str, Any]]]:
         prompt = _line(item.get("prompt"), PROMPT_MAX)
         if not prompt:
             continue
+        if story is not None:
+            prompt = drop_invented_mentions(prompt, story)
         shots.append(new_shot(item.get("titel") or item.get("title"), item.get("beschreibung") or item.get("description"), prompt))
         if len(shots) >= MAX_SHOTS:
             break

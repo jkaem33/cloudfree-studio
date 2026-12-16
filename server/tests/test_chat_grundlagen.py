@@ -429,6 +429,8 @@ def test_first_answer_gets_an_ai_title(make_app, settings):
     helper = FakeHelper()
     app = make_app(helper_backend=helper)
     studio = app.state.studio
+    studio.titles.use_qwen = lambda: False  # Qwen3.6 gilt als beschäftigt: der Helfer schreibt
+    studio.titles.poll_seconds = 0.05  # wartet der Titel, bis die Antwort die Werkbank freigibt
     with open_client(app) as client:
         chat = client.post("/api/chats").json()
         send(client, chat["id"], "Wie wird das Wetter morgen in Berlin?")
@@ -446,6 +448,32 @@ def test_first_answer_gets_an_ai_title(make_app, settings):
         send(client, other["id"], "Hallo")
         assert client.get(f"/api/chats/{other['id']}").json()["title"] == "Mein Titel"
         assert studio.status()["helper"]["model"] == "Qwen3.5 4B"
+
+
+def test_loaded_qwen_writes_the_title_itself(make_app, fake_llm):
+    # Smoke-Test 16.12.: Neben geladenem Qwen3.6 lädt das Helfer-Modell nicht mehr für einen Titel
+    helper = FakeHelper()
+    app = make_app(helper_backend=helper)
+    studio = app.state.studio
+    studio.titles.poll_seconds = 0.05
+    with open_client(app) as client:
+        chat = client.post("/api/chats").json()
+        send(client, chat["id"], "Wie wird das Wetter morgen in Berlin?")
+        fake_llm.script = ["Wetter", " in Berlin", " morgen"]
+        wait_for(lambda: client.get(f"/api/chats/{chat['id']}").json()["title"] == "Wetter in Berlin morgen")
+        assert helper.calls == [] and not studio.helper.loaded
+        title_call = fake_llm.calls[-1]
+        assert title_call["max_tokens"] == 24
+        assert "3 bis 5 Wörter" in fake_llm.messages[-1][0]["content"]
+
+
+def test_title_via_qwen_never_loads_qwen(make_app, fake_llm):
+    app = make_app(helper_backend=FakeHelper())
+    studio = app.state.studio
+    with open_client(app) as client:
+        assert not fake_llm.loaded
+        assert client.portal.call(studio.assistant.write_title, [{"role": "user", "content": "x"}], 24) is None
+    assert "llm.load" not in fake_llm.log
 
 
 def test_title_writer_waits_while_an_image_job_waits():
