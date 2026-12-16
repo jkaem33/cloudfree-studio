@@ -2,15 +2,15 @@
 name: Cloudfree Studio
 description: Private local-AI workspace on one Mac. Chat, image generation, queue and gallery, played as the familiar category standard.
 colors:
-  paper: "#f4f3ef"
-  paper-sidebar: "#ecebe5"
-  paper-muted: "#e9e7e1"
-  paper-hover: "#e3e1da"
-  paper-selected: "#dbd8d0"
-  paper-inset: "#eeece6"
+  paper: "#ffffff"
+  paper-sidebar: "#f7f7f5"
+  paper-muted: "#f1f0ec"
+  paper-hover: "#ebeae5"
+  paper-selected: "#e3e1db"
+  paper-inset: "#f5f4f1"
   sheet: "#ffffff"
-  hairline: "#dfdcd4"
-  hairline-strong: "#cbc7bd"
+  hairline: "#e5e3dd"
+  hairline-strong: "#d1cec6"
   control-outline: "#7f7c74"
   graphite: "#1c1c1e"
   graphite-hover: "#2e2e31"
@@ -35,7 +35,7 @@ colors:
   error-red-ink: "#b91c1c"
   error-red-soft: "#f8ebe7"
   error-red-line: "#ecc4ba"
-  viewer-paper: "#ecebe5"
+  viewer-paper: "#f1f0ec"
 typography:
   display:
     fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
@@ -229,45 +229,45 @@ components:
 
 **Creative North Star: "The Straight Workbench"**
 
-Cloudfree Studio is the familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear. Since 16.12.2026 its colour world is warm and quiet: a paper ground, a slightly darker paper sidebar, graphite ink and graphite primary buttons, warm hairlines, and one Signalblau accent used sparingly. Nothing about the surface is novel on purpose. The specificity lives in exact details: which model holds the memory, honest time estimates, and draft to final in one step.
+Cloudfree Studio is the familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear. Since 16.12.2026 its colour world is bright and quiet: a pure white ground, a warm off-white sidebar, graphite ink and graphite primary buttons, warm hairlines, and one Signalblau accent used sparingly. Nothing about the surface is novel on purpose. The specificity lives in exact details: which model holds the memory, honest time estimates, and draft to final in one step.
 
-Density is calm-operational. Two columns hold the work: the sidebar and the active mode, Chat or Bild, switched like Chat/Code in the Claude desktop app. Every surface is flat and separated by 1px warm hairlines. Only things that float (composer, popovers, dialogs, toasts, the open drawer) carry soft shadow, and they float as white sheets on the paper. Colour is almost entirely neutral. Graphite marks the main action; Signalblau marks focus, selection, active states and progress. Emerald, amber and red speak only for status. Cloudfree Studio is always light, whatever the system appearance (owner's decision, 2026-12-15).
+Density is calm-operational. Two columns hold the work: the sidebar and the active mode, Chat or Bild, switched like Chat/Code in the Claude desktop app. Every surface is flat and separated by 1px warm hairlines. Only things that float (composer, popovers, dialogs, toasts, the open drawer) carry soft shadow, and they float as white sheets, set off by hairline and soft shadow. Colour is almost entirely neutral. Graphite marks the main action; Signalblau marks focus, selection, active states and progress. Emerald, amber and red speak only for status. Cloudfree Studio is always light, whatever the system appearance (owner's decision, 2026-12-15).
 
 The one signature is the model status pill. A tiny memory meter inside it shows which model holds the Mac's unified memory, and the label slides between states ("Qwen3.6 bereit", "Bildmodell aktiv · Chat wartet"). The one-model-at-a-time rule becomes visible instead of mysterious.
 
 **Key Characteristics:**
-- Paper ground (#f4f3ef), a darker paper sidebar (#ecebe5), graphite ink (#1c1c1e), warm hairlines (#dfdcd4).
-- Primary / secondary / accent: graphite for the main buttons and the mark, paper for every ground, Signalblau (#2f6bff) for about 10 % of the surface at most; emerald, amber and red reserved for status.
+- White ground (#ffffff), a warm off-white sidebar (#f7f7f5), graphite ink (#1c1c1e), warm hairlines (#e5e3dd). The owner chose bright white over the paper tone #f4f3ef on 16.12.2026; paper lives on in the app icon tile.
+- Primary / secondary / accent: graphite for the main buttons and the mark, white for every ground, Signalblau (#2f6bff) for about 10 % of the surface at most; emerald, amber and red reserved for status.
 - System font stack (SF Pro on Apple devices), tabular numerals for every number.
 - Corners from 6px to 16px; pills only for chips, badges and counters.
 - Flat at rest; soft graphite shadows only on floating layers.
-- Light only: `color-scheme: only light`, theme-color paper (#f4f3ef), no `prefers-color-scheme` rules.
+- Light only: `color-scheme: only light`, theme-color white (#ffffff), no `prefers-color-scheme` rules.
 
 ## Colors
 
-A warm paper world with graphite as the voice of action, one Signalblau accent and a status trio that never decorates. Every pair below is measured (WCAG 2.x); text clears 4.5:1, large text, control outlines and the focus ring clear 3:1.
+A bright white world with graphite as the voice of action, one Signalblau accent and a status trio that never decorates. Every pair below is measured (WCAG 2.x); text clears 4.5:1, large text, control outlines and the focus ring clear 3:1.
 
 ### Primary: Graphit
 - **Graphit** (graphite, #1c1c1e): primary buttons ("Generieren", "Senden", the primary button of every dialog), the send button, the brand mark. White text on it reaches 17:1. Hover lightens to graphite-hover (#2e2e31), press goes to graphite-press (#000000) plus the usual nudge.
-- **Ink** (ink, #1c1c1e): primary text, 15.3:1 on paper; also the toast fill.
-- **Secondary Ink** (ink-secondary, #3a3936): control labels, nav items, field labels; 10.4:1 on paper.
-- **Tertiary Ink** (ink-tertiary, #5c5a55): meta text, counts, icons at rest, placeholders. Warm graphite tuned for the paper: 6.2:1 on paper, 5.8:1 on the sidebar, 5.3:1 on hover, 4.8:1 on the selected tint, 6.9:1 on white.
+- **Ink** (ink, #1c1c1e): primary text, 17:1 on white; also the toast fill.
+- **Secondary Ink** (ink-secondary, #3a3936): control labels, nav items, field labels; 11.5:1 on white.
+- **Tertiary Ink** (ink-tertiary, #5c5a55): meta text, counts, icons at rest, placeholders. Warm graphite: 6.9:1 on white, 6.4:1 on the sidebar, 5.7:1 on hover, 5.3:1 on the selected tint.
 - **Quiet Ink** (ink-quiet, #9a978f): disabled text, idle status dot, empty memory block. Decoration only, never text that must be read.
 
-### Secondary: Papier
-- **Paper** (paper, #f4f3ef): the main panes, the ground of everything.
-- **Sidebar Paper** (paper-sidebar, #ecebe5): the sidebar, one step darker than the ground so it reads as its own column; also the inset strips of dialogs (palette foot, note cards).
-- **Muted Paper** (paper-muted, #e9e7e1): user message bubble, segmented and mode-switch tracks, disabled primary buttons, image placeholders.
-- **Hover Paper** (paper-hover, #e3e1da): hover fill of rows, ghost and icon buttons.
-- **Selected Paper** (paper-selected, #dbd8d0): the flat tint of the current chat row, gallery view and open engine row. Selection of a place is a tint, never a raised card; the current chat row also sets its title in 600 weight, because the tint is only a step from the hover tone.
-- **Inset Paper** (paper-inset, #eeece6): the thought-process text, running job tile, attached documents, panels inside dialogs.
-- **Sheet** (sheet, #ffffff): composer, popovers, menus, dialogs, inputs, secondary buttons, the mode-switch thumb. White sheets on paper are the depth model.
-- **Hairline** (hairline, #dfdcd4): every 1px divider and default control border. **Strong Hairline** (hairline-strong, #cbc7bd): hover and focus-within border, scrollbar thumb, dashed empty outlines. **Control Outline** (control-outline, #7f7c74): the outline of an off switch and fields under increased contrast, 3.5:1 on the sidebar, 3.75:1 on paper, 4.2:1 on white.
-- **Viewer Stage** (viewer-paper, #ecebe5): the full-screen image viewer backdrop and stage only.
+### Secondary: Weiß
+- **Ground** (paper, #ffffff): the main panes, the ground of everything. Bright white.
+- **Sidebar** (paper-sidebar, #f7f7f5): the sidebar, one quiet warm step off the white so it reads as its own column; also the inset strips of dialogs (palette foot, note cards).
+- **Muted Paper** (paper-muted, #f1f0ec): user message bubble, segmented and mode-switch tracks, disabled primary buttons, image placeholders.
+- **Hover Paper** (paper-hover, #ebeae5): hover fill of rows, ghost and icon buttons.
+- **Selected Paper** (paper-selected, #e3e1db): the flat tint of the current chat row, gallery view and open engine row. Selection of a place is a tint, never a raised card; the current chat row also sets its title in 600 weight, because the tint is only a step from the hover tone.
+- **Inset Paper** (paper-inset, #f5f4f1): the thought-process text, running job tile, attached documents, panels inside dialogs.
+- **Sheet** (sheet, #ffffff): composer, popovers, menus, dialogs, inputs, secondary buttons, the mode-switch thumb. White sheets on white separate by hairline and shadow, as before the palette change.
+- **Hairline** (hairline, #e5e3dd): every 1px divider and default control border. **Strong Hairline** (hairline-strong, #d1cec6): hover and focus-within border, scrollbar thumb, dashed empty outlines. **Control Outline** (control-outline, #7f7c74): the outline of an off switch and fields under increased contrast, 3.9:1 on the sidebar, 4.2:1 on white, 3.2:1 on the selected tint.
+- **Viewer Stage** (viewer-paper, #f1f0ec): the full-screen image viewer backdrop and stage only.
 
 ### Accent: Signalblau
-- **Signalblau** (signal-blue, #2f6bff): fills and outlines only: progress bars, the on switch, selection outlines of gallery tiles, checked boxes, the streaming caret, active icons in nav and mode switch, the outline of an active chip. As a non-text mark it clears 3:1 on every surface (4.05:1 on paper, 3.8:1 on the sidebar, 3.2:1 on the selected tint, 4.5:1 on white).
-- **Signalblau Ink** (signal-blue-ink, #1f4fd1): every blue text and the fill under white text (count badges): links, link buttons, active chip text, status lines on the soft blue, "Kopieren" in the viewer. Active tabs and the mode switch show their label in ink on the white thumb, not in blue. 6.1:1 on paper, 6.8:1 on white, 4.8:1 on the selected tint, 5.3:1 on signal-blue-soft-strong; white on it 6.8:1. Plain Signalblau is never used for text, because it only reaches 4.05:1 on paper and white on it only 4.5:1.
+- **Signalblau** (signal-blue, #2f6bff): fills and outlines only: progress bars, the on switch, selection outlines of gallery tiles, checked boxes, the streaming caret, active icons in nav and mode switch, the outline of an active chip. As a non-text mark it clears 3:1 on every surface (4.5:1 on white, 4.2:1 on the sidebar, 3.4:1 on the selected tint).
+- **Signalblau Ink** (signal-blue-ink, #1f4fd1): every blue text and the fill under white text (count badges): links, link buttons, active chip text, status lines on the soft blue, "Kopieren" in the viewer. Active tabs and the mode switch show their label in ink on the white thumb, not in blue. 6.8:1 on white, 6.3:1 on the sidebar, 5.2:1 on the selected tint, 5.3:1 on signal-blue-soft-strong; white on it 6.8:1. Plain Signalblau is never used for text, because it only reaches 4.5:1 on white and less on the tints.
 - **Signalblau Wash** (signal-blue-soft #e6edff, signal-blue-soft-strong #d9e4ff): the soft fill behind active chips, pressed toggles, the chosen project switch, page and source pills, text selection (`::selection`) and search hits (`--mark-bg`, set in 600 weight so the hit does not live in the tint alone). Labels that only name a category (the project tag in the pane head, the "Neu" tag in the night-shift nav) stay neutral muted paper; action icons such as "Neuer Chat" stay graphite.
 - **Focus** (focus-blue, #2f6bff): the 2px focus-visible outline, offset 2px, on every interactive element, and the composer border while it holds focus.
 
@@ -275,13 +275,13 @@ A warm paper world with graphite as the voice of action, one Signalblau accent a
 - **Ready Emerald** (ready-emerald #059669, ink #036c4e, soft #e8f1ea): "bereit" dots and the ready memory block.
 - **Waiting Amber** (waiting-amber #c2650a, ink #a34a06, soft #f7eedb, line #e8cf9c): chat waiting for memory, waiting status notes, waiting pill border.
 - **Error Red** (error-red #dc2626, ink #b91c1c, soft #f8ebe7, line #ecc4ba): error notes, failed rows, danger buttons and menu items, invalid inputs.
-- The status inks are tuned for paper: each clears 4.5:1 on paper, on the sidebar and on its own soft tone (emerald ink 5.4:1 on the sidebar, amber ink 5.0:1, red ink 5.4:1). The soft tones are warm and sit just below the paper, never cold pinks or mints. The bright values only ever fill dots and bars and still reach 3:1 on the sidebar (emerald 3.15:1, amber 3.4:1), so a lone "bereit" dot reads.
+- The status inks clear 4.5:1 on white, on the sidebar and on its own soft tone (emerald ink 5.4:1 on the sidebar, amber ink 5.0:1, red ink 5.4:1). The soft tones are warm and sit just below the white, never cold pinks or mints. The bright values only ever fill dots and bars and still reach 3:1 on the sidebar (emerald 3.15:1, amber 3.4:1), so a lone "bereit" dot reads.
 
 ### Light only
 There is no dark mode. The UI stays light when macOS or iOS is dark, and the image viewer is light too (viewer-paper stage, white info panel). A dark OS scheme renders pixel-identical to light.
 
 ### Increased contrast
-With macOS "Kontrast erhöhen" (`prefers-contrast: more`) the same light look gets stronger warm hairlines (#a8a49b), the control outline as strong hairline, darker inks (ink-3 #4a4843, 8.2:1 on paper), a deeper selected tint, Signalblau Ink for the focus ring and for active icons (`--accent` turns #1f4fd1, 4.5:1 on the deeper tint), a blue ring on active chips and a real 2px focus ring around the composer (its dark resting border and the focus colour are equally light, so a border colour change alone would not show). Nothing else changes; this is not a second theme.
+With macOS "Kontrast erhöhen" (`prefers-contrast: more`) the same light look gets stronger warm hairlines (#a8a49b), the control outline as strong hairline, darker inks (ink-3 #4a4843, 9.1:1 on white), a deeper selected tint, Signalblau Ink for the focus ring and for active icons (`--accent` turns #1f4fd1, 4.5:1 on the deeper tint), a blue ring on active chips and a real 2px focus ring around the composer (its dark resting border and the focus colour are equally light, so a border colour change alone would not show). Nothing else changes; this is not a second theme.
 
 ### Named Rules
 **The Primary/Secondary/Accent Rule.** Graphite acts ("do this"), paper holds, Signalblau points ("you are here", "this is selected", "this is moving", "this has focus"). Signalblau never fills a large surface, never colours a primary button and never decorates; together with its washes it stays around a tenth of any screen. If a second hue seems needed for emphasis, use weight or ink level instead.
@@ -329,7 +329,7 @@ Responsive behavior:
 
 ## Elevation & Depth
 
-Flat by default. Depth comes from tonal steps (white sheets on paper, the darker paper sidebar, muted paper for hover and tracks) and 1px warm hairlines. Shadows are soft, graphite-tinted and small, and only appear on layers that float above the work or on a control lifted from a track.
+Flat by default. Depth comes from tonal steps (white sheets with hairline and shadow, the off-white sidebar, muted tones for hover and tracks) and 1px warm hairlines. Shadows are soft, graphite-tinted and small, and only appear on layers that float above the work or on a control lifted from a track.
 
 ### Shadow Vocabulary
 - **Hairline lift** (`box-shadow: 0 1px 2px rgba(28, 28, 30, 0.05)`): raised controls at rest: the secondary button. In the sidebar only the mode-switch thumb is raised (thumb shadow); "Neuer Chat", rows and views are flat.
@@ -360,7 +360,7 @@ Quiet, compact, native-feeling.
 
 ### Chips
 - **Style:** 30px pill, hairline border, 13px/500 secondary ink, used in the composer bar (e.g. "Prompt-Helfer").
-- **State:** active fills blue-soft with a Signalblau border and blue ink; the border marks "an" beyond the tint (4.5:1 on white, 4.05:1 on paper), so an icon-only chip reads too.
+- **State:** active fills blue-soft with a Signalblau border and blue ink; the border marks "an" beyond the tint (4.5:1 on white, 4.2:1 on the sidebar), so an icon-only chip reads too.
 
 ### Segmented control
 - **Style:** muted paper track (3px padding, 9px corners), options at 7px corners with a micro hint line below ("~45 s", "~4 min").
@@ -382,7 +382,7 @@ Quiet, compact, native-feeling.
 - **Invalid:** border turns error red.
 
 ### Navigation
-- **Sidebar:** sidebar-paper, 260px, 12px padding. Under the brand mark (24px, small cut) and "Cloudfree Studio" (just "Cloudfree" when the sidebar is narrower than 228px, the full name stays for screen readers) sits the mode switch: a muted-paper track (10px corners, inset hairline) with a white 7px-corner thumb, the one raised thing in the sidebar, that slides (200ms ease-out; instant for ⌘1/⌘2) between "Chat" and "Bild"; options are 32px, 13px/500, tertiary ink, full ink when on, and the active icon turns blue. Outside Bild mode, the Bild option carries a tabular count of active jobs: blue-soft while they only wait, solid blue while one runs. Then "Neuer Chat" or "Neues Bild", a flat 36px row with a blue icon. Chat mode lists chats as single 34px lines grouped by "Heute", "Gestern", "Diese Woche", "Älter" (sentence case, 12px/500, tertiary ink); the title runs to the edge and fades under the ⋯, which opens a menu in the browser's top layer (it flips upward near the bottom). Bild mode lists "In Arbeit" (one quiet row per running job: prompt, "5/8 · 0:20" or from 2 min left the clock time "6/40 · bis 14:32", a 2px bar; one row "2 warten · bis 14:51" (amber "pausiert" when stopped by hand) with a 30px pause/play icon button beside it, aria-pressed; each row scrolls the feed to its tile) and the gallery views Alle Bilder / Entwürfe / Finals with counts (hidden at zero).
+- **Sidebar:** sidebar-paper, 260px, 12px padding. Under the brand mark (24px, small cut) and "Cloudfree Studio" (just "Cloudfree" when the brand row's content box is under 210px, e.g. a 1024px window; the full name stays for screen readers) sits the mode switch: a muted-paper track (10px corners, inset hairline) with a white 7px-corner thumb, the one raised thing in the sidebar, that slides (200ms ease-out; instant for ⌘1/⌘2) between "Chat" and "Bild"; options are 32px, 13px/500, tertiary ink, full ink when on, and the active icon turns blue. Outside Bild mode, the Bild option carries a tabular count of active jobs: blue-soft while they only wait, solid blue while one runs. Then "Neuer Chat" or "Neues Bild", a flat 36px row with a blue icon. Chat mode lists chats as single 34px lines grouped by "Heute", "Gestern", "Diese Woche", "Älter" (sentence case, 12px/500, tertiary ink); the title runs to the edge and fades under the ⋯, which opens a menu in the browser's top layer (it flips upward near the bottom). Bild mode lists "In Arbeit" (one quiet row per running job: prompt, "5/8 · 0:20" or from 2 min left the clock time "6/40 · bis 14:32", a 2px bar; one row "2 warten · bis 14:51" (amber "pausiert" when stopped by hand) with a 30px pause/play icon button beside it, aria-pressed; each row scrolls the feed to its tile) and the gallery views Alle Bilder / Entwürfe / Finals with counts (hidden at zero).
 - **Sidebar footer:** speaks only when something is wrong (server offline; in Bild, the image engine not ready: two lines at most, a click opens the engine popover with the full text). Below it, always, the engine row: status dot, "Draw Things Engine" and an info glyph (tooltip "Bild-Engine: Zustand und Zeiten"). It opens the read-only "Bild-Engine" popover, flat with no inner cards: a "Version" line with the version on the right (the row already names the engine: "Draw Things Engine" appears once, not three times; the composer spec line ends after the steps); "Bereit" with an emerald dot, or the full problem text in amber; the affected model files in mono under "Betroffene Modelldatei(en)"; the Entwurf and Final times at 1216 × 896, each marked "· n Läufe" or a muted "Richtwert"; and the one-line timing note. Nothing to choose, nothing to lock. The row, the footer warning and the composer's "Details" all open it; on the phone it opens inside the drawer. Focus moves into the popover and Escape returns it to the opener. Images made before 2026-12-16 with MLX (mflux) still show their stored engine name in the viewer. Below the engine row sits the "Betrieb" row (power and free disk, e.g. "Am Netzteil · 412 GB frei"; amber when the queue is paused on battery, during an engine check ("Pausiert · Engine-Prüfung", with a "Bild-Engine" row in the dialog), the disk is nearly full or a chat file is broken). It opens the 640px "Betrieb" dialog: flat hairline rows (state with status dots, measurements, last errors, versions grid, export with two checkboxes), a footer with "Neu laden" and "Diagnose kopieren". A Final started on battery first asks "Final auf Akku rechnen?" (Abbrechen · Trotzdem jetzt · primary "Später rechnen"); when the battery pause is already on (below 20 %) the text says so and the middle button reads "Einreihen", because nothing would start now. A waiting Final row carries a moon toggle ("Später rechnen", blue-soft when on); hold reasons replace "Platz n" in its meta line, in amber ink except for Später. A broken chat file shows one amber note under "Neuer Chat". An answer that broke off keeps its text and ends in an amber "Abgebrochen" strip with "Neu erzeugen".
 - **Nav items:** 34px rows, 8px corners, 500 weight. Hover fills muted paper. Active is the selected-paper tint with full ink and a blue icon. Counts right-align in tabular caption.
 - **Phone tab bar:** two equal tabs (Chat, Bild), 11px labels, blue ink when active, a blue count badge with a 2px ring.
@@ -498,7 +498,7 @@ Rules that hold everywhere since the audit of 16.12.2026. Checked with axe-core 
 - **Focus is always somewhere useful.** Closing a menu, dialog, viewer or palette returns focus to its trigger (the viewer: the tile of the image shown last); after a delete or trash focus moves to the neighbour, never to `<body>`. Tab in an open menu goes back to the trigger and closes the menu, so the browser continues from there; Esc closes only the menu, also inside a modal dialog. Menus support ↑/↓ on the trigger to open, Home/End, and a first-letter jump. The first Tab stop is the "Zum Eingabefeld" skip link.
 - **Focus is visible.** `--focus` ring (2px, 2px offset) on every control; a selected gallery tile gets 3px at 5px offset so focus never looks like the selection; the composer turns its border `--focus` while it holds focus (under increased contrast it also gets the ring); the slider thumb gets a white gap and a 2px `--focus` ring; fields and the sidebar search get the ring as well, not only a border colour.
 - **Names, descriptions, announcements.** Menu items are named by their label and described by their hint; confirm dialogs are described by their text; state never lives in colour alone (the engine footer says "nicht bereit" / "nicht erreichbar"). Toasts are two live regions: notes polite, errors `role="alert"`; they stay at least as long as the text needs to read (about 60 ms per character) and "Rückgängig" toasts are also reachable with ⌘Z / Strg+Z for 30 s. Copy buttons keep their name and announce "… kopiert" through one sr-only status. Each chat turn has an sr-only `h2` ("Du", "Qwen3.6"); headings inside answers start at `h3`. English prompts carry `lang="en"`. The tab title names the view.
-- **Contrast.** Text and the icons that carry meaning use `--ink-3` or darker (4.8:1 even on the selected tint); `--ink-4` is for decoration only. Blue text is always `--accent-ink` (≥ 4.8:1 on every surface it sits on), never `--accent`; white text sits on graphite or on `--accent-strong`, never on `--accent`. Control outlines and the focus ring reach 3:1 (switch track off via `--line-control`, slider thumb, empty stars, `--focus` on paper, sidebar and selected tint). Re-checked with axe-core after the palette change of 16.12.2026: no violations. `prefers-contrast: more` strengthens hairlines, muted inks, field borders and active chips (see Increased contrast).
+- **Contrast.** Text and the icons that carry meaning use `--ink-3` or darker (4.8:1 even on the selected tint); `--ink-4` is for decoration only. Blue text is always `--accent-ink` (≥ 4.8:1 on every surface it sits on), never `--accent`; white text sits on graphite or on `--accent-strong`, never on `--accent`. Control outlines and the focus ring reach 3:1 (switch track off via `--line-control`, slider thumb, empty stars, `--focus` on white, sidebar and selected tint). Re-checked with axe-core after the palette change of 16.12.2026: no violations. `prefers-contrast: more` strengthens hairlines, muted inks, field borders and active chips (see Increased contrast).
 - **Targets and motion.** Interactive targets are at least 24 px (30–36 px in practice, 44 px on touch). Under `prefers-reduced-motion` nothing moves (see Motion).
 
 ## Do's and Don'ts

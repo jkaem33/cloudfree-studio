@@ -1,4 +1,4 @@
-/* Cloudfree Studio design tokens. Own world: paper ground (#f4f3ef), a slightly darker paper
+/* Cloudfree Studio design tokens. Own world: a bright white ground (#ffffff), a warm off-white
    sidebar, graphite ink and primary buttons (#1c1c1e), warm hairlines, one Signalblau accent
    (#2f6bff) for focus, selection and progress; emerald ready, amber waiting, red errors.
    Always light, whatever the system appearance is (owner's decision, 2026-12-15). */
@@ -59,21 +59,22 @@
   --dur: 200ms;
   --dur-slow: 420ms;
 
-  /* Palette (2026-12-16): Primär Graphit #1c1c1e, Sekundär Papier #f4f3ef, Akzent Signalblau #2f6bff.
+  /* Palette (2026-12-16): Primär Graphit #1c1c1e, Sekundär Weiß #ffffff (strahlender Grund, auf Wunsch des Nutzers
+     statt Papier #f4f3ef – Papier lebt im App-Icon weiter), Akzent Signalblau #2f6bff.
      Contrast ratios below are WCAG 2.x, measured against the surfaces they sit on. */
 
-  /* Sekundär: paper surfaces, warm-neutral instead of slate */
-  --bg: #f4f3ef;
-  /* the sidebar sits one step darker than the paper ground */
-  --bg-side: #ecebe5;
-  --bg-muted: #e9e7e1;
-  --bg-hover: #e3e1da;
-  --bg-selected: #dbd8d0;
-  /* composer, popovers, cards, dialogs: a white sheet on the paper */
+  /* Sekundär: a bright white ground; the steps above it are warm-neutral greys, never slate */
+  --bg: #ffffff;
+  /* the sidebar sits one quiet step off the white */
+  --bg-side: #f7f7f5;
+  --bg-muted: #f1f0ec;
+  --bg-hover: #ebeae5;
+  --bg-selected: #e3e1db;
+  /* composer, popovers, cards, dialogs: white sheets, set off by line and shadow */
   --bg-raised: #ffffff;
-  --bg-inset: #eeece6;
-  --line: #dfdcd4;
-  --line-strong: #cbc7bd;
+  --bg-inset: #f5f4f1;
+  --line: #e5e3dd;
+  --line-strong: #d1cec6;
   /* outline of an off control (switch, field): 3.5:1 on the sidebar, 3.75:1 on paper, 4.2:1 on white */
   --line-control: #7f7c74;
 
@@ -147,7 +148,7 @@
   /* action button on the graphite toast */
   --on-ink-fill: rgba(255, 255, 255, 0.14);
   --on-ink-fill-hover: rgba(255, 255, 255, 0.22);
-  --viewer-bg: #ecebe5;
+  --viewer-bg: #f1f0ec;
   --skeleton: #e6e4dd;
   /* code sits on a lighter sheet than the paper */
   --code-bg: #faf9f6;

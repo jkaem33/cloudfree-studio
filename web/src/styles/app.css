@@ -726,9 +726,9 @@ textarea {
   margin-bottom: var(--s-3);
   container-type: inline-size;
 }
-/* Schmale Seitenleiste (Fenster um 800 px): „Studio“ würde in den ⌘-Knopf laufen. Sichtbar bleibt „Cloudfree“,
+/* Schmale Seitenleiste (Inhaltsbreite unter 210 px, z. B. Fenster um 1024 px; bei 1440 px sind es 223 px): „Studio“ würde in den ⌘-Knopf laufen. Sichtbar bleibt „Cloudfree“,
    vorgelesen wird weiter der volle Name (visuell versteckt statt display:none). */
-@container (max-width: 228px) {
+@container (max-width: 210px) {
   .brand__suffix {
     position: absolute;
     width: 1px;
