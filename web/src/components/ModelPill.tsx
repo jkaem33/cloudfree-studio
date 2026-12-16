@@ -142,6 +142,14 @@ function PillLabel({ text }: { text: string }) {
   }, [text])
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
+  // Fallback: in a hidden window or background tab neither rAF nor transitionend fire, and a stuck
+  // width would clip the new label ("Qwen3.6 · r"). Whatever happens, let go after the ease.
+  useEffect(() => {
+    if (width == null) return
+    const t = window.setTimeout(() => setWidth(null), 600)
+    return () => window.clearTimeout(t)
+  }, [width])
+
   // after the new text renders in the sizer, ease to its width
   useLayoutEffect(() => {
     if (width == null || !sizer.current || !measuring.current) return

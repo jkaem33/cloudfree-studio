@@ -13,6 +13,10 @@ Der Name „Cloudfree Studio“ gilt seit dem 16.12.2026 für alles Sichtbare (O
 
 ## Starten
 
+**Am einfachsten: die Mac-App.** `Cloudfree` liegt unter `/Programme` (bzw. `/Applications`). Öffnen startet den Server und zeigt Cloudfree Studio in einem eigenen Fenster, ⌘Q stoppt ihn wieder. Details, Bauen und Installieren: [`mac-app/README.md`](mac-app/README.md).
+
+Ohne App, im Terminal:
+
 1. Terminal öffnen und in den Repo-Ordner wechseln: `cd ~/Projekte/studio/website`
 2. Cloudfree Studio starten:
 
