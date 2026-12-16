@@ -1,9 +1,20 @@
-import { memo, useMemo, useState, type ReactNode } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Check, Copy, ImagePlus } from 'lucide-react'
+import type { ThemedToken } from 'shiki/core'
+import { Check, ChevronDown, Copy, Eye, FileText, ImagePlus } from 'lucide-react'
 import { copyText, cx } from './ui'
 import { splitMarkdownBlocks } from '../lib/markdownBlocks'
+import { cachedHighlight, highlight } from '../lib/highlight'
+import { mightHaveMath, normalizeMath } from '../lib/math'
+import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
+
+type Plugins = NonNullable<Options['remarkPlugins']>
+
+/** Code blocks longer than this fold to COLLAPSED_LINES once the answer is done. */
+const COLLAPSE_AT = 30
+const COLLAPSED_LINES = 16
+const PREVIEW_LANGS = new Set(['html', 'htm', 'xhtml', 'svg'])
 
 function textOf(node: ReactNode): string {
   if (node == null || typeof node === 'boolean') return ''
@@ -15,8 +26,68 @@ function textOf(node: ReactNode): string {
   return ''
 }
 
-function CodeBlock({ children, onUsePrompt }: { children?: ReactNode; onUsePrompt?: (text: string) => void }) {
+/** Coloured lines once Shiki and the grammar are loaded; null until then (plain text shows). */
+function useHighlight(code: string, lang: string | undefined, enabled: boolean): ThemedToken[][] | null {
+  const [state, setState] = useState<{ key: string; lines: ThemedToken[][] | null }>(() => ({
+    key: `${lang}\u0000${code}`,
+    lines: enabled ? cachedHighlight(code, lang) : null,
+  }))
+  const key = `${lang}\u0000${code}`
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    void highlight(code, lang).then((lines) => {
+      if (live) setState({ key, lines })
+    })
+    return () => {
+      live = false
+    }
+  }, [code, lang, enabled, key])
+  return enabled && state.key === key ? state.lines : null
+}
+
+/**
+ * HTML from an answer, shown in a fully sealed frame: `sandbox` without any allowance (no
+ * scripts, forms, popups, same-origin access), plus a CSP inside the document that forbids
+ * every network request. Inline styles and data: images still render.
+ */
+export function previewDocument(code: string): string {
+  const csp =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'"
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><style>html{font-family:-apple-system,system-ui,sans-serif;font-size:14px}body{margin:12px}</style>${code}`
+}
+
+function HtmlPreview({ code }: { code: string }) {
+  const srcDoc = useMemo(() => previewDocument(code), [code])
+  return (
+    <div className="md-code__preview">
+      <iframe
+        className="md-code__frame"
+        title="HTML-Vorschau"
+        sandbox=""
+        srcDoc={srcDoc}
+        referrerPolicy="no-referrer"
+        loading="lazy"
+      />
+      <p className="md-code__seal">Abgeschottet: ohne JavaScript, ohne Netzwerk, ohne Zugriff auf Studio.</p>
+    </div>
+  )
+}
+
+function CodeBlock({
+  children,
+  onUsePrompt,
+  live,
+}: {
+  children?: ReactNode
+  onUsePrompt?: (text: string) => void
+  /** The answer is still streaming: no colours, no folding, no preview yet. */
+  live: boolean
+}) {
   const [copied, setCopied] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [preview, setPreview] = useState(false)
+  const bodyId = useId()
   const child = Array.isArray(children) ? children[0] : children
   const className =
     child && typeof child === 'object' && 'props' in child ? ((child as { props: { className?: string } }).props.className ?? '') : ''
@@ -24,8 +95,18 @@ function CodeBlock({ children, onUsePrompt }: { children?: ReactNode; onUsePromp
   const code = textOf(children).replace(/\n$/, '')
   // a fence without a language is how Qwen hands over prose, above all image prompts: wrap it
   const prose = !lang || lang === 'text' || lang === 'plaintext' || lang === 'prompt'
+  const lines = useHighlight(code, lang, !live && !prose)
+  const lineCount = code ? code.split('\n').length : 0
+  const foldable = !live && lineCount > COLLAPSE_AT
+  const folded = foldable && !open
+  const canPreview =
+    !live && !!lang && (PREVIEW_LANGS.has(lang.toLowerCase()) || (lang.toLowerCase() === 'xml' && /<svg[\s>]/i.test(code)))
+
   return (
-    <div className={cx('md-code', prose && 'md-code--text')}>
+    <div
+      className={cx('md-code', prose && 'md-code--text', folded && !preview && 'is-folded')}
+      style={folded ? ({ '--fold-lines': COLLAPSED_LINES } as React.CSSProperties) : undefined}
+    >
       <div className="md-code__bar">
         <span className="md-code__lang">{prose ? 'Text' : lang}</span>
         <span className="md-code__actions">
@@ -33,6 +114,18 @@ function CodeBlock({ children, onUsePrompt }: { children?: ReactNode; onUsePromp
             <button type="button" className="md-code__btn md-code__btn--accent" onClick={() => onUsePrompt(code)}>
               <ImagePlus width={14} height={14} strokeWidth={1.75} aria-hidden />
               Im Bild-Modus verwenden
+            </button>
+          )}
+          {canPreview && (
+            <button
+              type="button"
+              className="md-code__btn"
+              aria-pressed={preview}
+              title={preview ? 'Vorschau an: Klick zeigt wieder den Code' : 'HTML abgeschottet anzeigen: ohne JavaScript, ohne Netzwerk'}
+              onClick={() => setPreview((p) => !p)}
+            >
+              <Eye width={14} height={14} strokeWidth={1.75} aria-hidden />
+              Vorschau
             </button>
           )}
           <button
@@ -50,19 +143,86 @@ function CodeBlock({ children, onUsePrompt }: { children?: ReactNode; onUsePromp
           </button>
         </span>
       </div>
-      <pre>{children}</pre>
+      {preview && canPreview ? (
+        <HtmlPreview code={code} />
+      ) : (
+        <>
+          <pre id={foldable ? bodyId : undefined}>
+            {lines ? (
+              <code className={cx(className, 'md-code__hl')}>
+                {lines.map((line, i) => (
+                  <span key={i} className="md-line">
+                    {line.map((t, j) => (
+                      <span
+                        key={j}
+                        style={{ color: t.color }}
+                        className={cx(!!((t.fontStyle ?? 0) & 1) && 'tok-i', !!((t.fontStyle ?? 0) & 2) && 'tok-b')}
+                      >
+                        {t.content}
+                      </span>
+                    ))}
+                    {i < lines.length - 1 ? '\n' : null}
+                  </span>
+                ))}
+              </code>
+            ) : (
+              children
+            )}
+          </pre>
+          {foldable && (
+            <button
+              type="button"
+              className="md-code__more"
+              aria-expanded={open}
+              aria-controls={bodyId}
+              onClick={() => setOpen((o) => !o)}
+            >
+              <ChevronDown width={14} height={14} strokeWidth={1.75} aria-hidden className="md-code__chev" />
+              {open ? 'Einklappen' : `Alle ${lineCount} Zeilen zeigen`}
+            </button>
+          )}
+        </>
+      )}
     </div>
   )
 }
 
-function makeComponents(onUsePrompt?: (text: string) => void): Components {
+function makeComponents(opts: {
+  onUsePrompt?: (text: string) => void
+  onPage?: (page: number) => void
+  pageLabel?: (page: number) => string
+  live: boolean
+}): Components {
+  const { onUsePrompt, onPage, pageLabel, live } = opts
   return {
-    pre: ({ children }) => <CodeBlock onUsePrompt={onUsePrompt}>{children}</CodeBlock>,
-    a: ({ href, children }) => (
-      <a href={href} target="_blank" rel="noopener noreferrer">
+    pre: ({ children }) => (
+      <CodeBlock onUsePrompt={onUsePrompt} live={live}>
         {children}
-      </a>
+      </CodeBlock>
     ),
+    a: ({ href, children }) => {
+      const page = pageFromHref(href)
+      if (page != null) {
+        if (!onPage) return <>{children}</>
+        return (
+          <button
+            type="button"
+            className="md-page"
+            onClick={() => onPage(page)}
+            title={pageLabel?.(page) ?? `Seite ${page} im Dokument zeigen`}
+            aria-label={pageLabel?.(page) ?? `Seite ${page} im Dokument zeigen`}
+          >
+            <FileText width={12} height={12} strokeWidth={2} aria-hidden />
+            {children}
+          </button>
+        )
+      }
+      return (
+        <a href={href} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      )
+    },
     table: ({ children }) => (
       <div className="md-table">
         <table>{children}</table>
@@ -72,13 +232,55 @@ function makeComponents(onUsePrompt?: (text: string) => void): Components {
   }
 }
 
-const plain = makeComponents()
-const remarkPlugins = [remarkGfm]
+/* ---------- KaTeX, loaded on first formula ---------- */
+
+type MathPlugins = { remark: Plugins; rehype: Plugins }
+let mathLoaded: MathPlugins | null = null
+let mathLoading: Promise<MathPlugins> | null = null
+
+function loadMath(): Promise<MathPlugins> {
+  mathLoading ??= import('../lib/mathPlugins').then((m) => {
+    mathLoaded = { remark: m.remarkMathPlugins, rehype: m.rehypeKatexPlugins }
+    return mathLoaded
+  })
+  mathLoading.catch(() => {
+    mathLoading = null
+  })
+  return mathLoading
+}
+
+function useMath(needed: boolean): MathPlugins | null {
+  const [plugins, setPlugins] = useState<MathPlugins | null>(mathLoaded)
+  useEffect(() => {
+    if (!needed || plugins) return
+    let live = true
+    loadMath()
+      .then((p) => live && setPlugins(p))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [needed, plugins])
+  return needed ? (plugins ?? mathLoaded) : null
+}
+
+const BASE_PLUGINS: Plugins = [remarkGfm]
+const NO_PLUGINS: Plugins = []
 
 /** One parsed piece of Markdown. Memoised on its text: finished blocks are not parsed again. */
-const Block = memo(function Block({ text, components }: { text: string; components: Components }) {
+const Block = memo(function Block({
+  text,
+  components,
+  remarkPlugins,
+  rehypePlugins,
+}: {
+  text: string
+  components: Components
+  remarkPlugins: Plugins
+  rehypePlugins: Plugins
+}) {
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} components={components} skipHtml>
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} skipHtml>
       {text}
     </ReactMarkdown>
   )
@@ -88,22 +290,42 @@ const Block = memo(function Block({ text, components }: { text: string; componen
  * Markdown from model output. No raw HTML is rendered (react-markdown default).
  * While `streaming`, the text is cut into top-level blocks and only the last one is parsed
  * again on each update; the finished answer is parsed in one piece.
+ * Code gets colours (Shiki) and formulas KaTeX, both loaded only when an answer needs them.
+ * With `onPage` (the chat has a PDF with `maxPage` pages), "(S. 3)" opens that page.
  */
 export const Markdown = memo(function Markdown({
   text,
   onUsePrompt,
   streaming = false,
+  onPage,
+  pageLabel,
+  maxPage = 0,
 }: {
   text: string
   onUsePrompt?: (text: string) => void
   streaming?: boolean
+  onPage?: (page: number) => void
+  /** Accessible name and tooltip of a page button, e.g. "Seite 3 in Mietvertrag.pdf zeigen". */
+  pageLabel?: (page: number) => string
+  maxPage?: number
 }) {
-  const components = useMemo(() => (onUsePrompt ? makeComponents(onUsePrompt) : plain), [onUsePrompt])
-  const blocks = useMemo(() => (streaming ? splitMarkdownBlocks(text) : [text]), [streaming, text])
+  const pages = onPage && maxPage > 0 ? maxPage : 0
+  const components = useMemo(
+    () => makeComponents({ onUsePrompt, onPage: pages ? onPage : undefined, pageLabel, live: streaming }),
+    [onUsePrompt, onPage, pageLabel, pages, streaming],
+  )
+  const math = useMath(mightHaveMath(text))
+  const remarkPlugins = useMemo<Plugins>(() => {
+    if (!math && !pages) return BASE_PLUGINS
+    return [...BASE_PLUGINS, ...(math ? math.remark : []), ...(pages ? [[remarkPageLinks, { maxPage: pages }]] : [])] as Plugins
+  }, [math, pages])
+  const rehypePlugins = math ? math.rehype : NO_PLUGINS
+  const source = math ? normalizeMath(text) : text
+  const blocks = useMemo(() => (streaming ? splitMarkdownBlocks(source) : [source]), [streaming, source])
   return (
     <div className="md">
       {blocks.map((b, i) => (
-        <Block key={i} text={b} components={components} />
+        <Block key={i} text={b} components={components} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
       ))}
     </div>
   )

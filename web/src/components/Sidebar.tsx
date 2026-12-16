@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, RotateCw, Sparkles, SquarePen, Trash2, X, Zap } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { CircleAlert, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Sparkles, SquarePen, Trash2, X, Zap } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, filterImages, integer, isActive, type GalleryFilter } from '../lib/format'
 import { SideJobs } from './Jobs'
 import { EngineSettings } from './EngineSettings'
 import { SecurityStatus } from './SecurityStatus'
+import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
 import { BetriebRow } from './Betrieb'
 import { ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, usePresence, useToast } from './ui'
 
@@ -113,16 +114,22 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
   const [deleting, setDeleting] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const deletingChat = chats.chats.find((c) => c.id === deleting)
+  const search = useChatSearch(mode === 'chat')
+  const resultsId = useId()
 
-  // fixed order Heute, Gestern, Diese Woche, Älter, newest first inside each; a chat with a
-  // broken date lands in "Älter" instead of opening a second group of that name
-  const groups = CHAT_GROUPS.map((label) => ({
-    label,
-    items: chats.chats
-      .filter((c) => chatGroup(c.updated_at) === label)
-      .sort((a, b) => dateValue(b.updated_at) - dateValue(a.updated_at)),
-  })).filter((g) => g.items.length > 0)
+  // "Angeheftet" first, then the fixed order Heute, Gestern, Diese Woche, Älter, newest first
+  // inside each; a chat with a broken date lands in "Älter" instead of opening a second group
+  const byDate = (a: { updated_at: string }, b: { updated_at: string }) => dateValue(b.updated_at) - dateValue(a.updated_at)
+  const pinned = chats.chats.filter((c) => c.pinned).sort(byDate)
+  const groups = [
+    { label: 'Angeheftet', items: pinned },
+    ...CHAT_GROUPS.map((label) => ({
+      label,
+      items: chats.chats.filter((c) => !c.pinned && chatGroup(c.updated_at) === label).sort(byDate),
+    })),
+  ].filter((g) => g.items.length > 0)
   const listLabel = chats.chatsLoaded && chats.chats.length === 0 ? 'chats-label' : undefined
+  const showSearch = chats.chatsLoaded && chats.chats.length > 0
 
   return (
     <>
@@ -137,92 +144,109 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
         </button>
       </div>
 
+      {showSearch && <SearchField search={search} resultsId={resultsId} />}
+
       {/* the date groups are the headings; the section label only frames the empty state */}
       {listLabel && (
         <h2 className="sidebar__label" id="chats-label">
           Chats
         </h2>
       )}
-      <div className="sidebar__list" aria-labelledby={listLabel} aria-label={listLabel ? undefined : 'Chats'}>
-        {!chats.chatsLoaded && !chats.chatsError && (
-          <div aria-hidden>
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className="chat-item chat-item--sk">
-                <div className="sk sk--line" style={{ width: `${78 - i * 11}%` }} />
-              </div>
-            ))}
-          </div>
-        )}
-        {chats.chatsError && !chats.chatsLoaded && (
-          <div className="sidebar__error">
-            <span>Chats nicht geladen.</span>
-            <button type="button" className="link-btn" onClick={() => chats.reloadChats()}>
-              <RotateCw width={13} height={13} aria-hidden /> Erneut
-            </button>
-          </div>
-        )}
-        {chats.chatsLoaded && chats.chats.length === 0 && (
-          <p className="sidebar__empty">Noch keine Chats. Deine Unterhaltungen erscheinen hier.</p>
-        )}
-        <BrokenChats />
-        {groups.map((g) => (
-          <section key={g.label} className="chat-group" aria-label={g.label}>
-            <h3 className="chat-group__label">{g.label}</h3>
-            <div role="list">
-              {g.items.map((c) => {
-                const isOn = mode === 'chat' && c.id === chats.activeId
-                if (renaming === c.id)
-                  return (
-                    <RenameRow
-                      key={c.id}
-                      initial={c.title}
-                      onDone={async (title) => {
-                        setRenaming(null)
-                        if (title && title !== c.title) {
-                          try {
-                            await chats.rename(c.id, title)
-                          } catch (err) {
-                            toast(`Umbenennen fehlgeschlagen: ${errorText(err)}`, 'error')
-                          }
-                        }
-                      }}
-                    />
-                  )
-                return (
-                  <div key={c.id} role="listitem" className={cx('chat-item', isOn && 'is-on', menuFor === c.id && 'has-menu')}>
-                    <a
-                      href={`/chat/${encodeURIComponent(c.id)}`}
-                      className="chat-item__main"
-                      aria-current={isOn ? 'page' : undefined}
-                      title={`${c.title || 'Neuer Chat'} · ${chatDate(c.updated_at)}`}
-                      onClick={(e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
-                        e.preventDefault()
-                        onSelectChat(c.id)
-                      }}
-                    >
-                      <span className="chat-item__title">{c.title || 'Neuer Chat'}</span>
-                    </a>
-                    <ChatMenu
-                      open={menuFor === c.id}
-                      onToggle={(o) => setMenuFor(o ? c.id : null)}
-                      title={c.title}
-                      onRename={() => {
-                        setMenuFor(null)
-                        setRenaming(c.id)
-                      }}
-                      onDelete={() => {
-                        setMenuFor(null)
-                        setDeleting(c.id)
-                      }}
-                    />
-                  </div>
-                )
-              })}
+      {search.active && showSearch ? (
+        <div className="sidebar__list" aria-label="Suchergebnisse">
+          <SearchResults search={search} id={resultsId} activeId={mode === 'chat' ? chats.activeId : null} onOpen={onSelectChat} />
+        </div>
+      ) : (
+        <div className="sidebar__list" aria-labelledby={listLabel} aria-label={listLabel ? undefined : 'Chats'}>
+          {!chats.chatsLoaded && !chats.chatsError && (
+            <div aria-hidden>
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="chat-item chat-item--sk">
+                  <div className="sk sk--line" style={{ width: `${78 - i * 11}%` }} />
+                </div>
+              ))}
             </div>
-          </section>
-        ))}
-      </div>
+          )}
+          {chats.chatsError && !chats.chatsLoaded && (
+            <div className="sidebar__error">
+              <span>Chats nicht geladen.</span>
+              <button type="button" className="link-btn" onClick={() => chats.reloadChats()}>
+                <RotateCw width={13} height={13} aria-hidden /> Erneut
+              </button>
+            </div>
+          )}
+          {chats.chatsLoaded && chats.chats.length === 0 && (
+            <p className="sidebar__empty">Noch keine Chats. Deine Unterhaltungen erscheinen hier.</p>
+          )}
+          <BrokenChats />
+          {groups.map((g) => (
+            <section key={g.label} className="chat-group" aria-label={g.label}>
+              <h3 className="chat-group__label">{g.label}</h3>
+              <div role="list">
+                {g.items.map((c) => {
+                  const isOn = mode === 'chat' && c.id === chats.activeId
+                  if (renaming === c.id)
+                    return (
+                      <RenameRow
+                        key={c.id}
+                        initial={c.title}
+                        onDone={async (title) => {
+                          setRenaming(null)
+                          if (title && title !== c.title) {
+                            try {
+                              await chats.rename(c.id, title)
+                            } catch (err) {
+                              toast(`Umbenennen fehlgeschlagen: ${errorText(err)}`, 'error')
+                            }
+                          }
+                        }}
+                      />
+                    )
+                  return (
+                    <div key={c.id} role="listitem" className={cx('chat-item', isOn && 'is-on', menuFor === c.id && 'has-menu')}>
+                      <a
+                        href={`/chat/${encodeURIComponent(c.id)}`}
+                        className="chat-item__main"
+                        aria-current={isOn ? 'page' : undefined}
+                        title={`${c.title || 'Neuer Chat'} · ${chatDate(c.updated_at)}`}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+                          e.preventDefault()
+                          onSelectChat(c.id)
+                        }}
+                      >
+                        <span className="chat-item__title">{c.title || 'Neuer Chat'}</span>
+                      </a>
+                      <ChatMenu
+                        open={menuFor === c.id}
+                        onToggle={(o) => setMenuFor(o ? c.id : null)}
+                        title={c.title}
+                        pinned={!!c.pinned}
+                        onPin={async () => {
+                          setMenuFor(null)
+                          try {
+                            await chats.setPinned(c.id, !c.pinned)
+                          } catch (err) {
+                            toast(`${c.pinned ? 'Lösen' : 'Anheften'} fehlgeschlagen: ${errorText(err)}`, 'error')
+                          }
+                        }}
+                        onRename={() => {
+                          setMenuFor(null)
+                          setRenaming(c.id)
+                        }}
+                        onDelete={() => {
+                          setMenuFor(null)
+                          setDeleting(c.id)
+                        }}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
 
       <ConfirmDialog
         open={!!deleting}
@@ -307,18 +331,22 @@ function ImageNav({ onNewImage, filter, onFilter, onShowJob }: Props) {
   )
 }
 
-const MENU_H = 88
+const MENU_H = 124
 
 function ChatMenu({
   open,
   onToggle,
   title,
+  pinned,
+  onPin,
   onRename,
   onDelete,
 }: {
   open: boolean
   onToggle: (open: boolean) => void
   title: string
+  pinned: boolean
+  onPin: () => void
   onRename: () => void
   onDelete: () => void
 }) {
@@ -406,6 +434,14 @@ function ChatMenu({
           data-closing={closing || undefined}
           style={place.up ? { bottom: window.innerHeight - place.top, right: place.right } : { top: place.top, right: place.right }}
         >
+          <button type="button" role="menuitem" className="menu__item" onClick={onPin}>
+            {pinned ? (
+              <PinOff width={15} height={15} strokeWidth={1.75} aria-hidden />
+            ) : (
+              <Pin width={15} height={15} strokeWidth={1.75} aria-hidden />
+            )}{' '}
+            {pinned ? 'Nicht mehr anheften' : 'Anheften'}
+          </button>
           <button type="button" role="menuitem" className="menu__item" onClick={onRename}>
             <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /> Umbenennen
           </button>

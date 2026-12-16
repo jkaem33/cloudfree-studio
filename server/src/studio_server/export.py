@@ -45,8 +45,23 @@ class _Sink:
         return out
 
 
+def document_label(doc: dict[str, Any]) -> str:
+    """„Mietvertrag.pdf (12 Seiten)“ für Markdown-Export und Kopie."""
+    name = str(doc.get("name") or "Dokument")
+    total = doc.get("pages_total")
+    if doc.get("kind") == "pdf" and isinstance(total, int):
+        return f"{name} ({total} {'Seite' if total == 1 else 'Seiten'})"
+    return name
+
+
 def chat_markdown(chat: dict[str, Any]) -> str:
     lines = [f"# {chat.get('title') or 'Chat'}", ""]
+    summary = chat.get("summary")
+    if isinstance(summary, str) and summary.strip():
+        origin = (chat.get("summary_of") or {}).get("title") or "einem früheren Chat"
+        lines.append(f"> Fortsetzung von „{origin}“. Zusammenfassung:")
+        lines.extend(f"> {ln}" if ln else ">" for ln in summary.strip().split("\n"))
+        lines.append("")
     for m in chat.get("messages") or []:
         role = m.get("role")
         if role not in ("user", "assistant"):
@@ -55,10 +70,17 @@ def chat_markdown(chat: dict[str, Any]) -> str:
         stamp = m.get("created_at") or ""
         lines.append(f"## {who}{' · ' + stamp if stamp else ''}")
         lines.append("")
+        docs = [d for d in m.get("documents") or [] if isinstance(d, dict)]
+        if docs:
+            lines.append("_Angehängt: " + ", ".join(document_label(d) for d in docs) + "_")
+            lines.append("")
         lines.append((m.get("content") or "").rstrip())
         if m.get("interrupted"):
             lines.append("")
             lines.append("_(Abgebrochen)_")
+        elif (m.get("stats") or {}).get("finish_reason") == "length":
+            lines.append("")
+            lines.append("_(Antwort gekürzt)_")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 

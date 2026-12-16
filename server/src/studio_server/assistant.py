@@ -22,12 +22,14 @@ import threading
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Callable, ContextManager
+from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager
 
+from .chatkontext import ChatContext, history_key
 from .chats import ChatStore
+from .dokumente import estimate_tokens, message_text, prompt_chars
 from .config import MODEL_NAME
 from .events import sse
-from .llm import PROMPT_HELPER_SYSTEM, LLMService
+from .llm import CONTEXT_LIMIT, PROMPT_HELPER_SYSTEM, CacheUse, LLMService, max_tokens_for
 from .workbench import Holder, Workbench
 
 WAITING_REFRESH_SECONDS = 5.0
@@ -35,6 +37,24 @@ WAITING_REFRESH_SECONDS = 5.0
 PARTIAL_SAVE_SECONDS = 3.0
 # So lange lässt sich eine beendete Antwort noch fortsetzen (Ereignisse bis „done“)
 RESUME_KEEP_SECONDS = 300.0
+# „Zusammenfassen und neu weiter“: Auftrag an Qwen (als letzte Nutzer-Nachricht, damit der
+# Prompt-Cache des Chats greift) und Länge der Zusammenfassung
+SUMMARY_INSTRUCTION = (
+    "Fasse unser bisheriges Gespräch für eine Fortsetzung in einem neuen Chat zusammen. "
+    "Halte fest, worum es geht, wichtige Fakten, Zahlen, Namen und Entscheidungen, offene Fragen "
+    "und was ich als Nächstes vorhatte. Schreib knapp in Stichpunkten auf Deutsch, höchstens "
+    "300 Wörter, ohne Einleitung und ohne Schlusssatz."
+)
+SUMMARY_MAX_TOKENS = 2048
+FULL_DETAIL = (
+    "Dieser Chat ist voll ({limit} Token). Fass ihn zusammen und mach in einem neuen Chat weiter."
+)
+DOCS_TOO_BIG_DETAIL = (
+    "Das passt nicht mehr in diesen Chat: Die Dokumente brauchen ≈ {need}k Token, frei sind ≈ {free}k. "
+    "Starte für die Dokumente einen neuen Chat."
+)
+# Kleiner Puffer zusätzlich zu Grundanweisung, Notizen und Antwortbudget, wenn Dokumente dazukommen
+DOCS_RESERVE_TOKENS = 1024
 
 log = logging.getLogger("studio.assistant")
 
@@ -59,7 +79,7 @@ class RunReader:
 
 @dataclass
 class Run:
-    kind: str  # "chat" | "prompt"
+    kind: str  # "chat" | "prompt" | "summary"
     chat_id: str | None = None
     id: str = field(default_factory=lambda: secrets.token_hex(6))
     stop: threading.Event = field(default_factory=threading.Event)
@@ -153,8 +173,17 @@ class Assistant:
         on_stats: Callable[[str, dict[str, Any]], None] | None = None,
         partial_save_seconds: float = PARTIAL_SAVE_SECONDS,
         load_gate: Callable[[], str | None] | None = None,
+        context: ChatContext | None = None,
+        on_first_answer: Callable[[str], None] | None = None,
     ) -> None:
         self.llm = llm
+        # Grundanweisung, Persona, Notizen (None: Qwen bekommt keine Systemnachricht)
+        self.context = context
+        # Nach der ersten Antwort eines Chats (für den KI-Titel)
+        self.on_first_answer = on_first_answer
+        # „Zusammenfassen und neu weiter“ (nicht in chat_runs: sonst hielte die Oberfläche
+        # die Zusammenfassung für eine neue Antwort in diesem Chat)
+        self.summary_runs: dict[str, Run] = {}
         # Grund, warum Qwen gerade nicht laden darf (scripts/engine-pruefen.sh rechnet), sonst None
         self.load_gate = load_gate
         self.workbench = workbench
@@ -172,6 +201,15 @@ class Assistant:
 
     def is_generating(self, chat_id: str) -> bool:
         return chat_id in self.chat_runs
+
+    def is_summarizing(self, chat_id: str) -> bool:
+        return chat_id in self.summary_runs
+
+    def _check_free(self, chat_id: str) -> None:
+        if chat_id in self.chat_runs:
+            raise AssistantError(409, "In diesem Chat läuft bereits eine Antwort.")
+        if chat_id in self.summary_runs:
+            raise AssistantError(409, "Qwen fasst diesen Chat gerade zusammen.")
 
     def find_run(self, chat_id: str, run_id: str | None = None) -> Run | None:
         """Lauf zum Fortsetzen: der laufende oder ein eben beendeter dieses Chats.
@@ -204,20 +242,86 @@ class Assistant:
             if run.finished_at is not None and now - run.finished_at > self.resume_keep_seconds:
                 del self._recent[rid]
 
+    # ---- Verlauf für Qwen ---------------------------------------------------
+    @staticmethod
+    def _history(chat: dict[str, Any]) -> list[dict[str, str]]:
+        # angehängte Dokumente stehen vor der eigenen Frage (mit Seitenmarken)
+        return [
+            {"role": m["role"], "content": message_text(m)}
+            for m in chat.get("messages") or []
+            if m.get("role") in ("user", "assistant") and m.get("content")
+        ]
+
+    def _system(self, chat: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
+        if self.context is None:
+            return [], ""
+        try:
+            text, key = self.context.build(chat)
+        except Exception:  # noqa: BLE001 - ohne Grundanweisung antworten ist besser als gar nicht
+            log.exception("Grundanweisung ließ sich nicht zusammensetzen")
+            return [], ""
+        return ([{"role": "system", "content": text}] if text else []), key
+
+    @staticmethod
+    def context_tokens(chat: dict[str, Any]) -> int | None:
+        """Token im Kontext nach der letzten Antwort (aus deren Messwerten), sonst None."""
+        for m in reversed(chat.get("messages") or []):
+            if m.get("role") != "assistant":
+                continue
+            stats = m.get("stats") or {}
+            value = stats.get("context_tokens")
+            if value is None and stats.get("prompt_tokens") is not None:
+                value = int(stats.get("prompt_tokens") or 0) + int(stats.get("tokens") or 0)
+            if value:
+                return int(value)
+        return None
+
+    def _estimate_history(self, chat: dict[str, Any]) -> int:
+        """Grobe Token-Zahl des Verlaufs, solange es noch keine gemessene gibt."""
+        return estimate_tokens(sum(len(m["content"]) for m in self._history(chat)))
+
     # ---- Start ------------------------------------------------------------
-    def start_chat(self, chat_id: str, content: str, thinking: bool) -> Run:
-        if chat_id in self.chat_runs:
-            raise AssistantError(409, "In diesem Chat läuft bereits eine Antwort.")
+    def start_chat(
+        self,
+        chat_id: str,
+        content: str,
+        thinking: bool,
+        profile: str | None = None,
+        documents: list[dict[str, Any]] | None = None,
+    ) -> Run:
+        self._check_free(chat_id)
         chat = self.chats.get(chat_id)
         if chat is None:
             raise AssistantError(404, "Chat nicht gefunden.")
-        self.chats.append(chat_id, {"role": "user", "content": content, "thinking_requested": thinking})
-        return self._start_chat_run(chat_id, thinking)
+        used = self.context_tokens(chat)
+        if used is not None and used >= CONTEXT_LIMIT:
+            raise AssistantError(409, FULL_DETAIL.format(limit=f"{CONTEXT_LIMIT // 1024}k"))
+        if documents:
+            # Lange Dokumente: vorher prüfen, ob sie samt Antwort noch in den Kontext passen
+            need = estimate_tokens(prompt_chars(documents) + len(content))
+            if used is not None:
+                # gemessen: enthält Grundanweisung und Notizen schon
+                base = used
+            else:
+                system, _ = self._system(chat)
+                base = self._estimate_history(chat) + estimate_tokens(sum(len(m["content"]) for m in system))
+            # Platz für die ganze Antwort (8k, mit Denken 16k) plus Puffer
+            free = CONTEXT_LIMIT - base - max_tokens_for(thinking) - DOCS_RESERVE_TOKENS
+            if need > free:
+                raise AssistantError(
+                    409, DOCS_TOO_BIG_DETAIL.format(need=max(1, round(need / 1000)), free=max(0, free // 1000))
+                )
+        msg: dict[str, Any] = {"role": "user", "content": content, "thinking_requested": thinking}
+        if profile:
+            msg["profile"] = profile
+        if documents:
+            msg["documents"] = documents
+        self.chats.append(chat_id, msg)
+        return self._start_chat_run(chat_id, thinking, profile)
 
-    def start_regenerate(self, chat_id: str, thinking: bool | None = None) -> Run:
+    def start_regenerate(self, chat_id: str, thinking: bool | None = None, profile: str | None = None) -> Run:
         """„Neu erzeugen“: Antworten nach der letzten eigenen Nachricht ersetzen."""
-        if chat_id in self.chat_runs:
-            raise AssistantError(409, "In diesem Chat läuft bereits eine Antwort.")
+        self._check_free(chat_id)
         if self.chats.get(chat_id) is None:
             raise AssistantError(404, "Chat nicht gefunden.")
         last_user = self.chats.truncate_after_last_user(chat_id)
@@ -225,26 +329,139 @@ class Assistant:
             raise AssistantError(409, "In diesem Chat gibt es noch keine Frage, die sich neu beantworten ließe.")
         if thinking is None:
             thinking = bool(last_user.get("thinking_requested"))
-        return self._start_chat_run(chat_id, thinking)
+        if profile is None:
+            profile = last_user.get("profile")
+        return self._start_chat_run(chat_id, thinking, profile)
 
-    def _start_chat_run(self, chat_id: str, thinking: bool) -> Run:
+    def start_edit(
+        self, chat_id: str, message_id: str, content: str, thinking: bool | None = None, profile: str | None = None
+    ) -> Run:
+        """Eigene Nachricht bearbeiten: sie ändert sich, alles danach wird neu beantwortet."""
+        self._check_free(chat_id)
         chat = self.chats.get(chat_id)
         if chat is None:
             raise AssistantError(404, "Chat nicht gefunden.")
-        messages = [
-            {"role": m["role"], "content": m["content"]}
-            for m in chat["messages"]
-            if m.get("role") in ("user", "assistant") and m.get("content")
-        ]
+        old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
+        if old is None or old.get("role") != "user":
+            raise AssistantError(404, "Diese Nachricht gibt es nicht (mehr).")
+        if thinking is None:
+            thinking = bool(old.get("thinking_requested"))
+        if profile is None:
+            profile = old.get("profile")
+        extra: dict[str, Any] = {"thinking_requested": thinking}
+        if profile:
+            extra["profile"] = profile
+        if self.chats.replace_user_message(chat_id, message_id, content, extra) is None:
+            raise AssistantError(404, "Diese Nachricht gibt es nicht (mehr).")
+        return self._start_chat_run(chat_id, thinking, profile)
+
+    def start_continue(self, chat_id: str) -> Run:
+        """„Weiter“: eine an der Längengrenze gekürzte letzte Antwort fortsetzen."""
+        self._check_free(chat_id)
+        chat = self.chats.get(chat_id)
+        if chat is None:
+            raise AssistantError(404, "Chat nicht gefunden.")
+        msgs = chat["messages"]
+        last = msgs[-1] if msgs else None
+        if last is None or last.get("role") != "assistant" or (last.get("stats") or {}).get("finish_reason") != "length":
+            raise AssistantError(409, "Hier gibt es keine gekürzte Antwort, die Qwen fortsetzen könnte.")
+        used = self.context_tokens(chat)
+        if used is not None and used >= CONTEXT_LIMIT:
+            raise AssistantError(409, FULL_DETAIL.format(limit=f"{CONTEXT_LIMIT // 1024}k"))
+        last_user = next((m for m in reversed(msgs[:-1]) if m.get("role") == "user"), None)
+        thinking = bool(last.get("thinking")) or bool((last_user or {}).get("thinking_requested"))
+        profile = (last_user or {}).get("profile")
+        return self._start_chat_run(chat_id, thinking, profile, mode="continue")
+
+    def start_summary(self, chat_id: str) -> Run:
+        """„Zusammenfassen und neu weiter“: Qwen fasst zusammen, Studio legt einen neuen Chat an."""
+        self._check_free(chat_id)
+        chat = self.chats.get(chat_id)
+        if chat is None:
+            raise AssistantError(404, "Chat nicht gefunden.")
+        history = self._history(chat)
+        if not any(m["role"] == "assistant" for m in history):
+            raise AssistantError(409, "Hier gibt es noch nichts zusammenzufassen.")
+        system, system_key = self._system(chat)
+        messages = [*system, *history, {"role": "user", "content": SUMMARY_INSTRUCTION}]
+        cache = CacheUse(
+            chat_id=chat_id,
+            key=history_key(system_key, history),
+            append_user=SUMMARY_INSTRUCTION,
+            thinking=False,
+        )
+        run = Run(kind="summary", chat_id=chat_id)
+        self.summary_runs[chat_id] = run
+        old_title = chat.get("title") or "Chat"
+
+        def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
+            if stats.get("finish_reason") == "stopped":
+                return {"chat": None}
+            summary = answer.strip()
+            if not summary:
+                raise RuntimeError("Qwen hat keine Zusammenfassung geschrieben.")
+            new = self.chats.create(
+                f"{old_title} · Fortsetzung",
+                persona_id=chat.get("persona_id"),
+                summary=summary,
+                summary_of={"id": chat_id, "title": old_title},
+            )
+            self.chats.patch(chat_id, {"continued_in": {"id": new["id"], "title": new["title"]}})
+            return {"chat": {"id": new["id"], "title": new["title"], "updated_at": new["updated_at"]}}
+
+        self._spawn(
+            run, messages, False, finish, profile="praezise", cache=cache, max_tokens=SUMMARY_MAX_TOKENS
+        )
+        return run
+
+    def _start_chat_run(self, chat_id: str, thinking: bool, profile: str | None = None, mode: str = "answer") -> Run:
+        chat = self.chats.get(chat_id)
+        if chat is None:
+            raise AssistantError(404, "Chat nicht gefunden.")
+        history = self._history(chat)
+        system, system_key = self._system(chat)
+        cache: CacheUse | None = None
+        prefix = ""
+        prefix_thinking = False
+        cont: dict[str, Any] | None = None
+        if mode == "continue":
+            cont = chat["messages"][-1]
+            if history and history[-1]["role"] == "assistant" and history[-1]["content"] == cont.get("content"):
+                history = history[:-1]
+            old_answer = cont.get("content") or ""
+            old_thought = cont.get("thinking") or ""
+            if thinking:
+                prefix = old_thought + ("\n</think>\n\n" + old_answer if old_answer else "")
+                prefix_thinking = not old_answer
+            else:
+                prefix = old_answer
+        elif history and history[-1]["role"] == "user":
+            cache = CacheUse(
+                chat_id=chat_id,
+                key=history_key(system_key, history[:-1]) if len(history) > 1 else None,
+                append_user=history[-1]["content"],
+                thinking=thinking,
+            )
+        messages = [*system, *history]
         run = Run(kind="chat", chat_id=chat_id)
         self.chat_runs[chat_id] = run
-        partial_id: str | None = None
+        partial_id: str | None = cont.get("id") if cont else None
+        old_answer = (cont.get("content") or "") if cont else ""
+        old_thought = (cont.get("thinking") or "") if cont else ""
+        commit_key: str | None = None
+
+        def joined(answer: str, thought: str) -> tuple[str, str]:
+            """Beim „Weiter“ hängt der neue Text an die gespeicherte Antwort."""
+            if cont is None:
+                return answer, thought
+            return old_answer + answer, old_thought + thought
 
         def save_partial(answer: str, thought: str) -> None:
             """Teilantwort sichern; nach einem Absturz steht sie als „Abgebrochen“ da."""
             nonlocal partial_id
             if not answer.strip() and not thought.strip():
                 return
+            answer, thought = joined(answer, thought)
             try:
                 if partial_id is None:
                     msg = self.chats.append(
@@ -260,7 +477,8 @@ class Assistant:
         def interrupted(answer: str, thought: str, error: str | None) -> None:
             """Antwort brach ab (Fehler, Server endet): Teil behalten und markieren."""
             save_partial(answer, thought)
-            if partial_id is None:
+            if partial_id is None or cont is not None:
+                # Beim „Weiter“ bleibt die Antwort gekürzt (mit dem neuen Teil): „Weiter“ geht erneut
                 return
             patch: dict[str, Any] = {"interrupted": True}
             if error:
@@ -271,24 +489,72 @@ class Assistant:
                 log.exception("Abgebrochene Antwort konnte nicht markiert werden")
 
         def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
+            nonlocal commit_key
+            if cont is not None and not answer and not thought:
+                # „Weiter“ ohne neuen Text (gestoppt, bevor Qwen schrieb): Antwort bleibt, wie sie war
+                return {"message": self.chats.update_message(chat_id, cont["id"], {}) if cont.get("id") else cont}
+            cut = stats.get("finish_reason") == "length"
+            if cont is None:
+                # Gekürzt: Leerzeichen am Ende behalten, sonst klebt „Weiter“ Wörter zusammen
+                answer = answer.lstrip() if cut else answer.strip()
+                thought = thought.strip()
+                if not answer and not thought:
+                    if partial_id is not None:
+                        self.chats.remove_message(chat_id, partial_id)
+                    return {"message": None}
+            else:
+                answer, thought = joined(answer, thought)
+                if not cut:
+                    answer = answer.rstrip()
+                    thought = thought.rstrip()
+                prev = cont.get("stats") or {}
+                stats = {
+                    **stats,
+                    "tokens": int(prev.get("tokens") or 0) + int(stats.get("tokens") or 0),
+                    "seconds": round(float(prev.get("seconds") or 0) + float(stats.get("seconds") or 0), 2),
+                    "continued": int(prev.get("continued") or 0) + 1,
+                }
             fields = {
                 "content": answer,
                 "thinking": thought or None,
                 "stats": stats,
                 "stopped": stats.get("finish_reason") == "stopped",
             }
-            if not answer and not thought:
-                if partial_id is not None:
-                    self.chats.remove_message(chat_id, partial_id)
-                return {"message": None}
+            msg = None
             if partial_id is not None:
                 msg = self.chats.update_message(chat_id, partial_id, fields, drop=("partial", "interrupted"))
-                if msg is not None:
-                    return {"message": msg}
-            msg = self.chats.append(chat_id, {"role": "assistant", **fields})
-            return {"message": msg}
+            if msg is None:
+                msg = self.chats.append(chat_id, {"role": "assistant", **fields})
+            if cache is not None and msg is not None and answer and stats.get("finish_reason") != "stopped":
+                # Der Cache enthält jetzt Verlauf + diese Antwort: für die nächste Nachricht bestätigen.
+                # Nach „Stopp“ nicht: Das Backend hat dann womöglich mehr Token gesehen als
+                # gespeichert wurden; die nächste Nachricht rechnet lieber kalt neu.
+                commit_key = history_key(system_key, [*history, {"role": "assistant", "content": answer}])
+            if cont is None and msg is not None and self.on_first_answer is not None:
+                if sum(1 for m in history if m["role"] == "user") == 1 and chat.get("auto_title", True):
+                    try:
+                        self.on_first_answer(chat_id)
+                    except Exception:  # noqa: BLE001
+                        log.exception("KI-Titel ließ sich nicht anstoßen")
+            return {"message": msg, "_stats": stats}
 
-        self._spawn(run, messages, thinking, finish, save_partial=save_partial, interrupted=interrupted)
+        async def after() -> None:
+            if commit_key is not None:
+                await self.llm.commit_cache(chat_id, commit_key)
+
+        self._spawn(
+            run,
+            messages,
+            thinking,
+            finish,
+            save_partial=save_partial,
+            interrupted=interrupted,
+            profile=profile,
+            cache=cache,
+            prefix=prefix,
+            prefix_thinking=prefix_thinking,
+            after=after,
+        )
         return run
 
     def start_prompt_helper(self, idea: str) -> Run:
@@ -307,7 +573,14 @@ class Assistant:
     def stop_chat(self, chat_id: str) -> bool:
         run = self.chat_runs.get(chat_id)
         if run is None:
-            return False
+            summary = self.summary_runs.get(chat_id)
+            if summary is None:
+                return False
+            summary.request_stop()
+            if summary.phase != "generating":
+                # Lädt noch oder wartet auf die Werkbank: Der Chat ist sofort wieder frei
+                del self.summary_runs[chat_id]
+            return True
         run.request_stop()
         if run.phase != "generating":
             # Wartet noch auf die Werkbank oder lädt das Modell: Diese Antwort
@@ -335,12 +608,13 @@ class Assistant:
         *,
         save_partial: Callable[[str, str], None] | None = None,
         interrupted: Callable[[str, str, str | None], None] | None = None,
+        **gen: Any,
     ) -> None:
         # Modell ab sofort für diese Antwort halten (auch während sie auf die Werkbank
         # wartet), bis die Aufgabe endet: so lange kein Entladen nach Leerlauf oder per Knopf.
         hold = self.llm.in_use()
         hold.__enter__()
-        task = asyncio.create_task(self._run(run, messages, thinking, finish, save_partial, interrupted))
+        task = asyncio.create_task(self._run(run, messages, thinking, finish, save_partial, interrupted, **gen))
         run.task = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -377,7 +651,18 @@ class Assistant:
         # Sperre kam an, bevor der Abbruch wirkte: weiterreichen
         self.workbench.release()
 
-    async def _run(self, run: Run, messages, thinking: bool, finish, save_partial=None, interrupted=None) -> None:
+    async def _run(
+        self,
+        run: Run,
+        messages,
+        thinking: bool,
+        finish,
+        save_partial=None,
+        interrupted=None,
+        *,
+        after: Callable[[], Awaitable[None]] | None = None,
+        **gen: Any,
+    ) -> None:
         holder = Holder(kind="text", label="Eine andere Antwort wird gerade erzeugt.")
         refresher: asyncio.Task | None = None
         acquired = False
@@ -456,7 +741,7 @@ class Assistant:
             stats: dict[str, Any] = {}
             last_save = time.monotonic()
             dirty = False
-            async for kind, data in self.llm.generate(messages, thinking, run.stop):
+            async for kind, data in self.llm.generate(messages, thinking, run.stop, **gen):
                 if kind == "thinking":
                     thought.append(data)
                     run.emit("thinking", {"text": data})
@@ -471,8 +756,14 @@ class Assistant:
                     save_partial("".join(answer), "".join(thought))
                     last_save = time.monotonic()
                     dirty = False
-            result = finish("".join(answer).strip(), "".join(thought).strip(), stats)
-            run.emit("done", {"stats": stats, **result})
+            result = finish("".join(answer), "".join(thought), stats)
+            # „Weiter“: die Oberfläche bekommt die zusammengeführten Messwerte der ganzen Antwort
+            run.emit("done", {"stats": result.pop("_stats", stats), **result})
+            if after is not None:
+                try:
+                    await after()
+                except Exception:  # noqa: BLE001
+                    log.exception("Nacharbeit der Antwort fehlgeschlagen")
             if self.on_stats is not None and stats:
                 try:
                     measured = {**stats, "loaded_model": loaded_now}
@@ -503,6 +794,8 @@ class Assistant:
             run.finished = True
             if run.chat_id and self.chat_runs.get(run.chat_id) is run:
                 del self.chat_runs[run.chat_id]
+            if run.chat_id and self.summary_runs.get(run.chat_id) is run:
+                del self.summary_runs[run.chat_id]
             run.close()
             self._remember(run)
 

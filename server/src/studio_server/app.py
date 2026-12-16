@@ -18,7 +18,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .assistant import Assistant, AssistantError
 from .betrieb import ENGINE_CHECK_LOCK, Betrieb, KeepAwake, folder_size
+from .chatkontext import PROFILES, ChatContext, ContextError
 from .chats import ChatStore
+from .chatsuche import QUERY_MAX, ChatSearch
+from .dokumente import (
+    EXTRACT_TIMEOUT,
+    MAX_DOCS_PER_MESSAGE,
+    MAX_UPLOAD_BYTES,
+    DocumentError,
+    DocumentStore,
+    extract_isolated,
+    find_in_chat,
+    public as public_document,
+    public_message,
+)
 from .config import MODEL_NAME, Settings, load_settings
 from .diagnose import Metrics, versions
 from .engine import (
@@ -37,9 +50,10 @@ from .images import ImageStore
 from .integrity import ModelManifest
 from .jobs import FAILED, MAX_SEED, JobError, JobManager
 from .protokoll import ErrorRing, attach, detach
-from .llm import LLMBackend, LLMBusy, LLMService, MlxBackend
+from .helfer import HELPER_MEMORY_BYTES, HELPER_MODEL_FOLDER, HelperBackend, HelperService, SubprocessHelper, TitleWriter
+from .llm import CONTEXT_LIMIT, CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, MlxBackend
 from .netwatch import NetWatch
-from .security import LocalOnlyMiddleware
+from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware
 from .timing import Timing
 from .workbench import Workbench
 
@@ -48,29 +62,80 @@ SSE_PING_SECONDS = 15
 # Gesundheitsprüfung der Hintergrundaufgaben (Worker & Co.)
 HEALTH_SECONDS = 30.0
 RESTART_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
+# So oft räumt Studio nie gesendete Dokument-Ablagen weg (älter als 24 h)
+DOC_PRUNE_SECONDS = 3600.0
 # Belegung der Ordner (für die Diagnose) höchstens so oft neu messen
 USAGE_CACHE_SECONDS = 60.0
 
 log = logging.getLogger("studio.app")
 
+# Dokumente im Chat: der Upload darf größer sein als normale Anfragen
+DOC_UPLOAD_PATH = "/api/dokumente"
+if not any(prefix == DOC_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
+    PATH_BODY_LIMITS.append((DOC_UPLOAD_PATH, MAX_UPLOAD_BYTES + 64 * 1024))
+# Wenn nur ein Dokument ohne Text gesendet wird
+DOC_DEFAULT_QUESTION = "Worum geht es? Fasse das Wichtigste kurz zusammen."
+DOCS_DEFAULT_QUESTION = "Worum geht es in diesen Dokumenten? Fasse das Wichtigste kurz zusammen."
+
 
 # ---- Anfrage-Modelle -------------------------------------------------------
+Profile = Literal["praezise", "normal", "kreativ"]
+
+
 class ChatCreateIn(BaseModel):
     title: str | None = Field(default=None, max_length=200)
+    persona_id: str | None = Field(default=None, max_length=40)
 
 
 class ChatPatchIn(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    pinned: bool | None = None
+    # None = Standard (keine Persona); Feld weglassen = unverändert
+    persona_id: str | None = Field(default=None, max_length=40)
 
 
 class MessageIn(BaseModel):
-    content: str = Field(min_length=1, max_length=100_000)
+    # leer nur erlaubt, wenn Dokumente dabei sind (dann fragt Studio nach einer Zusammenfassung)
+    content: str = Field(max_length=100_000)
     thinking: bool = False
+    profile: Profile | None = None
+    # Ids aus POST /api/dokumente
+    documents: list[str] = Field(default_factory=list, max_length=MAX_DOCS_PER_MESSAGE)
 
 
 class RegenerateIn(BaseModel):
     # None = wie bei der ursprünglichen Frage
     thinking: bool | None = None
+    profile: Profile | None = None
+
+
+class EditIn(BaseModel):
+    content: str = Field(min_length=1, max_length=100_000)
+    thinking: bool | None = None
+    profile: Profile | None = None
+
+
+class SystemPromptIn(BaseModel):
+    # Leer = Standardfassung
+    text: str = Field(default="", max_length=20_000)
+
+
+class PersonaIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    prompt: str = Field(default="", max_length=20_000)
+    thinking: bool = False
+    profile: Profile | None = None
+
+
+class PersonaPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    prompt: str | None = Field(default=None, max_length=20_000)
+    thinking: bool | None = None
+    profile: Profile | None = None
+
+
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
 
 
 class PromptHelperIn(BaseModel):
@@ -114,6 +179,7 @@ class Studio:
         betrieb: Betrieb | None = None,
         keep_awake: KeepAwake | None = None,
         health_seconds: float = HEALTH_SECONDS,
+        helper_backend: HelperBackend | None | str = "auto",
     ) -> None:
         settings.ensure_dirs()
         self.settings = settings
@@ -157,11 +223,31 @@ class Studio:
         self.engine.clean_work_dir()
         self.images = ImageStore(settings.bilder_dir, settings.bilder_trash_dir, settings.vorschau_dir)
         self.chats = ChatStore(settings.chats_dir, settings.chats_trash_dir, settings.defekt_dir)
+        self.search = ChatSearch(self.chats)
+        # Dokumente im Chat: hochgeladen, aber noch nicht gesendet (nur der Text)
+        self.documents = DocumentStore(settings.daten_dir / "dokumente")
+        self.prune_documents()
         # Antworten, die ein Absturz unterbrochen hat: „Abgebrochen“ mit „Neu erzeugen“
         try:
             self.chats.recover_interrupted()
         except OSError:
             log.exception("Abgebrochene Antworten ließen sich nicht markieren")
+        # Grundanweisung, Personas und Notizen für Qwen (Dateien in daten/)
+        self.context = ChatContext(settings.daten_dir)
+        self.context.ensure_files()
+        # Helfer-Modell (Qwen3.5 4B, eigener Prozess) für KI-Titel; fehlt der Ordner, gibt es keins
+        if helper_backend == "auto":
+            helper_dir = settings.modelle_dir / HELPER_MODEL_FOLDER
+            helper_backend = SubprocessHelper(helper_dir) if helper_dir.is_dir() else None
+        self.helper = HelperService(
+            helper_backend if not isinstance(helper_backend, str) else None, on_change=self.publish_status
+        )
+        self.titles = TitleWriter(
+            self.helper,
+            self.chats,
+            gate=self._title_gate,
+            on_title=lambda chat_id, title: self.bus.publish("chat", {"id": chat_id, "title": title}),
+        )
         self.timing = Timing(settings.timing_file)
         self.jobs = JobManager(
             jobs_file=settings.jobs_file,
@@ -190,6 +276,8 @@ class Studio:
             keep_awake=self.keep_awake.hold,
             on_stats=self._answer_stats,
             load_gate=self._load_gate,
+            context=self.context,
+            on_first_answer=self.titles.request,
         )
         # Netzwerk-Selbsttest: Stichproben, solange die Werkbank belegt ist
         self.netwatch = netwatch or NetWatch(
@@ -209,10 +297,51 @@ class Studio:
         self.manifest.quick_check()
         self._tasks: list[asyncio.Task] = []
 
+    def prune_documents(self, now: float | None = None) -> int:
+        """Nie gesendete Dokument-Ablagen nach 24 h entfernen (beim Start, stündlich, bei jedem Hochladen)."""
+        try:
+            return self.documents.prune(now=now)
+        except OSError:
+            log.exception("Alte Dokument-Ablagen ließen sich nicht aufräumen")
+            return 0
+
+    async def _document_prune_loop(self) -> None:
+        while True:
+            await asyncio.sleep(DOC_PRUNE_SECONDS)
+            await asyncio.to_thread(self.prune_documents)
+
     def _load_gate(self) -> str | None:
         if self.betrieb.engine_check_pid() is not None:
             return ("Die Bild-Engine wird gerade geprüft (engine-pruefen.sh). Qwen lädt erst danach; "
                     "versuch es gleich noch einmal.")
+        return None
+
+    def _title_gate(self) -> str | None:
+        """Darf das Helfer-Modell jetzt einen Titel schreiben? Grund, falls nicht."""
+        if self.betrieb.engine_check_pid() is not None:
+            return "Engine-Prüfung läuft"
+        queue = self.jobs.queue_status()
+        if int(queue.get("waiting") or 0) - int(queue.get("later") or 0) > 0:
+            return "Bildauftrag wartet"
+        if self.llm.state == "loading":
+            return "Qwen lädt"
+        if not self.helper.loaded:
+            # Frisch messen wie der Speicherwächter der Bild-Engine: Der Wert aus der
+            # 30-s-Abfrage kann veraltet sein (gerade eben hat ein Render oder Qwen geladen).
+            reader = self.betrieb.memory_reader
+            if reader is not None:
+                try:
+                    self.betrieb.memory = reader()
+                except Exception:  # noqa: BLE001
+                    return "Arbeitsspeicher nicht messbar"
+            memory = self.betrieb.memory or {}
+            if memory.get("pressure") == "kritisch":
+                return "Speicherdruck kritisch"
+            free = memory.get("available")
+            if free is None and reader is not None:
+                return "Arbeitsspeicher nicht messbar"
+            if isinstance(free, (int, float)) and free < HELPER_MEMORY_BYTES:
+                return "Zu wenig Arbeitsspeicher frei"
         return None
 
     def _answer_stats(self, kind: str, stats: dict[str, Any]) -> None:
@@ -274,6 +403,7 @@ class Studio:
             "betrieb": self.betrieb_view(),
             "security": self.security_view(),
             "llm": self.llm_view(),
+            "helper": self.helper.view(),
             "engine": self.engine_view(),
             "queue": self.jobs.queue_status(),
             "workbench": self.workbench.state,
@@ -337,6 +467,8 @@ class Studio:
             self._spawn_supervised("studio-netwatch", self.netwatch.run)
             self._spawn_supervised("studio-manifest", self.manifest.run)
             self._spawn_supervised("studio-betrieb", self.betrieb.run)
+            self._spawn_supervised("studio-titel", self.titles.run)
+            self._spawn_supervised("studio-dokumente", self._document_prune_loop)
             self._tasks.append(asyncio.create_task(self._health_loop(), name="studio-health"))
 
     async def stop(self) -> None:
@@ -351,6 +483,7 @@ class Studio:
         self._tasks.clear()
         await self.assistant.shutdown()
         self.llm.shutdown()
+        self.helper.shutdown()
         self.keep_awake.stop_all()
         detach(self.errors)
 
@@ -484,6 +617,14 @@ def create_app(
     async def assistant_error(_request: Request, exc: AssistantError):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
+    @app.exception_handler(ContextError)
+    async def context_error(_request: Request, exc: ContextError):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
+    @app.exception_handler(DocumentError)
+    async def document_error(_request: Request, exc: DocumentError):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
     # ---- Status & Ereignisse ---------------------------------------------
     @app.get("/api/status")
     async def get_status():
@@ -571,7 +712,34 @@ def create_app(
         if generating:
             # Die mitlaufend gesicherte Teilantwort zeigt die Oberfläche selbst (live oder „antwortet …“)
             messages = [m for m in messages if not m.get("partial")]
-        return {**chat, "messages": messages, "generating": generating}
+        return {
+            **chat,
+            # Dokumente ohne ihren Text (der kommt über /api/chats/{id}/dokumente/{doc})
+            "messages": [public_message(m) for m in messages],
+            "pinned": bool(chat.get("pinned")),
+            "generating": generating,
+            "summarizing": studio.assistant.is_summarizing(chat["id"]),
+            "persona_id": chat.get("persona_id"),
+            "context": {
+                "tokens": studio.assistant.context_tokens(chat),
+                "limit": CONTEXT_LIMIT,
+                "warn_at": int(CONTEXT_LIMIT * CONTEXT_WARN),
+            },
+        }
+
+    def check_persona(persona_id: str | None) -> str | None:
+        if not persona_id:
+            return None
+        if studio.context.personas.get(persona_id) is None:
+            raise HTTPException(422, "Diese Persona gibt es nicht (mehr).")
+        return persona_id
+
+    def chat_stream(run) -> EventSourceResponse:
+        return EventSourceResponse(
+            studio.assistant.stream(run, stop_on_disconnect=False),
+            ping=SSE_PING_SECONDS,
+            headers=SSE_HEADERS,
+        )
 
     @app.get("/api/chats")
     async def list_chats():
@@ -579,7 +747,13 @@ def create_app(
 
     @app.post("/api/chats", status_code=201)
     async def create_chat(body: ChatCreateIn | None = None):
-        return chat_view(studio.chats.create(body.title if body else None))
+        persona = check_persona(body.persona_id if body else None)
+        return chat_view(studio.chats.create(body.title if body else None, persona_id=persona))
+
+    @app.get("/api/chats/suche")
+    async def search_chats(q: str = Query(default="", max_length=QUERY_MAX)):
+        """Volltext über Titel, Nachrichten und angehängte Dokumente aller Chats."""
+        return await asyncio.to_thread(studio.search.search, q)
 
     @app.get("/api/chats/{chat_id}")
     async def get_chat(chat_id: str):
@@ -590,9 +764,22 @@ def create_app(
 
     @app.patch("/api/chats/{chat_id}")
     async def patch_chat(chat_id: str, body: ChatPatchIn):
-        if not body.title.strip():
-            raise HTTPException(422, "Titel darf nicht leer sein.")
-        chat = studio.chats.rename(chat_id, body.title)
+        fields = body.model_fields_set
+        if not fields:
+            raise HTTPException(422, "Nichts zu ändern.")
+        if studio.chats.get(chat_id) is None:
+            raise HTTPException(404, "Chat nicht gefunden.")
+        chat = None
+        if "title" in fields:
+            if body.title is None or not body.title.strip():
+                raise HTTPException(422, "Titel darf nicht leer sein.")
+            chat = studio.chats.rename(chat_id, body.title)
+        if "persona_id" in fields:
+            chat = studio.chats.patch(chat_id, {"persona_id": check_persona(body.persona_id)})
+        if "pinned" in fields:
+            if body.pinned is None:
+                raise HTTPException(422, "Anheften braucht true oder false.")
+            chat = studio.chats.set_pinned(chat_id, body.pinned)
         if chat is None:
             raise HTTPException(404, "Chat nicht gefunden.")
         return chat_view(chat)
@@ -607,23 +794,74 @@ def create_app(
     @app.post("/api/chats/{chat_id}/messages")
     async def post_message(chat_id: str, body: MessageIn):
         content = body.content.strip()
+        docs = studio.documents.take(body.documents) if body.documents else []
         if not content:
-            raise HTTPException(422, "Die Nachricht ist leer.")
-        run = studio.assistant.start_chat(chat_id, content, body.thinking)
-        return EventSourceResponse(
-            studio.assistant.stream(run, stop_on_disconnect=False),
-            ping=SSE_PING_SECONDS,
-            headers=SSE_HEADERS,
-        )
+            if not docs:
+                raise HTTPException(422, "Die Nachricht ist leer.")
+            content = DOC_DEFAULT_QUESTION if len(docs) == 1 else DOCS_DEFAULT_QUESTION
+        run = studio.assistant.start_chat(chat_id, content, body.thinking, body.profile, documents=docs or None)
+        # erst jetzt gehören die Dokumente zur Nachricht; die Ablage wird frei
+        for doc in docs:
+            studio.documents.discard(doc["id"])
+        return chat_stream(run)
+
+    # ---- Dokumente im Chat ---------------------------------------------------
+    @app.post(DOC_UPLOAD_PATH, status_code=201)
+    async def upload_document(request: Request, name: str = Query(min_length=1, max_length=255)):
+        """PDF, TXT oder MD als roher Body; Studio zieht den Text heraus und legt nur ihn ab."""
+        studio.prune_documents()
+        data = await request.body()
+        # PDFs liest ein eigener Prozess, der nach EXTRACT_TIMEOUT beendet wird; abgelegt
+        # wird erst danach, ein spätes Ergebnis landet also nie in daten/dokumente.
+        extracted = await extract_isolated(name, data, EXTRACT_TIMEOUT)
+        doc = await asyncio.to_thread(studio.documents.save, extracted)
+        return public_document(doc)
+
+    @app.delete(DOC_UPLOAD_PATH + "/{doc_id}", status_code=204)
+    async def discard_document(doc_id: str):
+        """Angehängt, aber nicht gesendet: wieder entfernen."""
+        if not studio.documents.discard(doc_id):
+            raise HTTPException(404, "Dieses Dokument gibt es nicht (mehr).")
+        return Response(status_code=204)
+
+    @app.get("/api/chats/{chat_id}/dokumente/{doc_id}")
+    async def get_chat_document(chat_id: str, doc_id: str):
+        """Ein gesendetes Dokument mit dem Text aller übernommenen Seiten (für die Seitenansicht)."""
+        chat = studio.chats.get(chat_id)
+        if chat is None:
+            raise HTTPException(404, "Chat nicht gefunden.")
+        doc = find_in_chat(chat, doc_id)
+        if doc is None:
+            raise HTTPException(404, "Dieses Dokument gibt es in diesem Chat nicht.")
+        return {k: v for k, v in doc.items() if k != "sha256"}
 
     @app.post("/api/chats/{chat_id}/regenerate")
     async def regenerate(chat_id: str, body: RegenerateIn | None = None):
-        run = studio.assistant.start_regenerate(chat_id, body.thinking if body else None)
-        return EventSourceResponse(
-            studio.assistant.stream(run, stop_on_disconnect=False),
-            ping=SSE_PING_SECONDS,
-            headers=SSE_HEADERS,
+        run = studio.assistant.start_regenerate(
+            chat_id, body.thinking if body else None, body.profile if body else None
         )
+        return chat_stream(run)
+
+    @app.post("/api/chats/{chat_id}/messages/{message_id}/edit")
+    async def edit_message(chat_id: str, message_id: str, body: EditIn):
+        """Eigene Nachricht ändern; alles danach wird ersetzt (kein Verzweigen)."""
+        content = body.content.strip()
+        if not content:
+            raise HTTPException(422, "Die Nachricht ist leer.")
+        if len(message_id) > 64:
+            raise HTTPException(404, "Diese Nachricht gibt es nicht (mehr).")
+        run = studio.assistant.start_edit(chat_id, message_id, content, body.thinking, body.profile)
+        return chat_stream(run)
+
+    @app.post("/api/chats/{chat_id}/continue")
+    async def continue_answer(chat_id: str):
+        """„Weiter“: die an der Längengrenze gekürzte letzte Antwort fortsetzen."""
+        return chat_stream(studio.assistant.start_continue(chat_id))
+
+    @app.post("/api/chats/{chat_id}/summarize")
+    async def summarize_chat(chat_id: str):
+        """„Zusammenfassen und neu weiter“: SSE wie eine Antwort; `done` trägt den neuen Chat."""
+        return chat_stream(studio.assistant.start_summary(chat_id))
 
     @app.get("/api/chats/{chat_id}/stream")
     async def resume_stream(
@@ -660,6 +898,59 @@ def create_app(
             ping=SSE_PING_SECONDS,
             headers=SSE_HEADERS,
         )
+
+    # ---- Grundanweisung, Personas, Notizen ---------------------------------
+    @app.get("/api/grundanweisung")
+    async def get_system_prompt():
+        return studio.context.system.view()
+
+    @app.put("/api/grundanweisung")
+    async def put_system_prompt(body: SystemPromptIn):
+        studio.context.system.write(body.text)
+        return studio.context.system.view()
+
+    @app.get("/api/personas")
+    async def list_personas():
+        return {"personas": studio.context.personas.list(), "profiles": list(PROFILES)}
+
+    @app.post("/api/personas", status_code=201)
+    async def create_persona(body: PersonaIn):
+        return studio.context.personas.create(body.model_dump())
+
+    @app.patch("/api/personas/{persona_id}")
+    async def patch_persona(persona_id: str, body: PersonaPatchIn):
+        data = {k: getattr(body, k) for k in body.model_fields_set}
+        persona = studio.context.personas.update(persona_id, data)
+        if persona is None:
+            raise HTTPException(404, "Diese Persona gibt es nicht (mehr).")
+        return persona
+
+    @app.delete("/api/personas/{persona_id}", status_code=204)
+    async def delete_persona(persona_id: str):
+        if not studio.context.personas.delete(persona_id):
+            raise HTTPException(404, "Diese Persona gibt es nicht (mehr).")
+        return Response(status_code=204)
+
+    @app.get("/api/notizen")
+    async def list_notes():
+        return {"notizen": studio.context.notes.list()}
+
+    @app.post("/api/notizen", status_code=201)
+    async def add_note(body: NoteIn):
+        return studio.context.notes.add(body.text)
+
+    @app.patch("/api/notizen/{note_id}")
+    async def patch_note(note_id: str, body: NoteIn):
+        note = studio.context.notes.update(note_id, body.text)
+        if note is None:
+            raise HTTPException(404, "Diese Notiz gibt es nicht (mehr).")
+        return note
+
+    @app.delete("/api/notizen/{note_id}", status_code=204)
+    async def delete_note(note_id: str):
+        if not studio.context.notes.delete(note_id):
+            raise HTTPException(404, "Diese Notiz gibt es nicht (mehr).")
+        return Response(status_code=204)
 
     # ---- Aufträge ---------------------------------------------------------
     @app.get("/api/jobs")
@@ -775,6 +1066,8 @@ def create_app(
 
 _FIELD_NAMES = {
     "content": "Nachricht",
+    "documents": "Dokumente",
+    "pinned": "Angeheftet",
     "thinking": "Denken",
     "idea": "Idee",
     "prompt": "Prompt",

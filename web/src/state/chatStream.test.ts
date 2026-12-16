@@ -130,7 +130,20 @@ describe('parseDone / parseStats', () => {
       stats: { tokens: 12, tokens_per_second: 48.5, seconds: 0.4, finish_reason: 'stop' },
       message: { id: 'm1', stopped: false },
     })
-    expect(info).toEqual({ stats: { tokens: 12, tokens_per_second: 48.5, seconds: 0.4, thinking_seconds: undefined }, stopped: false, id: 'm1' })
+    expect(info).toEqual({
+      stats: { tokens: 12, tokens_per_second: 48.5, seconds: 0.4, thinking_seconds: undefined, finish_reason: 'stop' },
+      stopped: false,
+      id: 'm1',
+    })
+  })
+
+  it('keeps the length finish, context size and answer style ("Antwort gekürzt", "12k / 64k")', () => {
+    const s = parseStats({ stats: { tokens: 8192, seconds: 120, finish_reason: 'length', context_tokens: 12345, profile: 'kreativ', continued: 1 } })
+    expect(s?.finish_reason).toBe('length')
+    expect(s?.context_tokens).toBe(12345)
+    expect(s?.profile).toBe('kreativ')
+    expect(s?.continued).toBe(1)
+    expect(parseStats({ stats: { tokens: 1, profile: 'wild' } })?.profile).toBeUndefined()
   })
 
   it('marks stopped answers from any source', () => {

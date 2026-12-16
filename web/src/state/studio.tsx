@@ -119,6 +119,9 @@ interface StudioValue {
   setJobLater: (id: string, spaeter: LaterMode | null) => Promise<Job>
 }
 
+/** Server events about chats (e.g. a new AI title: { id, title }), re-sent as a window event for useChats. */
+export const CHAT_EVENT = 'studio:chat'
+
 const StudioContext = createContext<StudioValue | null>(null)
 
 export function useStudio(): StudioValue {
@@ -439,6 +442,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     es.addEventListener('job', (e) => {
       const j = parse(e as MessageEvent)
       if (j) upsertJob(j.job ?? j)
+    })
+    es.addEventListener('chat', (e) => {
+      const d = parse(e as MessageEvent)
+      if (d) window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: d }))
     })
     es.addEventListener('image', (e) => {
       const i = parse(e as MessageEvent)

@@ -121,4 +121,23 @@
   --viewer-bg: #f1f5f9;
   --skeleton: #eef2f7;
   --code-bg: #f8fafc;
+  /* Code colours (Shiki CSS-variables theme). Content, not interface: they only ever appear
+     inside code blocks. Each passes 4.5:1 on the code background (lowest: comments 4.96:1). */
+  --code-foreground: #1e293b;
+  --code-background: transparent;
+  --code-token-comment: #5f6e83;
+  --code-token-keyword: #7c3aed;
+  --code-token-function: #0550ae;
+  --code-token-string: #0a3069;
+  --code-token-string-expression: #116329;
+  --code-token-constant: #953800;
+  --code-token-parameter: #334155;
+  --code-token-punctuation: #475569;
+  --code-token-link: #0550ae;
+  --code-token-inserted: #116329;
+  --code-token-deleted: #b91c1c;
+  --code-token-changed: #953800;
+  /* search hits in the sidebar and the found message */
+  --mark-bg: #e0e7ff;
+  --mark-ink: #0f172a;
 }

@@ -142,10 +142,17 @@ class ChatStore:
         assert path is not None
         write_json(path, chat)
 
-    def create(self, title: str | None = None) -> dict[str, Any]:
+    def create(
+        self,
+        title: str | None = None,
+        *,
+        persona_id: str | None = None,
+        summary: str | None = None,
+        summary_of: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         now = now_iso()
-        title = (title or "").strip()[:TITLE_MAX]
-        chat = {
+        title = " ".join((title or "").split())[:TITLE_MAX]
+        chat: dict[str, Any] = {
             "id": secrets.token_hex(16),
             "title": title or DEFAULT_TITLE,
             "auto_title": not title,
@@ -153,8 +160,73 @@ class ChatStore:
             "updated_at": now,
             "messages": [],
         }
+        if persona_id:
+            chat["persona_id"] = persona_id
+        if summary:
+            chat["summary"] = summary
+            chat["summary_of"] = summary_of or {}
         self._write(chat)
         return chat
+
+    def patch(self, chat_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
+        """Felder des Chats setzen (None entfernt das Feld). Kein neues updated_at."""
+        chat = self.get(chat_id)
+        if chat is None:
+            return None
+        for key, value in fields.items():
+            if value is None:
+                chat.pop(key, None)
+            else:
+                chat[key] = value
+        self._write(chat)
+        return chat
+
+    def set_pinned(self, chat_id: str, pinned: bool) -> dict[str, Any] | None:
+        """Anheften oder lösen. Ändert updated_at nicht (die Reihenfolge der Datumsgruppen bleibt)."""
+        if pinned:
+            chat = self.get(chat_id)
+            if chat is not None and chat.get("pinned"):
+                return chat
+            return self.patch(chat_id, {"pinned": True, "pinned_at": now_iso()})
+        return self.patch(chat_id, {"pinned": None, "pinned_at": None})
+
+    def set_ai_title(self, chat_id: str, title: str) -> dict[str, Any] | None:
+        """KI-Titel übernehmen, aber nur, solange der Titel noch automatisch ist."""
+        chat = self.get(chat_id)
+        if chat is None or not chat.get("auto_title", True):
+            return None
+        chat["title"] = " ".join(title.split())[:TITLE_MAX] or chat.get("title") or DEFAULT_TITLE
+        chat["auto_title"] = False
+        chat["title_source"] = "ki"
+        self._write(chat)
+        return chat
+
+    def replace_user_message(
+        self, chat_id: str, message_id: str, content: str, extra: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """Eigene Nachricht ändern und alles danach entfernen (kein Verzweigen).
+
+        None, wenn es die Nachricht nicht gibt oder sie keine eigene ist.
+        """
+        chat = self.get(chat_id)
+        if chat is None:
+            return None
+        msgs = chat["messages"]
+        idx = next((i for i, m in enumerate(msgs) if m.get("id") == message_id), None)
+        if idx is None or msgs[idx].get("role") != "user":
+            return None
+        msg = msgs[idx]
+        if msg.get("content") != content:
+            msg["content"] = content
+            msg["edited_at"] = now_iso()
+        msg.update(extra or {})
+        chat["messages"] = msgs[: idx + 1]
+        chat["updated_at"] = now_iso()
+        is_first = not any(m.get("role") == "user" for m in msgs[:idx])
+        if is_first and chat.get("auto_title", True):
+            chat["title"] = auto_title(content)
+        self._write(chat)
+        return msg
 
     def get(self, chat_id: str) -> dict[str, Any] | None:
         path = self._path(chat_id)
@@ -182,6 +254,7 @@ class ChatStore:
                     "updated_at": chat.get("updated_at"),
                     "preview": preview(last),
                     "message_count": len(messages),
+                    "pinned": bool(chat.get("pinned")),
                 }
             )
         for name in list(self.broken):

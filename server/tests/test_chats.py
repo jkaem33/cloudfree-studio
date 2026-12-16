@@ -60,7 +60,10 @@ def test_message_stream_saves_user_and_answer(client, fake_llm, settings):
     # Zweite Nachricht: Modell bleibt geladen, Verlauf geht ans Modell, Titel bleibt
     events = send(client, chat["id"], "Und übermorgen?")
     assert "loading" not in [e for e, _ in events]
-    assert fake_llm.messages[-1] == [
+    sent = fake_llm.messages[-1]
+    # Zuerst die Grundanweisung (Datum, Deutsch, lokal), dann der Verlauf
+    assert sent[0]["role"] == "system" and "Deutsch" in sent[0]["content"]
+    assert sent[1:] == [
         {"role": "user", "content": "Wie wird das Wetter morgen in Berlin, eher sonnig oder regnerisch?"},
         {"role": "assistant", "content": "Hallo Welt!"},
         {"role": "user", "content": "Und übermorgen?"},

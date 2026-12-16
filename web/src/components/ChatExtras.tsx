@@ -1,0 +1,401 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowRight, Check, ChevronDown, ChevronRight, ScrollText, Square } from 'lucide-react'
+import type { ChatContextInfo } from '../api/types'
+import { tokensShort } from '../lib/chatExport'
+import { integer } from '../lib/format'
+import { ErrorNote, Spinner, cx, usePresence } from './ui'
+
+/* ---------- small menu (header ⋯, composer chips) ---------- */
+
+export interface MenuEntry {
+  key: string
+  label: ReactNode
+  icon?: ReactNode
+  onSelect: () => void
+  /** Radio items (Antwortstil, Persona): checked shows a tick. */
+  checked?: boolean
+  danger?: boolean
+  disabled?: boolean
+  /** Hairline above this item. */
+  separated?: boolean
+  hint?: ReactNode
+}
+
+/**
+ * A trigger with a menu that opens from it (down-right in the header, upward from the
+ * composer). Arrow keys move, Escape closes and returns focus, a click outside closes.
+ */
+export function MenuButton({
+  label,
+  className,
+  children,
+  items,
+  placement = 'down',
+  title,
+  disabled,
+}: {
+  label: string
+  className: string
+  children: ReactNode
+  items: MenuEntry[]
+  placement?: 'down' | 'up'
+  title?: string
+  disabled?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const { mounted, closing } = usePresence(open, 120)
+  const wrap = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
+  const radio = items.some((i) => i.checked !== undefined)
+
+  useEffect(() => {
+    if (!open) return
+    requestAnimationFrame(() => {
+      const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
+      const checked = items.find((b) => b.getAttribute('aria-checked') === 'true')
+      ;(checked ?? items[0])?.focus()
+    })
+    const onDown = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+        trigger.current?.focus()
+        return
+      }
+      if (e.key === 'Tab') {
+        setOpen(false)
+        return
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+        const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
+        if (!list.length) return
+        e.preventDefault()
+        const i = list.indexOf(document.activeElement as HTMLButtonElement)
+        const next =
+          e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? list.length - 1
+              : (i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length
+        list[next]?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  return (
+    <div className="menu-anchor" ref={wrap}>
+      <button
+        ref={trigger}
+        type="button"
+        className={className}
+        aria-label={label}
+        title={title ?? label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {children}
+      </button>
+      {mounted && (
+        <div
+          ref={menu}
+          id={menuId}
+          role="menu"
+          aria-label={label}
+          className={cx('pop menu menu--anchored', placement === 'up' ? 'menu--above' : 'menu--below', placement === 'up' && 'menu--up')}
+          data-closing={closing || undefined}
+        >
+          {items.map((it) => (
+            <button
+              key={it.key}
+              type="button"
+              role={radio && it.checked !== undefined ? 'menuitemradio' : 'menuitem'}
+              aria-checked={it.checked !== undefined ? it.checked : undefined}
+              className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep')}
+              disabled={it.disabled}
+              onClick={() => {
+                setOpen(false)
+                trigger.current?.focus()
+                it.onSelect()
+              }}
+            >
+              {it.checked !== undefined ? (
+                <span className="menu__tick" aria-hidden>
+                  {it.checked && <Check width={14} height={14} strokeWidth={2} />}
+                </span>
+              ) : (
+                it.icon
+              )}
+              <span className="menu__label">{it.label}</span>
+              {it.hint && <span className="menu__hint">{it.hint}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Chip in the composer bar that opens a menu upward (Antwortstil, Persona). */
+export function ChipMenu({
+  icon,
+  text,
+  label,
+  items,
+  on,
+  disabled,
+}: {
+  icon: ReactNode
+  text: string
+  label: string
+  items: MenuEntry[]
+  on?: boolean
+  disabled?: boolean
+}) {
+  return (
+    <MenuButton label={label} title={label} className={cx('chip chip--menu', on && 'is-on')} items={items} placement="up" disabled={disabled}>
+      {icon}
+      <span className="chip-label">{text}</span>
+      <ChevronDown width={13} height={13} aria-hidden className="chip__chev" />
+    </MenuButton>
+  )
+}
+
+/* ---------- context: "12k / 64k" ---------- */
+
+export function contextLevel(ctx: ChatContextInfo | null | undefined): 'none' | 'ok' | 'warn' | 'full' {
+  if (!ctx || ctx.tokens == null) return 'none'
+  if (ctx.tokens >= ctx.limit) return 'full'
+  if (ctx.tokens >= ctx.warn_at) return 'warn'
+  return 'ok'
+}
+
+export function ContextMeter({ ctx }: { ctx: ChatContextInfo | null | undefined }) {
+  const level = contextLevel(ctx)
+  if (!ctx || ctx.tokens == null || level === 'none') return null
+  const share = Math.min(1, ctx.tokens / ctx.limit)
+  const full = `Kontext: ${integer(ctx.tokens)} von ${integer(ctx.limit)} Token`
+  return (
+    <span className={cx('ctx-meter', `ctx-meter--${level}`)} title={full}>
+      <span className="ctx-meter__bar" aria-hidden>
+        <i style={{ transform: `scaleX(${share})` }} />
+      </span>
+      <span aria-hidden>
+        {tokensShort(ctx.tokens)} / {tokensShort(ctx.limit)}
+      </span>
+      <span className="sr-only">{full}</span>
+    </span>
+  )
+}
+
+/** Above the composer once a chat gets long: suggest "Zusammenfassen und neu weiter". */
+export function LongChatNote({
+  ctx,
+  onSummarize,
+  disabled,
+}: {
+  ctx: ChatContextInfo
+  onSummarize: () => void
+  disabled: boolean
+}) {
+  const level = contextLevel(ctx)
+  if (level !== 'warn' && level !== 'full') return null
+  return (
+    // no live region: the text changes after every answer; ChatView announces level changes once
+    <div className={cx('long-note', level === 'full' && 'is-full')}>
+      <span className="long-note__text">
+        {level === 'full'
+          ? `Dieser Chat ist voll (${tokensShort(ctx.limit)} Token). Fass ihn zusammen, um weiterzuschreiben.`
+          : `Der Chat ist lang: ${tokensShort(ctx.tokens ?? 0)} von ${tokensShort(ctx.limit)} Token. Antworten brauchen mehr Zeit und Speicher.`}
+      </span>
+      <button type="button" className="btn btn--secondary btn--xs" onClick={onSummarize} disabled={disabled}>
+        <ScrollText width={13} height={13} aria-hidden />
+        Zusammenfassen und neu weiter
+      </button>
+    </div>
+  )
+}
+
+/** While Qwen writes the summary (and when that failed). */
+export function SummaryProgress({
+  text,
+  running,
+  error,
+  onCancel,
+  onRetry,
+}: {
+  text: string
+  running: boolean
+  error: string | null
+  onCancel: () => void
+  onRetry: () => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (el && running) el.scrollTop = el.scrollHeight
+  }, [text, running])
+  return (
+    <section className="helper-card summary-card" aria-label="Zusammenfassung für einen neuen Chat">
+      <div className="helper-card__head">
+        <ScrollText width={15} height={15} aria-hidden className="helper-card__icon" />
+        <span className="helper-card__title">Zusammenfassen und neu weiter</span>
+      </div>
+      {error ? (
+        <ErrorNote onRetry={onRetry}>{error}</ErrorNote>
+      ) : (
+        <div className={cx('helper-card__text', running && 'is-streaming')} ref={box} aria-live="off">
+          {text || (
+            <span className="helper-card__status" role="status">
+              <Spinner size={13} /> Qwen fasst den Chat zusammen …
+            </span>
+          )}
+        </div>
+      )}
+      <div className="helper-card__actions">
+        {running ? (
+          <>
+            <span className="summary-card__note">Danach geht es in einem neuen Chat weiter.</span>
+            <button type="button" className="btn btn--secondary btn--xs" onClick={onCancel}>
+              <Square width={10} height={10} fill="currentColor" aria-hidden />
+              Abbrechen
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
+            Schließen
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** Top of a chat that continues another one: where it came from and the summary Qwen got. */
+export function ContinuedFrom({ title, summary, onOpen }: { title: string; summary: string; onOpen: () => void }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <div className="carry">
+      <div className="carry__head">
+        <button type="button" className="think__toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
+          <ChevronRight width={14} height={14} aria-hidden className="think__chev" />
+          <span>Zusammenfassung von „{title}“</span>
+        </button>
+        <button type="button" className="link-btn carry__open" onClick={onOpen}>
+          Alten Chat öffnen
+        </button>
+      </div>
+      {open && (
+        <div id={id} className="think__text carry__text">
+          {summary}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** End of a chat that was continued elsewhere. */
+export function ContinuedIn({ title, onOpen }: { title: string; onOpen: () => void }) {
+  return (
+    <div className="carry carry--end">
+      <span className="carry__label">Weiter in „{title || 'Fortsetzung'}“</span>
+      <button type="button" className="btn btn--secondary btn--xs" onClick={onOpen}>
+        Öffnen
+        <ArrowRight width={13} height={13} aria-hidden />
+      </button>
+    </div>
+  )
+}
+
+/* ---------- "Merk dir das" ---------- */
+
+export function NoteSuggest({
+  initial,
+  onSave,
+  onDismiss,
+  focus = false,
+}: {
+  initial: string
+  onSave: (text: string) => Promise<void>
+  onDismiss: () => void
+  /** Opened by the user (bookmark): focus the field with the draft selected, ready to edit. */
+  focus?: boolean
+}) {
+  const [text, setText] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const id = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => setText(initial), [initial])
+  useEffect(() => {
+    if (!focus) return
+    const el = inputRef.current
+    if (el) {
+      el.focus()
+      el.select()
+    }
+  }, [focus, initial])
+  return (
+    <form
+      className="note-suggest"
+      aria-labelledby={`${id}-t`}
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (!text.trim()) return
+        setBusy(true)
+        setError(null)
+        try {
+          await onSave(text.trim())
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Die Notiz ließ sich nicht speichern.')
+        } finally {
+          setBusy(false)
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          onDismiss()
+        }
+      }}
+    >
+      <p className="note-suggest__title" id={`${id}-t`}>
+        Als Notiz merken?
+      </p>
+      <p className="note-suggest__hint">Qwen bekommt die Notiz künftig in jedem Chat. Du kannst sie vorher ändern.</p>
+      <div className="note-suggest__row">
+        <input
+          ref={inputRef}
+          className="input"
+          aria-label="Text der Notiz"
+          value={text}
+          maxLength={500}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
+          Nicht merken
+        </button>
+        <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !text.trim()}>
+          {busy && <Spinner size={13} />}
+          Merken
+        </button>
+      </div>
+      {error && <ErrorNote>{error}</ErrorNote>}
+    </form>
+  )
+}

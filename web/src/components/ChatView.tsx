@@ -1,11 +1,46 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Brain, Check, ChevronRight, Copy, Hourglass, ImagePlus, Menu, RotateCw, Sparkles, Square, SquarePen, WandSparkles, X } from 'lucide-react'
-import { BusyError, type ChatsApi, type UiMessage } from '../state/chats'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  Bookmark,
+  Brain,
+  Check,
+  ChevronRight,
+  Copy,
+  Download,
+  Ellipsis,
+  Hourglass,
+  ImagePlus,
+  Menu,
+  Paperclip,
+  Pencil,
+  Pin,
+  PinOff,
+  Printer,
+  RotateCw,
+  ScrollText,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  SquarePen,
+  StepForward,
+  UserRound,
+  WandSparkles,
+  X,
+} from 'lucide-react'
+import { api } from '../api/client'
+import type { ChatDocument, Persona, SamplerProfile } from '../api/types'
+import { BusyError, PROFILE_LABELS, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
+import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { approx, decimal, integer, loadingText } from '../lib/format'
+import { ChatSettings, type SettingsTab } from './ChatSettings'
+import { ChipMenu, ContextMeter, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, NoteSuggest, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
 import { Markdown } from './Markdown'
+import { ComposerDocs, DOC_ACCEPT, DocumentViewer, MessageDocs, useDocumentDrafts } from './ChatDocuments'
+import { CHAT_FOCUS_EVENT, highlightTerms, type ChatFocus } from '../lib/chatSearch'
 import { ModelPill } from './ModelPill'
-import { COARSE_QUERY, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useNow } from './ui'
+import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useNow, useToast } from './ui'
 
 /** Stable empty list, so effects that depend on the messages do not re-run every render. */
 const NO_MESSAGES: UiMessage[] = []
@@ -17,6 +52,12 @@ const SUGGESTIONS = [
 ]
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const PROFILE_HINTS: Record<SamplerProfile, string> = {
+  praezise: 'Sachlich, wenig Zufall',
+  normal: 'Empfehlung von Qwen',
+  kreativ: 'Mehr Abwechslung',
+}
 
 interface Props {
   chats: ChatsApi
@@ -32,9 +73,19 @@ interface Props {
 
 export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton, onUsePrompt, onNewChat, composerFocus }: Props) {
   const { connection, runPromptHelper, helper, chatHelper } = useStudio()
+  const toast = useToast()
   const compact = useMediaQuery(PHONE_QUERY)
   const coarse = useMediaQuery(COARSE_QUERY)
   const { active, activeId, activeSummary, stream } = chats
+  const [personas, setPersonas] = useState<Persona[]>([])
+  const [settings, setSettings] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'personas' })
+  /** Own message being edited in place. */
+  const [editing, setEditing] = useState<{ key: string; id: string; text: string } | null>(null)
+  /** "Merk dir das": the draft note under a turn (from "merk dir …" or the Merken action). */
+  const [noteFor, setNoteFor] = useState<{ key: string; text: string } | null>(null)
+  const [dismissedNotes, setDismissedNotes] = useState<Set<string>>(() => new Set())
+  /** "Erneut senden" in the middle of a chat replaces what follows: ask first. */
+  const [confirmResend, setConfirmResend] = useState<{ id: string; content: string; after: number } | null>(null)
   const [text, setText] = useState('')
   const [sendError, setSendError] = useState<string | null>(null)
   const [sendNote, setSendNote] = useState<string | null>(null)
@@ -45,6 +96,22 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const pinNext = useRef(false)
+  /** Documents attached in the composer (text already extracted on the server). */
+  const docs = useDocumentDrafts()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [dropping, setDropping] = useState(false)
+  /** Page view of a sent document ("(S. 3)" in an answer, or a click on the card). */
+  const [viewer, setViewer] = useState<{ doc: ChatDocument; page: number | null; choices?: ChatDocument[] } | null>(null)
+  const openPage = useCallback(
+    (doc: ChatDocument, page: number | null, choices?: ChatDocument[]) => setViewer({ doc, page, choices }),
+    [],
+  )
+  /** Focus to restore once the edit box is gone (keyboard users keep their place). */
+  const focusAfterEdit = useRef<string | null>(null)
+  /** Denken and Antwortstil before a persona set its own defaults; "Standard" restores them. */
+  const beforePersona = useRef<{ thinking: boolean; profile: SamplerProfile } | null>(null)
+  /** A search hit to show once its chat is open. */
+  const [found, setFound] = useState<ChatFocus | null>(null)
 
   const streamingHere = !!stream && (stream.chatId === activeId || (!activeId && stream.chatId === ''))
   const streamingElsewhere = !!stream && !streamingHere
@@ -54,7 +121,86 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
 
   const title = activeSummary?.title || (activeId ? 'Chat' : 'Neuer Chat')
   const messages = active?.messages ?? NO_MESSAGES
-  const empty = (!activeId || (!!active?.loaded && messages.length === 0)) && !streamingHere
+  const meta = active?.meta
+  const continuedFrom = meta?.summary && meta.summary_of ? meta.summary_of : null
+  const empty = (!activeId || (!!active?.loaded && messages.length === 0)) && !streamingHere && !continuedFrom
+  const summaryHere = chats.summary && chats.summary.chatId === activeId ? chats.summary : null
+  const ctxLevel = contextLevel(meta?.context)
+  const persona = personas.find((p) => p.id === chats.persona) ?? null
+
+  const loadPersonas = useCallback(async () => {
+    try {
+      setPersonas(await api.personas())
+    } catch {
+      /* the chip shows "Standard"; the dialog reports errors itself */
+    }
+  }, [])
+  useEffect(() => {
+    if (visible && connection !== 'offline') void loadPersonas()
+  }, [visible, connection, loadPersonas])
+
+  // a file dropped next to the chat (sidebar, header) must not replace Studio in the tab
+  useEffect(() => {
+    if (!visible) return
+    const guard = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+    }
+    window.addEventListener('dragover', guard)
+    window.addEventListener('drop', guard)
+    return () => {
+      window.removeEventListener('dragover', guard)
+      window.removeEventListener('drop', guard)
+    }
+  }, [visible])
+
+  // another chat: no edit box, no note draft from the previous one
+  useEffect(() => {
+    setEditing(null)
+    setNoteFor(null)
+    setViewer(null)
+  }, [activeId])
+
+  // a search hit in the sidebar: remember it until its chat is open
+  useEffect(() => {
+    const onFocus = (e: Event) => setFound((e as CustomEvent<ChatFocus>).detail)
+    window.addEventListener(CHAT_FOCUS_EVENT, onFocus)
+    return () => window.removeEventListener(CHAT_FOCUS_EVENT, onFocus)
+  }, [])
+  const foundMark = useRef<{ timer: number; clear: () => void } | null>(null)
+  useEffect(() => {
+    if (!found || found.chatId !== activeId || !active?.loaded) return
+    const el = scroller.current
+    if (!el) return
+    // after "opening a chat shows its end" has run
+    const raf = requestAnimationFrame(() => {
+      const target = found.messageId
+        ? el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(found.messageId)}"] .msg`)
+        : null
+      setFound(null)
+      // a hit inside a document: show that page right away
+      const docHit = found.document
+      if (docHit) {
+        const doc = messages.flatMap((m) => m.documents ?? []).find((d) => d.id === docHit.id)
+        if (doc) openPage(doc, docHit.page)
+      }
+      if (!target) return
+      if (foundMark.current) {
+        window.clearTimeout(foundMark.current.timer)
+        foundMark.current.clear()
+      }
+      target.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' })
+      target.classList.add('is-found')
+      const unmark = highlightTerms(target, found.terms)
+      const clear = () => {
+        target.classList.remove('is-found')
+        unmark()
+      }
+      foundMark.current = { clear, timer: window.setTimeout(clear, 4000) }
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [found, activeId, active?.loaded, messages, openPage])
+
+  const openSettings = (tab: SettingsTab) => setSettings({ open: true, tab })
 
   const onScroll = () => {
     const el = scroller.current
@@ -146,15 +292,33 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     }
   }, [phase, waitNote])
 
+  // the long-chat note is no live region (its numbers change after every answer):
+  // say it once when the chat becomes long or full
+  const lastLevel = useRef<{ chat: string | null; level: string }>({ chat: null, level: 'ok' })
+  useEffect(() => {
+    const prev = lastLevel.current
+    lastLevel.current = { chat: activeId, level: ctxLevel }
+    if (prev.chat !== activeId || prev.level === ctxLevel || meta?.continued_in) return
+    const say =
+      ctxLevel === 'full'
+        ? 'Dieser Chat ist voll. Fass ihn zusammen, um weiterzuschreiben.'
+        : ctxLevel === 'warn' && (prev.level === 'ok' || prev.level === 'none')
+          ? 'Der Chat wird lang. Zusammenfassen hilft.'
+          : null
+    if (say) setAnnounce((a) => (a === 'Antwort fertig' ? `${a}. ${say}` : say))
+  }, [activeId, ctxLevel, meta?.continued_in])
+
   const submit = async () => {
     const t = text.trim()
-    if (!t || stream || offline || remoteHere) return
+    const attached = docs.ready
+    if ((!t && attached.length === 0) || docs.uploading || stream || offline || remoteHere) return
     setSendError(null)
     setSendNote(null)
     setText('')
     pinNext.current = true
     try {
-      await chats.send(t)
+      const ok = await chats.send(t, { kind: 'message', documents: attached })
+      if (ok) docs.clear()
     } catch (err) {
       setText(t)
       if (err instanceof BusyError) setSendNote(err.message)
@@ -162,33 +326,102 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     }
   }
 
-  // a stored question without an answer (server lost it): ask the same question again
-  const resend = async (content: string) => {
-    if (stream || offline || remoteHere) return
+  const canResend = !stream && !offline && !remoteHere && !active?.remote && !summaryHere?.running
+
+  /** Regenerate, edit or continue: same error handling as sending. */
+  const run = async (text: string, mode: SendMode, pin = true) => {
+    if (!canResend) return false
     setSendError(null)
     setSendNote(null)
-    pinNext.current = true
+    pinNext.current = pin
     try {
-      await chats.send(content)
+      return await chats.send(text, mode)
     } catch (err) {
       if (err instanceof BusyError) setSendNote(err.message)
       else setSendError(errorText(err))
+      return false
     }
   }
-  const canResend = !stream && !offline && !remoteHere && !active?.remote
 
-  // an answer that broke off (server ended mid-answer): answer the same question again
-  const regenerate = async () => {
-    if (!canResend) return
-    setSendError(null)
-    setSendNote(null)
-    pinNext.current = true
+  // a stored question without an answer (server lost it): answer it where it stands.
+  // The last one is answered again; one in the middle replaces what follows (after a confirm).
+  const resend = (m: UiMessage, index: number) => {
+    const after = messages.length - 1 - index
+    if (after === 0) void run('', { kind: 'regenerate' })
+    else if (m.id) setConfirmResend({ id: m.id, content: m.content, after })
+  }
+
+  // "Neu erzeugen": the last answer makes way for a new one
+  const regenerate = () => void run('', { kind: 'regenerate' })
+  // "Weiter": the answer was cut at the length limit
+  const continueAnswer = () => void run('', { kind: 'continue' }, false)
+
+  const submitEdit = async () => {
+    if (!editing) return
+    const t = editing.text.trim()
+    if (!t) return
+    const target = editing
+    focusAfterEdit.current = '#composer-input'
+    setEditing(null)
+    const ok = await run(t, { kind: 'edit', messageId: target.id })
+    if (!ok) setEditing(target)
+  }
+  const cancelEdit = () => {
+    if (editing) focusAfterEdit.current = `[data-turn="${CSS.escape(editing.key)}"] [data-act="edit"]`
+    setEditing(null)
+  }
+  // after the edit box closes: back to the pencil (cancel) or to the composer (sent)
+  useEffect(() => {
+    const sel = focusAfterEdit.current
+    if (editing || !sel) return
+    focusAfterEdit.current = null
+    requestAnimationFrame(() => scroller.current?.parentElement?.querySelector<HTMLElement>(sel)?.focus())
+  }, [editing])
+
+  const pickPersona = async (p: Persona | null) => {
     try {
-      await chats.send('', { regenerate: true })
+      await chats.setChatPersona(p?.id ?? null)
+      if (p) {
+        // the persona's own defaults: Denken and, if it has one, the answer style.
+        // What was set before is kept, so that "Standard" brings it back.
+        if (!beforePersona.current) beforePersona.current = { thinking: chats.thinking, profile: chats.profile }
+        chats.setThinking(p.thinking)
+        if (p.profile) chats.setProfile(p.profile)
+      } else if (beforePersona.current) {
+        chats.setThinking(beforePersona.current.thinking)
+        chats.setProfile(beforePersona.current.profile)
+        beforePersona.current = null
+      }
     } catch (err) {
-      if (err instanceof BusyError) setSendNote(err.message)
-      else setSendError(errorText(err))
+      toast(`Persona ließ sich nicht setzen: ${errorText(err)}`, 'error')
     }
+  }
+
+  const exportMarkdown = () =>
+    chatToMarkdown(title, messages.filter((m) => !m.pending), {
+      persona: persona?.name ?? null,
+      summary: meta?.summary ?? null,
+      summary_of: meta?.summary_of ?? null,
+    })
+
+  const saveNote = async (text: string) => {
+    try {
+      await api.addNote(text)
+    } catch (err) {
+      throw new Error(errorText(err), { cause: err })
+    }
+    if (noteFor) setDismissedNotes((d) => new Set(d).add(noteFor.key))
+    setNoteFor(null)
+    toast('Notiz gespeichert. Qwen bekommt sie ab der nächsten Antwort.', 'neutral', {
+      label: 'Notizen',
+      onClick: () => openSettings('notizen'),
+    })
+  }
+
+  const summarize = async () => {
+    if (!activeId || stream) return
+    setSendError(null)
+    await chats.summarize()
   }
 
   const helperFromComposer = () => {
@@ -202,11 +435,155 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   }
   const helperHere = !!chatHelper && (chatHelper.running || !!chatHelper.result || !!chatHelper.error)
 
-  const canSend = !!text.trim() && !stream && !offline && !remoteHere
+  const chatFull = ctxLevel === 'full'
+  const canSend =
+    (!!text.trim() || docs.ready.length > 0) &&
+    !docs.uploading &&
+    !stream &&
+    !offline &&
+    !remoteHere &&
+    !chatFull &&
+    !summaryHere?.running
+  // which documents an answer's "(S. 3)" points to: those of the nearest own message before it
+  const answerDocs = useMemo(() => {
+    const map = new Map<string, ChatDocument[]>()
+    let last: ChatDocument[] = []
+    for (const m of messages) {
+      if (m.role === 'user' && m.documents?.length) last = m.documents.filter((d) => d.kind === 'pdf')
+      else if (m.role === 'assistant' && last.length) map.set(m.key, last)
+    }
+    return map
+  }, [messages])
   const lastAssistantKey = [...messages].reverse().find((m) => m.role === 'assistant')?.key
 
+  // "merk dir …" in the newest question: offer to keep it as a note once the answer is there
+  const autoNote = useMemo(() => {
+    const last = messages[messages.length - 1]
+    const q = messages[messages.length - 2]
+    if (!last || last.role !== 'assistant' || last.pending || !q || q.role !== 'user') return null
+    const draft = rememberDraft(q.content)
+    return draft ? { key: q.key, text: draft } : null
+  }, [messages])
+  const noteDraft = noteFor ?? (autoNote && !dismissedNotes.has(autoNote.key) ? autoNote : null)
+
+  const pinned = !!activeSummary?.pinned
+  const headerItems: MenuEntry[] = [
+    {
+      key: 'pin',
+      label: pinned ? 'Nicht mehr anheften' : 'Anheften',
+      icon: pinned ? (
+        <PinOff width={15} height={15} strokeWidth={1.75} aria-hidden />
+      ) : (
+        <Pin width={15} height={15} strokeWidth={1.75} aria-hidden />
+      ),
+      disabled: !activeId,
+      onSelect: async () => {
+        if (!activeId) return
+        try {
+          await chats.setPinned(activeId, !pinned)
+          toast(pinned ? 'Nicht mehr angeheftet.' : 'Angeheftet. Der Chat steht jetzt oben in der Seitenleiste.')
+        } catch (err) {
+          toast(`${pinned ? 'Lösen' : 'Anheften'} fehlgeschlagen: ${errorText(err)}`, 'error')
+        }
+      },
+    },
+    {
+      key: 'md',
+      separated: true,
+      label: 'Als Markdown laden',
+      icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: messages.length === 0,
+      onSelect: () => downloadText(markdownFileName(title), exportMarkdown()),
+    },
+    {
+      key: 'copy',
+      label: 'Ganzen Chat kopieren',
+      icon: <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: messages.length === 0,
+      onSelect: async () => {
+        if (await copyText(exportMarkdown())) toast('Chat als Markdown kopiert.')
+        else toast('Kopieren ging nicht. Lade den Chat als Markdown.', 'error')
+      },
+    },
+    {
+      key: 'print',
+      label: 'Drucken oder als PDF …',
+      icon: <Printer width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: messages.length === 0,
+      onSelect: () => window.print(),
+    },
+    {
+      key: 'sum',
+      label: 'Zusammenfassen und neu weiter',
+      icon: <ScrollText width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      separated: true,
+      disabled:
+        !activeId || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend || !!meta?.continued_in,
+      onSelect: () => void summarize(),
+    },
+    {
+      key: 'settings',
+      label: 'Personas und Notizen …',
+      icon: <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      onSelect: () => openSettings('personas'),
+    },
+  ]
+
+  const profileItems: MenuEntry[] = (['praezise', 'normal', 'kreativ'] as SamplerProfile[]).map((p) => ({
+    key: p,
+    label: PROFILE_LABELS[p],
+    hint: PROFILE_HINTS[p],
+    checked: chats.profile === p,
+    onSelect: () => chats.setProfile(p),
+  }))
+
+  const personaItems: MenuEntry[] = [
+    {
+      key: 'std',
+      label: 'Standard',
+      hint: beforePersona.current ? 'stellt Denken und Stil zurück' : undefined,
+      checked: !chats.persona || !persona,
+      onSelect: () => void pickPersona(null),
+    },
+    ...personas.map((p) => ({
+      key: p.id,
+      label: p.name,
+      hint: personaHint(p),
+      checked: chats.persona === p.id,
+      onSelect: () => void pickPersona(p),
+    })),
+    {
+      key: 'edit',
+      label: 'Personas bearbeiten …',
+      icon: <Pencil width={14} height={14} strokeWidth={1.75} aria-hidden />,
+      separated: true,
+      onSelect: () => openSettings('personas'),
+    },
+  ]
+
   return (
-    <main className={cx('pane chat', empty && 'chat--empty')} aria-label="Chat" hidden={!visible || undefined}>
+    <main
+      className={cx('pane chat', empty && 'chat--empty')}
+      aria-label="Chat"
+      hidden={!visible || undefined}
+      // the whole chat takes files (not just the composer); the composer shows the ring
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = offline ? 'none' : 'copy'
+        if (!offline && !dropping) setDropping(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        setDropping(false)
+        if (offline) toast('Server nicht erreichbar. Häng das Dokument an, sobald er wieder läuft.', 'error')
+        else if (e.dataTransfer.files.length) docs.add(e.dataTransfer.files)
+      }}
+    >
       <header className="pane-head">
         {showMenuButton && (
           <IconButton label="Seitenleiste öffnen" onClick={onOpenDrawer} className="pane-head__menu">
@@ -214,6 +591,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
           </IconButton>
         )}
         <h1 className="pane-head__title">{title}</h1>
+        <ContextMeter ctx={meta?.context} />
+        <MenuButton label="Chat-Aktionen" className="icon-btn" items={headerItems}>
+          <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
+        </MenuButton>
         <ModelPill stream={stream} compact={compact} />
         {compact && (
           <IconButton label={`Neuer Chat (${MOD}K)`} onClick={onNewChat}>
@@ -240,40 +621,87 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
               <p className="conv-empty__text">Qwen3.6 läuft lokal auf diesem Mac. Bilder entstehen im Modus „Bild“.</p>
             </div>
           )}
+          {continuedFrom && meta?.summary && (
+            <ContinuedFrom title={continuedFrom.title} summary={meta.summary} onOpen={() => chats.selectChat(continuedFrom.id)} />
+          )}
           {messages.map((m, i) => {
-            if (m.role !== 'user')
+            if (m.role !== 'user') {
+              const isLastMsg = !messages[i + 1]
               return (
-                <AssistantMessage
-                  key={m.key}
-                  m={m}
-                  live={streamingHere && !!m.pending}
-                  stream={stream}
-                  last={m.key === lastAssistantKey}
-                  minHeight={tail?.key === m.key ? tail.px : undefined}
-                  onUsePrompt={onUsePrompt}
-                  onRegenerate={m.interrupted && !messages[i + 1] ? regenerate : undefined}
-                  canRegenerate={canResend}
-                />
+                <div key={m.key} className="msg-turn" data-msg-id={m.id}>
+                  <AssistantMessage
+                    m={m}
+                    live={streamingHere && !!m.pending}
+                    stream={stream}
+                    last={m.key === lastAssistantKey}
+                    minHeight={tail?.key === m.key ? tail.px : undefined}
+                    onUsePrompt={onUsePrompt}
+                    onRegenerate={isLastMsg && !m.pending ? regenerate : undefined}
+                    onContinue={isLastMsg && !m.pending && m.stats?.finish_reason === 'length' && !chatFull ? continueAnswer : undefined}
+                    canRegenerate={canResend}
+                    pageDocs={answerDocs.get(m.key)}
+                    onOpenPage={openPage}
+                  />
+                  {noteDraft && isLastMsg && messages[i - 1]?.key === noteDraft.key && (
+                    <NoteSuggest
+                      initial={noteDraft.text}
+                      onSave={saveNote}
+                      onDismiss={() => {
+                        setDismissedNotes((d) => new Set(d).add(noteDraft.key))
+                        setNoteFor(null)
+                      }}
+                    />
+                  )}
+                </div>
               )
+            }
             const next = messages[i + 1]
-            const isLast = !next
             // no answer follows this question and none is on its way: the turn was lost
             const lost = next ? next.role === 'user' : !streamingHere && !remoteHere && !active?.remote
+            const isEditing = editing?.key === m.key
             return (
-              <div key={m.key} className="msg-turn">
-                <div className="msg msg--user" data-turn={m.key}>
-                  <div className="msg__bubble">{m.content}</div>
+              <div key={m.key} className="msg-turn" data-msg-id={m.id}>
+                {!!m.documents?.length && !isEditing && (
+                  <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, d.kind === 'pdf' ? 1 : null)} />
+                )}
+                <div className={cx('msg msg--user', isEditing && 'is-editing')} data-turn={m.key}>
+                  {isEditing ? (
+                    <EditBox
+                      text={editing.text}
+                      replaces={messages.length - 1 - i}
+                      onChange={(t) => setEditing({ ...editing, text: t })}
+                      onCancel={cancelEdit}
+                      onSubmit={submitEdit}
+                      coarse={coarse}
+                    />
+                  ) : (
+                    <>
+                      <div className="msg__bubble">{m.content}</div>
+                      <UserActions
+                        m={m}
+                        canEdit={canResend && !!m.id}
+                        onEdit={() => m.id && setEditing({ key: m.key, id: m.id, text: m.content })}
+                        onRemember={() => setNoteFor({ key: m.key, text: noteDraftFrom(m.content) })}
+                      />
+                    </>
+                  )}
                 </div>
-                {lost && (
+                {noteFor && noteFor.key === m.key && (next?.role !== 'assistant' || !!messages[i + 2]) && (
+                  <NoteSuggest initial={noteFor.text} onSave={saveNote} onDismiss={() => setNoteFor(null)} focus />
+                )}
+                {lost && !isEditing && (
                   <LostReply
                     disabled={!canResend}
-                    hint={isLast ? 'Stellt die Frage noch einmal' : 'Stellt die Frage am Ende des Chats noch einmal'}
-                    onResend={() => resend(m.content)}
+                    hint={!next ? 'Stellt die Frage noch einmal' : 'Beantwortet die Frage hier neu; die Nachrichten danach werden ersetzt'}
+                    onResend={() => resend(m, i)}
                   />
                 )}
               </div>
             )
           })}
+          {meta?.continued_in && !streamingHere && (
+            <ContinuedIn title={meta.continued_in.title} onOpen={() => chats.selectChat(meta.continued_in!.id)} />
+          )}
         </div>
       </div>
 
@@ -295,24 +723,44 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
           </button>
         )}
         {helperHere && <HelperCard onUse={onUsePrompt} />}
+        {summaryHere && (
+          <SummaryProgress
+            text={summaryHere.text}
+            running={summaryHere.running}
+            error={summaryHere.error}
+            onCancel={chats.cancelSummary}
+            onRetry={() => void summarize()}
+          />
+        )}
+        {!summaryHere && meta?.context && !meta.continued_in && (
+          <LongChatNote ctx={meta.context} onSummarize={() => void summarize()} disabled={!canResend} />
+        )}
         {sendError && (
           <div className="composer-error">
             <ErrorNote>{sendError}</ErrorNote>
           </div>
         )}
-        {sendNote && (
+        {sendNote ? (
           <p className="composer-info" role="status">
             <Hourglass width={14} height={14} aria-hidden />
             {sendNote}
           </p>
+        ) : (
+          (streamingElsewhere || remoteHere) && (
+            <p className="composer-info" role="status">
+              <Hourglass width={14} height={14} aria-hidden />
+              {streamingElsewhere ? 'Qwen antwortet in einem anderen Chat. Senden geht danach.' : 'Qwen antwortet noch.'}
+            </p>
+          )
         )}
         <form
-          className={cx('composer', offline && 'is-disabled')}
+          className={cx('composer', offline && 'is-disabled', dropping && 'is-dropping')}
           onSubmit={(e) => {
             e.preventDefault()
             submit()
           }}
         >
+          <ComposerDocs drafts={docs.drafts} onRemove={docs.remove} />
           <label htmlFor="composer-input" className="sr-only">
             Nachricht an Qwen3.6
           </label>
@@ -322,7 +770,17 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
             className="composer__input"
             rows={1}
             value={text}
-            placeholder={offline ? 'Server nicht erreichbar' : 'Nachricht an Qwen3.6 …'}
+            placeholder={
+              offline
+                ? 'Server nicht erreichbar'
+                : chatFull
+                  ? 'Chat ist voll – erst zusammenfassen'
+                  : docs.ready.length > 1
+                    ? 'Was möchtest du über die Dokumente wissen?'
+                    : docs.ready.length === 1
+                      ? 'Was möchtest du über das Dokument wissen?'
+                      : 'Nachricht an Qwen3.6 …'
+            }
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               // touch keyboards have no Shift+Return: there Return is a new line, the button sends
@@ -336,6 +794,28 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
             enterKeyHint={coarse ? 'enter' : 'send'}
           />
           <div className="composer__bar">
+            <input
+              ref={fileRef}
+              type="file"
+              accept={DOC_ACCEPT}
+              multiple
+              hidden
+              tabIndex={-1}
+              onChange={(e) => {
+                if (e.target.files?.length) docs.add(e.target.files)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              className="chip chip--icon"
+              onClick={() => fileRef.current?.click()}
+              disabled={offline}
+              aria-label="Dokument anhängen"
+              title="PDF, TXT oder Markdown anhängen (oder hierher ziehen)"
+            >
+              <Paperclip width={15} height={15} strokeWidth={1.75} aria-hidden />
+            </button>
             <button
               type="button"
               className={cx('chip', chats.thinking && 'is-on')}
@@ -346,6 +826,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
               <Brain width={15} height={15} strokeWidth={1.75} aria-hidden />
               <span className="chip-label">Denken</span>
             </button>
+            <ChipMenu
+              icon={<SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />}
+              text={PROFILE_LABELS[chats.profile]}
+              label={`Antwortstil: ${PROFILE_LABELS[chats.profile]}`}
+              items={profileItems}
+            />
+            <ChipMenu
+              icon={<UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />}
+              text={persona?.name ?? 'Standard'}
+              label={`Persona: ${persona?.name ?? 'Standard'}`}
+              items={personaItems}
+              on={!!persona}
+            />
             <button
               type="button"
               className="chip"
@@ -360,8 +853,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
               )}
               <span className="chip-label">Prompt-Helfer</span>
             </button>
-            {streamingElsewhere && <span className="composer__note">Qwen antwortet in einem anderen Chat</span>}
-            {remoteHere && !streamingElsewhere && <span className="composer__note composer__note--keep">Qwen antwortet noch</span>}
             {streamingHere ? (
               <button
                 type="button"
@@ -405,7 +896,148 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={!!confirmResend}
+        title="Frage hier neu beantworten?"
+        confirmLabel="Neu beantworten"
+        onCancel={() => setConfirmResend(null)}
+        onConfirm={() => {
+          const c = confirmResend
+          setConfirmResend(null)
+          if (c) void run(c.content, { kind: 'edit', messageId: c.id })
+        }}
+      >
+        {confirmResend?.after === 1
+          ? 'Qwen beantwortet die Frage an ihrer Stelle. Die Nachricht danach wird ersetzt.'
+          : `Qwen beantwortet die Frage an ihrer Stelle. Die ${confirmResend?.after ?? 0} Nachrichten danach werden ersetzt.`}
+      </ConfirmDialog>
+      <DocumentViewer
+        chatId={activeId}
+        doc={viewer?.doc ?? null}
+        page={viewer?.page ?? null}
+        choices={viewer?.choices}
+        onChoose={(doc) => setViewer((v) => (v ? { ...v, doc } : v))}
+        onClose={() => setViewer(null)}
+      />
+      <ChatSettings
+        open={settings.open}
+        tab={settings.tab}
+        onTab={(tab) => setSettings((s) => ({ ...s, tab }))}
+        onClose={() => setSettings((s) => ({ ...s, open: false }))}
+        onPersonasChanged={loadPersonas}
+      />
     </main>
+  )
+}
+
+/** Own message, edited in place: Enter sends (Shift+Enter new line), Escape cancels. */
+function EditBox({
+  text,
+  replaces,
+  onChange,
+  onCancel,
+  onSubmit,
+  coarse,
+}: {
+  text: string
+  replaces: number
+  onChange: (t: string) => void
+  onCancel: () => void
+  onSubmit: () => void
+  coarse: boolean
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const ta = ref.current
+    if (!ta) return
+    ta.style.height = 'auto'
+    ta.style.height = `${Math.min(ta.scrollHeight, Math.round(window.innerHeight * 0.4))}px`
+  }, [text])
+  useEffect(() => {
+    const ta = ref.current
+    if (!ta) return
+    ta.focus()
+    ta.setSelectionRange(ta.value.length, ta.value.length)
+  }, [])
+  return (
+    <form
+      className="msg-edit"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSubmit()
+      }}
+    >
+      <label className="sr-only" htmlFor="msg-edit-input">
+        Nachricht bearbeiten
+      </label>
+      <textarea
+        id="msg-edit-input"
+        ref={ref}
+        className="msg-edit__input"
+        value={text}
+        rows={1}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onCancel()
+          } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!coarse || e.metaKey || e.ctrlKey)) {
+            e.preventDefault()
+            onSubmit()
+          }
+        }}
+      />
+      <div className="msg-edit__bar">
+        <span className="msg-edit__hint">
+          {replaces > 0 ? (replaces === 1 ? 'Ersetzt die Antwort danach.' : `Ersetzt die ${replaces} Nachrichten danach.`) : 'Qwen antwortet neu.'}
+        </span>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
+          Abbrechen
+        </button>
+        <button type="submit" className="btn btn--primary btn--sm" disabled={!text.trim()}>
+          Senden
+        </button>
+      </div>
+    </form>
+  )
+}
+
+/** Under an own message (on hover or focus): edit, remember as a note, copy. */
+function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit: boolean; onEdit: () => void; onRemember: () => void }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="msg-user-actions">
+      <button
+        type="button"
+        className="msg__copy"
+        data-act="edit"
+        onClick={onEdit}
+        disabled={!canEdit}
+        aria-label="Nachricht bearbeiten"
+        title="Bearbeiten: Qwen antwortet ab hier neu"
+      >
+        <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
+      </button>
+      <button type="button" className="msg__copy" onClick={onRemember} aria-label="Als Notiz merken" title="Als Notiz merken">
+        <Bookmark width={15} height={15} strokeWidth={1.75} aria-hidden />
+      </button>
+      <button
+        type="button"
+        className="msg__copy"
+        onClick={async () => {
+          if (await copyText(m.content)) {
+            setCopied(true)
+            window.setTimeout(() => setCopied(false), 1600)
+          }
+        }}
+        aria-label={copied ? 'Kopiert' : 'Nachricht kopieren'}
+        title="Nachricht kopieren"
+      >
+        {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}
+      </button>
+      {m.edited_at && <span className="msg-user-actions__edited">bearbeitet</span>}
+    </div>
   )
 }
 
@@ -529,7 +1161,10 @@ function AssistantMessage({
   minHeight,
   onUsePrompt,
   onRegenerate,
+  onContinue,
   canRegenerate = true,
+  pageDocs,
+  onOpenPage,
 }: {
   m: UiMessage
   live: boolean
@@ -537,11 +1172,35 @@ function AssistantMessage({
   last: boolean
   minHeight?: number
   onUsePrompt: (prompt: string) => void
-  /** Only for the last answer when it broke off ("Abgebrochen"). */
+  /** Only for the last answer: "Neu erzeugen" (in the foot, and in the "Abgebrochen" strip). */
   onRegenerate?: () => void
+  /** Only for the last answer when it was cut at the length limit: "Weiter". */
+  onContinue?: () => void
   canRegenerate?: boolean
+  /** PDFs this answer is about: "(S. 3)" in the text opens that page. */
+  pageDocs?: ChatDocument[]
+  onOpenPage?: (doc: ChatDocument, page: number, choices?: ChatDocument[]) => void
 }) {
   const [copied, setCopied] = useState(false)
+  const docsRef = useRef(pageDocs)
+  docsRef.current = pageDocs
+  const maxPage = Math.max(0, ...(pageDocs ?? []).map((d) => d.pages_total ?? 0))
+  // several PDFs: a page number alone does not say which one; the page view then offers a choice
+  const onPage = useCallback(
+    (n: number) => {
+      const list = docsRef.current ?? []
+      const fits = list.filter((d) => (d.pages_total ?? 0) >= n)
+      const doc = fits[0] ?? list[0]
+      if (doc) onOpenPage?.(doc, n, fits.length > 1 ? fits : undefined)
+    },
+    [onOpenPage],
+  )
+  const pageLabel = useCallback((n: number) => {
+    const fits = (docsRef.current ?? []).filter((d) => (d.pages_total ?? 0) >= n)
+    if (fits.length === 1) return `Seite ${n} in ${fits[0].name} zeigen`
+    if (fits.length > 1) return `Seite ${n} zeigen, in ${fits.length} Dokumenten möglich`
+    return `Seite ${n} im Dokument zeigen`
+  }, [])
   const [showThinking, setShowThinking] = useState(false)
   const phase = live ? stream?.phase : undefined
   const isThinking = phase === 'thinking'
@@ -601,8 +1260,10 @@ function AssistantMessage({
   const statParts: string[] = []
   if (stats?.tokens_per_second != null) statParts.push(`${decimal(stats.tokens_per_second)} Tok/s`)
   if (stats?.seconds != null) statParts.push(`${decimal(stats.seconds)} s`)
-  if (stats?.tokens != null) statParts.push(`${integer(stats.tokens)} ${stats.tokens === 1 ? 'Token' : 'Tokens'}`)
-  const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted)
+  if (stats?.tokens != null) statParts.push(`${integer(stats.tokens)} Token`)
+  const cut = stats?.finish_reason === 'length'
+  if (cut && !onContinue) statParts.push('gekürzt')
+  const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted || cut)
 
   return (
     <div
@@ -633,7 +1294,16 @@ function AssistantMessage({
           </div>
         )}
         {statusLine}
-        {m.content && <Markdown text={m.content} onUsePrompt={onUsePrompt} streaming={!!m.pending} />}
+        {m.content && (
+          <Markdown
+            text={m.content}
+            onUsePrompt={onUsePrompt}
+            streaming={!!m.pending}
+            onPage={maxPage > 0 && onOpenPage ? onPage : undefined}
+            pageLabel={pageLabel}
+            maxPage={maxPage}
+          />
+        )}
         {remotePending && m.content && (
           <div className="msg-status">
             <Spinner size={15} />
@@ -660,6 +1330,24 @@ function AssistantMessage({
             )}
           </div>
         )}
+        {done && cut && !m.interrupted && onContinue && (
+          <div className="msg-cut msg-cut--length">
+            <span className="msg-cut__label">Antwort gekürzt</span>
+            <span className="msg-cut__why">
+              {m.stats?.continued ? 'Qwen hat die Längengrenze erneut erreicht.' : 'Qwen hat die Längengrenze erreicht.'}
+            </span>
+            <button
+              type="button"
+              className="btn btn--secondary btn--xs"
+              onClick={onContinue}
+              disabled={!canRegenerate}
+              title="Qwen schreibt an dieser Stelle weiter"
+            >
+              <StepForward width={13} height={13} aria-hidden />
+              Weiter
+            </button>
+          </div>
+        )}
         {done && (
           <div className={cx('msg__foot', wasLive.current && 'is-fresh')}>
             {(statParts.length > 0 || m.stopped) && (
@@ -684,9 +1372,26 @@ function AssistantMessage({
                 {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}
               </button>
             )}
+            {onRegenerate && !m.interrupted && (
+              <button
+                type="button"
+                className="msg__copy"
+                onClick={onRegenerate}
+                disabled={!canRegenerate}
+                aria-label="Neu erzeugen"
+                title="Neu erzeugen: ersetzt diese Antwort"
+              >
+                <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />
+              </button>
+            )}
           </div>
         )}
       </div>
     </div>
   )
+}
+
+/** What choosing a persona changes, shown in the menu ("setzt Denken an · Präzise"). */
+function personaHint(p: Persona): string {
+  return `setzt Denken ${p.thinking ? 'an' : 'aus'}${p.profile ? ` · ${PROFILE_LABELS[p.profile]}` : ''}`
 }

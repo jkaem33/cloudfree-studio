@@ -58,6 +58,14 @@ Constraints:
 
 Decided 2026-12-15: the Draw Things app is no longer needed; `gRPCServerCLI` is not used.
 
+## Decided 2026-12-16: chat basics
+
+The owner asked for a system prompt, personas and "Merk dir das" notes. They are the one deliberate exception to "no settings": a base instruction file (`daten/grundanweisung.md`), personas with their own instruction, Denken default and answer style, and a visible, editable list of notes that Studio saves only after the owner confirms. Answer style is at most three choices ("Präzise · Normal · Kreativ"). Chat titles come from a small helper model (Qwen3.5 4B) that runs in its own process, only when no image job waits. Long chats are summarized into a new chat instead of growing past 64k tokens. Review follow-up (16.12.): nothing the owner typed is lost silently (drafts survive tab switches, closing asks, "Standard einsetzen" does not save, deleting a note asks), a persona's defaults are undone by "Standard", and Studio never guesses German word order for a note it cannot rewrite safely.
+
+## Decided 2026-12-16: search, pinning, documents
+
+Chats are searchable in full text from the sidebar and can be pinned. PDFs, text and Markdown files can be attached to a message; only their extracted text is kept, Qwen cites pages, and a size limit keeps prefill time bounded. Scanned PDFs are refused honestly (no OCR). Code gets colours and folding, formulas KaTeX, both loaded only on demand; HTML previews run in a sealed sandbox without scripts or network.
+
 ## Decided 2026-12-16: Draw Things Engine only
 
 The owner kept (A) the Draw Things Engine and dropped (B) MLX (mflux). In the comparison (A) was 1.7x faster for drafts (41–54 s vs 70–74 s) and 2x faster for finals (257 s vs 508–513 s), rendered sign text correctly in 4 of 4 test images (mflux 1 of 4) and needs 24.4 GB on disk instead of 37.5 GB.

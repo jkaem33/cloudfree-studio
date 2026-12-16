@@ -10,6 +10,15 @@ Geprüft gegen mlx-lm 0.32.2 / mlx 0.32.5:
   liefert `GenerationResponse(text, generation_tokens, generation_tps, ...)`.
 - `mlx_lm.sample_utils.make_sampler(temp, top_p, top_k=...)`
 - Speicher freigeben: `mx.clear_cache()` (mx.metal.clear_cache ist veraltet).
+- `mlx_lm.sample_utils.make_logits_processors(presence_penalty=..., presence_context_size=...)`
+  (Malus gegen Wiederholungsschleifen, Qwen-Empfehlung 1,5).
+- Prompt-Cache (Labor 16.12.2026, Versuch k): `mlx_lm.models.cache.make_prompt_cache(model)`,
+  `stream_generate(..., prompt=<Token-Liste>, prompt_cache=cache)`. Der Cache von Qwen3.6
+  (30 × ArraysCache + 10 × KVCache) lässt sich nicht kürzen. Die nächste Nutzer-Nachricht wird
+  deshalb als Roh-Token angehängt (`<|im_end|>` falls nötig, `\n<|im_start|>user\n…<|im_end|>\n
+  <|im_start|>assistant\n` + Denk-Kopf); das Template neu zu rendern bricht das Präfix.
+  Nach einer Antwort enthält der Cache Prompt + alle erzeugten Token (generate_step rechnet
+  jedes ausgegebene Token schon in den Cache, bevor es ausgegeben wird).
 """
 
 from __future__ import annotations
@@ -31,7 +40,46 @@ from .workbench import Holder, Workbench
 
 log = logging.getLogger(__name__)
 
-MAX_TOKENS = 4096
+# Antwortlänge: ohne Denken 8k, mit Denken 16k (Denktext und Antwort zusammen).
+# Endet eine Antwort an dieser Grenze (finish_reason "length"), zeigt Studio
+# „Antwort gekürzt“ mit „Weiter“.
+MAX_TOKENS = 8192
+MAX_TOKENS_THINKING = 16384
+# Obergrenze für den Kontext eines Chats. Qwen3.6 könnte mehr, aber der Speicher für
+# den Verlauf wächst mit (grob 2,6 GB bei 128k neben ~20 GB Modell).
+CONTEXT_LIMIT = 65536
+# Ab diesem Anteil schlägt Studio „Zusammenfassen und neu weiter“ vor
+CONTEXT_WARN = 0.75
+
+# Antwortstil („Präzise · Normal · Kreativ“). Normal mit Denken = Qwen-Empfehlung aus
+# generation_config.json (1.0/0.95/20); presence_penalty ist der Malus gegen
+# Wiederholungsschleifen (Qwen empfiehlt 0–2, 1,5 für quantisierte Modelle). Er wirkt
+# in mlx-lm über ein Fenster der letzten Token, nicht über die ganze Antwort.
+SAMPLER_PROFILES: dict[str, dict[bool, dict[str, float]]] = {
+    "praezise": {
+        False: {"temp": 0.3, "top_p": 0.8, "top_k": 20, "presence_penalty": 0.0},
+        True: {"temp": 0.6, "top_p": 0.95, "top_k": 20, "presence_penalty": 0.0},
+    },
+    "normal": {
+        False: {"temp": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5},
+        True: {"temp": 1.0, "top_p": 0.95, "top_k": 20, "presence_penalty": 1.5},
+    },
+    "kreativ": {
+        False: {"temp": 1.0, "top_p": 0.95, "top_k": 40, "presence_penalty": 1.5},
+        True: {"temp": 1.0, "top_p": 0.95, "top_k": 40, "presence_penalty": 1.5},
+    },
+}
+DEFAULT_PROFILE = "normal"
+PRESENCE_CONTEXT = 64
+
+
+def sampling_for(profile: str | None, thinking: bool) -> dict[str, float]:
+    table = SAMPLER_PROFILES.get(profile or DEFAULT_PROFILE, SAMPLER_PROFILES[DEFAULT_PROFILE])
+    return dict(table[bool(thinking)])
+
+
+def max_tokens_for(thinking: bool) -> int:
+    return MAX_TOKENS_THINKING if thinking else MAX_TOKENS
 
 BUSY_DETAIL = "Qwen ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist."
 UNLOAD_LABEL = "Qwen wird entladen."
@@ -54,6 +102,24 @@ class Chunk:
     tps: float = 0.0
     prompt_tokens: int = 0
     finish_reason: str | None = None
+    # Token im Kontext nach diesem Stück (Prompt-Cache + erzeugt); None = unbekannt
+    context_tokens: int | None = None
+
+
+@dataclass
+class CacheUse:
+    """Prompt-Cache für einen Chat.
+
+    `key` ist der Fingerabdruck des Verlaufs *vor* der neuen Nutzer-Nachricht. Passt er zum
+    gehaltenen Cache, hängt das Backend nur `append_user` als Roh-Token an (warm). Sonst
+    rechnet es den ganzen Prompt neu (kalt) und hält danach den Cache dieses Chats, bis
+    `commit_cache` ihn mit dem neuen Fingerabdruck bestätigt.
+    """
+
+    chat_id: str
+    key: str | None = None
+    append_user: str | None = None
+    thinking: bool = False
 
 
 class LLMBackend(Protocol):
@@ -63,6 +129,27 @@ class LLMBackend(Protocol):
     def stream(self, prompt: str, max_tokens: int) -> Iterator[Chunk]: ...
 
 
+@dataclass
+class _Session:
+    chat_id: str
+    cache: Any
+    tokens: list[int]
+    key: str | None = None  # None: noch nicht bestätigt (Antwort läuft oder brach ab)
+
+
+IM_END = "<|im_end|>"
+
+
+def append_suffix(user_text: str, thinking: bool, closed: bool) -> str:
+    """Roh-Text für die nächste Nutzer-Nachricht hinter einem gehaltenen Cache (ChatML)."""
+    head = "<think>\n" if thinking else "<think>\n\n</think>\n\n"
+    return (
+        ("" if closed else IM_END)
+        + f"\n<|im_start|>user\n{user_text}{IM_END}\n<|im_start|>assistant\n"
+        + head
+    )
+
+
 class MlxBackend:
     """Echtes Modell. Alle Aufrufe laufen im selben Arbeits-Thread."""
 
@@ -70,6 +157,8 @@ class MlxBackend:
         self.model_dir = Path(model_dir)
         self.model = None
         self.tokenizer = None
+        # Prompt-Cache, nur für einen Chat (den zuletzt benutzten)
+        self.session: _Session | None = None
 
     def _ensure_tokenizer(self) -> None:
         if self.tokenizer is None:
@@ -91,6 +180,7 @@ class MlxBackend:
 
         model = self.model
         self.model = None
+        self.session = None
         del model
         # Die Gewichte sind ab hier freigegeben; Aufräumen ist nur noch Kür und darf den
         # Zustand nicht auf "ready" festhalten.
@@ -109,27 +199,102 @@ class MlxBackend:
             enable_thinking=enable_thinking,
         )
 
-    def stream(self, prompt: str, max_tokens: int) -> Iterator[Chunk]:
+    def _encode(self, text: str) -> list[int]:
+        return list(self.tokenizer.encode(text, add_special_tokens=False))
+
+    def _closed(self, tokens: list[int]) -> bool:
+        if not tokens:
+            return True
+        return self.tokenizer.decode(tokens[-1:]) == IM_END
+
+    def commit_cache(self, chat_id: str, key: str) -> bool:
+        """Cache nach einer gespeicherten Antwort mit dem neuen Verlauf verknüpfen."""
+        s = self.session
+        if s is None or s.chat_id != chat_id:
+            return False
+        s.key = key
+        return True
+
+    def drop_cache(self) -> None:
+        self.session = None
+
+    def stream(
+        self,
+        prompt: str,
+        max_tokens: int,
+        *,
+        sampling: dict[str, float] | None = None,
+        cache: CacheUse | None = None,
+    ) -> Iterator[Chunk]:
         from mlx_lm import stream_generate
-        from mlx_lm.sample_utils import make_sampler
+        from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
         if self.model is None:
             raise RuntimeError("Modell nicht geladen")
-        sampler = make_sampler(temp=0.7, top_p=0.8, top_k=20)
+        cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
+        sampler = make_sampler(temp=cfg["temp"], top_p=cfg["top_p"], top_k=int(cfg["top_k"]))
+        processors = None
+        if cfg.get("presence_penalty"):
+            processors = make_logits_processors(
+                presence_penalty=cfg["presence_penalty"], presence_context_size=PRESENCE_CONTEXT
+            )
+        extra: dict[str, Any] = {}
+        session = self.session
+        if cache is not None:
+            warm = (
+                session is not None
+                and session.chat_id == cache.chat_id
+                and session.key is not None
+                and cache.key is not None
+                and session.key == cache.key
+                and cache.append_user is not None
+            )
+            if warm:
+                assert session is not None
+                ids = self._encode(append_suffix(cache.append_user or "", cache.thinking, self._closed(session.tokens)))
+            else:
+                from mlx_lm.models.cache import make_prompt_cache
+
+                # Kalt: alter Cache weg (auch der eines anderen Chats), neuer für diesen Chat
+                self.session = None
+                ids = self._encode(prompt)
+                session = _Session(chat_id=cache.chat_id, cache=make_prompt_cache(self.model), tokens=[])
+            session.key = None  # gilt erst wieder nach commit_cache
+            self.session = session
+            extra["prompt_cache"] = session.cache
+            gen_prompt: Any = ids
+        else:
+            ids = self._encode(prompt)
+            gen_prompt = ids
+        base = len(session.tokens) if (cache is not None and session is not None) else 0
+        seen: list[int] = []
         gen = stream_generate(
-            self.model, self.tokenizer, prompt, max_tokens=max_tokens, sampler=sampler
+            self.model,
+            self.tokenizer,
+            gen_prompt,
+            max_tokens=max_tokens,
+            sampler=sampler,
+            logits_processors=processors,
+            **extra,
         )
         try:
             for r in gen:
+                if r.token is not None:
+                    seen.append(int(r.token))
                 yield Chunk(
                     text=r.text,
                     tokens=r.generation_tokens,
                     tps=r.generation_tps,
                     prompt_tokens=r.prompt_tokens,
                     finish_reason=r.finish_reason,
+                    context_tokens=base + len(ids) + len(seen),
                 )
         finally:
             gen.close()
+            if cache is not None and session is not None:
+                # Der Cache enthält jetzt Prompt + jedes ausgegebene Token
+                session.tokens.extend(ids)
+                session.tokens.extend(seen)
 
 
 class ThinkParser:
@@ -138,10 +303,11 @@ class ThinkParser:
     OPEN = "<think>"
     CLOSE = "</think>"
 
-    def __init__(self, thinking: bool = False) -> None:
+    def __init__(self, thinking: bool = False, lstrip: bool = True) -> None:
         self.thinking = thinking
         self._buf = ""
-        self._lstrip = True  # führende Zeilenumbrüche am Abschnittsanfang weglassen
+        # führende Zeilenumbrüche am Abschnittsanfang weglassen (nicht beim „Weiter“ mitten im Text)
+        self._lstrip = lstrip
 
     @property
     def kind(self) -> str:
@@ -406,27 +572,61 @@ class LLMService:
             if self._reschedule():
                 self._notify()
 
+    async def commit_cache(self, chat_id: str, key: str) -> bool:
+        """Prompt-Cache nach einer gespeicherten Antwort bestätigen (im Arbeits-Thread)."""
+        fn = getattr(self.backend, "commit_cache", None)
+        if fn is None or not self.loaded:
+            return False
+        try:
+            return bool(await self._run(fn, chat_id, key))
+        except Exception:  # noqa: BLE001 - Cache ist Kür
+            log.exception("Prompt-Cache ließ sich nicht bestätigen")
+            return False
+
     async def generate(
         self,
         messages: list[dict[str, str]],
         thinking: bool,
         stop: threading.Event,
-        max_tokens: int = MAX_TOKENS,
+        max_tokens: int | None = None,
+        *,
+        profile: str | None = None,
+        cache: CacheUse | None = None,
+        prefix: str = "",
+        prefix_thinking: bool = False,
     ) -> AsyncIterator[tuple[str, Any]]:
-        """Liefert ("thinking", text), ("token", text) und zum Schluss ("stats", dict)."""
+        """Liefert ("thinking", text), ("token", text) und zum Schluss ("stats", dict).
+
+        `prefix`: Text, der an den gerenderten Prompt angehängt wird, bevor Qwen weiter-
+        schreibt („Weiter“ nach einer gekürzten Antwort). Dann gibt es keinen Prompt-Cache.
+        """
         loop = asyncio.get_running_loop()
         started = time.monotonic()
+        limit = max_tokens if max_tokens is not None else max_tokens_for(thinking)
         prompt = await self._run(self.backend.render_prompt, messages, thinking)
-        parser = ThinkParser(thinking=starts_in_thinking(prompt))
+        if prefix:
+            prompt += prefix
+            cache = None
+        parser = ThinkParser(thinking=prefix_thinking if prefix else starts_in_thinking(prompt), lstrip=not prefix)
         queue: asyncio.Queue = asyncio.Queue()
+        opts: dict[str, Any] = {"sampling": sampling_for(profile, thinking)}
+        if cache is not None:
+            opts["cache"] = cache
 
         def put(item) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, item)
 
+        def open_stream():
+            try:
+                return self.backend.stream(prompt, limit, **opts)
+            except TypeError:
+                # Ältere Backends (Tests) kennen weder Antwortstil noch Cache
+                return self.backend.stream(prompt, limit)
+
         def work() -> None:
             last: Chunk | None = None
             try:
-                gen = self.backend.stream(prompt, max_tokens)
+                gen = open_stream()
                 try:
                     for chunk in gen:
                         last = chunk
@@ -478,6 +678,9 @@ class LLMService:
                 yield track(ev)
             seconds = time.monotonic() - started
             finish = "stopped" if stop.is_set() else ((last.finish_reason if last else None) or "stop")
+            context = None
+            if last is not None:
+                context = last.context_tokens if last.context_tokens is not None else last.prompt_tokens + last.tokens
             yield (
                 "stats",
                 {
@@ -486,6 +689,9 @@ class LLMService:
                     "tokens_per_second": round(last.tps, 1) if last else 0.0,
                     "seconds": round(seconds, 2),
                     "finish_reason": finish,
+                    "profile": profile or DEFAULT_PROFILE,
+                    "max_tokens": limit,
+                    **({"context_tokens": context} if context else {}),
                     **({"first_token_seconds": round(first_at - started, 2)} if first_at is not None else {}),
                     **(
                         {"thinking_seconds": round((think_end or time.monotonic()) - think_start, 1)}

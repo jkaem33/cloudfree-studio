@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import { findTerms, foldWithMap, markedParts } from './chatSearch'
+import { mightHaveMath, normalizeMath } from './math'
+import { pageFromHref, remarkPageLinks, splitPages } from './pageLinks'
+import { resolveLang } from './highlight'
+import { previewDocument } from '../components/Markdown'
+import { docCut, docMeta } from '../components/ChatDocuments'
+import type { ChatDocument } from '../api/types'
+
+describe('chat search helpers', () => {
+  it('folds like the server: case, accents, ß', () => {
+    const { folded, map } = foldWithMap('Große Über')
+    expect(folded).toBe('grosse uber')
+    expect(map[3]).toBe(3)
+    expect(map[4]).toBe(3)
+  })
+  it('finds folded terms in the original text', () => {
+    const text = 'Die Straße und die STRASSE'
+    const found = findTerms(text, ['strasse'])
+    expect(found.map(([s, e]) => text.slice(s, e))).toEqual(['Straße', 'STRASSE'])
+  })
+  it('splits text into marked parts and ignores bad marks', () => {
+    expect(markedParts('Hallo Welt', [[6, 10]])).toEqual([
+      { text: 'Hallo ', mark: false },
+      { text: 'Welt', mark: true },
+    ])
+    expect(markedParts('abc', [[2, 9]])).toEqual([{ text: 'abc', mark: false }])
+  })
+})
+
+describe('formulas', () => {
+  it('turns \\( \\), \\[ \\] and clear $…$ into remark-math dollars', () => {
+    expect(normalizeMath('Es gilt \\(E = mc^2\\).')).toBe('Es gilt $$E = mc^2$$.')
+    expect(normalizeMath('Also:\n\\[\n\\int_0^1 x\\,dx\n\\]\nFertig')).toContain('\n$$\n\\int_0^1 x\\,dx\n$$\n')
+    expect(normalizeMath('Für $x^2$ und $n$ gilt')).toBe('Für $$x^2$$ und $$n$$ gilt')
+  })
+  it('leaves prices and code alone', () => {
+    const prices = 'Das kostet 5 $ und $10 im Monat.'
+    expect(normalizeMath(prices)).toBe(prices)
+    const code = 'Text `$x^2$` und\n```bash\necho $HOME $x^2$\n```\n'
+    expect(normalizeMath(code)).toBe(code)
+    expect(mightHaveMath('kein Geld')).toBe(false)
+  })
+})
+
+describe('page links', () => {
+  it('links S. 3 and Seite 12 within the page range', () => {
+    const parts = splitPages('Siehe (S. 3) und Seite 12, nicht S. 99.', 20)
+    const links = parts.filter((p) => p.type === 'link').map((p) => p.url)
+    expect(links).toEqual(['#seite-3', '#seite-12'])
+    expect(parts.map((p) => (p.type === 'link' ? `[${p.children![0].value}]` : p.value)).join('')).toBe(
+      'Siehe [S. 3] und [Seite 12], nicht S. 99.',
+    )
+  })
+  it('does not touch code or links in the tree', () => {
+    const tree = {
+      type: 'root',
+      children: [
+        { type: 'paragraph', children: [{ type: 'text', value: 'S. 2' }, { type: 'inlineCode', value: 'S. 2' }] },
+        { type: 'code', value: 'S. 2' },
+      ],
+    }
+    remarkPageLinks({ maxPage: 5 })(tree)
+    const para = tree.children[0] as { children: { type: string }[] }
+    expect(para.children.map((c) => c.type)).toEqual(['link', 'inlineCode'])
+    expect(tree.children[1].type).toBe('code')
+  })
+  it('reads the page back from the href', () => {
+    expect(pageFromHref('#seite-7')).toBe(7)
+    expect(pageFromHref('https://x')).toBeNull()
+  })
+})
+
+describe('code', () => {
+  it('maps fence names to the shipped grammars', () => {
+    expect(resolveLang('py')).toBe('python')
+    expect(resolveLang('TS')).toBe('typescript')
+    expect(resolveLang('zsh')).toBe('bash')
+    expect(resolveLang('brainfuck')).toBeNull()
+    expect(resolveLang(undefined)).toBeNull()
+  })
+  it('seals the HTML preview: no network, no scripts', () => {
+    const doc = previewDocument('<script>fetch("https://x")</script><p>Hi</p>')
+    expect(doc).toContain("default-src 'none'")
+    expect(doc.indexOf('Content-Security-Policy')).toBeLessThan(doc.indexOf('<script>'))
+  })
+})
+
+describe('documents', () => {
+  const base: ChatDocument = {
+    id: 'a',
+    name: 'Mietvertrag.pdf',
+    kind: 'pdf',
+    size: 1,
+    page_count: 12,
+    pages_total: 12,
+    chars: 30000,
+    chars_total: 30000,
+    truncated: false,
+    tokens: 9400,
+  }
+  it('describes pages and tokens', () => {
+    expect(docMeta(base)).toBe('12 Seiten · ≈ 9,2k Token')
+    expect(docCut(base)).toBeNull()
+    expect(docCut({ ...base, truncated: true, page_count: 23, pages_total: 80 })).toBe('Nur S. 1–23 von 80')
+    expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('≈ 300 Token')
+  })
+})

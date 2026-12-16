@@ -1,4 +1,4 @@
-import type { Chat, ChatSummary, Diagnose, ImagePage, Job, LaterMode, LlmStatus, NewJob, SecurityStatus, Status, StudioImage } from './types'
+import type { Chat, ChatDocument, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, ImagePage, Job, LaterMode, LlmStatus, NewJob, Note, Persona, SecurityStatus, Status, StudioImage, SystemPrompt } from './types'
 
 /** Server answered with an error status. `detail` is the German text from the server. */
 export class ApiError extends Error {
@@ -89,11 +89,47 @@ export const api = {
   diagnose: () => json<Diagnose>('/api/diagnose'),
 
   chats: async () => unwrapList<ChatSummary>(await json('/api/chats'), 'chats'),
-  createChat: () => json<Chat>('/api/chats', body({})),
+  createChat: (personaId?: string | null) => json<Chat>('/api/chats', body(personaId ? { persona_id: personaId } : {})),
+  /** Persona for this chat; null = Standard. */
+  setChatPersona: (id: string, personaId: string | null) =>
+    json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ persona_id: personaId }) }),
+
+  systemPrompt: () => json<SystemPrompt>('/api/grundanweisung'),
+  /** Empty text = back to the default. */
+  saveSystemPrompt: (text: string) => json<SystemPrompt>('/api/grundanweisung', { method: 'PUT', body: JSON.stringify({ text }) }),
+  personas: async () => (await json<{ personas: Persona[] }>('/api/personas')).personas,
+  createPersona: (p: Omit<Persona, 'id'>) => json<Persona>('/api/personas', body(p)),
+  updatePersona: (id: string, p: Partial<Omit<Persona, 'id'>>) =>
+    json<Persona>(`/api/personas/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(p) }),
+  deletePersona: (id: string) => json<unknown>(`/api/personas/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  notes: async () => (await json<{ notizen: Note[] }>('/api/notizen')).notizen,
+  addNote: (text: string) => json<Note>('/api/notizen', body({ text })),
+  updateNote: (id: string, text: string) =>
+    json<Note>(`/api/notizen/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ text }) }),
+  deleteNote: (id: string) => json<unknown>(`/api/notizen/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   chat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}`),
   renameChat: (id: string, title: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
   deleteChat: (id: string) => json<unknown>(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Pin to "Angeheftet" or unpin; does not change the chat's date. */
+  pinChat: (id: string, pinned: boolean) =>
+    json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ pinned }) }),
+  /** Full text over titles, messages and attached documents of all chats. */
+  searchChats: (q: string, signal?: AbortSignal) =>
+    json<SearchResponse>(`/api/chats/suche?${new URLSearchParams({ q })}`, { signal }),
+  /** Upload a PDF, TXT or MD; the server extracts the text and keeps only that until it is sent. */
+  uploadDocument: (file: File, signal?: AbortSignal) =>
+    json<ChatDocument>(`/api/dokumente?${new URLSearchParams({ name: file.name })}`, {
+      method: 'POST',
+      body: file,
+      signal,
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
+  /** Attached but not sent: drop it again. */
+  discardDocument: (id: string) => json<unknown>(`/api/dokumente/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** A sent document with the text of its pages (for the page view). */
+  chatDocument: (chatId: string, docId: string) =>
+    json<ChatDocumentFull>(`/api/chats/${encodeURIComponent(chatId)}/dokumente/${encodeURIComponent(docId)}`),
   stopChat: (id: string) => json<unknown>(`/api/chats/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
 
   jobs: async () => unwrapList<Job>(await json('/api/jobs'), 'jobs'),

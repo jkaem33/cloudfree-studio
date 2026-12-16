@@ -39,6 +39,10 @@ class FakeLLM:
         self.messages: list[list[dict[str, str]]] = []
         self.fail_load: Exception | None = None
         self.yielded = 0
+        # Optionen je Aufruf von stream() (Antwortstil, Prompt-Cache, max_tokens)
+        self.calls: list[dict[str, Any]] = []
+        self.commits: list[tuple[str, str]] = []
+        self.finish_reason = "stop"
 
     def load(self) -> None:
         self.log.append("llm.load")
@@ -59,9 +63,10 @@ class FakeLLM:
         self.prompts.append(prompt)
         return prompt
 
-    def stream(self, prompt: str, max_tokens: int):
+    def stream(self, prompt: str, max_tokens: int, **opts):
         assert self.loaded, "Modell muss vor dem Generieren geladen sein"
         self.log.append("llm.generate")
+        self.calls.append({"prompt": prompt, "max_tokens": max_tokens, **opts})
         n = 0
         for i, text in enumerate(self.script):
             if self.token_delay:
@@ -69,7 +74,11 @@ class FakeLLM:
             n += 1
             self.yielded += 1
             yield Chunk(text=text, tokens=n, tps=50.0, prompt_tokens=10,
-                        finish_reason="stop" if i == len(self.script) - 1 else None)
+                        finish_reason=self.finish_reason if i == len(self.script) - 1 else None)
+
+    def commit_cache(self, chat_id: str, key: str) -> bool:
+        self.commits.append((chat_id, key))
+        return True
 
 
 FAKE_ENGINE = r'''#!{python}

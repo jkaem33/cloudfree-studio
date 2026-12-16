@@ -114,7 +114,15 @@ export function parseStats(data: unknown): MessageStats | null {
     seconds: num('seconds') ?? num('duration') ?? num('duration_seconds'),
     thinking_seconds: num('thinking_seconds'),
   }
-  return stats.tokens == null && stats.tokens_per_second == null && stats.seconds == null ? null : stats
+  if (stats.tokens == null && stats.tokens_per_second == null && stats.seconds == null) return null
+  // optional extras: only set when the server sent them, so equality checks stay simple
+  if (typeof s.finish_reason === 'string') stats.finish_reason = s.finish_reason
+  const ctx = num('context_tokens')
+  if (ctx != null) stats.context_tokens = ctx
+  const cont = num('continued')
+  if (cont != null) stats.continued = cont
+  if (s.profile === 'praezise' || s.profile === 'normal' || s.profile === 'kreativ') stats.profile = s.profile
+  return stats
 }
 
 /** What a `done` event says about the finished answer. */

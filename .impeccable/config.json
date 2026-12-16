@@ -1,7 +1,9 @@
 {
   "detector": {
     "ignoreRules": [],
-    "ignoreFiles": [],
+    "ignoreFiles": [
+      "server/static/assets/**"
+    ],
     "ignoreValues": [
       {
         "rule": "pulsing-dot",

@@ -96,7 +96,15 @@ export interface BetriebStatus {
   broken_chats: { file: string; copy: string | null; since: string }[]
 }
 
+export interface HelperStatus {
+  /** "Qwen3.5 4B": the small helper model for chat titles (own process, ~3.4 GB). */
+  model: string
+  state: 'fehlt' | 'unloaded' | 'loading' | 'busy' | 'ready'
+}
+
 export interface Status {
+  /** Small helper model (titles). Optional only to survive an older server. */
+  helper?: HelperStatus
   /** Power, memory, disk, worker. Optional only to survive an older server. */
   betrieb?: BetriebStatus
   /** Local-only checks. Optional only to survive an older server. */
@@ -117,16 +125,110 @@ export interface ChatSummary {
   title: string
   updated_at: string
   preview?: string
+  /** Pinned chats sit in "Angeheftet" at the top of the sidebar. */
+  pinned?: boolean
+}
+
+/** A PDF, TXT or Markdown file attached to an own message (only its extracted text is kept). */
+export interface ChatDocument {
+  id: string
+  name: string
+  kind: 'pdf' | 'txt' | 'md'
+  size: number
+  /** PDF: pages Qwen gets (from page 1); null for text files. */
+  page_count: number | null
+  /** PDF: pages in the file. */
+  pages_total: number | null
+  chars: number
+  chars_total: number
+  /** Too long for one message: only the first pages (or the start of the text) go to Qwen. */
+  truncated: boolean
+  /** Rough token estimate of the text Qwen gets. */
+  tokens: number
+  preview?: string
+  created_at?: string
+}
+
+export interface ChatDocumentFull extends ChatDocument {
+  pages: { n: number; text: string }[]
+}
+
+/** One place in a chat where the search terms occur. Marks are [start, end) in `snippet`. */
+export interface SearchHit {
+  message_id: string | null
+  role: 'user' | 'assistant' | null
+  snippet: string
+  marks: [number, number][]
+  /** The hit is in an attached document (page for PDFs). */
+  document?: { id: string; name: string; page: number | null }
+}
+
+export interface SearchResult {
+  id: string
+  title: string
+  updated_at: string
+  pinned: boolean
+  title_marks: [number, number][]
+  hits: SearchHit[]
+  hit_count: number
+}
+
+export interface SearchResponse {
+  query: string
+  /** The search words as the server folded them (lower case, no accents). */
+  terms: string[]
+  results: SearchResult[]
+  total: number
+  truncated: boolean
 }
 
 export interface MessageStats {
-  /** "stop" | "length" | "stopped" */
+  /** "stop" | "length" (cut at the length limit: "Antwort gekürzt" with "Weiter") | "stopped" */
   finish_reason?: string
   tokens?: number
   tokens_per_second?: number
   seconds?: number
   /** How long Qwen thought before answering (only with Denken on). */
   thinking_seconds?: number
+  /** Tokens in Qwen's context after this answer (prompt cache + generated). */
+  context_tokens?: number
+  prompt_tokens?: number
+  profile?: SamplerProfile
+  /** How often "Weiter" continued this answer. */
+  continued?: number
+}
+
+/** Answer style: "Präzise · Normal · Kreativ" (sampler settings on the server). */
+export type SamplerProfile = 'praezise' | 'normal' | 'kreativ'
+
+export interface Persona {
+  id: string
+  name: string
+  prompt: string
+  /** Denken on by default for chats with this persona. */
+  thinking: boolean
+  /** Answer style of this persona; null = whatever the composer has. */
+  profile: SamplerProfile | null
+  created_at?: string
+  updated_at?: string
+}
+
+/** "Merk dir das": a note about the owner that goes with every chat (only after confirmation). */
+export interface Note {
+  id: string
+  text: string
+  created_at?: string
+  updated_at?: string
+}
+
+/** The base instruction (system prompt) in daten/grundanweisung.md. */
+export interface SystemPrompt {
+  text: string
+  default_text: string
+  is_default: boolean
+  file: string
+  max_length: number
+  placeholders: string[]
 }
 
 export interface ChatMessage {
@@ -140,12 +242,37 @@ export interface ChatMessage {
   stopped?: boolean
   /** The answer broke off (server ended or crashed mid-answer); the saved part stays. */
   interrupted?: boolean
+  /** Own message: when it was last edited ("bearbeitet"). */
+  edited_at?: string | null
+  /** Own message: Denken and answer style it was sent with. */
+  thinking_requested?: boolean
+  profile?: SamplerProfile | null
+  /** Own message: attached documents (text only, shown as cards above the bubble). */
+  documents?: ChatDocument[]
+}
+
+export interface ChatContextInfo {
+  /** Tokens in Qwen's context after the last answer; null before the first answer. */
+  tokens: number | null
+  limit: number
+  /** From here on Studio suggests "Zusammenfassen und neu weiter". */
+  warn_at: number
 }
 
 export interface Chat extends ChatSummary {
   messages: ChatMessage[]
   /** The server is still writing an answer in this chat (it keeps going if the client disconnects). */
   generating?: boolean
+  /** Qwen is summarizing this chat for a continuation. */
+  summarizing?: boolean
+  persona_id?: string | null
+  context?: ChatContextInfo
+  /** Set on a chat that continues another one ("Zusammenfassen und neu weiter"). */
+  summary?: string | null
+  summary_of?: { id: string; title: string } | null
+  /** Set on the old chat once it was continued elsewhere. */
+  continued_in?: { id: string; title: string } | null
+  title_source?: 'ki' | null
 }
 
 export interface StudioImage {

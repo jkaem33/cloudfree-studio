@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
-import type { Chat, ChatMessage, ChatSummary } from '../api/types'
-import { errorText } from './studio'
+import type { Chat, ChatContextInfo, ChatDocument, ChatMessage, ChatSummary, SamplerProfile } from '../api/types'
+import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 
@@ -16,6 +16,15 @@ export interface UiMessage extends ChatMessage {
   thinkingSeconds?: number | null
 }
 
+/** What the server knows about a chat besides its messages. */
+export interface ChatMeta {
+  persona_id: string | null
+  context: ChatContextInfo | null
+  summary: string | null
+  summary_of: { id: string; title: string } | null
+  continued_in: { id: string; title: string } | null
+}
+
 export interface Conversation {
   messages: UiMessage[]
   loading: boolean
@@ -23,7 +32,32 @@ export interface Conversation {
   error: string | null
   /** The server is still writing an answer that this client does not stream; polled until done. */
   remote: boolean
+  meta: ChatMeta
 }
+
+/** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Weiter". */
+export type SendMode =
+  | { kind: 'message'; documents?: ChatDocument[] }
+  | { kind: 'regenerate' }
+  | { kind: 'edit'; messageId: string }
+  | { kind: 'continue' }
+
+/** Sent with documents but no text: the same question the server would ask. */
+export function documentQuestion(count: number): string {
+  return count === 1
+    ? 'Worum geht es? Fasse das Wichtigste kurz zusammen.'
+    : 'Worum geht es in diesen Dokumenten? Fasse das Wichtigste kurz zusammen.'
+}
+
+/** "Zusammenfassen und neu weiter" in progress (or failed). */
+export interface SummaryState {
+  chatId: string
+  text: string
+  running: boolean
+  error: string | null
+}
+
+export const PROFILE_LABELS: Record<SamplerProfile, string> = { praezise: 'Präzise', normal: 'Normal', kreativ: 'Kreativ' }
 
 export const DROP_NOTE = 'Verbindung unterbrochen – Qwen antwortet auf dem Mac weiter.'
 export const REMOTE_NOTE = 'Qwen antwortet auf dem Mac …'
@@ -68,6 +102,7 @@ export interface StreamState {
 
 const THINK_KEY = 'studio.thinking.v1'
 const ACTIVE_KEY = 'studio.activeChat.v1'
+const PROFILE_KEY = 'studio.profile.v1'
 
 let keySeq = 0
 const nextKey = () => `m${++keySeq}`
@@ -82,7 +117,25 @@ function toUi(m: ChatMessage): UiMessage {
   }
 }
 
-const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: false, error: null, remote: false })
+const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, summary: null, summary_of: null, continued_in: null })
+const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: false, error: null, remote: false, meta: emptyMeta() })
+
+function metaOf(chat: Chat): ChatMeta {
+  return {
+    persona_id: chat.persona_id ?? null,
+    context: chat.context ?? null,
+    summary: chat.summary ?? null,
+    summary_of: chat.summary_of ?? null,
+    continued_in: chat.continued_in ?? null,
+  }
+}
+
+/** Context after an answer: from its stats, else unchanged. */
+function withContext(meta: ChatMeta, stats: { context_tokens?: number } | null | undefined): ChatMeta {
+  const t = stats?.context_tokens
+  if (typeof t !== 'number' || !meta.context) return meta
+  return { ...meta, context: { ...meta.context, tokens: t } }
+}
 
 /**
  * @param initialActive chat to open first, from the URL: an id for /chat/:id, null for /chat
@@ -102,6 +155,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
   })
   const [conversations, setConversations] = useState<Record<string, Conversation>>({})
+  const convRef = useRef(conversations)
+  convRef.current = conversations
   const [stream, setStream] = useState<StreamState | null>(null)
   const [thinking, setThinkingState] = useState<boolean>(() => {
     try {
@@ -110,6 +165,18 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       return false
     }
   })
+  const [profile, setProfileState] = useState<SamplerProfile>(() => {
+    try {
+      const v = localStorage.getItem(PROFILE_KEY)
+      return v === 'praezise' || v === 'kreativ' ? v : 'normal'
+    } catch {
+      return 'normal'
+    }
+  })
+  /** Persona for the next new chat (null = Standard); an open chat keeps its own. */
+  const [draftPersona, setDraftPersona] = useState<string | null>(null)
+  const [summary, setSummary] = useState<SummaryState | null>(null)
+  const summaryAbort = useRef<AbortController | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const streamRef = useRef<StreamState | null>(null)
   streamRef.current = stream
@@ -131,6 +198,15 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     setThinkingState(v)
     try {
       localStorage.setItem(THINK_KEY, v ? '1' : '0')
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const setProfile = useCallback((v: SamplerProfile) => {
+    setProfileState(v)
+    try {
+      localStorage.setItem(PROFILE_KEY, v)
     } catch {
       /* ignore */
     }
@@ -220,13 +296,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           const pending: UiMessage = keep
             ? { ...keep, error: null, note: keep.note ?? REMOTE_NOTE }
             : { key: nextKey(), role: 'assistant', content: '', thinking: '', pending: true, note: REMOTE_NOTE }
-          return { messages: [...server, pending], loading: false, loaded: true, error: null, remote: true }
+          return { messages: [...server, pending], loading: false, loaded: true, error: null, remote: true, meta: metaOf(chat) }
         })
         // follow the live text instead of polling (falls back to polling if that fails)
         attachRef.current(id)
       } else {
         const wasRemote = remoteChats.current.delete(id)
-        patchConv(id, () => ({ messages: server, loading: false, loaded: true, error: null, remote: false }))
+        patchConv(id, () => ({ messages: server, loading: false, loaded: true, error: null, remote: false, meta: metaOf(chat) }))
         if (wasRemote) reloadChats()
       }
     },
@@ -368,15 +444,18 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const newChat = useCallback(() => rememberActive(null), [rememberActive])
 
   /**
-   * Send a message, or with `regenerate` answer the last own message again ("Neu erzeugen"):
-   * the server drops the answers after it and streams a new one in their place.
+   * Send a message, or (mode) answer the last own message again ("Neu erzeugen": the server
+   * drops the answers after it), edit an own message (it changes, everything after it is
+   * answered anew, no branches), or continue an answer cut at the length limit ("Weiter").
    */
   const send = useCallback(
-    async (text: string, opts: { regenerate?: boolean } = {}) => {
-      const regenerate = !!opts.regenerate
-      const content = text.trim()
-      if ((!content && !regenerate) || streamRef.current) return false
-      if (regenerate && !activeId) return false
+    async (text: string, mode: SendMode = { kind: 'message' }) => {
+      const docs = mode.kind === 'message' ? (mode.documents ?? []) : []
+      // documents without a question: ask for a summary (the server does the same)
+      const content = text.trim() || (docs.length ? documentQuestion(docs.length) : '')
+      const needsText = mode.kind === 'message' || mode.kind === 'edit'
+      if ((needsText && !content) || streamRef.current) return false
+      if (mode.kind !== 'message' && !activeId) return false
       let id = activeId
       if (id && remoteChats.current.has(id)) throw new BusyError()
       const ctrl = new AbortController()
@@ -393,11 +472,12 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       }
       if (!id) {
         try {
-          const chat = await api.createChat()
+          const chat = await api.createChat(draftPersona)
           id = chat.id
           // the server titles the chat from the first message; mirror that right away
           setChats((list) => [{ id: chat.id, title: autoTitle(content), updated_at: chat.updated_at ?? new Date().toISOString() }, ...list])
-          setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true } }))
+          setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true, meta: metaOf(chat) } }))
+          setDraftPersona(null)
           rememberActive(chat.id)
         } catch (err) {
           endStream()
@@ -413,10 +493,25 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const started: StreamState = { ...pendingStream, chatId, stopping: streamRef.current?.stopping ?? false }
       streamRef.current = started
       setStream(started)
-      const userMsg: UiMessage = { key: nextKey(), role: 'user', content, created_at: new Date().toISOString() }
-      const aKey = nextKey()
+      const userMsg: UiMessage = {
+        key: nextKey(),
+        role: 'user',
+        content,
+        created_at: new Date().toISOString(),
+        thinking_requested: thinking,
+        profile,
+        ...(docs.length ? { documents: docs } : {}),
+      }
+      /** "Weiter": the answer as it was, to put back if nothing new arrives. */
+      const lastNow = convRef.current[chatId]?.messages.at(-1)
+      const continued: UiMessage | null = mode.kind === 'continue' && lastNow?.role === 'assistant' ? lastNow : null
+      if (mode.kind === 'continue' && !continued) {
+        endStream()
+        return false
+      }
+      const aKey = continued ? continued.key : nextKey()
       const assistant: UiMessage = { key: aKey, role: 'assistant', content: '', thinking: '', pending: true }
-      if (regenerate) {
+      if (mode.kind === 'regenerate') {
         // the answers after the last own message make way for the new one
         patchConv(chatId, (c) => {
           let last = -1
@@ -425,6 +520,21 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           })
           return { ...c, messages: [...c.messages.slice(0, last + 1), assistant] }
         })
+      } else if (mode.kind === 'edit') {
+        // the edited message changes in place; everything after it makes way for the new answer
+        patchConv(chatId, (c) => {
+          const at = c.messages.findIndex((m) => m.id === mode.messageId || m.key === mode.messageId)
+          if (at < 0) return c
+          const edited: UiMessage = {
+            ...c.messages[at],
+            content,
+            edited_at: content !== c.messages[at].content ? new Date().toISOString() : c.messages[at].edited_at,
+          }
+          return { ...c, messages: [...c.messages.slice(0, at), edited, assistant] }
+        })
+      } else if (mode.kind === 'continue') {
+        // the cut answer streams on in place
+        patchConv(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.key === aKey ? { ...m, pending: true, error: null } : m)) }))
       } else {
         patchConv(chatId, (c) => ({ ...c, messages: [...c.messages, userMsg, assistant] }))
       }
@@ -483,7 +593,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             batcher.flush()
             endThinking()
             const info = parseDone(ev.data, streamRef.current?.stopping === true)
-            patchAssistant((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id }))
+            if (mode.kind === 'continue' && !info.id && continued) {
+              const before: UiMessage = continued
+              patchAssistant(() => ({ ...before, pending: false }))
+            } else {
+              patchAssistant((m) => ({ ...m, pending: false, note: null, stats: info.stats ?? m.stats, stopped: info.stopped, id: info.id ?? m.id }))
+            }
+            patchConv(chatId, (c) => ({ ...c, meta: withContext(c.meta, info.stats) }))
             break
           }
           case 'error':
@@ -525,12 +641,15 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       try {
         let dropped = false
         try {
-          await postStream(
-            `/api/chats/${encodeURIComponent(chatId)}/${regenerate ? 'regenerate' : 'messages'}`,
-            regenerate ? {} : { content, thinking },
-            onEvent,
-            ctrl.signal,
-          )
+          const target =
+            mode.kind === 'regenerate'
+              ? ['regenerate', {}]
+              : mode.kind === 'continue'
+                ? ['continue', {}]
+                : mode.kind === 'edit'
+                  ? [`messages/${encodeURIComponent(mode.messageId)}/edit`, { content, thinking, profile }]
+                  : ['messages', { content, thinking, profile, ...(docs.length ? { documents: docs.map((d) => d.id) } : {}) }]
+          await postStream(`/api/chats/${encodeURIComponent(chatId)}/${target[0]}`, target[1], onEvent, ctrl.signal)
           dropped = !ended // closed without a final event: the server may still be writing
         } catch (err) {
           if (!(err instanceof StreamDropError) || !gate.run) throw err
@@ -547,7 +666,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           // an answer is already running in this chat (e.g. after a dropped connection)
           busy = true
           resync = true
-          patchConv(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.key !== aKey && m.key !== userMsg.key) }))
+          if (mode.kind === 'continue' && continued) {
+            const before: UiMessage = continued
+            patchAssistant(() => ({ ...before, pending: false }))
+          } else patchConv(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.key !== aKey && m.key !== userMsg.key) }))
         } else if (err instanceof ApiError || err instanceof OfflineError) {
           patchAssistant((m) => ({ ...m, pending: false, error: errorText(err) }))
         } else {
@@ -563,11 +685,25 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         remoteChats.current.add(chatId)
         patchConv(chatId, (c) => ({ ...c, remote: true }))
         syncRef.current(chatId)
+      } else if (ended) {
+        // ids of the messages sent here (edit, "Merken") and the server's context count
+        api
+          .chat(chatId)
+          .then((chat) => {
+            if (streamRef.current?.chatId === chatId) return
+            const saved = chat.messages ?? []
+            patchConv(chatId, (c) => ({
+              ...c,
+              meta: metaOf(chat),
+              messages: c.messages.map((m, i) => (m.id || saved[i]?.role !== m.role || !saved[i]?.id ? m : { ...m, id: saved[i].id })),
+            }))
+          })
+          .catch(() => {})
       }
       if (busy) throw new BusyError()
       return true
     },
-    [activeId, thinking, patchConv, rememberActive, reloadChats],
+    [activeId, thinking, profile, draftPersona, patchConv, rememberActive, reloadChats],
   )
 
   const stop = useCallback(async () => {
@@ -593,6 +729,103 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
   }, [])
 
+  /** Persona of the open chat (or of the next new chat); null = Standard. */
+  const setChatPersona = useCallback(
+    async (personaId: string | null) => {
+      const id = activeId
+      if (!id) {
+        setDraftPersona(personaId)
+        return
+      }
+      const before = convRef.current[id]?.meta.persona_id ?? null
+      patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_id: personaId } }))
+      try {
+        await api.setChatPersona(id, personaId)
+      } catch (err) {
+        patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_id: before } }))
+        throw err
+      }
+    },
+    [activeId, patchConv],
+  )
+
+  // a new AI title (helper model) arrives over the status stream
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ id?: unknown; title?: unknown }>).detail
+      if (!d || typeof d.id !== 'string' || typeof d.title !== 'string') return
+      const { id, title } = d as { id: string; title: string }
+      setChats((list) => list.map((c) => (c.id === id ? { ...c, title } : c)))
+    }
+    window.addEventListener(CHAT_EVENT, on)
+    return () => window.removeEventListener(CHAT_EVENT, on)
+  }, [])
+
+  /**
+   * "Zusammenfassen und neu weiter": Qwen summarizes the open chat, the server starts a new chat
+   * that carries the summary, and the view switches to it. Resolves with the new chat's id.
+   */
+  const summarize = useCallback(async (): Promise<string | null> => {
+    const chatId = activeId
+    if (!chatId || streamRef.current || summaryAbort.current) return null
+    const ctrl = new AbortController()
+    summaryAbort.current = ctrl
+    setSummary({ chatId, text: '', running: true, error: null })
+    const batcher = createTextBatcher((d) =>
+      setSummary((s) => (s && s.chatId === chatId ? { ...s, text: s.text + d.content } : s)),
+    )
+    let newId: string | null = null
+    let newTitle = ''
+    let failed: string | null = null
+    try {
+      await postStream(
+        `/api/chats/${encodeURIComponent(chatId)}/summarize`,
+        {},
+        (ev) => {
+          if (ev.event === 'token') batcher.push('content', chunkText(ev.data))
+          else if (ev.event === 'done') {
+            const chat = (ev.data as { chat?: { id?: unknown; title?: unknown } } | null)?.chat
+            if (chat && typeof chat.id === 'string') {
+              newId = chat.id
+              newTitle = typeof chat.title === 'string' ? chat.title : ''
+            }
+          } else if (ev.event === 'error') failed = detailText(ev.data, 'Zusammenfassen ist fehlgeschlagen.')
+        },
+        ctrl.signal,
+      )
+    } catch (err) {
+      if (!isAbort(err, ctrl.signal)) failed = errorText(err)
+    } finally {
+      batcher.flush()
+      if (summaryAbort.current === ctrl) summaryAbort.current = null
+    }
+    if (ctrl.signal.aborted) {
+      setSummary(null)
+      return null
+    }
+    if (newId) {
+      const created: string = newId
+      setSummary(null)
+      patchConv(chatId, (c) => ({ ...c, meta: { ...c.meta, continued_in: { id: created, title: newTitle } } }))
+      await reloadChats()
+      rememberActive(created)
+      return created
+    }
+    setSummary((s) => ({ chatId, text: s?.text ?? '', running: false, error: failed ?? 'Qwen hat die Zusammenfassung abgebrochen.' }))
+    return null
+  }, [activeId, patchConv, reloadChats, rememberActive])
+
+  const cancelSummary = useCallback(() => {
+    const s = summaryAbort.current
+    if (!s) {
+      setSummary(null)
+      return
+    }
+    const chatId = summary?.chatId
+    s.abort()
+    if (chatId) api.stopChat(chatId).catch(() => {})
+  }, [summary])
+
   const rename = useCallback(async (id: string, title: string) => {
     const t = title.trim()
     if (!t) return
@@ -604,6 +837,20 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       throw err
     }
   }, [reloadChats])
+
+  /** "Anheften" / "Lösen": the chat moves to or out of "Angeheftet" at once. */
+  const setPinned = useCallback(
+    async (id: string, pinned: boolean) => {
+      setChats((list) => list.map((c) => (c.id === id ? { ...c, pinned } : c)))
+      try {
+        await api.pinChat(id, pinned)
+      } catch (err) {
+        reloadChats()
+        throw err
+      }
+    },
+    [reloadChats],
+  )
 
   const remove = useCallback(
     async (id: string) => {
@@ -642,7 +889,16 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     stream,
     thinking,
     setThinking,
+    profile,
+    setProfile,
+    /** Persona of the open chat, or the one picked for the next new chat. */
+    persona: activeId ? (conversations[activeId]?.meta.persona_id ?? null) : draftPersona,
+    setChatPersona,
+    summary,
+    summarize,
+    cancelSummary,
     rename,
+    setPinned,
     remove,
     retryConversation: loadConversation,
   }

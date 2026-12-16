@@ -34,5 +34,7 @@ export default defineConfig({
     outDir: '../server/static',
     emptyOutDir: true,
     target: 'es2022',
+    // fonts (KaTeX) stay files: the CSP allows fonts only from Studio itself, not data: URLs
+    assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf)$/i.test(file) ? false : undefined),
   },
 })
