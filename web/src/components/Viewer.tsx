@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Check, ChevronLeft, ChevronRight, Columns2, Copy, Grid2x2, ImageOff, Info, Maximize2, PencilLine, Star, Trash2, WandSparkles, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Columns2, Copy, Grid2x2, ImageOff, Info, Maximize2, PencilLine, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { StudioImage } from '../api/types'
 import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
-import { errorText, useStudio } from '../state/studio'
-import { MODEL_LABEL, PRESET_LABEL, SIZES, artLabel, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
+import { FinalDeclined, errorText, useStudio } from '../state/studio'
+import { MODEL_LABEL, PRESET_LABEL, REFINE, SIZES, artLabel, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
 import { StarRating, variantLabel } from './BildExtras'
-import { CompareOverlay, DownloadMenu, EditPanel, FinalAction, MaskCanvas, UpscaleMenu, type MaskHandle } from './ViewerTools'
+import { CompareOverlay, DownloadMenu, EditPanel, FinalAction, MaskCanvas, UpscaleMenu, type FinalHandle, type MaskHandle } from './ViewerTools'
 import { IconButton, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useToast, useToastHost } from './ui'
 
 interface Props {
@@ -31,6 +31,18 @@ function invert(from: DOMRect, to: DOMRect) {
   return `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${s})`
 }
 
+/** Zoom of the picture inside its frame: scale over the fitted size, offset in px (origin top left). */
+interface Zoom {
+  s: number
+  x: number
+  y: number
+}
+
+/** Keep the zoomed picture covering its frame: no empty strip at any edge. */
+function clampZoom(z: Zoom, w: number, h: number): Zoom {
+  return { s: z.s, x: Math.min(0, Math.max(w - w * z.s, z.x)), y: Math.min(0, Math.max(h - h * z.s, z.y)) }
+}
+
 /** The feed tile of an image, if it is on screen right now. */
 function tileRect(id: string): DOMRect | null {
   const el = document.querySelector<HTMLElement>(`[data-image-id="${CSS.escape(id)}"] img`)
@@ -42,7 +54,7 @@ function tileRect(id: string): DOMRect | null {
 }
 
 export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, from }: Props) {
-  const { deleteImage, restoreImage, toggleFavorite, variantsFromImage, jobs, gallery, status } = useStudio()
+  const { deleteImage, restoreImage, toggleFavorite, variantsFromImage, finalFromImage, jobs, gallery, status } = useStudio()
   const toast = useToast()
   const dialog = useRef<HTMLDialogElement>(null)
   const frame = useRef<HTMLDivElement>(null)
@@ -61,6 +73,20 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const [brush, setBrush] = useState(40)
   const [compare, setCompare] = useState(false)
   const maskRef = useRef<MaskHandle>(null)
+  const finalRef = useRef<FinalHandle>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  /** Zoom (Z, double click, pinch, ⌘ scroll): null = fitted. Swiping pauses while zoomed. */
+  const [zoom, setZoomState] = useState<Zoom | null>(null)
+  const [zoomAnim, setZoomAnim] = useState(false)
+  const [panning, setPanning] = useState(false)
+  const [zoomNote, setZoomNote] = useState('')
+  const zoomRef = useRef<Zoom | null>(null)
+  const setZoom = (z: Zoom | null, animate = false) => {
+    zoomRef.current = z
+    setZoomAnim(animate && !reduceMotion())
+    setZoomState(z)
+  }
+  const pan = useRef<{ id: number; x: number; y: number; ox: number; oy: number } | null>(null)
   const editButton = useRef<HTMLButtonElement>(null)
   /** Close "Ändern …" and give focus back to its button (the form unmounts while it holds focus). */
   const closeEdit = useCallback(() => {
@@ -133,7 +159,19 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     setMasking(false)
     setPainted(false)
     setCompare(false)
+    zoomRef.current = null
+    setZoomState(null)
+    setZoomNote('')
   }, [img?.id])
+
+  // a new window size changes the fitted size: start fitted again
+  useEffect(() => {
+    const on = () => {
+      if (zoomRef.current) setZoom(null)
+    }
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
 
   // a cached picture shows at once; a new one fades in over its own preview
   useLayoutEffect(() => {
@@ -180,7 +218,23 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   // disabled (e.g. "Als Final rechnen"), focus falls back to <body> and a dialog-level
   // handler would never see the key again. Keyboard steps are instant (frequent action).
   // F = Favorit, V = Vergleich mit dem Entwurf, ⌫ = Papierkorb (mit Rückgängig).
-  const keyActions = useRef<{ fav: () => void; compare: () => void; trash: () => void }>({ fav: () => {}, compare: () => {}, trash: () => {} })
+  // E = Als Final verfeinern, P = Prompt übernehmen, Z / + / − / 0 = Zoom (arrows pan while zoomed).
+  type KeyActions = Record<'fav' | 'compare' | 'trash' | 'final' | 'prompt' | 'zoom' | 'zoomIn' | 'zoomOut' | 'fit', () => void> & {
+    pan: (dx: number, dy: number) => void
+  }
+  const noop = () => {}
+  const keyActions = useRef<KeyActions>({
+    fav: noop,
+    compare: noop,
+    trash: noop,
+    final: noop,
+    prompt: noop,
+    zoom: noop,
+    zoomIn: noop,
+    zoomOut: noop,
+    fit: noop,
+    pan: noop,
+  })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -197,9 +251,20 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
         return
       }
       const key = e.key.toLowerCase()
-      if (key === 'f') {
+      const simple: Partial<Record<string, keyof KeyActions>> = {
+        f: 'fav',
+        e: 'final',
+        p: 'prompt',
+        z: 'zoom',
+        '+': 'zoomIn',
+        '=': 'zoomIn',
+        '-': 'zoomOut',
+        '0': 'fit',
+      }
+      const act = simple[key]
+      if (act && act !== 'pan') {
         e.preventDefault()
-        keyActions.current.fav()
+        keyActions.current[act]()
         return
       }
       if (key === 'v') {
@@ -210,6 +275,16 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       if (e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault()
         keyActions.current.trash()
+        return
+      }
+      // zoomed in: the arrows move the picture instead of stepping to the next one
+      if (zoomRef.current && e.key.startsWith('Arrow')) {
+        e.preventDefault()
+        const d = e.shiftKey ? 240 : 80
+        keyActions.current.pan(
+          e.key === 'ArrowLeft' ? d : e.key === 'ArrowRight' ? -d : 0,
+          e.key === 'ArrowUp' ? d : e.key === 'ArrowDown' ? -d : 0,
+        )
         return
       }
       const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
@@ -246,6 +321,15 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const onPointerDown = (e: React.PointerEvent) => {
     // painting a mask or dragging the comparison line is not a swipe
     if ((e.target as HTMLElement).closest('.mask-canvas, .compare')) return
+    // zoomed in: dragging the picture moves it; no swipe to the next image
+    if (zoomRef.current) {
+      if (e.button !== 0 || !(e.target as HTMLElement).closest('.viewer__pic')) return
+      const z = zoomRef.current
+      pan.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: z.x, oy: z.y }
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+      setPanning(true)
+      return
+    }
     pointers.current.add(e.pointerId)
     if (pointers.current.size > 1 || zoomed()) {
       drag.current = null
@@ -256,6 +340,13 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, dx: 0, dy: 0, hist: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }] }
   }
   const onPointerMove = (e: React.PointerEvent) => {
+    const p = pan.current
+    if (p && p.id === e.pointerId) {
+      const z = zoomRef.current
+      const r = pic.current?.getBoundingClientRect()
+      if (z && r) setZoom(clampZoom({ s: z.s, x: p.ox + e.clientX - p.x, y: p.oy + e.clientY - p.y }, r.width, r.height))
+      return
+    }
     const d = drag.current
     const f = frame.current
     if (!d || d.id !== e.pointerId || !f) return
@@ -282,6 +373,11 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     }
   }
   const onPointerUp = (e: React.PointerEvent) => {
+    if (pan.current && pan.current.id === e.pointerId) {
+      pan.current = null
+      setPanning(false)
+      return
+    }
     pointers.current.delete(e.pointerId)
     const d = drag.current
     drag.current = null
@@ -317,6 +413,104 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       go(dir)
     }
   }
+
+  /* ---------- zoom: Z and double click toggle 100 %, trackpad pinch and ⌘ scroll zoom, scroll pans ---------- */
+
+  const canZoomRef = useRef(false)
+  /** Scale that shows one image pixel per CSS pixel ("100 %"). */
+  const naturalScale = () => {
+    const r = pic.current?.getBoundingClientRect()
+    return r && r.width > 0 && img ? img.width / r.width : 1
+  }
+  const zoomTo = (target: number, ax?: number, ay?: number, animate = false) => {
+    const r = pic.current?.getBoundingClientRect()
+    if (!r || r.width === 0) return
+    const cur = zoomRef.current ?? { s: 1, x: 0, y: 0 }
+    const max = Math.max(2, naturalScale() * 4)
+    const s = Math.min(max, Math.max(1, target))
+    if (s <= 1.001) {
+      setZoom(null, animate)
+      return
+    }
+    // keep the point under the cursor (or the middle) where it is
+    const px = ax ?? r.width / 2
+    const py = ay ?? r.height / 2
+    const cx = (px - cur.x) / cur.s
+    const cy = (py - cur.y) / cur.s
+    setZoom(clampZoom({ s, x: px - cx * s, y: py - cy * s }, r.width, r.height), animate)
+  }
+  const percent = (s: number) => Math.round((s / naturalScale()) * 100)
+  const toggleZoom = (ax?: number, ay?: number) => {
+    if (!canZoomRef.current) return
+    if (zoomRef.current) {
+      zoomTo(1, undefined, undefined, true)
+      setZoomNote('Eingepasst')
+      return
+    }
+    setCompare(false)
+    const one = naturalScale()
+    // a picture already shown at (nearly) full size gets 200 % instead
+    const target = one > 1.1 ? one : 2 * one > 1.1 ? 2 * one : 2
+    zoomTo(target, ax, ay, true)
+    setZoomNote(`Zoom ${percent(Math.min(target, Math.max(2, one * 4)))} %`)
+  }
+
+  useEffect(() => {
+    const el = stage.current
+    if (!el) return
+    const at = (e: { clientX: number; clientY: number }) => {
+      const r = pic.current?.getBoundingClientRect()
+      return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: undefined, y: undefined }
+    }
+    let gestureBase: number | null = null
+    const onWheel = (e: WheelEvent) => {
+      if (!canZoomRef.current) return
+      // trackpad pinch arrives as a wheel with ctrlKey (Chrome, Firefox); ⌘ scroll zooms too
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        if (gestureBase != null) return
+        const p = at(e)
+        zoomTo((zoomRef.current?.s ?? 1) * Math.exp(-e.deltaY * 0.01), p.x, p.y)
+        return
+      }
+      const z = zoomRef.current
+      const r = pic.current?.getBoundingClientRect()
+      if (!z || !r) return
+      e.preventDefault()
+      setZoom(clampZoom({ s: z.s, x: z.x - e.deltaX, y: z.y - e.deltaY }, r.width, r.height))
+    }
+    // Safari: pinch comes as gesture events with a scale since the gesture began
+    type Gesture = Event & { scale: number; clientX: number; clientY: number }
+    const onGestureStart = (e: Event) => {
+      if (!canZoomRef.current) return
+      e.preventDefault()
+      gestureBase = zoomRef.current?.s ?? 1
+    }
+    const onGestureChange = (e: Event) => {
+      if (gestureBase == null) return
+      e.preventDefault()
+      const g = e as Gesture
+      const p = at(g)
+      zoomTo(gestureBase * g.scale, p.x, p.y)
+    }
+    const onGestureEnd = (e: Event) => {
+      if (gestureBase == null) return
+      e.preventDefault()
+      gestureBase = null
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    el.addEventListener('gesturestart', onGestureStart)
+    el.addEventListener('gesturechange', onGestureChange)
+    el.addEventListener('gestureend', onGestureEnd)
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('gesturestart', onGestureStart)
+      el.removeEventListener('gesturechange', onGestureChange)
+      el.removeEventListener('gestureend', onGestureEnd)
+    }
+    // the handlers read refs; zoomTo only needs the current picture
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [img?.id])
 
   /* ---------- phone: drag the details sheet down to hide it ---------- */
   const sheetDrag = useRef<{ id: number; y: number; t: number; dy: number } | null>(null)
@@ -425,12 +619,71 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       setVariantsBusy(false)
     }
   }
+  const canZoom = !failed && !editOpen && !masking
+  canZoomRef.current = canZoom
+  const finalByKey = async () => {
+    if (img.preset !== 'entwurf') {
+      toast(img.preset === 'final' ? 'Das ist schon ein Final.' : 'Aus diesem Bild gibt es kein Final.')
+      return
+    }
+    if (!canEdit) {
+      toast('Aus diesem Bild gibt es kein Final (Größe passt nicht).')
+      return
+    }
+    if (finalId) {
+      onOpenId(finalId)
+      return
+    }
+    if (existingFinal) {
+      toast(`Final ${existingFinal} ist schon beauftragt.`)
+      return
+    }
+    // the button's own run (its strength, its busy state); on the phone the panel may be hidden
+    if (finalRef.current) {
+      finalRef.current.refine()
+      return
+    }
+    try {
+      const job = await finalFromImage(img, { art: 'verfeinern', strength: REFINE.strength })
+      toast(job.spaeter ? `${job.sheet} · Final für später vorgemerkt` : `${job.sheet} · Final in der Warteschlange`)
+    } catch (err) {
+      if (!(err instanceof FinalDeclined)) toast(`Final konnte nicht starten: ${errorText(err)}`, 'error')
+    }
+  }
   keyActions.current = {
     fav: () => void fav(),
     compare: () => {
-      if (img.draft) setCompare((c) => !c)
+      if (!img.draft) return
+      setCompare((c) => !c)
+      setZoom(null)
     },
     trash: () => void trash(),
+    final: () => void finalByKey(),
+    prompt: () => onUsePrompt(img),
+    zoom: () => toggleZoom(),
+    zoomIn: () => {
+      if (!canZoom) return
+      setCompare(false)
+      const s = (zoomRef.current?.s ?? 1) * 1.5
+      zoomTo(s, undefined, undefined, true)
+      setZoomNote(`Zoom ${percent(Math.min(s, Math.max(2, naturalScale() * 4)))} %`)
+    },
+    zoomOut: () => {
+      if (!zoomRef.current) return
+      const s = zoomRef.current.s / 1.5
+      zoomTo(s, undefined, undefined, true)
+      setZoomNote(s <= 1.001 ? 'Eingepasst' : `Zoom ${percent(s)} %`)
+    },
+    fit: () => {
+      if (!zoomRef.current) return
+      zoomTo(1, undefined, undefined, true)
+      setZoomNote('Eingepasst')
+    },
+    pan: (dx, dy) => {
+      const z = zoomRef.current
+      const r = pic.current?.getBoundingClientRect()
+      if (z && r) setZoom(clampZoom({ s: z.s, x: z.x + dx, y: z.y + dy }, r.width, r.height), true)
+    },
   }
 
   return (
@@ -443,12 +696,16 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
         e.preventDefault()
         // Esc with "Ändern …" open (focus on the canvas or the dialog itself): close only the panel
         if (editOpen) closeEdit()
-        else close()
+        else if (zoomRef.current) {
+          zoomTo(1, undefined, undefined, true)
+          setZoomNote('Eingepasst')
+        } else close()
       }}
     >
       <div className={cx('viewer__layout', infoOpen && 'has-info')}>
         <div
           className="viewer__stage"
+          ref={stage}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -459,6 +716,19 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               {integer(index + 1)} von {ofText}
             </span>
             <div className="viewer__bar-actions">
+              {canZoom && (
+                <IconButton
+                  label={zoom ? 'Einpassen (Z)' : 'Originalgröße (Z)'}
+                  onClick={() => toggleZoom()}
+                  className="viewer__btn"
+                >
+                  {zoom ? (
+                    <ZoomOut width={20} height={20} strokeWidth={1.75} aria-hidden />
+                  ) : (
+                    <ZoomIn width={20} height={20} strokeWidth={1.75} aria-hidden />
+                  )}
+                </IconButton>
+              )}
               {mobile && (
                 <IconButton
                   label={infoOpen ? 'Details ausblenden' : 'Details anzeigen'}
@@ -477,10 +747,19 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
 
           <div className="viewer__frame" ref={frame}>
             <div
-              className="viewer__pic"
+              className={cx('viewer__pic', canZoom && 'can-zoom', zoom && 'is-zoomed', panning && 'is-panning')}
               ref={pic}
               style={{ '--ar': img.width / img.height } as CSSProperties}
+              onDoubleClick={(e) => {
+                if (!canZoom || (e.target as HTMLElement).closest('.compare, .mask-canvas')) return
+                const r = pic.current?.getBoundingClientRect()
+                toggleZoom(r ? e.clientX - r.left : undefined, r ? e.clientY - r.top : undefined)
+              }}
             >
+              <div
+                className={cx('viewer__zoom', zoomAnim && 'is-animating')}
+                style={zoom ? { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` } : undefined}
+              >
               {/* the grid's preview is already decoded: it stands in until the full PNG is there */}
               {!failed && (
                 <img
@@ -507,6 +786,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   draggable={false}
                 />
               )}
+              </div>
               {!failed && compare && img.draft?.url && <CompareOverlay src={img.draft.url} label={`Entwurf ${img.draft.sheet ?? ''}`} />}
               {!failed && editOpen && masking && (
                 <MaskCanvas ref={maskRef} width={img.width} height={img.height} brush={brush} onChange={setPainted} />
@@ -533,6 +813,22 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               <ChevronRight width={22} height={22} strokeWidth={1.75} aria-hidden />
             </IconButton>
           )}
+          {zoom && (
+            <div className="viewer__zoombar">
+              <span className="viewer__zoompct" aria-hidden>
+                {percent(zoom.s)} %
+              </span>
+              <span className="viewer__zoomhint" aria-hidden>
+                Ziehen zum Verschieben
+              </span>
+              <button type="button" className="viewer__zoomfit" onClick={() => toggleZoom()}>
+                Einpassen
+              </button>
+            </div>
+          )}
+          <p className="sr-only" role="status">
+            {zoomNote}
+          </p>
         </div>
 
         {infoOpen && (
@@ -576,7 +872,10 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                       type="button"
                       className={cx('btn btn--secondary btn--xs', compare && 'is-pressed')}
                       aria-pressed={compare}
-                      onClick={() => setCompare((c) => !c)}
+                      onClick={() => {
+                        setCompare((c) => !c)
+                        setZoom(null)
+                      }}
                       title="Entwurf und Final mit einem Schieber vergleichen (V)"
                     >
                       <Columns2 width={13} height={13} aria-hidden />
@@ -722,7 +1021,11 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                       Final {finalImage?.sheet ?? ''} ansehen
                     </button>
                   ) : (
-                    <FinalAction img={img} disabledLabel={existingFinal ? `Final ${existingFinal} ist beauftragt` : null} />
+                    <FinalAction
+                      img={img}
+                      handle={finalRef}
+                      disabledLabel={existingFinal ? `Final ${existingFinal} ist beauftragt` : null}
+                    />
                   ))}
                 <div className="viewer__actions-row">
                   <button type="button" className="btn btn--secondary" onClick={() => onUsePrompt(img)}>

@@ -167,3 +167,72 @@ class Timing:
         }
         write_json(self.path, self.data, mode=0o600)
         return value
+
+
+# ---- Wärme: Dauerleistung des lüfterlosen Air ------------------------------------
+WAERME_ALPHA = 0.3  # Gewicht des neuesten Laufs
+WAERME_MIN_SAMPLING = 120.0  # erst ab 2 min Sampling ist die Drosselung voll da (Labor l)
+WAERME_MIN_STEPS = 12
+WAERME_FACTOR_RANGE = (1.0, 3.0)
+
+
+class Waerme:
+    """Gelernter Drosselfaktor F = (s/Schritt am Ende langer Läufe) / (s/Schritt am Anfang).
+
+    Datei `daten/waerme.json`: {"faktor", "laeufe", "dauer_s_pro_schritt", "start_s_pro_schritt"}.
+    Ohne langen Lauf gilt der Laborwert (1,8). Kurze Läufe (Entwürfe, Verfeinern mit ~10
+    Schritten) drosseln kaum und zählen nicht.
+    """
+
+    def __init__(self, path: Path, default_factor: float) -> None:
+        self.path = path
+        self.default_factor = default_factor
+        raw = read_json(path, {})
+        data = raw if isinstance(raw, dict) else {}
+        factor = _seconds_like(data.get("faktor"))
+        lo, hi = WAERME_FACTOR_RANGE
+        self.factor = min(hi, max(lo, factor)) if factor is not None else default_factor
+        runs = data.get("laeufe")
+        self.runs = runs if isinstance(runs, int) and runs >= 0 and factor is not None else 0
+        self.sustained = _seconds_like(data.get("dauer_s_pro_schritt"))
+        self.start = _seconds_like(data.get("start_s_pro_schritt"))
+
+    def learn(self, *, first_rate: float | None, last_rate: float | None, sampling_seconds: float | None,
+              steps: int) -> bool:
+        """Einen fertigen Lauf einrechnen. True, wenn er gezählt hat."""
+        if first_rate is None or last_rate is None or sampling_seconds is None:
+            return False
+        if sampling_seconds < WAERME_MIN_SAMPLING or steps < WAERME_MIN_STEPS or first_rate <= 0:
+            return False
+        lo, hi = WAERME_FACTOR_RANGE
+        observed = min(hi, max(lo, last_rate / first_rate))
+        if self.runs == 0:
+            self.factor = observed
+        else:
+            self.factor = WAERME_ALPHA * observed + (1 - WAERME_ALPHA) * self.factor
+        self.runs += 1
+        self.sustained = round(last_rate, 2)
+        self.start = round(first_rate, 2)
+        write_json(self.path, {
+            "faktor": round(self.factor, 3),
+            "laeufe": self.runs,
+            "dauer_s_pro_schritt": self.sustained,
+            "start_s_pro_schritt": self.start,
+        }, mode=0o600)
+        return True
+
+    def view(self) -> dict:
+        return {
+            "faktor": round(self.factor, 2),
+            "laeufe": self.runs,
+            "quelle": SOURCE_MEASURED if self.runs else SOURCE_GUIDE,
+            "dauer_s_pro_schritt": self.sustained,
+            "start_s_pro_schritt": self.start,
+        }
+
+
+def _seconds_like(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    v = float(value)
+    return v if v > 0 else None

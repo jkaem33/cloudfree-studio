@@ -68,6 +68,16 @@ The owner asked for a system prompt, personas and "Merk dir das" notes. They are
 
 Chats are searchable in full text from the sidebar and can be pinned. PDFs, text and Markdown files can be attached to a message; only their extracted text is kept, Qwen cites pages, and a size limit keeps prefill time bounded. Scanned PDFs are refused honestly (no OCR). Code gets colours and folding, formulas KaTeX, both loaded only on demand; HTML previews run in a sealed sandbox without scripts or network.
 
+## Decided 2026-12-16: keyboard and gallery handling
+
+Studio is driven from the Mac's keyboard and trackpad: a command palette (⌘K) reaches chats, images by sheet number, earlier prompts and the few actions that matter ("Qwen entladen", "Final aus aktuellem Entwurf"); "Neuer Chat" moved to ⌘⇧O. "?" lists every shortcut. The viewer zooms to 100 % (Z, double click, pinch) and pauses swiping while zoomed. The gallery gets a right-click menu and ⌘/⇧-click multi-select for cleaning up, with one undo for a bulk trash. No touch-only gestures (long press, phone pinch) were added: Studio is used only on this Mac.
+
+## Decided 2026-12-16: status and control
+
+Studio tells the truth about time and memory. Long runs show a clock time ("fertig gegen 14:32") from a heat-aware estimate that learns how the fanless Air throttles; the memory pill measures real footprints instead of fixed numbers. The queue can be reordered by drag, jumped ("Als Nächstes") and paused by hand. The prompt helper says why it has to wait and queues behind the image job instead of greying out. A Mac notification (opt-in, only when Studio is not in front) and the tab title report progress. A settings page holds the few things worth changing (idle unload, default format, notifications, "Später rechnen" times, an explicit trash deadline, base instruction and personas); the image engine's parameters stay fixed. Devices and remote access are out: Studio is used only on this Mac. Folders for documents (RAG) come later.
+
+Review follow-up (16.12.): a pause holds every job that has not started, including one that already waits for memory. Bulk actions on hundreds of images never freeze Studio and work beyond 200 selected images. Mac notifications name only the sheet number, never the prompt, because macOS keeps them in its history and may show them on the lock screen. The settings page never reports a trash deadline as on when saving failed. Only runs that start on a cool chip teach the heat estimate.
+
 ## Decided 2026-12-16: Draw Things Engine only
 
 The owner kept (A) the Draw Things Engine and dropped (B) MLX (mflux). In the comparison (A) was 1.7x faster for drafts (41–54 s vs 70–74 s) and 2x faster for finals (257 s vs 508–513 s), rendered sign text correctly in 4 of 4 test images (mflux 1 of 4) and needs 24.4 GB on disk instead of 37.5 GB.

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Sparkles, SquarePen, Star, Trash2, X, Zap } from 'lucide-react'
+import { CircleAlert, Command, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Settings, Sparkles, SquarePen, Star, Trash2, X, Zap } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, integer, isActive, type GalleryFilter } from '../lib/format'
@@ -8,12 +8,14 @@ import { EngineSettings } from './EngineSettings'
 import { SecurityStatus } from './SecurityStatus'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
 import { BetriebRow } from './Betrieb'
-import { ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, usePresence, useToast } from './ui'
+import { ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, openPalette, openSettings, usePresence, useToast } from './ui'
 
 export type Mode = 'chat' | 'bild'
 
 interface Props {
   mode: Mode
+  /** The settings page fills the main area (the sidebar keeps the last mode). */
+  settingsOpen?: boolean
   chats: ChatsApi
   drawer: boolean
   /** The phone shows the mode switch as a tab bar; the drawer leaves it out. */
@@ -32,20 +34,34 @@ interface Props {
 }
 
 export function Sidebar(props: Props) {
-  const { mode, drawer, showSwitch, onClose, onMode, instantSwitch } = props
+  const { mode, drawer, showSwitch, onClose, onMode, instantSwitch, settingsOpen } = props
   return (
     <nav className="sidebar" aria-label="Seitenleiste" tabIndex={-1}>
       <div className="sidebar__top">
         <div className="brand">
           <span className="brand__mark" aria-hidden />
           <span className="brand__name">Studio</span>
+          {!drawer && (
+            <IconButton label={`Befehle und Suche (${MOD}K)`} size="sm" onClick={openPalette} className="brand__palette">
+              <Command width={15} height={15} strokeWidth={1.75} aria-hidden />
+            </IconButton>
+          )}
+          <IconButton
+            label={`Einstellungen (${MOD},)`}
+            size="sm"
+            onClick={openSettings}
+            className={cx('brand__settings', settingsOpen && 'is-on')}
+            aria-current={settingsOpen ? 'page' : undefined}
+          >
+            <Settings width={15} height={15} strokeWidth={1.75} aria-hidden />
+          </IconButton>
           {drawer && (
             <IconButton label="Seitenleiste schließen" onClick={onClose} className="brand__close">
               <X width={18} height={18} aria-hidden />
             </IconButton>
           )}
         </div>
-        {showSwitch && <ModeSwitch mode={mode} onMode={onMode} instant={instantSwitch} />}
+        {showSwitch && <ModeSwitch mode={mode} onMode={onMode} instant={instantSwitch} aside={settingsOpen} />}
       </div>
       {mode === 'chat' ? <ChatNav {...props} /> : <ImageNav {...props} />}
       <div className="sidebar__foot">
@@ -62,15 +78,26 @@ export function Sidebar(props: Props) {
  * Chat | Bild, like the Chat/Code switch of the Claude desktop app. Links, so the URL,
  * a middle click and the back button all behave; the thumb slides to the active side.
  */
-export function ModeSwitch({ mode, onMode, instant }: { mode: Mode; onMode: (m: Mode) => void; instant?: boolean }) {
+export function ModeSwitch({
+  mode,
+  onMode,
+  instant,
+  aside,
+}: {
+  mode: Mode
+  onMode: (m: Mode) => void
+  instant?: boolean
+  /** The settings page is open: the last mode stays marked, but dimmed and not as the current page. */
+  aside?: boolean
+}) {
   const { jobs } = useStudio()
   const active = jobs.filter((t) => isActive(t.job))
   const running = active.some((t) => t.job.state !== 'wartet')
   const item = (m: Mode, label: string, key: string, icon: React.ReactNode, extra?: React.ReactNode) => (
     <a
       href={m === 'chat' ? '/chat' : '/bild'}
-      className={cx('mode-switch__opt', mode === m && 'is-on')}
-      aria-current={mode === m ? 'page' : undefined}
+      className={cx('mode-switch__opt', mode === m && !aside && 'is-on')}
+      aria-current={mode === m && !aside ? 'page' : undefined}
       title={`${label} (${MOD}${key})`}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
@@ -85,7 +112,7 @@ export function ModeSwitch({ mode, onMode, instant }: { mode: Mode; onMode: (m: 
   )
   return (
     <div
-      className={cx('mode-switch', `mode-switch--${mode}`)}
+      className={cx('mode-switch', `mode-switch--${mode}`, aside && 'mode-switch--aside')}
       role="navigation"
       aria-label="Modus"
       data-instant={instant || undefined}
@@ -107,7 +134,7 @@ export function ModeSwitch({ mode, onMode, instant }: { mode: Mode; onMode: (m: 
   )
 }
 
-function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
+function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) {
   const toast = useToast()
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -139,7 +166,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
           <span>Neuer Chat</span>
           <span className="new-chat__kbd" aria-hidden>
             <Kbd>{MOD}</Kbd>
-            <Kbd>K</Kbd>
+            <Kbd>⇧</Kbd>
+            <Kbd>O</Kbd>
           </span>
         </button>
       </div>
@@ -154,7 +182,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
       )}
       {search.active && showSearch ? (
         <div className="sidebar__list" aria-label="Suchergebnisse">
-          <SearchResults search={search} id={resultsId} activeId={mode === 'chat' ? chats.activeId : null} onOpen={onSelectChat} />
+          <SearchResults search={search} id={resultsId} activeId={mode === 'chat' && !settingsOpen ? chats.activeId : null} onOpen={onSelectChat} />
         </div>
       ) : (
         <div className="sidebar__list" aria-labelledby={listLabel} aria-label={listLabel ? undefined : 'Chats'}>
@@ -184,7 +212,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
               <h3 className="chat-group__label">{g.label}</h3>
               <div role="list">
                 {g.items.map((c) => {
-                  const isOn = mode === 'chat' && c.id === chats.activeId
+                  // on the settings page no chat is the current page
+                  const isOn = mode === 'chat' && !settingsOpen && c.id === chats.activeId
                   if (renaming === c.id)
                     return (
                       <RenameRow

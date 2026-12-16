@@ -1,4 +1,4 @@
-import type { Chat, ChatDocument, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, LlmStatus, NewJob, Note, Persona, SecurityStatus, Status, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
+import type { Chat, ChatDocument, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
 
 /** Server answered with an error status. `detail` is the German text from the server. */
 export class ApiError extends Error {
@@ -146,6 +146,18 @@ export const api = {
   /** Später rechnen on or off for a waiting job (409 once it started). */
   setJobLater: (id: string, spaeter: LaterMode | null) =>
     json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ spaeter }) }),
+  /** Reorder waiting jobs: the given ids swap their places in this order (others stay). */
+  reorderJobs: (ids: string[]) => json<{ jobs: Job[]; uebersprungen?: string[] }>('/api/jobs/reihenfolge', body({ ids })),
+  /** "Als Nächstes": to the front of the queue (the running job finishes first). */
+  jobNext: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}/als-naechstes`, { method: 'POST' }),
+  /** Pause or resume the queue by hand; a running job finishes. */
+  pauseQueue: (pausiert: boolean) =>
+    json<Status['queue']>('/api/warteschlange', { method: 'PATCH', body: JSON.stringify({ pausiert }) }),
+  /** Measured memory (Studio with Qwen, the image engine, the helper, other apps). */
+  memory: (signal?: AbortSignal) => json<MemoryView>('/api/speicher', { signal }),
+  settings: () => json<Settings>('/api/einstellungen'),
+  patchSettings: (patch: SettingsPatch) =>
+    json<Settings>('/api/einstellungen', { method: 'PATCH', body: JSON.stringify(patch) }),
 
   images: async (cursor: string | null, limit = 40, query: ImageQuery = {}, signal?: AbortSignal): Promise<ImagePage> => {
     const q = new URLSearchParams({ limit: String(limit) })
@@ -164,6 +176,12 @@ export const api = {
     return { images, next_cursor: next, total, total_all, counts }
   },
   image: (id: string) => json<StudioImage>(`/api/images/${encodeURIComponent(id)}`),
+  /** Jump to a sheet number ("B-0012", "b12", "12"); 404 says whether it is in the trash or unknown. */
+  imageBySheet: (blatt: string, signal?: AbortSignal) =>
+    json<StudioImage>(`/api/images/blatt/${encodeURIComponent(blatt.trim())}`, { signal }),
+  /** Multi-select: one action for up to 200 images. `wiederherstellen` takes the old image ids (undo). */
+  bulkImages: (ids: string[], aktion: BulkAction) =>
+    json<{ aktion: BulkAction; ok: string[]; fehlt: string[]; images: StudioImage[] }>('/api/images/sammel', body({ ids, aktion })),
   deleteImage: (id: string) => json<unknown>(`/api/images/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Favourite and stars (written into the image's .json). */
   patchImage: (id: string, patch: { favorit?: boolean; sterne?: number }) =>
@@ -191,6 +209,8 @@ export const api = {
     json<Figur>(`/api/figuren/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(f) }),
   deleteFigur: (id: string) => json<unknown>(`/api/figuren/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
+
+export type BulkAction = 'papierkorb' | 'favorit' | 'kein_favorit' | 'wiederherstellen'
 
 export interface ImageQuery {
   preset?: 'entwurf' | 'final'

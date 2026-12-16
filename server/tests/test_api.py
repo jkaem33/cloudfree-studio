@@ -31,7 +31,7 @@ def test_status_shape(client):
         },
     }
     assert "drawthings" not in s
-    assert s["queue"] == {"waiting": 0, "later": 0, "running": None}
+    assert s["queue"] == {"waiting": 0, "later": 0, "running": None, "paused": False}
     assert s["workbench"] == "frei"
     assert s["estimates"] == {"entwurf": 45, "final": 257, "final-verfeinern": 71, "entwurf-bild": 70,
                               "hochskalieren-x2": 15, "hochskalieren-x4": 25}

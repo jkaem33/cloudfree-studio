@@ -142,10 +142,13 @@ export function EngineSettings() {
             </p>
           ) : (
             <div className="engine-pop__body">
-              <div className="engine-pop__id">
-                <span className="engine-pop__name">{label}</span>
-                {engine.version && <span className="engine-pop__version">{engine.version}</span>}
-              </div>
+              {/* the footer row already names the engine: here only its version (no third "Draw Things Engine") */}
+              {engine.version && (
+                <div className="engine-pop__id">
+                  <span className="engine-pop__label">Version</span>
+                  <span className="engine-pop__version">{engine.version}</span>
+                </div>
+              )}
               <p className={cx('engine-pop__state', engine.ready ? 'is-ready' : 'is-problem')}>
                 <span className={cx('dot', engine.ready ? 'dot--ok' : 'dot--warn')} aria-hidden />
                 <span>{engine.ready ? 'Bereit' : problem}</span>

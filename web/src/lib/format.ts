@@ -26,17 +26,22 @@ const BASE_SECONDS: Record<Preset, number> = { entwurf: 45, final: 257 }
 const BASE_PIXELS = 1216 * 896
 
 export const SIZES = [
-  { w: 1216, h: 896, label: 'Quer' },
-  { w: 896, h: 1216, label: 'Hoch' },
-  { w: 1024, h: 1024, label: 'Quadrat' },
-  { w: 1344, h: 768, label: 'Breit' },
-  { w: 768, h: 1344, label: 'Story' },
-  { w: 960, h: 1216, label: '4:5' },
-  { w: 1344, h: 896, label: '3:2' },
-  { w: 896, h: 1344, label: '2:3' },
-  { w: 1664, h: 704, label: '21:9' },
-  { w: 704, h: 1536, label: 'iPhone-Hintergrund' },
+  { key: 'quer', w: 1216, h: 896, label: 'Quer' },
+  { key: 'hoch', w: 896, h: 1216, label: 'Hoch' },
+  { key: 'quadrat', w: 1024, h: 1024, label: 'Quadrat' },
+  { key: 'breit', w: 1344, h: 768, label: 'Breit' },
+  { key: 'story', w: 768, h: 1344, label: 'Story' },
+  { key: 'vier-fuenf', w: 960, h: 1216, label: '4:5' },
+  { key: 'drei-zwei', w: 1344, h: 896, label: '3:2' },
+  { key: 'zwei-drei', w: 896, h: 1344, label: '2:3' },
+  { key: 'kino', w: 1664, h: 704, label: '21:9' },
+  { key: 'iphone', w: 704, h: 1536, label: 'iPhone-Hintergrund' },
 ] as const
+
+/** Size of a format key from the settings ("hoch"), or null for an unknown key. */
+export function sizeByKey(key: string | null | undefined) {
+  return SIZES.find((s) => s.key === key) ?? null
+}
 
 /** Label of a size ("Quer", "21:9"), or "1216 × 896" for one Studio does not offer (upscaled). */
 export function sizeName(w: number, h: number): string {
@@ -282,6 +287,62 @@ export function remainingLine(p: JobProgress): string | null {
   if (p.overdue) return 'dauert länger als geschätzt'
   if (p.remaining == null) return null
   return p.estimated ? `noch ~${clock(p.remaining)}` : `noch ${clock(p.remaining)}`
+}
+
+/** Clock time so many seconds from now: "14:32", rounded up to the next full minute (never too early). */
+export function clockAt(secondsFromNow: number, now: number = Date.now()): string {
+  const t = new Date(now + Math.max(0, secondsFromNow) * 1000)
+  if (t.getSeconds() > 0 || t.getMilliseconds() > 0) t.setMinutes(t.getMinutes() + 1, 0, 0)
+  return timeFmt.format(t)
+}
+
+/** From this much time left a running job says when it is done, not how long it takes. */
+export const CLOCK_FROM_SECONDS = 120
+
+/** "fertig gegen 14:32" for a long run; a short one keeps its countdown ("noch 0:42"). */
+export function finishLine(p: JobProgress, now: number = Date.now()): string | null {
+  if (p.kind === 'saving' || p.overdue || p.remaining == null || p.remaining < CLOCK_FROM_SECONDS) return remainingLine(p)
+  return `fertig gegen ${clockAt(p.remaining, now)}`
+}
+
+/** The fanless Air throttles under load: "Chip warm · 6,8 s/Schritt" once the steps clearly slowed. */
+export function chipLine(job: Pick<Job, 'chip_warm' | 'seconds_per_step'>): string | null {
+  if (!job.chip_warm || !job.seconds_per_step) return null
+  return `Chip warm · ${nf1.format(job.seconds_per_step)} s/Schritt`
+}
+
+/** Waiting jobs in the order the server runs them: normal ones by their place, "Später rechnen" last. */
+export function queueCompare(a: Job, b: Job): number {
+  const later = Number(!!a.spaeter) - Number(!!b.spaeter)
+  if (later !== 0) return later
+  const d = (a.order ?? Number.POSITIVE_INFINITY) - (b.order ?? Number.POSITIVE_INFINITY)
+  if (d !== 0 && !Number.isNaN(d)) return d
+  return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0
+}
+
+export interface QueueSchedule {
+  /** Seconds from now until each waiting job (not "Später rechnen") is done. */
+  finishIn: Map<string, number>
+  /** Seconds until running plus normal waiting jobs are all done; null when nothing waits. */
+  allIn: number | null
+}
+
+/**
+ * When the queue is done: the running job's remaining time, then each waiting job's expected
+ * duration (learned from real runs, so a warm chip is in it) one after the other. "Später
+ * rechnen" has no time: it waits for power, night or a cool-down.
+ */
+export function queueSchedule(runningLeft: number, waiting: Job[], status?: Status | null): QueueSchedule {
+  const finishIn = new Map<string, number>()
+  let t = Math.max(0, runningLeft)
+  let any = false
+  for (const job of [...waiting].sort(queueCompare)) {
+    if (job.spaeter) continue
+    t += job.expected_seconds ?? expectedSeconds(job.preset, job.width, job.height, status)
+    finishIn.set(job.id, t)
+    any = true
+  }
+  return { finishIn, allIn: any ? t : null }
 }
 
 /** Gallery views in the sidebar. Filtering happens on the server, over the whole gallery. */

@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, OfflineError, type ImageQuery } from '../api/client'
+import { api, ApiError, OfflineError, type BulkAction, type ImageQuery } from '../api/client'
 import { chunkText, detailText, postStream } from '../api/sse'
 import { createTextBatcher } from './chatStream'
-import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Status, StudioImage, TrashItem } from '../api/types'
-import { basePrompt, matchesView, type GalleryFilter } from '../lib/format'
+import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Settings, SettingsPatch, Status, StudioImage, TrashItem } from '../api/types'
+import { basePrompt, matchesView, sizeByKey, type GalleryFilter } from '../lib/format'
+import { inChunks } from '../lib/palette'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -56,6 +57,9 @@ export interface HelperState {
   error: string | null
   /** Date.now() when the model started loading (phase 'loading'). */
   loadingAt?: number
+  /** Waiting behind an image job: the server's estimate in seconds, and when it arrived. */
+  waitSeconds?: number | null
+  waitAt?: number
   /** The idea before the last finished helper run, offered as undo until the prompt changes. */
   previous?: string | null
   /** Chat target: the idea that was sent and the prompt Qwen wrote (streams while running). */
@@ -142,6 +146,8 @@ interface StudioValue {
   /** Back from the trash (trash entry id or the old image id). */
   restoreImage: (id: string) => Promise<StudioImage>
   toggleFavorite: (img: StudioImage) => Promise<StudioImage>
+  /** Multi-select: trash, favourite on/off or undo a trash for several images in one request. */
+  bulkImages: (ids: string[], aktion: BulkAction) => Promise<{ ok: string[]; images: StudioImage[] }>
   setStars: (img: StudioImage, sterne: number) => Promise<StudioImage>
   upscaleImage: (img: StudioImage, faktor: 2 | 4) => Promise<Job>
   /** "Ändern …": instruction on the picture; with a painted mask only there. */
@@ -172,6 +178,18 @@ interface StudioValue {
   akkuAsk: AkkuAsk | null
   /** Später rechnen on or off for a waiting job. */
   setJobLater: (id: string, spaeter: LaterMode | null) => Promise<Job>
+  /** Waiting jobs in this order (drag in the queue); shown at once, undone when the server refuses. */
+  reorderJobs: (ids: string[]) => Promise<void>
+  /** "Als Nächstes": to the front of the queue. */
+  moveJobNext: (id: string) => Promise<Job>
+  /** Pause or resume the queue by hand (a running job finishes). */
+  setQueuePaused: (paused: boolean) => Promise<void>
+  /** The settings page (null until loaded). */
+  settings: Settings | null
+  reloadSettings: () => Promise<Settings | null>
+  patchSettings: (patch: SettingsPatch) => Promise<Settings>
+  /** Width and height of the default format from the settings (Quer until loaded). */
+  defaultSize: { width: number; height: number }
 }
 
 /** Server events about chats (e.g. a new AI title: { id, title }), re-sent as a window event for useChats. */
@@ -268,6 +286,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   /** Images opened by id that the current view does not list (a draft under its Final, an edit's source). */
   const [extraImages, setExtraImages] = useState<Record<string, StudioImage>>({})
   const [draft, setDraftState] = useState<Draft>(loadDraft)
+  /** No saved draft yet (first start): the default format from the settings applies once it loads. */
+  const freshDraft = useRef(typeof localStorage !== 'undefined' && !localStorage.getItem(DRAFT_KEY))
+  const [settings, setSettings] = useState<Settings | null>(null)
   const [helper, setHelper] = useState<HelperState>({
     target: 'draft',
     running: false,
@@ -659,6 +680,11 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         reconcileRunning(s.queue?.running)
       }
     })
+    es.addEventListener('gallery', (e) => {
+      // e.g. the trash deadline removed old images: only the counts change
+      const d = parse(e as MessageEvent)
+      if (d && d.counts) setGallery((g) => ({ ...g, counts: d.counts as GalleryCounts }))
+    })
     es.addEventListener('job', (e) => {
       const j = parse(e as MessageEvent)
       if (j) upsertJob(j.job ?? j)
@@ -738,7 +764,15 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   )
 
   const jobs = useMemo(
-    () => Object.values(jobMap).sort((a, b) => (a.job.created_at < b.job.created_at ? -1 : 1)),
+    () =>
+      Object.values(jobMap).sort((a, b) => {
+        // waiting jobs in queue order (drag, "Als Nächstes"); everything else by age
+        if (a.job.state === 'wartet' && b.job.state === 'wartet') {
+          const d = (a.job.order ?? Number.POSITIVE_INFINITY) - (b.job.order ?? Number.POSITIVE_INFINITY)
+          if (d !== 0 && !Number.isNaN(d)) return d
+        }
+        return a.job.created_at < b.job.created_at ? -1 : 1
+      }),
     [jobMap],
   )
 
@@ -873,6 +907,78 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [upsertJob, guardFinal],
   )
 
+  /** Waiting jobs in this order: the listed jobs take each other's places (like the server). */
+  const reorderJobs = useCallback(
+    async (ids: string[]) => {
+      const before = jobMapRef.current
+      const listed = ids.map((id) => before[id]).filter((t): t is TrackedJob => !!t && t.job.state === 'wartet')
+      if (listed.length < 2) return
+      const slots = listed.map((t) => t.job.order ?? Number.POSITIVE_INFINITY).sort((a, b) => a - b)
+      const next = { ...before }
+      const at = Date.now()
+      listed.forEach((t, i) => {
+        next[t.job.id] = { ...t, job: { ...t.job, order: slots[i] }, at }
+      })
+      commitJobs(next)
+      try {
+        const res = await api.reorderJobs(listed.map((t) => t.job.id))
+        for (const job of res.jobs) upsertJob(job)
+        // a job started meanwhile: the rest kept their new order, fetch the real state of the others
+        if (res.uebersprungen?.length) loadJobs()
+      } catch (err) {
+        // the server refused (a job started meanwhile): back to what it knows
+        loadJobs()
+        throw err
+      }
+    },
+    [commitJobs, upsertJob, loadJobs],
+  )
+
+  const moveJobNext = useCallback(
+    async (id: string) => {
+      const job = await api.jobNext(id)
+      upsertJob(job)
+      return job
+    },
+    [upsertJob],
+  )
+
+  const setQueuePaused = useCallback(async (paused: boolean) => {
+    const queue = await api.pauseQueue(paused)
+    setStatus((s) => (s ? { ...s, queue: { ...s.queue, ...queue } } : s))
+  }, [])
+
+  const reloadSettings = useCallback(async () => {
+    try {
+      const next = await api.settings()
+      setSettings(next)
+      return next
+    } catch {
+      return null
+    }
+  }, [])
+
+  const patchSettings = useCallback(async (patch: SettingsPatch) => {
+    const next = await api.patchSettings(patch)
+    setSettings(next)
+    return next
+  }, [])
+
+  // settings once the server is there; the default format applies to a first draft
+  useEffect(() => {
+    if (connection !== 'online' || settings) return
+    reloadSettings().then((loaded) => {
+      const size = sizeByKey(loaded?.standardformat)
+      if (size && freshDraft.current) {
+        freshDraft.current = false
+        setDraftState((d) => ({ ...d, width: size.w, height: size.h }))
+      }
+    })
+  }, [connection, settings, reloadSettings])
+
+  const defaultFormat = sizeByKey(settings?.standardformat) ?? sizeByKey('quer')!
+  const defaultSize = useMemo(() => ({ width: defaultFormat.w, height: defaultFormat.h }), [defaultFormat])
+
   const setJobLater = useCallback(
     async (id: string, spaeter: LaterMode | null) => {
       const job = await api.setJobLater(id, spaeter)
@@ -938,6 +1044,35 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       return next
     },
     [changeImage],
+  )
+
+  const bulkImages = useCallback(
+    async (ids: string[], aktion: BulkAction) => {
+      // the server takes 200 ids per request; ⌘A after scrolling can select more
+      const res = await inChunks(ids, (chunk) => api.bulkImages(chunk, aktion))
+      if (aktion === 'papierkorb') {
+        // the image_deleted events may have removed them already
+        for (const id of res.ok) {
+          markMissing(id)
+          dropImage(id)
+        }
+      } else if (aktion === 'wiederherstellen') {
+        setMissingImages((m) => {
+          if (!res.images.some((i) => m.has(i.id))) return m
+          const next = new Set(m)
+          for (const i of res.images) next.delete(i.id)
+          return next
+        })
+        for (const img of res.images) addImage(img)
+        const back = new Set(res.ok)
+        setGallery((g) => (g.counts ? { ...g, counts: { ...g.counts, papierkorb: Math.max(0, g.counts.papierkorb - res.images.length) } } : g))
+        setTrash((t) => ({ ...t, items: t.items.filter((x) => !back.has(x.id) && !back.has(x.image_id)) }))
+      } else {
+        for (const img of res.images) changeImage(img)
+      }
+      return { ok: res.ok, images: res.images }
+    },
+    [markMissing, dropImage, addImage, changeImage],
   )
 
   const setStars = useCallback(
@@ -1043,7 +1178,17 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           (ev) => {
             switch (ev.event) {
               case 'waiting':
-                setHelper((h) => ({ ...h, phase: 'waiting', note: detailText(ev.data, 'Wartet, bis der Bildauftrag fertig ist …') }))
+                {
+                  const d = ev.data as Record<string, unknown> | null
+                  const secs = d && typeof d.seconds === 'number' ? d.seconds : null
+                  setHelper((h) => ({
+                    ...h,
+                    phase: 'waiting',
+                    note: detailText(ev.data, 'Wartet, bis der Bildauftrag fertig ist …'),
+                    waitSeconds: secs,
+                    waitAt: Date.now(),
+                  }))
+                }
                 break
               case 'loading':
                 setHelper((h) => ({ ...h, phase: 'loading', note: null, loadingAt: Date.now() }))
@@ -1148,6 +1293,13 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   }, [])
 
   const value: StudioValue = {
+    reorderJobs,
+    moveJobNext,
+    setQueuePaused,
+    settings,
+    reloadSettings,
+    patchSettings,
+    defaultSize,
     connection,
     status,
     jobs,
@@ -1168,6 +1320,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     deleteImage,
     restoreImage,
     toggleFavorite,
+    bulkImages,
     setStars,
     upscaleImage,
     editImage,

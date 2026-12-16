@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react'
+
+/**
+ * Mac notifications and the tab title. Studio runs on http://localhost, which browsers
+ * treat as a secure context, so the Notification API works without HTTPS. Both are opt-in
+ * per browser (the permission belongs to the browser, not to Studio's server), so the
+ * choice lives in this browser's localStorage.
+ */
+const KEY = 'studio.mitteilungen.v1'
+const CHANGE = 'studio:mitteilungen'
+
+export interface NotifyPrefs {
+  /** System notification when an image job is done or failed (only while Studio is not in front). */
+  fertig: boolean
+  /** Progress in the tab title ("62 % · B-0004"). */
+  titel: boolean
+}
+
+const DEFAULTS: NotifyPrefs = { fertig: false, titel: true }
+
+export function loadNotifyPrefs(): NotifyPrefs {
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (!raw) return DEFAULTS
+    const d = JSON.parse(raw) as Partial<NotifyPrefs>
+    return { fertig: d.fertig === true, titel: d.titel !== false }
+  } catch {
+    return DEFAULTS
+  }
+}
+
+export function saveNotifyPrefs(prefs: NotifyPrefs) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(prefs))
+  } catch {
+    /* private mode: the choice holds until reload */
+  }
+  window.dispatchEvent(new CustomEvent(CHANGE, { detail: prefs }))
+}
+
+/** The prefs, kept in sync across components and tabs. */
+export function useNotifyPrefs(): [NotifyPrefs, (patch: Partial<NotifyPrefs>) => void] {
+  const [prefs, setPrefs] = useState(loadNotifyPrefs)
+  useEffect(() => {
+    const on = () => setPrefs(loadNotifyPrefs())
+    window.addEventListener(CHANGE, on)
+    window.addEventListener('storage', on)
+    return () => {
+      window.removeEventListener(CHANGE, on)
+      window.removeEventListener('storage', on)
+    }
+  }, [])
+  const update = (patch: Partial<NotifyPrefs>) => saveNotifyPrefs({ ...loadNotifyPrefs(), ...patch })
+  return [prefs, update]
+}
+
+export type Permission = NotificationPermission | 'unsupported'
+
+export function notifyPermission(): Permission {
+  return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
+}
+
+/** Ask the browser once; resolves with what it answered. */
+export async function askNotifyPermission(): Promise<Permission> {
+  if (typeof Notification === 'undefined') return 'unsupported'
+  if (Notification.permission !== 'default') return Notification.permission
+  try {
+    return await Notification.requestPermission()
+  } catch {
+    return Notification.permission
+  }
+}
+
+/** Studio is not what the owner looks at right now (other app, other tab, minimised). */
+export function studioInBackground(): boolean {
+  return document.visibilityState !== 'visible' || !document.hasFocus()
+}
+
+/**
+ * Show a Mac notification when allowed and wanted. Returns the notification (or null).
+ * `onOpen` runs when it is clicked: Studio comes to the front first.
+ */
+export function notifyMac(title: string, body: string, opts: { tag: string; icon?: string; onOpen?: () => void }) {
+  if (!loadNotifyPrefs().fertig || notifyPermission() !== 'granted') return null
+  try {
+    const n = new Notification(title, { body, tag: opts.tag, icon: opts.icon, silent: false })
+    n.onclick = () => {
+      window.focus()
+      opts.onOpen?.()
+      n.close()
+    }
+    return n
+  } catch {
+    return null
+  }
+}

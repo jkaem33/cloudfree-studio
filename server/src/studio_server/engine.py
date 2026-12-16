@@ -220,6 +220,17 @@ DEFAULT_TIMEOUT_SECONDS = 30 * 60
 # Last langsamer (gemessen 4 -> 7 s pro Schritt), der Anfang wäre zu optimistisch.
 RATE_WINDOW_STEPS = 5
 
+# Wärmemodell für die Restzeit (LABOR.md l): Das Air drosselt nach ~60 s Volllast.
+# r(t) = r0 · (1 + (F − 1) · clamp((t − 30 s) / 90 s, 0, 1)); r0 = Mittel der ersten
+# 3 Schritte, t = Zeit seit Schritt 1. F (Dauerleistung / kühler Start) lernt Studio aus
+# langen Läufen (timing.Waerme), Startwert 1,8 aus dem Labor.
+THERMAL_RAMP_START = 30.0
+THERMAL_RAMP_SECONDS = 90.0
+THERMAL_FACTOR = 1.8
+THERMAL_FIRST_STEPS = 3
+# Ab diesem Verhältnis (letzte Schritte / erste Schritte) heißt der Chip „warm“
+WARM_RATIO = 1.25
+
 # Nur diese Umgebungsvariablen erbt der Engine-Prozess (kein DRAWTHINGS_API_KEY o. Ä.).
 ENV_KEEP = ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "__CF_USER_TEXT_ENCODING")
 SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -536,7 +547,53 @@ class EngineProgress:
             return None
         return elapsed / (k - j)
 
-    def remaining(self, now: float, expected_total: float) -> float:
+    def first_rate(self) -> float | None:
+        """r0: mittlere Dauer der ersten 3 Schritte (kühler Chip), sobald Schritt 4 begonnen hat."""
+        if self.sampling_started is None:
+            return None
+        end = self.step_marks.get(THERMAL_FIRST_STEPS + 1)
+        start = self.step_marks.get(1, self.sampling_started)
+        if end is None or end <= start:
+            return None
+        return (end - start) / THERMAL_FIRST_STEPS
+
+    def final_rate(self) -> float | None:
+        """Mittlere Dauer der letzten 5 Schritte eines fertigen Laufs (Dauerleistung)."""
+        end = self.finishing_started
+        if end is None or self.steps <= RATE_WINDOW_STEPS:
+            return None
+        start = self.step_marks.get(self.steps - RATE_WINDOW_STEPS + 1)
+        if start is None or end <= start:
+            return None
+        return (end - start) / RATE_WINDOW_STEPS
+
+    @property
+    def sampling_seconds(self) -> float | None:
+        if self.sampling_started is None or self.finishing_started is None:
+            return None
+        return max(0.0, self.finishing_started - self.sampling_started)
+
+    def chip_warm(self) -> bool:
+        """Werden die Schritte spürbar langsamer als am Anfang (Drosselung)?"""
+        rate, r0 = self.step_rate(), self.first_rate()
+        return rate is not None and r0 is not None and rate >= WARM_RATIO * r0
+
+    def thermal_left(self, now: float, factor: float) -> float | None:
+        """Sekunden bis zum letzten Schritt nach dem Wärmemodell (ohne Dekodieren), sonst None."""
+        r0 = self.first_rate()
+        if r0 is None or self.sampling_started is None or self.step_started is None:
+            return None
+        factor = max(1.0, factor)
+        t = self.step_started - self.sampling_started  # Beginn des laufenden Schritts
+        total = 0.0
+        for _ in range(max(0, self.steps - self.done_steps)):
+            ramp = min(1.0, max(0.0, (t - THERMAL_RAMP_START) / THERMAL_RAMP_SECONDS))
+            r = r0 * (1 + (factor - 1) * ramp)
+            total += r
+            t += r
+        return max(0.0, total - (now - self.step_started))
+
+    def remaining(self, now: float, expected_total: float, thermal_factor: float | None = None) -> float:
         decode = decode_seconds(self.width, self.height, self.decode_reference)
         if self.phase == PHASE_SAVING:
             since = now - (self.finishing_started or now)
@@ -545,6 +602,12 @@ class EngineProgress:
         rate = self.step_rate()
         if rate is not None and self.step_started is not None:
             left = max(0.0, (self.steps - self.done_steps) * rate - (now - self.step_started)) + decode
+            if thermal_factor is not None:
+                # Wärmemodell (LABOR.md l): angezeigt wird max(Modell, letzte 5 Schritte).
+                # Lieber leicht zu pessimistisch als ein „Fertig gegen …“, das nicht hält.
+                model = self.thermal_left(now, thermal_factor)
+                if model is not None:
+                    return max(left, model + decode)
             if expected_total > 0 and self.steps:
                 # Die ersten Schritte laufen auf dem kühlen Chip schneller als der Rest
                 # (gemessen: Final 4 -> 7 s/Schritt). Die gelernte

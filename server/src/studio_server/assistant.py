@@ -677,7 +677,8 @@ class Assistant:
             reason = info.get("reason") or "Wartet, bis der Bildauftrag fertig ist."
             if info.get("holder") == "bild":
                 # kurz halten: die Modell-Pille sagt schon "Bildmodell aktiv"
-                reason = f"{reason.rstrip('.')} · Chat startet danach"
+                then = "Verbessern startet danach" if run.kind == "prompt" else "Chat startet danach"
+                reason = f"{reason.rstrip('.')} · {then}"
             return {"reason": reason, "seconds": info.get("seconds"), "holder": info.get("holder")}
 
         async def refresh_waiting() -> None:

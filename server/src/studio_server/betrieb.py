@@ -333,6 +333,8 @@ class Betrieb:
         self.memory_wait_max = memory_wait_max
         self.memory_poll = memory_poll
         self.cooldown_seconds = cooldown_seconds
+        # „Später rechnen · nachts“ ab dieser Stunde (Einstellungen), bis NIGHT_END_HOUR
+        self.night_start_hour = NIGHT_START_HOUR
 
         self.power: dict[str, Any] = parse_pmset(None)
         self.memory: dict[str, Any] = {"available": None, "total": None, "pressure": None, "swap_used": None}
@@ -447,7 +449,10 @@ class Betrieb:
     # ---- Später rechnen -----------------------------------------------------------
     def is_night(self) -> bool:
         h = self.now().hour
-        return h >= NIGHT_START_HOUR or h < NIGHT_END_HOUR
+        start = self.night_start_hour
+        if start < NIGHT_END_HOUR:  # z. B. ab 0 Uhr: nur 0–7 Uhr
+            return start <= h < NIGHT_END_HOUR
+        return h >= start or h < NIGHT_END_HOUR
 
     def _local_time(self, seconds_from_now: float) -> str:
         return (self.now() + timedelta(seconds=max(0.0, seconds_from_now))).strftime("%H:%M")
@@ -460,7 +465,7 @@ class Betrieb:
             when = " und nachts" if mode == "nacht" else ""
             return ("spaeter", f"Später rechnen: startet am Netzteil{when}.")
         if mode == "nacht" and not self.is_night():
-            return ("spaeter", f"Später rechnen: startet heute Nacht ab {NIGHT_START_HOUR} Uhr.")
+            return ("spaeter", f"Später rechnen: startet heute Nacht ab {self.night_start_hour} Uhr.")
         if self.last_engine_end is not None:
             left = self.cooldown_seconds - (self.clock() - self.last_engine_end)
             if left > 0:

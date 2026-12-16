@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
-import type { StudioImage } from './api/types'
+import type { Job, StudioImage } from './api/types'
 import { StudioProvider, useStudio } from './state/studio'
 import { AkkuFinalDialog } from './components/Betrieb'
 import { useChats } from './state/chats'
-import { SIZES, basePrompt, isActive, type GalleryFilter } from './lib/format'
+import { SIZES, basePrompt, isActive, jobProgress, queueCompare, type GalleryFilter } from './lib/format'
 import { Sidebar, type Mode } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
 import { Viewer } from './components/Viewer'
-import { ENGINE_SETTINGS_EVENT, PHONE_QUERY, ToastProvider, cx, useMediaQuery, useToast } from './components/ui'
+import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useMediaQuery, useNow, useToast } from './components/ui'
+import { CommandPalette, ShortcutsDialog, isTypingTarget, modalOpen } from './components/Bedienung'
+import { SettingsPage } from './components/Einstellungen'
+import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 
 /** Studio runs only on this Mac (127.0.0.1/::1): no login, the app starts right away. */
 export default function App() {
@@ -24,15 +27,19 @@ export default function App() {
   )
 }
 
-/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId ---------- */
+/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId, /einstellungen ---------- */
 
 type Route =
   | { mode: 'chat'; /** undefined: "/" (last chat), null: new chat */ chatId: string | null | undefined }
   | { mode: 'bild'; imageId: string | null }
+  | { mode: 'einstellungen' }
+
+const SETTINGS_PATH = '/einstellungen'
 
 function parseRoute(path: string): Route {
   const [first, second] = path.split('/').filter(Boolean)
   const id = second ? safeDecode(second) : null
+  if (first === 'einstellungen') return { mode: 'einstellungen' }
   if (first === 'bild') return { mode: 'bild', imageId: id }
   if (first === 'chat') return { mode: 'chat', chatId: id }
   return { mode: 'chat', chatId: undefined }
@@ -66,6 +73,9 @@ function Shell() {
   const [instantSwitch, setInstantSwitch] = useState(false)
   const [viewerFrom, setViewerFrom] = useState<DOMRect | null>(null)
   const [announce, setAnnounce] = useState('')
+  /** ⌘K command palette and the "?" shortcut overview. */
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [keysOpen, setKeysOpen] = useState(false)
   /** The drawer was opened by keyboard: focus its first action (a tap focuses the panel itself). */
   const drawerByKey = useRef(false)
   // gallery view (Alle, Entwürfe, Finals, Favoriten, Papierkorb) lives in the studio state: the server filters
@@ -76,7 +86,13 @@ function Shell() {
   /** Element to focus when the drawer opens for a specific reason (e.g. the engine popover). */
   const drawerFocus = useRef<string | null>(null)
   const sidebarSlot = useRef<HTMLDivElement>(null)
-  const mode: Mode = route.mode
+  // the settings page keeps the sidebar of the mode it was opened from
+  const lastMode = useRef<Mode>(route.mode === 'einstellungen' ? 'chat' : route.mode)
+  if (route.mode !== 'einstellungen') lastMode.current = route.mode
+  const settingsOpen = route.mode === 'einstellungen'
+  const mode: Mode = route.mode === 'einstellungen' ? lastMode.current : route.mode
+  const settingsRef = useRef(settingsOpen)
+  settingsRef.current = settingsOpen
   const modeRef = useRef(mode)
   modeRef.current = mode
   const activeIdRef = useRef(chats.activeId)
@@ -131,7 +147,7 @@ function Shell() {
     (m: Mode, viaKeyboard = false) => {
       setInstantSwitch(viaKeyboard)
       setDrawerOpen(false)
-      if (m === modeRef.current && !(m === 'bild' && route.mode === 'bild' && route.imageId)) return
+      if (m === modeRef.current && !settingsRef.current && !(m === 'bild' && route.mode === 'bild' && route.imageId)) return
       navigate(m === 'chat' ? chatPath(activeIdRef.current) : '/bild')
       if (m === 'chat') setComposerFocus((n) => n + 1)
       else studio.requestPromptFocus()
@@ -155,26 +171,65 @@ function Shell() {
     const before = studio.draft
     setDrawerOpen(false)
     if (modeRef.current !== 'bild' || route.mode !== 'bild' || route.imageId) navigate('/bild')
-    if (before.prompt.trim() || before.seed || before.vorlage) {
-      studio.setDraft({ prompt: '', seed: '', vorlage: null })
-      toast('Prompt geleert', 'neutral', {
-        label: 'Rückgängig',
-        onClick: () => studio.setDraft({ prompt: before.prompt, seed: before.seed, vorlage: before.vorlage }),
-      })
+    // a new image starts in the default format from the settings
+    const size = studio.defaultSize
+    const sizeChanged = before.width !== size.width || before.height !== size.height
+    if (before.prompt.trim() || before.seed || before.vorlage || sizeChanged) {
+      studio.setDraft({ prompt: '', seed: '', vorlage: null, width: size.width, height: size.height })
+      if (before.prompt.trim() || before.seed || before.vorlage)
+        toast('Prompt geleert', 'neutral', {
+          label: 'Rückgängig',
+          onClick: () =>
+            studio.setDraft({ prompt: before.prompt, seed: before.seed, vorlage: before.vorlage, width: before.width, height: before.height }),
+        })
     }
     studio.requestPromptFocus()
   }, [studio, navigate, route, toast])
 
-  // ⌘K new chat · ⌘1 Chat · ⌘2 Bild · Esc closes the drawer
+  const openSettingsPage = useCallback(() => {
+    setDrawerOpen(false)
+    setPaletteOpen(false)
+    setKeysOpen(false)
+    if (!settingsRef.current) navigate(SETTINGS_PATH)
+  }, [navigate])
+
+  // ⌘K palette · ⌘⇧O new chat · ⌘1 Chat · ⌘2 Bild · ? shortcuts · Esc closes the drawer
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey
       if (mod && e.key.toLowerCase() === 'k') {
-        // an open modal (e.g. "Final abbrechen?") would stay in the top layer of the hidden pane
-        // and leave the whole app inert behind an invisible dialog
-        if (document.querySelector('dialog[open]')) return
         e.preventDefault()
+        // ⌘K again closes it; above the viewer it opens too (the viewer is no confirm dialog)
+        const palette = document.querySelector('dialog[open].palette')
+        if (palette) {
+          ;(palette as HTMLDialogElement).dispatchEvent(new Event('cancel', { cancelable: true }))
+          return
+        }
+        // another modal (e.g. "Final abbrechen?") keeps the keyboard
+        if (modalOpen()) return
+        setKeysOpen(false)
+        setPaletteOpen(true)
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+        // always keep the key from the browser (Chrome: bookmark manager), even under a dialog
+        e.preventDefault()
+        // an open modal would stay in the top layer of the hidden pane and leave the app inert
+        if (document.querySelector('dialog[open]')) return
         newChat()
+        return
+      }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented) {
+        if (isTypingTarget(e.target) || modalOpen()) return
+        e.preventDefault()
+        setKeysOpen(true)
+        return
+      }
+      if (mod && e.key === ',') {
+        // always keep the key from the browser (Chrome: opens its settings), even under a dialog
+        e.preventDefault()
+        if (document.querySelector('dialog[open]')) return
+        openSettingsPage()
         return
       }
       if (mod && (e.key === '1' || e.key === '2')) {
@@ -187,12 +242,26 @@ function Shell() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [newChat, switchMode, drawerOpen])
+  }, [newChat, switchMode, drawerOpen, openSettingsPage])
+
+  // the sidebar's gear button
+  useEffect(() => {
+    window.addEventListener(SETTINGS_EVENT, openSettingsPage)
+    return () => window.removeEventListener(SETTINGS_EVENT, openSettingsPage)
+  }, [openSettingsPage])
+
+  // the sidebar's ⌘ button
+  useEffect(() => {
+    const on = () => {
+      if (modalOpen()) return
+      setKeysOpen(false)
+      setPaletteOpen(true)
+    }
+    window.addEventListener(PALETTE_EVENT, on)
+    return () => window.removeEventListener(PALETTE_EVENT, on)
+  }, [])
 
   const activeJobs = studio.jobs.filter((t) => isActive(t.job)).length
-  useEffect(() => {
-    document.title = activeJobs > 0 ? `(${activeJobs}) Studio` : 'Studio'
-  }, [activeJobs])
 
   /* ---------- viewer: lives in the URL (/bild/:imageId) ---------- */
 
@@ -284,6 +353,20 @@ function Shell() {
     } else {
       navigate('/bild', { replace: true })
       studio.requestPromptFocus()
+    }
+  }
+
+  /** A prompt from the palette (history) goes into the image composer, with undo. */
+  const insertPrompt = (prompt: string) => {
+    const before = studio.draft.prompt
+    studio.setDraft({ prompt })
+    navigate('/bild')
+    studio.requestPromptFocus()
+    if (before.trim() && before !== prompt) {
+      toast('Prompt ersetzt', 'neutral', {
+        label: 'Rückgängig',
+        onClick: () => studio.setDraft({ prompt: before }),
+      })
     }
   }
 
@@ -418,35 +501,49 @@ function Shell() {
     [studio, filter],
   )
 
-  // a job finished or failed: say so where the owner is looking
+  // a job finished or failed: say so where the owner is looking. A Mac notification when
+  // Studio is not in front (opt-in), a toast otherwise; in Bild mode only when its tile is not
+  // in sight (viewer open, scrolled away, another view), since the image takes its tile's place.
   const { subscribeJobTransitions, imageById } = studio
   const imageByIdRef = useRef(imageById)
   imageByIdRef.current = imageById
+  const viewerOpenRef = useRef(false)
   useEffect(
     () =>
       subscribeJobTransitions(({ job }) => {
+        const open = async (imageId: string) => {
+          const known = imageByIdRef.current.get(imageId)
+          try {
+            openImage(known ?? (await api.image(imageId)))
+          } catch {
+            navigate('/bild')
+          }
+        }
+        const away = studioInBackground()
         if (job.state === 'fehler') {
+          // neutral text: macOS keeps notifications in its history and may show them on the lock screen
+          if (away) notifyMac(`${job.sheet} fehlgeschlagen`, 'Was schiefging, steht in Studio.', { tag: job.id })
           toast(`${job.sheet} fehlgeschlagen${job.error ? `: ${job.error}` : ''}`, 'error')
           return
         }
-        if (job.state === 'fertig') setAnnounce(`${job.sheet} fertig`)
-        // in Bild mode the image takes its tile's place in the feed: no toast needed
-        if (job.state !== 'fertig' || modeRef.current === 'bild' || !job.image_id) return
+        if (job.state !== 'fertig') return
+        setAnnounce(`${job.sheet} fertig`)
+        if (!job.image_id) return
         const imageId = job.image_id
-        toast(`${job.sheet} fertig`, 'neutral', {
-          label: 'Öffnen',
-          onClick: async () => {
-            const known = imageByIdRef.current.get(imageId)
-            try {
-              openImage(known ?? (await api.image(imageId)))
-            } catch {
-              navigate('/bild')
-            }
-          },
-        })
+        if (away) {
+          // no prompt and no thumbnail: they would stay in the Mac's notification history
+          notifyMac(`${job.sheet} ist fertig`, 'Klick zum Ansehen.', {
+            tag: job.id,
+            onOpen: () => void open(imageId),
+          })
+        }
+        if (modeRef.current === 'bild' && !settingsRef.current && !viewerOpenRef.current && tileInSight(job)) return
+        toast(`${job.sheet} fertig`, 'neutral', { label: 'Ansehen', onClick: () => void open(imageId) })
       }),
     [subscribeJobTransitions, toast, openImage, navigate],
   )
+
+  viewerOpenRef.current = !!viewerId
 
   const drawerMode = mobile
   const behindDrawer = drawerMode && drawerOpen ? true : undefined
@@ -456,6 +553,7 @@ function Shell() {
       <p className="sr-only" role="status">
         {announce}
       </p>
+      <TabTitle />
       {drawerMode && <div className="scrim" onClick={() => setDrawerOpen(false)} aria-hidden />}
       <div
         className="sidebar-slot"
@@ -468,6 +566,7 @@ function Shell() {
       >
         <Sidebar
           mode={mode}
+          settingsOpen={settingsOpen}
           chats={chats}
           drawer={drawerMode}
           showSwitch={!mobile}
@@ -491,9 +590,10 @@ function Shell() {
       </div>
 
       <div className="main-slot" inert={behindDrawer}>
+        <SettingsPage active={settingsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} />
         <ChatView
           chats={chats}
-          active={mode === 'chat'}
+          active={mode === 'chat' && !settingsOpen}
           showMenuButton={drawerMode}
           onOpenDrawer={openDrawer}
           onUsePrompt={applyHelperPrompt}
@@ -501,13 +601,14 @@ function Shell() {
           composerFocus={composerFocus}
         />
         <ImageMode
-          active={mode === 'bild'}
+          active={mode === 'bild' && !settingsOpen}
           filter={filter}
           stream={chats.stream}
           onOpenImage={openImage}
           showMenuButton={drawerMode}
           onOpenDrawer={openDrawer}
           onNewImage={newImage}
+          onUsePrompt={takePrompt}
         />
       </div>
 
@@ -537,6 +638,34 @@ function Shell() {
           from={viewerFrom}
         />
       )}
+
+      {paletteOpen && (
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          mode={mode}
+          chats={chats}
+          viewerImage={viewer ? (viewer.list[viewer.index] ?? null) : null}
+          onNewChat={newChat}
+          onNewImage={newImage}
+          onMode={(m) => switchMode(m, true)}
+          onSelectChat={(id) => {
+            chats.selectChat(id)
+            navigate(chatPath(id))
+            setDrawerOpen(false)
+          }}
+          onOpenImage={(img) =>
+            viewerId ? navigate(imagePath(img.id), { replace: true, mark: window.history.state }) : openImage(img, undefined)
+          }
+          onFilter={(f) => {
+            setFilter(f)
+            if (route.mode !== 'bild' || route.imageId) navigate('/bild')
+          }}
+          onShortcuts={() => setKeysOpen(true)}
+          onInsertPrompt={insertPrompt}
+          onSettings={openSettingsPage}
+        />
+      )}
+      {keysOpen && <ShortcutsDialog onClose={() => setKeysOpen(false)} />}
     </div>
   )
 }
@@ -567,4 +696,68 @@ function TabButton({
       <span className="tab__label">{label}</span>
     </button>
   )
+}
+
+/** Is the job's tile (now its image) on screen in the feed? */
+function tileInSight(job: Job): boolean {
+  if (document.visibilityState !== 'visible') return false
+  const el = document.querySelector<HTMLElement>(`li[data-key="${CSS.escape(job.id)}"]`)
+  if (!el) return false
+  const r = el.getBoundingClientRect()
+  const scroller = el.closest('.feed-scroll')?.getBoundingClientRect()
+  const top = scroller?.top ?? 0
+  const bottom = scroller?.bottom ?? window.innerHeight
+  return r.bottom > top + 24 && r.top < bottom - 24
+}
+
+/**
+ * The tab title carries the progress ("62 % · B-0004 · Studio", "+2" for the queue), so
+ * another tab shows how far the image is. A result that arrived while the tab was in the
+ * background stays in the title ("Fertig: B-0004") until Studio is looked at again.
+ */
+function TabTitle() {
+  const { jobs, subscribeJobTransitions } = useStudio()
+  const [prefs] = useNotifyPrefs()
+  const active = jobs.filter((t) => isActive(t.job))
+  const running = active.find((t) => t.job.state !== 'wartet') ?? null
+  const waiting = active.filter((t) => t.job.state === 'wartet').sort((a, b) => queueCompare(a.job, b.job)).length
+  const now = useNow(!!running && prefs.titel, 1000)
+  const [doneWhileAway, setDoneWhileAway] = useState<string | null>(null)
+
+  useEffect(
+    () =>
+      subscribeJobTransitions(({ job }) => {
+        if (job.state === 'fertig' && document.visibilityState !== 'visible') setDoneWhileAway(job.sheet)
+      }),
+    [subscribeJobTransitions],
+  )
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === 'visible') setDoneWhileAway(null)
+    }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener('focus', back)
+    return () => {
+      document.removeEventListener('visibilitychange', back)
+      window.removeEventListener('focus', back)
+    }
+  }, [])
+
+  let title = 'Studio'
+  if (!prefs.titel) {
+    title = active.length > 0 ? `(${active.length}) Studio` : 'Studio'
+  } else if (running) {
+    const p = jobProgress(running.job, running.at, now)
+    const head =
+      running.job.state === 'laedt_modell' || p.kind === 'loading-model' ? 'Lädt' : `${Math.round(Math.min(1, p.progress) * 100)} %`
+    title = `${head} · ${running.job.sheet}${waiting ? ` (+${waiting})` : ''} · Studio`
+  } else if (doneWhileAway) {
+    title = `Fertig: ${doneWhileAway} · Studio`
+  } else if (waiting) {
+    title = `(${waiting}) Studio`
+  }
+  useEffect(() => {
+    document.title = title
+  }, [title])
+  return null
 }

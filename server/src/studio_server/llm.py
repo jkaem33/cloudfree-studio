@@ -466,6 +466,16 @@ class LLMService:
         self.unload_at = unload_at
         return True
 
+    def set_idle_minutes(self, minutes: float) -> None:
+        """Leerlaufzeit ändern (Einstellungen). Eine laufende Uhr startet mit dem neuen Wert neu."""
+        minutes = clamp_idle_minutes(minutes)
+        if minutes == self.idle_minutes:
+            return
+        self.idle_minutes = minutes
+        changed = self._cancel_timer()
+        if self._reschedule() or changed:
+            self._notify()
+
     def _fire(self) -> None:
         """Leerlauf-Uhr abgelaufen. Läuft synchron in der Event-Loop: Prüfen und
         Werkbank nehmen geschieht ohne Unterbrechung, ein gleichzeitig startender

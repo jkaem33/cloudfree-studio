@@ -18,9 +18,11 @@ from .engine import (
     EDIT_STRENGTH,
     ENGINE_LABEL,
     PHASE_LOADING,
+    PHASE_SAMPLING,
     PHASE_WAITING,
     PRESETS,
     REFINE_STEPS,
+    THERMAL_FACTOR,
     REFINE_STRENGTH,
     REFINE_STRENGTH_MAX,
     REFINE_STRENGTH_MIN,
@@ -47,7 +49,7 @@ if TYPE_CHECKING:
     from .vorlagen import FigurenStore, VorlagenStore
 from .llm import LLMService
 from .storage import now_iso, write_json
-from .timing import Timing
+from .timing import Timing, Waerme
 from .workbench import Holder, Workbench
 
 WAITING = "wartet"
@@ -80,6 +82,10 @@ MAX_UPSCALED_SIDE = 6144
 WAIT_FOR_TEXT_NOTE = "Wartet, bis die laufende Chat-Antwort fertig ist."
 RECOVERED_NOTE = "Nach einem Fehler im Bild-Worker erneut eingereiht."
 LATER_MODES = ("netzteil", "nacht")
+# Warteschlange von Hand angehalten (Knopf „Pausieren“): kein neuer Auftrag startet
+# Startet ein Render so kurz nach dem letzten, ist der Chip noch warm (Lernen der Drosselung)
+WARM_START_SECONDS = 300.0
+USER_PAUSE_GATE = ("nutzer", "Pausiert: Du hast die Warteschlange angehalten. Der laufende Auftrag rechnet zu Ende.")
 
 log = logging.getLogger("studio.jobs")
 
@@ -120,8 +126,13 @@ class JobManager:
         metrics: "Metrics | None" = None,
         vorlagen: "VorlagenStore | None" = None,
         figuren: "FigurenStore | None" = None,
+        waerme: Waerme | None = None,
     ) -> None:
         self.jobs_file = jobs_file
+        # Gelernter Drosselfaktor des Chips für die Restzeit (LABOR.md l)
+        self.waerme = waerme or Waerme(jobs_file.parent / "waerme.json", THERMAL_FACTOR)
+        # Warteschlange von Hand pausiert (bleibt über einen Neustart erhalten)
+        self.user_paused = False
         self.engine = engine
         self.llm = llm
         self.workbench = workbench
@@ -192,6 +203,7 @@ class JobManager:
             highest_image = 0
         self.next_sheet = max(self.next_sheet, highest_image + 1)
         requeued = False
+        self.user_paused = raw.get("pausiert") is True
         for job in raw.get("jobs", []):
             if not isinstance(job, dict) or "id" not in job:
                 continue
@@ -212,8 +224,17 @@ class JobManager:
             n = _sheet_number(job.get("sheet"))
             if n is not None and n >= self.next_sheet:
                 self.next_sheet = n + 1
+        # Reihenfolge der Warteschlange: Aufträge aus älteren jobs.json bekommen sie nach Alter
+        unordered = sorted((j for j in self.jobs.values() if not _is_order(j.get("order"))),
+                           key=lambda j: (j.get("created_at") or "", j.get("sheet") or ""))
+        top = max((float(j["order"]) for j in self.jobs.values() if _is_order(j.get("order"))), default=0.0)
+        for i, job in enumerate(unordered, start=1):
+            job["order"] = top + i
         if requeued:
             self._save()
+
+    def _next_order(self) -> float:
+        return max((float(j["order"]) for j in self.jobs.values() if _is_order(j.get("order"))), default=0.0) + 1
 
     def _save(self) -> None:
         jobs = sorted(self.jobs.values(), key=lambda j: j.get("created_at") or "")
@@ -223,7 +244,8 @@ class JobManager:
             self.jobs.pop(jid, None)
         write_json(
             self.jobs_file,
-            {"next_sheet": self.next_sheet, "jobs": [j for j in jobs if j["id"] not in drop]},
+            {"next_sheet": self.next_sheet, "pausiert": self.user_paused,
+             "jobs": [j for j in jobs if j["id"] not in drop]},
         )
 
     # ---- Ansichten --------------------------------------------------------
@@ -251,8 +273,11 @@ class JobManager:
                 out["step"] = prog.step if prog.phase != PHASE_LOADING else None
                 out["steps"] = prog.steps
                 out["progress"] = prog.progress()
-                out["remaining_seconds"] = round(prog.remaining(now, expected))
+                out["remaining_seconds"] = round(prog.remaining(now, expected, self.waerme.factor))
                 out["estimated"] = not prog.sampling_seen
+                rate = prog.step_rate() if prog.phase == PHASE_SAMPLING else None
+                out["seconds_per_step"] = round(rate, 1) if rate else None
+                out["chip_warm"] = bool(rate) and prog.chip_warm()
             else:
                 out["phase"] = PHASE_LOADING
                 out["step"] = None
@@ -283,7 +308,8 @@ class JobManager:
     def waiting(self) -> list[dict[str, Any]]:
         return sorted(
             (j for j in self.jobs.values() if j["state"] == WAITING),
-            key=lambda j: (j.get("created_at") or "", j.get("sheet") or ""),
+            key=lambda j: (float(j["order"]) if _is_order(j.get("order")) else float("inf"),
+                           j.get("created_at") or "", j.get("sheet") or ""),
         )
 
     def list(self) -> list[dict[str, Any]]:
@@ -310,6 +336,8 @@ class JobManager:
             "waiting": len(waiting),
             "later": sum(1 for j in waiting if j.get("spaeter")),
             "running": self.view(run) if run else None,
+            # von Hand angehalten (Knopf „Pausieren“); Akku/Platz/Engine-Prüfung stehen in betrieb
+            "paused": self.user_paused,
         }
 
     def remaining_seconds(self, job: dict[str, Any]) -> float | None:
@@ -438,6 +466,8 @@ class JobManager:
             # Warum der Auftrag gerade nicht startet (Akku, Platz, Speicher, Später): Text und Art
             "hold": None,
             "hold_kind": None,
+            # Platz in der Warteschlange (kleiner = früher); Ziehen und „Als Nächstes“ ändern ihn
+            "order": self._next_order(),
             # art, strength, source_image_id, vorlage, mask_id, references, upscale, run_preset, …
             **spec,
         }
@@ -685,17 +715,101 @@ class JobManager:
             self._wake.set()
         return job
 
+    # ---- Warteschlange steuern ---------------------------------------------
+    def _waiting_job(self, job_id: str) -> dict[str, Any]:
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise JobError(404, "Auftrag nicht gefunden.")
+        if job["state"] != WAITING:
+            raise JobError(409, f"{job.get('sheet') or 'Der Auftrag'} wartet nicht mehr.")
+        return job
+
+    def reorder(self, ids: list[str]) -> list[dict[str, Any]]:
+        """Wartende Aufträge in diese Reihenfolge bringen (Ziehen in der Warteschlange).
+
+        Nur die genannten Aufträge tauschen ihre Plätze untereinander; alle anderen
+        bleiben, wo sie sind. So stört ein neuer Auftrag, der gleichzeitig ankommt, nicht.
+        """
+        wanted = list(dict.fromkeys(ids))
+        known = [self.jobs[i] for i in wanted if i in self.jobs]
+        if not known:
+            raise JobError(404, "Auftrag nicht gefunden.")
+        # Wer inzwischen läuft oder fertig ist, fällt heraus; die übrigen ordnen sich trotzdem
+        jobs = [j for j in known if j["state"] == WAITING]
+        if len(jobs) < 2:
+            return [self.view(j) for j in jobs]
+        slots = sorted(float(j["order"]) if _is_order(j.get("order")) else self._next_order() for j in jobs)
+        changed = []
+        for job, slot in zip(jobs, slots):
+            if job.get("order") != slot:
+                job["order"] = slot
+                changed.append(job)
+        self._publish_many(changed)
+        return [self.view(j) for j in jobs]
+
+    def move_next(self, job_id: str) -> dict[str, Any]:
+        """„Als Nächstes“: an den Anfang der Warteschlange (der laufende Auftrag rechnet zu Ende).
+
+        Ein Auftrag mit „Später rechnen“ kommt dabei zurück in die normale Reihe, sonst
+        bliebe er trotz „Als Nächstes“ hinter allen anderen.
+        """
+        job = self._waiting_job(job_id)
+        first = min((float(j["order"]) for j in self.waiting() if _is_order(j.get("order")) and j is not job),
+                    default=None)
+        if first is not None and (not _is_order(job.get("order")) or float(job["order"]) >= first):
+            job["order"] = first - 1
+        if job.get("spaeter"):
+            job["spaeter"] = None
+            if job.get("hold_kind") in ("spaeter", "abkuehlen"):
+                job.update(hold=None, hold_kind=None)
+        self._publish(job)
+        self._wake.set()
+        return job
+
+    def set_paused(self, paused: bool) -> dict[str, Any]:
+        """Warteschlange anhalten oder fortsetzen. Ein laufender Auftrag rechnet zu Ende."""
+        if self.user_paused != paused:
+            self.user_paused = paused
+            waiting = self.waiting()
+            for job in waiting:
+                if paused:
+                    self._set_hold(job, USER_PAUSE_GATE, publish=False)
+                elif job.get("hold_kind") == USER_PAUSE_GATE[0]:
+                    job.update(hold=None, hold_kind=None)
+            self._publish_many(waiting)
+            if not waiting:
+                self._save_quietly()
+                self.on_status()
+            self._wake.set()
+        return self.queue_status()
+
+    def _save_quietly(self) -> None:
+        try:
+            self._save()
+        except OSError:
+            log.exception("jobs.json konnte nicht geschrieben werden")
+
+    def _publish_many(self, jobs: list[dict[str, Any]]) -> None:
+        """Mehrere Aufträge einmal speichern, dann je ein Ereignis."""
+        if not jobs:
+            return
+        self._save_quietly()
+        for job in jobs:
+            self.bus.publish("job", self.view(job))
+        self.on_status()
+
     def wake(self) -> None:
         """Worker neu prüfen lassen (z. B. Netzteil angeschlossen, Akku-Pause vorbei)."""
         self._wake.set()
 
     # ---- Worker -----------------------------------------------------------
-    def _set_hold(self, job: dict[str, Any], gate: tuple[str, str] | None) -> None:
+    def _set_hold(self, job: dict[str, Any], gate: tuple[str, str] | None, publish: bool = True) -> None:
         kind, text = gate if gate else (None, None)
         if job.get("hold") != text or job.get("hold_kind") != kind:
             job["hold"] = text
             job["hold_kind"] = kind
-            self._publish(job)
+            if publish:
+                self._publish(job)
 
     def _next_runnable(self, queue: list[dict[str, Any]], skip: set[str]) -> dict[str, Any] | None:
         """Ersten wartenden Auftrag, der jetzt starten darf (FIFO, ohne Kopfblockade).
@@ -708,6 +822,8 @@ class JobManager:
         status = self.engine_status
         ops = self.ops
         gate = ops.queue_gate() if ops is not None else None
+        if self.user_paused:
+            gate = USER_PAUSE_GATE
         normal = [j for j in queue if not j.get("spaeter")]
         later = [j for j in queue if j.get("spaeter")]
         chosen: dict[str, Any] | None = None
@@ -849,7 +965,8 @@ class JobManager:
 
         holder = Holder(
             kind="bild",
-            label=f"Bildauftrag {job['sheet']} läuft in der {ENGINE_LABEL}",
+            # kurz: Pille und Fußzeile nennen die Engine schon (nicht dreimal „Draw Things Engine“)
+            label=f"Bildauftrag {job['sheet']} rechnet",
             estimate=float(job.get("expected_seconds") or 0) or None,
             remaining=lambda: self.remaining_seconds(job),
         )
@@ -884,6 +1001,9 @@ class JobManager:
                 job.update(state=FAILED, phase=None, finished_at=now_iso(), error=missing, hold=None, hold_kind=None)
                 self._publish(job)
                 return False
+            if self.user_paused:
+                # Während des Wartens auf die Werkbank pausiert: nicht mehr starten
+                return self._requeue(job, USER_PAUSE_GATE)
             if self.ops is not None:
                 # Billige Prüfungen (Platz, Akku-Pause, Engine-Prüfung) vor dem Entladen:
                 # sonst wird Qwen für einen Render entladen, der gar nicht startet.
@@ -913,6 +1033,9 @@ class JobManager:
                     return self._requeue(job, gate)
             if self._cancelled_now(job, run):
                 return False
+            if self.user_paused:
+                # Pausiert, während Qwen entladen wurde oder auf Speicher gewartet: nicht starten
+                return self._requeue(job, USER_PAUSE_GATE)
 
             job["expected_seconds"] = self.expected_for(job)
             try:
@@ -929,6 +1052,9 @@ class JobManager:
                 if prep is not None:
                     shutil.rmtree(prep, ignore_errors=True)
                 return False
+            # Chip schon warm (kurz nach einem anderen Render)? Dann taugt der Lauf nicht,
+            # um die Drosselung ab kaltem Start zu lernen.
+            warm_start = self._warm_start()
             job.update(state=RUNNING, phase=PHASE_LOADING, started_at=now_iso(), progress=0.0,
                        step=None, step_estimate=0, error=None)
             self._started[job["id"]] = self.clock()
@@ -986,6 +1112,7 @@ class JobManager:
                         await self._store_result(job, result, prep, options,
                                                  last_progress[0] if last_progress else None)
                         self._record_metrics(job, result, last_progress[0] if last_progress else None)
+                        self._learn_heat(job, last_progress[0] if last_progress else None, warm_start)
                 finally:
                     engine.discard(result)
             finally:
@@ -1037,7 +1164,7 @@ class JobManager:
         if self._cancelled_now(job, run):
             return False
         if gate is None:
-            gate = ops.queue_gate()
+            gate = USER_PAUSE_GATE if self.user_paused else ops.queue_gate()
         if gate is not None:
             return self._requeue(job, gate)
         return None
@@ -1075,9 +1202,33 @@ class JobManager:
             if job.get("spaeter"):
                 # Während des Wartens auf „Später rechnen“ gestellt: zurück in die Schlange
                 return self._requeue(job, None)
+            if self.user_paused:
+                # Während des Wartens auf Speicher pausiert: nicht mehr starten
+                return self._requeue(job, USER_PAUSE_GATE)
         if job.get("hold"):
             job.update(hold=None, hold_kind=None)
         return None
+
+    def _warm_start(self) -> bool:
+        """Lief die Engine vor weniger als WARM_START_SECONDS? Dann startet der Chip schon warm."""
+        ops = self.ops
+        end = getattr(ops, "last_engine_end", None) if ops is not None else None
+        if end is None:
+            return False
+        return ops.clock() - end < WARM_START_SECONDS
+
+    def _learn_heat(self, job: dict[str, Any], progress: EngineProgress | None, warm_start: bool = False) -> None:
+        """Drosselfaktor aus einem langen Lauf lernen (nur Läufe mit ≥ 2 min Sampling ab kühlem Chip)."""
+        if progress is None:
+            return
+        if warm_start:
+            log.info("%s: Chip war beim Start schon warm, Drosselfaktor bleibt", job.get("sheet"))
+            return
+        try:
+            self.waerme.learn(first_rate=progress.first_rate(), last_rate=progress.final_rate(),
+                              sampling_seconds=progress.sampling_seconds, steps=progress.steps)
+        except Exception:  # noqa: BLE001 - Schätzung ist zweitrangig
+            log.exception("Wärme-Messung von %s nicht gespeichert", job.get("sheet"))
 
     def _record_metrics(self, job: dict[str, Any], result: EngineResult, progress: EngineProgress | None) -> None:
         if self.metrics is None:
@@ -1293,3 +1444,7 @@ def _sheet_number(sheet: Any) -> int | None:
         except ValueError:
             return None
     return None
+
+
+def _is_order(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)

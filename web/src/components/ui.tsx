@@ -30,6 +30,21 @@ export const COARSE_QUERY = '(pointer: coarse)'
 
 /** Opens the engine status popover ("Bild-Engine") from anywhere; on the phone the shell opens the drawer first. */
 export const ENGINE_SETTINGS_EVENT = 'studio:engine-settings'
+/** The sidebar's ⌘ button opens the command palette (it lives in the shell). */
+export const PALETTE_EVENT = 'studio:palette'
+export function openPalette() {
+  window.dispatchEvent(new CustomEvent(PALETTE_EVENT))
+}
+/** The sidebar's gear button and the palette open the settings page (it lives in the shell). */
+export const SETTINGS_EVENT = 'studio:settings'
+export function openSettings() {
+  window.dispatchEvent(new CustomEvent(SETTINGS_EVENT))
+}
+/** The palette (⌘K) opens the "Betrieb" dialog of the sidebar footer through this event. */
+export const BETRIEB_EVENT = 'studio:betrieb'
+export function openBetrieb() {
+  window.dispatchEvent(new CustomEvent(BETRIEB_EVENT))
+}
 export function openEngineSettings() {
   window.dispatchEvent(new CustomEvent(ENGINE_SETTINGS_EVENT))
 }

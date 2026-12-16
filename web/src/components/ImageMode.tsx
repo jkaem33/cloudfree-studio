@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowUp, ChevronDown, Dices, History, ImageOff, ImagePlus, Layers, Menu, Palette, RotateCcw, SlidersHorizontal, Square, Star, WandSparkles, X } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ArrowUp, Check, ChevronDown, Clock, Dices, History, ImageOff, ImagePlus, Layers, Menu, Palette, RotateCcw, SlidersHorizontal, Square, Star, WandSparkles, X } from 'lucide-react'
 import type { Job, StudioImage } from '../api/types'
 import { imageThumbUrl } from '../api/client'
 import { FinalDeclined, errorText, useStudio, type TrackedJob } from '../state/studio'
@@ -24,6 +24,9 @@ import {
   parseDate,
   randomSeed,
   shortPrompt,
+  queueCompare,
+  clockAt,
+  jobProgress,
   type GalleryFilter,
 } from '../lib/format'
 import {
@@ -39,8 +42,12 @@ import {
 } from '../lib/promptTools'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ModelPill } from './ModelPill'
-import { FailedTile, QueueMore, RunningTile, WaitingRow } from './Jobs'
+import { FailedTile, QueueBlock, RunningTile } from './Jobs'
 import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './BildExtras'
+import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
+import { isTypingTarget } from './Bedienung'
+import { nextSelection } from '../lib/palette'
+import { orphanBreak } from '../lib/gridRows'
 import { ErrorNote, IconButton, Kbd, MOD, PHONE_QUERY, Segmented, Spinner, cx, openEngineSettings, useMediaQuery, useNow } from './ui'
 
 const FILTER_TITLE: Record<GalleryFilter, string> = {
@@ -85,8 +92,6 @@ function saveHistory(list: string[]) {
 }
 /** Failed jobs stay in the feed for a day (or until dismissed), so a Final that failed overnight is still there. */
 const FAILED_WINDOW_MS = 24 * 3600e3
-/** Longer queues show this many waiting rows, then one row for the rest. */
-const QUEUE_SHOWN = 3
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -109,10 +114,121 @@ interface Props {
   onOpenDrawer: () => void
   /** Shell's "Neues Bild": clears the prompt (with undo) and focuses it. */
   onNewImage: () => void
+  /** Context menu "Prompt übernehmen": prompt, size and seed into the composer. */
+  onUsePrompt: (img: StudioImage) => void
 }
 
-export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, onOpenDrawer, onNewImage }: Props) {
+/** Multi-select in the gallery (⌘-click, ⇧-click) and the tile context menu. */
+interface Selection {
+  selected: ReadonlySet<string>
+  onTileClick: (img: StudioImage, e: React.MouseEvent, from?: DOMRect) => void
+  onTileMenu: (img: StudioImage, x: number, y: number, from: HTMLElement | null) => void
+  /** Feed reports the image ids in the order it shows them (for ⇧-click ranges). */
+  order: React.MutableRefObject<string[]>
+}
+
+export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, onOpenDrawer, onNewImage, onUsePrompt }: Props) {
   const { gallery, jobs, view, trash } = useStudio()
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const anchor = useRef<string | null>(null)
+  const order = useRef<string[]>([])
+  const [menu, setMenu] = useState<MenuTarget | null>(null)
+  const [selectNote, setSelectNote] = useState('')
+  const clearSelection = () => {
+    anchor.current = null
+    setSelected((s) => (s.size ? new Set() : s))
+  }
+  // another view, another search or leaving Bild: the selection ends
+  useEffect(() => {
+    anchor.current = null
+    setSelected((s) => (s.size ? new Set() : s))
+    setMenu(null)
+  }, [filter, view.q, active])
+  // images that left the gallery (trash elsewhere, another tab) leave the selection
+  useEffect(() => {
+    setSelected((s) => {
+      if (!s.size) return s
+      const here = new Set(gallery.images.map((i) => i.id))
+      const kept = [...s].filter((id) => here.has(id))
+      return kept.length === s.size ? s : new Set(kept)
+    })
+  }, [gallery.images])
+  useEffect(() => {
+    setSelectNote(selected.size ? `${selected.size === 1 ? '1 Bild' : `${selected.size} Bilder`} ausgewählt` : '')
+  }, [selected.size])
+
+  // Esc ends the selection, ⌫ moves it to the trash (with undo), ⌘A selects every loaded image
+  const bulk = useBulkActions()
+  const bulkRef = useRef(bulk)
+  bulkRef.current = bulk
+  const trashing = useRef(false)
+  useEffect(() => {
+    if (!active || filter === 'papierkorb') return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTypingTarget(e.target) || document.querySelector('dialog[open]')) return
+      // ⌘A works any time in the gallery (not only once something is selected)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+        if (!order.current.length) return
+        e.preventDefault()
+        setSelected(new Set(order.current))
+        return
+      }
+      if (!selected.size) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        clearSelection()
+      } else if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        if (trashing.current) return
+        trashing.current = true
+        const ids = [...selected]
+        void bulkRef.current.trash(ids).then((gone) => {
+          trashing.current = false
+          if (!gone.length) return
+          clearSelection()
+          focusAfterRef.current(gone)
+        })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active, selected, filter])
+
+  const selection: Selection = {
+    selected,
+    order,
+    onTileClick: (img, e, from) => {
+      const next = nextSelection(selected, order.current, anchor.current, img.id, {
+        toggle: e.metaKey || e.ctrlKey,
+        range: e.shiftKey,
+      })
+      if (!next) {
+        onOpenImage(img, from)
+        return
+      }
+      if (!e.shiftKey || !anchor.current) anchor.current = img.id
+      setSelected(next)
+    },
+    onTileMenu: (img, x, y, from) => setMenu({ img, x, y, from }),
+  }
+
+  /** After images left: focus the tile that took their place (or the next one), never <body>. */
+  const focusAfter = (gone: string[]) => {
+    const ids = order.current
+    const last = Math.max(...gone.map((id) => ids.indexOf(id)))
+    const rest = ids.filter((id) => !gone.includes(id))
+    const next = ids.slice(last + 1).find((id) => !gone.includes(id)) ?? rest[rest.length - 1]
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const el = next ? document.querySelector<HTMLElement>(`.feed [data-image-id="${CSS.escape(next)}"]`) : null
+        if (el) el.focus({ preventScroll: true })
+        else document.querySelector<HTMLTextAreaElement>('.images .composer textarea')?.focus()
+      }),
+    )
+  }
+  const focusAfterRef = useRef(focusAfter)
+  focusAfterRef.current = focusAfter
+  const menuSelection = menu && selected.size > 1 && selected.has(menu.img.id) ? [...selected] : null
   const compact = useMediaQuery(PHONE_QUERY)
   const searching = !!view.q.trim()
   // "Alle": the stacked count (drafts under their Final are no tiles), like the grid and the viewer
@@ -147,8 +263,53 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
           </IconButton>
         )}
       </header>
-      {filter === 'papierkorb' ? <TrashView /> : <Feed filter={filter} onOpenImage={onOpenImage} firstRun={firstRun} />}
+      {filter === 'papierkorb' ? (
+        <TrashView />
+      ) : (
+        <Feed filter={filter} onOpenImage={onOpenImage} firstRun={firstRun} selection={selection} />
+      )}
+      {filter !== 'papierkorb' && selected.size > 0 && (
+        <SelectionBar
+          ids={[...selected]}
+          allCount={order.current.length}
+          onSelectAll={() => setSelected(new Set(order.current))}
+          onClear={() => {
+            clearSelection()
+            // the bar goes away: keep keyboard focus in the gallery
+            requestAnimationFrame(() => document.querySelector<HTMLElement>('.feed [data-image-id]')?.focus({ preventScroll: true }))
+          }}
+          onTrashed={focusAfter}
+        />
+      )}
       {filter !== 'papierkorb' && <ImageComposer active={active} compact={compact} firstRun={firstRun} />}
+      {menu && (
+        <TileMenu
+          target={menu}
+          selection={menuSelection}
+          selected={selected.has(menu.img.id)}
+          onClose={(restore) => {
+            const from = menu.from
+            setMenu(null)
+            if (restore && from?.isConnected) from.focus({ preventScroll: true })
+          }}
+          onOpen={(img) => onOpenImage(img, document.querySelector(`.feed [data-image-id="${CSS.escape(img.id)}"] img`)?.getBoundingClientRect())}
+          onUsePrompt={onUsePrompt}
+          onToggleSelect={(img) => {
+            anchor.current = img.id
+            setSelected((s) => {
+              const next = new Set(s)
+              if (next.has(img.id)) next.delete(img.id)
+              else next.add(img.id)
+              return next
+            })
+          }}
+          onClearSelection={clearSelection}
+          onTrashed={focusAfter}
+        />
+      )}
+      <p className="sr-only" role="status">
+        {selectNote}
+      </p>
     </main>
   )
 }
@@ -299,10 +460,12 @@ function Feed({
   filter,
   onOpenImage,
   firstRun,
+  selection,
 }: {
   filter: GalleryFilter
   onOpenImage: (img: StudioImage, from?: DOMRect) => void
   firstRun: boolean
+  selection: Selection
 }) {
   const studio = useStudio()
   const { gallery, loadMoreImages, reloadImages, connection, jobs, view } = studio
@@ -342,8 +505,8 @@ function Feed({
     for (const img of gallery.images) if (img.job_id) byJob.set(img.job_id, img)
 
     const active = jobs.filter((t) => isActive(t.job))
-    // queue order (oldest first) over every waiting job, whatever the view shows
-    const queue = active.filter((t) => t.job.state === 'wartet').sort((a, b) => (a.job.created_at < b.job.created_at ? -1 : 1))
+    // the server's queue order (drag, "Als Nächstes", "Später" last) over every waiting job, whatever the view shows
+    const queue = active.filter((t) => t.job.state === 'wartet').sort((a, b) => queueCompare(a.job, b.job))
     const waiting: Waiting[] = queue
       .map((t, i) => ({ tracked: t, position: i + 1 }))
       .filter((w) => matches(w.tracked.job.preset))
@@ -403,6 +566,9 @@ function Feed({
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, gallery.images, jobs, dismissed, filter])
+
+  // the order the tiles appear in, for ⇧-click ranges and ⌘A
+  selection.order.current = groups.flatMap((g) => g.items.flatMap((i) => (i.kind === 'image' ? [i.img.id] : [])))
 
   const signature = groups
     .map((g) => `${g.now ? `${g.now.running.map((i) => i.key).join(',')}/${g.now.waiting.length}:` : ''}${g.items.map((i) => i.key).join(',')}`)
@@ -480,26 +646,24 @@ function Feed({
         )}
 
         {groups.map((g) => (
-          <section key={g.key} className="feed__group" aria-label={g.label}>
+          <section key={g.key} className={cx('feed__group', selection.selected.size > 0 && 'is-selecting')} aria-label={g.label}>
             <h2 className="feed__day">{g.label}</h2>
             {g.now && (
               <div className={cx('feed__now', g.now.running.length === 0 && 'feed__now--queue-only')}>
                 {g.now.running.length > 0 && (
                   <ul className="feed__now-run">
                     {g.now.running.map((item) => (
-                      <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} />
+                      <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />
                     ))}
                   </ul>
                 )}
-                <Queue waiting={g.now.waiting} open={queueOpen} onToggle={() => setQueueOpen((o) => !o)} />
+                <QueueBlock waiting={g.now.waiting} open={queueOpen} onToggle={() => setQueueOpen((o) => !o)} />
               </div>
             )}
             {g.items.length > 0 && (
-              <ul className="feed__grid">
-                {g.items.map((item) => (
-                  <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} />
-                ))}
-              </ul>
+              <FeedGrid items={g.items}>
+                {(item) => <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />}
+              </FeedGrid>
             )}
           </section>
         ))}
@@ -520,14 +684,73 @@ function Feed({
   )
 }
 
+/** Aspect ratio of a feed item (image, running or failed job). */
+function itemRatio(item: Item) {
+  const w = item.kind === 'image' ? item.img.width : item.kind === 'failed' ? item.job.width : item.tracked.job.width
+  const h = item.kind === 'image' ? item.img.height : item.kind === 'failed' ? item.job.height : item.tracked.job.height
+  return ratio(w, h)
+}
+
+/**
+ * The justified rows of one day. No orphan in the last row: when one image would sit there
+ * alone, a zero-height break moves the tile before it down (see lib/gridRows).
+ */
+function FeedGrid({ items, children }: { items: Item[]; children: (item: Item) => ReactNode }) {
+  const ref = useRef<HTMLUListElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    setWidth(el.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width
+      if (w) setWidth(w)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const ratios = items.map(itemRatio).join(',')
+  const breakAt = useMemo(() => {
+    const el = ref.current
+    if (!el || !width) return null
+    const cs = getComputedStyle(el)
+    const basis = parseFloat(cs.getPropertyValue('--tile-basis')) || 200
+    const gap = parseFloat(cs.columnGap) || 12
+    const index = orphanBreak(
+      ratios.split(',').map((r) => Number(r) * basis),
+      gap,
+      width,
+    )
+    return index == null ? null : (items[index]?.key ?? null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [width, ratios])
+  return (
+    <ul className="feed__grid" ref={ref}>
+      {items.map((item) =>
+        item.key === breakAt ? (
+          <Fragment key={item.key}>
+            <li className="feed__break" aria-hidden />
+            {children(item)}
+          </Fragment>
+        ) : (
+          children(item)
+        ),
+      )}
+    </ul>
+  )
+}
+
 function FeedItem({
   item,
   onOpenImage,
   onDismiss,
+  selection,
 }: {
   item: Item
   onOpenImage: (img: StudioImage, from?: DOMRect) => void
   onDismiss: (id: string) => void
+  selection: Selection
 }) {
   const w = item.kind === 'image' ? item.img.width : item.kind === 'failed' ? item.job.width : item.tracked.job.width
   const h = item.kind === 'image' ? item.img.height : item.kind === 'failed' ? item.job.height : item.tracked.job.height
@@ -538,31 +761,18 @@ function FeedItem({
       className={cx('feed__item', `feed__item--${item.kind}`)}
       style={{ '--ar': ratio(w, h) } as CSSProperties}
     >
-      {item.kind === 'image' && <ImageTile img={item.img} fresh={item.fresh} under={item.fresh ? item.under : undefined} onOpen={onOpenImage} />}
+      {item.kind === 'image' && (
+        <ImageTile
+          img={item.img}
+          fresh={item.fresh}
+          under={item.fresh ? item.under : undefined}
+          onOpen={onOpenImage}
+          selection={selection}
+        />
+      )}
       {item.kind === 'running' && <RunningTile tracked={item.tracked} />}
       {item.kind === 'failed' && <FailedTile job={item.job} onDismiss={() => onDismiss(item.job.id)} />}
     </li>
-  )
-}
-
-/** Waiting jobs as rows, Platz 1 first; a long queue shows the first few and one row for the rest. */
-function Queue({ waiting, open, onToggle }: { waiting: Waiting[]; open: boolean; onToggle: () => void }) {
-  const collapse = waiting.length > QUEUE_SHOWN + 1
-  const shown = collapse && !open ? waiting.slice(0, QUEUE_SHOWN) : waiting
-  const hidden = collapse ? waiting.slice(QUEUE_SHOWN) : []
-  return (
-    <ol className="feed__queue" aria-label="Warteschlange">
-      {shown.map((w) => (
-        <li key={w.tracked.job.id} data-key={w.tracked.job.id} data-job-id={w.tracked.job.id} className="feed__item feed__item--waiting">
-          <WaitingRow tracked={w.tracked} position={w.position} />
-        </li>
-      ))}
-      {collapse && (
-        <li className="feed__queue-more">
-          <QueueMore hidden={hidden.map((w) => w.tracked)} open={open} onToggle={onToggle} />
-        </li>
-      )}
-    </ol>
   )
 }
 
@@ -571,12 +781,20 @@ function ImageTile({
   fresh,
   under,
   onOpen,
+  selection,
 }: {
   img: StudioImage
   fresh: boolean
   under?: string
   onOpen: (img: StudioImage, from?: DOMRect) => void
+  selection?: Selection
 }) {
+  const selecting = !!selection && selection.selected.size > 0
+  const isSelected = !!selection?.selected.has(img.id)
+  const menuAt = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    selection?.onTileMenu(img, r.left + Math.min(24, r.width / 2), r.top + Math.min(40, r.height / 2), el)
+  }
   const [loaded, setLoaded] = useState(false)
   const [missing, setMissing] = useState(false)
   const ref = useRef<HTMLImageElement>(null)
@@ -597,9 +815,32 @@ function ImageTile({
         loaded && 'is-loaded',
         missing && 'is-missing',
         img.draft && 'is-pair',
+        isSelected && 'is-selected',
       )}
       data-image-id={img.id}
-      onClick={() => onOpen(img, ref.current?.getBoundingClientRect())}
+      aria-pressed={selecting ? isSelected : undefined}
+      onMouseDown={(e) => {
+        // ⇧-click selects a range, not the text between two tiles
+        if (e.shiftKey) e.preventDefault()
+      }}
+      onClick={(e) => {
+        const from = ref.current?.getBoundingClientRect()
+        if (selection) selection.onTileClick(img, e, from)
+        else onOpen(img, from)
+      }}
+      onContextMenu={(e) => {
+        if (!selection) return
+        e.preventDefault()
+        // the context-menu key carries no pointer position: open at the tile
+        if (e.clientX === 0 && e.clientY === 0) menuAt(e.currentTarget)
+        else selection.onTileMenu(img, e.clientX, e.clientY, e.currentTarget)
+      }}
+      onKeyDown={(e) => {
+        if (selection && e.key === 'F10' && e.shiftKey) {
+          e.preventDefault()
+          menuAt(e.currentTarget)
+        }
+      }}
     >
       {/* the dimmed input picture of the running tile stays below until the result has faded in */}
       {under && <img className="tile__under" src={under} alt="" aria-hidden decoding="async" />}
@@ -618,6 +859,11 @@ function ImageTile({
         <span className="tile__missing" aria-hidden>
           <ImageOff width={18} height={18} strokeWidth={1.75} />
           Datei fehlt
+        </span>
+      )}
+      {selecting && (
+        <span className={cx('tile__check', isSelected && 'is-on')} aria-hidden>
+          {isSelected && <Check width={14} height={14} strokeWidth={2.5} />}
         </span>
       )}
       <span className="sr-only">
@@ -884,13 +1130,28 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const engineDown = !!status && !!engine && !engine.ready
   const engineName = engine ? engineNameOf(engine) : null
 
+  // Qwen and the image model never run at once: while an image job holds the memory, the
+  // helper queues right behind it ("Danach verbessern") and says so, visibly, not in a tooltip
+  const imageTracked = studio.jobs.find((t) => t.job.state === 'druckt' || t.job.state === 'laedt_modell') ?? null
+  const imageBusy = status?.workbench === 'bild' || !!imageTracked
+  const imageLeft = imageTracked ? jobProgress(imageTracked.job, imageTracked.at, Date.now()).remaining : null
+  const helperQueued = helperRunning && helper.phase === 'waiting' && imageBusy
+  const queuedEta =
+    helper.waitSeconds != null && helper.waitAt
+      ? clockAt(helper.waitSeconds - (Date.now() - helper.waitAt) / 1000)
+      : imageLeft != null
+        ? clockAt(imageLeft)
+        : null
   const helperStatus = helperRunning
     ? helper.phase === 'writing'
       ? 'Qwen schreibt den Prompt …'
       : helper.phase === 'loading'
         ? loadingText(Math.max(0, Math.round((helperNow - (helper.loadingAt ?? helperNow)) / 1000)))
-        : helper.note || 'Qwen wird vorbereitet …'
+        : helperQueued
+          ? `Eingereiht hinter ${imageTracked?.job.sheet ?? 'dem Bildauftrag'}. Qwen verbessert danach${queuedEta ? `, etwa ab ${queuedEta}` : ''}.`
+          : helper.note || 'Qwen wird vorbereitet …'
     : null
+  const showHelperReason = imageBusy && !helperRunning && !chatHelperBusy && !offline && !!draft.prompt.trim()
 
   // a quiet label shows the choice at chip size; the real select sits on top, invisible,
   // so the native picker (and iOS's 16px rule) still applies
@@ -967,7 +1228,6 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
       {fromPhoto && draft.vorlage && <> · aus deinem Foto (Stärke {strengthText(draft.vorlage.staerke)})</>}
       {draft.vorlage?.rolle === 'referenz' && <> · Foto als Referenz</>}
       {variants === 4 && <> · 4 Varianten, Seed s bis s+3, zusammen ~{approx(estEntwurf * 4)}</>}
-      {variants === 1 && engineName && <> · {engineName}</>}
     </>
   )
 
@@ -995,8 +1255,19 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         </div>
       )}
       {helperStatus && (
-        <p className="composer-info composer-info--accent" id="helper-status" role="status">
-          <Spinner size={13} /> {helperStatus}
+        <p className={cx('composer-info', helperQueued ? 'composer-info--wait' : 'composer-info--accent')} id="helper-status" role="status">
+          {helperQueued ? <Clock width={13} height={13} aria-hidden className="composer-info__icon" /> : <Spinner size={13} />}
+          <span>{helperStatus}</span>
+        </p>
+      )}
+      {showHelperReason && (
+        <p className="composer-info" id="helper-busy-note">
+          <Clock width={13} height={13} aria-hidden className="composer-info__icon" />
+          <span>
+            {`Bildmodell rechnet${imageTracked ? ` ${imageTracked.job.sheet}` : ''}${
+              imageLeft != null && imageLeft > 0 ? ` bis etwa ${clockAt(imageLeft)}` : ''
+            }. „Danach verbessern“ reiht Qwen direkt dahinter ein.`}
+          </span>
         </p>
       )}
       {chatHelperBusy && draft.prompt.trim() && !offline && (
@@ -1105,7 +1376,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
 
         <div className="composer__bar composer__bar--image">
           {helperRunning ? (
-            <button type="button" className="chip is-on" onClick={studio.cancelPromptHelper} aria-label="Verbessern abbrechen">
+            <button type="button" className="chip chip--collapse is-on" onClick={studio.cancelPromptHelper} aria-label="Verbessern abbrechen">
               <Square width={11} height={11} fill="currentColor" aria-hidden />
               <span className="chip-label">Abbrechen</span>
             </button>
@@ -1115,12 +1386,24 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               className="chip chip--collapse"
               disabled={!draft.prompt.trim() || offline || chatHelperBusy}
               onClick={() => studio.runPromptHelper(draft.prompt, 'draft')}
-              title={chatHelperBusy ? 'Prompt-Helfer läuft im Chat' : 'Qwen macht aus deiner Idee einen detaillierten englischen Prompt'}
-              aria-label="Mit Qwen verbessern"
-              aria-describedby={chatHelperBusy && draft.prompt.trim() && !offline ? 'helper-busy-note' : undefined}
+              title={
+                chatHelperBusy
+                  ? 'Prompt-Helfer läuft im Chat'
+                  : imageBusy
+                    ? 'Qwen verbessert den Prompt, sobald der Bildauftrag fertig ist'
+                    : 'Qwen macht aus deiner Idee einen detaillierten englischen Prompt'
+              }
+              aria-label={imageBusy && !chatHelperBusy ? 'Danach mit Qwen verbessern' : 'Mit Qwen verbessern'}
+              aria-describedby={(chatHelperBusy || showHelperReason) && draft.prompt.trim() && !offline ? 'helper-busy-note' : undefined}
             >
-              {chatHelperBusy ? <Spinner size={14} /> : <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />}
-              <span className="chip-label">Mit Qwen verbessern</span>
+              {chatHelperBusy ? (
+                <Spinner size={14} />
+              ) : imageBusy ? (
+                <Clock width={15} height={15} strokeWidth={1.75} aria-hidden />
+              ) : (
+                <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
+              )}
+              <span className="chip-label">{imageBusy && !chatHelperBusy ? 'Danach verbessern' : 'Mit Qwen verbessern'}</span>
             </button>
           )}
           <Segmented

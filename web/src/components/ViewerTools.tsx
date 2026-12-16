@@ -14,7 +14,20 @@ import { englishFieldProps } from '../lib/promptTools'
  * "Als Final verfeinern": the draft goes in as the starting picture (img2img, LABOR.md b). The
  * slider sets "nah am Entwurf ↔ frei" (0,35–0,75); "Frei neu rechnen" is the plain 40-step Final.
  */
-export function FinalAction({ img, disabledLabel }: { img: StudioImage; disabledLabel: string | null }) {
+/** Lets the viewer's E key start the same refine run as the button (same strength, same busy state). */
+export interface FinalHandle {
+  refine: () => void
+}
+
+export function FinalAction({
+  img,
+  disabledLabel,
+  handle,
+}: {
+  img: StudioImage
+  disabledLabel: string | null
+  handle?: React.Ref<FinalHandle>
+}) {
   const { finalFromImage, status } = useStudio()
   const toast = useToast()
   const [open, setOpen] = useState(false)
@@ -45,6 +58,17 @@ export function FinalAction({ img, disabledLabel }: { img: StudioImage; disabled
       setBusy(null)
     }
   }
+
+  useImperativeHandle(
+    handle,
+    () => ({
+      refine: () => {
+        if (!busy && !disabledLabel) void start('verfeinern')
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [busy, disabledLabel, strength, img],
+  )
 
   if (disabledLabel)
     return (

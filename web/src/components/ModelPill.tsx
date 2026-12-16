@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ChevronDown, Clock } from 'lucide-react'
-import { ApiError } from '../api/client'
+import { api, ApiError } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import type { StreamState } from '../state/chats'
-import type { LlmStatus } from '../api/types'
+import type { LlmStatus, MemoryView } from '../api/types'
+import { bytes } from './Betrieb'
 import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
 
 type Holder = 'none' | 'text' | 'text-loading' | 'image' | 'unknown'
@@ -13,6 +14,8 @@ interface PillState {
   tone: 'ok' | 'busy' | 'wait' | 'idle' | 'err'
   label: string
   short: string
+  /** Quiet addition after the label (not animated): "· entlädt in 12 min". */
+  sub?: string | null
 }
 
 function derive(
@@ -20,6 +23,7 @@ function derive(
   status: ReturnType<typeof useStudio>['status'],
   stream: StreamState | null,
   mode: 'chat' | 'bild',
+  now: number,
 ): PillState {
   if (connection === 'offline') return { holder: 'unknown', tone: 'err', label: 'Server nicht erreichbar', short: 'Offline' }
   if (!status) return { holder: 'unknown', tone: 'idle', label: 'Verbinde …', short: 'Verbinde' }
@@ -41,8 +45,17 @@ function derive(
       return { holder: 'text-loading', tone: 'wait', label: `${name} wird geladen`, short: 'Lädt' }
     case 'generating':
       return { holder: 'text', tone: 'busy', label: `${name} antwortet`, short: 'Antwortet' }
-    case 'ready':
-      return { holder: 'text', tone: 'ok', label: `${name} bereit`, short: 'Bereit' }
+    case 'ready': {
+      // "Qwen bereit · entlädt in 12 min": the label says which model, the sub when it goes
+      const until = status.llm.unload_at ? minutesUntil(status.llm.unload_at, now) : null
+      return {
+        holder: 'text',
+        tone: 'ok',
+        label: 'Qwen bereit',
+        short: 'Qwen bereit',
+        sub: until == null ? null : until < 1 ? 'entlädt gleich' : `entlädt in ${until} min`,
+      }
+    }
     default:
       // nothing loaded: in Chat the next message loads Qwen, in Bild the memory is simply free
       return mode === 'bild'
@@ -56,6 +69,13 @@ const LLM_STATE: Record<string, string> = {
   loading: 'wird geladen',
   ready: 'geladen, bereit',
   generating: 'schreibt gerade',
+}
+
+/** Whole minutes until the planned auto-unload (0 = under a minute); null when unknown. */
+function minutesUntil(unloadAt: string, now: number): number | null {
+  const at = Date.parse(unloadAt)
+  if (Number.isNaN(at)) return null
+  return Math.max(0, Math.round((at - now) / 60_000))
 }
 
 /** "in ~12 min" / "in unter 1 min" until the planned auto-unload (minute steps, rounded). */
@@ -93,13 +113,6 @@ function llmHint(llm: LlmStatus, now: number): string | null {
       if (llm.last_unload_reason === 'manuell') return 'Entladen. Lädt bei der nächsten Nachricht neu.'
       return null
   }
-}
-
-/** Who holds the memory right now: the image job, a loaded Qwen, or nobody. */
-function memoryHolder(status: ReturnType<typeof useStudio>['status']): 'image' | 'text' | 'none' {
-  if (!status) return 'none'
-  if (status.workbench === 'bild') return 'image'
-  return ['ready', 'generating', 'loading'].includes(status.llm.state) ? 'text' : 'none'
 }
 
 /**
@@ -181,8 +194,10 @@ export function ModelPill({
 }) {
   const { connection, status, unloadLlm } = useStudio()
   const toast = useToast()
-  const s = derive(connection, status, stream, mode)
   const [open, setOpen] = useState(false)
+  // the countdown in the pill: once a minute is enough
+  const pillNow = useNow(status?.llm.state === 'ready' && !!status?.llm.unload_at, 30_000)
+  const s = derive(connection, status, stream, mode, pillNow)
   const { mounted, closing } = usePresence(open, 120)
   const wrap = useRef<HTMLDivElement>(null)
   const pop = useRef<HTMLDivElement>(null)
@@ -202,13 +217,38 @@ export function ModelPill({
     setUnloadError(null)
   }, [llmState, llm?.unload_at, open])
 
+  // real numbers while the popover is open: measured every 4 s (Activity Monitor's footprint)
+  const [mem, setMem] = useState<MemoryView | null>(null)
+  const [memFailed, setMemFailed] = useState(false)
+  const workbench = status?.workbench
+  useEffect(() => {
+    if (!open) return
+    const ctrl = new AbortController()
+    const load = async () => {
+      try {
+        const m = await api.memory(ctrl.signal)
+        setMem(m)
+        setMemFailed(false)
+      } catch {
+        if (!ctrl.signal.aborted) setMemFailed(true)
+      }
+    }
+    void load()
+    const id = window.setInterval(load, 4000)
+    return () => {
+      ctrl.abort()
+      window.clearInterval(id)
+    }
+    // a model coming or going changes the picture: measure again right away
+  }, [open, llmState, workbench])
+
   const unload = async () => {
     if (unloading || llmState !== 'ready') return
     setUnloading(true)
     setUnloadError(null)
     try {
       await unloadLlm()
-      toast('Qwen entladen – ~20 GB frei.')
+      toast('Qwen entladen. Der Speicher ist wieder frei.')
       // the button is gone now: keep keyboard focus inside the popover
       pop.current?.focus()
     } catch (err) {
@@ -239,8 +279,6 @@ export function ModelPill({
   }, [open])
 
   const text = compact ? s.short : s.label
-  const holder = memoryHolder(status)
-  const imageState = !status ? '–' : status.workbench === 'bild' ? 'rechnet' : 'nicht geladen'
   const hint = llm ? llmHint(llm, now) : null
   // the button exists whenever Qwen sits in memory; it can only act while Qwen is idle
   const canShowUnload = llmState === 'ready' || llmState === 'generating' || llmState === 'loading'
@@ -253,13 +291,14 @@ export function ModelPill({
         className={cx('pill', `pill--${s.tone}`)}
         aria-expanded={open}
         aria-controls={popId}
-        aria-label={`Modellstatus: ${s.label}. Details anzeigen`}
+        aria-label={`Modellstatus: ${s.label}${s.sub ? `, ${s.sub}` : ''}. Details anzeigen`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className={cx('mem', `mem--${s.holder}`, `mem--${s.tone}`)} aria-hidden>
           <span className="mem__block" />
         </span>
         <PillLabel text={text} />
+        {s.sub && !compact && <span className="pill__sub">· {s.sub}</span>}
         <ChevronDown className="pill__chev" width={14} height={14} aria-hidden />
       </button>
       <span className="sr-only" aria-live="polite">
@@ -275,50 +314,29 @@ export function ModelPill({
           tabIndex={-1}
           data-closing={closing || undefined}
         >
-          <div className="mem-track__head">
-            <p className="pop__title">Arbeitsspeicher</p>
-            <span className="mem-track__total">32 GB</span>
-          </div>
-          <div className={cx('mem-track', `mem-track--${holder}`)} aria-hidden>
-            <span className="mem-track__fill" />
-          </div>
-          <dl className="mem-legend">
-            <div className={cx('mem-legend__llm', holder === 'text' && 'is-holder', canShowUnload && 'has-action')}>
-              <dt>
-                <span className="mem-legend__swatch mem-legend__swatch--text" aria-hidden />
-                Qwen3.6 · ~20 GB
-              </dt>
-              <dd>
-                {status ? LLM_STATE[status.llm.state] ?? status.llm.state : '–'}
-                {hint && (
-                  <span className="mem-legend__hint" id={hintId}>
-                    {hint}
-                  </span>
-                )}
-                {canShowUnload && (
-                  <button
-                    type="button"
-                    className="btn btn--secondary btn--xs mem-legend__act"
-                    aria-disabled={unloadBlocked || undefined}
-                    aria-describedby={hint ? hintId : undefined}
-                    aria-busy={unloading || undefined}
-                    title={llmState === 'ready' ? 'Gibt ~20 GB Arbeitsspeicher frei' : undefined}
-                    onClick={unload}
-                  >
-                    {unloading && <Spinner size={12} />}
-                    Entladen
-                  </button>
-                )}
-              </dd>
-            </div>
-            <div className={cx(holder === 'image' && 'is-holder')}>
-              <dt>
-                <span className="mem-legend__swatch mem-legend__swatch--image" aria-hidden />
-                Bildmodell · ~16 GB
-              </dt>
-              <dd>{imageState}</dd>
-            </div>
-          </dl>
+          <MemoryPanel
+            mem={mem}
+            failed={memFailed}
+            status={status}
+            hint={hint}
+            hintId={hintId}
+            unloadButton={
+              canShowUnload ? (
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--xs mem-legend__act"
+                  aria-disabled={unloadBlocked || undefined}
+                  aria-describedby={hint ? hintId : undefined}
+                  aria-busy={unloading || undefined}
+                  title={llmState === 'ready' ? 'Gibt den Speicher von Qwen frei' : undefined}
+                  onClick={unload}
+                >
+                  {unloading && <Spinner size={12} />}
+                  Jetzt entladen
+                </button>
+              ) : null
+            }
+          />
           {unloadError &&
             (unloadError.busy ? (
               <p className="pill-pop__wait" role="alert">
@@ -329,11 +347,142 @@ export function ModelPill({
               <ErrorNote>{unloadError.text}</ErrorNote>
             ))}
           <p className="pop__note">
-            Beide Modelle passen nicht gleichzeitig in den Speicher. Vor jedem Bildauftrag entlädt Studio Qwen und lädt es
-            bei der nächsten Nachricht wieder.
+            Qwen und das Bildmodell rechnen nie gleichzeitig. Vor jedem Bildauftrag entlädt Studio Qwen und lädt es bei der
+            nächsten Nachricht wieder. Gemessen wie in der Aktivitätsanzeige.
           </p>
         </div>
       )}
     </div>
+  )
+}
+
+type Segment = { key: string; label: string; bytes: number | null; tone: string; state?: string; holder?: boolean }
+
+/**
+ * The memory as measured: one bar for the Mac's RAM, split into Qwen (inside Studio's own
+ * process), the image engine while it renders, the helper model, other apps, and what is free.
+ */
+function MemoryPanel({
+  mem,
+  failed,
+  status,
+  hint,
+  hintId,
+  unloadButton,
+}: {
+  mem: MemoryView | null
+  failed: boolean
+  status: ReturnType<typeof useStudio>['status']
+  hint: string | null
+  hintId: string
+  unloadButton: ReactNode
+}) {
+  const llmState = status?.llm.state ?? 'unloaded'
+  const qwenLoaded = llmState === 'ready' || llmState === 'generating' || llmState === 'loading'
+  const helperThere = !!status?.helper && status.helper.state !== 'fehlt'
+  const studioBytes = mem?.studio.bytes ?? null
+  const qwenBytes = qwenLoaded ? studioBytes : null
+  // without Qwen, Studio itself is a few hundred MB: it counts with the other apps
+  const others = mem?.others != null ? mem.others + (!qwenLoaded && studioBytes ? studioBytes : 0) : null
+  const total = mem?.total ?? null
+  const free = mem?.available ?? null
+  const engineBytes = mem?.engine?.bytes ?? null
+  const helperBytes = mem?.helper?.bytes ?? null
+  const segments: Segment[] = [
+    {
+      key: 'qwen',
+      label: 'Qwen3.6',
+      bytes: qwenBytes,
+      tone: 'text',
+      state: status ? (LLM_STATE[llmState] ?? llmState) : '–',
+      holder: qwenLoaded,
+    },
+    {
+      key: 'bild',
+      label: 'Bildmodell',
+      bytes: engineBytes,
+      tone: 'image',
+      state: status?.workbench === 'bild' ? (engineBytes != null ? 'rechnet' : 'wird geladen') : 'nicht geladen',
+      holder: status?.workbench === 'bild',
+    },
+    ...(helperThere
+      ? [
+          {
+            key: 'helfer',
+            label: 'Helfer · Qwen3.5 4B',
+            bytes: helperBytes,
+            tone: 'helper',
+            state: status?.helper?.state === 'unloaded' || !mem?.helper ? 'nicht geladen' : 'geladen',
+            holder: !!mem?.helper,
+          },
+        ]
+      : []),
+    { key: 'andere', label: 'Andere Apps und macOS', bytes: others, tone: 'others' },
+  ]
+  const pct = (b: number | null) => (b != null && total ? Math.max(0, Math.min(100, (b / total) * 100)) : 0)
+  const pressure = mem?.pressure === 'kritisch' ? 'kritisch' : mem?.pressure === 'erhoeht' ? 'erhöht' : mem?.pressure ? 'normal' : null
+  const swap = mem?.swap_used && mem.swap_used > 64 * 1024 * 1024 ? mem.swap_used : null
+  return (
+    <>
+      <div className="mem-track__head">
+        <p className="pop__title">Arbeitsspeicher</p>
+        <span className="mem-track__total">{total ? `${Math.round(total / 1024 ** 3)} GB` : '32 GB'}</span>
+      </div>
+      <div
+        className={cx('mem-bar', !mem && 'is-loading')}
+        role="img"
+        aria-label={
+          mem && total
+            ? `${bytes(free)} von ${bytes(total)} frei${qwenBytes ? `, Qwen belegt ${bytes(qwenBytes)}` : ''}${engineBytes ? `, Bildmodell ${bytes(engineBytes)}` : ''}`
+            : 'Speicher wird gemessen'
+        }
+      >
+        {segments.map((seg) =>
+          seg.bytes ? (
+            <span key={seg.key} className={`mem-bar__seg mem-bar__seg--${seg.tone}`} style={{ '--w': `${pct(seg.bytes)}%` } as CSSProperties} />
+          ) : null,
+        )}
+      </div>
+      <dl className="mem-legend">
+        {segments.map((seg) => (
+          <div
+            key={seg.key}
+            className={cx(seg.key === 'qwen' && 'mem-legend__llm', seg.holder && 'is-holder', seg.key === 'qwen' && !!unloadButton && 'has-action')}
+          >
+            <dt>
+              <span className={`mem-legend__swatch mem-legend__swatch--${seg.tone}`} aria-hidden />
+              {seg.label}
+              <span className="mem-legend__bytes">{seg.bytes != null ? bytes(seg.bytes) : seg.key === 'andere' && !mem ? '…' : ''}</span>
+            </dt>
+            {seg.state && (
+              <dd>
+                {seg.state}
+                {seg.key === 'qwen' && hint && (
+                  <span className="mem-legend__hint" id={hintId}>
+                    {hint}
+                  </span>
+                )}
+                {seg.key === 'qwen' && unloadButton}
+              </dd>
+            )}
+          </div>
+        ))}
+        <div className="mem-legend__free">
+          <dt>
+            <span className="mem-legend__swatch mem-legend__swatch--free" aria-hidden />
+            Frei
+            <span className="mem-legend__bytes">{free != null ? bytes(free) : mem ? '–' : '…'}</span>
+          </dt>
+          {(pressure || swap) && (
+            <dd className={cx(pressure && pressure !== 'normal' && 'is-warn')}>
+              {pressure ? `Speicherdruck ${pressure}` : null}
+              {pressure && swap ? ' · ' : null}
+              {swap ? `Auslagerung ${bytes(swap)}` : null}
+            </dd>
+          )}
+        </div>
+      </dl>
+      {failed && !mem && <p className="mem-legend__fail">Speicher gerade nicht messbar.</p>}
+    </>
   )
 }

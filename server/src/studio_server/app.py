@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from sse_starlette import EventSourceResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -34,6 +34,7 @@ from .dokumente import (
 )
 from .config import MODEL_NAME, Settings, load_settings
 from .diagnose import Metrics, versions
+from .einstellungen import Einstellungen, EinstellungenError
 from . import bildwerk
 from .engine import (
     ALLOWED_SIZES,
@@ -56,7 +57,7 @@ from .engine import (
 )
 from .events import EventBus, sse
 from .export import export_name, iter_export
-from .images import ImageStore
+from .images import ImageStore, sheet_label, sheet_number
 from .integrity import ModelManifest
 from .jobs import FAILED, MAX_SEED, JobError, JobManager
 from .protokoll import ErrorRing, attach, detach
@@ -64,6 +65,7 @@ from .helfer import HELPER_MEMORY_BYTES, HELPER_MODEL_FOLDER, HelperBackend, Hel
 from .llm import CONTEXT_LIMIT, CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, MlxBackend
 from .netwatch import NetWatch
 from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware
+from . import speicher
 from .timing import Timing
 from .vorlagen import (
     MAX_PHOTO_BYTES,
@@ -206,6 +208,12 @@ class ImagePatchIn(BaseModel):
     sterne: int | None = Field(default=None, ge=0, le=5)
 
 
+class SammelIn(BaseModel):
+    """Mehrfachauswahl in der Galerie: eine Aktion für mehrere Bilder."""
+    ids: list[str] = Field(min_length=1, max_length=200)
+    aktion: Literal["papierkorb", "favorit", "kein_favorit", "wiederherstellen"]
+
+
 class UpscaleIn(BaseModel):
     faktor: Literal[2, 4] = 2
     spaeter: Literal["netzteil", "nacht"] | None = None
@@ -232,6 +240,24 @@ class FigurPatchIn(BaseModel):
 
 class JobPatchIn(BaseModel):
     spaeter: Literal["netzteil", "nacht"] | None = None
+
+
+class ReihenfolgeIn(BaseModel):
+    """Wartende Aufträge in dieser Reihenfolge (Ziehen in der Warteschlange)."""
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class WarteschlangeIn(BaseModel):
+    pausiert: bool
+
+
+class EinstellungenIn(BaseModel):
+    """Nur die gesendeten Felder ändern sich; null heißt bei Leerlauf „Standard“, beim Papierkorb „nie“."""
+    leerlauf_minuten: StrictInt | None = None
+    standardformat: str | None = Field(default=None, max_length=40)
+    papierkorb_tage: StrictInt | None = None
+    nacht_ab: StrictInt | None = None
+    abkuehlen_minuten: StrictInt | None = None
 
 
 # ---- Zustand ---------------------------------------------------------------
@@ -271,12 +297,16 @@ class Studio:
             self.betrieb.engine_check_lock = settings.engine_root / ENGINE_CHECK_LOCK
         self.betrieb.keep_awake = self.keep_awake
         self.workbench = Workbench(on_change=self.publish_status)
+        # Leerlaufzeit ohne eigene Einstellung (STUDIO_LLM_IDLE_MINUTES bzw. Testwert)
+        self.idle_default = settings.llm_idle_minutes if llm_idle_minutes is None else llm_idle_minutes
         self.llm = LLMService(
             llm_backend or MlxBackend(settings.model_dir),
             on_change=self.publish_status,
-            idle_minutes=settings.llm_idle_minutes if llm_idle_minutes is None else llm_idle_minutes,
+            idle_minutes=self.idle_default,
             workbench=self.workbench,
         )
+        # Einstellungen aus der Oberfläche (daten/einstellungen.json)
+        self.einstellungen = Einstellungen(settings.daten_dir / "einstellungen.json", tuple(SIZES))
         self.engine: ImageEngine = engine or DrawThingsEngine(
             binary=settings.engine_bin,
             models_dir=settings.engine_models_dir,
@@ -343,6 +373,8 @@ class Studio:
             figuren=self.figuren,
         )
         self.prune_vorlagen()
+        self.apply_settings()
+        self.purge_trash()
         self.betrieb.on_change = self.publish_status
         self.betrieb.on_resume = self.jobs.wake
         # Erster Stand sofort, damit /api/status nicht erst nach 10 s stimmt
@@ -409,6 +441,102 @@ class Studio:
             await asyncio.sleep(DOC_PRUNE_SECONDS)
             await asyncio.to_thread(self.prune_documents)
             await self.prune_vorlagen_async()
+            await self.purge_trash_async()
+
+    # ---- Einstellungen ------------------------------------------------------
+    def apply_settings(self) -> None:
+        """Einstellungen auf Qwen (Leerlauf) und „Später rechnen“ (Nacht, Abkühlen) anwenden."""
+        e = self.einstellungen
+        if not hasattr(self, "_ops_defaults"):
+            # Werte, die Betrieb von sich aus mitbringt (Konstanten oder Testwerte)
+            self._ops_defaults = (self.betrieb.night_start_hour, self.betrieb.cooldown_seconds)
+        idle = e.get("leerlauf_minuten")
+        self.llm.set_idle_minutes(self.idle_default if idle is None else idle)
+        night = e.get("nacht_ab")
+        cooldown = e.get("abkuehlen_minuten")
+        self.betrieb.night_start_hour = self._ops_defaults[0] if night is None else int(night)
+        self.betrieb.cooldown_seconds = self._ops_defaults[1] if cooldown is None else float(cooldown) * 60
+
+    def purge_trash(self) -> int:
+        """Papierkorb-Frist (nur wenn eingestellt): ältere Bilder endgültig löschen."""
+        days = self.einstellungen.get("papierkorb_tage")
+        if not days:
+            return 0
+        try:
+            removed = self.images.purge_trash(int(days))
+        except OSError:
+            log.exception("Papierkorb ließ sich nicht leeren")
+            return 0
+        if removed:
+            log.info("Papierkorb: %d Bilder nach %d Tagen endgültig gelöscht", removed, days)
+        return removed
+
+    async def purge_trash_async(self) -> int:
+        removed = await asyncio.to_thread(self.purge_trash)
+        if removed:
+            self.bus.publish("gallery", {"counts": self.images.counts()})
+        return removed
+
+    def settings_view(self) -> dict[str, Any]:
+        view = self.einstellungen.view()
+        # Wirksame Werte (ohne eigene Einstellung gilt der Standard)
+        view["wirksam"] = {
+            "leerlauf_minuten": self.llm.status()["idle_unload_minutes"],
+            "nacht_ab": self.betrieb.night_start_hour,
+            "abkuehlen_minuten": round(self.betrieb.cooldown_seconds / 60, 1),
+        }
+        night, cooldown = self._ops_defaults
+        view["standard"] = {"nacht_ab": night, "abkuehlen_minuten": round(cooldown / 60, 1)}
+        return {
+            **view,
+            "leerlauf_standard": self.idle_default,
+            "waerme": self.jobs.waerme.view(),
+        }
+
+    # ---- Speicher -------------------------------------------------------------
+    def _engine_pid(self) -> int | None:
+        """PID der laufenden Bild-Engine (aus engine.pid), nur während ein Bildauftrag die Werkbank hält."""
+        holder = self.workbench.holder
+        if holder is None or holder.kind != "bild":
+            return None
+        path = getattr(self.engine, "pid_file", None)
+        if path is None:
+            return None
+        try:
+            import json as _json
+
+            data = _json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        pid = data.get("pid") if isinstance(data, dict) else None
+        return pid if isinstance(pid, int) and pid > 1 else None
+
+    def _helper_pid(self) -> int | None:
+        backend = getattr(self.helper, "backend", None)
+        proc = getattr(backend, "proc", None)
+        if proc is None or self.helper.view().get("state") not in ("ready", "busy", "loading"):
+            return None
+        try:
+            return proc.pid if proc.poll() is None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def memory_view(self) -> dict[str, Any]:
+        """Echte Speicherwerte (frisch gemessen, läuft im Thread)."""
+        reader = self.betrieb.memory_reader
+        memory = dict(self.betrieb.memory)
+        if reader is not None:
+            try:
+                memory = reader()
+                self.betrieb.memory = memory
+            except Exception:  # noqa: BLE001
+                log.exception("Arbeitsspeicher nicht messbar")
+        return speicher.view(
+            memory=memory,
+            llm_state=self.llm.state,
+            engine_pid=self._engine_pid(),
+            helper_pid=self._helper_pid(),
+        )
 
     def _load_gate(self) -> str | None:
         if self.betrieb.engine_check_pid() is not None:
@@ -750,6 +878,29 @@ def create_app(
     @app.get("/api/status")
     async def get_status():
         return studio.status()
+
+    @app.get("/api/speicher")
+    async def get_memory():
+        """Echte Speicherwerte: frei, Studio mit Qwen, Bild-Engine, Helfer, andere Apps."""
+        return await asyncio.to_thread(studio.memory_view)
+
+    @app.get("/api/einstellungen")
+    async def get_settings_page():
+        return studio.settings_view()
+
+    @app.patch("/api/einstellungen")
+    async def patch_settings_page(body: EinstellungenIn):
+        changes = {k: getattr(body, k) for k in body.model_fields_set}
+        try:
+            changed = await asyncio.to_thread(studio.einstellungen.update, changes)
+        except EinstellungenError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if changed:
+            studio.apply_settings()
+            if "papierkorb_tage" in changed:
+                await studio.purge_trash_async()
+            studio.publish_status()
+        return studio.settings_view()
 
     @app.post("/api/llm/unload")
     async def unload_llm():
@@ -1133,6 +1284,31 @@ def create_app(
         # Später rechnen an/aus für einen wartenden Auftrag
         return studio.jobs.view(studio.jobs.set_later(job_id, body.spaeter))
 
+    @app.post("/api/jobs/reihenfolge")
+    async def reorder_jobs(body: ReihenfolgeIn):
+        """Warteschlange umsortieren: die genannten wartenden Aufträge in dieser Reihenfolge.
+
+        Aufträge, die inzwischen laufen oder fertig sind, fallen heraus (`uebersprungen`);
+        404 nur, wenn keiner der Aufträge bekannt ist.
+        """
+        jobs = studio.jobs.reorder(body.ids)
+        kept = {j["id"] for j in jobs}
+        return {"jobs": jobs, "uebersprungen": [i for i in dict.fromkeys(body.ids) if i not in kept]}
+
+    @app.post("/api/jobs/{job_id}/als-naechstes")
+    async def job_next(job_id: str):
+        """„Als Nächstes“: an den Anfang der Warteschlange (der laufende Auftrag rechnet zu Ende)."""
+        return studio.jobs.view(studio.jobs.move_next(job_id))
+
+    @app.get("/api/warteschlange")
+    async def get_queue():
+        return studio.jobs.queue_status()
+
+    @app.patch("/api/warteschlange")
+    async def patch_queue(body: WarteschlangeIn):
+        """Warteschlange pausieren oder fortsetzen; ein laufender Auftrag rechnet zu Ende."""
+        return studio.jobs.set_paused(body.pausiert)
+
     @app.post("/api/jobs/{job_id}/erneut", status_code=201)
     async def retry_job(job_id: str):
         """„Erneut“: fehlgeschlagenen/abgebrochenen Auftrag mit seiner Art, seinen Eingabebildern und Figuren neu anlegen."""
@@ -1160,6 +1336,64 @@ def create_app(
                                   sterne=sterne, q=q, stapeln=stapeln, gruppe=gruppe)
         page["counts"] = studio.images.counts()
         return page
+
+    @app.get("/api/images/blatt/{blatt}")
+    async def image_by_sheet(blatt: str):
+        """Sprung zu einer Blattnummer (Befehlspalette): „B-0012“, „b12“ oder „12“."""
+        number = sheet_number(blatt) if len(blatt) <= 40 else None
+        if number is None:
+            raise HTTPException(422, "Das ist keine Blattnummer. Schreib zum Beispiel B-0012.")
+        image, in_trash = studio.images.by_sheet(number)
+        if image is None:
+            label = sheet_label(number)
+            raise HTTPException(404, f"{label} liegt im Papierkorb." if in_trash else f"{label} gibt es nicht.")
+        return image
+
+    @app.post("/api/images/sammel")
+    async def images_bulk(body: SammelIn):
+        """Mehrfachauswahl: Papierkorb, Favorit an/aus oder Rückgängig (wiederherstellen) für mehrere Bilder.
+
+        `ok` nennt die erledigten IDs, `fehlt` die unbekannten; `images` die geänderten oder
+        zurückgeholten Bilder (beim Wiederherstellen evtl. unter neuer ID).
+        """
+        ids = list(dict.fromkeys(i for i in body.ids if isinstance(i, str)))
+        images = studio.images
+        # Alle Dateien in einem Thread bewegen (bis zu 200 Bilder): der Server bleibt
+        # währenddessen ansprechbar (Fortschritt, Status, Chat-Stream).
+        changed: list[dict] = []
+        if body.aktion == "papierkorb":
+            ok = await asyncio.to_thread(images.delete_many, ids)
+            for image_id in ok:
+                studio.bus.publish("image_deleted", {"id": image_id})
+        elif body.aktion == "wiederherstellen":
+            restored = await asyncio.to_thread(images.restore_many, ids)
+            ok = [asked for asked, _ in restored]
+            changed = [image for _, image in restored]
+            for image in changed:
+                studio.bus.publish("image", image)
+        else:
+            favorit = body.aktion == "favorit"
+
+            def mark() -> list[tuple[str, dict]]:
+                out = []
+                for image_id in ids:
+                    image = images.update(image_id, favorit=favorit)
+                    if image is not None:
+                        out.append((image_id, image))
+                return out
+
+            marked = await asyncio.to_thread(mark)
+            ok = [image_id for image_id, _ in marked]
+            changed = [image for _, image in marked]
+            for image in changed:
+                studio.bus.publish("image_changed", image)
+        done = set(ok)
+        missing = [i for i in ids if i not in done]
+        if ok and body.aktion in ("papierkorb", "wiederherstellen"):
+            studio.publish_status()
+        if not ok:
+            raise HTTPException(404, "Keines der Bilder gibt es (noch).")
+        return {"aktion": body.aktion, "ok": ok, "fehlt": missing, "images": changed}
 
     @app.get("/api/images/{image_id}")
     async def get_image(image_id: str):

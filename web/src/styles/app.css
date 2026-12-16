@@ -724,6 +724,203 @@ textarea {
 .brand__close {
   margin-right: -6px;
 }
+.brand__palette {
+  margin-right: -6px;
+  color: var(--ink-3);
+}
+.brand__settings {
+  margin-right: -4px;
+  color: var(--ink-3);
+}
+.brand__settings.is-on {
+  background: var(--bg-selected);
+  color: var(--ink);
+}
+
+/* ---------- settings page: one column, grouped rows, every control saves at once ---------- */
+.settings__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.settings__body {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--s-6) var(--pane-pad) var(--s-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.settings__loading {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.pane-head__title:focus {
+  outline: none;
+}
+.pane-head__title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+.set-sec {
+  display: flex;
+  flex-direction: column;
+}
+.set-sec__title {
+  margin: 0 0 var(--s-1);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  letter-spacing: var(--track-md);
+  color: var(--ink);
+}
+.set-sec__intro {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.set-sec__rows {
+  display: flex;
+  flex-direction: column;
+}
+.set-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-5);
+  padding: var(--s-4) 0;
+  border-bottom: 1px solid var(--line);
+}
+.set-row:last-child {
+  border-bottom: none;
+}
+.set-row__text {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.set-row__label {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--ink);
+}
+.set-row__hint {
+  margin: 0;
+  max-width: 62ch;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.set-row__hint.is-warn {
+  color: var(--wait-ink);
+}
+.set-row__link {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+}
+.set-row__control {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.set-row__state {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--ok-ink);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out);
+}
+.set-row__state.is-on {
+  opacity: 1;
+}
+.set-row__error {
+  flex-basis: 100%;
+}
+/* compound selector: must win over .cs-select (44px, width auto), which comes later */
+.cs-select.set-select {
+  width: 240px;
+  max-width: 100%;
+  height: 36px;
+  font-size: var(--fs-sm);
+}
+.set-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 10px var(--s-5);
+  padding-top: var(--s-2);
+  font-size: var(--fs-sm);
+}
+.set-facts > div {
+  display: contents;
+}
+.set-facts dt {
+  color: var(--ink-3);
+}
+.set-facts dd {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.5;
+  max-width: 62ch;
+  text-wrap: pretty;
+  font-variant-numeric: tabular-nums;
+}
+
+/* on/off switch (role="switch"): the thumb slides, the track takes the accent */
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--line-strong);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease-out);
+}
+.switch[aria-checked='true'] {
+  background: var(--accent);
+}
+.switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.switch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.switch__thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2), 0 1px 1px rgba(15, 23, 42, 0.08);
+  transition: transform var(--dur) var(--ease-out);
+}
+.switch[aria-checked='true'] .switch__thumb {
+  transform: translateX(16px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch__thumb,
+  .set-row__state {
+    transition: none;
+  }
+}
 
 /* mode switch: Chat | Bild. The thumb is the one raised thing in the sidebar. */
 .mode-switch {
@@ -752,6 +949,11 @@ textarea {
 }
 .mode-switch--bild .mode-switch__thumb {
   transform: translateX(100%);
+}
+/* Einstellungen offen: der letzte Modus bleibt angedeutet, ist aber nicht „aktuell“ */
+.mode-switch--aside .mode-switch__thumb {
+  opacity: 0.45;
+  box-shadow: none;
 }
 .mode-switch__opt {
   position: relative;
@@ -1180,6 +1382,10 @@ textarea {
   font-weight: 600;
   line-height: 1.3;
 }
+.engine-pop__label {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
 .engine-pop__version {
   flex: none;
   font-size: var(--fs-xs);
@@ -1531,6 +1737,93 @@ textarea {
   width: 50%;
   background: var(--accent);
 }
+/* measured memory: one bar for the Mac's RAM, segments for who holds what; the rest is free */
+.mem-bar {
+  display: flex;
+  height: 8px;
+  margin: 8px 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--bg-muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.mem-bar.is-loading {
+  background: var(--skeleton);
+}
+.mem-bar__seg {
+  flex: none;
+  width: var(--w);
+  height: 100%;
+  transition: width 640ms var(--ease-out);
+}
+.mem-bar__seg + .mem-bar__seg {
+  box-shadow: inset 1px 0 0 var(--bg-raised);
+}
+.mem-bar__seg--text {
+  background: var(--ok);
+}
+.mem-bar__seg--image {
+  background: var(--accent);
+}
+.mem-bar__seg--helper {
+  background: var(--accent-soft-2);
+}
+.mem-bar__seg--others {
+  background: var(--line-strong);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mem-bar__seg {
+    transition: none;
+  }
+}
+.mem-legend__bytes {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.mem-legend__llm.has-action .mem-legend__bytes {
+  margin-right: 0;
+}
+.mem-legend__swatch--text {
+  background: var(--ok);
+}
+.mem-legend__swatch--image {
+  background: var(--accent);
+}
+.mem-legend__swatch--helper {
+  background: var(--accent-soft-2);
+}
+.mem-legend__swatch--others {
+  background: var(--line-strong);
+}
+.mem-legend__swatch--free {
+  background: var(--bg-muted);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.mem-legend__free {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.mem-legend__free dd {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.mem-legend__free dd.is-warn {
+  color: var(--wait-ink);
+}
+.mem-legend__fail {
+  margin-top: var(--s-2);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.pill__sub {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .mem-legend {
   margin: 0;
   display: flex;
@@ -1570,7 +1863,7 @@ textarea {
   position: relative;
 }
 .mem-legend__llm.has-action dt {
-  padding-right: 88px;
+  padding-right: 0;
 }
 .mem-legend__hint {
   display: block;
@@ -1582,9 +1875,7 @@ textarea {
   text-wrap: pretty;
 }
 .mem-legend__act {
-  position: absolute;
-  top: 4px;
-  right: 0;
+  margin-top: 6px;
 }
 .pill-pop > .error-note,
 .pill-pop__wait {
@@ -2417,20 +2708,31 @@ textarea {
 }
 /* justified rows: every tile at its image's own aspect ratio, rows share one height */
 .feed__grid {
+  /* read by FeedGrid (lib/gridRows) to mirror the line breaking: keep in step with the rules below */
+  --tile-basis: 200px;
+  --grid-gap: var(--s-3);
   list-style: none;
-  margin: 0;
+  margin: 0 0 calc(-1 * var(--grid-gap));
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-3);
+  /* rows are spaced by the tiles' margin, so a zero-height break adds no extra gap */
+  gap: 0 var(--grid-gap);
 }
 .feed__grid::after {
   content: '';
   flex: 10000 1 0px;
 }
 .feed__grid > li {
-  flex: calc(var(--ar, 1.357) * 100) 1 calc(var(--ar, 1.357) * 200px);
+  flex: calc(var(--ar, 1.357) * 100) 1 calc(var(--ar, 1.357) * var(--tile-basis));
   min-width: 0;
+  margin-bottom: var(--grid-gap);
+}
+/* no orphan in the last row: this empty line ends the row before it one tile early */
+.feed__grid > li.feed__break {
+  flex: 0 0 100%;
+  height: 0;
+  margin: 0;
 }
 .feed__grid--loading {
   padding-top: 52px;
@@ -2807,6 +3109,136 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* the queue: head line with the clock time and "Pausieren", rows draggable by their grip */
+.queue {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.feed__now--queue-only .queue {
+  max-width: 640px;
+}
+.queue .feed__queue {
+  flex: none;
+}
+.queue-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 28px;
+  padding-left: 2px;
+}
+.queue-head__title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.queue-head__eta {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.queue.is-paused .queue-head__eta {
+  color: var(--wait-ink);
+}
+.queue-head__pause {
+  flex: none;
+}
+.queue-head__pause.is-on {
+  border-color: var(--accent-soft-2);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.qrow__grip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 36px;
+  margin: 0 -6px 0 -6px;
+  border-radius: var(--r-xs);
+  color: var(--ink-4);
+  cursor: grab;
+  touch-action: none;
+}
+.qrow__grip:hover {
+  color: var(--ink-2);
+  background: var(--bg-hover);
+}
+.qrow__grip:active,
+.is-dragging .qrow__grip {
+  cursor: grabbing;
+}
+.qrow__next {
+  flex: none;
+}
+.feed__queue > li {
+  position: relative;
+}
+.feed__queue.is-dragging > li:not(.is-dragged) {
+  transition: transform var(--dur) var(--ease-out);
+}
+.feed__queue > li.is-dragged {
+  z-index: 2;
+}
+.feed__queue > li.is-dragged .qrow {
+  border-style: solid;
+  border-color: var(--line-strong);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+@media (prefers-reduced-motion: reduce) {
+  .feed__queue.is-dragging > li:not(.is-dragged) {
+    transition: none;
+  }
+}
+
+/* sidebar: queue row with its own pause toggle beside it */
+.side-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.side-queue-row .side-queue {
+  flex: 1;
+  min-width: 0;
+}
+.side-queue--idle {
+  color: var(--wait-ink);
+}
+.side-queue__eta.is-paused {
+  color: var(--wait-ink);
+}
+.side-queue__pause {
+  flex: none;
+  color: var(--ink-3);
+}
+.side-queue__pause.is-on {
+  color: var(--accent-ink);
+}
+
+/* "Chip warm · 6,8 s/Schritt": quiet, only when the steps clearly slowed down */
+.tile__job-heat {
+  margin-top: auto;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.tile__job-heat + .tile__job-line {
+  margin-top: 2px;
+}
+
 /* an image whose file is gone: say so instead of a grey box forever */
 .tile__missing {
   position: absolute;
@@ -2865,6 +3297,12 @@ textarea {
 }
 .composer-info--accent {
   color: var(--accent-ink);
+}
+.composer-info--wait {
+  color: var(--wait-ink);
+}
+.composer-info__icon {
+  flex: none;
 }
 .composer--image {
   container-type: inline-size;
@@ -4209,10 +4647,8 @@ textarea {
     padding: var(--s-4) 0 var(--s-2);
   }
   .feed__grid {
-    gap: var(--s-2);
-  }
-  .feed__grid > li {
-    flex-basis: calc(var(--ar, 1.357) * 130px);
+    --tile-basis: 130px;
+    --grid-gap: var(--s-2);
   }
   .tile {
     border-radius: var(--r-md);
@@ -6426,5 +6862,427 @@ textarea {
 @container (max-width: 900px) {
   .composer--image .composer__go {
     min-width: 0;
+  }
+}
+
+/* ---------- Bedienung: command palette (⌘K), shortcut overview (?), viewer zoom, gallery selection ---------- */
+
+/* the palette sits high, like Spotlight: the list grows downward without moving the field */
+.palette {
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(560px, calc(100dvh - 96px));
+  margin: 12vh auto auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.palette[open] {
+  display: flex;
+}
+.palette__field {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 56px;
+  padding: 0 var(--s-3) 0 var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+.palette__icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.palette__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-md);
+  letter-spacing: var(--track-md);
+  color: var(--ink);
+  outline: none;
+}
+.palette__input::placeholder {
+  color: var(--placeholder);
+}
+/* basis auto: the dialog has only a max-height, so a 0 basis would collapse the list (WebKit) */
+.palette__list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-1) 6px var(--s-2);
+  scroll-padding: 32px 0 8px;
+}
+.palette__group + .palette__group {
+  margin-top: var(--s-1);
+}
+.palette__group-label {
+  padding: 10px 10px 4px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.palette__item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  cursor: default;
+}
+.palette__item.is-active {
+  background: var(--bg-selected);
+  color: var(--ink);
+}
+.palette__item.is-disabled {
+  color: var(--ink-4);
+}
+.palette__item.is-disabled .palette__label {
+  color: var(--ink-3);
+}
+.palette__item-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--bg-muted);
+  color: var(--ink-3);
+}
+.palette__item.is-active .palette__item-icon {
+  color: var(--accent);
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.palette__thumb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--bg-muted);
+  box-shadow: inset 0 0 0 1px var(--image-edge);
+}
+.palette__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.palette__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-base);
+  font-weight: 500;
+}
+.palette__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.palette__keys {
+  flex: none;
+  display: inline-flex;
+  gap: 3px;
+}
+.palette__note {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.palette__empty {
+  padding: var(--s-6) var(--s-4) var(--s-5);
+  text-align: center;
+}
+.palette__empty-title {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+.palette__empty-text {
+  margin-top: var(--s-1);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.palette__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  height: 40px;
+  padding: 0 var(--s-4);
+  border-top: 1px solid var(--line);
+  background: var(--bg-side);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.palette__foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.palette__all {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+}
+
+/* "?": the shortcut overview */
+.keys-dialog {
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(760px, calc(100dvh - 48px));
+  flex-direction: column;
+  overflow: hidden;
+}
+.keys-dialog[open] {
+  display: flex;
+}
+.keys-dialog:focus-visible {
+  outline: none;
+}
+.keys-dialog__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-5) var(--s-5) var(--s-3) var(--s-6);
+  border-bottom: 1px solid var(--line);
+}
+.keys-dialog__body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-2) var(--s-6) var(--s-4);
+}
+.keys-sec {
+  padding-bottom: var(--s-2);
+}
+/* wide windows: two columns, so the whole overview fits without scrolling */
+@media (min-width: 960px) {
+  .keys-dialog {
+    width: min(900px, calc(100vw - 48px));
+  }
+  .keys-dialog__body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: var(--s-8);
+    align-items: start;
+  }
+}
+.keys-sec__title {
+  padding-top: var(--s-2);
+  margin-bottom: var(--s-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.keys-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  min-height: 32px;
+  border-bottom: 1px solid var(--line);
+}
+.keys-row:last-child {
+  border-bottom: 0;
+}
+.keys-row__text {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.keys-row__keys {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.keys__word {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.keys__or {
+  padding: 0 3px;
+  font-size: var(--fs-xs);
+  color: var(--ink-4);
+}
+.keys-dialog__foot {
+  flex: none;
+  padding: var(--s-3) var(--s-6);
+  border-top: 1px solid var(--line);
+  background: var(--bg-side);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+/* viewer zoom: the picture scales inside its frame; dragging moves it */
+.viewer__zoom {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+.viewer__zoom.is-animating {
+  transition: transform 240ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .viewer__pic.can-zoom {
+    cursor: zoom-in;
+  }
+  .viewer__pic.is-zoomed {
+    cursor: grab;
+  }
+  .viewer__pic.is-panning {
+    cursor: grabbing;
+  }
+}
+.viewer__zoombar {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: 28px;
+  padding: 0 4px 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--bg-raised);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow-sm);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  animation: fade-in 150ms ease-out;
+}
+.viewer__zoompct {
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.viewer__zoomfit {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--accent-ink);
+}
+.viewer__zoomfit:active {
+  background: var(--accent-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .viewer__zoomfit:hover {
+    background: var(--accent-soft);
+  }
+}
+
+/* gallery multi-select: indigo ring plus a check badge; every tile shows its circle while selecting */
+.tile--image.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.tile--image.is-selected img {
+  transform: scale(0.96);
+  border-radius: var(--r-md);
+}
+.tile__check {
+  position: absolute;
+  z-index: 2;
+  left: var(--s-2);
+  bottom: var(--s-2);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--on-image);
+  background: var(--image-tag);
+  color: var(--on-image);
+  pointer-events: none;
+}
+.tile__check.is-on {
+  border-color: var(--on-image);
+  background: var(--accent);
+}
+.is-selecting .tile__caption {
+  display: none;
+}
+
+.select-dock {
+  position: relative;
+  z-index: 4;
+  height: 0;
+}
+.select-bar {
+  position: absolute;
+  left: 50%;
+  bottom: var(--s-3);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  height: 48px;
+  padding: 0 6px 0 var(--s-4);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  white-space: nowrap;
+  animation: pop-up 160ms var(--ease-out);
+}
+.select-bar__count {
+  margin-right: var(--s-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.select-bar__all {
+  padding: 0 6px;
+  height: 28px;
+}
+.select-bar__sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--s-1);
+  background: var(--line);
+}
+
+/* tile context menu: a quiet caption names what it acts on */
+.tile-menu {
+  min-width: 228px;
+}
+.tile-menu__head {
+  padding: 6px 10px 4px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.menu__hint-text {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer__zoom.is-animating {
+    transition: none;
+  }
+  .select-bar,
+  .viewer__zoombar {
+    animation: fade-in 150ms ease-out;
   }
 }

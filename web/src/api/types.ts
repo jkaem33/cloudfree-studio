@@ -74,10 +74,16 @@ export interface Job {
   prompt_scene?: string | null
   /** Photo or figure reference pictures sent with the job. */
   references?: { art: 'foto' | 'figur'; vorlage_id?: string | null; name?: string | null }[] | null
+  /** Place in the queue (smaller = earlier); dragging and "Als Nächstes" change it. */
+  order?: number | null
+  /** Running: seconds per step over the last 5 steps. */
+  seconds_per_step?: number | null
+  /** Running: the steps got clearly slower than at the start (the fanless Air throttles). */
+  chip_warm?: boolean | null
 }
 
 export type LaterMode = 'netzteil' | 'nacht'
-export type HoldKind = 'akku' | 'platz' | 'speicher' | 'spaeter' | 'abkuehlen' | 'engine'
+export type HoldKind = 'akku' | 'platz' | 'speicher' | 'spaeter' | 'abkuehlen' | 'engine' | 'nutzer'
 
 export type JobPhase = 'wartet' | 'laedt_modell' | 'rechnet' | 'speichert'
 
@@ -141,7 +147,8 @@ export interface Status {
   llm: LlmStatus
   /** The local image engine (headless binary). Optional only to survive an older server. */
   engine?: EngineStatus
-  queue: { waiting: number; later?: number; running: Job | null }
+  /** paused: stopped by hand ("Pausieren"); battery, disk and engine check live in betrieb. */
+  queue: { waiting: number; later?: number; running: Job | null; paused?: boolean }
   workbench: Workbench
   /**
    * Optional: learned durations in seconds for 1216×896 (timing.json): per preset, plus
@@ -517,3 +524,49 @@ export interface Diagnose {
   usage: Record<'bilder' | 'vorschau' | 'papierkorb' | 'chats' | 'modelle' | 'engine' | 'logs', number>
   log_file: string | null
 }
+
+/** GET /api/speicher: measured memory in bytes (null = not measurable). */
+export interface MemoryView {
+  total: number | null
+  available: number | null
+  used: number | null
+  pressure: string | null
+  swap_used: number | null
+  /** Studio's own process; Qwen3.6 runs inside it. */
+  studio: { bytes: number | null; qwen: string }
+  /** draw-things-cli while it renders. */
+  engine: { bytes: number | null } | null
+  /** The small helper model's process while loaded. */
+  helper: { bytes: number | null } | null
+  /** Other apps and macOS. */
+  others: number | null
+}
+
+/** GET/PATCH /api/einstellungen. null = the default. */
+export interface Settings {
+  leerlauf_minuten: number | null
+  standardformat: string
+  papierkorb_tage: number | null
+  nacht_ab: number | null
+  abkuehlen_minuten: number | null
+  auswahl: {
+    leerlauf_minuten: number[]
+    papierkorb_tage: number[]
+    nacht_ab: number[]
+    abkuehlen_minuten: number[]
+    standardformat: string[]
+  }
+  wirksam: { leerlauf_minuten: number; nacht_ab: number; abkuehlen_minuten: number }
+  /** What applies without an own value. */
+  standard: { nacht_ab: number; abkuehlen_minuten: number }
+  leerlauf_standard: number
+  waerme: {
+    faktor: number
+    laeufe: number
+    quelle: 'gemessen' | 'Richtwert'
+    dauer_s_pro_schritt: number | null
+    start_s_pro_schritt: number | null
+  }
+}
+
+export type SettingsPatch = Partial<Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten'>>

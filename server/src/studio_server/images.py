@@ -12,7 +12,7 @@ import os
 import re
 import secrets
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,18 @@ MEDIA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.(png|jpg|jpeg|webp)$",
 MAX_STARS = 5
 # Felder, die nur die Ansicht braucht (nie in die .json schreiben)
 VIEW_FIELDS = ("url", "thumb_url", "draft", "final_id", "source")
+# Blattnummer, wie man sie tippt: „B-0012“, „b12“, „B 12“, „0012“ oder „12“
+SHEET_QUERY_RE = re.compile(r"^\s*(?:b\s*-?\s*)?0*(\d{1,9})\s*$", re.IGNORECASE)
+
+
+def sheet_number(text: str | None) -> int | None:
+    """Nummer aus einer getippten Blattnummer, sonst None."""
+    m = SHEET_QUERY_RE.match(text or "")
+    return int(m.group(1)) if m else None
+
+
+def sheet_label(number: int) -> str:
+    return f"B-{number:04d}"
 
 
 def _extension(data: bytes) -> str:
@@ -216,11 +228,17 @@ class ImageStore:
         record["thumb_url"] = meta.get("thumb_url")
         self._index[image_id] = record
         # Nur diese Datei hat sich geändert: Index behalten statt alles neu zu lesen
-        try:
-            self._mtime = self.dir.stat().st_mtime_ns
-        except OSError:
-            self._mtime = None
+        self._remember_mtime()
         return self.decorate(record)
+
+    def by_sheet(self, number: int) -> tuple[dict[str, Any] | None, bool]:
+        """Bild mit dieser Blattnummer (das neueste, falls es mehrere gibt) und ob sie im Papierkorb liegt."""
+        self._refresh()
+        for image_id in self._sorted_ids():
+            if sheet_number(self._index[image_id].get("sheet")) == number:
+                return self.decorate(self._index[image_id]), False
+        in_trash = any(sheet_number(m.get("sheet")) == number for _, m in self._trash_entries())
+        return None, in_trash
 
     def media_path(self, filename: str) -> Path | None:
         """Nur einfache Dateinamen direkt in medien/bilder (kein Pfad-Durchgriff)."""
@@ -291,9 +309,37 @@ class ImageStore:
 
     def delete(self, image_id: str) -> bool:
         """In den Papierkorb (medien/papierkorb) verschieben; wiederherstellbar mit `restore`."""
-        meta = self.get(image_id)
-        if meta is None:
-            return False
+        return bool(self.delete_many([image_id]))
+
+    def delete_many(self, image_ids: list[str]) -> list[str]:
+        """Mehrere Bilder in den Papierkorb; gibt die verschobenen IDs zurück.
+
+        Liest die Galerie nur einmal ein und pflegt den Index danach selbst: sonst
+        hiesse jedes einzelne Löschen, alle .json der Galerie neu zu lesen.
+        """
+        self._refresh()
+        index = dict(self._index)
+        done: list[str] = []
+        for image_id in image_ids:
+            meta = index.get(image_id) if ID_RE.match(image_id or "") else None
+            if meta is None:
+                continue
+            self._move_to_trash(image_id, meta)
+            index.pop(image_id, None)
+            done.append(image_id)
+        if done:
+            self._index = index
+            self._remember_mtime()
+        return done
+
+    def _remember_mtime(self) -> None:
+        """Nur eigene Änderungen im Ordner: Index behalten statt alles neu zu lesen."""
+        try:
+            self._mtime = self.dir.stat().st_mtime_ns
+        except OSError:
+            self._mtime = None
+
+    def _move_to_trash(self, image_id: str, meta: dict[str, Any]) -> None:
         self.trash.mkdir(parents=True, exist_ok=True)
         image_target = unique_target(self.trash, meta["file"])
         json_target = unique_target(self.trash, f"{image_id}.json")
@@ -308,14 +354,11 @@ class ImageStore:
             (self.dir / f"{image_id}.json").unlink()
         except FileNotFoundError:
             pass
-        self._index.pop(image_id, None)
-        self._mtime = None
         # Vorschau ist nur ein Cache und kann weg
         try:
             (self.thumbs / _thumb_name(meta["file"])).unlink(missing_ok=True)
         except OSError:
             pass
-        return True
 
     # ---- Papierkorb --------------------------------------------------------
     def _trash_entries(self) -> list[tuple[str, dict[str, Any]]]:
@@ -366,16 +409,42 @@ class ImageStore:
 
     def restore(self, entry_id: str) -> dict[str, Any] | None:
         """Aus dem Papierkorb zurück in die Galerie (unter der alten ID, sonst einer freien)."""
-        if not ID_RE.match(entry_id or ""):
-            return None
+        restored = self.restore_many([entry_id])
+        return restored[0][1] if restored else None
+
+    def restore_many(self, entry_ids: list[str]) -> list[tuple[str, dict[str, Any]]]:
+        """Mehrere Einträge zurückholen; gibt (angefragte ID, Bild) je zurückgeholtem Eintrag.
+
+        Papierkorb und Galerie werden je nur einmal gelesen (Rückgängig nach einem
+        Sammel-Papierkorb mit bis zu 200 Bildern).
+        """
         entries = dict(self._trash_entries())
-        if entry_id not in entries:
-            # Rückgängig aus der Oberfläche kennt nur die alte Bild-ID: den neuesten Eintrag dazu nehmen
-            matches = sorted((m.get("trashed_at") or "", e) for e, m in entries.items() if m.get("id") == entry_id)
-            if not matches:
-                return None
-            entry_id = matches[-1][1]
-        meta = entries[entry_id]
+        self._refresh()
+        index = dict(self._index)
+        done: list[tuple[str, str]] = []
+        for asked in entry_ids:
+            if not ID_RE.match(asked or ""):
+                continue
+            entry_id = asked
+            if entry_id not in entries:
+                # Rückgängig aus der Oberfläche kennt nur die alte Bild-ID: den neuesten Eintrag dazu nehmen
+                matches = sorted((m.get("trashed_at") or "", e) for e, m in entries.items() if m.get("id") == entry_id)
+                if not matches:
+                    continue
+                entry_id = matches[-1][1]
+            meta = entries.pop(entry_id)
+            record = self._restore_entry(entry_id, meta)
+            index[record["id"]] = record
+            done.append((asked, record["id"]))
+        if not done:
+            return []
+        self._index = index
+        self._remember_mtime()
+        pairs = self._pairs()
+        return [(asked, self.decorate(self._index[image_id], pairs)) for asked, image_id in done
+                if image_id in self._index]
+
+    def _restore_entry(self, entry_id: str, meta: dict[str, Any]) -> dict[str, Any]:
         meta_path = self.trash / f"{entry_id}.json"
         file = meta.get("trash_file") or meta.get("file")
         image_id = str(meta.get("id") or entry_id)
@@ -395,10 +464,38 @@ class ImageStore:
             (self.trash_thumbs / _thumb_name(file)).unlink(missing_ok=True)
         except OSError:
             pass
-        self._mtime = None
-        self._refresh()
-        restored = self._index.get(image_id)
-        return self.decorate(restored) if restored else None
+        record["url"] = f"/media/{new_file}"
+        record["thumb_url"] = f"/media/vorschau/{new_file}"
+        return record
+
+    def purge_trash(self, days: int, now: datetime | None = None) -> int:
+        """Bilder, die länger als `days` Tage im Papierkorb liegen, endgültig löschen.
+
+        Nur auf ausdrücklichen Wunsch (Einstellung „Papierkorb leeren nach …“). Einträge
+        ohne lesbares Datum bleiben liegen. Gibt die Zahl der gelöschten Bilder zurück.
+        """
+        if days <= 0:
+            return 0
+        current = now or datetime.now(timezone.utc)
+        removed = 0
+        for entry_id, meta in list(self._trash_entries()):
+            trashed = _parse_time(meta.get("trashed_at"))
+            if trashed is None or (current - trashed).total_seconds() < days * 86400:
+                continue
+            file = meta.get("trash_file") or meta.get("file")
+            try:
+                (self.trash / file).unlink(missing_ok=True)
+                (self.trash / f"{entry_id}.json").unlink(missing_ok=True)
+            except OSError:
+                continue
+            try:
+                (self.trash_thumbs / _thumb_name(file)).unlink(missing_ok=True)
+            except OSError:
+                pass
+            removed += 1
+        if removed:
+            self._trash_cache = None
+        return removed
 
     @property
     def trash_thumbs(self) -> Path:
@@ -465,3 +562,14 @@ class ImageStore:
 
 def _thumb_name(filename: str) -> str:
     return f"{os.path.splitext(filename)[0]}.webp"
+
+
+def _parse_time(value: Any) -> datetime | None:
+    """ISO-Zeit aus den Metadaten (mit „Z“ oder Zeitzone); ohne Zone gilt UTC."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)

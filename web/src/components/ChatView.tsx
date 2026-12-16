@@ -585,7 +585,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
         </MenuButton>
         <ModelPill stream={stream} compact={compact} />
         {compact && (
-          <IconButton label={`Neuer Chat (${MOD}K)`} onClick={onNewChat}>
+          <IconButton label={`Neuer Chat (${MOD}⇧O)`} onClick={onNewChat}>
             <SquarePen width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}

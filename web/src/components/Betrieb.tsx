@@ -4,7 +4,7 @@ import { api, exportUrl } from '../api/client'
 import type { BetriebStatus, Diagnose, Preset, RenderMetric } from '../api/types'
 import { useStudio } from '../state/studio'
 import { approx, parseDate } from '../lib/format'
-import { ErrorNote, IconButton, Spinner, copyText, cx } from './ui'
+import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx } from './ui'
 
 type Tone = 'ok' | 'warn' | 'idle'
 
@@ -77,6 +77,11 @@ function PowerIcon({ b }: { b: BetriebStatus | undefined }) {
 export function BetriebRow() {
   const { status, connection } = useStudio()
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const on = () => setOpen(true)
+    window.addEventListener(BETRIEB_EVENT, on)
+    return () => window.removeEventListener(BETRIEB_EVENT, on)
+  }, [])
   const b = status?.betrieb
   const { label, tone } = connection === 'offline' ? { label: 'Betrieb', tone: 'idle' as Tone } : summary(b)
   return (
