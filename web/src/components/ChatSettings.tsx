@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import type { Note, Persona, SamplerProfile, SystemPrompt } from '../api/types'
 import { PROFILE_LABELS } from '../state/chats'
 import { errorText } from '../state/studio'
+import { integer } from '../lib/format'
 import { ErrorNote, IconButton, Segmented, Spinner, cx } from './ui'
 
 export type SettingsTab = 'personas' | 'notizen' | 'grundanweisung'
@@ -355,14 +356,22 @@ function PersonaForm({
 }) {
   const id = useId()
   const nameRef = useRef<HTMLInputElement>(null)
+  // Speichern stays clickable: an empty name is explained at the field instead of a grey button
+  const [nameMissing, setNameMissing] = useState(false)
   useEffect(() => {
     nameRef.current?.focus()
   }, [])
   return (
     <form
       className="cs-form"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault()
+        if (!draft.name.trim()) {
+          setNameMissing(true)
+          nameRef.current?.focus()
+          return
+        }
         onSave()
       }}
       onKeyDown={(e) => {
@@ -374,29 +383,56 @@ function PersonaForm({
         }
       }}
     >
-      <label className="cs-field">
-        <span className="field__label">Name</span>
+      <div className="cs-field">
+        <label className="field__label" htmlFor={`${id}-name`}>
+          Name
+        </label>
         <input
+          id={`${id}-name`}
           ref={nameRef}
-          className="input"
+          className={cx('input', nameMissing && 'is-invalid')}
           value={draft.name}
           maxLength={40}
-          required
+          aria-required
+          aria-invalid={nameMissing || undefined}
+          aria-describedby={nameMissing ? `${id}-name-err ${id}-name-count` : `${id}-name-count`}
           placeholder="z. B. Reiseplanung"
-          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+          onChange={(e) => {
+            setDraft({ ...draft, name: e.target.value })
+            if (e.target.value.trim()) setNameMissing(false)
+          }}
         />
-      </label>
-      <label className="cs-field">
-        <span className="field__label">Anweisung an Qwen</span>
+        <p className="cs-field__hint">
+          {nameMissing && (
+            <span className="cs-field__error" id={`${id}-name-err`}>
+              Gib der Persona einen Namen.
+            </span>
+          )}
+          <span className="cs-field__count" id={`${id}-name-count`}>
+            {draft.name.length} / 40 Zeichen
+          </span>
+        </p>
+      </div>
+      <div className="cs-field">
+        <label className="field__label" htmlFor={`${id}-prompt`}>
+          Anweisung an Qwen
+        </label>
         <textarea
+          id={`${id}-prompt`}
           className="input cs-textarea"
           value={draft.prompt}
           maxLength={4000}
           rows={5}
+          aria-describedby={`${id}-prompt-count`}
           placeholder="Was soll Qwen in dieser Rolle tun, worauf achten, wie antworten?"
           onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
         />
-      </label>
+        <p className="cs-field__hint">
+          <span className="cs-field__count" id={`${id}-prompt-count`}>
+            {integer(draft.prompt.length)} / 4.000 Zeichen
+          </span>
+        </p>
+      </div>
       <div className="cs-form__row">
         <label className="bt-check">
           <input type="checkbox" checked={draft.thinking} onChange={(e) => setDraft({ ...draft, thinking: e.target.checked })} />
@@ -425,7 +461,7 @@ function PersonaForm({
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
           Abbrechen
         </button>
-        <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !draft.name.trim()}>
+        <button type="submit" className="btn btn--primary btn--sm" disabled={busy}>
           {busy && <Spinner size={13} />}
           Speichern
         </button>

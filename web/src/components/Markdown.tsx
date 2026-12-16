@@ -1,9 +1,9 @@
-import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
 import { Check, ChevronDown, Copy, Eye, FileText, ImagePlus } from 'lucide-react'
-import { copyText, cx } from './ui'
+import { copyText, cx, useAnnounce } from './ui'
 import { splitMarkdownBlocks } from '../lib/markdownBlocks'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { mightHaveMath, normalizeMath } from '../lib/math'
@@ -86,6 +86,7 @@ function CodeBlock({
   live: boolean
 }) {
   const [copied, setCopied] = useState(false)
+  const announce = useAnnounce()
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState(false)
   const bodyId = useId()
@@ -132,8 +133,10 @@ function CodeBlock({
           <button
             type="button"
             className="md-code__btn"
+            aria-label="Code kopieren"
             onClick={async () => {
               if (await copyText(code)) {
+                announce('Code kopiert')
                 setCopied(true)
                 window.setTimeout(() => setCopied(false), 1600)
               }
@@ -188,6 +191,37 @@ function CodeBlock({
   )
 }
 
+/** A table wider than the answer scrolls sideways: then it says so (edge shadow), takes keyboard
+ *  focus (Safari does not focus scrollers by itself) and is named for the screen reader. */
+function TableWrap({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setWide(el.scrollWidth > el.clientWidth + 1))
+    ro.observe(el)
+    // the table grows while the answer streams in, the wrapper keeps its width
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [])
+  return (
+    <div
+      ref={ref}
+      className={cx('md-table', wide && 'is-wide')}
+      {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': 'Tabelle, seitlich verschiebbar' } : {})}
+      onKeyDown={(e) => {
+        // arrows scroll it in every browser (Safari leaves a focused scroller alone)
+        if (!wide || e.target !== e.currentTarget || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+        e.preventDefault()
+        e.currentTarget.scrollBy({ left: e.key === 'ArrowRight' ? 60 : -60 })
+      }}
+    >
+      <table>{children}</table>
+    </div>
+  )
+}
+
 function makeComponents(opts: {
   onUsePrompt?: (text: string) => void
   onPage?: (page: number) => void
@@ -236,11 +270,15 @@ function makeComponents(opts: {
         </a>
       )
     },
-    table: ({ children }) => (
-      <div className="md-table">
-        <table>{children}</table>
-      </div>
-    ),
+    table: ({ children }) => <TableWrap>{children}</TableWrap>,
+    // the chat title is the page's h1 and each message an h2 ("Du", "Qwen3.6"): headings in an
+    // answer start one level below, same look as before
+    h1: ({ children }) => <h3 className="md-h1">{children}</h3>,
+    h2: ({ children }) => <h4 className="md-h2">{children}</h4>,
+    h3: ({ children }) => <h5 className="md-h3">{children}</h5>,
+    h4: ({ children }) => <h6 className="md-h4">{children}</h6>,
+    h5: ({ children }) => <h6 className="md-h4">{children}</h6>,
+    h6: ({ children }) => <h6 className="md-h4">{children}</h6>,
     img: ({ alt }) => <span className="md-img-alt">[Bild: {alt || 'ohne Beschreibung'}]</span>,
   }
 }

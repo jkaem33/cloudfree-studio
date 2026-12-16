@@ -198,7 +198,7 @@ export function SearchResults({
                 open(r, r.hits.find((h) => !h.document) ?? r.hits[0] ?? null)
               }}
             >
-              <span className="hit__title">
+              <span className="hit__title" title={r.title || 'Neuer Chat'}>
                 <Marked text={r.title || 'Neuer Chat'} marks={r.title_marks} />
               </span>
               <span className="hit__meta">

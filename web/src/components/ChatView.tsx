@@ -46,7 +46,8 @@ import { CHAT_FOCUS_EVENT, highlightTerms, type ChatFocus } from '../lib/chatSea
 import { ModelPill } from './ModelPill'
 import { ChatAuftraege } from './Gross'
 import { ProjektTag, useActiveProjekt } from './Projekte'
-import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useNow, useToast } from './ui'
+import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useAnnounce, useMediaQuery, useNow, useToast, useToastClearance } from './ui'
+import { promptLang } from '../lib/promptTools'
 
 /** Stable empty list, so effects that depend on the messages do not re-run every render. */
 const NO_MESSAGES: UiMessage[] = []
@@ -69,6 +70,8 @@ interface Props {
   chats: ChatsApi
   active: boolean
   onOpenDrawer: () => void
+  /** Phone drawer open (the menu button says so to the screen reader). */
+  drawerOpen?: boolean
   showMenuButton: boolean
   /** "Im Bild-Modus verwenden": put the helper's prompt into the image composer and switch. */
   onUsePrompt: (prompt: string) => void
@@ -82,7 +85,7 @@ interface Props {
   incoming?: { seq: number; images: ChatImage[]; text?: string | null } | null
 }
 
-export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton, onUsePrompt, onNewChat, composerFocus, incoming }: Props) {
+export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onNewChat, composerFocus, incoming }: Props) {
   const { connection, runPromptHelper, helper, chatHelper, status } = useStudio()
   const toast = useToast()
   const compact = useMediaQuery(PHONE_QUERY)
@@ -149,23 +152,33 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   const barRef = useRef<HTMLDivElement>(null)
   // The bar is one row. When it would overflow (mic, Wissen, recording …), the style and persona
   // menus and the prompt helper fold into icon chips (`data-tight`), labels stay as aria-labels.
+  // Still too wide after folding (extreme zoom), it wraps (`data-wrap`, not observed: no loop).
   useLayoutEffect(() => {
     const bar = barRef.current
     if (!bar) return
     const check = () => {
       const was = bar.hasAttribute('data-tight')
       // measure the unfolded row (synchronous: no paint in between)
+      bar.removeAttribute('data-wrap')
       if (was) bar.removeAttribute('data-tight')
       const tight = bar.scrollWidth > bar.clientWidth + 1
       if (tight) bar.setAttribute('data-tight', '')
+      if (tight && bar.scrollWidth > bar.clientWidth + 1) bar.setAttribute('data-wrap', '')
     }
     check()
-    const resize = new ResizeObserver(check)
+    // next frame, not inside the observer: wrapping changes the bar's own height, which inside
+    // the callback would end in "ResizeObserver loop completed with undelivered notifications"
+    let frame = 0
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(check)
+    })
     resize.observe(bar)
     // chips appear, vanish or change (mic recording, Wissen chip): measure again
     const mutate = new MutationObserver(check)
     mutate.observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] })
     return () => {
+      cancelAnimationFrame(frame)
       resize.disconnect()
       mutate.disconnect()
     }
@@ -198,6 +211,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   const meta = active?.meta
   const continuedFrom = meta?.summary && meta.summary_of ? meta.summary_of : null
   const empty = (!activeId || (!!active?.loaded && messages.length === 0)) && !streamingHere && !continuedFrom
+  useToastClearance(wrapRef, visible, empty)
   const summaryHere = chats.summary && chats.summary.chatId === activeId ? chats.summary : null
   const ctxLevel = contextLevel(meta?.context)
   const persona = personas.find((p) => p.id === chats.persona) ?? null
@@ -292,7 +306,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     // attached images, documents and "Fundstellen" sit above the bubble in the same turn
     // (.msg-turn is display: contents): pin the turn's first piece, not the bubble, or they
     // end up scrolled away under the header
-    const first = (userEl.parentElement?.firstElementChild as HTMLElement | null) ?? userEl
+    // (the sr-only "Du" heading comes first but has no box of its own: skip it)
+    const first = userEl.parentElement?.querySelector<HTMLElement>(':scope > :not(.sr-only)') ?? userEl
     const turnHeight = userEl.offsetTop + userEl.offsetHeight - first.offsetTop
     const px = Math.max(0, el.clientHeight - turnHeight - 28 - 16 - 24)
     setTail({ key: answer.key, px })
@@ -684,11 +699,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     >
       <header className="pane-head">
         {showMenuButton && (
-          <IconButton label="Seitenleiste öffnen" onClick={onOpenDrawer} className="pane-head__menu">
+          <IconButton
+            label="Seitenleiste öffnen"
+            onClick={onOpenDrawer}
+            className="pane-head__menu"
+            aria-expanded={drawerOpen}
+            aria-controls="sidebar"
+          >
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
-        <h1 className="pane-head__title">{title}</h1>
+        <h1 className="pane-head__title" title={title}>
+          {title}
+        </h1>
         <ProjektTag projekt={chatProjekt} />
         <ContextMeter ctx={meta?.context} />
         <MenuButton label="Chat-Aktionen" className="icon-btn" items={headerItems}>
@@ -763,6 +786,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
             const isEditing = editing?.key === m.key
             return (
               <div key={m.key} className="msg-turn" data-msg-id={m.id}>
+                <h2 className="sr-only">Du</h2>
                 {!!m.images?.length && !isEditing && <MessageImages images={m.images} onOpen={setShownImage} />}
                 {!!m.documents?.length && !isEditing && (
                   <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, d.kind === 'pdf' ? 1 : null)} />
@@ -1003,7 +1027,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
           </div>
         </form>
         {empty && (
-          <div className="suggest-row" aria-label="Vorschläge">
+          <div className="suggest-row" role="group" aria-label="Vorschläge">
             {SUGGESTIONS.map((s) => (
               <button
                 key={s.label}
@@ -1133,6 +1157,7 @@ function EditBox({
 /** Under an own message (on hover or focus): edit, remember as a note, copy. */
 function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit: boolean; onEdit: () => void; onRemember: () => void }) {
   const [copied, setCopied] = useState(false)
+  const announce = useAnnounce()
   return (
     <div className="msg-user-actions">
       <button
@@ -1154,11 +1179,12 @@ function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit
         className="msg__copy"
         onClick={async () => {
           if (await copyText(m.content)) {
+            announce('Nachricht kopiert')
             setCopied(true)
             window.setTimeout(() => setCopied(false), 1600)
           }
         }}
-        aria-label={copied ? 'Kopiert' : 'Nachricht kopieren'}
+        aria-label="Nachricht kopieren"
         title="Nachricht kopieren"
       >
         {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}
@@ -1175,6 +1201,7 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
   const { chatHelper, cancelPromptHelper, dismissHelperResult } = useStudio()
   const helper = chatHelper ?? IDLE_CARD
   const [copied, setCopied] = useState(false)
+  const announce = useAnnounce()
   const now = useNow(helper.running && helper.phase === 'loading')
   const textRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -1204,7 +1231,12 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
       {helper.error ? (
         <ErrorNote>{helper.error}</ErrorNote>
       ) : (
-        <div className={cx('helper-card__text', helper.running && 'is-streaming')} ref={textRef} aria-live="off">
+        <div
+          className={cx('helper-card__text', helper.running && 'is-streaming')}
+          ref={textRef}
+          aria-live="off"
+          lang={!status && promptLang(result) === 'en' ? 'en' : undefined}
+        >
           {status ? (
             <span className="helper-card__status" role="status">
               <Spinner size={13} /> {status}
@@ -1233,6 +1265,7 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
                 className="btn btn--ghost btn--sm"
                 onClick={async () => {
                   if (await copyText(result)) {
+                    announce('Prompt kopiert')
                     setCopied(true)
                     window.setTimeout(() => setCopied(false), 1500)
                   }
@@ -1253,10 +1286,9 @@ function LostReply({ disabled, hint, onResend }: { disabled: boolean; hint: stri
   return (
     <div className="msg msg--ai msg--lost">
       <div className="msg__body">
+        <h2 className="sr-only">Qwen3.6</h2>
         <div className="msg-lost">
-          <span className="msg-lost__text">
-            <span className="sr-only">Qwen3.6: </span>Keine Antwort erhalten
-          </span>
+          <span className="msg-lost__text">Keine Antwort erhalten</span>
           <button type="button" className="btn btn--secondary btn--xs" onClick={onResend} disabled={disabled} title={hint}>
             <RotateCw width={13} height={13} aria-hidden />
             Erneut senden
@@ -1317,6 +1349,7 @@ function AssistantMessage({
   onOpenSource?: (p: KnowledgePassage) => void
 }) {
   const [copied, setCopied] = useState(false)
+  const announce = useAnnounce()
   const sourcesRef = useRef(sources)
   sourcesRef.current = sources
   const onSource = useCallback(
@@ -1413,7 +1446,7 @@ function AssistantMessage({
 
   const stats = m.stats
   const statParts: string[] = []
-  if (stats?.tokens_per_second != null) statParts.push(`${decimal(stats.tokens_per_second)} Tok/s`)
+  if (stats?.tokens_per_second != null) statParts.push(`${decimal(stats.tokens_per_second)} Token/s`)
   if (stats?.seconds != null) statParts.push(`${decimal(stats.seconds)} s`)
   if (stats?.tokens != null) statParts.push(`${integer(stats.tokens)} Token`)
   const cut = stats?.finish_reason === 'length'
@@ -1426,7 +1459,7 @@ function AssistantMessage({
       style={minHeight ? { minHeight } : undefined}
     >
       <div className="msg__body">
-        <span className="sr-only">Qwen3.6:</span>
+        <h2 className="sr-only">Qwen3.6</h2>
         {(hasThinking || isThinking) && (
           <div className="think">
             <button
@@ -1518,7 +1551,7 @@ function AssistantMessage({
         {done && (
           <div className={cx('msg__foot', wasLive.current && 'is-fresh')}>
             {(statParts.length > 0 || m.stopped) && (
-              <span className="msg__stats">
+              <span className="msg__stats" title="Token sind Wortteile, die Qwen erzeugt">
                 {statParts.join(' · ')}
                 {m.stopped && <span className="msg__stopped">{statParts.length ? ' · ' : ''}gestoppt</span>}
               </span>
@@ -1529,11 +1562,12 @@ function AssistantMessage({
                 className="msg__copy"
                 onClick={async () => {
                   if (await copyText(m.content)) {
+                    announce('Antwort kopiert')
                     setCopied(true)
                     window.setTimeout(() => setCopied(false), 1600)
                   }
                 }}
-                aria-label={copied ? 'Kopiert' : 'Antwort kopieren'}
+                aria-label="Antwort kopieren"
                 title="Antwort kopieren"
               >
                 {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}

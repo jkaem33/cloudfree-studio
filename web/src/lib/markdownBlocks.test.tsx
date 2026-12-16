@@ -98,3 +98,23 @@ describe('Markdown while streaming', () => {
     }
   })
 })
+
+describe('Markdown structure for screen readers', () => {
+  const html = (text: string) => renderToStaticMarkup(<Markdown text={text} streaming={false} />)
+
+  it('starts headings of an answer below the message heading (h2), with the same classes', () => {
+    const out = html('# Eins\n\n## Zwei\n\n### Drei\n\n#### Vier\n\n##### Fünf')
+    expect(out).toContain('<h3 class="md-h1">Eins</h3>')
+    expect(out).toContain('<h4 class="md-h2">Zwei</h4>')
+    expect(out).toContain('<h5 class="md-h3">Drei</h5>')
+    expect(out).toContain('<h6 class="md-h4">Vier</h6>')
+    expect(out).toContain('<h6 class="md-h4">Fünf</h6>')
+    expect(out).not.toMatch(/<h[12][ >]/)
+  })
+
+  it('wraps tables in a plain scroller until they are measured wider than the answer', () => {
+    const out = html('| a | b |\n|---|---|\n| 1 | 2 |')
+    expect(out).toContain('<div class="md-table"><table>')
+    expect(out).not.toContain('tabindex')
+  })
+})

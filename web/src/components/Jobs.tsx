@@ -27,6 +27,7 @@ import {
   stepShort,
   type JobProgress,
 } from '../lib/format'
+import { promptLang } from '../lib/promptTools'
 import { ConfirmDialog, IconButton, Spinner, copyText, cx, useNow, useToast } from './ui'
 
 /** Active jobs split into running (incl. model handoff) and waiting, in queue order. */
@@ -210,10 +211,13 @@ export function SideJobs({ onShow }: { onShow: (id: string) => void }) {
                 type="button"
                 className="side-queue"
                 onClick={() => onShow(waiting[0].job.id)}
-                aria-label={`${count}${paused ? ', Warteschlange pausiert' : allIn != null ? `, alles fertig gegen ${clockAt(allIn, now)}` : ''}. Im Feed zeigen`}
               >
+                {/* the name starts with the visible text ("2 warten pausiert"), for voice control too */}
                 <span className="side-queue__label">{count}</span>
                 {eta && <span className={cx('side-queue__eta', paused && 'is-paused')}>{eta}</span>}
+                <span className="sr-only">
+                  {!paused && allIn != null ? `, alles fertig gegen ${clockAt(allIn, now)}` : ''}, im Feed zeigen
+                </span>
               </button>
             ) : (
               <span className="side-queue side-queue--idle">Warteschlange pausiert</span>
@@ -297,7 +301,9 @@ export function RunningTile({ tracked }: { tracked: TrackedJob }) {
           <CancelJob job={job} className="tile__dismiss" />
         </div>
         {action && <p className="tile__job-action">{action}</p>}
-        <p className="tile__job-prompt">{shownPrompt(job)}</p>
+        <p className="tile__job-prompt" lang={promptLang(shownPrompt(job)) ?? undefined}>
+          {shownPrompt(job)}
+        </p>
         {heat && (
           <p className="tile__job-heat" title="Das lüfterlose Air drosselt unter Dauerlast. Die Restzeit rechnet damit.">
             {heat}
@@ -370,10 +376,10 @@ export function WaitingRow({
       {handle}
       <JobTag job={job} />
       <span className="qrow__body">
-        <span className="qrow__prompt" title={shownPrompt(job)}>
+        <span className="qrow__prompt" title={shownPrompt(job)} lang={promptLang(shownPrompt(job)) ?? undefined}>
           {shownPrompt(job)}
         </span>
-        <span className={cx('qrow__meta', waitTone && 'qrow__meta--wait')} title={engineDown ? `${engineName(engine)} nicht bereit` : (hold ?? job.note ?? undefined)}>
+        <span className={cx('qrow__meta', waitTone && 'qrow__meta--wait')} title={engineDown ? `${engineName(engine)} nicht bereit` : (hold ?? job.note ?? `${job.sheet} · ${line}`)}>
           <span className="qrow__sheet">{job.sheet}</span>
           <span className="qrow__line"> · {line}</span>
         </span>
@@ -599,6 +605,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
                       data-grip={id}
                       aria-label={`${w.tracked.job.sheet} verschieben, Platz ${w.position}`}
                       aria-describedby="queue-grip-hint"
+                      title="Ziehen oder mit ↑ ↓ verschieben"
                       onPointerDown={(e) => onDown(e, id)}
                       onPointerMove={onMove}
                       onPointerUp={onUp}
@@ -620,7 +627,8 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
           </li>
         )}
       </ol>
-      <p className="sr-only" id="queue-grip-hint">
+      {/* visible while a grip has keyboard focus (CSS), always its description */}
+      <p className="queue__hint" id="queue-grip-hint">
         Mit Pfeil hoch und runter verschieben, fn und Pfeil links an den Anfang, fn und Pfeil rechts ans Ende.
       </p>
       <p className="sr-only" role="status">
@@ -683,6 +691,18 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
   const [busy, setBusy] = useState(false)
   const [showError, setShowError] = useState(false)
   const message = job.error || 'Die Bild-Engine hat kein Bild geliefert.'
+  // the message fills the tile and scrolls only when it does not fit: then the keyboard can scroll it too
+  const msgRef = useRef<HTMLParagraphElement>(null)
+  const [scrolls, setScrolls] = useState(false)
+  useEffect(() => {
+    const el = msgRef.current
+    if (!el) return
+    const check = () => setScrolls(el.scrollHeight > el.clientHeight + 1)
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [message])
   return (
     <div className="tile tile--failed" role="group" aria-label={`${job.sheet} fehlgeschlagen`}>
       <div className="tile__job">
@@ -697,7 +717,14 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
             <X width={15} height={15} aria-hidden />
           </IconButton>
         </div>
-        <p className="tile__job-prompt" title={message}>
+        <p
+          ref={msgRef}
+          className="tile__job-prompt"
+          title={message}
+          tabIndex={scrolls ? 0 : undefined}
+          role={scrolls ? 'region' : undefined}
+          aria-label={scrolls ? `Meldung zu ${job.sheet}` : undefined}
+        >
           {message}
         </p>
         <div className="tile__job-foot">
@@ -722,7 +749,7 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
             {busy ? <Spinner size={13} /> : <RotateCw width={13} height={13} aria-hidden />}
             Erneut
           </button>
-          <button type="button" className="link-btn tile__more" onClick={() => setShowError(true)}>
+          <button type="button" className="link-btn tile__more" aria-label={`Meldung zu ${job.sheet}`} onClick={() => setShowError(true)}>
             Meldung
           </button>
         </div>

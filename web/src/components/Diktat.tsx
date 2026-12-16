@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Mic, Square } from 'lucide-react'
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
@@ -38,6 +38,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
   const [phase, setPhase] = useState<Phase>('idle')
   const [elapsed, setElapsed] = useState(0)
   const [announce, setAnnounce] = useState('')
+  const descId = useId()
   const rec = useRef<{
     recorder: MediaRecorder
     stream: MediaStream
@@ -218,7 +219,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
     state.raf = requestAnimationFrame(meter)
     setElapsed(0)
     setPhase('recording')
-    setAnnounce('Aufnahme läuft. Noch einmal drücken zum Einfügen, Escape verwirft.')
+    setAnnounce('Aufnahme läuft. Noch einmal drücken zum Einfügen, Escape verwirft. Höchstens 2 Minuten.')
   }, [phase, release, toast, transcribe])
 
   // Esc while recording: discard (anywhere on the page, the focus may be in the field)
@@ -234,6 +235,12 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
     return () => window.removeEventListener('keydown', onKey, true)
   }, [phase, stop])
 
+  // 20 seconds before the end: said once, the countdown in the title shows only on hover
+  const nearEnd = phase === 'recording' && DIKTAT_MAX_SECONDS - elapsed < 20
+  useEffect(() => {
+    if (nearEnd) setAnnounce('Noch 20 Sekunden, dann fügt Studio das Diktat ein.')
+  }, [nearEnd])
+
   if (!available) return null
 
   const recording = phase === 'recording'
@@ -244,8 +251,10 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
       <button
         type="button"
         className={cx('chip dictate', recording ? 'is-recording' : 'chip--icon', working && 'is-working')}
-        aria-pressed={recording}
-        aria-label={recording ? `Diktat beenden und einfügen (${recordClock(elapsed)})` : working ? 'Diktat wird abgeschrieben' : label}
+        // an action button, not a toggle: the name says what a click does and stays put while
+        // the clock ticks; time and Esc sit in the description (no live region)
+        aria-label={recording ? 'Diktat beenden und einfügen' : working ? 'Diktat wird abgeschrieben' : label}
+        aria-describedby={recording ? descId : undefined}
         aria-busy={working || undefined}
         title={
           recording
@@ -264,7 +273,9 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
         {recording ? (
           <>
             <span ref={dotRef} className="dictate__dot" aria-hidden style={{ '--lvl': '0' } as React.CSSProperties} />
-            <span className="dictate__time">{recordClock(elapsed)}</span>
+            <span className="dictate__time">
+              {recordClock(elapsed)} / {recordClock(DIKTAT_MAX_SECONDS)}
+            </span>
             <Square width={10} height={10} fill="currentColor" aria-hidden />
           </>
         ) : working ? (
@@ -273,6 +284,11 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
           <Mic width={15} height={15} strokeWidth={1.75} aria-hidden />
         )}
       </button>
+      {recording && (
+        <span id={descId} className="sr-only">
+          Läuft seit {recordClock(elapsed)} von höchstens {recordClock(DIKTAT_MAX_SECONDS)}. Esc verwirft.
+        </span>
+      )}
       <span className="sr-only" role="status">
         {announce}
       </span>

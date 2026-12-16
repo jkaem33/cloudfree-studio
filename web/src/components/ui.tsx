@@ -239,6 +239,7 @@ export function ConfirmDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  const textId = useId()
   useEffect(() => {
     const d = ref.current
     if (!d) return
@@ -250,6 +251,7 @@ export function ConfirmDialog({
       ref={ref}
       className="confirm"
       aria-labelledby={titleId}
+      aria-describedby={children ? textId : undefined}
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -266,7 +268,11 @@ export function ConfirmDialog({
         <h2 id={titleId} className="confirm__title">
           {title}
         </h2>
-        {children && <div className="confirm__text">{children}</div>}
+        {children && (
+          <div className="confirm__text" id={textId}>
+            {children}
+          </div>
+        )}
         {error && <ErrorNote>{error}</ErrorNote>}
         <div className="confirm__actions">
           <button type="button" className="btn btn--secondary" onClick={onCancel} autoFocus>
@@ -292,6 +298,13 @@ export function ConfirmDialog({
 export interface ToastAction {
   label: string
   onClick: () => void
+  /** "Rückgängig": ⌘Z outside text fields triggers the newest one, also after the toast left. */
+  undo?: boolean
+}
+
+/** Appended to a trash toast: the keyboard way back (not on touch screens without keys). */
+export function undoHint(): string {
+  return typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches ? ` (${isMac ? '⌘Z' : 'Strg+Z'} holt es zurück)` : ''
 }
 
 interface Toast {
@@ -305,10 +318,16 @@ interface Toast {
 type PushToast = (text: string, tone?: Toast['tone'], action?: ToastAction) => void
 
 const ToastContext = createContext<PushToast>(() => {})
-const ToastHostContext = createContext<(el: HTMLElement | null) => void>(() => {})
+const AnnounceContext = createContext<(text: string) => void>(() => {})
+const ToastHostContext = createContext<React.Dispatch<React.SetStateAction<HTMLElement | null>>>(() => {})
 
 export function useToast() {
   return useContext(ToastContext)
+}
+
+/** A short status for the screen reader only ("Nachricht kopiert"), without a visible toast. */
+export function useAnnounce() {
+  return useContext(AnnounceContext)
 }
 
 /**
@@ -316,13 +335,15 @@ export function useToast() {
  * toasts rendered in the page would be hidden and silent. A modal registers itself here
  * while open and the toasts render inside it instead.
  */
-export function useToastHost(ref: React.RefObject<HTMLElement | null>) {
+export function useToastHost(ref: React.RefObject<HTMLElement | null>, active = true) {
   const setHost = useContext(ToastHostContext)
   useEffect(() => {
+    // only while open: a closed <dialog> is display:none, toasts inside it would be invisible
+    if (!active) return
     const el = ref.current
     setHost(el)
-    return () => setHost(null)
-  }, [ref, setHost])
+    return () => setHost((cur) => (cur === el ? null : cur))
+  }, [ref, setHost, active])
 }
 
 const LEAVE_MS = 160
@@ -336,7 +357,10 @@ interface ToastTimer {
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [host, setHost] = useState<HTMLElement | null>(null)
+  const [srMsg, setSrMsg] = useState('')
   const seq = useRef(0)
+  // the newest "Rückgängig" stays reachable by ⌘Z for a while after its toast left
+  const lastUndo = useRef<{ action: ToastAction; id: number; until: number } | null>(null)
   const timers = useRef(new Map<number, ToastTimer>())
   const paused = useRef(false)
 
@@ -391,7 +415,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         return [...t, { id, text, tone, action }]
       })
       const coarse = window.matchMedia('(pointer: coarse)').matches
-      const ms = action ? (coarse ? 10000 : 8000) : tone === 'error' ? 6000 : 3200
+      const base = action ? (coarse ? 10000 : 8000) : tone === 'error' ? 6000 : 3200
+      // long sentences stay long enough to read them (about 60 ms per character)
+      const ms = Math.max(base, 1500 + text.length * 60)
+      if (action?.undo) lastUndo.current = { action, id, until: Date.now() + Math.max(ms, 30000) }
       timers.current.set(id, { remaining: ms, startedAt: Date.now(), handle: null })
       if (document.visibilityState === 'hidden') paused.current = true
       arm(id)
@@ -399,11 +426,58 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [arm, remove],
   )
 
+  // ⌘Z / Ctrl+Z outside text fields: the newest "Rückgängig" (painting in "Ändern …" takes it first)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return
+      if (e.defaultPrevented) return
+      const t = e.target as HTMLElement | null
+      if (t?.closest?.('textarea, input, select, [contenteditable]:not([contenteditable="false"])')) return
+      const u = lastUndo.current
+      if (!u || Date.now() > u.until) return
+      e.preventDefault()
+      lastUndo.current = null
+      remove(u.id)
+      u.action.onClick()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [remove])
+
+  const announce = useCallback((text: string) => {
+    // cleared first, so the same words twice in a row are spoken twice
+    setSrMsg('')
+    window.setTimeout(() => setSrMsg(text), 60)
+  }, [])
+
+  const renderToast = (t: Toast) => (
+    <div
+      key={t.id}
+      className={cx('toast', t.tone === 'error' && 'toast--error', t.action && 'toast--action')}
+      data-leaving={t.leaving || undefined}
+    >
+      {t.tone === 'error' && <CircleAlert width={16} height={16} aria-hidden />}
+      <span className="toast__text">{t.text}</span>
+      {t.action && (
+        <button
+          type="button"
+          className="toast__btn"
+          onClick={() => {
+            if (lastUndo.current?.id === t.id) lastUndo.current = null
+            remove(t.id)
+            t.action?.onClick()
+          }}
+        >
+          {t.action.label}
+        </button>
+      )}
+    </div>
+  )
+
+  // two live regions: notes are polite, errors interrupt (role="alert")
   const stack = (
     <div
       className="toasts"
-      role="status"
-      aria-live="polite"
       onPointerEnter={pauseAll}
       onPointerLeave={resumeAll}
       onFocus={pauseAll}
@@ -411,41 +485,59 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) resumeAll()
       }}
     >
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={cx('toast', t.tone === 'error' && 'toast--error', t.action && 'toast--action')}
-          data-leaving={t.leaving || undefined}
-        >
-          {t.tone === 'error' && <CircleAlert width={16} height={16} aria-hidden />}
-          <span className="toast__text">{t.text}</span>
-          {t.action && (
-            <button
-              type="button"
-              className="toast__btn"
-              onClick={() => {
-                remove(t.id)
-                t.action?.onClick()
-              }}
-            >
-              {t.action.label}
-            </button>
-          )}
-        </div>
-      ))}
+      <div className="toasts__list" role="status" aria-live="polite">
+        {toasts.filter((t) => t.tone !== 'error').map(renderToast)}
+      </div>
+      <div className="toasts__list" role="alert">
+        {toasts.filter((t) => t.tone === 'error').map(renderToast)}
+      </div>
+      {/* inside the stack, so it moves into an open modal with it (the page behind is inert) */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {srMsg}
+      </div>
     </div>
   )
   return (
     <ToastContext.Provider value={push}>
-      <ToastHostContext.Provider value={setHost}>
-        {children}
-        {host ? createPortal(stack, host) : stack}
-      </ToastHostContext.Provider>
+      <AnnounceContext.Provider value={announce}>
+        <ToastHostContext.Provider value={setHost}>
+          {children}
+          {host ? createPortal(stack, host) : stack}
+        </ToastHostContext.Provider>
+      </AnnounceContext.Provider>
     </ToastContext.Provider>
   )
 }
 
 /* ---------- hooks ---------- */
+
+/**
+ * Toasts sit above the composer docked at the bottom (they would cover its chips and their
+ * focus ring): the composer's distance from the window's bottom edge goes into --composer-h.
+ */
+export function useToastClearance(ref: React.RefObject<HTMLElement | null>, active: boolean, layoutKey?: unknown) {
+  useEffect(() => {
+    const el = ref.current
+    if (!active || !el) return
+    const root = document.documentElement
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      // a centred composer (empty chat, first image) leaves the bottom free
+      if (r.height > 0 && window.innerHeight - r.bottom < 64)
+        root.style.setProperty('--composer-h', `${Math.round(window.innerHeight - r.top)}px`)
+      else root.style.removeProperty('--composer-h')
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    window.addEventListener('resize', measure)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', measure)
+      root.style.removeProperty('--composer-h')
+    }
+  }, [ref, active, layoutKey])
+}
 
 export function useMediaQuery(q: string): boolean {
   const [match, setMatch] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches)

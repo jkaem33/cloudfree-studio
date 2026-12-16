@@ -66,13 +66,32 @@ export function MenuButton({
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // preventDefault too: inside a modal <dialog> (viewer) Esc would otherwise also close it
+        e.preventDefault()
         e.stopPropagation()
         setOpen(false)
         trigger.current?.focus()
         return
       }
       if (e.key === 'Tab') {
+        // back to the trigger first: the browser then continues Tab / Shift+Tab from there,
+        // instead of from a menu item that is about to disappear (focus would fall to <body>)
+        trigger.current?.focus()
         setOpen(false)
+        return
+      }
+      // typeahead: a letter jumps to the next item whose label starts with it
+      if (e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey && menu.current?.contains(document.activeElement)) {
+        const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
+        const i = list.indexOf(document.activeElement as HTMLButtonElement)
+        const k = e.key.toLocaleLowerCase('de')
+        const hit = [...list.slice(i + 1), ...list.slice(0, i + 1)].find((b) =>
+          (b.querySelector('.menu__label')?.textContent ?? '').trim().toLocaleLowerCase('de').startsWith(k),
+        )
+        if (hit) {
+          e.preventDefault()
+          hit.focus()
+        }
         return
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
@@ -97,6 +116,24 @@ export function MenuButton({
     }
   }, [open, multi])
 
+  // keep the menu inside the window: shift it sideways, cap its height to the room on its side
+  useLayoutEffect(() => {
+    const el = menu.current
+    const t = trigger.current
+    if (!mounted || !el || !t) return
+    el.style.translate = ''
+    el.style.maxHeight = ''
+    const pad = 8
+    const r = el.getBoundingClientRect()
+    const tr = t.getBoundingClientRect()
+    let dx = 0
+    if (r.right > window.innerWidth - pad) dx = window.innerWidth - pad - r.right
+    if (r.left + dx < pad) dx = pad - r.left
+    if (dx) el.style.translate = `${Math.round(dx)}px 0`
+    const room = (placement === 'up' ? tr.top : window.innerHeight - tr.bottom) - 6 - pad
+    el.style.maxHeight = `${Math.max(120, Math.floor(room))}px`
+  }, [mounted, placement])
+
   return (
     <div className="menu-anchor" ref={wrap}>
       <button
@@ -110,6 +147,12 @@ export function MenuButton({
         aria-controls={open ? menuId : undefined}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            e.preventDefault()
+            setOpen(true)
+          }
+        }}
       >
         {children}
       </button>
@@ -122,12 +165,15 @@ export function MenuButton({
           className={cx('pop menu menu--anchored', placement === 'up' ? 'menu--above' : 'menu--below', placement === 'up' && 'menu--up')}
           data-closing={closing || undefined}
         >
-          {items.map((it) => (
+          {items.map((it, i) => (
             <button
               key={it.key}
               type="button"
+              tabIndex={-1}
               role={radio && it.checked !== undefined ? (multi ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem'}
               aria-checked={it.checked !== undefined ? it.checked : undefined}
+              aria-labelledby={`${menuId}-${i}-l`}
+              aria-describedby={it.hint ? `${menuId}-${i}-h` : undefined}
               className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep')}
               disabled={it.disabled}
               onClick={() => {
@@ -148,8 +194,17 @@ export function MenuButton({
               ) : (
                 it.icon
               )}
-              <span className="menu__label">{it.label}</span>
-              {it.hint && <span className="menu__hint">{it.hint}</span>}
+              {/* label first: if both do not fit in one line, the hint moves below, the label is never cut */}
+              <span className="menu__text">
+                <span className="menu__label" id={`${menuId}-${i}-l`}>
+                  {it.label}
+                </span>
+                {it.hint && (
+                  <span className="menu__hint" id={`${menuId}-${i}-h`}>
+                    {it.hint}
+                  </span>
+                )}
+              </span>
             </button>
           ))}
         </div>

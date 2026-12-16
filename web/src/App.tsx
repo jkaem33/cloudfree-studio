@@ -13,7 +13,7 @@ import { Viewer } from './components/Viewer'
 import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useMediaQuery, useNow, useToast } from './components/ui'
 import { CommandPalette, ShortcutsDialog, isTypingTarget, modalOpen } from './components/Bedienung'
 import { SettingsPage } from './components/Einstellungen'
-import { OPEN_IMAGE_EVENT, StoryboardPage } from './components/Gross'
+import { OPEN_IMAGE_EVENT, StoryboardPage, useStoryboards } from './components/Gross'
 import { NachtschichtPage } from './components/Nachtschicht'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 
@@ -165,7 +165,14 @@ function Shell() {
     (m: Mode, viaKeyboard = false) => {
       setInstantSwitch(viaKeyboard)
       setDrawerOpen(false)
-      if (m === modeRef.current && !settingsRef.current && !(m === 'bild' && route.mode === 'bild' && route.imageId)) return
+      if (m === modeRef.current && !settingsRef.current && !(m === 'bild' && route.mode === 'bild' && route.imageId)) {
+        // ⌘1 / ⌘2 in the mode already shown: still a jump into its input field
+        if (viaKeyboard) {
+          if (m === 'chat') setComposerFocus((n) => n + 1)
+          else studio.requestPromptFocus()
+        }
+        return
+      }
       navigate(m === 'chat' ? chatPath(activeIdRef.current) : '/bild')
       if (m === 'chat') setComposerFocus((n) => n + 1)
       else studio.requestPromptFocus()
@@ -607,8 +614,11 @@ function Shell() {
           return
         }
         if (job.state !== 'fertig') return
-        setAnnounce(`${job.sheet} fertig`)
-        if (!job.image_id) return
+        // spoken once: by this status line, or by the toast below (not both)
+        if (!job.image_id) {
+          setAnnounce(`${job.sheet} fertig`)
+          return
+        }
         const imageId = job.image_id
         if (away) {
           // no prompt and no thumbnail: they would stay in the Mac's notification history
@@ -617,7 +627,10 @@ function Shell() {
             onOpen: () => void open(imageId),
           })
         }
-        if (modeRef.current === 'bild' && !settingsRef.current && !viewerOpenRef.current && tileInSight(job)) return
+        if (modeRef.current === 'bild' && !settingsRef.current && !viewerOpenRef.current && tileInSight(job)) {
+          setAnnounce(`${job.sheet} fertig`)
+          return
+        }
         toast(`${job.sheet} fertig`, 'neutral', { label: 'Ansehen', onClick: () => void open(imageId) })
       }),
     [subscribeJobTransitions, toast, openImage, navigate],
@@ -625,15 +638,44 @@ function Shell() {
 
   viewerOpenRef.current = !!viewerId
 
+  // the tab title names the view: "Mein Chat · Chat · Studio", "Favoriten · Bild · Studio"
+  const activeChatTitle = chats.chats.find((c) => c.id === chats.activeId)?.title
+  const viewTitle = settingsOpen
+    ? 'Einstellungen'
+    : storyboardOpen
+      ? { storyboard: storyboardId }
+      : nachtschichtOpen
+        ? nachtschichtId
+          ? 'Nachtschicht'
+          : 'Nachtschicht planen'
+        : mode === 'chat'
+          ? `${activeChatTitle || 'Neuer Chat'} · Chat`
+          : viewer
+            ? (viewer.list[viewer.index]?.sheet ?? 'Bild')
+            : `${FILTER_TITLE[filter]} · Bild`
+
   const drawerMode = mobile
   const behindDrawer = drawerMode && drawerOpen ? true : undefined
 
   return (
     <div className={cx('app', `app--${mode}`, drawerMode && 'app--drawer', drawerOpen && 'drawer-open')}>
+      {/* first Tab stop: past the sidebar's rows straight into the input field */}
+      {!settingsOpen && !storyboardOpen && !nachtschichtOpen && !behindDrawer && (
+        <a
+          className="skip-link"
+          href={mode === 'bild' ? '#image-prompt' : '#composer-input'}
+          onClick={(e) => {
+            e.preventDefault()
+            document.getElementById(mode === 'bild' ? 'image-prompt' : 'composer-input')?.focus()
+          }}
+        >
+          Zum Eingabefeld
+        </a>
+      )}
       <p className="sr-only" role="status">
         {announce}
       </p>
-      <TabTitle />
+      <TabTitle view={viewTitle} />
       {drawerMode && <div className="scrim" onClick={() => setDrawerOpen(false)} aria-hidden />}
       <div
         className="sidebar-slot"
@@ -678,20 +720,20 @@ function Shell() {
       </div>
 
       <div className="main-slot" inert={behindDrawer}>
-        <SettingsPage active={settingsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} />
-        <StoryboardPage active={storyboardOpen} id={storyboardId} showMenuButton={drawerMode} onOpenDrawer={openDrawer} onOpen={openStoryboard} />
+        <SettingsPage active={settingsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} />
+        <StoryboardPage active={storyboardOpen} id={storyboardId} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} onOpen={openStoryboard} />
         <NachtschichtPage
           active={nachtschichtOpen}
           id={nachtschichtId}
           showMenuButton={drawerMode}
-          onOpenDrawer={openDrawer}
+          onOpenDrawer={openDrawer} drawerOpen={drawerOpen}
           onOpen={openNachtschicht}
         />
         <ChatView
           chats={chats}
           active={mode === 'chat' && !settingsOpen}
           showMenuButton={drawerMode}
-          onOpenDrawer={openDrawer}
+          onOpenDrawer={openDrawer} drawerOpen={drawerOpen}
           onUsePrompt={applyHelperPrompt}
           onNewChat={newChat}
           composerFocus={composerFocus}
@@ -703,7 +745,7 @@ function Shell() {
           stream={chats.stream}
           onOpenImage={openImage}
           showMenuButton={drawerMode}
-          onOpenDrawer={openDrawer}
+          onOpenDrawer={openDrawer} drawerOpen={drawerOpen}
           onNewImage={newImage}
           onUsePrompt={takePrompt}
         />
@@ -813,8 +855,25 @@ function tileInSight(job: Job): boolean {
  * another tab shows how far the image is. A result that arrived while the tab was in the
  * background stays in the title ("Fertig: B-0004") until Studio is looked at again.
  */
-function TabTitle() {
+const FILTER_TITLE: Record<GalleryFilter, string> = {
+  alle: 'Alle Bilder',
+  entwurf: 'Entwürfe',
+  final: 'Finals',
+  favoriten: 'Favoriten',
+  papierkorb: 'Papierkorb',
+}
+
+function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
   const { jobs, subscribeJobTransitions } = useStudio()
+  // a storyboard's title comes from the list the sidebar loads as well
+  const sbId = typeof view === 'string' ? null : view.storyboard
+  const { list: storyboards } = useStoryboards(typeof view !== 'string')
+  const viewText =
+    typeof view === 'string'
+      ? view
+      : sbId
+        ? `${storyboards?.find((b) => b.id === sbId)?.titel || 'Storyboard'} · Storyboard`
+        : 'Storyboard'
   const [prefs] = useNotifyPrefs()
   const active = jobs.filter((t) => isActive(t.job))
   const running = active.find((t) => t.job.state !== 'wartet') ?? null
@@ -841,18 +900,20 @@ function TabTitle() {
     }
   }, [])
 
-  let title = 'Studio'
+  // the job progress stays in front, then the view, then "Studio"
+  const base = `${viewText} · Studio`
+  let title = base
   if (!prefs.titel) {
-    title = active.length > 0 ? `(${active.length}) Studio` : 'Studio'
+    title = active.length > 0 ? `(${active.length}) ${base}` : base
   } else if (running) {
     const p = jobProgress(running.job, running.at, now)
     const head =
       running.job.state === 'laedt_modell' || p.kind === 'loading-model' ? 'Lädt' : `${Math.round(Math.min(1, p.progress) * 100)} %`
-    title = `${head} · ${running.job.sheet}${waiting ? ` (+${waiting})` : ''} · Studio`
+    title = `${head} · ${running.job.sheet}${waiting ? ` (+${waiting})` : ''} · ${base}`
   } else if (doneWhileAway) {
-    title = `Fertig: ${doneWhileAway} · Studio`
+    title = `Fertig: ${doneWhileAway} · ${base}`
   } else if (waiting) {
-    title = `(${waiting}) Studio`
+    title = `(${waiting}) ${base}`
   }
   useEffect(() => {
     document.title = title

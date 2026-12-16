@@ -201,12 +201,14 @@ export function NachtschichtPage({
   id,
   showMenuButton,
   onOpenDrawer,
+  drawerOpen,
   onOpen,
 }: {
   active: boolean
   id: string | null
   showMenuButton: boolean
   onOpenDrawer: (e?: React.MouseEvent) => void
+  drawerOpen?: boolean
   onOpen: (id: string | null, replace?: boolean) => void
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -271,7 +273,13 @@ export function NachtschichtPage({
     <main className="pane settings sb-page" aria-label={title} hidden={!active || undefined}>
       <header className="pane-head">
         {showMenuButton && (
-          <IconButton label="Seitenleiste öffnen" onClick={onOpenDrawer} className="pane-head__menu">
+          <IconButton
+            label="Seitenleiste öffnen"
+            onClick={onOpenDrawer}
+            className="pane-head__menu"
+            aria-expanded={drawerOpen}
+            aria-controls="sidebar"
+          >
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
@@ -636,7 +644,7 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
               </button>
             )}
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => setAsking('abbrechen')}>
-              Abbrechen …
+              Nachtschicht stoppen …
             </button>
           </div>
           <div
@@ -707,8 +715,8 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
 
       <ConfirmDialog
         open={asking === 'abbrechen'}
-        title="Nachtschicht abbrechen?"
-        confirmLabel="Abbrechen"
+        title="Nachtschicht stoppen?"
+        confirmLabel="Nachtschicht stoppen"
         cancelLabel="Weiterlaufen lassen"
         danger
         busy={busy}

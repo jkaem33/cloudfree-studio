@@ -105,7 +105,7 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const [copied, setCopied] = useState(false)
-  useToastHost(ref)
+  useToastHost(ref, !!passage)
   useEffect(() => {
     const d = ref.current
     if (!d) return
@@ -549,7 +549,7 @@ function FolderPicker({
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const ctrl = useRef<AbortController | null>(null)
-  useToastHost(ref)
+  useToastHost(ref, open)
 
   const go = useCallback(async (pfad: string | null, focusList = false) => {
     ctrl.current?.abort()
@@ -687,12 +687,20 @@ export function ImageDescription({ img }: { img: StudioImage }) {
   const { status } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
+  /** Inline "Beschreibung verwerfen?": there is no way back once it is gone. */
+  const [asking, setAsking] = useState(false)
+  const blockRef = useRef<HTMLDivElement>(null)
   const describe = status?.leerlauf?.beschreiben
+  // after a discard the block changes: keep keyboard focus here, on the label
+  const focusLabel = () =>
+    requestAnimationFrame(() => blockRef.current?.querySelector<HTMLElement>('.viewer__label')?.focus({ preventScroll: true }))
   if (!img.beschreibung) {
     if (!describe?.available) return null
     return (
-      <div className="viewer__block viewer__desc">
-        <span className="viewer__label">Beschreibung</span>
+      <div className="viewer__block viewer__desc" ref={blockRef}>
+        <span className="viewer__label" tabIndex={-1}>
+          Beschreibung
+        </span>
         <p className="viewer__desc-none">
           {describe.enabled
             ? 'Noch keine. Studio schreibt sie, wenn der Mac nichts anderes rechnet.'
@@ -701,30 +709,69 @@ export function ImageDescription({ img }: { img: StudioImage }) {
       </div>
     )
   }
+  const forget = async () => {
+    setBusy(true)
+    try {
+      await api.forgetDescription(img.id)
+      setAsking(false)
+      toast('Beschreibung verworfen. Studio schreibt eine neue, sobald der Mac frei ist.')
+      focusLabel()
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <div className="viewer__block viewer__desc">
+    <div className="viewer__block viewer__desc" ref={blockRef}>
       <div className="viewer__label-row">
-        <span className="viewer__label">Beschreibung</span>
-        <button
-          type="button"
-          className="link-btn link-btn--muted"
-          disabled={busy}
-          title="Beschreibung verwerfen; Studio schreibt im nächsten Leerlauf eine neue"
-          onClick={async () => {
-            setBusy(true)
-            try {
-              await api.forgetDescription(img.id)
-              toast('Studio schreibt die Beschreibung im nächsten Leerlauf neu.')
-            } catch (err) {
-              toast(errorText(err), 'error')
-            } finally {
-              setBusy(false)
-            }
-          }}
-        >
-          {busy ? <Spinner size={12} /> : <RefreshCw width={12} height={12} aria-hidden />}
-          Neu schreiben
-        </button>
+        <span className="viewer__label" tabIndex={-1}>
+          Beschreibung
+        </span>
+        {/* only when Studio will actually write a new one (Bilder beschreiben is on) */}
+        {describe?.enabled &&
+          (asking ? (
+            <div
+              className="cs-row__confirm"
+              role="group"
+              aria-label="Beschreibung verwerfen"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setAsking(false)
+                  focusLabel()
+                }
+              }}
+            >
+              <span className="cs-row__ask">Beschreibung verwerfen?</span>
+              <button
+                type="button"
+                className="btn btn--ghost btn--xs"
+                autoFocus
+                onClick={() => {
+                  setAsking(false)
+                  focusLabel()
+                }}
+              >
+                Nein
+              </button>
+              <button type="button" className="btn btn--danger btn--xs" disabled={busy} onClick={() => void forget()}>
+                {busy && <Spinner size={12} />}
+                Ja, verwerfen
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="link-btn link-btn--muted"
+              title="Beschreibung verwerfen; Studio schreibt im nächsten Leerlauf eine neue"
+              onClick={() => setAsking(true)}
+            >
+              <RefreshCw width={12} height={12} aria-hidden />
+              Neu schreiben lassen
+            </button>
+          ))}
       </div>
       <p className="viewer__desc-text">{img.beschreibung}</p>
       {!!img.tags?.length && (

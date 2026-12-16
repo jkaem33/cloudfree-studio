@@ -186,7 +186,7 @@ export function MessageImages({ images, onOpen }: { images: ChatImage[]; onOpen:
 export function ChatImageViewer({ image, onClose }: { image: ChatImage | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  useToastHost(ref)
+  useToastHost(ref, !!image)
   useEffect(() => {
     const d = ref.current
     if (!d) return

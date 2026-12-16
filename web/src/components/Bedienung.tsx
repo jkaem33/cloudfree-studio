@@ -174,8 +174,12 @@ export function CommandPalette(props: PaletteProps) {
       onClose()
       const back = prev.current
       if (!back) return
+      // the opener may be gone after a mode switch (hidden sidebar): then the visible input field
+      const fallback = () =>
+        document.querySelector<HTMLElement>('main:not([hidden]) .composer textarea')
       const give = () => {
-        if (back.isConnected && !back.closest('[hidden], [inert]')) back.focus({ preventScroll: true })
+        const ok = back.isConnected && !back.closest('[hidden], [inert]')
+        ;(ok ? back : fallback())?.focus({ preventScroll: true })
       }
       if (restore) give()
       // an action that moved focus somewhere (composer, viewer) keeps it; otherwise back to the opener
@@ -234,7 +238,7 @@ export function CommandPalette(props: PaletteProps) {
           id: 'final',
           group: 'aktionen',
           icon: <Sparkles {...ICON} />,
-          label: 'Final aus aktuellem Entwurf',
+          label: 'Als Final verfeinern (aktueller Entwurf)',
           text: 'final aus aktuellem entwurf verfeinern',
           disabled: 'Noch kein Entwurf ohne Final da',
           primary: true,
@@ -644,7 +648,9 @@ export function CommandPalette(props: PaletteProps) {
                   <span className="palette__item-icon">{c.icon}</span>
                 )}
                 <span className="palette__text">
-                  <span className="palette__label">{c.label}</span>
+                  <span className="palette__label" title={typeof c.label === 'string' ? c.label : undefined}>
+                    {c.label}
+                  </span>
                   {(c.disabled || c.sub) && <span className="palette__sub">{c.disabled ?? c.sub}</span>}
                 </span>
                 {c.hint}
@@ -705,8 +711,8 @@ const SECTIONS: { title: string; col: 1 | 2; rows: Row[] }[] = [
     rows: [
       { keys: <><K>{MOD}</K><K>K</K></>, text: 'Befehlspalette: Chats, Bilder, B-0012, Aktionen' },
       { keys: <><K>{MOD}</K><K>⇧</K><K>O</K></>, text: 'Neuer Chat' },
-      { keys: <><K>{MOD}</K><K>1</K></>, text: 'Chat' },
-      { keys: <><K>{MOD}</K><K>2</K></>, text: 'Bild' },
+      { keys: <><K>{MOD}</K><K>1</K></>, text: 'Chat (Fokus ins Eingabefeld)' },
+      { keys: <><K>{MOD}</K><K>2</K></>, text: 'Bild (Fokus ins Prompt-Feld)' },
       { keys: <><K>{MOD}</K><K>,</K></>, text: 'Einstellungen' },
       { keys: <K>?</K>, text: 'Diese Übersicht' },
     ],
@@ -725,11 +731,13 @@ const SECTIONS: { title: string; col: 1 | 2; rows: Row[] }[] = [
     rows: [
       { keys: <><K>{MOD}</K><K>↵</K></>, text: 'Generieren' },
       { keys: <K>↑</K>, text: 'Früherer Prompt (im leeren Feld)' },
-      { keys: <><K>{MOD}</K><span className="keys__word">Klick</span></>, text: 'Bild auswählen oder abwählen' },
+      { keys: <><K>{MOD}</K><span className="keys__word">Klick</span><span className="keys__or">oder</span><K>⇧</K><K>Leertaste</K></>, text: 'Bild auswählen oder abwählen' },
+      { keys: <><K>↵</K><span className="keys__or">oder</span><K>Leertaste</K></>, text: 'Während einer Auswahl: weiteres Bild an- oder abwählen' },
       { keys: <><K>⇧</K><span className="keys__word">Klick</span></>, text: 'Alle Bilder bis hierher auswählen' },
       { keys: <><K>{MOD}</K><K>A</K></>, text: 'Alle geladenen Bilder dazu' },
       { keys: <><span className="keys__word">Rechtsklick</span><span className="keys__or">oder</span><K>⇧</K><K>F10</K></>, text: 'Menü zum Bild' },
       { keys: <K>⌫</K>, text: 'Auswahl in den Papierkorb (mit Rückgängig)' },
+      { keys: <><K>{MOD}</K><K>Z</K></>, text: 'Papierkorb rückgängig machen' },
       { keys: <K>esc</K>, text: 'Auswahl aufheben' },
     ],
   },
@@ -805,12 +813,13 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           <X width={16} height={16} aria-hidden />
         </IconButton>
       </header>
-      <div className="keys-dialog__body">
+      <div className="keys-dialog__body" tabIndex={0} aria-label="Tastaturkürzel">
         {([1, 2] as const).map((col) => (
           <div key={col} className="keys-col">
-        {SECTIONS.filter((s) => s.col === col).map((s) => (
-          <section key={s.title} className="keys-sec" aria-labelledby={`${titleId}-${s.title}`}>
-            <h3 className="keys-sec__title" id={`${titleId}-${s.title}`}>
+        {SECTIONS.map((s, i) => ({ s, i })).filter(({ s }) => s.col === col).map(({ s, i }) => (
+          // the index, not the title, in the id: "Ändern …" has a space and would split the IDREF
+          <section key={s.title} className="keys-sec" aria-labelledby={`${titleId}-s${i}`}>
+            <h3 className="keys-sec__title" id={`${titleId}-s${i}`}>
               {s.title}
             </h3>
             <dl className="keys-list">

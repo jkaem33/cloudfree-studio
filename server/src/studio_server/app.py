@@ -1594,7 +1594,9 @@ def create_app(
         try:
             result = await studio.diktat.call("transcribe", pcm, None if sprache == "auto" else sprache)
         except HelperError as exc:
-            raise HTTPException(503, f"Diktieren hat nicht geklappt: {exc}") from exc
+            # die Ursache (oft englisch) gehört ins Log, nicht in die Oberfläche
+            log.warning("Diktat fehlgeschlagen", exc_info=exc)
+            raise HTTPException(503, "Diktieren hat nicht geklappt. Versuch es noch einmal.") from exc
         text = clean_transcript(str(result.get("text") or ""))
         return {"text": text, "leer": not text, "sekunden": seconds, "dauer": result.get("seconds")}
 
@@ -1961,7 +1963,10 @@ def create_app(
         try:
             data = await asyncio.to_thread(build)
         except bildwerk.BildwerkError as exc:
-            raise HTTPException(422, f"Die Bilddatei ist beschädigt: {exc}") from exc
+            log.warning("Bild %s ließ sich nicht als PNG aufbereiten", image_id, exc_info=exc)
+            raise HTTPException(
+                422, "Die Bilddatei ließ sich nicht lesen. Versuch es noch einmal; das Original bleibt unverändert."
+            ) from exc
         if not metadaten:
             name = os.path.splitext(name)[0] + "_ohne-metadaten.png"
         return Response(data, media_type="image/png", headers={

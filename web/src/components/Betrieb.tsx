@@ -92,7 +92,7 @@ export function BetriebRow() {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(true)}
-        title="Betrieb: Akku, Speicher, Messwerte, Export"
+        title={label === 'Betrieb' ? 'Betrieb: Akku, Speicher, Messwerte, Export' : `Betrieb: ${label} – Akku, Speicher, Messwerte, Export`}
       >
         <span className={cx('dot', `dot--${tone}`)} aria-hidden />
         <span className="engine-row__label">
@@ -152,10 +152,10 @@ function diagnoseText(d: Diagnose): string {
     `Bild-Engine: ${d.engine.version}${d.engine.released ? '' : ' (nicht freigegeben)'}`,
     '',
     `Strom: ${powerLine(b)}`,
-    `Arbeitsspeicher: ${bytes(b.memory.available)} frei von ${bytes(b.memory.total)}, Druck ${b.memory.pressure ?? '–'}, Swap ${bytes(b.memory.swap_used)}`,
+    `Arbeitsspeicher: ${bytes(b.memory.available)} frei von ${bytes(b.memory.total)}, Speicherdruck ${b.memory.pressure ?? '–'}, Auslagerung ${bytes(b.memory.swap_used)}`,
     `Speicherplatz: ${bytes(b.disk.free)} frei`,
-    `Worker: ${b.worker.state}, Neustarts ${b.worker.restarts}`,
-    `Erstes Token (Median, Qwen geladen): ${seconds(d.metrics.chat.median_first_token_seconds, 2)}; mit Laden: ${seconds(d.metrics.chat.median_first_token_seconds_with_load, 1)}`,
+    `Bildrechner: ${b.worker.state}, Neustarts ${b.worker.restarts}`,
+    `Bis die Antwort beginnt (Median, Qwen geladen): ${seconds(d.metrics.chat.median_first_token_seconds, 2)}; mit Laden: ${seconds(d.metrics.chat.median_first_token_seconds_with_load, 1)}`,
     ...PRESETS.map(([k, name]) => `${name}: ${renderLine(d.metrics.render[k])}`),
     '',
     'Letzte Fehler:',
@@ -257,9 +257,9 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                   <span>
                     {bytes(b.memory.available)} frei
                     {b.memory.total ? ` von ${bytes(b.memory.total)}` : ''}
-                    {b.memory.pressure ? ` · Druck ${b.memory.pressure === 'erhoeht' ? 'erhöht' : b.memory.pressure}` : ''}
+                    {b.memory.pressure ? ` · Speicherdruck ${b.memory.pressure === 'erhoeht' ? 'erhöht' : b.memory.pressure}` : ''}
                   </span>
-                  {b.memory.swap_used != null && <span className="bt-sub">Swap {bytes(b.memory.swap_used)}</span>}
+                  {b.memory.swap_used != null && <span className="bt-sub">Auslagerung {bytes(b.memory.swap_used)}</span>}
                 </Row>
                 <Row name="Speicherplatz" tone={b.pause_kind === 'platz' ? 'warn' : 'ok'}>
                   <span>
@@ -277,14 +277,14 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                 <Row name="Wach halten" tone={b.awake.available ? 'ok' : 'idle'}>
                   <span>
                     {!b.awake.available
-                      ? 'caffeinate fehlt, der Mac kann beim Rechnen einschlafen'
+                      ? 'Wachhalten nicht verfügbar (caffeinate fehlt), der Mac kann beim Rechnen einschlafen'
                       : b.awake.active.length
                         ? `Aktiv: ${b.awake.active.map((a) => (a === 'bild' ? 'Bild rechnet' : 'Qwen antwortet')).join(', ')}`
                         : 'Bereit, sobald ein Bild rechnet oder Qwen antwortet'}
                   </span>
                   <span className="bt-sub">Zugeklappt auf Akku schläft das MacBook trotzdem.</span>
                 </Row>
-                <Row name="Bild-Worker" tone={restarted ? 'warn' : 'ok'}>
+                <Row name="Bildrechner" tone={restarted ? 'warn' : 'ok'}>
                   <span>
                     {b.worker.state === 'working'
                       ? 'Rechnet'
@@ -324,7 +324,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
               <p className="bt-sub">{loading ? 'Wird geladen …' : '–'}</p>
             ) : (
               <dl className="bt-list">
-                <Row name="Erstes Token">
+                <Row name="Bis die Antwort beginnt">
                   {data.metrics.chat.count ? (
                     <>
                       <span>
@@ -332,7 +332,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                           ? `${seconds(data.metrics.chat.median_first_token_seconds, 2)} mit geladenem Qwen`
                           : 'Noch keine Antwort mit geladenem Qwen'}
                         {data.metrics.chat.median_tokens_per_second != null &&
-                          ` · ${nf1.format(data.metrics.chat.median_tokens_per_second)} Tok/s`}
+                          ` · ${nf1.format(data.metrics.chat.median_tokens_per_second)} Token/s`}
                       </span>
                       <span className="bt-sub">
                         {data.metrics.chat.median_first_token_seconds_with_load != null &&

@@ -20,7 +20,7 @@ import { api, ApiError } from '../api/client'
 import { getStream } from '../api/sse'
 import type { ChatAuftrag, Job, Storyboard, StoryboardShot, StoryboardSummary, StudioImage } from '../api/types'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
-import { SIZES, approx, chatDate, integer, jobProgress, progressLine, remainingLine } from '../lib/format'
+import { SIZES, approx, chatDate, expectedKind, integer, jobProgress, progressLine, remainingLine } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
 
@@ -266,7 +266,12 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
           )}
           {state === 'fertig' && img && (
             <>
-              <button type="button" className="btn btn--secondary btn--xs" onClick={() => openImage(img.id)}>
+              <button
+                type="button"
+                className="btn btn--secondary btn--xs"
+                aria-label={`Ansehen: ${sheet ?? 'Entwurf'}`}
+                onClick={() => openImage(img.id)}
+              >
                 Ansehen
               </button>
               {a.job_id && (
@@ -274,11 +279,15 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
                   type="button"
                   className="btn btn--ghost btn--xs"
                   disabled={busy === 'final' || finalQueued}
-                  title={finalQueued ? 'Das Final steht in der Warteschlange' : 'Rechnet aus diesem Entwurf ein Final (~70 s)'}
+                  title={
+                    finalQueued
+                      ? 'Das Final steht in der Warteschlange'
+                      : `Rechnet aus diesem Entwurf ein Final (~${approx(expectedKind('final-verfeinern', img.width, img.height, studio.status))})`
+                  }
                   onClick={() => void makeFinal()}
                 >
                   {busy === 'final' ? <Spinner size={12} /> : <Sparkles width={13} height={13} aria-hidden />}
-                  {finalQueued ? 'Final eingereiht' : 'Als Final'}
+                  {finalQueued ? 'Final eingereiht' : 'Als Final verfeinern'}
                 </button>
               )}
             </>
@@ -431,12 +440,14 @@ export function StoryboardPage({
   id,
   showMenuButton,
   onOpenDrawer,
+  drawerOpen,
   onOpen,
 }: {
   active: boolean
   id: string | null
   showMenuButton: boolean
   onOpenDrawer: (e?: React.MouseEvent) => void
+  drawerOpen?: boolean
   onOpen: (id: string | null, replace?: boolean) => void
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -501,7 +512,13 @@ export function StoryboardPage({
     <main className="pane settings sb-page" aria-label={title} hidden={!active || undefined}>
       <header className="pane-head">
         {showMenuButton && (
-          <IconButton label="Seitenleiste öffnen" onClick={onOpenDrawer} className="pane-head__menu">
+          <IconButton
+            label="Seitenleiste öffnen"
+            onClick={onOpenDrawer}
+            className="pane-head__menu"
+            aria-expanded={drawerOpen}
+            aria-controls="sidebar"
+          >
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
@@ -1014,7 +1031,7 @@ function RenderBar({
               }: etwa ${approx(missing * DRAFT_SECONDS)}.${status?.llm && status.llm.state !== 'unloaded' ? ' Qwen wird dafür entladen.' : ''}`
             : running > 0
               ? 'Die Entwürfe laufen in der Warteschlange. Du kannst die Seite verlassen.'
-              : 'Einen Shot neu würfeln oder als Final rechnen: im Kontaktbogen am Bild.'}
+              : 'Einen Shot neu würfeln oder als Final verfeinern: im Kontaktbogen am Bild.'}
         </p>
       </div>
       {missing > 0 && (
@@ -1046,6 +1063,7 @@ function ShotEditor({
   const inflight = useRef<Promise<boolean> | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
   const [announce, setAnnounce] = useState('')
+  const toast = useToast()
   // prompts the owner left empty (blur): only those show the error
   const [touched, setTouched] = useState<Set<string>>(() => new Set())
 
@@ -1148,9 +1166,11 @@ function ShotEditor({
     })
   }
   const remove = (i: number) => {
+    const prev = drafts
     const next = drafts.filter((_, k) => k !== i)
     change(next, true)
-    setAnnounce(`Shot ${i + 1} entfernt.`)
+    // saved at once, so the way back is the toast (it is announced, no extra status)
+    toast(`Shot ${i + 1} entfernt`, 'neutral', { label: 'Rückgängig', onClick: () => change(prev, true) })
     requestAnimationFrame(() => {
       const items = listRef.current?.querySelectorAll<HTMLElement>('.sb-shot textarea')
       items?.[Math.min(i, (items?.length ?? 1) - 1)]?.focus()
@@ -1167,7 +1187,8 @@ function ShotEditor({
   }
 
   const byId = useMemo(() => new Map(sb.shots.map((s) => [s.id, s])), [sb.shots])
-  const missingShown = drafts.some((d) => !d.prompt.trim() && touched.has(d.key))
+  const missingAt = drafts.findIndex((d) => !d.prompt.trim() && touched.has(d.key))
+  const missingShown = missingAt >= 0
   return (
     <div className="sb-editor">
       <ol className="sb-shots" ref={listRef}>
@@ -1220,17 +1241,25 @@ function ShotEditor({
                     </IconButton>
                   </span>
                 </div>
+                <label className="field__label sb-shot__flabel" htmlFor={`sbshot-${d.key}-desc`}>
+                  Was man sieht (deutsch)
+                </label>
                 <input
+                  id={`sbshot-${d.key}-desc`}
                   className="input sb-shot__desc"
                   value={d.beschreibung}
                   maxLength={300}
-                  placeholder="Was man sieht (deutsch, für dich)"
-                  aria-label={`Beschreibung von Shot ${i + 1}`}
+                  placeholder="Für dich, kommt nicht in den Prompt"
                   onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, beschreibung: e.target.value } : x)))}
                 />
+                <label className="field__label sb-shot__flabel" htmlFor={`sbshot-${d.key}-prompt`}>
+                  Prompt (englisch)
+                </label>
                 <textarea
+                  id={`sbshot-${d.key}-prompt`}
                   className={cx('input cs-textarea sb-shot__prompt', !d.prompt.trim() && touched.has(d.key) && 'is-invalid')}
                   aria-invalid={!d.prompt.trim() && touched.has(d.key) ? true : undefined}
+                  aria-describedby={!d.prompt.trim() && touched.has(d.key) ? `sbshot-${d.key}-err` : undefined}
                   onBlur={() => {
                     if (!d.prompt.trim()) setTouched((t) => (t.has(d.key) ? t : new Set(t).add(d.key)))
                   }}
@@ -1242,9 +1271,13 @@ function ShotEditor({
                   value={d.prompt}
                   maxLength={2000}
                   placeholder="English prompt for this shot"
-                  aria-label={`Prompt von Shot ${i + 1} (englisch)`}
                   onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, prompt: e.target.value } : x)))}
                 />
+                {!d.prompt.trim() && touched.has(d.key) && (
+                  <p id={`sbshot-${d.key}-err`} className="field__error">
+                    Shot {i + 1} braucht einen Prompt (englisch).
+                  </p>
+                )}
               </div>
             </li>
           )
@@ -1257,7 +1290,7 @@ function ShotEditor({
         </button>
         <span className={cx('sb-save', (missingShown || (state === 'error' && error !== PROMPT_MISSING)) && 'is-err')} role="status">
           {missingShown
-            ? PROMPT_MISSING
+            ? `Shot ${missingAt + 1} braucht noch einen Prompt.`
             : state === 'saving'
               ? 'Speichert …'
               : state === 'saved'
@@ -1359,6 +1392,8 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
     body = <span className="sb-tile__empty sb-tile__num">{shot.nummer}</span>
   }
 
+  const titleId = useId()
+  const descId = useId()
   const items: MenuEntry[] = [
     {
       key: 'neu',
@@ -1372,7 +1407,7 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
       ? [
           {
             key: 'final',
-            label: finalQueued ? 'Final eingereiht' : 'Als Final rechnen',
+            label: finalQueued ? 'Final eingereiht' : 'Als Final verfeinern',
             disabled: finalQueued,
             icon: <Sparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
             onSelect: async () => {
@@ -1389,7 +1424,8 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
       : []),
   ]
   return (
-    <figure className="sb-tile">
+    // named by title and description only: the "…" menu inside the caption is not part of the name
+    <figure className="sb-tile" aria-labelledby={titleId} aria-describedby={shot.beschreibung ? descId : undefined}>
       <div className="sb-tile__frame" style={{ aspectRatio: `${sb.width} / ${sb.height}` }}>
         {body}
         {!unrendered && (
@@ -1400,12 +1436,18 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
       </div>
       <figcaption className="sb-tile__cap">
         <span className="sb-tile__head">
-          <span className="sb-tile__title">{shot.titel || `Shot ${shot.nummer}`}</span>
+          <span className="sb-tile__title" id={titleId}>
+            {shot.titel || `Shot ${shot.nummer}`}
+          </span>
           <MenuButton label={`Shot ${shot.nummer}: Aktionen`} className="icon-btn icon-btn--sm sb-tile__menu" items={items}>
             <EllipsisIcon />
           </MenuButton>
         </span>
-        {shot.beschreibung && <span className="sb-tile__desc">{shot.beschreibung}</span>}
+        {shot.beschreibung && (
+          <span className="sb-tile__desc" id={descId}>
+            {shot.beschreibung}
+          </span>
+        )}
         <span className={cx('sb-tile__meta', (state === 'fehler' || state === 'weg') && 'is-err')}>
           {line ?? job?.sheet ?? shot.sheet ?? ''}
           {!line && img && chatDate(img.created_at) ? ` · ${chatDate(img.created_at)}` : ''}

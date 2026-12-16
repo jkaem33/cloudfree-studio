@@ -141,3 +141,17 @@
   --mark-bg: #e0e7ff;
   --mark-ink: #0f172a;
 }
+
+/* macOS "Kontrast erhöhen": stronger hairlines and muted inks, same light look */
+@media (prefers-contrast: more) {
+  :root {
+    --line: #94a3b8;
+    --line-strong: #64748b;
+    --ink-2: #1e293b;
+    --ink-3: #475569;
+    --ink-4: #64748b;
+    --placeholder: #475569;
+    --bg-selected: #dbe3ec;
+    --focus: #4338ca;
+  }
+}

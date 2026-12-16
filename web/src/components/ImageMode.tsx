@@ -35,6 +35,7 @@ import {
   hasStyle,
   historyStep,
   mergeHistory,
+  promptLang,
   pushHistory,
   toggleStyle,
   wantsHistoryDown,
@@ -50,7 +51,7 @@ import { isTypingTarget } from './Bedienung'
 import { DictateChip } from './Diktat'
 import { nextSelection } from '../lib/palette'
 import { orphanBreak } from '../lib/gridRows'
-import { ErrorNote, IconButton, Kbd, MOD, PHONE_QUERY, Segmented, Spinner, cx, openEngineSettings, useMediaQuery, useNow } from './ui'
+import { ErrorNote, IconButton, Kbd, MOD, PHONE_QUERY, Segmented, Spinner, cx, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
 
 const FILTER_TITLE: Record<GalleryFilter, string> = {
   alle: 'Alle Bilder',
@@ -114,6 +115,8 @@ interface Props {
   onOpenImage: (img: StudioImage, from?: DOMRect) => void
   showMenuButton: boolean
   onOpenDrawer: () => void
+  /** Phone drawer open (the menu button says so to the screen reader). */
+  drawerOpen?: boolean
   /** Shell's "Neues Bild": clears the prompt (with undo) and focuses it. */
   onNewImage: () => void
   /** Context menu "Prompt übernehmen": prompt, size and seed into the composer. */
@@ -129,7 +132,7 @@ interface Selection {
   order: React.MutableRefObject<string[]>
 }
 
-export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, onOpenDrawer, onNewImage, onUsePrompt }: Props) {
+export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, drawerOpen, onOpenDrawer, onNewImage, onUsePrompt }: Props) {
   const { gallery, jobs, view, trash } = useStudio()
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const anchor = useRef<string | null>(null)
@@ -164,6 +167,11 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
   const bulkRef = useRef(bulk)
   bulkRef.current = bulk
   const trashing = useRef(false)
+  /** The gallery order when a menu opened or the selection changed (focus after a trash). */
+  const trashSnap = useRef<string[]>([])
+  useEffect(() => {
+    if (selected.size) trashSnap.current = [...order.current]
+  }, [selected])
   useEffect(() => {
     if (!active || filter === 'papierkorb') return
     const onKey = (e: KeyboardEvent) => {
@@ -184,11 +192,13 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
         if (trashing.current) return
         trashing.current = true
         const ids = [...selected]
+        // the order before the trash: afterwards the gone tiles are missing and their place is lost
+        const snap = [...order.current]
         void bulkRef.current.trash(ids).then((gone) => {
           trashing.current = false
           if (!gone.length) return
           clearSelection()
-          focusAfterRef.current(gone)
+          focusAfterRef.current(gone, snap)
         })
       }
     }
@@ -211,20 +221,26 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
       if (!e.shiftKey || !anchor.current) anchor.current = img.id
       setSelected(next)
     },
-    onTileMenu: (img, x, y, from) => setMenu({ img, x, y, from }),
+    onTileMenu: (img, x, y, from) => {
+      trashSnap.current = [...order.current]
+      setMenu({ img, x, y, from })
+    },
   }
 
-  /** After images left: focus the tile that took their place (or the next one), never <body>. */
-  const focusAfter = (gone: string[]) => {
-    const ids = order.current
+  /** After images left: focus the tile that took their place (or the next one), never <body>.
+   *  `snapshot` is the order from before the trash; the live order no longer has the gone tiles. */
+  const focusAfter = (gone: string[], snapshot: string[] = trashSnap.current) => {
+    const ids = snapshot.some((id) => gone.includes(id)) ? snapshot : order.current
     const last = Math.max(...gone.map((id) => ids.indexOf(id)))
     const rest = ids.filter((id) => !gone.includes(id))
     const next = ids.slice(last + 1).find((id) => !gone.includes(id)) ?? rest[rest.length - 1]
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const el = next ? document.querySelector<HTMLElement>(`.feed [data-image-id="${CSS.escape(next)}"]`) : null
-        if (el) el.focus({ preventScroll: true })
-        else document.querySelector<HTMLTextAreaElement>('.images .composer textarea')?.focus()
+        if (el) {
+          el.focus({ preventScroll: true })
+          el.scrollIntoView({ block: 'nearest' })
+        } else document.querySelector<HTMLTextAreaElement>('.images .composer textarea')?.focus()
       }),
     )
   }
@@ -252,13 +268,24 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     <main className={cx('pane images', firstRun && 'images--empty')} aria-label="Bilder" hidden={!active || undefined}>
       <header className="pane-head">
         {showMenuButton && (
-          <IconButton label="Seitenleiste öffnen" onClick={onOpenDrawer} className="pane-head__menu">
+          <IconButton
+            label="Seitenleiste öffnen"
+            onClick={onOpenDrawer}
+            className="pane-head__menu"
+            aria-expanded={drawerOpen}
+            aria-controls="sidebar"
+          >
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
         <h1 className="pane-head__title">
           {searching ? SEARCH_TITLE[filter] : FILTER_TITLE[filter]}
-          {count != null && (count > 0 || searching) && <span className="pane-head__count">{integer(count)}</span>}
+          {count != null && (count > 0 || searching) && (
+            <span className="pane-head__count">
+              <span className="sr-only">: </span>
+              {integer(count)}
+            </span>
+          )}
         </h1>
         <ProjektTag projekt={projekt} />
         {!compact && <GallerySearch />}
@@ -649,7 +676,7 @@ function Feed({
                 : searching
                 ? 'Gesucht wird in Prompts, Blattnummern und Figuren. Studio findet „brücke“ auch als „bruecke“.'
                 : filter === 'final'
-                  ? 'Öffne einen Entwurf und wähle „Als Final verfeinern“. Gleiche Komposition, feineres Detail, etwa eine Minute.'
+                  ? `Öffne einen Entwurf und wähle „Als Final verfeinern“. Gleiche Komposition, feineres Detail, etwa ${approx(expectedKind('final-verfeinern', studio.draft.width, studio.draft.height, studio.status))}.`
                   : filter === 'favoriten'
                     ? 'Markier im Viewer ein Bild mit dem Stern (Taste F). Favoriten sammeln sich hier.'
                     : (gallery.counts?.final ?? 0) > 0
@@ -859,6 +886,15 @@ function ImageTile({
           e.preventDefault()
           menuAt(e.currentTarget)
         }
+        // ⇧ Space selects or deselects this image, also when nothing is selected yet (⌘-click for keys)
+        if (selection && e.key === ' ' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault()
+          if (!e.repeat) selection.onTileClick(img, { metaKey: true, ctrlKey: false, shiftKey: false } as React.MouseEvent, undefined)
+        }
+      }}
+      onKeyUp={(e) => {
+        // no click on release: the keydown above already toggled
+        if (selection && e.key === ' ' && e.shiftKey) e.preventDefault()
       }}
     >
       {/* the dimmed input picture of the running tile stays below until the result has faded in */}
@@ -890,7 +926,8 @@ function ImageTile({
         {art ? `, ${art}` : ''}
         {variant ? `, Variante ${variant}` : ''}
         {img.favorit ? ', Favorit' : ''}
-        {img.draft ? `, mit Entwurf ${img.draft.sheet ?? ''}` : ''}: {shortPrompt(img.prompt, 80)}
+        {img.draft ? `, mit Entwurf ${img.draft.sheet ?? ''}` : ''}:{' '}
+        <span lang={promptLang(img.prompt) ?? undefined}>{shortPrompt(img.prompt, 80)}</span>
         {missing ? ' (Bilddatei fehlt)' : ''}
       </span>
       <span className="tile__meta" aria-hidden>
@@ -965,12 +1002,48 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const slow = useSlow(submitting)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [showOptions, setShowOptions] = useState(false)
+  /** The seed field dropped typed non-digits: say so under the field, not silently. */
+  const [seedDropped, setSeedDropped] = useState(false)
   const [figurenOpen, setFigurenOpen] = useState(false)
   const photo = usePhotoUpload()
   const [dragging, setDragging] = useState(false)
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  useToastClearance(wrapRef, active, firstRun)
+  const barRef = useRef<HTMLDivElement>(null)
+  // The bar is one row as long as it can be. When its controls would overflow (phone, split
+  // view, 200 % zoom) it folds step by step (`data-tight`: times, chip labels, ⌘↵); still too
+  // wide, it wraps (`data-wrap`, not observed: no loop). Nothing ever sits outside the composer.
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    if (!bar) return
+    const check = () => {
+      const was = bar.hasAttribute('data-tight')
+      // measure the unfolded row (synchronous: no paint in between)
+      bar.removeAttribute('data-wrap')
+      if (was) bar.removeAttribute('data-tight')
+      const tight = bar.scrollWidth > bar.clientWidth + 1
+      if (tight) bar.setAttribute('data-tight', '')
+      if (tight && bar.scrollWidth > bar.clientWidth + 1) bar.setAttribute('data-wrap', '')
+    }
+    check()
+    // next frame, not inside the observer: wrapping changes the bar's height (ResizeObserver loop)
+    let frame = 0
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(check)
+    })
+    resize.observe(bar)
+    // chips change (recording pill, seed summary, helper running): measure again
+    const mutate = new MutationObserver(check)
+    mutate.observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] })
+    return () => {
+      cancelAnimationFrame(frame)
+      resize.disconnect()
+      mutate.disconnect()
+    }
+  }, [])
   const draftHelper = helper.target === 'draft'
   const helperRunning = draftHelper && helper.running
   // one helper run at a time: the chat's run must not be cut off from here
@@ -1230,7 +1303,11 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         autoComplete="off"
         placeholder="Seed zufällig"
         value={draft.seed}
-        onChange={(e) => setDraft({ seed: e.target.value.replace(/[^\d]/g, '').slice(0, 10) })}
+        aria-describedby="image-seed-note"
+        onChange={(e) => {
+          setSeedDropped(/[^\d]/.test(e.target.value))
+          setDraft({ seed: e.target.value.replace(/[^\d]/g, '').slice(0, 10) })
+        }}
       />
       {draft.seed && (
         <IconButton label="Seed leeren" size="sm" onClick={() => setDraft({ seed: '' })} className="chip-seed__clear">
@@ -1265,7 +1342,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             <strong>{engineName ?? 'Bild-Engine'} nicht bereit.</strong> Neue Aufträge warten.{' '}
             <span className="composer-warn__detail">{engineProblem(engine)}</span>
           </p>
-          <button type="button" className="link-btn composer-warn__more" onClick={openEngineSettings}>
+          <button type="button" className="link-btn composer-warn__more" aria-label="Details zur Bild-Engine" onClick={openEngineSettings}>
             Details
           </button>
         </div>
@@ -1392,15 +1469,17 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             <div className="composer__opts-row">
               {compact && sizeSelect}
               {seedInput}
-              <p className="composer__opts-note">
-                Gleicher Seed, gleicher Prompt, gleiche Größe: gleiches Bild. Einen Negativ-Prompt gibt es nicht mehr, er wirkt bei
+              <p className="composer__opts-note" id="image-seed-note">
+                {seedDropped && <strong className="composer__opts-warn">Nur Ziffern. </strong>}
+                Seed = Startzahl für den Zufall. Leer lassen: jedes Mal ein neues Bild. Gleicher Seed, gleicher Prompt, gleiche
+                Größe: gleiches Bild. Einen Negativ-Prompt gibt es nicht mehr, er wirkt bei
                 diesen Modellen nicht.
               </p>
             </div>
           </div>
         )}
 
-        <div className="composer__bar composer__bar--image">
+        <div className="composer__bar composer__bar--image" ref={barRef}>
           {helperRunning ? (
             <button type="button" className="chip chip--collapse is-on" onClick={studio.cancelPromptHelper} aria-label="Verbessern abbrechen">
               <Square width={11} height={11} fill="currentColor" aria-hidden />

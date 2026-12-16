@@ -218,7 +218,7 @@ export function useStudio(): StudioValue {
 function errorText(err: unknown): string {
   if (err instanceof ApiError || err instanceof OfflineError) return err.message
   if (err instanceof Error && err.message) return err.message
-  return 'Unbekannter Fehler.'
+  return 'Etwas ist schiefgegangen. Versuch es noch einmal oder schau unter Betrieb › Letzte Fehler.'
 }
 
 export { errorText }

@@ -18,10 +18,12 @@ export function SettingsPage({
   active,
   showMenuButton,
   onOpenDrawer,
+  drawerOpen,
 }: {
   active: boolean
   showMenuButton: boolean
   onOpenDrawer: (e?: React.MouseEvent) => void
+  drawerOpen?: boolean
 }) {
   const { settings, reloadSettings, patchSettings, connection, status } = useStudio()
   const toast = useToast()
@@ -96,7 +98,13 @@ export function SettingsPage({
     <main className="pane settings" aria-label="Einstellungen" hidden={!active || undefined}>
       <header className="pane-head">
         {showMenuButton && (
-          <IconButton label="Seitenleiste öffnen" onClick={onOpenDrawer} className="pane-head__menu">
+          <IconButton
+            label="Seitenleiste öffnen"
+            onClick={onOpenDrawer}
+            className="pane-head__menu"
+            aria-expanded={drawerOpen}
+            aria-controls="sidebar"
+          >
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}

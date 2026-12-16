@@ -19,8 +19,9 @@ export class OfflineError extends Error {
 function fallbackDetail(status: number): string {
   if (status === 403 || status === 421) return 'Studio ist nur auf diesem Mac unter localhost erreichbar.'
   if (status === 404) return 'Nicht gefunden.'
-  if (status >= 500) return 'Der Server hat einen Fehler gemeldet.'
-  return `Anfrage fehlgeschlagen (${status}).`
+  if (status >= 500) return 'Studio hatte einen internen Fehler. Versuch es noch einmal; Details stehen unter Betrieb › Letzte Fehler.'
+  if (status === 409) return 'Das geht gerade nicht, weil Studio noch etwas anderes erledigt. Warte kurz und versuch es noch einmal.'
+  return `Das hat nicht geklappt (${status}). Versuch es noch einmal.`
 }
 
 async function readDetail(res: Response): Promise<string> {

@@ -63,6 +63,8 @@ export function EngineSettings() {
   const engine = status?.engine
   const label = engineName(engine)
   const tone = connection === 'offline' ? 'err' : !engine ? 'idle' : engine.ready ? 'ok' : 'warn'
+  // the state in words, not only as the dot's colour
+  const stateText = tone === 'err' ? 'nicht erreichbar' : tone === 'warn' ? 'nicht bereit' : ''
 
   // "Details" in the composer and the footer's warning open this popover
   useEffect(() => {
@@ -109,18 +111,25 @@ export function EngineSettings() {
     <div className="engine" ref={wrap}>
       <button
         type="button"
-        className="engine-row"
+        className={cx('engine-row', tone === 'err' && 'is-err')}
         aria-expanded={open}
         aria-controls={popId}
         aria-haspopup="dialog"
         onClick={() => setOpen((o) => !o)}
-        title="Bild-Engine: Zustand und Zeiten"
+        title={problem ?? 'Bild-Engine: Zustand und Zeiten'}
       >
         <span className={cx('dot', `dot--${tone}`)} aria-hidden />
         <span className="engine-row__label">
           <span className="sr-only">Bild-Engine: </span>
           {label}
+          {tone === 'ok' && <span className="sr-only">, bereit</span>}
         </span>
+        {stateText && (
+          <span className="engine-row__state">
+            <span className="sr-only">, </span>
+            {stateText}
+          </span>
+        )}
         <Info className="engine-row__icon" width={16} height={16} strokeWidth={1.75} aria-hidden />
       </button>
 

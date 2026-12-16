@@ -10,7 +10,7 @@ import type { StudioImage } from '../api/types'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import { REFINE, SIZES, approx, expectedKind, isActive } from '../lib/format'
 import { bilder } from '../lib/palette'
-import { IconButton, Kbd, MOD, Spinner, cx, useToast } from './ui'
+import { IconButton, Kbd, MOD, Spinner, cx, undoHint, useToast } from './ui'
 import { ProjektPicker } from './Projekte'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
@@ -31,8 +31,9 @@ export function useBulkActions() {
     try {
       const r = await bulkImages(ids, 'papierkorb')
       const n = r.ok.length
-      toast(n === 1 ? '1 Bild liegt im Papierkorb' : `${bilder(n)} liegen im Papierkorb`, 'neutral', {
+      toast(n === 1 ? `1 Bild liegt im Papierkorb${undoHint()}` : `${bilder(n)} liegen im Papierkorb${undoHint()}`, 'neutral', {
         label: 'Rückgängig',
+        undo: true,
         onClick: async () => {
           try {
             const back = await bulkImages(r.ok, 'wiederherstellen')
@@ -173,9 +174,14 @@ export function TileMenu({
       else
         entries.push({
           key: 'final',
-          label: runningFinal ? `Final ${runningFinal.sheet} ist beauftragt` : 'Als Final verfeinern',
+          label: 'Als Final verfeinern',
           icon: <Sparkles {...ICON} />,
-          hint: runningFinal ? undefined : <span className="menu__hint-text">~{approx(expectedKind('final-verfeinern', img.width, img.height, status))}</span>,
+          // disabled with a reason: the reason stays readable (ink-3), not faded like the label
+          hint: runningFinal ? (
+            <span className="menu__reason">Final {runningFinal.sheet} läuft</span>
+          ) : (
+            <span className="menu__hint-text">~{approx(expectedKind('final-verfeinern', img.width, img.height, status))}</span>
+          ),
           disabled: !!runningFinal,
           run: async () => {
             try {
@@ -239,8 +245,9 @@ export function TileMenu({
           try {
             await deleteImage(id)
             onTrashed([id])
-            toast(`${sheet} liegt im Papierkorb`, 'neutral', {
+            toast(`${sheet} liegt im Papierkorb${undoHint()}`, 'neutral', {
               label: 'Rückgängig',
+              undo: true,
               onClick: async () => {
                 try {
                   await restoreImage(id)

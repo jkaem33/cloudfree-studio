@@ -301,8 +301,9 @@ export function ModelPill({
         {s.sub && !compact && <span className="pill__sub">· {s.sub}</span>}
         <ChevronDown className="pill__chev" width={14} height={14} aria-hidden />
       </button>
+      {/* the chat says its own phases ("Qwen schreibt"); here only what the chat does not say */}
       <span className="sr-only" aria-live="polite">
-        {s.label}
+        {s.holder === 'image' || s.tone === 'err' ? s.label : ''}
       </span>
       {mounted && (
         <div

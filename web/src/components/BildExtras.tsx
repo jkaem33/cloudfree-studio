@@ -711,14 +711,36 @@ function FigurForm({
   onSave: () => void
   onCancel: () => void
 }) {
-  const nameOk = /^@?[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_-]{0,31}$/.test(value.name.trim())
+  const name = value.name.trim()
+  const nameOk = /^@?[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_-]{0,31}$/.test(name)
   const seedId = useId()
+  const nameId = useId()
+  const nameErrId = useId()
+  const nameRef = useRef<HTMLInputElement>(null)
+  /** Speichern was pressed: an empty name now says so too. */
+  const [tried, setTried] = useState(false)
+  // say why, not only a red border: Speichern stays pressable and leads back here
+  const nameWhy = nameOk
+    ? null
+    : !name
+      ? tried
+        ? 'Gib der Figur einen Namen.'
+        : null
+      : /\s/.test(name)
+        ? 'Ohne Leerzeichen schreiben, z. B. LenaMüller oder Lena_Müller.'
+        : !/^@?[A-Za-zÄÖÜäöüß]/.test(name)
+          ? 'Der Name muss mit einem Buchstaben beginnen.'
+          : 'Erlaubt sind Buchstaben (auch ä, ö, ü, ß), Ziffern, - und _. Akzente wie é gehen nicht.'
   return (
     <form
       className="cs-form"
       onSubmit={(e) => {
         e.preventDefault()
         if (nameOk) onSave()
+        else {
+          setTried(true)
+          nameRef.current?.focus()
+        }
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -734,19 +756,33 @@ function FigurForm({
           <span className="fig-form__photo-label">{value.bild_url ? 'Foto ändern' : 'Foto'}</span>
         </button>
         <div className="fig-form__fields">
-          <label className="cs-field">
-            <span className="field__label">Name (ohne Leerzeichen)</span>
+          <div className="cs-field">
+            <label className="field__label" htmlFor={nameId}>
+              Name (ein Wort: Buchstaben, Ziffern, - oder _)
+            </label>
             <input
-              className={cx('input', value.name && !nameOk && 'is-invalid')}
+              id={nameId}
+              ref={nameRef}
+              className={cx('input', nameWhy && 'is-invalid')}
               value={value.name}
               maxLength={33}
               autoFocus
               spellCheck={false}
               autoComplete="off"
               placeholder="Mia"
+              aria-required
+              aria-invalid={!!nameWhy || undefined}
+              aria-describedby={nameWhy ? nameErrId : undefined}
               onChange={(e) => onChange({ ...value, name: e.target.value })}
             />
-          </label>
+            {nameWhy && (
+              <p className="cs-field__hint">
+                <span className="cs-field__error" id={nameErrId}>
+                  {nameWhy}
+                </span>
+              </p>
+            )}
+          </div>
           <label className="cs-field">
             <span className="field__label">Beschreibung (englisch, kommt in den Prompt)</span>
             <textarea
@@ -801,7 +837,7 @@ function FigurForm({
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
           Abbrechen
         </button>
-        <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !nameOk}>
+        <button type="submit" className="btn btn--primary btn--sm" disabled={busy}>
           {busy && <Spinner size={13} />}
           Speichern
         </button>

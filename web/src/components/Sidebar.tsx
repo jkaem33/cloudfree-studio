@@ -47,7 +47,7 @@ interface Props {
 export function Sidebar(props: Props) {
   const { mode, drawer, showSwitch, onClose, onMode, instantSwitch, settingsOpen } = props
   return (
-    <nav className="sidebar" aria-label="Seitenleiste" tabIndex={-1}>
+    <nav id="sidebar" className="sidebar" aria-label="Seitenleiste" tabIndex={-1}>
       <div className="sidebar__top">
         <div className="brand">
           <span className="brand__mark" aria-hidden />
@@ -175,6 +175,21 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   const listLabel = chats.chatsLoaded && visible.length === 0 ? 'chats-label' : undefined
   const showSearch = chats.chatsLoaded && chats.chats.length > 0
 
+  // after a menu action the menu item is gone: focus goes back to the chat's row (⋯ or the link),
+  // or to "Neuer Chat" when the row is gone too
+  const focusChat = (id: string | null, part: 'link' | 'more' = 'more') =>
+    requestAnimationFrame(() => {
+      const row = id ? document.querySelector(`.chat-item [href="/chat/${CSS.escape(encodeURIComponent(id))}"]`)?.closest('.chat-item') : null
+      const el = row?.querySelector<HTMLElement>(part === 'link' ? '.chat-item__main' : '.chat-item__more')
+      ;(el ?? document.querySelector<HTMLElement>('.new-chat'))?.focus()
+    })
+  /** The chat that takes the place of a deleted one: the next in the list, else the one before. */
+  const neighbour = (id: string) => {
+    const order = groups.flatMap((g) => g.items)
+    const i = order.findIndex((c) => c.id === id)
+    return i < 0 ? null : (order[i + 1] ?? order[i - 1] ?? null)?.id ?? null
+  }
+
   return (
     <>
       <div className="sidebar__action">
@@ -191,18 +206,16 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
 
       {showSearch && <SearchField search={search} resultsId={resultsId} />}
 
-      {/* the date groups are the headings; the section label only frames the empty state */}
-      {listLabel && (
-        <h2 className="sidebar__label" id="chats-label">
-          Chats
-        </h2>
-      )}
+      {/* the date groups are h3 under this h2; visible only as the frame of the empty state */}
+      <h2 className={cx('sidebar__label', !listLabel && 'sr-only')} id="chats-label">
+        Chats
+      </h2>
       {search.active && showSearch ? (
-        <div className="sidebar__list" aria-label="Suchergebnisse">
+        <div className="sidebar__list" role="group" aria-label="Suchergebnisse">
           <SearchResults search={search} id={resultsId} activeId={mode === 'chat' && !settingsOpen ? chats.activeId : null} onOpen={onSelectChat} />
         </div>
       ) : (
-        <div className="sidebar__list" aria-labelledby={listLabel} aria-label={listLabel ? undefined : 'Chats'}>
+        <div className="sidebar__list" role="group" aria-labelledby="chats-label">
           {!chats.chatsLoaded && !chats.chatsError && (
             <div aria-hidden>
               {[0, 1, 2, 3, 4].map((i) => (
@@ -240,8 +253,10 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                       <RenameRow
                         key={c.id}
                         initial={c.title}
-                        onDone={async (title) => {
+                        onDone={async (title, viaKey) => {
                           setRenaming(null)
+                          // Enter or Esc: back to the chat's link (a blur keeps focus where it went)
+                          if (viaKey) focusChat(c.id, 'link')
                           if (title && title !== c.title) {
                             try {
                               await chats.rename(c.id, title)
@@ -279,6 +294,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                           } catch (err) {
                             toast(`${c.pinned ? 'Lösen' : 'Anheften'} fehlgeschlagen: ${errorText(err)}`, 'error')
                           }
+                          focusChat(c.id)
                         }}
                         onRename={() => {
                           setMenuFor(null)
@@ -307,7 +323,10 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
         title={`„${movingChat?.title || 'Neuer Chat'}“ in ein Projekt`}
         current={movingChat?.projekt_id ?? null}
         chatIds={moving ? [moving] : []}
-        onClose={() => setMoving(null)}
+        onClose={() => {
+          focusChat(moving)
+          setMoving(null)
+        }}
         onDone={(pid) => {
           if (moving) chats.setProjekt(moving, pid)
         }}
@@ -318,14 +337,20 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
         confirmLabel="Löschen"
         danger
         busy={busy}
-        onCancel={() => setDeleting(null)}
+        onCancel={() => {
+          focusChat(deleting)
+          setDeleting(null)
+        }}
         onConfirm={async () => {
           if (!deleting) return
           setBusy(true)
+          const next = neighbour(deleting)
           try {
             await chats.remove(deleting)
-            toast('Chat in den Papierkorb verschoben')
+            toast('Chat gelöscht. Eine Kopie liegt im Ordner daten/chats/papierkorb.')
+            focusChat(next)
           } catch (err) {
+            focusChat(deleting)
             toast(`Löschen fehlgeschlagen: ${errorText(err)}`, 'error')
           } finally {
             setBusy(false)
@@ -333,8 +358,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
           }
         }}
       >
-        „{deletingChat?.title || 'Neuer Chat'}“ wird in den Papierkorb von Studio verschoben (daten/chats/papierkorb) und
-        verschwindet aus der Liste.
+        „{deletingChat?.title || 'Neuer Chat'}“ verschwindet aus der Liste. Eine Kopie bleibt im Ordner daten/chats/papierkorb;
+        wiederherstellen geht nur im Finder.
       </ConfirmDialog>
     </>
   )
@@ -439,6 +464,7 @@ function ChatMenu({
   const pop = useRef<HTMLDivElement>(null)
   const toggleRef = useRef(onToggle)
   toggleRef.current = onToggle
+  const menuId = useId()
   const { mounted, closing } = usePresence(open, 120)
   const [place, setPlace] = useState<{ top: number; right: number; up: boolean } | null>(null)
 
@@ -475,6 +501,17 @@ function ChatMenu({
         onToggle(false)
         ref.current?.querySelector<HTMLButtonElement>('.chat-item__more')?.focus()
       }
+      // Tab leaves the menu from its trigger (the browser moves on from there) and closes it
+      if (e.key === 'Tab') {
+        ref.current?.querySelector<HTMLButtonElement>('.chat-item__more')?.focus()
+        onToggle(false)
+        return
+      }
+      if (e.key === 'Home' || e.key === 'End') {
+        const items = [...(pop.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])]
+        e.preventDefault()
+        ;(e.key === 'Home' ? items[0] : items[items.length - 1])?.focus()
+      }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const items = [...(pop.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])]
         const i = items.indexOf(document.activeElement as HTMLButtonElement)
@@ -506,6 +543,7 @@ function ChatMenu({
         className="chat-item__more"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         onClick={() => onToggle(!open)}
       >
         <Ellipsis width={16} height={16} aria-hidden />
@@ -514,12 +552,14 @@ function ChatMenu({
         <div
           ref={pop}
           popover="manual"
+          id={menuId}
           className={cx('pop menu menu--float', place.up && 'menu--up')}
           role="menu"
+          aria-label={`Aktionen für „${title || 'Neuer Chat'}“`}
           data-closing={closing || undefined}
           style={place.up ? { bottom: window.innerHeight - place.top, right: place.right } : { top: place.top, right: place.right }}
         >
-          <button type="button" role="menuitem" className="menu__item" onClick={onPin}>
+          <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onPin}>
             {pinned ? (
               <PinOff width={15} height={15} strokeWidth={1.75} aria-hidden />
             ) : (
@@ -527,13 +567,13 @@ function ChatMenu({
             )}{' '}
             {pinned ? 'Nicht mehr anheften' : 'Anheften'}
           </button>
-          <button type="button" role="menuitem" className="menu__item" onClick={onRename}>
+          <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onRename}>
             <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /> Umbenennen
           </button>
-          <button type="button" role="menuitem" className="menu__item" onClick={onProject}>
+          <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onProject}>
             <FolderInput width={15} height={15} strokeWidth={1.75} aria-hidden /> In ein Projekt …
           </button>
-          <button type="button" role="menuitem" className="menu__item menu__item--danger" onClick={onDelete}>
+          <button type="button" role="menuitem" tabIndex={-1} className="menu__item menu__item--danger" onClick={onDelete}>
             <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden /> Löschen …
           </button>
         </div>
@@ -542,7 +582,7 @@ function ChatMenu({
   )
 }
 
-function RenameRow({ initial, onDone }: { initial: string; onDone: (title: string | null) => void }) {
+function RenameRow({ initial, onDone }: { initial: string; onDone: (title: string | null, viaKey: boolean) => void }) {
   const [value, setValue] = useState(initial)
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -562,13 +602,13 @@ function RenameRow({ initial, onDone }: { initial: string; onDone: (title: strin
         maxLength={80}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') onDone(value.trim())
+          if (e.key === 'Enter') onDone(value.trim(), true)
           if (e.key === 'Escape') {
             e.stopPropagation()
-            onDone(null)
+            onDone(null, true)
           }
         }}
-        onBlur={() => onDone(value.trim())}
+        onBlur={() => onDone(value.trim(), false)}
       />
     </div>
   )

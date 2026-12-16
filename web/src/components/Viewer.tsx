@@ -4,10 +4,11 @@ import type { StudioImage } from '../api/types'
 import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import { MODEL_LABEL, PRESET_LABEL, REFINE, SIZES, artLabel, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
+import { promptLang } from '../lib/promptTools'
 import { StarRating, variantLabel } from './BildExtras'
 import { ImageDescription } from './Wissen'
 import { CompareOverlay, DownloadMenu, EditPanel, FinalAction, MaskCanvas, UpscaleMenu, type FinalHandle, type MaskHandle } from './ViewerTools'
-import { IconButton, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useToast, useToastHost } from './ui'
+import { IconButton, PHONE_QUERY, Spinner, copyText, cx, undoHint, useAnnounce, useMediaQuery, useToast, useToastHost } from './ui'
 
 interface Props {
   list: StudioImage[]
@@ -79,6 +80,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   }
   const [variantsBusy, setVariantsBusy] = useState(false)
   const [copied, setCopied] = useState<'prompt' | 'negative' | 'seed' | null>(null)
+  const announce = useAnnounce()
   /** "Ändern …" panel, painting a mask, comparing draft and Final (V). */
   const [editOpen, setEditOpen] = useState(false)
   const [masking, setMasking] = useState(false)
@@ -117,6 +119,11 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const enterFrom = useRef<number>(0)
   const outAnim = useRef<Animation | null>(null)
   const img = list[index]
+  /** The image on screen: closing returns focus to its tile in the feed. */
+  const shownIdRef = useRef(img?.id)
+  useEffect(() => {
+    shownIdRef.current = img?.id
+  }, [img?.id])
   // toasts render inside this modal while it is open (otherwise they sit behind it)
   useToastHost(dialog)
 
@@ -139,7 +146,24 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
         p.animate([{ opacity: 0, transform: 'scale(0.98)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE })
       }
     }
-    return () => prev?.focus?.()
+    // close the modal first: while it is open the rest of the page is inert and focus() is lost.
+    // Focus goes to the tile of the image shown last (after ← → that is not the opener), else back.
+    return () => {
+      if (d?.open) d.close()
+      const id = shownIdRef.current
+      const found = id ? document.querySelector<HTMLElement>(`.feed [data-image-id="${CSS.escape(id)}"]`) : null
+      // only a visible feed (opened from a storyboard or the chat, the gallery pane is hidden)
+      const tile = found && found.getClientRects().length > 0 ? found : null
+      const target = tile ?? (prev?.isConnected ? prev : null)
+      tile?.scrollIntoView({ block: 'nearest' })
+      requestAnimationFrame(() => {
+        // something else took focus meanwhile ("Prompt übernehmen" focuses the prompt): leave it.
+        // The opener itself does not count: closing a modal <dialog> hands focus back to it.
+        const now = document.activeElement
+        if (now && now !== document.body && now !== prev) return
+        target?.focus({ preventScroll: true })
+      })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -583,6 +607,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
 
   const doCopy = async (what: 'prompt' | 'negative' | 'seed', text: string) => {
     if (await copyText(text)) {
+      announce(what === 'prompt' ? 'Prompt kopiert' : what === 'negative' ? 'Negativ-Prompt kopiert' : 'Seed kopiert')
       setCopied(what)
       window.setTimeout(() => setCopied(null), 1500)
     }
@@ -604,8 +629,9 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       await deleteImage(img.id)
       const id = img.id
       const sheet = img.sheet ?? 'Bild'
-      toast(`${sheet} liegt im Papierkorb`, 'neutral', {
+      toast(`${sheet} liegt im Papierkorb${undoHint()}`, 'neutral', {
         label: 'Rückgängig',
+        undo: true,
         onClick: async () => {
           try {
             await restoreImage(id)
@@ -792,7 +818,9 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   key={img.id}
                   ref={full}
                   src={imageUrl(img)}
-                  alt={shortPrompt(img.prompt, 140)}
+                  // the German description when Studio wrote one, else the prompt in its own language
+                  alt={img.beschreibung || shortPrompt(img.prompt, 140)}
+                  lang={img.beschreibung ? undefined : (promptLang(img.prompt) ?? undefined)}
                   className={cx('viewer__img', loaded && 'is-loaded')}
                   onLoad={() => setLoaded(true)}
                   onError={() => setFailed(true)}
@@ -911,11 +939,14 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                 <span className="viewer__label">Prompt</span>
                 <button type="button" className="link-btn" onClick={() => doCopy('prompt', img.prompt)}>
                   {copied === 'prompt' ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
+                  <span className="sr-only">Prompt </span>
                   {copied === 'prompt' ? 'Kopiert' : 'Kopieren'}
                 </button>
               </div>
               {img.anweisung && <p className="viewer__instruction">Anweisung: {img.anweisung}</p>}
-              <p className={cx('viewer__prompt', longPrompt && !promptOpen && 'is-clamped')}>{img.prompt}</p>
+              <p className={cx('viewer__prompt', longPrompt && !promptOpen && 'is-clamped')} lang={promptLang(img.prompt) ?? undefined}>
+                {img.prompt}
+              </p>
               {longPrompt && (
                 <button
                   type="button"
@@ -932,10 +963,13 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                     <span className="viewer__label">Negativ-Prompt</span>
                     <button type="button" className="link-btn" onClick={() => doCopy('negative', img.negative_prompt ?? '')}>
                       {copied === 'negative' ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
+                      <span className="sr-only">Negativ-Prompt </span>
                       {copied === 'negative' ? 'Kopiert' : 'Kopieren'}
                     </button>
                   </div>
-                  <p className="viewer__prompt viewer__prompt--neg is-clamped">{img.negative_prompt}</p>
+                  <p className="viewer__prompt viewer__prompt--neg is-clamped" lang={promptLang(img.negative_prompt) ?? undefined}>
+                    {img.negative_prompt}
+                  </p>
                 </>
               )}
             </div>
@@ -946,8 +980,15 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               <div>
                 <dt>Seed</dt>
                 <dd>
-                  <button type="button" className="specs__copy" onClick={() => doCopy('seed', String(img.seed))} title="Seed kopieren">
+                  <button
+                    type="button"
+                    className="specs__copy"
+                    onClick={() => doCopy('seed', String(img.seed))}
+                    title="Seed kopieren"
+                  >
+                    <span className="sr-only">Seed </span>
                     {img.seed}
+                    <span className="sr-only"> kopieren</span>
                     {copied === 'seed' ? <Check width={12} height={12} aria-hidden /> : <Copy width={12} height={12} aria-hidden />}
                   </button>
                 </dd>
@@ -990,7 +1031,9 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               {img.strength != null && img.art !== 'hochskalieren' && (
                 <div>
                   <dt>Stärke</dt>
-                  <dd>{strengthText(img.strength)}</dd>
+                  <dd>
+                    {strengthText(img.strength)} <span className="specs__sub">(0 = wie der Entwurf, 1 = ganz neu)</span>
+                  </dd>
                 </div>
               )}
               {img.figuren && img.figuren.length > 0 && (

@@ -141,7 +141,11 @@ export function ProjektTag({ projekt }: { projekt: Projekt | null }) {
       title={projekt.stil ? `Projekt „${projekt.name}“ · Bildstil: ${projekt.stil}` : `Projekt „${projekt.name}“`}
     >
       <FolderOpen width={13} height={13} strokeWidth={1.75} aria-hidden />
-      <span className="projekt-tag__name">{projekt.name}</span>
+      <span className="projekt-tag__name">
+        <span className="sr-only">Projekt: </span>
+        {projekt.name}
+        {projekt.stil && <span className="sr-only">, Bildstil: {projekt.stil}</span>}
+      </span>
     </span>
   )
 }

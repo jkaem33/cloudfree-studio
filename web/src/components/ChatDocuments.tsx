@@ -142,6 +142,8 @@ export function ComposerDocs({ drafts, onRemove }: { drafts: DocDraft[]; onRemov
               <span className="doc-chip__meta" role={d.state === 'error' ? 'alert' : undefined}>
                 {d.state === 'uploading' ? 'Text wird gelesen …' : d.state === 'error' ? d.error : docLine(d.doc!)}
               </span>
+              {/* the reason is also in the title; that one only shows on hover */}
+              {cut && <span className="sr-only">. {CUT_WHY}</span>}
             </span>
             <IconButton
               label={`${d.name} entfernen`}
