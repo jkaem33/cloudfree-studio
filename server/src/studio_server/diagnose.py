@@ -1,0 +1,164 @@
+"""Diagnose: Versionen und Messwerte (Zeit bis zum ersten Token, s/Schritt).
+
+Gespeichert wird nur, was keine Inhalte verrät: Zahlen, Zeitpunkte, Preset und
+Blattnummer. Keine Prompts, keine Chat-Texte, keine Geheimnisse. Datei:
+`daten/messwerte.json` (die letzten 20 Werte je Art).
+"""
+
+from __future__ import annotations
+
+import logging
+import platform
+import statistics
+import subprocess
+from importlib import metadata
+from pathlib import Path
+from typing import Any
+
+from .storage import now_iso, read_json, write_json
+
+log = logging.getLogger("studio.diagnose")
+
+KEEP = 20
+
+PACKAGES = (
+    ("studio-server", "Studio"),
+    ("mlx", "MLX"),
+    ("mlx-lm", "mlx-lm"),
+    ("mlx-vlm", "mlx-vlm"),
+    ("fastapi", "FastAPI"),
+    ("uvicorn", "uvicorn"),
+)
+
+
+def _version(dist: str) -> str | None:
+    try:
+        return metadata.version(dist)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def _chip() -> str | None:
+    try:
+        out = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
+_VERSIONS: list[dict[str, str]] | None = None
+
+
+def versions() -> list[dict[str, str]]:
+    """Programmversionen (einmal pro Serverlauf ermittelt)."""
+    global _VERSIONS
+    if _VERSIONS is None:
+        items: list[dict[str, str]] = []
+        for dist, name in PACKAGES:
+            v = _version(dist)
+            if v:
+                items.append({"name": name, "version": v})
+        items.append({"name": "Python", "version": platform.python_version()})
+        mac = platform.mac_ver()[0]
+        if mac:
+            items.append({"name": "macOS", "version": mac})
+        chip = _chip()
+        if chip:
+            items.append({"name": "Chip", "version": chip})
+        _VERSIONS = items
+    return list(_VERSIONS)
+
+
+def _median(values: list[float]) -> float | None:
+    return round(statistics.median(values), 2) if values else None
+
+
+class Metrics:
+    """Messwerte der letzten Chat-Antworten und Renders."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        raw = read_json(self.path, {})
+        raw = raw if isinstance(raw, dict) else {}
+        chat = raw.get("chat")
+        render = raw.get("render")
+        self.chat: list[dict[str, Any]] = [c for c in chat if isinstance(c, dict)][-KEEP:] if isinstance(chat, list) else []
+        self.render: dict[str, list[dict[str, Any]]] = {}
+        if isinstance(render, dict):
+            for key, runs in render.items():
+                if isinstance(key, str) and isinstance(runs, list):
+                    self.render[key] = [r for r in runs if isinstance(r, dict)][-KEEP:]
+
+    def _save(self) -> None:
+        try:
+            write_json(self.path, {"chat": self.chat, "render": self.render})
+        except OSError:
+            log.warning("messwerte.json konnte nicht geschrieben werden")
+
+    def record_chat(self, stats: dict[str, Any]) -> None:
+        """Nach einer Chat-Antwort: nur Zahlen übernehmen."""
+        ttft = stats.get("first_token_seconds")
+        if not isinstance(ttft, (int, float)):
+            return
+        entry = {
+            "at": now_iso(),
+            "first_token_seconds": round(float(ttft), 2),
+            "tokens_per_second": _num(stats.get("tokens_per_second")),
+            "prompt_tokens": _int(stats.get("prompt_tokens")),
+            "tokens": _int(stats.get("tokens")),
+            "loaded": bool(stats.get("loaded_model")),
+            # Bei „loaded“ ist die Ladezeit im ersten Token schon enthalten
+            "load_seconds": _num(stats.get("load_seconds")),
+        }
+        self.chat = (self.chat + [entry])[-KEEP:]
+        self._save()
+
+    def record_render(self, *, preset: str, seconds: float, steps: int, seconds_per_step: float | None, sheet: str | None) -> None:
+        entry = {
+            "at": now_iso(),
+            "sheet": sheet,
+            "seconds": round(float(seconds), 1),
+            "steps": int(steps),
+            "seconds_per_step": round(float(seconds_per_step), 2) if seconds_per_step else None,
+        }
+        runs = self.render.setdefault(preset, [])
+        runs.append(entry)
+        self.render[preset] = runs[-KEEP:]
+        self._save()
+
+    def view(self) -> dict[str, Any]:
+        warm = [c["first_token_seconds"] for c in self.chat if not c.get("loaded")]
+        cold = [c["first_token_seconds"] for c in self.chat if c.get("loaded")]
+        tps = [c["tokens_per_second"] for c in self.chat if isinstance(c.get("tokens_per_second"), (int, float))]
+        last_chat = self.chat[-1] if self.chat else None
+        render: dict[str, Any] = {}
+        for preset, runs in self.render.items():
+            rates = [r["seconds_per_step"] for r in runs if isinstance(r.get("seconds_per_step"), (int, float))]
+            render[preset] = {
+                "count": len(runs),
+                "last": runs[-1] if runs else None,
+                "median_seconds": _median([r["seconds"] for r in runs if isinstance(r.get("seconds"), (int, float))]),
+                "median_seconds_per_step": _median(rates),
+            }
+        return {
+            "chat": {
+                "count": len(self.chat),
+                "last": last_chat,
+                # ohne Laden des Modells (das misst die Diagnose getrennt)
+                "median_first_token_seconds": _median(warm),
+                "median_first_token_seconds_with_load": _median(cold),
+                "median_tokens_per_second": _median(tps),
+            },
+            "render": render,
+        }
+
+
+def _num(v: Any) -> float | None:
+    return round(float(v), 1) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _int(v: Any) -> int | None:
+    return int(v) if isinstance(v, int) and not isinstance(v, bool) else None

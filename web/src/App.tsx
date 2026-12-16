@@ -1,63 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus, MessageSquare } from 'lucide-react'
-import { api, ApiError, OfflineError, onUnauthorized } from './api/client'
+import { api } from './api/client'
 import type { StudioImage } from './api/types'
 import { StudioProvider, useStudio } from './state/studio'
+import { AkkuFinalDialog } from './components/Betrieb'
 import { useChats } from './state/chats'
 import { filterImages, isActive, type GalleryFilter } from './lib/format'
 import { Sidebar, type Mode } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
 import { Viewer } from './components/Viewer'
-import { Login } from './components/Login'
-import { ENGINE_SETTINGS_EVENT, PHONE_QUERY, Spinner, ToastProvider, cx, useMediaQuery, useToast } from './components/ui'
+import { ENGINE_SETTINGS_EVENT, PHONE_QUERY, ToastProvider, cx, useMediaQuery, useToast } from './components/ui'
 
-type Gate = 'checking' | 'ok' | 'login'
-
+/** Studio runs only on this Mac (127.0.0.1/::1): no login, the app starts right away. */
 export default function App() {
-  const [gate, setGate] = useState<Gate>('checking')
-  const [generation, setGeneration] = useState(0)
-
-  const check = useCallback(async () => {
-    try {
-      const s = await api.session()
-      setGate(s.authenticated || s.local ? 'ok' : 'login')
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setGate('login')
-      // Offline or an older server without /api/session: show the app; it renders offline states.
-      else if (err instanceof OfflineError || err instanceof ApiError) setGate('ok')
-      else setGate('ok')
-    }
-  }, [])
-
-  useEffect(() => {
-    check()
-  }, [check])
-
-  useEffect(() => onUnauthorized(() => setGate('login')), [])
-
-  if (gate === 'checking')
-    return (
-      <div className="boot" aria-busy="true">
-        <span className="brand__mark brand__mark--lg" aria-hidden />
-        <Spinner size={18} label="Studio wird geladen" />
-      </div>
-    )
-
-  if (gate === 'login')
-    return (
-      <Login
-        onSuccess={() => {
-          setGeneration((g) => g + 1)
-          setGate('ok')
-        }}
-      />
-    )
-
   return (
     <ToastProvider>
-      <StudioProvider enabled key={generation}>
+      <StudioProvider enabled>
         <Shell />
+        <AkkuFinalDialog />
       </StudioProvider>
     </ToastProvider>
   )

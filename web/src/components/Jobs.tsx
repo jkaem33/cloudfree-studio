@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, CircleAlert, RotateCw, X } from 'lucide-react'
+import { ChevronDown, CircleAlert, MoonStar, RotateCw, X } from 'lucide-react'
 import { ApiError } from '../api/client'
 import type { Job } from '../api/types'
 import { errorText, useStudio, type TrackedJob } from '../state/studio'
@@ -24,9 +24,11 @@ import { ConfirmDialog, IconButton, Spinner, copyText, cx, useNow, useToast } fr
 export function useActiveJobs() {
   const { jobs } = useStudio()
   const active = jobs.filter((t) => isActive(t.job))
+  const waiting = active.filter((t) => t.job.state === 'wartet')
   return {
     running: active.filter((t) => t.job.state !== 'wartet'),
-    waiting: active.filter((t) => t.job.state === 'wartet'),
+    // "Später rechnen" goes last: it only starts when nothing else waits
+    waiting: [...waiting.filter((t) => !t.job.spaeter), ...waiting.filter((t) => t.job.spaeter)],
   }
 }
 
@@ -239,11 +241,17 @@ export function WaitingRow({ tracked, position }: { tracked: TrackedJob; positio
   const engine = status?.engine
   const engineDown = engine ? !engine.ready : false
   // short on purpose: the composer warning and the footer already say which engine and why
+  const hold = job.hold ?? null
   const line = engineDown
     ? 'Engine pausiert'
-    : job.note
-      ? job.note
-      : `Platz ${position} · ~${approx(est)}`
+    : hold
+      ? hold
+      : job.note
+        ? job.note
+        : job.spaeter
+          ? 'Später rechnen'
+          : `Platz ${position} · ~${approx(est)}`
+  const waitTone = engineDown || !!job.note || (!!hold && job.hold_kind !== 'spaeter')
   return (
     <div className="qrow" role="group" aria-label={`${job.sheet} wartet: ${shortPrompt(job.prompt, 80)}`}>
       <span className={cx('tag', job.preset === 'final' && 'tag--final')}>{PRESET_LABEL[job.preset]}</span>
@@ -251,11 +259,12 @@ export function WaitingRow({ tracked, position }: { tracked: TrackedJob; positio
         <span className="qrow__prompt" title={job.prompt}>
           {job.prompt}
         </span>
-        <span className={cx('qrow__meta', (engineDown || job.note) && 'qrow__meta--wait')} title={engineDown ? `${engineName(engine)} nicht bereit` : (job.note ?? undefined)}>
+        <span className={cx('qrow__meta', waitTone && 'qrow__meta--wait')} title={engineDown ? `${engineName(engine)} nicht bereit` : (hold ?? job.note ?? undefined)}>
           <span className="qrow__sheet">{job.sheet}</span>
           <span className="qrow__line"> · {line}</span>
         </span>
       </span>
+      {job.preset === 'final' && !tracked.optimistic && <LaterToggle job={job} />}
       {tracked.optimistic ? (
         <span className="tile__dismiss tile__dismiss--idle qrow__x" aria-hidden>
           <Spinner size={14} />
@@ -264,6 +273,40 @@ export function WaitingRow({ tracked, position }: { tracked: TrackedJob; positio
         <CancelJob job={job} className="qrow__x" />
       )}
     </div>
+  )
+}
+
+/**
+ * "Später rechnen" for a waiting Final: it then starts only when nothing else waits, on
+ * power, after a cool-down. Pressed again, it goes back into the normal queue.
+ */
+function LaterToggle({ job }: { job: Job }) {
+  const { setJobLater } = useStudio()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const on = !!job.spaeter
+  const label = on ? `${job.sheet} jetzt einreihen` : `${job.sheet} später rechnen (am Netzteil)`
+  return (
+    <IconButton
+      label={label}
+      title={on ? 'Wieder normal einreihen' : 'Später rechnen: am Netzteil, wenn nichts anderes wartet'}
+      size="sm"
+      className={cx('qrow__later', on && 'is-on')}
+      aria-pressed={on}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true)
+        try {
+          await setJobLater(job.id, on ? null : 'netzteil')
+        } catch (err) {
+          toast(errorText(err), 'error')
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <MoonStar width={15} height={15} strokeWidth={1.75} aria-hidden />
+    </IconButton>
   )
 }
 

@@ -5,15 +5,24 @@ Queue. Der SSE-Stream liest nur daraus. So läuft eine Chat-Antwort weiter und
 wird gespeichert, auch wenn die Verbindung abreißt (z. B. iPhone gesperrt);
 der Stop-Knopf (`POST /api/chats/{id}/stop`) beendet sie nach dem nächsten Token.
 Der Prompt-Helfer speichert nichts und stoppt deshalb, wenn der Client geht.
+
+Fortsetzen: Jede Antwort führt ein nummeriertes Ereignisprotokoll (SSE-`id`
+„<lauf>-<n>“). Reißt die Verbindung ab (Mac schläft, Tab lädt neu, Safari im
+Hintergrund), holt `GET /api/chats/{id}/stream?run=<lauf>&after=<n>` genau die
+fehlenden Ereignisse nach und hängt sich danach an den Live-Text. Beendete
+Antworten bleiben dafür noch `RESUME_KEEP_SECONDS` lang abrufbar.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 import threading
+import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, ContextManager
 
 from .chats import ChatStore
 from .config import MODEL_NAME
@@ -22,6 +31,30 @@ from .llm import PROMPT_HELPER_SYSTEM, LLMService
 from .workbench import Holder, Workbench
 
 WAITING_REFRESH_SECONDS = 5.0
+# So oft wird eine entstehende Chat-Antwort gesichert (Absturz: „Abgebrochen“)
+PARTIAL_SAVE_SECONDS = 3.0
+# So lange lässt sich eine beendete Antwort noch fortsetzen (Ereignisse bis „done“)
+RESUME_KEEP_SECONDS = 300.0
+
+log = logging.getLogger("studio.assistant")
+
+
+class RunReader:
+    """Liest das Ereignisprotokoll eines Laufs der Reihe nach (wie eine Queue).
+
+    `get()` liefert `(event, data)` und `None`, wenn der Lauf zu Ende ist. Für Tests
+    und interne Leser; der SSE-Stream nutzt `Run.follow()`.
+    """
+
+    def __init__(self, run: "Run", after: int = 0) -> None:
+        self._it = run.follow(after)
+
+    async def get(self) -> tuple[str, dict[str, Any]] | None:
+        try:
+            _seq, event, data = await self._it.__anext__()
+        except StopAsyncIteration:
+            return None
+        return event, data
 
 
 @dataclass
@@ -33,22 +66,55 @@ class Run:
     # Gleiches Signal für die Event-Loop: weckt eine Antwort, die noch auf die
     # Werkbank oder auf das Laden des Modells wartet.
     stop_async: asyncio.Event = field(default_factory=asyncio.Event)
-    queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    # Nummeriertes Protokoll: Eintrag i hat die Nummer i + 1
+    events: list[tuple[int, str, dict[str, Any]]] = field(default_factory=list)
+    _changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    _reader: RunReader | None = field(default=None, repr=False)
     task: asyncio.Task | None = None
     # "waiting" (auf die Werkbank) -> "loading" (Modell) -> "generating"
     phase: str = "waiting"
     finished: bool = False
+    finished_at: float | None = None
     closed: bool = False
+
+    @property
+    def last_seq(self) -> int:
+        return len(self.events)
 
     def emit(self, event: str, data: dict[str, Any]) -> None:
         if not self.closed:
-            self.queue.put_nowait((event, data))
+            self.events.append((len(self.events) + 1, event, data))
+            self._wake()
 
     def close(self) -> None:
         """Stream beenden (der Client bekommt danach nichts mehr)."""
         if not self.closed:
             self.closed = True
-            self.queue.put_nowait(None)
+            self._wake()
+
+    def _wake(self) -> None:
+        # Alle wartenden Leser wecken; neue Leser warten auf ein frisches Event
+        changed, self._changed = self._changed, asyncio.Event()
+        changed.set()
+
+    async def follow(self, after: int = 0) -> AsyncIterator[tuple[int, str, dict[str, Any]]]:
+        """Ereignisse mit Nummer > `after`, danach live, bis der Lauf endet."""
+        i = max(0, after)
+        while True:
+            changed = self._changed
+            while i < len(self.events):
+                yield self.events[i]
+                i += 1
+            if self.closed:
+                return
+            await changed.wait()
+
+    @property
+    def queue(self) -> RunReader:
+        """Standard-Leser von Anfang an (für Tests: `await run.queue.get()`)."""
+        if self._reader is None:
+            self._reader = RunReader(self)
+        return self._reader
 
     def request_stop(self) -> None:
         self.stop.set()
@@ -62,7 +128,13 @@ class AssistantError(Exception):
         self.detail = detail
 
 
+class LoadBlocked(Exception):
+    """Qwen darf gerade nicht geladen werden (z. B. Engine-Prüfung läuft)."""
+
+
 def _german_error(exc: BaseException) -> str:
+    if isinstance(exc, LoadBlocked):
+        return str(exc)
     if isinstance(exc, FileNotFoundError):
         return f"Textmodell nicht gefunden. {exc}"
     if isinstance(exc, MemoryError):
@@ -77,15 +149,60 @@ class Assistant:
         llm: LLMService,
         workbench: Workbench,
         chats: ChatStore,
+        keep_awake: Callable[[str], ContextManager[Any]] | None = None,
+        on_stats: Callable[[str, dict[str, Any]], None] | None = None,
+        partial_save_seconds: float = PARTIAL_SAVE_SECONDS,
+        load_gate: Callable[[], str | None] | None = None,
     ) -> None:
         self.llm = llm
+        # Grund, warum Qwen gerade nicht laden darf (scripts/engine-pruefen.sh rechnet), sonst None
+        self.load_gate = load_gate
         self.workbench = workbench
         self.chats = chats
+        # Mac wach halten, solange eine Antwort entsteht (caffeinate)
+        self.keep_awake = keep_awake
+        # Messwerte (Zeit bis zum ersten Token …) an die Diagnose
+        self.on_stats = on_stats
+        self.partial_save_seconds = partial_save_seconds
         self.chat_runs: dict[str, Run] = {}
+        # Beendete Chat-Läufe (nach Lauf-ID), noch kurz fortsetzbar
+        self._recent: dict[str, Run] = {}
+        self.resume_keep_seconds = RESUME_KEEP_SECONDS
         self._tasks: set[asyncio.Task] = set()
 
     def is_generating(self, chat_id: str) -> bool:
         return chat_id in self.chat_runs
+
+    def find_run(self, chat_id: str, run_id: str | None = None) -> Run | None:
+        """Lauf zum Fortsetzen: der laufende oder ein eben beendeter dieses Chats.
+
+        Mit `run_id` nur genau dieser Lauf (eine neuere Antwort im selben Chat ist
+        für den Client eine andere Antwort und wird nicht stillschweigend untergeschoben).
+        """
+        self._prune_recent()
+        live = self.chat_runs.get(chat_id)
+        if run_id is not None:
+            if live is not None and live.id == run_id:
+                return live
+            run = self._recent.get(run_id)
+            return run if run is not None and run.chat_id == chat_id else None
+        if live is not None:
+            return live
+        done = [r for r in self._recent.values() if r.chat_id == chat_id]
+        return max(done, key=lambda r: r.finished_at or 0.0) if done else None
+
+    def _remember(self, run: Run) -> None:
+        if run.kind != "chat" or run.chat_id is None:
+            return
+        run.finished_at = time.monotonic()
+        self._recent[run.id] = run
+        self._prune_recent()
+
+    def _prune_recent(self) -> None:
+        now = time.monotonic()
+        for rid, run in list(self._recent.items()):
+            if run.finished_at is not None and now - run.finished_at > self.resume_keep_seconds:
+                del self._recent[rid]
 
     # ---- Start ------------------------------------------------------------
     def start_chat(self, chat_id: str, content: str, thinking: bool) -> Run:
@@ -95,7 +212,25 @@ class Assistant:
         if chat is None:
             raise AssistantError(404, "Chat nicht gefunden.")
         self.chats.append(chat_id, {"role": "user", "content": content, "thinking_requested": thinking})
-        chat = self.chats.get(chat_id) or chat
+        return self._start_chat_run(chat_id, thinking)
+
+    def start_regenerate(self, chat_id: str, thinking: bool | None = None) -> Run:
+        """„Neu erzeugen“: Antworten nach der letzten eigenen Nachricht ersetzen."""
+        if chat_id in self.chat_runs:
+            raise AssistantError(409, "In diesem Chat läuft bereits eine Antwort.")
+        if self.chats.get(chat_id) is None:
+            raise AssistantError(404, "Chat nicht gefunden.")
+        last_user = self.chats.truncate_after_last_user(chat_id)
+        if last_user is None:
+            raise AssistantError(409, "In diesem Chat gibt es noch keine Frage, die sich neu beantworten ließe.")
+        if thinking is None:
+            thinking = bool(last_user.get("thinking_requested"))
+        return self._start_chat_run(chat_id, thinking)
+
+    def _start_chat_run(self, chat_id: str, thinking: bool) -> Run:
+        chat = self.chats.get(chat_id)
+        if chat is None:
+            raise AssistantError(404, "Chat nicht gefunden.")
         messages = [
             {"role": m["role"], "content": m["content"]}
             for m in chat["messages"]
@@ -103,23 +238,57 @@ class Assistant:
         ]
         run = Run(kind="chat", chat_id=chat_id)
         self.chat_runs[chat_id] = run
+        partial_id: str | None = None
+
+        def save_partial(answer: str, thought: str) -> None:
+            """Teilantwort sichern; nach einem Absturz steht sie als „Abgebrochen“ da."""
+            nonlocal partial_id
+            if not answer.strip() and not thought.strip():
+                return
+            try:
+                if partial_id is None:
+                    msg = self.chats.append(
+                        chat_id,
+                        {"role": "assistant", "content": answer, "thinking": thought or None, "partial": True},
+                    )
+                    partial_id = msg["id"] if msg else None
+                else:
+                    self.chats.update_message(chat_id, partial_id, {"content": answer, "thinking": thought or None})
+            except OSError:
+                log.exception("Teilantwort konnte nicht gespeichert werden")
+
+        def interrupted(answer: str, thought: str, error: str | None) -> None:
+            """Antwort brach ab (Fehler, Server endet): Teil behalten und markieren."""
+            save_partial(answer, thought)
+            if partial_id is None:
+                return
+            patch: dict[str, Any] = {"interrupted": True}
+            if error:
+                patch["error"] = error
+            try:
+                self.chats.update_message(chat_id, partial_id, patch, drop=("partial",))
+            except OSError:
+                log.exception("Abgebrochene Antwort konnte nicht markiert werden")
 
         def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
+            fields = {
+                "content": answer,
+                "thinking": thought or None,
+                "stats": stats,
+                "stopped": stats.get("finish_reason") == "stopped",
+            }
             if not answer and not thought:
+                if partial_id is not None:
+                    self.chats.remove_message(chat_id, partial_id)
                 return {"message": None}
-            msg = self.chats.append(
-                chat_id,
-                {
-                    "role": "assistant",
-                    "content": answer,
-                    "thinking": thought or None,
-                    "stats": stats,
-                    "stopped": stats.get("finish_reason") == "stopped",
-                },
-            )
+            if partial_id is not None:
+                msg = self.chats.update_message(chat_id, partial_id, fields, drop=("partial", "interrupted"))
+                if msg is not None:
+                    return {"message": msg}
+            msg = self.chats.append(chat_id, {"role": "assistant", **fields})
             return {"message": msg}
 
-        self._spawn(run, messages, thinking, finish)
+        self._spawn(run, messages, thinking, finish, save_partial=save_partial, interrupted=interrupted)
         return run
 
     def start_prompt_helper(self, idea: str) -> Run:
@@ -157,12 +326,21 @@ class Assistant:
                 pass
 
     # ---- Ablauf -----------------------------------------------------------
-    def _spawn(self, run: Run, messages, thinking: bool, finish: Callable[..., dict[str, Any]]) -> None:
+    def _spawn(
+        self,
+        run: Run,
+        messages,
+        thinking: bool,
+        finish: Callable[..., dict[str, Any]],
+        *,
+        save_partial: Callable[[str, str], None] | None = None,
+        interrupted: Callable[[str, str, str | None], None] | None = None,
+    ) -> None:
         # Modell ab sofort für diese Antwort halten (auch während sie auf die Werkbank
         # wartet), bis die Aufgabe endet: so lange kein Entladen nach Leerlauf oder per Knopf.
         hold = self.llm.in_use()
         hold.__enter__()
-        task = asyncio.create_task(self._run(run, messages, thinking, finish))
+        task = asyncio.create_task(self._run(run, messages, thinking, finish, save_partial, interrupted))
         run.task = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -199,11 +377,16 @@ class Assistant:
         # Sperre kam an, bevor der Abbruch wirkte: weiterreichen
         self.workbench.release()
 
-    async def _run(self, run: Run, messages, thinking: bool, finish) -> None:
+    async def _run(self, run: Run, messages, thinking: bool, finish, save_partial=None, interrupted=None) -> None:
         holder = Holder(kind="text", label="Eine andere Antwort wird gerade erzeugt.")
         refresher: asyncio.Task | None = None
         acquired = False
         loader: asyncio.Future | None = None
+        awake = ExitStack()
+        answer: list[str] = []
+        thought: list[str] = []
+        loaded_now = False
+        load_seconds = 0.0
 
         def waiting_event(info: dict[str, Any]) -> dict[str, Any]:
             reason = info.get("reason") or "Wartet, bis der Bildauftrag fertig ist."
@@ -234,7 +417,17 @@ class Assistant:
             if not acquired or run.stop.is_set():
                 end_stopped()
                 return
+            if self.keep_awake is not None:
+                try:
+                    awake.enter_context(self.keep_awake(run.kind))
+                except Exception:  # noqa: BLE001 - Wachhalten ist Kür
+                    log.exception("caffeinate für die Antwort fehlgeschlagen")
             if not self.llm.loaded:
+                blocked = self.load_gate() if self.load_gate is not None else None
+                if blocked:
+                    raise LoadBlocked(blocked)
+                loaded_now = True
+                load_started = time.monotonic()
                 run.phase = "loading"
                 run.emit("loading", {"model": MODEL_NAME})
                 loader = asyncio.ensure_future(self.llm.ensure_loaded())
@@ -255,30 +448,54 @@ class Assistant:
                         pass
                     return
                 loader.result()
+                load_seconds = time.monotonic() - load_started
             if run.stop.is_set():
                 end_stopped()
                 return
             run.phase = "generating"
-            answer: list[str] = []
-            thought: list[str] = []
             stats: dict[str, Any] = {}
+            last_save = time.monotonic()
+            dirty = False
             async for kind, data in self.llm.generate(messages, thinking, run.stop):
                 if kind == "thinking":
                     thought.append(data)
                     run.emit("thinking", {"text": data})
+                    dirty = True
                 elif kind == "token":
                     answer.append(data)
                     run.emit("token", {"text": data})
+                    dirty = True
                 elif kind == "stats":
                     stats = data
+                if save_partial is not None and dirty and time.monotonic() - last_save >= self.partial_save_seconds:
+                    save_partial("".join(answer), "".join(thought))
+                    last_save = time.monotonic()
+                    dirty = False
             result = finish("".join(answer).strip(), "".join(thought).strip(), stats)
             run.emit("done", {"stats": stats, **result})
+            if self.on_stats is not None and stats:
+                try:
+                    measured = {**stats, "loaded_model": loaded_now}
+                    if loaded_now:
+                        # llm.generate misst erst ab dem Ende des Ladens: Ladezeit dazurechnen,
+                        # damit „mit Laden“ die Wartezeit vom Absenden bis zum ersten Wort ist.
+                        measured["load_seconds"] = round(load_seconds, 2)
+                        if stats.get("first_token_seconds") is not None:
+                            measured["first_token_seconds"] = round(float(stats["first_token_seconds"]) + load_seconds, 2)
+                    self.on_stats(run.kind, measured)
+                except Exception:  # noqa: BLE001
+                    log.exception("Messwerte der Antwort nicht gespeichert")
         except asyncio.CancelledError:
+            if interrupted is not None:
+                interrupted("".join(answer), "".join(thought), "Der Server wurde während der Antwort beendet.")
             run.emit("error", {"detail": "Server wird beendet."})
             raise
         except Exception as exc:  # noqa: BLE001
+            if interrupted is not None:
+                interrupted("".join(answer), "".join(thought), _german_error(exc))
             run.emit("error", {"detail": _german_error(exc)})
         finally:
+            awake.close()
             if refresher:
                 refresher.cancel()
             if acquired:
@@ -287,17 +504,15 @@ class Assistant:
             if run.chat_id and self.chat_runs.get(run.chat_id) is run:
                 del self.chat_runs[run.chat_id]
             run.close()
+            self._remember(run)
 
-    async def stream(self, run: Run, stop_on_disconnect: bool) -> AsyncIterator[dict[str, str]]:
+    async def stream(self, run: Run, stop_on_disconnect: bool, after: int = 0) -> AsyncIterator[dict[str, str]]:
+        """SSE-Ereignisse ab Nummer `after` + 1; jedes trägt die id „<lauf>-<n>“."""
         done = False
         try:
-            while True:
-                item = await run.queue.get()
-                if item is None:
-                    done = True
-                    break
-                event, data = item
-                yield sse(event, data)
+            async for seq, event, data in run.follow(after):
+                yield sse(event, data, id=f"{run.id}-{seq}")
+            done = True
         finally:
             if not done and stop_on_disconnect:
                 run.request_stop()

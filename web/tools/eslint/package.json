@@ -1,0 +1,17 @@
+{
+  "name": "studio-web-eslint",
+  "private": true,
+  "description": "ESLint für web/. Eigener Ordner, weil typescript-eslint noch TypeScript < 6.1 braucht, das Projekt aber TypeScript 7 nutzt.",
+  "type": "module",
+  "scripts": {
+    "lint": "cd ../.. && eslint --config tools/eslint/eslint.config.js --max-warnings 0 src"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

@@ -7,6 +7,9 @@ import { Markdown } from './Markdown'
 import { ModelPill } from './ModelPill'
 import { COARSE_QUERY, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useNow } from './ui'
 
+/** Stable empty list, so effects that depend on the messages do not re-run every render. */
+const NO_MESSAGES: UiMessage[] = []
+
 const SUGGESTIONS = [
   { label: 'Bild-Prompt: Porträt bei Kerzenlicht', text: 'Schreib mir einen Bild-Prompt für ein ruhiges Porträt bei Kerzenlicht.' },
   { label: 'Wie baut ein Diffusionsmodell ein Bild?', text: 'Erklär mir in drei Sätzen, wie ein Diffusionsmodell ein Bild aufbaut.' },
@@ -50,7 +53,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   const remoteHere = !!active?.remote && !streamingHere
 
   const title = activeSummary?.title || (activeId ? 'Chat' : 'Neuer Chat')
-  const messages = active?.messages ?? []
+  const messages = active?.messages ?? NO_MESSAGES
   const empty = (!activeId || (!!active?.loaded && messages.length === 0)) && !streamingHere
 
   const onScroll = () => {
@@ -174,6 +177,20 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   }
   const canResend = !stream && !offline && !remoteHere && !active?.remote
 
+  // an answer that broke off (server ended mid-answer): answer the same question again
+  const regenerate = async () => {
+    if (!canResend) return
+    setSendError(null)
+    setSendNote(null)
+    pinNext.current = true
+    try {
+      await chats.send('', { regenerate: true })
+    } catch (err) {
+      if (err instanceof BusyError) setSendNote(err.message)
+      else setSendError(errorText(err))
+    }
+  }
+
   const helperFromComposer = () => {
     const idea = text.trim()
     if (!idea) {
@@ -234,6 +251,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
                   last={m.key === lastAssistantKey}
                   minHeight={tail?.key === m.key ? tail.px : undefined}
                   onUsePrompt={onUsePrompt}
+                  onRegenerate={m.interrupted && !messages[i + 1] ? regenerate : undefined}
+                  canRegenerate={canResend}
                 />
               )
             const next = messages[i + 1]
@@ -509,6 +528,8 @@ function AssistantMessage({
   last,
   minHeight,
   onUsePrompt,
+  onRegenerate,
+  canRegenerate = true,
 }: {
   m: UiMessage
   live: boolean
@@ -516,6 +537,9 @@ function AssistantMessage({
   last: boolean
   minHeight?: number
   onUsePrompt: (prompt: string) => void
+  /** Only for the last answer when it broke off ("Abgebrochen"). */
+  onRegenerate?: () => void
+  canRegenerate?: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const [showThinking, setShowThinking] = useState(false)
@@ -578,7 +602,7 @@ function AssistantMessage({
   if (stats?.tokens_per_second != null) statParts.push(`${decimal(stats.tokens_per_second)} Tok/s`)
   if (stats?.seconds != null) statParts.push(`${decimal(stats.seconds)} s`)
   if (stats?.tokens != null) statParts.push(`${integer(stats.tokens)} ${stats.tokens === 1 ? 'Token' : 'Tokens'}`)
-  const done = !live && !m.pending && (!!m.content || !!m.stopped)
+  const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted)
 
   return (
     <div
@@ -609,15 +633,33 @@ function AssistantMessage({
           </div>
         )}
         {statusLine}
-        {m.content && <Markdown text={m.content} onUsePrompt={onUsePrompt} />}
+        {m.content && <Markdown text={m.content} onUsePrompt={onUsePrompt} streaming={!!m.pending} />}
         {remotePending && m.content && (
           <div className="msg-status">
             <Spinner size={15} />
             <span>{m.note || 'Qwen antwortet auf dem Mac …'}</span>
           </div>
         )}
-        {m.error && <ErrorNote>{m.error}</ErrorNote>}
+        {m.error && !m.interrupted && <ErrorNote>{m.error}</ErrorNote>}
         {live && <div className="msg__foot is-pending" aria-hidden />}
+        {done && m.interrupted && (
+          <div className="msg-cut" title={m.error ?? undefined}>
+            <span className="msg-cut__label">Abgebrochen</span>
+            <span className="msg-cut__why">{m.error ?? 'Die Antwort ist nicht fertig geworden.'}</span>
+            {onRegenerate && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--xs"
+                onClick={onRegenerate}
+                disabled={!canRegenerate}
+                title="Ersetzt diese Antwort durch eine neue"
+              >
+                <RotateCw width={13} height={13} aria-hidden />
+                Neu erzeugen
+              </button>
+            )}
+          </div>
+        )}
         {done && (
           <div className={cx('msg__foot', wasLive.current && 'is-fresh')}>
             {(statParts.length > 0 || m.stopped) && (

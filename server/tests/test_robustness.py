@@ -8,15 +8,13 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from studio_server import auth as auth_mod
 from studio_server.assistant import Assistant
-from studio_server.auth import AuthManager
 from studio_server.chats import ChatStore
 from studio_server.images import ImageStore
 from studio_server.llm import LLMService
 from studio_server.workbench import Holder, Workbench
 
-from conftest import PNG, lan_client
+from conftest import PNG
 from test_jobs import make_manager, new_job
 
 pytestmark = pytest.mark.anyio
@@ -216,27 +214,24 @@ async def test_sheet_counter_without_jobs_file_uses_images(settings, fake_llm, f
     assert json.loads(settings.jobs_file.read_text())["next_sheet"] == 44
 
 
-# ---- Größenlimit und Login-Bremse ----------------------------------------
+# ---- Größenlimit ------------------------------------------------------------
 
-def test_login_body_is_limited_before_parsing(make_app):
-    app = make_app()
-    with lan_client(app) as c:
-        r = c.post("/api/login", content=b'{"code": "' + b"A" * 50_000 + b'"}',
-                   headers={"content-type": "application/json"})
-        assert r.status_code == 413
-        assert r.json()["detail"] == "Anfrage ist zu groß."
+def test_body_is_limited_before_parsing(client):
+    r = client.post("/api/prompt-helper", content=b'{"idea": "' + b"A" * 600_000 + b'"}',
+                    headers={"content-type": "application/json"})
+    assert r.status_code == 413
+    assert r.json()["detail"] == "Anfrage ist zu groß."
 
-        def chunks():
-            yield b'{"code": "'
-            for _ in range(20):
-                yield b"A" * 1024
-            yield b'"}'
+    def chunks():
+        yield b'{"idea": "'
+        for _ in range(600):
+            yield b"A" * 1024
+        yield b'"}'
 
-        r = c.post("/api/login", content=chunks(), headers={"content-type": "application/json"})
-        assert r.status_code == 413
-        # normale Anmeldung geht weiter
-        r = c.post("/api/login", json={"code": app.state.studio.auth.code})
-        assert r.status_code == 200
+    r = client.post("/api/prompt-helper", content=chunks(), headers={"content-type": "application/json"})
+    assert r.status_code == 413
+    # danach geht es normal weiter
+    assert client.post("/api/chats", json={}).status_code == 201
 
 
 def test_chunked_small_body_is_passed_through(client):
@@ -259,41 +254,69 @@ def test_large_chat_message_within_limit_is_accepted(client):
     assert r.status_code == 413
 
 
-def test_failed_attempts_are_pruned_and_bounded(monkeypatch):
-    t = {"now": 1_000.0}
-    auth = AuthManager(code="ABCDEFGH", secret=b"x" * 32, clock=lambda: t["now"])
-    monkeypatch.setattr(auth_mod, "MAX_TRACKED_IPS", 50)
-    for i in range(500):
-        auth.check_code(f"10.0.{i // 250}.{i % 250}", "FALSCH")
-    assert len(auth._attempts) <= 50
-    # alte Einträge verfallen
-    t["now"] += auth_mod.FAILURE_WINDOW_SECONDS + 1
-    auth.check_code("10.9.9.9", "FALSCH")
-    assert list(auth._attempts) == ["10.9.9.9"]
+@pytest.fixture
+def quiet_main(monkeypatch):
+    """main() ohne globale Nebenwirkungen: keine Log-Handler, kein SIGHUP-Handler, Sperre wieder frei."""
+    import os
+
+    import studio_server
+    from studio_server import protokoll
+
+    monkeypatch.setattr(protokoll, "setup_logging", lambda _d: None)
+    monkeypatch.setattr(protokoll, "reattach_uvicorn", lambda: None)
+    monkeypatch.setattr(studio_server, "_hangup_as_terminate", lambda: None)
+    yield studio_server
+    if studio_server._INSTANCE_LOCK is not None:
+        os.close(studio_server._INSTANCE_LOCK)
+        studio_server._INSTANCE_LOCK = None
 
 
-def test_server_does_not_trust_forwarded_headers(monkeypatch, tmp_path):
+def test_server_binds_loopback_only_and_ignores_forwarded_headers(monkeypatch, tmp_path, quiet_main):
     import uvicorn
 
     import studio_server
 
     captured = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: captured.update(kw))
+
+    def fake_run(self, sockets=None):
+        captured["config"] = self.config
+        captured["sockets"] = [s.getsockname() for s in sockets]
+        for s in sockets:
+            s.close()
+
+    monkeypatch.setattr(uvicorn.Server, "run", fake_run)
     monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "studio"))
-    monkeypatch.setenv("STUDIO_HOST", "127.0.0.1")
+    monkeypatch.delenv("STUDIO_HOST", raising=False)
+    monkeypatch.setenv("STUDIO_PORT", "0")
     studio_server.main()
-    assert captured["proxy_headers"] is False
-    assert captured["forwarded_allow_ips"] == ""
+    assert captured["config"].proxy_headers is False
+    assert captured["config"].forwarded_allow_ips == ""
+    hosts = {addr[0] for addr in captured["sockets"]}
+    assert hosts and hosts <= {"127.0.0.1", "::1"}
+    assert "127.0.0.1" in hosts
+    # Port 0 (Test): die Host-Prüfung kennt den tatsächlich vergebenen Port
+    assert captured["config"].port == captured["sockets"][0][1] != 0
 
 
-def test_forwarded_for_header_does_not_bypass_brake(make_app):
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.20", ""])
+def test_server_refuses_non_loopback_host(monkeypatch, tmp_path, host, quiet_main):
+    import uvicorn
+
+    import studio_server
+
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: pytest.fail("darf nicht starten"))
+    monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "studio"))
+    monkeypatch.setenv("STUDIO_HOST", host)
+    with pytest.raises(SystemExit) as exc:
+        studio_server.main()
+    assert exc.value.code == 2
+
+
+def test_forwarded_for_header_is_not_trusted(make_app):
     app = make_app()
     with TestClient(app, base_url="http://evil.example:8790", client=("127.0.0.1", 1)) as c:
-        codes = [
-            c.post("/api/login", json={"code": "FALSCH99"}, headers={"x-forwarded-for": f"10.0.0.{i}"}).status_code
-            for i in range(6)
-        ]
-    assert codes[-1] == 429
+        r = c.get("/api/status", headers={"x-forwarded-for": "127.0.0.1", "x-forwarded-host": "localhost:8790"})
+    assert r.status_code == 421
 
 
 # ---- Vorschaubilder --------------------------------------------------------

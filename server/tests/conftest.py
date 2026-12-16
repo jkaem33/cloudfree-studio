@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from studio_server.app import create_app
+from studio_server.betrieb import Betrieb, KeepAwake
 from studio_server.config import load_settings
 from studio_server.engine import REQUIRED_MODELS, SQLITE_MAGIC, Engine
 from studio_server.llm import Chunk
@@ -256,10 +257,22 @@ def settings(tmp_path: Path):
         engine_bin=tmp_path / "fake" / "engine" / "draw-things-cli",
         engine_models_dir=tmp_path / "fake" / "modelle",
         host="127.0.0.1",
-        port=0,
+        port=8790,
         static_dir=static,
         llm_idle_minutes=15.0,
     )
+
+
+AC_POWER = {"source": "netzteil", "percent": 100, "charging": False, "has_battery": True}
+
+
+def quiet_betrieb(home: Path, **kw: Any) -> Betrieb:
+    """Betrieb ohne echte Systemabfragen: Netzteil, Speicher und Platz unbekannt (= kein Halt)."""
+    kw.setdefault("power_reader", lambda: dict(AC_POWER))
+    kw.setdefault("memory_reader", None)
+    kw.setdefault("disk_reader", None)
+    kw.setdefault("poll_seconds", 3600)
+    return Betrieb(home=home, **kw)
 
 
 @pytest.fixture
@@ -267,6 +280,8 @@ def make_app(settings, fake_llm, fake_engine):
     def factory(**kwargs):
         kwargs.setdefault("retry_seconds", 0.05)
         kwargs.setdefault("tick_seconds", 0.05)
+        kwargs.setdefault("betrieb", quiet_betrieb(settings.home))
+        kwargs.setdefault("keep_awake", KeepAwake(enabled=False))
         kwargs.setdefault("engine", fake_engine.make(settings.arbeit_dir))
         return create_app(settings, llm_backend=fake_llm, **kwargs)
 
@@ -275,14 +290,10 @@ def make_app(settings, fake_llm, fake_engine):
 
 @pytest.fixture
 def client(make_app):
-    """Lokaler Client (127.0.0.1 + Host localhost) – braucht keinen Code."""
+    """Client wie der Browser auf dem Mac (127.0.0.1 + Host localhost:8790)."""
     app = make_app()
     with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
         yield c
-
-
-def lan_client(app) -> TestClient:
-    return TestClient(app, base_url="http://192.168.1.20:8790", client=("192.168.1.50", 50000))
 
 
 def read_sse(response) -> list[tuple[str, Any]]:

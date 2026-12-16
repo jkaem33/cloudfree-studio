@@ -40,7 +40,15 @@ export interface Job {
   engine?: string | null
   /** Display name of that engine as the server reports it. */
   engine_label?: string | null
+  /** "Später rechnen": runs only when nothing else waits, on power ("nacht": also at night). */
+  spaeter?: LaterMode | null
+  /** Why the job does not start right now (battery, disk, memory, später, cool-down). */
+  hold?: string | null
+  hold_kind?: HoldKind | null
 }
+
+export type LaterMode = 'netzteil' | 'nacht'
+export type HoldKind = 'akku' | 'platz' | 'speicher' | 'spaeter' | 'abkuehlen' | 'engine'
 
 export type JobPhase = 'wartet' | 'laedt_modell' | 'rechnet' | 'speichert'
 
@@ -72,11 +80,31 @@ export interface LlmStatus {
   last_unload_reason?: LlmUnloadReason | null
 }
 
+/** Power, memory, disk and the queue rules (pmset, vm_stat, disk usage; cached server-side). */
+export interface BetriebStatus {
+  power: { source: 'netzteil' | 'akku' | null; percent: number | null; charging: boolean | null; has_battery: boolean }
+  /** Why no job starts at all right now (battery below 20 %, engine check running, disk nearly full), else null. */
+  paused: string | null
+  pause_kind: 'akku' | 'engine' | 'platz' | null
+  memory: { available: number | null; total: number | null; pressure: 'normal' | 'erhoeht' | 'kritisch' | null; swap_used: number | null }
+  disk: { free: number | null; total: number | null; min_free: number }
+  /** caffeinate: available on this Mac, and what keeps the Mac awake right now ("bild", "chat"). */
+  awake: { available: boolean; active: string[] }
+  night: boolean
+  worker: { state: 'idle' | 'sleeping' | 'working' | 'stopped'; restarts: number; last_restart: string | null }
+  /** Chat files that could not be read; a copy lies in daten/defekt/chats/. */
+  broken_chats: { file: string; copy: string | null; since: string }[]
+}
+
 export interface Status {
+  /** Power, memory, disk, worker. Optional only to survive an older server. */
+  betrieb?: BetriebStatus
+  /** Local-only checks. Optional only to survive an older server. */
+  security?: SecurityStatus
   llm: LlmStatus
   /** The local image engine (headless binary). Optional only to survive an older server. */
   engine?: EngineStatus
-  queue: { waiting: number; running: Job | null }
+  queue: { waiting: number; later?: number; running: Job | null }
   workbench: Workbench
   /** Optional: learned durations in seconds per preset for 1216×896 (timing.json). */
   estimates?: Partial<Record<Preset, number>>
@@ -92,6 +120,8 @@ export interface ChatSummary {
 }
 
 export interface MessageStats {
+  /** "stop" | "length" | "stopped" */
+  finish_reason?: string
   tokens?: number
   tokens_per_second?: number
   seconds?: number
@@ -108,6 +138,8 @@ export interface ChatMessage {
   created_at?: string
   error?: string | null
   stopped?: boolean
+  /** The answer broke off (server ended or crashed mid-answer); the saved part stays. */
+  interrupted?: boolean
 }
 
 export interface Chat extends ChatSummary {
@@ -150,9 +182,44 @@ export interface ImagePage {
   total?: number
 }
 
-export interface Session {
-  local: boolean
-  authenticated: boolean
+/** One network finding: a connection to a non-loopback peer, or a socket open beyond loopback. */
+export interface NetFinding {
+  kind: 'verbindung' | 'offen'
+  command: string
+  protocol: string
+  address: string
+}
+
+/** The result of the last render or chat answer: lsof samples taken while it ran. */
+export interface NetCheck {
+  at: string
+  samples: number
+  seconds: number
+  clean: boolean
+  findings: NetFinding[]
+}
+
+export interface SecurityStatus {
+  bind: 'loopback'
+  network: {
+    state: 'sauber' | 'verkehr' | 'ungeprueft' | 'nicht_verfuegbar'
+    /** A render or chat answer is being sampled right now. */
+    active: boolean
+    render: NetCheck | null
+    chat: NetCheck | null
+  }
+  integrity: {
+    engine: { state: 'ok' | 'abweichend' | 'fehlt' | 'ungeprueft'; sha256: string | null; expected: string | null }
+    models: {
+      state: 'ok' | 'prueft' | 'abweichend' | 'leer'
+      files: number
+      pending: number
+      problems: { file: string; problem: string }[]
+      /** 0–1 while checksums are being computed. */
+      progress: number | null
+      last_full_check: string | null
+    }
+  }
 }
 
 export interface NewJob {
@@ -163,6 +230,7 @@ export interface NewJob {
   height: number
   seed?: number
   parent_id?: string
+  spaeter?: LaterMode
 }
 
 /**
@@ -176,3 +244,40 @@ export interface EngineEstimate {
   source: 'gemessen' | 'Richtwert'
 }
 
+
+export interface RenderMetric {
+  count: number
+  last: { at: string; sheet: string | null; seconds: number; steps: number; seconds_per_step: number | null } | null
+  median_seconds: number | null
+  median_seconds_per_step: number | null
+}
+
+/** GET /api/diagnose: versions, measurements and recent errors. Never prompts or chat text. */
+export interface Diagnose {
+  versions: { name: string; version: string }[]
+  engine: {
+    version: string
+    binary: string | null
+    link: string | null
+    installed: { version: string; released: boolean }[]
+    released: boolean
+  }
+  metrics: {
+    chat: {
+      count: number
+      last: { at: string; first_token_seconds: number; tokens_per_second: number | null; loaded: boolean } | null
+      /** Answers that found Qwen already loaded. */
+      median_first_token_seconds: number | null
+      /** Answers that had to load Qwen first. */
+      median_first_token_seconds_with_load: number | null
+      median_tokens_per_second: number | null
+    }
+    render: Partial<Record<Preset, RenderMetric>>
+  }
+  errors: { at: string; level: 'fehler' | 'warnung'; source: string; message: string }[]
+  job_errors: { at: string | null; sheet: string | null; preset: Preset | null; message: string }[]
+  tasks: Record<string, { restarts: number; last_restart: string | null; last_error: string | null }>
+  betrieb: BetriebStatus
+  usage: Record<'bilder' | 'vorschau' | 'papierkorb' | 'chats' | 'modelle' | 'engine' | 'logs', number>
+  log_file: string | null
+}

@@ -1,4 +1,4 @@
-import type { Chat, ChatSummary, ImagePage, Job, LlmStatus, NewJob, Session, Status, StudioImage } from './types'
+import type { Chat, ChatSummary, Diagnose, ImagePage, Job, LaterMode, LlmStatus, NewJob, SecurityStatus, Status, StudioImage } from './types'
 
 /** Server answered with an error status. `detail` is the German text from the server. */
 export class ApiError extends Error {
@@ -16,19 +16,9 @@ export class OfflineError extends Error {
   }
 }
 
-type UnauthorizedListener = () => void
-const unauthorizedListeners = new Set<UnauthorizedListener>()
-export function onUnauthorized(fn: UnauthorizedListener) {
-  unauthorizedListeners.add(fn)
-  return () => {
-    unauthorizedListeners.delete(fn)
-  }
-}
-
 function fallbackDetail(status: number): string {
-  if (status === 401) return 'Anmeldung nötig.'
+  if (status === 403 || status === 421) return 'Studio ist nur auf diesem Mac unter localhost erreichbar.'
   if (status === 404) return 'Nicht gefunden.'
-  if (status === 429) return 'Zu viele Versuche. Bitte kurz warten.'
   if (status >= 500) return 'Der Server hat einen Fehler gemeldet.'
   return `Anfrage fehlgeschlagen (${status}).`
 }
@@ -58,7 +48,6 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   if ((res.status === 502 || res.status === 503 || res.status === 504) && !res.headers.get('content-type')?.includes('json')) {
     throw new OfflineError()
   }
-  if (res.status === 401 && path !== '/api/login') unauthorizedListeners.forEach((fn) => fn())
   if (!res.ok) throw new ApiError(res.status, await readDetail(res))
   return res
 }
@@ -86,11 +75,18 @@ function unwrapList<T>(data: unknown, key: string): T[] {
 }
 
 export const api = {
-  session: () => json<Session>('/api/session'),
-  login: (code: string) => json<unknown>('/api/login', body({ code })),
   status: () => json<Status>('/api/status'),
   /** Frees Qwen's memory now. Answers status.llm; 409 while Qwen is busy (German detail). */
   unloadLlm: () => json<LlmStatus>('/api/llm/unload', { method: 'POST' }),
+  /** Local-only checks: loopback bind, network self-test, engine and model checksums. */
+  security: () => json<SecurityStatus>('/api/sicherheit'),
+  /** Recompute every model checksum in the background (202; 409 while one runs). */
+  verifyModels: () => json<SecurityStatus>('/api/sicherheit/modelle/pruefen', { method: 'POST' }),
+  /** Accept the current model files as the new reference (after an intended replacement). */
+  acceptModels: () => json<SecurityStatus>('/api/sicherheit/modelle/uebernehmen', { method: 'POST' }),
+
+  /** Versions, measurements, recent errors, disk usage (no prompts, no chat text). */
+  diagnose: () => json<Diagnose>('/api/diagnose'),
 
   chats: async () => unwrapList<ChatSummary>(await json('/api/chats'), 'chats'),
   createChat: () => json<Chat>('/api/chats', body({})),
@@ -104,7 +100,11 @@ export const api = {
   createJob: (job: NewJob) => json<Job>('/api/jobs', body(job)),
   /** Returns the job as the server left it: normally 'abgebrochen'; 409 if it had already finished. */
   cancelJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  finalFromJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}/final`, { method: 'POST' }),
+  finalFromJob: (id: string, spaeter?: LaterMode | null) =>
+    json<Job>(`/api/jobs/${encodeURIComponent(id)}/final`, spaeter ? body({ spaeter }) : { method: 'POST' }),
+  /** Später rechnen on or off for a waiting job (409 once it started). */
+  setJobLater: (id: string, spaeter: LaterMode | null) =>
+    json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ spaeter }) }),
 
   images: async (cursor: string | null, limit = 40): Promise<ImagePage> => {
     const q = new URLSearchParams({ limit: String(limit) })
@@ -118,6 +118,15 @@ export const api = {
   },
   image: (id: string) => json<StudioImage>(`/api/images/${encodeURIComponent(id)}`),
   deleteImage: (id: string) => json<unknown>(`/api/images/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}
+
+/** Download link for the export archive (streamed ZIP, never secrets). */
+export function exportUrl(opts: { chats: boolean; bilder: boolean }): string {
+  const q = new URLSearchParams()
+  if (!opts.chats) q.set('chats', 'false')
+  if (!opts.bilder) q.set('bilder', 'false')
+  const s = q.toString()
+  return s ? `/api/export?${s}` : '/api/export'
 }
 
 export function imageUrl(img: Pick<StudioImage, 'url' | 'file' | 'filename' | 'id'>): string {

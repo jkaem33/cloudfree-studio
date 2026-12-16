@@ -249,7 +249,7 @@ A slate neutral world with a single indigo voice and a status trio that never de
 
 ### Neutral
 - **Paper White** (ground): main panes, raised controls, cards, inputs.
-- **Sidebar Slate** (sidebar-slate): sidebar, login backdrop, code blocks, inset areas.
+- **Sidebar Slate** (sidebar-slate): sidebar, code blocks, inset areas.
 - **Muted Slate** (muted-slate): hover fill, user message bubble, segmented track, image placeholders, empty-state icon tile.
 - **Hairline** (hairline): every 1px divider and default control border.
 - **Strong Hairline** (hairline-strong): hover and focus-within border, scrollbar thumb, dashed empty outlines.
@@ -279,10 +279,10 @@ There is no dark mode. The UI stays light when macOS or iOS is dark, and the ima
 **Body Font:** Same system stack
 **Label/Mono Font:** ui-monospace, SF Mono, Menlo (code blocks and inline code only)
 
-**Character:** The native face of the devices Studio runs on, so the app reads like a well-made Mac tool rather than a website. Hierarchy comes from size steps, weight (400/500/600, 700 only for the brand name and login title) and slight negative tracking on titles.
+**Character:** The native face of the devices Studio runs on, so the app reads like a well-made Mac tool rather than a website. Hierarchy comes from size steps, weight (400/500/600, 700 only for the brand name) and slight negative tracking on titles.
 
 ### Hierarchy
-- **Display** (700, 28px, -0.02em): the login title only.
+- **Display** (700, 28px, -0.02em): reserved; no screen uses it since the login screen was removed (16.12.2026, Studio is Mac-only).
 - **Headline** (600, 22px, -0.015em, balanced wrap): the empty-conversation greeting.
 - **Title** (600, 17px, -0.01em): dialog titles, viewer image title; the brand name uses 700 at 17px.
 - **Title Small** (600, 15px, -0.005em): pane header titles.
@@ -307,7 +307,7 @@ Responsive behavior:
 - **At or below 1100px:** the sidebar narrows to 240px, paddings tighten to 20–24px. iPad keeps the sidebar.
 - **Phone (≤743px wide, or a phone held sideways: ≤500px tall with a coarse pointer):** one column. iPad mini, Air and Pro keep the sidebar in portrait. The bottom tab bar (Chat | Bild, 56px, safe-area padded, hidden while the software keyboard is open) is the mode switch; the sidebar becomes an off-canvas drawer per mode (min(300px, 86vw)) that follows the finger and closes with a swipe; the scrim fades both ways. Jobs become rows: the running job a compact card with its bar on the bottom edge first, then each waiting job as one 56px line.
 - **Coarse pointer (iPad landscape included) or phone:** touch targets grow to 40–44px and form fields to 16px so iOS never zooms. Hover styles only exist for `(hover: hover) and (pointer: fine)`; keyboard hints hide on `(hover: none)`.
-- Safe-area insets pad the drawer, tab bar and login on iPhone and iPad.
+- Safe-area insets pad the drawer and tab bar.
 
 ### Named Rules
 **The One Mode Rule.** The main area shows exactly one mode, Chat or Bild, and the sidebar content follows it. Two columns at most on desktop, one on the phone; never a third panel beside the work. Moving a prompt from chat to image goes through "Im Bild-Modus verwenden", not a side panel.
@@ -319,7 +319,7 @@ Flat by default. Depth comes from tonal steps (white on slate-50 sidebar, slate-
 ### Shadow Vocabulary
 - **Hairline lift** (`box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05)`): raised controls at rest: the secondary button. In the sidebar only the mode-switch thumb is raised (thumb shadow); "Neuer Chat", rows and views are flat.
 - **Selected lift** (`box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1)`): the active segment in a segmented control.
-- **Composer** (`box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04)`): the composer and the login card.
+- **Composer** (`box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04)`): the composer.
 - **Popover** (`box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06)`): menus, the model pill popover, dialogs, toasts, the open drawer.
 - **Accent button** (`box-shadow: 0 1px 2px rgba(79, 70, 229, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.12)`): primary and send buttons only.
 
@@ -328,7 +328,7 @@ Flat by default. Depth comes from tonal steps (white on slate-50 sidebar, slate-
 
 ## Shapes
 
-Gently rounded, never sharp and never blobby. Nested shapes are concentric: a thumb or menu item inside a padded track takes the outer radius minus the inset (7px inside a 10px track with 3px padding). Controls use 8–10px corners (sm, md), cards and popovers 12px (lg), the composer, dialogs and login card 16px (xl). Full pills are kept for chips, badges, counters and the progress bar. User message bubbles use 18px corners with a 4px tail at the bottom right. Avatars and status dots are circles. Image tiles clip to 10–12px with an inset 1px slate hairline so light images keep an edge.
+Gently rounded, never sharp and never blobby. Nested shapes are concentric: a thumb or menu item inside a padded track takes the outer radius minus the inset (7px inside a 10px track with 3px padding). Controls use 8–10px corners (sm, md), cards and popovers 12px (lg), the composer and dialogs 16px (xl). Full pills are kept for chips, badges, counters and the progress bar. User message bubbles use 18px corners with a 4px tail at the bottom right. Avatars and status dots are circles. Image tiles clip to 10–12px with an inset 1px slate hairline so light images keep an edge.
 
 ## Components
 
@@ -368,7 +368,7 @@ Quiet, compact, native-feeling.
 
 ### Navigation
 - **Sidebar:** slate-50, 260px, 12px padding. Under the Studio mark sits the mode switch: a slate-100 track (10px corners, inset hairline) with a white 7px-corner thumb, the one raised thing in the sidebar, that slides (200ms ease-out; instant for ⌘1/⌘2) between "Chat" and "Bild"; options are 32px, 13px/500, tertiary ink, full ink when on, and the active icon turns indigo. Outside Bild mode, the Bild option carries a tabular count of active jobs: indigo-soft while they only wait, solid indigo while one runs. Then "Neuer Chat" or "Neues Bild", a flat 36px row with an indigo icon. Chat mode lists chats as single 34px lines grouped by "Heute", "Gestern", "Diese Woche", "Älter" (sentence case, 12px/500, tertiary ink); the title runs to the edge and fades under the ⋯, which opens a menu in the browser's top layer (it flips upward near the bottom). Bild mode lists "In Arbeit" (one quiet row per running job: prompt, "5/8 · 0:20", a 2px bar; one row "2 warten · ~5 min"; each scrolls the feed to its tile) and the gallery views Alle Bilder / Entwürfe / Finals with counts (hidden at zero).
-- **Sidebar footer:** speaks only when something is wrong (server offline; in Bild, the image engine not ready: two lines at most, a click opens the engine popover with the full text). Below it, always, the engine row: status dot, "Draw Things Engine" and an info glyph (tooltip "Bild-Engine: Zustand und Zeiten"). It opens the read-only "Bild-Engine" popover, flat with no inner cards: the engine name with its version on the right; "Bereit" with an emerald dot, or the full problem text in amber; the affected model files in mono under "Betroffene Modelldatei(en)"; the Entwurf and Final times at 1216 × 896, each marked "· n Läufe" or a muted "Richtwert"; and the one-line timing note. Nothing to choose, nothing to lock. The row, the footer warning and the composer's "Details" all open it; on the phone it opens inside the drawer. Focus moves into the popover and Escape returns it to the opener. Images made before 2026-12-16 with MLX (mflux) still show their stored engine name in the viewer.
+- **Sidebar footer:** speaks only when something is wrong (server offline; in Bild, the image engine not ready: two lines at most, a click opens the engine popover with the full text). Below it, always, the engine row: status dot, "Draw Things Engine" and an info glyph (tooltip "Bild-Engine: Zustand und Zeiten"). It opens the read-only "Bild-Engine" popover, flat with no inner cards: the engine name with its version on the right; "Bereit" with an emerald dot, or the full problem text in amber; the affected model files in mono under "Betroffene Modelldatei(en)"; the Entwurf and Final times at 1216 × 896, each marked "· n Läufe" or a muted "Richtwert"; and the one-line timing note. Nothing to choose, nothing to lock. The row, the footer warning and the composer's "Details" all open it; on the phone it opens inside the drawer. Focus moves into the popover and Escape returns it to the opener. Images made before 2026-12-16 with MLX (mflux) still show their stored engine name in the viewer. Below the engine row sits the "Betrieb" row (power and free disk, e.g. "Am Netzteil · 412 GB frei"; amber when the queue is paused on battery, during an engine check ("Pausiert · Engine-Prüfung", with a "Bild-Engine" row in the dialog), the disk is nearly full or a chat file is broken). It opens the 640px "Betrieb" dialog: flat hairline rows (state with status dots, measurements, last errors, versions grid, export with two checkboxes), a footer with "Neu laden" and "Diagnose kopieren". A Final started on battery first asks "Final auf Akku rechnen?" (Abbrechen · Trotzdem jetzt · primary "Später rechnen"); when the battery pause is already on (below 20 %) the text says so and the middle button reads "Einreihen", because nothing would start now. A waiting Final row carries a moon toggle ("Später rechnen", indigo-soft when on); hold reasons replace "Platz n" in its meta line, in amber ink except for Später. A broken chat file shows one amber note under "Neuer Chat". An answer that broke off keeps its text and ends in an amber "Abgebrochen" strip with "Neu erzeugen".
 - **Nav items:** 34px rows, 8px corners, 500 weight. Hover fills muted slate. Active is the selected-slate tint with full ink and an indigo icon. Counts right-align in tabular caption.
 - **Phone tab bar:** two equal tabs (Chat, Bild), 11px labels, indigo ink when active, an indigo count badge with a 2px ring.
 

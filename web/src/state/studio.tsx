@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { chunkText, detailText, postStream } from '../api/sse'
-import type { Job, JobState, LlmStatus, NewJob, Preset, Status, StudioImage } from '../api/types'
+import { createTextBatcher } from './chatStream'
+import type { Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Status, StudioImage } from '../api/types'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -38,6 +39,24 @@ export interface HelperState {
   /** Chat target: the idea that was sent and the prompt Qwen wrote (streams while running). */
   idea?: string | null
   result?: string | null
+}
+
+/** The owner closed the "Final auf Akku?" question without starting anything. */
+export class FinalDeclined extends Error {
+  constructor() {
+    super('Final nicht gestartet.')
+  }
+}
+
+/** Answer to "Final auf Akku?": start now, collect for later (on power), or nothing. */
+export type AkkuChoice = 'jetzt' | 'spaeter' | null
+
+/** A pending "Final auf Akku?" question; the dialog calls `answer`. */
+export interface AkkuAsk {
+  percent: number | null
+  /** Battery pause is active (below 20 %): nothing starts now, whatever the answer. */
+  paused: boolean
+  answer: (choice: AkkuChoice) => void
 }
 
 /** A job left an active state (fertig, fehler). Shell turns this into a notice. */
@@ -94,6 +113,10 @@ interface StudioValue {
   /** Focus request counter for the image prompt (sidebar "Bilder", "Prompt übernehmen"). */
   promptFocus: number
   requestPromptFocus: () => void
+  /** Open "Final auf Akku?" question (null when none). */
+  akkuAsk: AkkuAsk | null
+  /** Später rechnen on or off for a waiting job. */
+  setJobLater: (id: string, spaeter: LaterMode | null) => Promise<Job>
 }
 
 const StudioContext = createContext<StudioValue | null>(null)
@@ -287,7 +310,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       return true
     } catch (err) {
       if (err instanceof OfflineError) setConnection('offline')
-      else if (err instanceof ApiError && err.status !== 401) setConnection('online')
+      else if (err instanceof ApiError) setConnection('online')
       return false
     }
   }, [upsertJob, reconcileRunning])
@@ -477,6 +500,32 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [jobMap],
   )
 
+  // --- "Final auf Akku?" ---
+  const [akkuAsk, setAkkuAsk] = useState<AkkuAsk | null>(null)
+  const statusRef = useRef<Status | null>(null)
+  statusRef.current = status
+  /**
+   * Before a Final on battery: ask once (start now, later on power, or not at all).
+   * Resolves with the extra job fields; rejects with FinalDeclined when the owner backs out.
+   */
+  const guardFinal = useCallback(async (): Promise<{ spaeter?: LaterMode }> => {
+    const betrieb = statusRef.current?.betrieb
+    const power = betrieb?.power
+    if (!power || power.source !== 'akku') return {}
+    const choice = await new Promise<AkkuChoice>((resolve) => {
+      setAkkuAsk({
+        percent: power.percent,
+        paused: betrieb?.pause_kind === 'akku',
+        answer: (c) => {
+          setAkkuAsk(null)
+          resolve(c)
+        },
+      })
+    })
+    if (choice === null) throw new FinalDeclined()
+    return choice === 'spaeter' ? { spaeter: 'netzteil' } : {}
+  }, [])
+
   // --- actions ---
   const createJob = useCallback(
     async (j: NewJob) => {
@@ -492,11 +541,13 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     if (seedNum !== undefined && (!Number.isInteger(seedNum) || seedNum < 0 || seedNum > 4294967295)) {
       throw new Error('Seed muss eine ganze Zahl zwischen 0 und 4294967295 sein.')
     }
+    const extra = draft.preset === 'final' ? await guardFinal() : {}
     const payload: NewJob = {
       prompt: draft.prompt.trim(),
       preset: draft.preset,
       width: draft.width,
       height: draft.height,
+      ...extra,
     }
     if (draft.negative.trim()) payload.negative_prompt = draft.negative.trim()
     if (seedNum !== undefined) payload.seed = seedNum
@@ -513,6 +564,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       seed: payload.seed ?? 0,
       state: 'wartet',
       created_at: new Date().toISOString(),
+      spaeter: payload.spaeter ?? null,
     }
     commitJobs({ ...jobMapRef.current, [tempId]: { job: temp, at: Date.now(), optimistic: true } })
     const dropTemp = () => {
@@ -533,7 +585,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       dropTemp()
       throw err
     }
-  }, [draft, commitJobs])
+  }, [draft, commitJobs, guardFinal])
 
   const cancelJob = useCallback(
     async (id: string) => {
@@ -555,7 +607,17 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
 
   const finalFromJob = useCallback(
     async (id: string) => {
-      const job = await api.finalFromJob(id)
+      const extra = await guardFinal()
+      const job = await api.finalFromJob(id, extra.spaeter)
+      upsertJob(job)
+      return job
+    },
+    [upsertJob, guardFinal],
+  )
+
+  const setJobLater = useCallback(
+    async (id: string, spaeter: LaterMode | null) => {
+      const job = await api.setJobLater(id, spaeter)
       upsertJob(job)
       return job
     },
@@ -573,9 +635,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       }
       if (img.negative_prompt) payload.negative_prompt = img.negative_prompt
       if (img.job_id) payload.parent_id = img.job_id
-      return createJob(payload)
+      const extra = await guardFinal()
+      return createJob({ ...payload, ...extra })
     },
-    [createJob],
+    [createJob, guardFinal],
   )
 
   const deleteImage = useCallback(async (id: string) => {
@@ -624,6 +687,16 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       })
       let acc = ''
       let finished = false
+      // the growing prompt reaches React at most once per frame
+      const batcher = createTextBatcher(() => {
+        const shown = acc.trimStart()
+        if (toDraft) {
+          setHelper((h) => (h.phase === 'writing' ? h : { ...h, phase: 'writing', note: null }))
+          setDraftState((d) => ({ ...d, prompt: shown }))
+        } else {
+          setHelper((h) => ({ ...h, phase: 'writing', note: null, result: shown }))
+        }
+      })
       try {
         await postStream(
           '/api/prompt-helper',
@@ -637,18 +710,14 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
                 setHelper((h) => ({ ...h, phase: 'loading', note: null, loadingAt: Date.now() }))
                 break
               case 'token': {
-                acc += chunkText(ev.data)
-                const shown = acc.trimStart()
-                if (toDraft) {
-                  setHelper((h) => (h.phase === 'writing' ? h : { ...h, phase: 'writing', note: null }))
-                  setDraftState((d) => ({ ...d, prompt: shown }))
-                } else {
-                  setHelper((h) => ({ ...h, phase: 'writing', note: null, result: shown }))
-                }
+                const t = chunkText(ev.data)
+                acc += t
+                batcher.push('content', t)
                 break
               }
               case 'done': {
                 finished = true
+                batcher.cancel()
                 const d = ev.data as Record<string, unknown> | null
                 const finalPrompt = (typeof d?.prompt === 'string' ? d.prompt : acc).trim()
                 if (toDraft) writeDraft({ prompt: finalPrompt })
@@ -661,6 +730,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           },
           ctrl.signal,
         )
+        batcher.flush()
         if (toDraft) {
           if (!finished && acc) writeDraft({ prompt: acc.trim() })
           const changed = (finished || !!acc) && before.trim() !== ''
@@ -676,6 +746,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           }))
         }
       } catch (err) {
+        batcher.cancel()
         if (helperAbort.current !== ctrl) return // replaced by a newer run
         const aborted = ctrl.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')
         // aborted or failed: the original idea comes back, never a half-written prompt
@@ -766,6 +837,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     unloadLlm,
     promptFocus,
     requestPromptFocus,
+    akkuAsk,
+    setJobLater,
   }
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>

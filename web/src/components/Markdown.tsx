@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, Copy, ImagePlus } from 'lucide-react'
 import { copyText, cx } from './ui'
+import { splitMarkdownBlocks } from '../lib/markdownBlocks'
 
 function textOf(node: ReactNode): string {
   if (node == null || typeof node === 'boolean') return ''
@@ -72,15 +73,38 @@ function makeComponents(onUsePrompt?: (text: string) => void): Components {
 }
 
 const plain = makeComponents()
+const remarkPlugins = [remarkGfm]
 
-/** Markdown from model output. No raw HTML is rendered (react-markdown default). */
-export const Markdown = memo(function Markdown({ text, onUsePrompt }: { text: string; onUsePrompt?: (text: string) => void }) {
+/** One parsed piece of Markdown. Memoised on its text: finished blocks are not parsed again. */
+const Block = memo(function Block({ text, components }: { text: string; components: Components }) {
+  return (
+    <ReactMarkdown remarkPlugins={remarkPlugins} components={components} skipHtml>
+      {text}
+    </ReactMarkdown>
+  )
+})
+
+/**
+ * Markdown from model output. No raw HTML is rendered (react-markdown default).
+ * While `streaming`, the text is cut into top-level blocks and only the last one is parsed
+ * again on each update; the finished answer is parsed in one piece.
+ */
+export const Markdown = memo(function Markdown({
+  text,
+  onUsePrompt,
+  streaming = false,
+}: {
+  text: string
+  onUsePrompt?: (text: string) => void
+  streaming?: boolean
+}) {
   const components = useMemo(() => (onUsePrompt ? makeComponents(onUsePrompt) : plain), [onUsePrompt])
+  const blocks = useMemo(() => (streaming ? splitMarkdownBlocks(text) : [text]), [streaming, text])
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
-        {text}
-      </ReactMarkdown>
+      {blocks.map((b, i) => (
+        <Block key={i} text={b} components={components} />
+      ))}
     </div>
   )
 })

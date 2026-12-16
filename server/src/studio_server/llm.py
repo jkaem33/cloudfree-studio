@@ -458,10 +458,13 @@ class LLMService:
                 think_end = time.monotonic()
             return ev
 
+        first_at: float | None = None  # erstes Token (für die Diagnose: Zeit bis zum ersten Token)
         try:
             while True:
                 kind, item = await queue.get()
                 if kind == "chunk":
+                    if first_at is None:
+                        first_at = time.monotonic()
                     last = item
                     if stop.is_set():
                         continue  # nach Stop nichts mehr ausgeben, nur auf das Thread-Ende warten
@@ -483,6 +486,7 @@ class LLMService:
                     "tokens_per_second": round(last.tps, 1) if last else 0.0,
                     "seconds": round(seconds, 2),
                     "finish_reason": finish,
+                    **({"first_token_seconds": round(first_at - started, 2)} if first_at is not None else {}),
                     **(
                         {"thinking_seconds": round((think_end or time.monotonic()) - think_start, 1)}
                         if think_start is not None

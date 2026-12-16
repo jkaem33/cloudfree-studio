@@ -8,7 +8,8 @@ from pathlib import Path
 
 MODEL_NAME = "Qwen3.6 35B-A3B"
 DEFAULT_MODEL_FOLDER = "Qwen3.6-35B-A3B-4bit"
-DEFAULT_ENGINE_BIN = "engine/v26.1128.0/draw-things-cli"
+# Bild-Engine: engine/aktuell -> engine/<version>/draw-things-cli (Version nur in engine.py)
+DEFAULT_ENGINE_ROOT = "engine"
 DEFAULT_ENGINE_MODELS = "modelle/drawthings"
 # Textmodell nach so vielen Minuten ohne Nutzung entladen (0 = nie automatisch)
 DEFAULT_LLM_IDLE_MINUTES = 15.0
@@ -29,6 +30,12 @@ class Settings:
     port: int
     static_dir: Path
     llm_idle_minutes: float = DEFAULT_LLM_IDLE_MINUTES
+    # Erwartete sha256 der Bild-Engine; leer = nicht prüfen
+    engine_sha256: str = ""
+    # Version der Bild-Engine (Ordnername unter engine/); leer = eingebaute Fassung
+    engine_version: str = ""
+    # False: Version ohne Freigabe (Prüfskript noch nicht gelaufen) -> Bildaufträge gesperrt
+    engine_released: bool = True
 
     @property
     def medien_dir(self) -> Path:
@@ -72,12 +79,29 @@ class Settings:
         return self.daten_dir / "timing.json"
 
     @property
-    def code_file(self) -> Path:
-        return self.daten_dir / "zugangscode.txt"
+    def modelle_dir(self) -> Path:
+        return self.home / "modelle"
 
     @property
-    def session_key_file(self) -> Path:
-        return self.daten_dir / "sitzungsschluessel.txt"
+    def engine_root(self) -> Path:
+        return self.home / DEFAULT_ENGINE_ROOT
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.daten_dir / "logs"
+
+    @property
+    def defekt_dir(self) -> Path:
+        return self.daten_dir / "defekt"
+
+    @property
+    def metrics_file(self) -> Path:
+        return self.daten_dir / "messwerte.json"
+
+    @property
+    def manifest_file(self) -> Path:
+        """Manifest der Modelldateien (Größe, Änderungszeit, sha256)."""
+        return self.daten_dir / "modell-manifest.json"
 
     def ensure_dirs(self) -> None:
         for d in (
@@ -109,6 +133,28 @@ def clamp_idle_minutes(value: float) -> float:
     return min(max(0.0, float(value)), MAX_LLM_IDLE_MINUTES)
 
 
+def _engine_choice(home: Path) -> dict:
+    """Programm, Version und Prüfsumme der Bild-Engine (engine/aktuell oder eingebaut)."""
+    from .engine import ENGINE_SHA256, ENGINE_VERSION, resolve_engine
+
+    explicit = os.environ.get("STUDIO_ENGINE_BIN")
+    if explicit:
+        return {
+            "engine_bin": Path(explicit).expanduser(),
+            "engine_version": ENGINE_VERSION,
+            "engine_sha256": os.environ.get("STUDIO_ENGINE_SHA256", ENGINE_SHA256),
+            "engine_released": True,
+        }
+    choice = resolve_engine(home / DEFAULT_ENGINE_ROOT)
+    sha = os.environ.get("STUDIO_ENGINE_SHA256")
+    return {
+        "engine_bin": choice.binary,
+        "engine_version": choice.version,
+        "engine_sha256": sha if sha is not None else (choice.sha256 or ""),
+        "engine_released": choice.released or sha is not None,
+    }
+
+
 def load_settings(**overrides) -> Settings:
     home = Path(overrides.get("home") or os.environ.get("STUDIO_HOME", "~/Projekte/studio")).expanduser()
     model_dir = Path(
@@ -117,13 +163,12 @@ def load_settings(**overrides) -> Settings:
     values = dict(
         home=home,
         model_dir=model_dir,
-        engine_bin=Path(
-            os.environ.get("STUDIO_ENGINE_BIN", str(home / DEFAULT_ENGINE_BIN))
-        ).expanduser(),
+        **_engine_choice(home),
         engine_models_dir=Path(
             os.environ.get("STUDIO_ENGINE_MODELS", str(home / DEFAULT_ENGINE_MODELS))
         ).expanduser(),
-        host=os.environ.get("STUDIO_HOST", "0.0.0.0"),
+        # Nur Loopback; andere Werte lehnt der Start ab (security.check_bind_host)
+        host=os.environ.get("STUDIO_HOST", "127.0.0.1"),
         port=int(os.environ.get("STUDIO_PORT", "8790")),
         static_dir=Path(
             os.environ.get("STUDIO_STATIC_DIR", str(SERVER_DIR / "static"))

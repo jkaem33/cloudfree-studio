@@ -13,7 +13,7 @@ from studio_server.config import load_settings
 from studio_server.llm import BUSY_DETAIL, LLMBusy, LLMService
 from studio_server.workbench import Holder, Workbench
 
-from conftest import FakeLLM, lan_client, read_sse, wait_for
+from conftest import FakeLLM, read_sse, wait_for
 
 # 0.002 min = 0,12 s: kurz genug für Tests, lang genug, um dazwischen zu prüfen
 IDLE = 0.002
@@ -396,7 +396,9 @@ def test_api_image_job_unload_reason_bild(client, fake_llm, log):
 def test_api_image_job_waits_for_running_idle_unload(make_app, settings, fake_engine, log):
     from fastapi.testclient import TestClient
 
+    from conftest import quiet_betrieb
     from studio_server.app import create_app
+    from studio_server.betrieb import KeepAwake
 
     gated = GatedLLM(log)
     app = create_app(
@@ -406,6 +408,8 @@ def test_api_image_job_waits_for_running_idle_unload(make_app, settings, fake_en
         retry_seconds=0.05,
         tick_seconds=0.05,
         llm_idle_minutes=0.003,
+        betrieb=quiet_betrieb(settings.home),
+        keep_awake=KeepAwake(enabled=False),
     )
     with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 1)) as client:
         chat(client)
@@ -436,11 +440,7 @@ def test_api_feature_off(make_app):
         assert llm_status(client)["state"] == "ready"
 
 
-def test_api_unload_needs_session_and_same_origin(make_app):
-    app = make_app()
-    with lan_client(app) as c:
-        r = c.post("/api/llm/unload")
-        assert r.status_code == 401
-        c.post("/api/login", json={"code": app.state.studio.auth.code})
-        assert c.post("/api/llm/unload", headers={"Origin": "http://evil.example"}).status_code == 403
-        assert c.post("/api/llm/unload", headers={"Origin": "http://192.168.1.20:8790"}).status_code == 200
+def test_api_unload_needs_same_origin(client):
+    assert client.post("/api/llm/unload", headers={"Origin": "http://evil.example"}).status_code == 403
+    assert client.post("/api/llm/unload", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.post("/api/llm/unload", headers={"Origin": "http://localhost:8790"}).status_code == 200

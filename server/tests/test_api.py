@@ -31,7 +31,7 @@ def test_status_shape(client):
         },
     }
     assert "drawthings" not in s
-    assert s["queue"] == {"waiting": 0, "running": None}
+    assert s["queue"] == {"waiting": 0, "later": 0, "running": None}
     assert s["workbench"] == "frei"
     assert s["estimates"] == {"entwurf": 45, "final": 257}
     assert s["images_total"] == 0

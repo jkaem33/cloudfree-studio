@@ -35,7 +35,8 @@ Text and image models do not fit in 32 GB together, so Studio manages memory its
 - The engine reports real sampling steps, so progress is real and running jobs can be cancelled. Every job and image records which engine made it; timings are learned per preset and size.
 - Text engine: mlx-lm inside the Studio server, model files in `~/Projekte/studio/modelle/`.
 - Generated images go to `~/Projekte/studio/medien/bilder/` with a metadata file per image, never into the repo.
-- Used from the Mac browser and from iPhone/iPad in the home network.
+- Used only in a browser on the Mac (bound to 127.0.0.1/::1, no login). One Studio per data folder: a second start (or an old Studio still on the port) is refused before it touches anything.
+- Never two models on the GPU at once, including the engine check script: while it runs, Studio holds the image queue and does not load Qwen.
 
 ## Capabilities and Constraints
 

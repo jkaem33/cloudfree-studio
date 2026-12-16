@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { ArrowUp, ChevronDown, Dices, ImageOff, ImagePlus, Menu, RotateCcw, SlidersHorizontal, Square, WandSparkles, X } from 'lucide-react'
 import type { Job, StudioImage } from '../api/types'
 import { imageThumbUrl } from '../api/client'
-import { errorText, useStudio, type TrackedJob } from '../state/studio'
+import { FinalDeclined, errorText, useStudio, type TrackedJob } from '../state/studio'
 import type { StreamState } from '../state/chats'
 import {
   MODEL_LABEL,
@@ -219,7 +219,6 @@ function useFlip(root: React.RefObject<HTMLElement | null>, signature: string) {
       cancelAnimationFrame(frame)
       window.clearTimeout(idle)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root])
 }
 
@@ -632,7 +631,8 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     try {
       await studio.submitDraft()
     } catch (err) {
-      setSubmitError(errorText(err))
+      // "Final auf Akku?" closed without a choice: nothing to report
+      if (!(err instanceof FinalDeclined)) setSubmitError(errorText(err))
     } finally {
       setSubmitting(false)
     }

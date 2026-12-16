@@ -81,6 +81,11 @@ class ImageStore:
         self._refresh()
         return len(self._index)
 
+    def all(self) -> list[dict[str, Any]]:
+        """Alle Galerie-Einträge, neueste zuerst (für den Export)."""
+        self._refresh()
+        return [self._index[i] for i in self._sorted_ids()]
+
     def get(self, image_id: str) -> dict[str, Any] | None:
         if not ID_RE.match(image_id or ""):
             return None

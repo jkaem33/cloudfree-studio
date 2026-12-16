@@ -8,9 +8,9 @@ import logging
 import secrets
 import shutil
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from .engine import (
     ENGINE_LABEL,
@@ -27,6 +27,10 @@ from .engine import (
 )
 from .events import EventBus
 from .images import ImageStore
+
+if TYPE_CHECKING:
+    from .betrieb import Betrieb
+    from .diagnose import Metrics
 from .llm import LLMService
 from .storage import now_iso, write_json
 from .timing import Timing
@@ -47,6 +51,8 @@ KEEP_TERMINAL = 500
 MAX_SEED = 2**32 - 1
 
 WAIT_FOR_TEXT_NOTE = "Wartet, bis die laufende Chat-Antwort fertig ist."
+RECOVERED_NOTE = "Nach einem Fehler im Bild-Worker erneut eingereiht."
+LATER_MODES = ("netzteil", "nacht")
 
 log = logging.getLogger("studio.jobs")
 
@@ -83,6 +89,8 @@ class JobManager:
         tick_seconds: float = 0.5,
         engine_poll_seconds: float = 10.0,
         cancel_wait_seconds: float = 20.0,
+        ops: "Betrieb | None" = None,
+        metrics: "Metrics | None" = None,
     ) -> None:
         self.jobs_file = jobs_file
         self.engine = engine
@@ -97,6 +105,12 @@ class JobManager:
         self.tick_seconds = tick_seconds
         self.engine_poll_seconds = engine_poll_seconds
         self.cancel_wait_seconds = cancel_wait_seconds
+        # Betriebsregeln (Akku, Platz, Speicher, Später rechnen); None = keine
+        self.ops = ops
+        self.metrics = metrics
+        # Gesundheit des Workers: "idle" (wartet auf Arbeit), "sleeping", "working"
+        self.worker_state = "stopped"
+        self.worker_heartbeat: float | None = None
 
         self.jobs: dict[str, dict[str, Any]] = {}
         self.next_sheet = 1
@@ -253,7 +267,12 @@ class JobManager:
 
     def queue_status(self) -> dict[str, Any]:
         run = self.running()
-        return {"waiting": len(self.waiting()), "running": self.view(run) if run else None}
+        waiting = self.waiting()
+        return {
+            "waiting": len(waiting),
+            "later": sum(1 for j in waiting if j.get("spaeter")),
+            "running": self.view(run) if run else None,
+        }
 
     def remaining_seconds(self, job: dict[str, Any]) -> float | None:
         if job["state"] == RUNNING:
@@ -299,9 +318,12 @@ class JobManager:
         negative_prompt: str = "",
         seed: int | None = None,
         parent_id: str | None = None,
+        spaeter: str | None = None,
     ) -> dict[str, Any]:
         if preset not in PRESETS:
             raise JobError(422, "Unbekannte Qualität. Erlaubt: entwurf, final.")
+        if spaeter is not None and spaeter not in LATER_MODES:
+            raise JobError(422, "Unbekannter Wert für „Später rechnen“. Erlaubt: netzteil, nacht.")
         if seed is None:
             seed = secrets.randbelow(MAX_SEED + 1)
         sheet = f"B-{self.next_sheet:04d}"
@@ -331,6 +353,11 @@ class JobManager:
             "parent_id": parent_id,
             # Bild-Engine (id), beim Start noch einmal festgehalten
             "engine": self.engine.id,
+            # "netzteil" | "nacht": erst rechnen, wenn nichts anderes wartet (Später rechnen)
+            "spaeter": spaeter,
+            # Warum der Auftrag gerade nicht startet (Akku, Platz, Speicher, Später): Text und Art
+            "hold": None,
+            "hold_kind": None,
         }
         self.jobs[job["id"]] = job
         self._publish(job)
@@ -348,11 +375,16 @@ class JobManager:
             raise JobError(404, "Auftrag nicht gefunden.")
         if job["state"] in TERMINAL_STATES:
             raise JobError(409, "Der Auftrag ist schon beendet.")
+        run = self._runs.get(job_id)
         if job["state"] == WAITING:
-            job.update(state=CANCELLED, phase=None, finished_at=now_iso(), note=None)
+            # Auch ein wartender Auftrag kann schon einen Lauf haben (Vorprüfung,
+            # Warten auf Arbeitsspeicher): dann den Lauf mit abbrechen, sonst startet
+            # er nach der Prüfung trotzdem.
+            if run is not None:
+                run.cancel.set()
+            job.update(state=CANCELLED, phase=None, finished_at=now_iso(), note=None, hold=None, hold_kind=None)
             self._publish(job)
             return job
-        run = self._runs.get(job_id)
         if run is not None:
             run.cancel.set()
         else:  # sollte nicht vorkommen: aktiver Auftrag ohne Lauf
@@ -373,7 +405,7 @@ class JobManager:
             raise JobError(409, "Der Auftrag ist schon beendet.")
         return job
 
-    def promote(self, job_id: str) -> dict[str, Any]:
+    def promote(self, job_id: str, spaeter: str | None = None) -> dict[str, Any]:
         src = self.jobs.get(job_id)
         if src is None:
             raise JobError(404, "Auftrag nicht gefunden.")
@@ -385,32 +417,92 @@ class JobManager:
             height=src["height"],
             seed=src["seed"],
             parent_id=src["id"],
+            spaeter=spaeter,
         )
 
+    def set_later(self, job_id: str, spaeter: str | None) -> dict[str, Any]:
+        """Wartenden Auftrag auf „Später rechnen“ setzen oder zurück in die normale Reihe."""
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise JobError(404, "Auftrag nicht gefunden.")
+        if job["state"] != WAITING:
+            raise JobError(409, "Nur wartende Aufträge lassen sich verschieben.")
+        if spaeter is not None and spaeter not in LATER_MODES:
+            raise JobError(422, "Unbekannter Wert für „Später rechnen“. Erlaubt: netzteil, nacht.")
+        if job.get("spaeter") != spaeter:
+            job["spaeter"] = spaeter
+            if spaeter is None and job.get("hold_kind") in ("spaeter", "abkuehlen"):
+                job.update(hold=None, hold_kind=None)
+            self._publish(job)
+            self._wake.set()
+        return job
+
+    def wake(self) -> None:
+        """Worker neu prüfen lassen (z. B. Netzteil angeschlossen, Akku-Pause vorbei)."""
+        self._wake.set()
+
     # ---- Worker -----------------------------------------------------------
+    def _set_hold(self, job: dict[str, Any], gate: tuple[str, str] | None) -> None:
+        kind, text = gate if gate else (None, None)
+        if job.get("hold") != text or job.get("hold_kind") != kind:
+            job["hold"] = text
+            job["hold_kind"] = kind
+            self._publish(job)
+
     def _next_runnable(self, queue: list[dict[str, Any]], skip: set[str]) -> dict[str, Any] | None:
-        """Ersten wartenden Auftrag, dessen Modell bereit ist (FIFO, ohne Kopfblockade).
+        """Ersten wartenden Auftrag, der jetzt starten darf (FIFO, ohne Kopfblockade).
 
         Fehlt nur das Final-Modell, laufen Entwürfe dahinter trotzdem. Übersprungene
-        Aufträge bekommen den Hinweis, warum sie warten.
+        Aufträge bekommen den Hinweis, warum sie warten. Betriebsregeln: Akku-Pause und
+        Platzmangel halten alles an; „Später rechnen“ kommt nur dran, wenn sonst nichts
+        wartet, am Netzteil (bei „nacht“ nachts) und nach der Abkühlpause.
         """
         status = self.engine_status
-        for job in queue:
-            if job["id"] in skip:
+        ops = self.ops
+        gate = ops.queue_gate() if ops is not None else None
+        normal = [j for j in queue if not j.get("spaeter")]
+        later = [j for j in queue if j.get("spaeter")]
+        chosen: dict[str, Any] | None = None
+        for job in normal:
+            self._set_hold(job, gate)
+            if gate or chosen is not None or job["id"] in skip:
                 continue
             hint = status.blocking(job["preset"])
             if hint is None:
-                return job
-            self._set_note(job, hint)
-        return None
+                chosen = job
+            else:
+                self._set_note(job, hint)
+        for job in later:
+            reason = gate
+            if reason is None and ops is not None:
+                reason = ops.later_gate(job.get("spaeter") or "netzteil", others_waiting=bool(normal))
+            elif reason is None and normal:
+                reason = ("spaeter", "Später rechnen: startet, wenn die anderen Aufträge fertig sind.")
+            self._set_hold(job, reason)
+            if reason or chosen is not None or job["id"] in skip:
+                continue
+            hint = status.blocking(job["preset"])
+            if hint is None:
+                chosen = job
+            else:
+                self._set_note(job, hint)
+        return chosen
 
     async def run_worker(self) -> None:
         tried: set[str] = set()  # in dieser Runde schon erfolglos versucht
+        try:
+            await self._worker_loop(tried)
+        finally:
+            self.worker_state = "stopped"
+
+    async def _worker_loop(self, tried: set[str]) -> None:
         while True:
+            self.worker_heartbeat = self.clock()
             queue = self.waiting()
             if not queue:
                 tried.clear()
                 self._wake.clear()
+                self.worker_state = "idle"
                 await self._wake.wait()
                 continue
             job = self._next_runnable(queue, tried)
@@ -418,6 +510,7 @@ class JobManager:
                 # Nichts lauffähig: warten (ein neuer Auftrag weckt früher), dann neu prüfen
                 tried.clear()
                 self._wake.clear()
+                self.worker_state = "sleeping"
                 try:
                     await asyncio.wait_for(self._wake.wait(), self.retry_seconds)
                 except asyncio.TimeoutError:
@@ -427,6 +520,7 @@ class JobManager:
                 except Exception:  # noqa: BLE001
                     log.exception("Prüfung der Bild-Engine fehlgeschlagen")
                 continue
+            self.worker_state = "working"
             try:
                 retry = await self.process(job)
             except asyncio.CancelledError:
@@ -439,6 +533,31 @@ class JobManager:
                 tried.add(job["id"])
             else:
                 tried.clear()
+
+    def recover_after_crash(self) -> int:
+        """Nach einem Absturz des Workers: hängende Aufträge wieder einreihen.
+
+        Ein Auftrag in einem aktiven Zustand ohne laufenden Lauf gehört niemandem mehr.
+        Eine verwaiste Engine wird beendet, dann steht der Auftrag wieder auf „wartet“.
+        """
+        stale = [j for j in self.jobs.values() if j.get("state") in ACTIVE_STATES and j["id"] not in self._runs]
+        if not stale:
+            return 0
+        try:
+            self.engine.kill_orphan()
+        except Exception:  # noqa: BLE001
+            log.exception("Verwaiste Bild-Engine ließ sich nicht beenden")
+        for job in stale:
+            self._started.pop(job["id"], None)
+            self._progress.pop(job["id"], None)
+            job.update(state=WAITING, started_at=None, progress=0.0, step_estimate=0,
+                       step=None, phase=PHASE_WAITING, note=RECOVERED_NOTE)
+            self._publish(job)
+        self._wake.set()
+        return len(stale)
+
+    def worker_view(self) -> dict[str, Any]:
+        return {"state": self.worker_state}
 
     def _fail_unexpected(self, job: dict[str, Any], exc: BaseException) -> None:
         self._started.pop(job["id"], None)
@@ -508,6 +627,14 @@ class JobManager:
             engine = self.engine
             job["engine"] = engine.id
             job["note"] = None
+            job["hold"] = None
+            job["hold_kind"] = None
+            if self.ops is not None:
+                # Billige Prüfungen (Platz, Akku-Pause, Engine-Prüfung) vor dem Entladen:
+                # sonst wird Qwen für einen Render entladen, der gar nicht startet.
+                blocked = await self._precheck(job, run)
+                if blocked is not None:
+                    return blocked
             if self.llm.state != "unloaded":
                 job.update(state=UNLOADING, phase=PHASE_LOADING)
                 self._publish(job)
@@ -518,9 +645,18 @@ class JobManager:
                                error=f"Textmodell konnte nicht entladen werden: {exc}")
                     self._publish(job)
                     return False
-            if run.cancel.is_set():
-                job.update(state=CANCELLED, phase=None, finished_at=now_iso(), note=None)
-                self._publish(job)
+            if self._cancelled_now(job, run):
+                return False
+            if self.ops is not None:
+                blocked = await self._preflight(job, run)
+                if blocked is not None:
+                    return blocked
+                # Letzte Prüfung direkt vor dem Start (nach Minuten Warten kann sich
+                # alles geändert haben): Abbruch, „Später rechnen“, Engine-Prüfung
+                gate = self.ops.engine_check_gate()
+                if gate is not None:
+                    return self._requeue(job, gate)
+            if self._cancelled_now(job, run):
                 return False
 
             job["expected_seconds"] = self.expected_seconds(job["preset"], job["width"], job["height"])
@@ -530,8 +666,12 @@ class JobManager:
             self._publish(job)
             ticker = asyncio.create_task(self._tick(job))
 
+            last_progress: list[EngineProgress] = []
+
             def on_progress(p: EngineProgress) -> None:
                 self._progress[job["id"]] = p
+                if not last_progress:
+                    last_progress.append(p)
 
             try:
                 result = await engine.generate(
@@ -574,12 +714,15 @@ class JobManager:
                         job.update(state=CANCELLED, phase=None, finished_at=now_iso(), note=None, error=None)
                     else:
                         self._store_result(job, result)
+                        self._record_metrics(job, result, last_progress[0] if last_progress else None)
                 finally:
                     engine.discard(result)
             finally:
                 ticker.cancel()
                 self._started.pop(job["id"], None)
                 self._progress.pop(job["id"], None)
+                if self.ops is not None:
+                    self.ops.engine_finished()  # Abkühlpause für „Später rechnen“
             if retry:
                 # Engine fehlt mitten im Betrieb: Status gleich aktualisieren
                 try:
@@ -588,6 +731,96 @@ class JobManager:
                     log.exception("Prüfung der Bild-Engine fehlgeschlagen")
             self._publish(job)
         return retry
+
+    def _cancelled_now(self, job: dict[str, Any], run: _Run) -> bool:
+        """Wurde der Auftrag inzwischen abgebrochen? Dann als abgebrochen festhalten."""
+        if job["state"] == CANCELLED:
+            return True
+        if run.cancel.is_set():
+            job.update(state=CANCELLED, phase=None, finished_at=now_iso(), note=None, hold=None, hold_kind=None)
+            self._publish(job)
+            return True
+        return False
+
+    def _requeue(self, job: dict[str, Any], gate: tuple[str, str] | None) -> bool:
+        """Zurück in die Schlange (mit Grund); True = später erneut versuchen."""
+        job.update(state=WAITING, phase=PHASE_WAITING)
+        if gate is None:
+            job.update(hold=None, hold_kind=None)
+            self._publish(job)
+        else:
+            self._set_hold(job, gate)
+        self._wake.set()
+        return True
+
+    async def _precheck(self, job: dict[str, Any], run: _Run) -> bool | None:
+        """Vor dem Entladen von Qwen: Platz frisch prüfen, Akku-Pause, Engine-Prüfung.
+
+        None = weiter; True/False = Rückgabewert für `process` (True: später erneut).
+        """
+        ops = self.ops
+        assert ops is not None
+        gate = await asyncio.to_thread(ops.disk_check_now)
+        if self._cancelled_now(job, run):
+            return False
+        if gate is None:
+            gate = ops.queue_gate()
+        if gate is not None:
+            return self._requeue(job, gate)
+        return None
+
+    async def _preflight(self, job: dict[str, Any], run: _Run) -> bool | None:
+        """Direkt vor dem Engine-Start (Werkbank gehalten, Qwen entladen).
+
+        Auf Arbeitsspeicher warten, wenn andere Apps ihn belegen (höchstens
+        `memory_wait_max`). None = weiter; True/False = Rückgabewert für `process`
+        (True: später erneut).
+        """
+        ops = self.ops
+        assert ops is not None
+        started = self.clock()
+        while True:
+            gate = await asyncio.to_thread(ops.memory_gate, job["preset"])
+            if self._cancelled_now(job, run):
+                return False
+            if gate is None:
+                break
+            waited = self.clock() - started
+            if waited >= ops.memory_wait_max:
+                log.warning("%s startet trotz knappem Arbeitsspeicher (nach %d s Warten)", job["sheet"], waited)
+                break
+            deadline = datetime.now() + timedelta(seconds=max(0.0, ops.memory_wait_max - waited))
+            # Wartet sichtbar in der Schlange (hält aber die Werkbank, Qwen bleibt entladen)
+            job.update(state=WAITING, phase=PHASE_WAITING)
+            self._set_hold(job, (gate[0], f"{gate[1]} Startet spätestens {deadline.strftime('%H:%M')}."))
+            try:
+                await asyncio.wait_for(run.cancel.wait(), ops.memory_poll)
+            except asyncio.TimeoutError:
+                pass
+            if self._cancelled_now(job, run):  # auch als wartender Auftrag abgebrochen
+                return False
+            if job.get("spaeter"):
+                # Während des Wartens auf „Später rechnen“ gestellt: zurück in die Schlange
+                return self._requeue(job, None)
+        if job.get("hold"):
+            job.update(hold=None, hold_kind=None)
+        return None
+
+    def _record_metrics(self, job: dict[str, Any], result: EngineResult, progress: EngineProgress | None) -> None:
+        if self.metrics is None:
+            return
+        per_step = None
+        steps = int(job.get("steps") or PRESETS[job["preset"]]["steps"])
+        if progress is not None and progress.sampling_started is not None:
+            end = progress.finishing_started or progress.step_started
+            if end is not None and progress.steps:
+                per_step = max(0.0, end - progress.sampling_started) / progress.steps
+                steps = progress.steps
+        try:
+            self.metrics.record_render(preset=job["preset"], seconds=result.seconds, steps=steps,
+                                       seconds_per_step=per_step, sheet=job.get("sheet"))
+        except Exception:  # noqa: BLE001 - Messwerte sind zweitrangig
+            log.exception("Messwerte des Renders nicht gespeichert")
 
     def _store_result(self, job: dict[str, Any], result: EngineResult) -> None:
         engine = self.engine

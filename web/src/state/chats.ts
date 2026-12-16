@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
-import { chunkText, detailText, postStream } from '../api/sse'
-import type { Chat, ChatMessage, ChatSummary, MessageStats } from '../api/types'
+import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
+import type { Chat, ChatMessage, ChatSummary } from '../api/types'
 import { errorText } from './studio'
 import { dateValue } from '../lib/format'
+import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 
 export interface UiMessage extends ChatMessage {
   key: string
@@ -26,6 +27,8 @@ export interface Conversation {
 
 export const DROP_NOTE = 'Verbindung unterbrochen – Qwen antwortet auf dem Mac weiter.'
 export const REMOTE_NOTE = 'Qwen antwortet auf dem Mac …'
+/** Under an answer whose live text this view follows again (after a reload or a lost stream). */
+export const LIVE_NOTE = 'Qwen schreibt weiter …'
 export const BUSY_NOTE = 'Qwen antwortet noch in diesem Chat. Senden geht wieder, sobald die Antwort da ist.'
 
 /** Sending was refused because an answer is still being written in this chat (server 409). */
@@ -38,6 +41,18 @@ export class BusyError extends Error {
 const POLL_MS = 3000
 const POLL_OFFLINE_MS = 5000
 const STOP_FALLBACK_MS = 4000
+/** Pauses before each attempt to resume a dropped answer stream (Mac woke up, tab came back). */
+const RESUME_DELAYS_MS = [0, 500, 1500, 3000]
+
+const isAbort = (err: unknown, signal?: AbortSignal) =>
+  !!signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')
+
+/** Append a batch of streamed text to an answer. */
+const withDelta = (m: UiMessage, d: TextDelta): UiMessage => ({
+  ...m,
+  content: m.content + d.content,
+  thinking: d.thinking ? (m.thinking ?? '') + d.thinking : m.thinking,
+})
 
 export type StreamPhase = 'sending' | 'waiting' | 'loading' | 'thinking' | 'writing'
 
@@ -68,40 +83,6 @@ function toUi(m: ChatMessage): UiMessage {
 }
 
 const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: false, error: null, remote: false })
-
-function parseStats(data: unknown): MessageStats | null {
-  if (!data || typeof data !== 'object') return null
-  const d = data as Record<string, unknown>
-  const s = (d.stats && typeof d.stats === 'object' ? d.stats : d) as Record<string, unknown>
-  const num = (k: string) => (typeof s[k] === 'number' ? (s[k] as number) : undefined)
-  const stats: MessageStats = {
-    tokens: num('tokens') ?? num('completion_tokens') ?? num('generated_tokens'),
-    tokens_per_second: num('tokens_per_second') ?? num('tps') ?? num('tok_s'),
-    seconds: num('seconds') ?? num('duration') ?? num('duration_seconds'),
-    thinking_seconds: num('thinking_seconds'),
-  }
-  return stats.tokens == null && stats.tokens_per_second == null && stats.seconds == null ? null : stats
-}
-
-/** Same rule as the server (chats.auto_title): one line, at most 48 characters. */
-function autoTitle(text: string, limit = 48): string {
-  const clean = text.split(/\s+/).filter(Boolean).join(' ')
-  if (!clean) return 'Neuer Chat'
-  if (clean.length <= limit) return clean
-  let cut = clean.slice(0, limit - 1)
-  const space = cut.lastIndexOf(' ')
-  if (space >= Math.floor(limit / 2)) cut = cut.slice(0, space)
-  return cut.replace(/[ ,.;:\-–]+$/, '') + '…'
-}
-
-function waitSecondsOf(data: unknown): number | null {
-  if (!data || typeof data !== 'object') return null
-  const d = data as Record<string, unknown>
-  for (const k of ['expected_seconds', 'eta_seconds', 'seconds', 'wait_seconds']) {
-    if (typeof d[k] === 'number') return d[k] as number
-  }
-  return null
-}
 
 /**
  * @param initialActive chat to open first, from the URL: an id for /chat/:id, null for /chat
@@ -140,6 +121,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const remoteChats = useRef(new Set<string>())
   const pollTimers = useRef<Record<string, number>>({})
   const syncRef = useRef<(id: string, showLoading?: boolean) => Promise<void>>(async () => {})
+  const attachRef = useRef<(id: string) => Promise<void>>(async () => {})
+  /** Live attachments to answers this client did not start (or whose stream it lost). */
+  const attachments = useRef(new Map<string, AbortController>())
+  /** Where a dropped live stream stopped, so the remote view continues without a gap. */
+  const resumeAt = useRef(new Map<string, { run: string; seq: number }>())
 
   const setThinking = useCallback((v: boolean) => {
     setThinkingState(v)
@@ -236,7 +222,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             : { key: nextKey(), role: 'assistant', content: '', thinking: '', pending: true, note: REMOTE_NOTE }
           return { messages: [...server, pending], loading: false, loaded: true, error: null, remote: true }
         })
-        schedulePoll(id, POLL_MS)
+        // follow the live text instead of polling (falls back to polling if that fails)
+        attachRef.current(id)
       } else {
         const wasRemote = remoteChats.current.delete(id)
         patchConv(id, () => ({ messages: server, loading: false, loaded: true, error: null, remote: false }))
@@ -246,6 +233,89 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     [clearPoll, schedulePoll, patchConv, reloadChats],
   )
   syncRef.current = syncConversation
+
+  /**
+   * Attach to an answer the server is writing without a live stream here: after a reload, from
+   * another tab, or once a dropped stream could not be resumed in place. The text streams into
+   * the pending bubble (one write per frame); afterwards the saved chat is fetched.
+   */
+  const attachRemote = useCallback(
+    async (id: string) => {
+      if (attachments.current.has(id) || streamRef.current?.chatId === id) return
+      const ctrl = new AbortController()
+      attachments.current.set(id, ctrl)
+      const gate = new SeqGate()
+      const from = resumeAt.current.get(id)
+      resumeAt.current.delete(id)
+      if (from) {
+        gate.run = from.run
+        gate.last = from.seq
+      }
+      // without a resume point the replay starts at event 1: it replaces the bubble's text
+      let replace = !from
+      const patchPending = (fn: (m: UiMessage) => UiMessage) =>
+        patchConv(id, (c) => {
+          const last = c.messages[c.messages.length - 1]
+          if (!last || last.role !== 'assistant' || !last.pending) return c
+          return { ...c, messages: [...c.messages.slice(0, -1), fn(last)] }
+        })
+      const batcher = createTextBatcher((d) => {
+        const fresh = replace
+        replace = false
+        patchPending((m) => ({ ...(fresh ? { ...m, content: d.content, thinking: d.thinking } : withDelta(m, d)), note: LIVE_NOTE }))
+      })
+      let ended = false
+      let next: 'sync' | 'poll' | 'offline' | null
+      try {
+        await getStream(
+          `/api/chats/${encodeURIComponent(id)}/stream?${gate.resumeQuery()}`,
+          (ev) => {
+            if (!gate.accept(ev.id)) return
+            switch (ev.event) {
+              case 'waiting':
+                patchPending((m) => ({ ...m, note: detailText(ev.data, REMOTE_NOTE) }))
+                break
+              case 'loading':
+                patchPending((m) => ({ ...m, note: 'Qwen3.6 wird geladen …' }))
+                break
+              case 'thinking':
+                batcher.push('thinking', chunkText(ev.data))
+                break
+              case 'token':
+                batcher.push('content', chunkText(ev.data))
+                break
+              case 'done': {
+                ended = true
+                batcher.flush()
+                const info = parseDone(ev.data)
+                patchPending((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id }))
+                break
+              }
+              case 'error':
+                ended = true
+                batcher.flush()
+                patchPending((m) => ({ ...m, pending: false, note: null, error: detailText(ev.data, 'Die Antwort ist fehlgeschlagen.') }))
+                break
+            }
+          },
+          ctrl.signal,
+        )
+        next = ended ? 'sync' : 'poll'
+      } catch (err) {
+        if (isAbort(err, ctrl.signal)) next = null
+        else if (err instanceof ApiError && err.status === 404) next = 'sync' // already finished: load the saved answer
+        else next = err instanceof OfflineError ? 'offline' : 'poll'
+      } finally {
+        batcher.flush()
+        if (attachments.current.get(id) === ctrl) attachments.current.delete(id)
+      }
+      if (next === 'sync') syncRef.current(id)
+      else if (next === 'poll') schedulePoll(id, POLL_MS)
+      else if (next === 'offline') schedulePoll(id, POLL_OFFLINE_MS)
+    },
+    [patchConv, schedulePoll],
+  )
+  attachRef.current = attachRemote
 
   const loadConversation = useCallback((id: string) => syncConversation(id, true), [syncConversation])
 
@@ -266,8 +336,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
 
   useEffect(() => {
     const timers = pollTimers.current
+    const attached = attachments.current
     return () => {
       for (const t of Object.values(timers)) window.clearTimeout(t)
+      for (const ctrl of attached.values()) ctrl.abort()
       window.clearTimeout(stopTimer.current)
     }
   }, [])
@@ -295,10 +367,16 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const selectChat = useCallback((id: string) => rememberActive(id), [rememberActive])
   const newChat = useCallback(() => rememberActive(null), [rememberActive])
 
+  /**
+   * Send a message, or with `regenerate` answer the last own message again ("Neu erzeugen"):
+   * the server drops the answers after it and streams a new one in their place.
+   */
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, opts: { regenerate?: boolean } = {}) => {
+      const regenerate = !!opts.regenerate
       const content = text.trim()
-      if (!content || streamRef.current) return false
+      if ((!content && !regenerate) || streamRef.current) return false
+      if (regenerate && !activeId) return false
       let id = activeId
       if (id && remoteChats.current.has(id)) throw new BusyError()
       const ctrl = new AbortController()
@@ -323,7 +401,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           rememberActive(chat.id)
         } catch (err) {
           endStream()
-          throw new Error(errorText(err))
+          throw new Error(errorText(err), { cause: err })
         }
         if (ctrl.signal.aborted) {
           // stopped while the chat was being created: nothing was sent
@@ -338,7 +416,18 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const userMsg: UiMessage = { key: nextKey(), role: 'user', content, created_at: new Date().toISOString() }
       const aKey = nextKey()
       const assistant: UiMessage = { key: aKey, role: 'assistant', content: '', thinking: '', pending: true }
-      patchConv(chatId, (c) => ({ ...c, messages: [...c.messages, userMsg, assistant] }))
+      if (regenerate) {
+        // the answers after the last own message make way for the new one
+        patchConv(chatId, (c) => {
+          let last = -1
+          c.messages.forEach((m, i) => {
+            if (m.role === 'user') last = i
+          })
+          return { ...c, messages: [...c.messages.slice(0, last + 1), assistant] }
+        })
+      } else {
+        patchConv(chatId, (c) => ({ ...c, messages: [...c.messages, userMsg, assistant] }))
+      }
       const patchAssistant = (fn: (m: UiMessage) => UiMessage) =>
         patchConv(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.key === aKey ? fn(m) : m)) }))
 
@@ -350,78 +439,107 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         const secs = Math.max(1, Math.round((Date.now() - thinkStart) / 1000))
         patchAssistant((m) => ({ ...m, thinkingSeconds: secs }))
       }
+      // tokens reach React at most once per frame, not once per token
+      const batcher = createTextBatcher((d) => patchAssistant((m) => withDelta(m, d)))
+      // numbered events: a resumed stream skips what already arrived
+      const gate = new SeqGate()
+      let phaseNow: StreamPhase = 'sending'
+      const enterPhase = (phase: 'thinking' | 'writing') => {
+        if (phaseNow === phase) return
+        phaseNow = phase
+        setStream((s) => s && { ...s, phase, note: null })
+      }
       let ended = false // a done or error event arrived
       let resync = false // ask the server what really happened once the stream is gone
       let busy = false
-      try {
-        await postStream(
-          `/api/chats/${encodeURIComponent(chatId)}/messages`,
-          { content, thinking },
-          (ev) => {
-            if (stopRetry.current === ctrl) {
-              // the server has the answer registered now: the first Stop came too early
-              stopRetry.current = null
-              api.stopChat(chatId).catch(() => {})
-            }
-            switch (ev.event) {
-              case 'waiting':
-                setStream((s) => s && { ...s, phase: 'waiting', note: detailText(ev.data, 'Wartet, bis der Bildauftrag fertig ist'), waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
-                break
-              case 'loading':
-                setStream((s) => s && { ...s, phase: 'loading', note: null, waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
-                break
-              case 'thinking': {
-                const t = chunkText(ev.data)
-                if (thinkStart == null) thinkStart = Date.now()
-                setStream((s) => (s && s.phase !== 'thinking' ? { ...s, phase: 'thinking', note: null } : s))
-                patchAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + t }))
-                break
-              }
-              case 'token': {
-                const t = chunkText(ev.data)
-                endThinking()
-                setStream((s) => (s && s.phase !== 'writing' ? { ...s, phase: 'writing', note: null } : s))
-                patchAssistant((m) => ({ ...m, content: m.content + t }))
-                break
-              }
-              case 'done': {
-                ended = true
-                endThinking()
-                // Server: done = {stats: {..., finish_reason}, message: {id, stopped, ...} | null}
-                const d = (ev.data ?? {}) as Record<string, unknown>
-                const saved = (d.message && typeof d.message === 'object' ? d.message : {}) as Record<string, unknown>
-                const st = (d.stats && typeof d.stats === 'object' ? d.stats : {}) as Record<string, unknown>
-                const savedId = typeof saved.id === 'string' ? saved.id : typeof d.message_id === 'string' ? d.message_id : null
-                patchAssistant((m) => ({
-                  ...m,
-                  pending: false,
-                  note: null,
-                  stats: parseStats(ev.data),
-                  stopped:
-                    d.stopped === true ||
-                    saved.stopped === true ||
-                    st.finish_reason === 'stopped' ||
-                    streamRef.current?.stopping === true,
-                  id: savedId ?? m.id,
-                }))
-                break
-              }
-              case 'error':
-                ended = true
-                patchAssistant((m) => ({ ...m, pending: false, error: detailText(ev.data, 'Die Antwort ist fehlgeschlagen.') }))
-                break
-            }
-          },
-          ctrl.signal,
-        )
-        if (!ended) {
-          // stream closed without a final event: the server may still be writing
-          resync = true
-          patchAssistant((m) => ({ ...m, pending: true, error: null, note: DROP_NOTE }))
+      const onEvent = (ev: SseEvent) => {
+        if (!gate.accept(ev.id)) return
+        if (stopRetry.current === ctrl) {
+          // the server has the answer registered now: the first Stop came too early
+          stopRetry.current = null
+          api.stopChat(chatId).catch(() => {})
         }
+        switch (ev.event) {
+          case 'waiting':
+            phaseNow = 'waiting'
+            setStream((s) => s && { ...s, phase: 'waiting', note: detailText(ev.data, 'Wartet, bis der Bildauftrag fertig ist'), waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
+            break
+          case 'loading':
+            phaseNow = 'loading'
+            setStream((s) => s && { ...s, phase: 'loading', note: null, waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
+            break
+          case 'thinking':
+            if (thinkStart == null) thinkStart = Date.now()
+            enterPhase('thinking')
+            batcher.push('thinking', chunkText(ev.data))
+            break
+          case 'token':
+            endThinking()
+            enterPhase('writing')
+            batcher.push('content', chunkText(ev.data))
+            break
+          case 'done': {
+            ended = true
+            batcher.flush()
+            endThinking()
+            const info = parseDone(ev.data, streamRef.current?.stopping === true)
+            patchAssistant((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id }))
+            break
+          }
+          case 'error':
+            ended = true
+            batcher.flush()
+            patchAssistant((m) => ({ ...m, pending: false, error: detailText(ev.data, 'Die Antwort ist fehlgeschlagen.') }))
+            break
+        }
+      }
+      /**
+       * The stream broke off before done/error: pick it up where it stopped (GET …/stream?after=n).
+       * 'gone' = the server no longer knows this answer (restarted, or finished long ago).
+       */
+      const resume = async (): Promise<'done' | 'gone' | 'failed'> => {
+        for (const pause of RESUME_DELAYS_MS) {
+          if (ended) return 'done'
+          if (!gate.run) return 'failed' // not a single numbered event yet: nothing to resume from
+          await sleep(pause, ctrl.signal)
+          try {
+            await getStream(`/api/chats/${encodeURIComponent(chatId)}/stream?${gate.resumeQuery()}`, onEvent, ctrl.signal)
+          } catch (err) {
+            if (isAbort(err, ctrl.signal)) throw err
+            if (err instanceof ApiError && err.status === 404) return 'gone'
+            // dropped again, Mac not reachable yet, server error: next attempt
+          }
+        }
+        return ended ? 'done' : 'failed'
+      }
+      /** Fall back to the server's saved state (and the remote view) for this answer. */
+      const handOver = () => {
+        batcher.flush()
+        resync = true
+        remoteChats.current.add(chatId)
+        patchConv(chatId, (c) => ({ ...c, remote: true }))
+        // the remote view picks the live text up from here
+        if (gate.run) resumeAt.current.set(chatId, { run: gate.run, seq: gate.last })
+        patchAssistant((m) => ({ ...m, pending: true, error: null, note: DROP_NOTE }))
+      }
+      try {
+        let dropped = false
+        try {
+          await postStream(
+            `/api/chats/${encodeURIComponent(chatId)}/${regenerate ? 'regenerate' : 'messages'}`,
+            regenerate ? {} : { content, thinking },
+            onEvent,
+            ctrl.signal,
+          )
+          dropped = !ended // closed without a final event: the server may still be writing
+        } catch (err) {
+          if (!(err instanceof StreamDropError) || !gate.run) throw err
+          dropped = true
+        }
+        if (dropped && (await resume()) !== 'done') handOver()
       } catch (err) {
-        const aborted = ctrl.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')
-        if (aborted) {
+        batcher.flush()
+        if (isAbort(err, ctrl.signal)) {
           // Stop fallback: the fetch is gone, the server may still finish and save
           resync = true
           patchAssistant((m) => ({ ...m, pending: false, stopped: true }))
@@ -433,13 +551,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         } else if (err instanceof ApiError || err instanceof OfflineError) {
           patchAssistant((m) => ({ ...m, pending: false, error: errorText(err) }))
         } else {
-          // the connection broke mid-answer (iPhone locked, Wi-Fi gone). The Mac keeps writing.
-          resync = true
-          remoteChats.current.add(chatId)
-          patchConv(chatId, (c) => ({ ...c, remote: true }))
-          patchAssistant((m) => ({ ...m, pending: true, error: null, note: DROP_NOTE }))
+          // the connection broke before the first event. The Mac keeps writing.
+          handOver()
         }
       } finally {
+        batcher.flush()
         endStream()
         reloadChats()
       }
@@ -493,6 +609,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     async (id: string) => {
       await api.deleteChat(id)
       remoteChats.current.delete(id)
+      attachments.current.get(id)?.abort()
+      resumeAt.current.delete(id)
       clearPoll(id)
       const rest = chats.filter((c) => c.id !== id)
       setChats(rest)

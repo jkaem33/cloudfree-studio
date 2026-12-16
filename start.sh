@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Studio starten: Frontend bei Bedarf bauen, dann den Server.
-# Gibt lokale Adresse, Heimnetz-Adresse, Zugangscode und den Stand der
-# Bild-Engine (Draw Things Engine) aus. Die Draw-Things-App wird nicht gebraucht.
+# Studio läuft nur auf diesem Mac (http://localhost:8790, gebunden an
+# 127.0.0.1 und ::1), ohne Login. Ausgegeben werden die Adresse und der Stand
+# der Bild-Engine (Draw Things Engine). Die Draw-Things-App wird nicht gebraucht.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -26,7 +27,7 @@ if [ -f "$REPO/web/package.json" ]; then
   NEEDS_BUILD=0
   if [ ! -f "$INDEX" ]; then
     NEEDS_BUILD=1
-  elif [ -n "$(find "$REPO/web" -path "$REPO/web/node_modules" -prune -o -type f -newer "$INDEX" -print 2>/dev/null | head -n 1)" ]; then
+  elif [ -n "$(find "$REPO/web" \( -name node_modules -o -path "$REPO/web/tools" \) -prune -o -type f -newer "$INDEX" -print 2>/dev/null | head -n 1)" ]; then
     NEEDS_BUILD=1
   fi
   if [ "$NEEDS_BUILD" = "1" ]; then
@@ -38,10 +39,14 @@ else
 fi
 
 # ---- Bild-Engine (draw-things-cli, läuft ohne App und offline) -----------
+# Welche Version gilt, bestimmt der Symlink engine/aktuell (Update-Weg:
+# scripts/engine-pruefen.sh). Die Versionsnummer selbst steht nur in engine.py.
 STUDIO_HOME_DIR="${STUDIO_HOME:-$HOME/Projekte/studio}"
-ENGINE_BIN="${STUDIO_ENGINE_BIN:-$STUDIO_HOME_DIR/engine/v26.1128.0/draw-things-cli}"
+ENGINE_BIN="${STUDIO_ENGINE_BIN:-$STUDIO_HOME_DIR/engine/aktuell/draw-things-cli}"
 ENGINE_MODELS="${STUDIO_ENGINE_MODELS:-$STUDIO_HOME_DIR/modelle/drawthings}"
-if [ ! -f "$ENGINE_BIN" ]; then
+if [ -z "${STUDIO_ENGINE_BIN:-}" ] && [ ! -e "$STUDIO_HOME_DIR/engine/aktuell" ]; then
+  : # ohne Symlink nimmt der Server die eingebaute Version und meldet ihren Stand selbst
+elif [ ! -f "$ENGINE_BIN" ]; then
   echo "Hinweis: Bild-Engine fehlt ($ENGINE_BIN)." >&2
   echo "         Chat funktioniert, Bildaufträge warten, bis die Engine da ist (siehe README)." >&2
 elif [ ! -x "$ENGINE_BIN" ]; then

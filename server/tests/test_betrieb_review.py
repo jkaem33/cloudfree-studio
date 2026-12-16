@@ -1,0 +1,490 @@
+"""Nachbesserungen aus der Prüfung des Betrieb-Pakets: Einzelinstanz, Abbruch während
+der Vorprüfung, Engine-Prüfsperre, Manifest-Befunde, Chat-Form, Messwerte, Export,
+Logrechte und Diagnose."""
+
+from __future__ import annotations
+
+import http.server
+import io
+import json
+import logging
+import os
+import socket
+import stat
+import threading
+import time
+import zipfile
+
+import pytest
+
+import studio_server
+from studio_server import enginepruefung, protokoll
+from studio_server.betrieb import ENGINE_CHECK_LOCK, GB, read_engine_check_lock
+from studio_server.chats import ChatStore
+from studio_server.engine import ENGINE_SHA256, ENGINE_VERSION, release_sha256
+from studio_server.export import iter_export
+from studio_server.integrity import ModelManifest
+
+from conftest import quiet_betrieb, read_sse, wait_for
+
+JOB = {"prompt": "a lighthouse at dusk", "preset": "entwurf", "width": 1216, "height": 896}
+BATTERY = {"source": "akku", "percent": 50, "charging": False, "has_battery": True}
+
+
+def open_client(app):
+    from fastapi.testclient import TestClient
+
+    return TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 50000))
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# ---- Nur ein Studio pro Datenordner und Port ------------------------------------------------
+@pytest.fixture
+def quiet_main(monkeypatch):
+    monkeypatch.setattr(protokoll, "setup_logging", lambda _d: None)
+    monkeypatch.setattr(protokoll, "reattach_uvicorn", lambda: None)
+    monkeypatch.setattr(studio_server, "_hangup_as_terminate", lambda: None)
+
+    def no_app(*_a, **_k):
+        pytest.fail("create_app darf nicht laufen")
+
+    import studio_server.app as app_mod
+
+    monkeypatch.setattr(app_mod, "create_app", no_app)
+    yield
+    if studio_server._INSTANCE_LOCK is not None:
+        os.close(studio_server._INSTANCE_LOCK)
+        studio_server._INSTANCE_LOCK = None
+
+
+def test_second_loopback_bind_on_same_port_fails():
+    first = studio_server.loopback_sockets("127.0.0.1", 0)
+    try:
+        port = first[0].getsockname()[1]
+        with pytest.raises(OSError):
+            studio_server.loopback_sockets("127.0.0.1", port)
+    finally:
+        for s in first:
+            s.close()
+
+
+def test_main_refuses_when_wildcard_listener_holds_port(monkeypatch, tmp_path, quiet_main):
+    """Altes Studio auf 0.0.0.0 (mit SO_REUSEADDR): macOS erlaubt ein 127.0.0.1-Bind daneben."""
+    wild = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    wild.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    wild.bind(("0.0.0.0", 0))
+    wild.listen(8)
+    port = wild.getsockname()[1]
+    try:
+        monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "studio"))
+        monkeypatch.delenv("STUDIO_HOST", raising=False)
+        monkeypatch.setenv("STUDIO_PORT", str(port))
+        with pytest.raises(SystemExit) as exc:
+            studio_server.main()
+        assert exc.value.code == 1
+    finally:
+        wild.close()
+
+
+def test_main_refuses_second_instance_with_same_home(monkeypatch, tmp_path, quiet_main, capsys):
+    home = tmp_path / "studio"
+    held = studio_server.acquire_instance_lock(home / "daten" / "studio.lock")
+    try:
+        monkeypatch.setenv("STUDIO_HOME", str(home))
+        monkeypatch.delenv("STUDIO_HOST", raising=False)
+        monkeypatch.setenv("STUDIO_PORT", str(_free_port()))  # anderer Port, gleicher Datenordner
+        with pytest.raises(SystemExit) as exc:
+            studio_server.main()
+        assert exc.value.code == 1
+        assert "läuft schon" in capsys.readouterr().err
+    finally:
+        os.close(held)
+    # danach ist die Sperre wieder frei
+    again = studio_server.acquire_instance_lock(home / "daten" / "studio.lock")
+    os.close(again)
+
+
+# ---- Abbruch während der Vorprüfung -----------------------------------------------------------
+class GatedMemory:
+    """memory_reader, der ab `arm()` beim nächsten Aufruf hängt, bis `release()`."""
+
+    def __init__(self, available=20 * GB):
+        self.available = available
+        self.calls = 0
+        self.armed = False
+        self.entered = threading.Event()
+        self.go = threading.Event()
+
+    def __call__(self):
+        self.calls += 1
+        if self.armed:
+            self.armed = False
+            self.entered.set()
+            self.go.wait(5)
+        return {"available": self.available, "pressure": "normal"}
+
+
+def test_cancel_during_memory_probe_never_renders(make_app, fake_engine, settings):
+    mem = GatedMemory()
+    betrieb = quiet_betrieb(settings.home, memory_reader=mem, memory_poll=0.02)
+    app = make_app(betrieb=betrieb)
+    with open_client(app) as client:
+        wait_for(lambda: mem.calls >= 1)  # erste Messung beim Start ist durch
+        mem.armed = True
+        job = client.post("/api/jobs", json=JOB).json()
+        assert mem.entered.wait(5)
+        assert client.delete(f"/api/jobs/{job['id']}").json()["state"] == "abgebrochen"
+        mem.go.set()  # Speicher ist jetzt frei: der Lauf darf trotzdem nicht starten
+        wait_for(lambda: app.state.studio.workbench.state == "frei")
+        time.sleep(0.1)
+        assert fake_engine.calls == []
+        assert client.get(f"/api/jobs/{job['id']}").json()["state"] == "abgebrochen"
+
+
+def test_low_disk_does_not_unload_qwen(make_app, fake_engine, fake_llm, settings):
+    disk = {"free": 1 * GB, "total": 100 * GB}
+    app = make_app(betrieb=quiet_betrieb(settings.home, disk_reader=lambda _p: dict(disk)))
+    with open_client(app) as client:
+        chat = client.post("/api/chats").json()
+        with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Hallo"}) as r:
+            read_sse(r)
+        assert client.get("/api/status").json()["llm"]["state"] == "ready"
+        job = client.post("/api/jobs", json=JOB).json()
+        wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["hold_kind"] == "platz")
+        assert client.get("/api/status").json()["llm"]["state"] == "ready"
+        assert "llm.unload" not in fake_llm.log
+        assert fake_engine.calls == []
+
+
+def test_later_set_during_memory_wait_requeues(make_app, fake_engine, settings):
+    from conftest import AC_POWER
+
+    power = {**AC_POWER, **BATTERY}
+    mem = {"available": 1 * GB, "pressure": "normal"}
+    betrieb = quiet_betrieb(settings.home, power_reader=lambda: dict(power), memory_reader=lambda: dict(mem),
+                            memory_poll=0.02, cooldown_seconds=0)
+    app = make_app(betrieb=betrieb)
+    with open_client(app) as client:
+        betrieb.refresh()
+        job = client.post("/api/jobs", json={**JOB, "preset": "final"}).json()
+        wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["hold_kind"] == "speicher")
+        r = client.patch(f"/api/jobs/{job['id']}", json={"spaeter": "netzteil"})
+        assert r.status_code == 200
+        mem["available"] = 40 * GB
+        wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["hold_kind"] == "spaeter")
+        time.sleep(0.15)
+        assert fake_engine.calls == []  # wartet aufs Netzteil statt sofort zu starten
+        power["source"] = "netzteil"
+        betrieb.refresh()
+        app.state.studio.jobs.wake()
+        wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["state"] == "fertig")
+
+
+# ---- Engine-Prüfung: Sperre und Fail-closed ---------------------------------------------------
+class _Handler(http.server.BaseHTTPRequestHandler):
+    mode = "500"
+
+    def do_GET(self):  # noqa: N802
+        if self.mode == "500":
+            self.send_response(500)
+            self.end_headers()
+            self.wfile.write(b"kaputt")
+        elif self.mode == "html":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"<html>nicht Studio</html>")
+        elif self.mode == "busy":
+            body = json.dumps({"llm": {"state": "unloaded"}, "queue": {"waiting": 0, "running": None},
+                               "workbench": "chat"}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+    def log_message(self, *_a):
+        pass
+
+
+@pytest.mark.parametrize("mode,needle", [("500", "HTTP 500"), ("html", "nicht Studio"), ("busy", "arbeitet gerade")])
+def test_studio_busy_fails_closed(mode, needle):
+    handler = type("H", (_Handler,), {"mode": mode})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        reason = enginepruefung.studio_busy(server.server_address[1])
+        assert reason and needle in reason
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_studio_busy_timeout_counts_as_busy_and_refused_as_free():
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    silent.listen(1)  # nimmt an, antwortet nie
+    try:
+        reason = enginepruefung.studio_busy(silent.getsockname()[1], timeout=0.3)
+        assert reason and "nicht eindeutig" in reason
+    finally:
+        silent.close()
+    assert enginepruefung.studio_busy(_free_port()) is None
+
+
+def test_engine_check_lock_pauses_queue_and_chat_load(make_app, fake_engine, fake_llm, settings):
+    app = make_app()
+    lock = settings.engine_root / ENGINE_CHECK_LOCK
+    settings.engine_root.mkdir(parents=True, exist_ok=True)
+    lock.write_text(f"{os.getpid()}\n")
+    try:
+        with open_client(app) as client:
+            job = client.post("/api/jobs", json=JOB).json()
+            wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["hold_kind"] == "engine")
+            assert client.get("/api/status").json()["betrieb"]["pause_kind"] == "engine"
+            assert fake_engine.calls == []
+            chat = client.post("/api/chats").json()
+            with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Hallo"}) as r:
+                events = read_sse(r)
+            assert events[-1][0] == "error" and "geprüft" in events[-1][1]["detail"]
+            assert "llm.load" not in fake_llm.log
+            lock.unlink()
+            app.state.studio.betrieb.refresh()
+            app.state.studio.jobs.wake()
+            wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["state"] == "fertig")
+    finally:
+        if lock.exists():
+            lock.unlink()
+
+
+def test_stale_engine_check_lock_is_ignored(tmp_path):
+    lock = tmp_path / ENGINE_CHECK_LOCK
+    assert read_engine_check_lock(lock) is None
+    lock.write_text("999999\n")  # gibt es nicht
+    assert read_engine_check_lock(lock) is None
+    lock.write_text("unsinn")
+    assert read_engine_check_lock(lock) is None
+    lock.write_text(f"{os.getpid()}\n")
+    assert read_engine_check_lock(lock) == os.getpid()
+
+
+def _engine_home(tmp_path):
+    home = tmp_path / "studio"
+    for v in ("v1",):
+        d = home / "engine" / v
+        d.mkdir(parents=True)
+        (d / "draw-things-cli").write_text("#!/bin/sh\n")
+        (d / "draw-things-cli").chmod(0o755)
+    ref = home / "engine" / "referenz"
+    ref.mkdir()
+    (ref / "prompt.txt").write_text("x")
+    return home
+
+
+def test_engine_check_refuses_reference_plus_release_for_new_version(tmp_path, monkeypatch):
+    home = _engine_home(tmp_path)
+    monkeypatch.setattr(enginepruefung, "studio_busy", lambda port: pytest.fail("darf gar nicht fragen"))
+    with pytest.raises(enginepruefung.CheckError) as err:
+        enginepruefung.run_check(home=home, version="v1", presets=["entwurf"], release=True,
+                                 make_reference=True, min_free_gb=0, say=lambda _m: None)
+    assert err.value.code == 2 and "--referenz-anlegen" in str(err.value)
+
+
+def test_engine_check_holds_lock_and_refuses_parallel_check(tmp_path, monkeypatch):
+    home = _engine_home(tmp_path)
+    lock = home / "engine" / ENGINE_CHECK_LOCK
+    seen = {}
+
+    def busy(port):
+        seen["lock"] = read_engine_check_lock(lock)
+        return "Qwen ist in Studio geladen."
+
+    monkeypatch.setattr(enginepruefung, "studio_busy", busy)
+    with pytest.raises(enginepruefung.CheckError) as err:
+        enginepruefung.run_check(home=home, version="v1", presets=["entwurf"], min_free_gb=0, say=lambda _m: None)
+    assert err.value.code == 3
+    assert seen["lock"] == os.getpid()  # Sperre stand schon, als Studio gefragt wurde
+    assert not lock.exists()  # und ist danach wieder weg
+
+    lock.write_text(f"{os.getppid()}\n")  # eine andere, lebende Prüfung
+    with pytest.raises(enginepruefung.CheckError) as err:
+        enginepruefung.run_check(home=home, version="v1", presets=["entwurf"], min_free_gb=0, say=lambda _m: None)
+    assert err.value.code == 3 and "andere Engine-Prüfung" in str(err.value)
+    assert lock.read_text().strip() == str(os.getppid())
+
+
+def test_builtin_engine_hash_ignores_releases_file(tmp_path):
+    root = tmp_path / "engine"
+    root.mkdir()
+    (root / "freigaben.json").write_text(json.dumps({
+        ENGINE_VERSION: {"sha256": "0" * 64},
+        "v99": {"sha256": "a" * 64},
+    }))
+    assert release_sha256(root, ENGINE_VERSION) == ENGINE_SHA256
+    assert release_sha256(root, "v99") == "a" * 64
+    assert release_sha256(root, "v100") is None
+
+
+# ---- Modell-Manifest: Befund überlebt den Neustart ---------------------------------------------
+async def _drain(m: ModelManifest):
+    import asyncio
+
+    task = asyncio.create_task(m.run())
+    try:
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if not m.pending and not m.running:
+                break
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+@pytest.mark.anyio
+async def test_checksum_mismatch_survives_restart_with_preserved_mtime(tmp_path):
+    models = tmp_path / "modelle"
+    models.mkdir()
+    f = models / "a.ckpt"
+    f.write_bytes(b"A" * 1000)
+    mf = tmp_path / "daten" / "modell-manifest.json"
+    m = ModelManifest(mf, [models], base=tmp_path)
+    m.quick_check()
+    await _drain(m)
+    st = f.stat()
+    f.write_bytes(b"X" * 1000)  # gleiche Größe …
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))  # … und gleiche Zeit
+    assert m.request_full_check()
+    await _drain(m)
+    assert m.view()["problems"] == [{"file": "modelle/a.ckpt", "problem": "Prüfsumme weicht ab"}]
+
+    m2 = ModelManifest(mf, [models], base=tmp_path)  # Neustart
+    m2.quick_check()
+    assert m2.view()["state"] == "abweichend"
+    assert m2.view()["problems"] == [{"file": "modelle/a.ckpt", "problem": "Prüfsumme weicht ab"}]
+
+    # Datei zurückgelegt: neu gehasht, Befund weg
+    f.write_bytes(b"A" * 1000)
+    m3 = ModelManifest(mf, [models], base=tmp_path)
+    m3.quick_check()
+    await _drain(m3)
+    assert m3.view()["state"] == "ok"
+    assert "mismatch" not in json.loads(mf.read_text())["files"]["modelle/a.ckpt"]
+
+
+# ---- Chats: falsch geformte Nachrichten -----------------------------------------------------------
+@pytest.mark.parametrize("messages", [[1], [None], [{"content": "ohne Rolle"}], [{"role": "user", "content": 5}]])
+def test_wrong_shaped_messages_are_quarantined(tmp_path, messages):
+    store = ChatStore(tmp_path / "chats", tmp_path / "papierkorb", tmp_path / "defekt")
+    store.dir.mkdir(parents=True)
+    cid = "a" * 16
+    (store.dir / f"{cid}.json").write_text(json.dumps({"id": cid, "title": "x", "messages": messages}))
+    assert store.get(cid) is None
+    assert [b["file"] for b in store.broken_view()] == [f"daten/chats/{cid}.json"]
+
+
+def test_wrong_shaped_chat_gives_note_not_500(client, settings):
+    cid = "b" * 16
+    settings.chats_dir.mkdir(parents=True, exist_ok=True)
+    (settings.chats_dir / f"{cid}.json").write_text(json.dumps({"id": cid, "title": "x", "messages": [None]}))
+    assert client.get(f"/api/chats/{cid}").status_code == 404
+    assert client.get("/api/chats").status_code == 200
+    assert client.get("/api/status").json()["betrieb"]["broken_chats"]
+
+
+# ---- Messwerte: erstes Token mit Ladezeit ------------------------------------------------------------
+def test_first_token_with_load_includes_load_time(make_app, fake_llm, settings):
+    gate = threading.Event()
+    fake_llm.load_gate = gate
+    app = make_app()
+    with open_client(app) as client:
+        chat = client.post("/api/chats").json()
+        threading.Timer(0.4, gate.set).start()
+        with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Hallo"}) as r:
+            read_sse(r)
+        fake_llm.load_gate = None
+        with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Noch mal"}) as r:
+            read_sse(r)
+        d = client.get("/api/diagnose").json()["metrics"]["chat"]
+    runs = json.loads(settings.metrics_file.read_text())["chat"]
+    cold = [c for c in runs if c["loaded"]]
+    warm = [c for c in runs if not c["loaded"]]
+    assert cold and warm
+    assert cold[0]["first_token_seconds"] >= 0.35 and cold[0]["load_seconds"] >= 0.35
+    assert warm[0]["first_token_seconds"] < 0.35
+    assert d["median_first_token_seconds_with_load"] >= 0.35
+
+
+# ---- Export: verschwundenes Bild ---------------------------------------------------------------------------
+class _Images:
+    def __init__(self, base):
+        self.base = base
+        self.items = []
+
+    def all(self):
+        return list(self.items)
+
+    def media_path(self, name):
+        return self.base / name  # wie ImageStore, nur ohne Existenzprüfung (Datei verschwindet danach)
+
+
+def test_export_skips_vanished_image_and_notes_it(tmp_path):
+    images = _Images(tmp_path)
+    (tmp_path / "B-0001.png").write_bytes(b"\x89PNG eins")
+    images.items = [
+        {"id": "i1", "file": "B-0001.png", "prompt": "eins"},
+        {"id": "i2", "file": "B-0002.png", "prompt": "weg"},  # schon in den Papierkorb gewandert
+    ]
+    data = b"".join(iter_export(chats=None, images=images))
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    names = set(zf.namelist())
+    assert "bilder/B-0001.png" in names and "bilder/i1.json" in names
+    assert "bilder/B-0002.png" not in names and "bilder/i2.json" not in names
+    readme = zf.read("LIESMICH.txt").decode()
+    assert "Übersprungen" in readme and "B-0002.png" in readme and "Bilder: 1" in readme
+
+
+# ---- Logdatei bleibt nach dem Rotieren privat ---------------------------------------------------------------
+def test_rotated_log_files_stay_private(tmp_path):
+    old = os.umask(0o022)
+    try:
+        path = tmp_path / "logs" / "studio.log"
+        path.parent.mkdir()
+        h = protokoll.PrivateRotatingFileHandler(path, maxBytes=200, backupCount=2, encoding="utf-8")
+        lg = logging.getLogger("studio.rotiertest")
+        lg.propagate = False
+        lg.addHandler(h)
+        try:
+            for i in range(30):
+                lg.warning("Zeile %d mit etwas Text, damit es rotiert", i)
+        finally:
+            lg.removeHandler(h)
+            h.close()
+            lg.propagate = True
+    finally:
+        os.umask(old)
+    assert (tmp_path / "logs" / "studio.log.1").exists()
+    for p in (path, tmp_path / "logs" / "studio.log.1", tmp_path / "logs" / "studio.log.2"):
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600, p.name
+
+
+def test_teardown_logging_removes_handlers(tmp_path):
+    root = logging.getLogger()
+    before_root = list(root.handlers)
+    before_uv = list(logging.getLogger("uvicorn").handlers)
+    level = root.level
+    try:
+        protokoll.setup_logging(tmp_path / "logs")
+        protokoll.reattach_uvicorn()
+        assert len(root.handlers) > len(before_root)
+    finally:
+        protokoll.teardown_logging()
+        root.setLevel(level)
+    assert root.handlers == before_root
+    assert logging.getLogger("uvicorn").handlers == before_uv
+    assert stat.S_IMODE((tmp_path / "logs").stat().st_mode) == 0o700

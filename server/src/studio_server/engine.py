@@ -30,7 +30,8 @@ Referenzbildern):
   mit Exit 0 graues Rauschen. Darum werden die Modelldateien vor jedem Lauf
   geprüft und das Ergebnis danach auf ein solches Rauschbild untersucht.
 
-Geprüft gegen draw-things-cli v26.1128.0 (sha256 6e29cdde…cc2b3).
+Geprüft gegen die Fassung in `ENGINE_VERSION`/`ENGINE_SHA256`; neue Versionen
+prüft `enginepruefung` (Seed 42 gegen Referenzbilder), bevor `engine/aktuell` umzieht.
 """
 
 from __future__ import annotations
@@ -54,7 +55,19 @@ log = logging.getLogger("studio.engine")
 
 # Allgemeiner Name in Meldungen der Oberfläche ("Bild-Engine nicht bereit – …")
 ENGINE_LABEL = "Bild-Engine"
+# Die eingebaute, geprüfte Fassung: Version und Prüfsumme stehen nur hier.
+# Neue Versionen kommen als Ordner engine/<version>/ dazu; welche gilt, sagt der
+# Symlink engine/aktuell (siehe `resolve_engine` und `enginepruefung`).
 ENGINE_VERSION = "v26.1128.0"
+ENGINE_SHA256 = "6e29cdde08ccd07d29b429caf09d5178a5b3d4db30253a680c74ba95f76cc2b3"
+ENGINE_BINARY_NAME = "draw-things-cli"
+ENGINE_CURRENT_LINK = "aktuell"
+ENGINE_RELEASES_FILE = "freigaben.json"
+
+# Diese Optionen schicken Rechenarbeit oder Daten ins Netz. Sie dürfen nie im
+# Befehl landen (geprüft vor jedem Start, egal welcher Befehl gebaut wurde).
+FORBIDDEN_ARG_PREFIXES = ("--remote", "--cloud", "--api-key", "--download-missing", "--estimate")
+REQUIRED_OFFLINE_ARGS = ("--local", "--offline", "--no-download-missing")
 
 DRAWTHINGS_ID = "drawthings"
 DRAWTHINGS_LABEL = "Draw Things Engine"
@@ -280,6 +293,18 @@ def build_argv(
         str(output),
     ]
     return argv
+
+
+def offline_violation(argv: list[str]) -> str | None:
+    """Grund, warum dieser Befehl nicht offline ist, sonst None."""
+    for arg in argv[1:]:
+        flag = arg.split("=", 1)[0]
+        if flag.startswith(FORBIDDEN_ARG_PREFIXES):
+            return f"Unerlaubte Option {flag}"
+    missing = [a for a in REQUIRED_OFFLINE_ARGS if a not in argv]
+    if missing:
+        return "Fehlende Option " + ", ".join(missing)
+    return None
 
 
 def decode_seconds(width: int, height: int, reference: float = DECODE_SECONDS) -> float:
@@ -562,6 +587,11 @@ class ImageEngine:
     tail_streams: tuple[str, ...] = ("stderr",)
     # Wird ein Negativ-Prompt an die Engine übergeben (als private Datei)?
     uses_negative_prompt: bool = True
+    # Muss jeder Befehl --local --offline --no-download-missing enthalten?
+    offline_args_required: bool = True
+    # Mac wach halten, solange der Prozess läuft: (pid) -> Griff; release(Griff) am Ende
+    keep_awake: Callable[[int], Any] | None = None
+    keep_awake_release: Callable[[Any], None] | None = None
 
     def __init__(
         self,
@@ -776,6 +806,10 @@ class ImageEngine:
         on_progress: Callable[[EngineProgress], None] | None,
         cancel: asyncio.Event | None,
     ) -> tuple[float, Path]:
+        violation = offline_violation(argv) if self.offline_args_required else None
+        if violation:
+            # Nie ins Netz: lieber den Auftrag scheitern lassen
+            raise EngineError(f"Die {ENGINE_LABEL} würde nicht offline laufen ({violation}).")
         hook_state = self._before_run()
         started = self.clock()
         try:
@@ -809,6 +843,12 @@ class ImageEngine:
         cancel_task = asyncio.create_task(cancel.wait()) if cancel is not None else None
         normal_exit = False
         produced = output
+        awake = None
+        if self.keep_awake is not None:
+            try:
+                awake = self.keep_awake(proc.pid)  # caffeinate -i -w <pid>
+            except Exception:  # noqa: BLE001 - Wachhalten ist Kür
+                log.exception("caffeinate für den Engine-Lauf fehlgeschlagen")
         try:
             await asyncio.to_thread(self._record_pid, proc.pid)
             waiters = {wait_task} | ({cancel_task} if cancel_task else set())
@@ -834,6 +874,11 @@ class ImageEngine:
             for t in (*readers, wait_task, cancel_task):
                 if t is not None and not t.done():
                     t.cancel()
+            if awake is not None and self.keep_awake_release is not None:
+                try:
+                    self.keep_awake_release(awake)
+                except Exception:  # noqa: BLE001
+                    pass
             self._after_run(hook_state, normal_exit)
         # Dauer für timing.json und die Metadaten: Studio-Wanduhr vom Prozessstart
         # bis zum Ende (Programmstart, Laden, Rechnen, Dekodieren, Speichern) = die
@@ -889,6 +934,79 @@ class ImageEngine:
                 continue
 
 
+# ---- Versionen: Ordner plus Symlink ----------------------------------------------
+@dataclass
+class EngineChoice:
+    """Welche Engine gilt: Programm, Version und erwartete Prüfsumme."""
+
+    binary: Path
+    version: str
+    sha256: str | None
+    released: bool
+    via_link: bool
+
+
+def read_releases(engine_root: Path) -> dict[str, dict[str, Any]]:
+    """engine/freigaben.json: {version: {sha256, geprueft_am, ergebnis}} (von enginepruefung)."""
+    try:
+        data = json.loads((Path(engine_root) / ENGINE_RELEASES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict)}
+
+
+def release_sha256(engine_root: Path, version: str) -> str | None:
+    """Freigegebene Prüfsumme einer Version (eingebaut oder aus freigaben.json).
+
+    Für die eingebaute Version gilt immer ENGINE_SHA256: Wer das Programm im
+    engine-Ordner tauschen kann, kann auch freigaben.json ändern. Die Datei zählt
+    nur für Versionen ohne eingebaute Prüfsumme.
+    """
+    entry = read_releases(engine_root).get(version)
+    sha = entry.get("sha256") if entry else None
+    listed = sha.strip().lower() if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha.strip().lower()) else None
+    if version == ENGINE_VERSION:
+        if listed is not None and listed != ENGINE_SHA256:
+            log.warning("engine/%s nennt für %s eine andere Prüfsumme als Studio; es gilt die eingebaute",
+                        ENGINE_RELEASES_FILE, version)
+        return ENGINE_SHA256
+    return listed
+
+
+def resolve_engine(engine_root: Path) -> EngineChoice:
+    """engine/aktuell -> engine/<version>/draw-things-cli; ohne Symlink die eingebaute Version.
+
+    Der Symlink wird beim Start aufgelöst: Ein Umschalten gilt erst nach einem
+    Neustart, und ein laufender Server rechnet nie mit einem halb getauschten Programm.
+    """
+    root = Path(engine_root).expanduser()
+    link = root / ENGINE_CURRENT_LINK
+    if link.exists():
+        target = link.resolve()
+        version = target.name
+        binary = target / ENGINE_BINARY_NAME
+        via_link = True
+    else:
+        version = ENGINE_VERSION
+        binary = root / ENGINE_VERSION / ENGINE_BINARY_NAME
+        via_link = False
+    sha = release_sha256(root, version)
+    return EngineChoice(binary=binary, version=version, sha256=sha, released=sha is not None, via_link=via_link)
+
+
+def installed_versions(engine_root: Path) -> list[str]:
+    """Versionsordner unter engine/ (mit draw-things-cli darin)."""
+    root = Path(engine_root).expanduser()
+    try:
+        entries = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.is_symlink()
+                         and (p / ENGINE_BINARY_NAME).is_file())
+    except OSError:
+        return []
+    return entries
+
+
 # ---- Draw Things Engine -------------------------------------------------------
 class DrawThingsEngine(ImageEngine):
     """`draw-things-cli` mit den konvertierten .ckpt-Dateien (ohne App, offline)."""
@@ -908,9 +1026,20 @@ class DrawThingsEngine(ImageEngine):
         cli_temp_dir: Path | None | bool = True,
         side_effect_dir: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
+        expected_sha256: str | None = None,
+        version: str | None = None,
+        released: bool = True,
     ) -> None:
         super().__init__(binary=binary, work_dir=work_dir, timeout_seconds=timeout_seconds, clock=clock)
+        # Version aus dem Ordnernamen (engine/<version>/); ohne Angabe die eingebaute
+        self.version = version or ENGINE_VERSION
+        # Für eine neue Version ohne Freigabe (enginepruefung) sind Bildaufträge gesperrt
+        self.released = released
         self.models_dir = Path(models_dir).expanduser()
+        # Erwartete Prüfsumme des Programms (None = nicht prüfen, z. B. in Tests)
+        self.expected_sha256 = (expected_sha256 or "").strip().lower() or None
+        self._binary_key: tuple[int, int, int] | None = None
+        self._binary_sha256: str | None = None
         self.model_sizes = MODEL_SIZES if model_sizes is None else model_sizes
         # Ordner, in dem die Engine je Lauf <UUID>/config.sqlite3 anlegt (True = ermitteln)
         self._cli_temp_dir = cli_temp_dir
@@ -925,6 +1054,16 @@ class DrawThingsEngine(ImageEngine):
             problems["_engine"] = f"{ENGINE_LABEL} fehlt: {self.binary} nicht gefunden."
         elif not os.access(self.binary, os.X_OK):
             problems["_engine"] = f"{ENGINE_LABEL} ist nicht ausführbar: {self.binary}"
+        elif not self.released:
+            problems["_engine"] = (
+                f"Die {ENGINE_LABEL} {self.version} ist noch nicht freigegeben. Erst prüfen: "
+                f"scripts/engine-pruefen.sh {self.version} --freigeben"
+            )
+        elif self.binary_integrity()["state"] == "abweichend":
+            problems["_engine"] = (
+                f"Die {ENGINE_LABEL} weicht von der geprüften Fassung {self.version} ab "
+                "(Prüfsumme stimmt nicht). Bildaufträge sind gesperrt."
+            )
 
         models_dir = self.models_dir
         missing: list[str] = []
@@ -960,6 +1099,38 @@ class DrawThingsEngine(ImageEngine):
         ready = not problems
         detail = None if ready else NOT_READY + " ".join(details)
         return EngineStatus(ready=ready, detail=detail, models_missing=missing, problems=problems)
+
+    def binary_integrity(self, refresh: bool = True) -> dict[str, Any]:
+        """sha256 des Programms gegen die geprüfte Fassung (neu gerechnet, wenn sich die Datei ändert).
+
+        refresh=False liefert nur das letzte Ergebnis (für /api/status, ohne zu hashen).
+        """
+        if not self.expected_sha256:
+            return {"state": "ungeprueft", "sha256": None, "expected": None}
+        if not refresh and self._binary_key is not None:
+            actual = self._binary_sha256
+            state = "ok" if actual == self.expected_sha256 else ("abweichend" if actual else "fehlt")
+            return {"state": state, "sha256": _short(actual), "expected": _short(self.expected_sha256)}
+        try:
+            st = self.binary.stat()
+        except OSError:
+            self._binary_key = None
+            self._binary_sha256 = None
+            return {"state": "fehlt", "sha256": None, "expected": _short(self.expected_sha256)}
+        key = (st.st_size, st.st_mtime_ns, st.st_ino)
+        if key != self._binary_key:
+            from .integrity import sha256_file
+
+            try:
+                self._binary_sha256 = sha256_file(self.binary)
+            except OSError:
+                self._binary_sha256 = None
+            self._binary_key = key
+            if self._binary_sha256 and self._binary_sha256 != self.expected_sha256:
+                log.warning("draw-things-cli weicht von der geprüften Prüfsumme ab")
+        actual = self._binary_sha256
+        state = "ok" if actual == self.expected_sha256 else ("abweichend" if actual else "fehlt")
+        return {"state": state, "sha256": _short(actual), "expected": _short(self.expected_sha256)}
 
     def _ensure_custom_json(self) -> bool:
         """custom.json mit den beiden Qwen-Image-Einträgen anlegen bzw. ergänzen."""
@@ -1075,6 +1246,10 @@ Engine = DrawThingsEngine
 
 
 # ---- Hilfen ------------------------------------------------------------------
+def _short(value: str | None) -> str | None:
+    return f"{value[:8]}…{value[-5:]}" if value else None
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)

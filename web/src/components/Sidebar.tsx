@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Ellipsis, ImagePlus, Images, MessageSquare, Pencil, RotateCw, Sparkles, SquarePen, Trash2, X, Zap } from 'lucide-react'
+import { CircleAlert, Ellipsis, ImagePlus, Images, MessageSquare, Pencil, RotateCw, Sparkles, SquarePen, Trash2, X, Zap } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, filterImages, integer, isActive, type GalleryFilter } from '../lib/format'
 import { SideJobs } from './Jobs'
 import { EngineSettings } from './EngineSettings'
+import { SecurityStatus } from './SecurityStatus'
+import { BetriebRow } from './Betrieb'
 import { ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, usePresence, useToast } from './ui'
 
 export type Mode = 'chat' | 'bild'
@@ -48,6 +50,8 @@ export function Sidebar(props: Props) {
       <div className="sidebar__foot">
         <SystemStatus mode={mode} />
         <EngineSettings />
+        <BetriebRow />
+        <SecurityStatus />
       </div>
     </nav>
   )
@@ -160,6 +164,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
         {chats.chatsLoaded && chats.chats.length === 0 && (
           <p className="sidebar__empty">Noch keine Chats. Deine Unterhaltungen erscheinen hier.</p>
         )}
+        <BrokenChats />
         {groups.map((g) => (
           <section key={g.label} className="chat-group" aria-label={g.label}>
             <h3 className="chat-group__label">{g.label}</h3>
@@ -450,6 +455,25 @@ function RenameRow({ initial, onDone }: { initial: string; onDone: (title: strin
  * ready. The engine problem is two lines at most and opens the engine popover with the full text;
  * in Chat it stays quiet, because the image engine does not block the chat.
  */
+/**
+ * Chat files the server could not read: not hidden silently. A copy lies in daten/defekt/chats/,
+ * the original stays so a repair by hand shows up again.
+ */
+function BrokenChats() {
+  const { status } = useStudio()
+  const broken = status?.betrieb?.broken_chats ?? []
+  if (broken.length === 0) return null
+  return (
+    <p className="sidebar__broken" role="status">
+      <CircleAlert width={14} height={14} strokeWidth={1.75} aria-hidden className="sidebar__broken-icon" />
+      <span>
+        {broken.length === 1 ? 'Ein Chat ließ sich nicht lesen.' : `${broken.length} Chats ließen sich nicht lesen.`} Eine
+        Kopie liegt in daten/defekt/chats/.
+      </span>
+    </p>
+  )
+}
+
 function SystemStatus({ mode }: { mode: Mode }) {
   const { connection, status, retryConnection } = useStudio()
   if (connection === 'offline')

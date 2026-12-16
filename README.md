@@ -6,8 +6,8 @@ Privates, lokales KI-Studio für diesen Mac: Chat mit einem lokalen Sprachmodell
 - `web/` – Oberfläche (React + Vite), wird nach `server/static/` gebaut
 - Daten liegen außerhalb des Repos unter `~/Projekte/studio/`:
   - `modelle/Qwen3.6-35B-A3B-4bit/` – Textmodell für den Chat (~20 GB)
-  - `engine/v26.1128.0/` und `modelle/drawthings/` – Draw Things Engine: Programm (0,6 GB) und vier .ckpt-Dateien (23,8 GB)
-  - `medien/bilder/` – erzeugte Bilder mit Metadaten; `daten/` – Chats, Aufträge, Zeiten, Zugangscode
+  - `engine/<version>/` (gültig ist, worauf `engine/aktuell` zeigt) und `modelle/drawthings/` – Draw Things Engine: Programm (0,6 GB) und vier .ckpt-Dateien (23,8 GB)
+  - `medien/bilder/` – erzeugte Bilder mit Metadaten; `daten/` – Chats, Aufträge, Zeiten, Modell-Manifest
 
 ## Starten
 
@@ -19,16 +19,18 @@ Privates, lokales KI-Studio für diesen Mac: Chat mit einem lokalen Sprachmodell
    ```
 
    Das Skript prüft `uv` und `npm`, installiert bei Bedarf die Abhängigkeiten, baut die Oberfläche neu, wenn sich etwas in `web/` geändert hat, meldet fehlende Dateien der Bild-Engine (nur als Hinweis) und startet den Server.
-3. Im Browser `http://localhost:8790` öffnen. In der Konsole stehen außerdem die Adresse im Heimnetz und der Zugangscode.
+3. Im Browser auf dem Mac `http://localhost:8790` öffnen. Es gibt keinen Login: Studio ist nur auf diesem Mac erreichbar.
 4. Beenden mit `Ctrl+C` im Terminal. Ein laufender Bildauftrag wird dabei abgebrochen.
+
+Es läuft immer nur ein Studio pro Datenordner. Startest du ein zweites (oder läuft auf Port 8790 noch ein älteres Studio, auch eins aus der Zeit mit Heimnetz-Zugang), bricht der Start mit „Studio läuft schon …“ bzw. „Auf Port 8790 antwortet schon ein Server“ ab, bevor er etwas anfasst. Dann erst das alte Terminalfenster mit `Ctrl+C` beenden und `./start.sh` neu starten.
 
 Nur den Server starten: `cd server && uv run studio-server`. Tests: `cd server && uv run pytest`.
 
-Einstellungen über Umgebungsvariablen: `STUDIO_HOME` (Standard `~/Projekte/studio`), `STUDIO_MODEL_DIR` (Textmodell), `STUDIO_ENGINE_BIN` (Standard `~/Projekte/studio/engine/v26.1128.0/draw-things-cli`), `STUDIO_ENGINE_MODELS` (Standard `~/Projekte/studio/modelle/drawthings`), `STUDIO_HOST` (Standard `0.0.0.0`), `STUDIO_PORT` (Standard `8790`), `STUDIO_LLM_IDLE_MINUTES` (Standard `15`; Minuten ohne Nutzung, bis das Textmodell entladen wird, `0` = nie automatisch).
+Einstellungen über Umgebungsvariablen: `STUDIO_HOME` (Standard `~/Projekte/studio`), `STUDIO_MODEL_DIR` (Textmodell), `STUDIO_ENGINE_BIN` (Standard `~/Projekte/studio/engine/aktuell/draw-things-cli`, ohne Symlink die eingebaute Version), `STUDIO_ENGINE_MODELS` (Standard `~/Projekte/studio/modelle/drawthings`), `STUDIO_HOST` (Standard `127.0.0.1`; nur `127.0.0.1`, `::1` oder `localhost` erlaubt, alles andere bricht den Start ab), `STUDIO_ENGINE_SHA256` (erwartete Prüfsumme der Bild-Engine; Standard: die geprüfte v26.1128.0, leer = nicht prüfen), `STUDIO_PORT` (Standard `8790`), `STUDIO_LLM_IDLE_MINUTES` (Standard `15`; Minuten ohne Nutzung, bis das Textmodell entladen wird, `0` = nie automatisch).
 
 ## Zustand der Bild-Engine
 
-Unten in der Seitenleiste steht immer die Zeile der Bild-Engine: Punkt (grün = bereit, gelb = Problem, rot = Studio nicht erreichbar), „Draw Things Engine“ und ein Info-Symbol. Auf dem iPhone sitzt sie unten in der Schublade. Ein Klick öffnet das Fenster „Bild-Engine“ (nur zum Lesen):
+Unten in der Seitenleiste steht immer die Zeile der Bild-Engine: Punkt (grün = bereit, gelb = Problem, rot = Studio nicht erreichbar), „Draw Things Engine“ und ein Info-Symbol. Ein Klick öffnet das Fenster „Bild-Engine“ (nur zum Lesen):
 
 - Name und Version der Engine (z. B. v26.1128.0)
 - „Bereit“ oder der vollständige Hinweis, was fehlt; dazu die betroffenen Modelldateien
@@ -36,15 +38,58 @@ Unten in der Seitenleiste steht immer die Zeile der Bild-Engine: Punkt (grün = 
 
 Es gibt nichts umzuschalten und nichts zu speichern. Dasselbe Fenster öffnet sich über „Details“ im Eingabefeld, wenn die Engine nicht bereit ist.
 
-## Zugriff vom iPhone oder iPad
+## Nur auf diesem Mac (Entscheidung vom 16.12.2026)
 
-1. Mac und iPhone/iPad im selben WLAN.
-2. Die beim Start angezeigte Heimnetz-Adresse öffnen, z. B. `http://192.168.1.23:8790`.
-3. Den Zugangscode eingeben. Die Anmeldung gilt 30 Tage.
+Studio läuft nur im Browser auf diesem Mac. Der Server lauscht ausschließlich auf `127.0.0.1` und `::1`; iPhone, iPad und andere Geräte im WLAN erreichen ihn nicht. Deshalb gibt es keinen Zugangscode und keinen Login mehr. Die alten Dateien `daten/zugangscode.txt` und `daten/sitzungsschluessel.txt` liest Studio nicht mehr.
 
-Auf dem Mac selbst (`localhost`) ist kein Code nötig. Der Code steht in `~/Projekte/studio/daten/zugangscode.txt`. Für einen neuen Code die Datei löschen und Studio neu starten; alle Geräte müssen sich dann neu anmelden. Nach fünf falschen Eingaben ist die Anmeldung von diesem Gerät 60 Sekunden gesperrt.
+Geschützt wird gegen fremde Webseiten im selben Browser: Studio antwortet nur auf den Host `localhost`, `127.0.0.1` oder `[::1]` mit dem richtigen Port (gegen DNS-Rebinding), lehnt Anfragen anderer Seiten ab (`Origin`, `Sec-Fetch-Site`) und schickt strenge Sicherheits-Header (CSP mit `frame-ancestors 'none'`, `nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`).
 
-Fragt macOS beim ersten Start, ob Python eingehende Verbindungen annehmen darf: erlauben, sonst ist Studio im Heimnetz nicht erreichbar.
+Im Fenster „Bild-Engine“ steht der Abschnitt **Sicherheit**:
+
+- **Nur auf diesem Mac**: der Server ist an Loopback gebunden.
+- **Kein Netzverkehr**: Während eines Renders und einer Chat-Antwort schaut Studio alle 2 s mit `lsof`, ob der Server oder die Bild-Engine eine Verbindung nach außen hat. Das ist eine Stichprobe, kein Paketfilter.
+- **Engine geprüft**: sha256 von `draw-things-cli` gegen die geprüfte Fassung. Weicht sie ab, sind Bildaufträge gesperrt.
+- **Modelle geprüft**: Manifest `daten/modell-manifest.json` mit Größe und sha256 jeder Gewichtsdatei unter `modelle/`. Beim Start vergleicht Studio Größe und Änderungszeit; neue oder geänderte Dateien hasht es im Hintergrund, nur wenn die Werkbank frei ist. „Jetzt prüfen“ rechnet alle Prüfsummen neu (~20 s für 48 GB). Ein Befund „Prüfsumme weicht ab“ bleibt auch nach einem Neustart stehen, bis die Datei wieder stimmt oder du ihn übernimmst. Hast du ein Modell absichtlich ersetzt, übernimmt „Stand übernehmen“ den neuen Stand.
+
+Zur Laufzeit geht nichts ins Internet: Studio setzt `HF_HUB_OFFLINE=1` und `TRANSFORMERS_OFFLINE=1`, bevor ein Modell geladen wird, und startet die Bild-Engine nur mit `--local --offline --no-download-missing`. Ein Befehl mit `--remote…`, `--cloud…` oder `--api-key` wird gar nicht erst gestartet.
+
+## Betrieb (Akku, Speicher, Logdatei, Diagnose, Export)
+
+Die Zeile „Betrieb“ unten in der Seitenleiste zeigt Strom und freien Platz und öffnet die Diagnose: Zustand, Messwerte (Zeit bis zum ersten Token, Sekunden pro Schritt), Versionen, die letzten Fehler und den Export. Prompts und Chat-Texte stehen dort nie. „Zeit bis zum ersten Token, wenn Qwen erst laden muss“ zählt vom Absenden bis zum ersten Wort, also mit Ladezeit.
+
+- **Mac wach halten:** Während ein Bild rechnet oder Qwen antwortet, läuft `caffeinate -i`. Zugeklappt auf Akku schläft das MacBook trotzdem.
+- **Akku:** Vor einem Final auf Akku fragt Studio nach („Trotzdem jetzt“ oder „Später rechnen“). Unter 20 % auf Akku startet kein neuer Auftrag; am Netzteil oder ab 25 % geht es weiter. Ist diese Pause schon aktiv, heißt der Knopf „Einreihen“: Das Final wartet dann in der Schlange, bis es weitergeht.
+- **Später rechnen:** Ein so markiertes Final (Mond-Knopf in der Warteschlange) startet erst am Netzteil, wenn nichts anderes wartet, mit 3 Minuten Abkühlpause nach dem letzten Lauf.
+- **Speicherwächter und Platz:** Vor dem Start der Engine müssen 10 GB (Entwurf) bzw. 11 GB (Final) Arbeitsspeicher frei sein; sonst wartet der Auftrag sichtbar, höchstens 10 Minuten. „Abbrechen“ und der Mond-Knopf („Später rechnen“) wirken auch in dieser Wartezeit. Unter 2 GB freiem Platz startet kein Render; das prüft Studio, bevor es Qwen entlädt, damit dein Chat geladen bleibt.
+- **Logdatei:** `daten/logs/studio.log` (1 MB × 5, auch die rotierten Dateien nur für dich lesbar), ohne Prompts und ohne Geheimnisse.
+- **Abgestürzte Antworten:** Eine entstehende Antwort wird alle 3 s gesichert. Nach einem Absturz steht sie als „Abgebrochen“ mit „Neu erzeugen“ im Chat.
+- **Kaputte Chat-Dateien** (unlesbares JSON oder Nachrichten ohne Rolle/Text) werden nach `daten/defekt/chats/` kopiert und in der Seitenleiste gemeldet; das Original bleibt liegen.
+- **Bild-Worker:** Stürzt er ab, startet Studio ihn neu und reiht hängende Aufträge wieder ein.
+- **Export:** „Archiv herunterladen“ liefert ein ZIP mit Chats (JSON und Markdown) und Bildern samt Metadaten. Ohne Papierkorb, Logs, Modelle und Zugangsdaten. Verschwindet ein Bild während des Exports (z. B. in den Papierkorb), fehlt nur dieses; `LIESMICH.txt` nennt es unter „Übersprungen“.
+
+- **Antwort reißt ab:** Wacht der Mac auf oder lädt der Tab neu, holt Studio die fehlenden Teile der laufenden Antwort nach und schreibt live weiter, ohne Lücke und ohne doppelten Text.
+
+### Prüfungen vor dem Commit
+
+Einmal einrichten:
+
+```sh
+cd web && npm install && npm run lint:setup && cd ..
+scripts/install-hooks.sh
+```
+
+Danach prüft jeder Commit, was er ändert: `server/` mit ruff und pytest, `web/` mit tsc, ESLint und Vitest (zusammen etwa 25 s). Von Hand: `scripts/pre-commit.sh --alles`, im Web-Ordner `npm run check`. Im Notfall ohne Prüfung: `git commit --no-verify`. Entfernen: `scripts/install-hooks.sh --entfernen`.
+
+### Neue Version der Bild-Engine
+
+1. Programm nach `~/Projekte/studio/engine/<version>/draw-things-cli` legen.
+2. Qwen entladen, keine Bildaufträge laufen lassen.
+3. `scripts/engine-pruefen.sh <version>` rechnet den Entwurf mit Seed 42 und vergleicht ihn Pixel für Pixel mit `engine/referenz/entwurf-s42.png` (`--final` prüft zusätzlich das Final, ~4 min).
+4. `scripts/engine-pruefen.sh <version> --freigeben` trägt die Prüfsumme in `engine/freigaben.json` ein und biegt `engine/aktuell` um, aber nur, wenn das Bild bitgleich oder im Rauschen ist. Danach `./start.sh` neu starten. Zurück geht es genauso mit der alten Version.
+
+Während der Prüfung liegt `engine/.pruefung.lock`. Studio startet dann keinen Bildauftrag (Seitenleiste: „Pausiert · Engine-Prüfung“) und lädt Qwen nicht; ein Chat meldet „Die Bild-Engine wird gerade geprüft“ und lässt sich danach mit „Neu erzeugen“ wiederholen. Antwortet Studio nicht eindeutig (Fehlerseite, Zeitüberschreitung), bricht das Skript lieber ab (Exit 3), statt neben Studio zu rechnen. Die Sperre wird vor jedem Bild neu geprüft. `--referenz-anlegen` zusammen mit `--freigeben` geht nur für die schon freigegebene Version: Eine neue Version wird immer zuerst gegen die alte Referenz geprüft.
+
+Die Versionsnummer der eingebauten, geprüften Fassung steht nur in `server/src/studio_server/engine.py` (`ENGINE_VERSION`, `ENGINE_SHA256`). Für diese Version gilt immer die eingebaute Prüfsumme; ein Eintrag in `engine/freigaben.json` kann sie nicht überschreiben.
 
 ## Bild-Engine
 
@@ -66,7 +111,7 @@ Für jeden Bildauftrag startet Studio das Programm `draw-things-cli` (Version v2
 
 Benötigte Dateien:
 
-- Programm: `~/Projekte/studio/engine/v26.1128.0/draw-things-cli` (ausführbar)
+- Programm: `~/Projekte/studio/engine/aktuell/draw-things-cli` (Symlink auf `engine/v26.1128.0/`, ausführbar)
 - Modelle in `~/Projekte/studio/modelle/drawthings/`:
   - `qwen_image_2.1_turbo_i8x.ckpt` (Entwurf, „Qwen Image 2.1 Turbo“)
   - `qwen_image_2.1_i8x.ckpt` (Final, „Qwen Image 2.1“)

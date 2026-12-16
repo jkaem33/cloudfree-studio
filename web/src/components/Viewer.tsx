@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ImageOff, Info, Maximize2, PencilLine, Sparkles, Trash2, X } from 'lucide-react'
 import type { StudioImage } from '../api/types'
 import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
-import { errorText, useStudio } from '../state/studio'
+import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import { MODEL_LABEL, PRESET_LABEL, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
 import { ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useToast, useToastHost } from './ui'
 
@@ -534,9 +534,13 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenImage
                       try {
                         const job = await finalFromImage(img)
                         setFinalSheet(job.sheet)
-                        toast(`${job.sheet} · Final in der Warteschlange`)
+                        toast(
+                          job.spaeter
+                            ? `${job.sheet} · Final für später vorgemerkt`
+                            : `${job.sheet} · Final in der Warteschlange`,
+                        )
                       } catch (err) {
-                        setFinalError(`Final konnte nicht starten: ${errorText(err)}`)
+                        if (!(err instanceof FinalDeclined)) setFinalError(`Final konnte nicht starten: ${errorText(err)}`)
                       } finally {
                         setFinalBusy(false)
                       }

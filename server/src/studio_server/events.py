@@ -10,9 +10,12 @@ from typing import Any, Iterator
 QUEUE_SIZE = 256
 
 
-def sse(event: str, data: Any) -> dict[str, str]:
-    """Ereignis im Format von sse-starlette."""
-    return {"event": event, "data": json.dumps(data, ensure_ascii=False)}
+def sse(event: str, data: Any, id: str | None = None) -> dict[str, str]:
+    """Ereignis im Format von sse-starlette (mit `id`: nummeriert, für das Fortsetzen)."""
+    message = {"event": event, "data": json.dumps(data, ensure_ascii=False)}
+    if id is not None:
+        message["id"] = id
+    return message
 
 
 class EventBus:
