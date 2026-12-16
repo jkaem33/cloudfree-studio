@@ -48,7 +48,7 @@ if [ -z "${STUDIO_ENGINE_BIN:-}" ] && [ ! -e "$STUDIO_HOME_DIR/engine/aktuell" ]
   : # ohne Symlink nimmt der Server die eingebaute Version und meldet ihren Stand selbst
 elif [ ! -f "$ENGINE_BIN" ]; then
   echo "Hinweis: Bild-Engine fehlt ($ENGINE_BIN)." >&2
-  echo "         Chat funktioniert, Bildaufträge warten, bis die Engine da ist (siehe README)." >&2
+  echo "         Chat funktioniert, Bildaufträge warten, bis die Engine da ist (siehe docs/HANDBUCH.md)." >&2
 elif [ ! -x "$ENGINE_BIN" ]; then
   echo "Hinweis: Bild-Engine ist nicht ausführbar. Beheben mit: chmod +x \"$ENGINE_BIN\"" >&2
 fi

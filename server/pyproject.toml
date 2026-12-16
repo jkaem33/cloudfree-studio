@@ -1,7 +1,7 @@
 [project]
 name = "studio-server"
 version = "0.1.0"
-description = "Add your description here"
+description = "Cloudfree Studio – lokaler Server für Chat (MLX) und Bildgenerierung (Draw Things Engine) auf Apple Silicon"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
 ]

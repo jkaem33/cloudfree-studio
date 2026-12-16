@@ -19,7 +19,7 @@ export const PRESET_STEPS: Record<Preset, number> = { entwurf: 8, final: 40 }
 export const MODEL_LABEL: Record<Preset, string> = { entwurf: 'Qwen Image 2.1 Turbo', final: 'Qwen Image 2.1' }
 
 /**
- * Measured with the Draw Things Engine on 2026-12-16 at 1216×896 (README), the same seeds the
+ * Measured with the Draw Things Engine on 2026-12-16 at 1216×896 (docs/HANDBUCH.md), the same seeds the
  * server starts its timing table with. Used only when the server reports no learned value.
  */
 const BASE_SECONDS: Record<Preset, number> = { entwurf: 45, final: 257 }

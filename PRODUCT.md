@@ -12,7 +12,7 @@ React + Vite (TypeScript) for the interface, Python (FastAPI) for the local serv
 
 ## Users
 
-One person: the owner of the Mac, who uses Studio privately on their own computer to chat with a local language model and to generate photorealistic images.
+One person: the owner of the Mac. They use Cloudfree Studio privately to chat with a local language model and to generate photorealistic images. They use it only on their MacBook (Apple M5, 32 GB), in a browser on the Mac. Since 16.12.2026 Cloudfree Studio is reachable only from this Mac: no home network, no iPhone or iPad, no login.
 
 ## Product Purpose
 
@@ -80,7 +80,7 @@ Idle-time work never blocks the workbench: German image descriptions and tags (h
 
 Qwen3.6 may order drafts in the chat on its own (tool "bild_erzeugen", only when the owner asks for a picture, at most four per answer, never a Final; a Final only from the owner's click on the card). The chat shows a job card, then the image. Qwen is unloaded for the render (memory rule) and loads again with the next message, which then knows the result; Qwen does not see the image (that is "Im Chat besprechen"). The tool exists only in text mode, not in Qwen's vision mode, and can be switched off in the settings. A storyboard is planned by Qwen in one pass (no reloading between planning and rendering), edited by the owner, and rendered as drafts into a contact sheet (one gallery group). Figures keep a fixed seed next to their description and reference photo: references make a figure similar but not identical (lab e), so description plus fixed seed is the fallback without a photo.
 
-Review follow-up (16.12.): text the owner did not write must not order renders. When a chat carries attached documents or passages from his folders ("Wissen"), Qwen's orders become proposals that start only on his click ("Entwurf bestellen"); pasted text in his own message counts as his. Calls beyond four are reported, not silently dropped. A summary never orders anything. A Final from a card is queued once ("Final eingereiht"), and backing out of the battery question is not an error. "Alle rendern" first saves the shot list as typed. A contact sheet holds one image per shot: a re-rolled or re-planned shot's old image stays in the gallery but leaves the sheet. "Seed zufällig" means random even with a figure's fixed seed.
+Review follow-up (16.12.): text the owner did not write must not order renders. When a chat carries attached documents or passages from their folders ("Wissen"), Qwen's orders become proposals that start only on their click ("Entwurf bestellen"); pasted text in their own message counts as theirs. Calls beyond four are reported, not silently dropped. A summary never orders anything. A Final from a card is queued once ("Final eingereiht"), and backing out of the battery question is not an error. "Alle rendern" first saves the shot list as typed. A contact sheet holds one image per shot: a re-rolled or re-planned shot's old image stays in the gallery but leaves the sheet. "Seed zufällig" means random even with a figure's fixed seed.
 
 ## Decided 2026-12-16: keyboard and gallery handling
 
@@ -118,5 +118,5 @@ The mflux code and the engine switch are gone from Cloudfree Studio. The mflux v
 
 1. Local and private: nothing is sent to external services.
 2. Honest about time: every image job shows realistic progress and expected duration, because finals take minutes.
-3. The Mac's limits are part of the design: memory and model switching are handled for the user, not left to him.
+3. The Mac's limits are part of the design: memory and model switching are handled for the user, not left to them.
 4. Draft fast, finish deliberately: the cheap path comes first, the expensive path is one explicit step.

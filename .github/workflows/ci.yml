@@ -1,0 +1,64 @@
+name: CI
+
+# macOS-Runner zählen bei privaten Repos 10-fach gegen das Actions-Kontingent.
+# Deshalb nur bei Pull Requests, Versions-Tags und von Hand – nicht bei jedem Push.
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Server (ruff, pytest)
+    runs-on: macos-15   # Apple Silicon: MLX läuft nur auf arm64
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check
+      - run: uv run pytest -q
+
+  web:
+    name: Web (tsc, ESLint, Vitest, Build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            web/tools/eslint/package-lock.json
+      - run: npm ci --no-fund --no-audit
+      - run: npm ci --no-fund --no-audit --prefix tools/eslint
+      - run: npx tsc --noEmit -p .
+      - run: npm run lint
+      - run: npx vitest run
+      - run: npm run build
+
+  mac-app:
+    name: Mac-App (swiftc)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./mac-app/build.sh

@@ -1,0 +1,21 @@
+name: Idee vorschlagen
+description: Eine neue Funktion oder Verbesserung
+labels: [idee]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Welches Problem löst es?
+    validations:
+      required: true
+  - type: textarea
+    id: vorschlag
+    attributes:
+      label: Vorschlag
+  - type: checkboxes
+    id: prinzipien
+    attributes:
+      label: Grundsätze
+      options:
+        - label: Die Idee kommt ohne Netz, Konto und Cloud aus.
+          required: true

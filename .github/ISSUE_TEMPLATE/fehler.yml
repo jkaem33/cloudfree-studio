@@ -1,0 +1,33 @@
+name: Fehler melden
+description: Etwas funktioniert nicht wie erwartet
+labels: [fehler]
+body:
+  - type: textarea
+    id: was
+    attributes:
+      label: Was ist passiert?
+      description: Was hast du getan, was hast du erwartet, was kam stattdessen?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte zum Nachstellen
+      placeholder: "1. Bild-Modus öffnen\n2. …"
+  - type: input
+    id: mac
+    attributes:
+      label: Mac, Chip, Arbeitsspeicher, macOS
+      placeholder: MacBook Pro M3, 16 GB, macOS 15.4
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version (git rev-parse --short HEAD)
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Diagnose
+      description: Einstellungen → Diagnose kopieren (enthält keine Prompts und keine Chats). Bitte nichts Privates einfügen.
+      render: text

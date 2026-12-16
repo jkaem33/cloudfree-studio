@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lokale Prüfung vor jedem Commit (keine Cloud-CI). Wird vom Git-Hook aufgerufen,
+# Lokale Prüfung vor jedem Commit (dieselben Prüfungen laufen in .github/workflows/ci.yml). Wird vom Git-Hook aufgerufen,
 # den scripts/install-hooks.sh einrichtet, und lässt sich auch direkt starten:
 #
 #   scripts/pre-commit.sh          # prüft, was die vorgemerkten Dateien betrifft
