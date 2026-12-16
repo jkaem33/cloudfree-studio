@@ -1,54 +1,54 @@
 #!/usr/bin/env bash
-# Git-Hook für Cloudfree Studio einrichten (einmalig, nur in diesem Klon):
+# Set up the git hook for Cloudfree Studio (once, in this clone only):
 #
-#   scripts/install-hooks.sh             # pre-commit-Hook anlegen
-#   scripts/install-hooks.sh --entfernen # wieder entfernen (in den Papierkorb)
+#   scripts/install-hooks.sh           # install the pre-commit hook
+#   scripts/install-hooks.sh --remove  # remove it again (moved to the Trash)
 #
-# Der Hook ist nur ein kleiner Verweis auf scripts/pre-commit.sh. Änderungen an
-# der Prüfung wirken deshalb sofort, ohne neu zu installieren. Ein fremder
-# pre-commit-Hook wird nie überschrieben.
+# The hook is only a small pointer to scripts/pre-commit.sh, so changes to the
+# checks take effect immediately without reinstalling. A pre-commit hook that is
+# not ours is never overwritten.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 HOOK="$(git rev-parse --git-path hooks/pre-commit)"
 case "$HOOK" in /*) ;; *) HOOK="$REPO/$HOOK" ;; esac
-MARKE="# studio-pre-commit-hook"
+MARKER="# studio-pre-commit-hook"
 
-ist_unserer() { [ -f "$HOOK" ] && grep -qF "$MARKE" "$HOOK"; }
+is_ours() { [ -f "$HOOK" ] && grep -qF "$MARKER" "$HOOK"; }
 
-if [ "${1:-}" = "--entfernen" ]; then
-  if ist_unserer; then
-    ZIEL="$HOME/.Trash/studio-pre-commit-$(date +%Y%m%d-%H%M%S)"
-    mv "$HOOK" "$ZIEL"
-    echo "Hook entfernt (liegt im Papierkorb: $ZIEL)."
+if [ "${1:-}" = "--remove" ] || [ "${1:-}" = "--entfernen" ]; then
+  if is_ours; then
+    TARGET="$HOME/.Trash/studio-pre-commit-$(date +%Y%m%d-%H%M%S)"
+    mv "$HOOK" "$TARGET"
+    echo "Hook removed (moved to the Trash: $TARGET)."
   else
-    echo "Kein Cloudfree-Studio-Hook installiert, nichts zu tun."
+    echo "No Cloudfree Studio hook installed, nothing to do."
   fi
   exit 0
 fi
 if [ -n "${1:-}" ]; then
-  echo "Unbekannte Option: $1 (erlaubt: --entfernen)" >&2
+  echo "Unknown option: $1 (allowed: --remove)" >&2
   exit 2
 fi
 
-if [ -e "$HOOK" ] && ! ist_unserer; then
-  echo "Es gibt schon einen eigenen pre-commit-Hook: $HOOK" >&2
-  echo "Er bleibt unverändert. Bitte selbst zusammenführen oder vorher wegräumen." >&2
+if [ -e "$HOOK" ] && ! is_ours; then
+  echo "There is already another pre-commit hook: $HOOK" >&2
+  echo "It stays unchanged. Merge it yourself or move it away first." >&2
   exit 1
 fi
 
 mkdir -p "$(dirname "$HOOK")"
 cat > "$HOOK" <<EOF
 #!/usr/bin/env bash
-$MARKE
-# Angelegt von scripts/install-hooks.sh. Entfernen: scripts/install-hooks.sh --entfernen
+$MARKER
+# Created by scripts/install-hooks.sh. Remove with: scripts/install-hooks.sh --remove
 exec "\$(git rev-parse --show-toplevel)/scripts/pre-commit.sh" "\$@"
 EOF
 chmod +x "$HOOK" scripts/pre-commit.sh
-echo "pre-commit-Hook eingerichtet: $HOOK"
-echo "Er prüft vor jedem Commit: ruff + pytest (server/), tsc + ESLint + Vitest (web/)."
+echo "pre-commit hook installed: $HOOK"
+echo "Before every commit it runs: ruff + pytest (server/), tsc + ESLint + Vitest (web/)."
 
 if [ ! -d web/tools/eslint/node_modules ]; then
-  echo "Hinweis: ESLint ist noch nicht eingerichtet. Einmal ausführen: cd web && npm run lint:setup"
+  echo "Note: ESLint is not set up yet. Run once: cd web && npm run lint:setup"
 fi

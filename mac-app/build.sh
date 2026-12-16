@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Baut Cloudfree.app (Mac-Hülle für Cloudfree Studio) aus Sources/ – ohne Xcode-Projekt.
-#   ./mac-app/build.sh            baut nach mac-app/build/Cloudfree.app
-#   ./mac-app/build.sh --install  baut und legt die App nach /Applications (die alte in den Papierkorb)
+# Builds Cloudfree.app (the Mac shell for Cloudfree Studio) from Sources/ – no Xcode project needed.
+#   ./mac-app/build.sh            builds into mac-app/build/Cloudfree.app
+#   ./mac-app/build.sh --install  builds and puts the app into /Applications (the old one goes to the Trash)
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -10,12 +10,12 @@ REPO="$(cd .. && pwd)"
 OUT="$HERE/build/Cloudfree.app"
 BUILD="$(date +%Y%m%d%H%M)"
 
-command -v swiftc >/dev/null || { echo "Fehler: swiftc fehlt (Xcode oder Command Line Tools installieren)." >&2; exit 1; }
+command -v swiftc >/dev/null || { echo "Error: swiftc is missing (install Xcode or the Command Line Tools: xcode-select --install)." >&2; exit 1; }
 
 rm -rf "$HERE/build"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 
-echo "Kompiliere …"
+echo "Compiling …"
 swiftc -O -swift-version 6 \
   -target "$(uname -m)-apple-macos14.0" \
   -framework AppKit -framework WebKit -framework UserNotifications \
@@ -25,23 +25,23 @@ sed -e "s|@REPO@|$REPO|" -e "s|@BUILD@|$BUILD|" Info.plist.in > "$OUT/Contents/I
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 cp Resources/AppIcon.icns Resources/CloudfreeMenuTemplate*.png "$OUT/Contents/Resources/"
 
-# Ad-hoc signiert: läuft auf diesem Mac ohne Warnung, ist aber nicht zum Weitergeben gedacht.
+# Ad-hoc signed: runs on this Mac without a warning, but is not meant for redistribution.
 codesign --force --sign - --timestamp=none "$OUT"
 codesign --verify --strict "$OUT"
-echo "Gebaut: $OUT"
+echo "Built: $OUT"
 
 if [ "${1:-}" = "--install" ]; then
   if pgrep -xq Cloudfree; then
-    echo "Fehler: Cloudfree läuft noch. Erst beenden (⌘Q), dann erneut installieren." >&2
+    echo "Error: Cloudfree is still running. Quit it first (⌘Q), then install again." >&2
     exit 1
   fi
   if [ -e /Applications/Cloudfree.app ]; then
-    TRASH="$HOME/.Trash/Cloudfree-alt-$BUILD.app"
+    TRASH="$HOME/.Trash/Cloudfree-old-$BUILD.app"
     mv /Applications/Cloudfree.app "$TRASH"
-    echo "Alte Version liegt im Papierkorb: $TRASH"
+    echo "Old version moved to the Trash: $TRASH"
   fi
   ditto "$OUT" /Applications/Cloudfree.app
-  # Icon-Cache von Finder und Dock auffrischen
+  # refresh the Finder and Dock icon cache
   touch /Applications/Cloudfree.app
-  echo "Installiert: /Applications/Cloudfree.app"
+  echo "Installed: /Applications/Cloudfree.app"
 fi

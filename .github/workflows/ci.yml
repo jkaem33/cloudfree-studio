@@ -1,7 +1,7 @@
 name: CI
 
-# macOS-Runner zählen bei privaten Repos 10-fach gegen das Actions-Kontingent.
-# Deshalb nur bei Pull Requests, Versions-Tags und von Hand – nicht bei jedem Push.
+# macOS runners count 10x against the Actions quota of private repos,
+# so CI runs only for pull requests, version tags and by hand – not on every push.
 on:
   pull_request:
   push:
@@ -18,7 +18,7 @@ permissions:
 jobs:
   server:
     name: Server (ruff, pytest)
-    runs-on: macos-15   # Apple Silicon: MLX läuft nur auf arm64
+    runs-on: macos-15   # Apple silicon: MLX runs on arm64 only
     timeout-minutes: 25
     defaults:
       run:

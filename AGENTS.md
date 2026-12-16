@@ -1,65 +1,65 @@
-# Anleitung für KI-Agenten
+# Guide for AI agents
 
-Diese Datei richtet sich an KI-Coding-Agenten (Claude Code, Codex, Cursor u. a.), die Cloudfree Studio für einen Menschen einrichten oder daran arbeiten. Menschen lesen besser [docs/INSTALLATION.md](docs/INSTALLATION.md).
+This file is for AI coding agents (Claude Code, Codex, Cursor and others) that set up Cloudfree Studio for a person or work on its code. People are better served by [docs/INSTALL.md](docs/INSTALL.md).
 
-## Einrichten (Aufgabe: „Richte Cloudfree Studio ein“)
+## Setup (task: "Set up Cloudfree Studio")
 
-Führe die Schritte der Reihe nach aus. Frag den Menschen nur dort, wo es unten steht.
+Follow the steps in order. Ask the person only where it says so below.
 
-1. **Hardware prüfen, bevor du etwas lädst.**
+1. **Check the hardware before downloading anything.**
    ```bash
-   uname -m                         # muss arm64 sein
-   sw_vers -productVersion          # 14 oder höher
-   echo $(( $(sysctl -n hw.memsize) / 1073741824 ))   # GB RAM, 32 empfohlen
-   df -g ~                          # ~60 GB frei
+   uname -m                         # must be arm64
+   sw_vers -productVersion          # 14 or later
+   echo $(( $(sysctl -n hw.memsize) / 1073741824 ))   # GB of RAM, 32 recommended
+   df -g ~                          # ~60 GB free
    ```
-   Bei Intel, macOS < 14 oder < 60 GB frei: abbrechen und dem Menschen den Grund nennen.
-   Bei < 32 GB RAM: warnen (Modelle passen nicht) und fragen, ob trotzdem weiter.
+   On Intel, macOS < 14 or < 60 GB free: stop and tell the person why.
+   With < 32 GB RAM: warn them (the models will not fit) and ask whether to continue anyway.
 
-2. **Werkzeuge.** Prüfe `xcode-select -p`, `uv --version`, `node --version` (≥ 20).
-   Fehlt etwas: dem Menschen die Befehle nennen (`xcode-select --install`, `brew install uv node`) und **ihn installieren lassen** – Installationen mit Admin-Rechten oder Dialogen sind seine Entscheidung.
+2. **Tools.** Check `xcode-select -p`, `uv --version` and `node --version` (≥ 20).
+   If something is missing, give the person the commands (`xcode-select --install`, `brew install uv node`) and **let them install it**: installs with admin rights or system dialogs are their decision.
 
-3. **Speicherort.** Standard ist `~/Projekte/studio`. Frag nur, wenn der Mensch einen anderen Ort erwähnt hat oder der Platz dort nicht reicht; dann `export STUDIO_HOME=…` vor jedem Befehl setzen und ihm sagen, er soll es in `~/.zprofile` eintragen.
+3. **Storage location.** The default is `~/Projekte/studio`. Ask only if the person mentioned another place or there is not enough space there; then set `export STUDIO_HOME=…` before every command and tell them to add it to `~/.zprofile`.
 
-4. **Download ankündigen.** Sag dem Menschen vor dem nächsten Schritt: ~55 GB von github.com, huggingface.co und static.libnnc.org, Dauer je nach Leitung 30–90 Minuten. Hol sein OK ein.
+4. **Announce the download.** Before the next step, tell the person: ~55 GB from github.com, huggingface.co and static.libnnc.org, 30–90 minutes depending on the connection. Get their OK.
 
-5. **Setup ausführen** (lange Laufzeit – im Hintergrund starten, wenn dein Werkzeug das kann):
+5. **Run setup.** It takes long, so run it in the background if your tool can:
    ```bash
    ./setup.sh
    ```
-   Endet es mit Fehlern, erneut starten (Downloads werden fortgesetzt). Bleibt eine Prüfsumme falsch, **nicht** die Prüfung umgehen, sondern dem Menschen melden.
+   If it ends with errors, run it again (downloads resume). If a checksum stays wrong, **do not** bypass the check. Report it to the person.
 
-6. **Prüfen:**
+6. **Verify:**
    ```bash
-   ./setup.sh --pruefen
+   ./setup.sh --verify
    cd server && uv run pytest -q && cd ..
    cd web && npx tsc --noEmit -p . && npx vitest run && cd ..
    ```
 
-7. **Starten** und kurz testen:
+7. **Start** and test briefly:
    ```bash
-   ./start.sh &            # oder: ./mac-app/build.sh --install und die App öffnen
+   ./start.sh &            # or: ./mac-app/build.sh --install and open the app
    curl -s http://localhost:8790/api/status | head -c 400
    ```
-   `engine.ready` muss `true` sein. Danach den Server wieder stoppen (`kill -INT <pid>`), wenn der Mensch ihn nicht laufen lassen will.
+   `engine.ready` must be `true`. Then stop the server again (`kill -INT <pid>`) unless the person wants it running.
 
-8. **Optional Mac-App:** `./mac-app/build.sh --install` (braucht `swiftc`). Frag vorher, ob sie nach `/Applications` soll.
+8. **Optional Mac app:** `./mac-app/build.sh --install` (needs `swiftc`). Ask first whether it should go to `/Applications`.
 
-## Regeln für Agenten
+## Rules for agents
 
-- **Nichts außerhalb des Repos und `STUDIO_HOME` anlegen oder ändern.** Keine Shell-Profile bearbeiten ohne Erlaubnis.
-- **Keine Daten löschen.** `STUDIO_HOME/daten` (Chats, Einstellungen) und `STUDIO_HOME/medien` (Bilder) gehören dem Menschen. Statt `rm` in den Papierkorb verschieben.
-- **Prüfsummen nie abschalten** und keine Modelle aus anderen Quellen nehmen, als `setup.sh` vorgibt.
-- **Offline-Prinzip wahren:** Cloudfree Studio selbst darf nichts aus dem Netz laden. Neue Abhängigkeiten, Telemetrie, Remote-Fonts oder CDNs sind tabu. Der Server bindet nur an `127.0.0.1`/`::1`.
-- **Port 8790** gehört dem laufenden Studio des Menschen. Für Tests eigene Instanzen mit `STUDIO_HOME=<temp>` und `STUDIO_PORT=88xx` starten.
-- **Modelle nicht laden**, solange der Mensch Studio nutzt (Arbeitsspeicher). `GET /api/status` zeigt `llm.state` und die Warteschlange.
+- **Create or change nothing outside the repo and `STUDIO_HOME`.** Do not edit shell profiles without permission.
+- **Never delete data.** `STUDIO_HOME/daten` (chats, settings) and `STUDIO_HOME/medien` (images) belong to the person. Move things to the Trash instead of `rm`.
+- **Never disable checksums,** and never take models from sources other than the ones in `setup.sh`.
+- **Keep it offline:** Cloudfree Studio itself must not load anything from the network. New runtime dependencies on the network, telemetry, remote fonts or CDNs are off-limits. The server binds only to `127.0.0.1`/`::1`.
+- **Port 8790** belongs to the person's running Studio. For tests, start your own instance with `STUDIO_HOME=<temp>` and `STUDIO_PORT=88xx`.
+- **Do not load models** while the person is using Studio (memory). `GET /api/status` shows `llm.state` and the queue.
 
-## Am Code arbeiten
+## Working on the code
 
-- Server: `server/src/studio_server/` (FastAPI). Tests: `cd server && uv run pytest -q`, Lint: `uv run ruff check`.
-- Oberfläche: `web/src/` (React + TypeScript). `npx tsc --noEmit -p .`, `npm run lint`, `npx vitest run`, Build: `npm run build` (nach `server/static`).
-- Mac-App: `mac-app/Sources/` (Swift 6, AppKit). Bauen: `./mac-app/build.sh`.
-- Vor jedem Commit läuft `scripts/pre-commit.sh` (ruff, pytest, tsc, ESLint, Vitest); installieren mit `scripts/install-hooks.sh`.
-- Verhalten ist in [SPEC.md](SPEC.md) beschrieben, Gestaltung und Barrierefreiheitsregeln in [DESIGN.md](DESIGN.md). Änderungen dort nachziehen.
-- UI-Texte sind deutsch. Interne Bezeichner (`studio_server`, `STUDIO_*`, Pfade, API-Routen, localStorage-Keys) nicht umbenennen.
-- Barrierefreiheit ist Pflicht: Text ≥ 4,5:1, Bedienelemente und Fokus ≥ 3:1, alles per Tastatur bedienbar, nichts abgeschnitten (siehe DESIGN.md, Abschnitt „Accessibility“).
+- Server: `server/src/studio_server/` (FastAPI). Tests: `cd server && uv run pytest -q`, lint: `uv run ruff check`.
+- Interface: `web/src/` (React + TypeScript). `npx tsc --noEmit -p .`, `npm run lint`, `npx vitest run`, build: `npm run build` (into `server/static`).
+- Mac app: `mac-app/Sources/` (Swift 6, AppKit). Build: `./mac-app/build.sh`.
+- `scripts/pre-commit.sh` runs before every commit (ruff, pytest, tsc, ESLint, Vitest); install it with `scripts/install-hooks.sh`.
+- Behavior is described in [SPEC.md](SPEC.md), design and accessibility rules in [DESIGN.md](DESIGN.md). Update them when you change behavior.
+- The UI is German for now and becomes bilingual (English default, German optional). Do not rename internal identifiers (`studio_server`, `STUDIO_*`, paths, API routes, localStorage keys).
+- Accessibility is mandatory: text ≥ 4.5:1, controls and focus ≥ 3:1, everything usable by keyboard, nothing truncated (see DESIGN.md, section "Accessibility").

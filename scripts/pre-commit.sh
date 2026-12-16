@@ -1,33 +1,33 @@
 #!/usr/bin/env bash
-# Lokale Prüfung vor jedem Commit (dieselben Prüfungen laufen in .github/workflows/ci.yml). Wird vom Git-Hook aufgerufen,
-# den scripts/install-hooks.sh einrichtet, und lässt sich auch direkt starten:
+# Local checks before every commit (the same checks run in .github/workflows/ci.yml). Called by the
+# git hook that scripts/install-hooks.sh sets up; can also be run directly:
 #
-#   scripts/pre-commit.sh          # prüft, was die vorgemerkten Dateien betrifft
-#   scripts/pre-commit.sh --alles  # prüft Server und Web, egal was vorgemerkt ist
+#   scripts/pre-commit.sh        # checks what the staged files touch
+#   scripts/pre-commit.sh --all  # checks server and web, whatever is staged
 #
 # Server (server/): ruff check, pytest -q
 # Web (web/):       tsc, ESLint, Vitest
 #
-# Geprüft wird der Arbeitsstand auf der Platte, nicht nur das Vorgemerkte.
-# Die Tests nutzen Wegwerf-Ordner und Fakes: kein Modell, keine Engine, kein Port 8790.
-# Im Notfall ohne Prüfung committen: git commit --no-verify
+# Checks the working tree on disk, not just what is staged.
+# The tests use throwaway folders and fakes: no model, no engine, no port 8790.
+# In an emergency, commit without checks: git commit --no-verify
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
-ALLES=0
+ALL=0
 for arg in "$@"; do
   case "$arg" in
-    --alles) ALLES=1 ;;
+    --all|--alles) ALL=1 ;;
     -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "Unbekannte Option: $arg" >&2; exit 2 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
 SERVER=0
 WEB=0
-if [ "$ALLES" = "1" ] || ! git rev-parse --verify -q HEAD >/dev/null; then
+if [ "$ALL" = "1" ] || ! git rev-parse --verify -q HEAD >/dev/null; then
   SERVER=1
   WEB=1
 else
@@ -41,13 +41,13 @@ else
 fi
 
 if [ "$SERVER" = "0" ] && [ "$WEB" = "0" ]; then
-  echo "pre-commit: keine Änderungen an server/ oder web/, nichts zu prüfen."
+  echo "pre-commit: no changes in server/ or web/, nothing to check."
   exit 0
 fi
 
-FEHLER=()
-schritt() {
-  # schritt "<Name>" <Befehl …>: Befehl ausführen, Ausgabe nur bei Fehler zeigen
+FAILED=()
+step() {
+  # step "<name>" <command …>: run the command, show its output only on failure
   local name="$1"
   shift
   local start out rc
@@ -58,42 +58,42 @@ schritt() {
   if [ $rc -eq 0 ]; then
     printf 'ok (%ss)\n' "$(( $(date +%s) - start ))"
   else
-    printf 'FEHLER\n'
+    printf 'FAILED\n'
     printf '%s\n' "$out" | tail -n 40 | sed 's/^/    /'
-    FEHLER+=("$name")
+    FAILED+=("$name")
   fi
 }
 
-echo "pre-commit: Cloudfree Studio prüfen …"
+echo "pre-commit: checking Cloudfree Studio …"
 
 if [ "$SERVER" = "1" ]; then
   if ! command -v uv >/dev/null 2>&1; then
-    echo "  'uv' fehlt (brew install uv)." >&2
+    echo "  'uv' missing (brew install uv)." >&2
     exit 1
   fi
-  schritt "Server: ruff" bash -c 'cd server && uv run --quiet ruff check .'
-  schritt "Server: pytest" bash -c 'cd server && uv run --quiet pytest -q -p no:cacheprovider'
+  step "Server: ruff" bash -c 'cd server && uv run --quiet ruff check .'
+  step "Server: pytest" bash -c 'cd server && uv run --quiet pytest -q -p no:cacheprovider'
 fi
 
 if [ "$WEB" = "1" ]; then
   if [ ! -d web/node_modules ]; then
-    echo "  web/node_modules fehlt: einmal 'cd web && npm install' ausführen." >&2
+    echo "  web/node_modules missing: run 'cd web && npm install' once." >&2
     exit 1
   fi
-  schritt "Web: tsc" bash -c 'cd web && npx --no-install tsc -b --noEmit'
+  step "Web: tsc" bash -c 'cd web && npx --no-install tsc -b --noEmit'
   if [ -d web/tools/eslint/node_modules ]; then
-    schritt "Web: ESLint" bash -c 'cd web && npm run --silent lint'
+    step "Web: ESLint" bash -c 'cd web && npm run --silent lint'
   else
-    echo "  Web: ESLint            fehlt: einmal 'cd web && npm run lint:setup' ausführen." >&2
-    FEHLER+=("Web: ESLint (nicht eingerichtet)")
+    echo "  Web: ESLint            missing: run 'cd web && npm run lint:setup' once." >&2
+    FAILED+=("Web: ESLint (not set up)")
   fi
-  schritt "Web: Vitest" bash -c 'cd web && npx --no-install vitest run --reporter=dot'
+  step "Web: Vitest" bash -c 'cd web && npx --no-install vitest run --reporter=dot'
 fi
 
-if [ ${#FEHLER[@]} -gt 0 ]; then
+if [ ${#FAILED[@]} -gt 0 ]; then
   echo
-  echo "pre-commit: Commit angehalten. Fehlgeschlagen: ${FEHLER[*]}"
-  echo "Beheben und erneut committen (im Notfall: git commit --no-verify)."
+  echo "pre-commit: commit stopped. Failed: ${FAILED[*]}"
+  echo "Fix and commit again (in an emergency: git commit --no-verify)."
   exit 1
 fi
-echo "pre-commit: alles grün."
+echo "pre-commit: all green."

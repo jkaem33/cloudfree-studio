@@ -1,0 +1,33 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open image mode\n2. …"
+  - type: input
+    id: mac
+    attributes:
+      label: Mac, chip, memory, macOS
+      placeholder: MacBook Pro M3, 16 GB, macOS 15.4
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version (git rev-parse --short HEAD)
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → Diagnostics → copy (contains no prompts and no chats). Please don't paste anything private.
+      render: text

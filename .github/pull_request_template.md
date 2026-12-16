@@ -1,7 +1,7 @@
-## Was ändert sich?
+## What changes?
 
-## Geprüft
-- [ ] `scripts/pre-commit.sh --alles` grün (ruff, pytest, tsc, ESLint, Vitest)
-- [ ] Oberfläche angesehen (bei Änderungen an `web/`), Tastatur und Kontrast geprüft
-- [ ] SPEC.md / DESIGN.md / Handbuch nachgezogen, wo sich Verhalten ändert
-- [ ] Nichts lädt zur Laufzeit aus dem Netz, keine neuen Telemetrie- oder CDN-Abhängigkeiten
+## Checked
+- [ ] `scripts/pre-commit.sh --all` is green (ruff, pytest, tsc, ESLint, Vitest)
+- [ ] Interface looked at (for changes in `web/`), keyboard and contrast checked
+- [ ] SPEC.md / DESIGN.md / manual updated where behavior changes
+- [ ] Nothing loads from the network at runtime, no new telemetry or CDN dependencies

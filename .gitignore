@@ -9,7 +9,7 @@ __pycache__/
 *.pyc
 .DS_Store
 .pytest_cache/
-*.teil
-*.kaputt-*
+*.part
+*.broken-*
 .env
 .env.*

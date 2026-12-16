@@ -1,5 +1,5 @@
 import AppKit
-import UserNotifications
+@preconcurrency import UserNotifications
 import WebKit
 
 /// Web-Mitteilungen → macOS-Mitteilungen.
@@ -28,10 +28,10 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
         let center = UNUserNotificationCenter.current()
         switch action {
         case "permission":
-            return (Self.webPermission(await center.notificationSettings().authorizationStatus), nil)
+            return (Self.webPermission(await Self.authorizationStatus()), nil)
         case "request":
             _ = try? await center.requestAuthorization(options: [.alert, .sound])
-            return (Self.webPermission(await center.notificationSettings().authorizationStatus), nil)
+            return (Self.webPermission(await Self.authorizationStatus()), nil)
         case "show":
             let content = UNMutableNotificationContent()
             content.title = body["title"] as? String ?? "Cloudfree Studio"
@@ -50,6 +50,15 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
             return (true, nil)
         default:
             return (nil, "unbekannt")
+        }
+    }
+
+    /// Only the status leaves the callback: UNNotificationSettings is not Sendable on older SDKs.
+    private static func authorizationStatus() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
         }
     }
 
