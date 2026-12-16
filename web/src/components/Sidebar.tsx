@@ -11,7 +11,7 @@ import { BetriebRow } from './Betrieb'
 import { StoryboardNav } from './Gross'
 import { NachtschichtNav } from './Nachtschicht'
 import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projekte'
-import { ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, openPalette, openSettings, usePresence, useToast } from './ui'
+import { BrandMark, ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, openPalette, openSettings, usePresence, useToast } from './ui'
 
 export type Mode = 'chat' | 'bild'
 
@@ -50,8 +50,10 @@ export function Sidebar(props: Props) {
     <nav id="sidebar" className="sidebar" aria-label="Seitenleiste" tabIndex={-1}>
       <div className="sidebar__top">
         <div className="brand">
-          <span className="brand__mark" aria-hidden />
-          <span className="brand__name">Cloudfree Studio</span>
+          <BrandMark />
+          <span className="brand__name">
+            Cloudfree<span className="brand__suffix"> Studio</span>
+          </span>
           {!drawer && (
             <IconButton label={`Befehle und Suche (${MOD}K)`} size="sm" onClick={openPalette} className="brand__palette">
               <Command width={15} height={15} strokeWidth={1.75} aria-hidden />

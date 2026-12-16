@@ -724,19 +724,24 @@ textarea {
   height: 36px;
   padding: 0 6px;
   margin-bottom: var(--s-3);
+  container-type: inline-size;
+}
+/* Schmale Seitenleiste (Fenster um 800 px): „Studio“ würde in den ⌘-Knopf laufen. Sichtbar bleibt „Cloudfree“,
+   vorgelesen wird weiter der volle Name (visuell versteckt statt display:none). */
+@container (max-width: 228px) {
+  .brand__suffix {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 .brand__mark {
   flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--primary);
-  box-shadow: var(--ring-mark), var(--shadow-xs);
-}
-.brand__mark--lg {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--r-lg);
+  display: block;
 }
 /* "Cloudfree Studio" fits the 260 px sidebar on one line next to the two icon buttons */
 .brand__name {

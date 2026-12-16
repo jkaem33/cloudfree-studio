@@ -65,6 +65,29 @@ export function usePresence(open: boolean, ms = 120): { mounted: boolean; closin
   return { mounted: open || mounted, closing: !open && mounted }
 }
 
+/**
+ * Bildmarke „C mit Pixel“ (Logo-Kit 2026-12-16): Graphit-C hält einen Signalblau-Pixel.
+ * Unter 48 px die Kleinfassung (Pixel = Strichstärke), sonst der Master. Dekorativ – der Name steht daneben.
+ */
+export function BrandMark({ size = 24, className }: { size?: number; className?: string }) {
+  const small = size < 48
+  return (
+    <svg className={cx('brand__mark', className)} width={size} height={size} viewBox="0 0 256 256" aria-hidden focusable="false">
+      {small ? (
+        <>
+          <path fill="var(--primary)" d="M223.2 48.8A112 112 0 1 0 223.2 207.2L189.25 173.25A64 64 0 1 1 189.25 82.75Z" />
+          <path fill="var(--accent)" d="M128 96H176V144H128Z" />
+        </>
+      ) : (
+        <>
+          <path fill="var(--primary)" d="M215.41 53.59A102.4 102.4 0 1 0 215.41 198.41L181.47 164.47A54.4 54.4 0 1 1 181.47 87.53Z" />
+          <path fill="var(--accent)" d="M121 100H169V148H121Z" />
+        </>
+      )}
+    </svg>
+  )
+}
+
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string
   children: ReactNode
