@@ -8,6 +8,7 @@ import { splitMarkdownBlocks } from '../lib/markdownBlocks'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { mightHaveMath, normalizeMath } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
+import { remarkSourceLinks, sourceFromHref } from '../lib/wissenLinks'
 
 type Plugins = NonNullable<Options['remarkPlugins']>
 
@@ -191,9 +192,11 @@ function makeComponents(opts: {
   onUsePrompt?: (text: string) => void
   onPage?: (page: number) => void
   pageLabel?: (page: number) => string
+  onSource?: (n: number) => void
+  sourceLabel?: (n: number) => string
   live: boolean
 }): Components {
-  const { onUsePrompt, onPage, pageLabel, live } = opts
+  const { onUsePrompt, onPage, pageLabel, onSource, sourceLabel, live } = opts
   return {
     pre: ({ children }) => (
       <CodeBlock onUsePrompt={onUsePrompt} live={live}>
@@ -201,6 +204,16 @@ function makeComponents(opts: {
       </CodeBlock>
     ),
     a: ({ href, children }) => {
+      const source = sourceFromHref(href)
+      if (source != null) {
+        if (!onSource) return <>[{children}]</>
+        const label = sourceLabel?.(source) ?? `Fundstelle W${source} zeigen`
+        return (
+          <button type="button" className="md-source" onClick={() => onSource(source)} title={label} aria-label={label}>
+            {children}
+          </button>
+        )
+      }
       const page = pageFromHref(href)
       if (page != null) {
         if (!onPage) return <>{children}</>
@@ -300,6 +313,9 @@ export const Markdown = memo(function Markdown({
   onPage,
   pageLabel,
   maxPage = 0,
+  onSource,
+  sourceLabel,
+  maxSource = 0,
 }: {
   text: string
   onUsePrompt?: (text: string) => void
@@ -308,17 +324,35 @@ export const Markdown = memo(function Markdown({
   /** Accessible name and tooltip of a page button, e.g. "Seite 3 in Mietvertrag.pdf zeigen". */
   pageLabel?: (page: number) => string
   maxPage?: number
+  /** With `onSource` (the question came with passages from your folders), "[W1]" opens that passage. */
+  onSource?: (n: number) => void
+  sourceLabel?: (n: number) => string
+  maxSource?: number
 }) {
   const pages = onPage && maxPage > 0 ? maxPage : 0
+  const sources = onSource && maxSource > 0 ? maxSource : 0
   const components = useMemo(
-    () => makeComponents({ onUsePrompt, onPage: pages ? onPage : undefined, pageLabel, live: streaming }),
-    [onUsePrompt, onPage, pageLabel, pages, streaming],
+    () =>
+      makeComponents({
+        onUsePrompt,
+        onPage: pages ? onPage : undefined,
+        pageLabel,
+        onSource: sources ? onSource : undefined,
+        sourceLabel,
+        live: streaming,
+      }),
+    [onUsePrompt, onPage, pageLabel, pages, onSource, sourceLabel, sources, streaming],
   )
   const math = useMath(mightHaveMath(text))
   const remarkPlugins = useMemo<Plugins>(() => {
-    if (!math && !pages) return BASE_PLUGINS
-    return [...BASE_PLUGINS, ...(math ? math.remark : []), ...(pages ? [[remarkPageLinks, { maxPage: pages }]] : [])] as Plugins
-  }, [math, pages])
+    if (!math && !pages && !sources) return BASE_PLUGINS
+    return [
+      ...BASE_PLUGINS,
+      ...(math ? math.remark : []),
+      ...(pages ? [[remarkPageLinks, { maxPage: pages }]] : []),
+      ...(sources ? [[remarkSourceLinks, { max: sources }]] : []),
+    ] as Plugins
+  }, [math, pages, sources])
   const rehypePlugins = math ? math.rehype : NO_PLUGINS
   const source = math ? normalizeMath(text) : text
   const blocks = useMemo(() => (streaming ? splitMarkdownBlocks(source) : [source]), [streaming, source])

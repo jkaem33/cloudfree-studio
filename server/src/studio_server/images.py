@@ -231,6 +231,53 @@ class ImageStore:
         self._remember_mtime()
         return self.decorate(record)
 
+    # ---- Bildbeschreibungen (Leerlauf, Paket Wissen) ---------------------------
+    def annotate(
+        self,
+        image_id: str,
+        *,
+        beschreibung: str | None,
+        tags: list[str] | None = None,
+        model: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Deutsche Kurzbeschreibung und Schlagwörter in die .json schreiben (None: entfernen).
+
+        Die Galerie-Suche (`list` mit `q`) liest `beschreibung` und `tags` mit. Liegt das Bild
+        nicht mehr in der Galerie (gerade in den Papierkorb gewandert), passiert nichts: sonst
+        bliebe eine .json ohne Bild zurück.
+        """
+        meta = self.get(image_id)
+        if meta is None:
+            return None
+        if not (self.dir / f"{image_id}.json").is_file() or not (self.dir / str(meta.get("file"))).is_file():
+            return None
+        record = {k: v for k, v in meta.items() if k not in VIEW_FIELDS}
+        for key in ("beschreibung", "tags", "beschreibung_modell", "beschreibung_am"):
+            record.pop(key, None)
+        if beschreibung:
+            record["beschreibung"] = beschreibung
+            record["tags"] = list(tags or [])
+            if model:
+                record["beschreibung_modell"] = model
+            record["beschreibung_am"] = now_iso()
+        write_json(self.dir / f"{image_id}.json", record)
+        record["url"] = meta.get("url")
+        record["thumb_url"] = meta.get("thumb_url")
+        self._index[image_id] = record
+        self._remember_mtime()
+        return self.decorate(record)
+
+    def undescribed(self, skip: set[str] | frozenset[str] = frozenset()) -> list[str]:
+        """Bilder ohne Beschreibung, neueste zuerst (die zuletzt gemachten sind schnell findbar)."""
+        self._refresh()
+        return [i for i in self._sorted_ids() if not self._index[i].get("beschreibung") and i not in skip]
+
+    def description_counts(self) -> tuple[int, int]:
+        """(beschrieben, alle) für die Anzeige in den Einstellungen."""
+        self._refresh()
+        done = sum(1 for m in self._index.values() if m.get("beschreibung"))
+        return done, len(self._index)
+
     def by_sheet(self, number: int) -> tuple[dict[str, Any] | None, bool]:
         """Bild mit dieser Blattnummer (das neueste, falls es mehrere gibt) und ob sie im Papierkorb liegt."""
         self._refresh()

@@ -6,7 +6,8 @@ Rechte für die eigenen Prozesse über `proc_pid_rusage` aus libproc:
 
 - Studio selbst (mit Qwen3.6, das im Serverprozess läuft),
 - die Bild-Engine (draw-things-cli, eigener Prozess, nur während eines Renders),
-- das Helfer-Modell (eigener Prozess, nur wenn geladen).
+- das Helfer-Modell (eigener Prozess, nur wenn geladen),
+- das Diktat-Modell Whisper (eigener Prozess, nur wenn geladen).
 
 Alles Übrige („Andere Apps und macOS“) ergibt sich aus Gesamt − frei − Studio.
 """
@@ -80,6 +81,8 @@ def view(
     llm_state: str,
     engine_pid: int | None,
     helper_pid: int | None,
+    diktat_pid: int | None = None,
+    idle_pids: dict[str, int] | None = None,
     measure: Callable[[int | None], int | None] = footprint,
     own_pid: int | None = None,
 ) -> dict[str, Any]:
@@ -89,8 +92,13 @@ def view(
     studio = measure(own_pid if own_pid is not None else os.getpid())
     engine = measure(engine_pid) if engine_pid else None
     helper = measure(helper_pid) if helper_pid else None
+    diktat = measure(diktat_pid) if diktat_pid else None
+    # Leerlauf-Arbeit: Bildbeschreibung (Qwen3.5 4B mit Bild-Encoder) und Embedding-Modell
+    idle_models = {name: measure(pid) for name, pid in (idle_pids or {}).items() if pid}
+    idle_bytes = [v for v in idle_models.values() if isinstance(v, int)]
+    idle = sum(idle_bytes) if idle_bytes else None
     used = total - available if isinstance(total, int) and isinstance(available, int) else None
-    known = sum(v for v in (studio, engine, helper) if isinstance(v, int))
+    known = sum(v for v in (studio, engine, helper, diktat, idle) if isinstance(v, int))
     others = max(0, used - known) if used is not None else None
     return {
         "total": total,
@@ -102,5 +110,8 @@ def view(
         "studio": {"bytes": studio, "qwen": llm_state},
         "engine": {"bytes": engine} if engine_pid else None,
         "helper": {"bytes": helper} if helper_pid else None,
+        # Whisper fürs Diktat (eigener Prozess, nur einige Minuten nach einem Diktat geladen)
+        "diktat": {"bytes": diktat} if diktat_pid else None,
+        "leerlauf": {"bytes": idle, "models": sorted(idle_models)} if idle_models else None,
         "others": others,
     }

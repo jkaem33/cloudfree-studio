@@ -4,6 +4,8 @@
  * Thinking stays out; it is Qwen's scratch work, not part of the conversation.
  */
 
+import { passagePlace } from './wissenLinks'
+
 export interface ExportMessage {
   role: 'user' | 'assistant'
   content: string
@@ -11,6 +13,10 @@ export interface ExportMessage {
   interrupted?: boolean
   stats?: { finish_reason?: string } | null
   documents?: { name: string; kind: string; pages_total: number | null }[]
+  /** Only the names: the images themselves stay in daten/chatbilder. */
+  images?: { name: string }[]
+  /** Passages from your folders ([W1] … in the answer). */
+  wissen?: { n: number; rel: string; seite?: number | null; zeile?: number | null }[]
 }
 
 /** "Mietvertrag.pdf (12 Seiten)", like the server's export. */
@@ -46,6 +52,8 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
     const when = stamp(m.created_at)
     lines.push(`## ${m.role === 'user' ? 'Du' : 'Qwen'}${when ? ` · ${when}` : ''}`, '')
     if (m.documents?.length) lines.push(`_Angehängt: ${m.documents.map(docLabel).join(', ')}_`, '')
+    if (m.images?.length) lines.push(`_${m.images.length === 1 ? 'Bild' : 'Bilder'}: ${m.images.map((im) => im.name).join(', ')}_`, '')
+    if (m.wissen?.length) lines.push(`_Fundstellen: ${m.wissen.map((p) => `W${p.n} ${p.rel}${passagePlace(p) ? `, ${passagePlace(p)}` : ''}`).join('; ')}_`, '')
     lines.push(text)
     if (m.interrupted) lines.push('', '_(Abgebrochen)_')
     else if (m.stats?.finish_reason === 'length') lines.push('', '_(Antwort gekürzt)_')

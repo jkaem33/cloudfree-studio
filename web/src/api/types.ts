@@ -113,6 +113,10 @@ export interface LlmStatus {
   /** ISO-8601 UTC time of the planned auto-unload; null when none is pending. */
   unload_at?: string | null
   last_unload_reason?: LlmUnloadReason | null
+  /** Qwen3.6 can look at images in a chat (vision encoder present, mlx-vlm installed). */
+  vision?: boolean
+  /** While loaded: "text" (mlx-lm, with prompt cache) or "vision" (mlx-vlm, after an image). */
+  mode?: 'text' | 'vision' | null
 }
 
 /** Power, memory, disk and the queue rules (pmset, vm_stat, disk usage; cached server-side). */
@@ -132,14 +136,125 @@ export interface BetriebStatus {
 }
 
 export interface HelperStatus {
-  /** "Qwen3.5 4B": the small helper model for chat titles (own process, ~3.4 GB). */
+  /** "Qwen3.5 4B": the small helper model for chat titles and the prompt helper (own process, ~3.4 GB). */
   model: string
   state: 'fehlt' | 'unloaded' | 'loading' | 'busy' | 'ready'
+  /**
+   * Who writes the image prompt right now: the helper ("klein darf parallel", also during a
+   * render; parallel = next to a render or answer) or Qwen3.6 (already loaded, or no room).
+   */
+  prompt?: { model: 'helfer' | 'qwen'; parallel: boolean }
+}
+
+/** Dictation with local Whisper (own process, ~1.6 GB while loaded). */
+export interface DiktatStatus {
+  model: string
+  state: 'fehlt' | 'unloaded' | 'loading' | 'busy' | 'ready'
+  /** The Whisper folder exists in modelle/. */
+  available: boolean
+}
+
+/** POST /api/diktat */
+export interface DiktatResult {
+  text: string
+  /** Nothing was understood (silence or only a Whisper hallucination). */
+  leer: boolean
+  sekunden: number
+  dauer?: number | null
+}
+
+/** An image in a chat (cleaned JPEG copy, at most 1024 px): GET /api/chatbilder/{id}. */
+export interface ChatImage {
+  id: string
+  name: string
+  width: number
+  height: number
+}
+
+/** Idle-time work: German image descriptions (gallery search) and the index of your folders. */
+export interface IdleWork {
+  /** The model exists (helper with its image encoder, or the embedding model). */
+  available: boolean
+  /** Not paused in the settings. */
+  enabled: boolean
+  /** fehlt: no model · aus: paused · wartet: Studio is busy (reason) · arbeitet · fertig · leer: no folders · prueft: scanning */
+  state: 'fehlt' | 'aus' | 'wartet' | 'arbeitet' | 'fertig' | 'leer' | 'prueft'
+  reason: string | null
+  /** Sheet (descriptions) or relative file path (index) being worked on. */
+  current: string | null
+  model: string | null
+}
+
+export interface DescribeStatus extends IdleWork {
+  described: number
+  total: number
+}
+
+export interface KnowledgeStatus extends IdleWork {
+  folders: number
+  files: number
+  chunks: number
+  errors: number
+  /** Files still to index (null before the first scan). */
+  pending: number | null
+}
+
+/** A passage found in your folders for a chat question ([W1] …). */
+export interface KnowledgePassage {
+  n: number
+  name: string
+  /** Path inside the shared folder, starting with its name ("Dokumente/Verträge/miete.pdf"). */
+  rel: string
+  pfad: string
+  seite?: number | null
+  zeile?: number | null
+  text: string
+  score: number
+}
+
+export interface KnowledgeFolder {
+  id: string
+  pfad: string
+  /** As the Finder shows it ("Dokumente", not "Documents"). */
+  name: string
+  /** "~/Dokumente/Verträge" */
+  anzeige?: string
+  hinzugefuegt: string
+  dateien: number
+  abschnitte: number
+  fehler: number
+  /** The folder is not there right now (e.g. an external disk). */
+  fehlt: boolean
+}
+
+/** GET /api/wissen */
+export interface KnowledgeOverview {
+  ordner: KnowledgeFolder[]
+  fehler: { name: string; rel: string; grund: string }[]
+  schnellwahl: { name: string; pfad: string }[]
+  status: KnowledgeStatus
+}
+
+/** GET /api/wissen/durchsuchen */
+export interface FolderListing {
+  pfad: string
+  name: string
+  /** "~" or "~/Dokumente/…" */
+  anzeige: string
+  eltern: string | null
+  ordner: { name: string; pfad: string }[]
+  mehr: number
+  /** This folder itself may be shared. */
+  waehlbar: boolean
 }
 
 export interface Status {
-  /** Small helper model (titles). Optional only to survive an older server. */
+  /** Idle-time work (descriptions, folder index). Optional only to survive an older server. */
+  leerlauf?: { beschreiben: DescribeStatus; wissen: KnowledgeStatus }
+  /** Small helper model (titles, prompt helper). Optional only to survive an older server. */
   helper?: HelperStatus
+  /** Dictation (Whisper). Optional only to survive an older server. */
+  diktat?: DiktatStatus
   /** Power, memory, disk, worker. Optional only to survive an older server. */
   betrieb?: BetriebStatus
   /** Local-only checks. Optional only to survive an older server. */
@@ -288,6 +403,12 @@ export interface ChatMessage {
   profile?: SamplerProfile | null
   /** Own message: attached documents (text only, shown as cards above the bubble). */
   documents?: ChatDocument[]
+  /** Own message: attached images Qwen looked at (thumbnails above the bubble). */
+  images?: ChatImage[]
+  /** Own message sent "Mit Wissen": passages from your folders (empty = nothing found, see the hint). */
+  wissen?: KnowledgePassage[]
+  /** Why there are no passages (no folders, not indexed yet, no memory …). */
+  wissen_hinweis?: string | null
 }
 
 export interface ChatContextInfo {
@@ -366,6 +487,10 @@ export interface StudioImage {
   prompt_raw?: string | null
   /** Bearbeiten/Retusche: the original's scene prompt. */
   prompt_scene?: string | null
+  /** German description and tags written in idle time (gallery search finds them). */
+  beschreibung?: string | null
+  tags?: string[] | null
+  beschreibung_modell?: string | null
 }
 
 export type EstimateKind = 'final-verfeinern' | 'entwurf-bild' | 'hochskalieren-x2' | 'hochskalieren-x4'
@@ -538,6 +663,10 @@ export interface MemoryView {
   engine: { bytes: number | null } | null
   /** The small helper model's process while loaded. */
   helper: { bytes: number | null } | null
+  /** Whisper's process while loaded (a few minutes after dictating). Optional for older servers. */
+  diktat?: { bytes: number | null } | null
+  /** Idle-time models (image descriptions, embeddings) while loaded. */
+  leerlauf?: { bytes: number | null; models: string[] } | null
   /** Other apps and macOS. */
   others: number | null
 }
@@ -549,6 +678,9 @@ export interface Settings {
   papierkorb_tage: number | null
   nacht_ab: number | null
   abkuehlen_minuten: number | null
+  /** Idle-time work; false = paused. */
+  bilder_beschreiben: boolean
+  wissen_indizieren: boolean
   auswahl: {
     leerlauf_minuten: number[]
     papierkorb_tage: number[]
@@ -569,4 +701,6 @@ export interface Settings {
   }
 }
 
-export type SettingsPatch = Partial<Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten'>>
+export type SettingsPatch = Partial<
+  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren'>
+>

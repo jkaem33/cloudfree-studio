@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
-import type { Job, StudioImage } from './api/types'
-import { StudioProvider, useStudio } from './state/studio'
+import type { ChatImage, Job, StudioImage } from './api/types'
+import { StudioProvider, errorText, useStudio } from './state/studio'
 import { AkkuFinalDialog } from './components/Betrieb'
 import { useChats } from './state/chats'
 import { SIZES, basePrompt, isActive, jobProgress, queueCompare, type GalleryFilter } from './lib/format'
@@ -166,6 +166,24 @@ function Shell() {
     setDrawerOpen(false)
     setComposerFocus((n) => n + 1)
   }, [chats, navigate])
+
+  /** From the viewer: the image goes into a new chat (critique: with the question, sent at once). */
+  const [incoming, setIncoming] = useState<{ seq: number; images: ChatImage[]; text?: string | null } | null>(null)
+  const discussImage = useCallback(
+    async (img: StudioImage, kritik: boolean) => {
+      try {
+        const res = await api.discussImage(img.id, kritik)
+        chats.newChat()
+        navigate(chatPath(null))
+        setDrawerOpen(false)
+        setIncoming({ seq: Date.now(), images: [res.bild], text: kritik ? res.frage : null })
+        if (!kritik) setComposerFocus((n) => n + 1)
+      } catch (err) {
+        toast(errorText(err), 'error')
+      }
+    },
+    [chats, navigate, toast],
+  )
 
   const newImage = useCallback(() => {
     const before = studio.draft
@@ -599,6 +617,7 @@ function Shell() {
           onUsePrompt={applyHelperPrompt}
           onNewChat={newChat}
           composerFocus={composerFocus}
+          incoming={incoming}
         />
         <ImageMode
           active={mode === 'bild' && !settingsOpen}
@@ -636,6 +655,7 @@ function Shell() {
           onOpenImage={(img) => navigate(imagePath(img.id), { replace: true, mark: window.history.state })}
           onOpenId={(id) => navigate(imagePath(id), { replace: true, mark: window.history.state })}
           from={viewerFrom}
+          onDiscuss={discussImage}
         />
       )}
 

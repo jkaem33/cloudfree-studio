@@ -236,10 +236,10 @@ def _register_heif() -> None:
     _heif_registered = True
 
 
-def normalize_photo(data: bytes) -> tuple[bytes, int, int]:
-    """Foto (PNG, JPEG, WebP, HEIC) -> PNG ohne Metadaten (kein EXIF, kein GPS), gedreht nach EXIF.
+def normalize_photo(data: bytes, max_side: int = PHOTO_MAX_SIDE, out_format: str = "PNG") -> tuple[bytes, int, int]:
+    """Foto (PNG, JPEG, WebP, HEIC) -> PNG (oder JPEG) ohne Metadaten (kein EXIF, kein GPS), gedreht nach EXIF.
 
-    Größte Kante höchstens PHOTO_MAX_SIDE. Transparenz wird auf Weiß gelegt.
+    Größte Kante höchstens `max_side` (Vorlagen 4096, Chat-Bilder für Qwen 1024). Transparenz wird auf Weiß gelegt.
     """
     from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -264,7 +264,7 @@ def normalize_photo(data: bytes) -> tuple[bytes, int, int]:
         try:
             if fmt in ("JPEG", "MPO"):
                 # DCT-Skalierung: große JPEGs gleich verkleinert dekodieren (spart Arbeitsspeicher)
-                im.draft("RGB", (PHOTO_MAX_SIDE, PHOTO_MAX_SIDE))
+                im.draft("RGB", (max_side, max_side))
             im.load()
             ImageOps.exif_transpose(im, in_place=True)
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
@@ -275,10 +275,13 @@ def normalize_photo(data: bytes) -> tuple[bytes, int, int]:
             rgb.paste(rgba, mask=rgba.getchannel("A"))
         else:
             rgb = im.convert("RGB")
-    rgb.thumbnail((PHOTO_MAX_SIDE, PHOTO_MAX_SIDE), Image.Resampling.LANCZOS)
+    rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     rgb.info = {}  # kein EXIF, kein GPS, kein ICC-Profil, keine Kommentare
     buf = io.BytesIO()
-    rgb.save(buf, "PNG", optimize=False)
+    if out_format == "JPEG":
+        rgb.save(buf, "JPEG", quality=90, optimize=True)
+    else:
+        rgb.save(buf, "PNG", optimize=False)
     return buf.getvalue(), rgb.width, rgb.height
 
 

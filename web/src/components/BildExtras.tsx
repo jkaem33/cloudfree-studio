@@ -50,6 +50,7 @@ export function GallerySearch() {
         type="search"
         className="side-search__input"
         placeholder="Bilder durchsuchen"
+        title="Sucht im Prompt, in der Blattnummer und in den deutschen Beschreibungen und Schlagwörtern"
         autoComplete="off"
         spellCheck={false}
         value={text}

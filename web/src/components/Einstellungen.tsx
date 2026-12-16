@@ -6,6 +6,7 @@ import { errorText, useStudio } from '../state/studio'
 import { MODEL_LABEL, REFINE, SIZES, decimal, engineName, integer, parseDate, strengthText } from '../lib/format'
 import { askNotifyPermission, notifyPermission, useNotifyPrefs, type Permission } from '../lib/notify'
 import { ChatSettings, type SettingsTab } from './ChatSettings'
+import { KnowledgeSection } from './Wissen'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useToast } from './ui'
 
 /**
@@ -186,6 +187,8 @@ export function SettingsPage({
                 />
               </Section>
 
+              <KnowledgeSection settings={s} save={save} row={row} />
+
               <Section title="Chat">
                 <ActionRow
                   label="Grundanweisung"
@@ -253,7 +256,7 @@ function minutesText(m: number) {
   return `${m.toLocaleString('de-DE', { maximumFractionDigits: 1 })} min`
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId()
   return (
     <section className="set-sec" aria-labelledby={id}>
@@ -265,7 +268,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function RowState({ busy, saved, error }: { busy?: boolean; saved?: boolean; error?: string | null }) {
+export function RowState({ busy, saved, error }: { busy?: boolean; saved?: boolean; error?: string | null }) {
   return (
     <>
       <span className={cx('set-row__state', (busy || saved) && 'is-on')} aria-hidden>
@@ -359,7 +362,7 @@ function ActionRow({ label, hint, action, onClick }: { label: string; hint: stri
   )
 }
 
-function Switch({
+export function Switch({
   checked,
   onChange,
   labelledBy,

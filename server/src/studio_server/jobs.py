@@ -10,7 +10,7 @@ import shutil
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from . import bildwerk
 from .engine import (
@@ -151,6 +151,9 @@ class JobManager:
         # Eigene Fotos und Masken (daten/vorlagen) und Figuren („@Mia“)
         self.vorlagen = vorlagen
         self.figuren = figuren
+        # Kleine Modelle (Helfer, Diktat) entladen, wenn ein Render auf Speicher wartet.
+        # Liefert True, wenn etwas entladen wurde (dann wird sofort neu gemessen).
+        self.free_small_models: Callable[[], Awaitable[bool]] | None = None
         # Gesundheit des Workers: "idle" (wartet auf Arbeit), "sleeping", "working"
         self.worker_state = "stopped"
         self.worker_heartbeat: float | None = None
@@ -1185,6 +1188,16 @@ class JobManager:
                 return False
             if gate is None:
                 break
+            if self.free_small_models is not None:
+                # „Klein darf parallel“ gilt nicht, wenn der Render den Platz braucht:
+                # untätige kleine Modelle (Helfer, Diktat, Leerlauf) entladen, dann neu messen.
+                # In jeder Runde: Ein Modell, das eben noch lud oder sein letztes Token schrieb,
+                # ist beim nächsten Mal untätig und geht dann.
+                try:
+                    if await self.free_small_models():
+                        continue
+                except Exception:  # noqa: BLE001
+                    log.exception("Kleine Modelle ließen sich nicht entladen")
             waited = self.clock() - started
             if waited >= ops.memory_wait_max:
                 log.warning("%s startet trotz knappem Arbeitsspeicher (nach %d s Warten)", job["sheet"], waited)

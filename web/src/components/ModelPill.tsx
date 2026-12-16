@@ -388,13 +388,16 @@ function MemoryPanel({
   const free = mem?.available ?? null
   const engineBytes = mem?.engine?.bytes ?? null
   const helperBytes = mem?.helper?.bytes ?? null
+  // Whisper only shows while it sits in memory (a few minutes after dictating)
+  const diktatBytes = mem?.diktat?.bytes ?? null
+  const vision = status?.llm.mode === 'vision' && qwenLoaded
   const segments: Segment[] = [
     {
       key: 'qwen',
       label: 'Qwen3.6',
       bytes: qwenBytes,
       tone: 'text',
-      state: status ? (LLM_STATE[llmState] ?? llmState) : '–',
+      state: status ? `${LLM_STATE[llmState] ?? llmState}${vision ? ' · mit Bildverständnis' : ''}` : '–',
       holder: qwenLoaded,
     },
     {
@@ -414,6 +417,32 @@ function MemoryPanel({
             tone: 'helper',
             state: status?.helper?.state === 'unloaded' || !mem?.helper ? 'nicht geladen' : 'geladen',
             holder: !!mem?.helper,
+          },
+        ]
+      : []),
+    ...(mem?.diktat
+      ? [
+          {
+            key: 'diktat',
+            label: 'Diktat · Whisper',
+            bytes: diktatBytes,
+            tone: 'helper',
+            state: status?.diktat?.state === 'busy' ? 'schreibt ab' : 'geladen',
+            holder: true,
+          },
+        ]
+      : []),
+    ...(mem?.leerlauf
+      ? [
+          {
+            // idle-time work: image descriptions and/or the embedding model for your folders
+            key: 'leerlauf',
+            label: `Leerlauf · ${mem.leerlauf.models.join(' und ')}`,
+            bytes: mem.leerlauf.bytes,
+            tone: 'helper',
+            state:
+              status?.leerlauf?.beschreiben.state === 'arbeitet' || status?.leerlauf?.wissen.state === 'arbeitet' ? 'arbeitet' : 'geladen',
+            holder: true,
           },
         ]
       : []),

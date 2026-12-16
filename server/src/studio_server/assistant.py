@@ -20,17 +20,25 @@ import logging
 import secrets
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, aclosing
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager
 
+from .chatbilder import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chatkontext import ChatContext, history_key
 from .chats import ChatStore
 from .dokumente import estimate_tokens, message_text, prompt_chars
 from .config import MODEL_NAME
 from .events import sse
-from .llm import CONTEXT_LIMIT, PROMPT_HELPER_SYSTEM, CacheUse, LLMService, max_tokens_for
+from .helfer import PROMPT_MAX_TOKENS, HelperService
+from .llm import CONTEXT_LIMIT, PROMPT_HELPER_SYSTEM, CacheUse, LLMService, flat_images, max_tokens_for
 from .workbench import Holder, Workbench
+from .wissen import render_passages
+
+# Text-Chat, während Qwen im Bildmodus (mlx-vlm, ohne Prompt-Cache) geladen ist: Ab so viel
+# Verlauf lohnt das Umladen auf mlx-lm (5–15 s) mehr als jedes Mal alles neu vorzurechnen.
+TEXT_RELOAD_MIN_TOKENS = 2000
 
 WAITING_REFRESH_SECONDS = 5.0
 # So oft wird eine entstehende Chat-Antwort gesichert (Absturz: „Abgebrochen“)
@@ -55,6 +63,10 @@ DOCS_TOO_BIG_DETAIL = (
 )
 # Kleiner Puffer zusätzlich zu Grundanweisung, Notizen und Antwortbudget, wenn Dokumente dazukommen
 DOCS_RESERVE_TOKENS = 1024
+VISION_MISSING_DETAIL = (
+    "Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells oder mlx-vlm fehlt. "
+    "Schick die Frage ohne Bild."
+)
 
 log = logging.getLogger("studio.assistant")
 
@@ -175,8 +187,24 @@ class Assistant:
         load_gate: Callable[[], str | None] | None = None,
         context: ChatContext | None = None,
         on_first_answer: Callable[[str], None] | None = None,
+        helper: HelperService | None = None,
+        helper_gate: Callable[[], str | None] | None = None,
+        image_path: Callable[[str], Path | None] | None = None,
+        before_load: Callable[[], Awaitable[Any]] | None = None,
+        free_idle: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self.llm = llm
+        # Vor dem Laden von Qwen3.6 (20 GB, im Bildmodus 23 GB): untätige kleine Modelle
+        # (Helfer, Whisper, Bildbeschreibung, Embedding) entladen, damit der Mac nicht swappt
+        self.before_load = before_load
+        # Zu wenig Speicher für den Prompt-Helfer: untätige Leerlauf-Modelle entladen, neu messen
+        self.free_idle = free_idle
+        # Helfer-Modell (Qwen3.5 4B) für den Prompt-Helfer; `helper_gate` sagt, ob es jetzt
+        # laufen darf (None) oder warum nicht – dann schreibt Qwen3.6 wie bisher.
+        self.helper = helper
+        self.helper_gate = helper_gate
+        # Bilder im Chat: Id -> Datei (daten/chatbilder)
+        self.image_path = image_path
         # Grundanweisung, Persona, Notizen (None: Qwen bekommt keine Systemnachricht)
         self.context = context
         # Nach der ersten Antwort eines Chats (für den KI-Titel)
@@ -204,6 +232,12 @@ class Assistant:
 
     def is_summarizing(self, chat_id: str) -> bool:
         return chat_id in self.summary_runs
+
+    def check_can_start(self, chat_id: str) -> None:
+        """Vorab (vor Wissen-Suche und Bildern): Chat da und frei? Wirft AssistantError (404/409)."""
+        self._check_free(chat_id)
+        if self.chats.get(chat_id) is None:
+            raise AssistantError(404, "Chat nicht gefunden.")
 
     def _check_free(self, chat_id: str) -> None:
         if chat_id in self.chat_runs:
@@ -244,13 +278,65 @@ class Assistant:
 
     # ---- Verlauf für Qwen ---------------------------------------------------
     @staticmethod
-    def _history(chat: dict[str, Any]) -> list[dict[str, str]]:
-        # angehängte Dokumente stehen vor der eigenen Frage (mit Seitenmarken)
-        return [
-            {"role": m["role"], "content": message_text(m)}
-            for m in chat.get("messages") or []
-            if m.get("role") in ("user", "assistant") and m.get("content")
-        ]
+    def _history(chat: dict[str, Any]) -> list[dict[str, Any]]:
+        # angehängte Dokumente stehen vor der eigenen Frage (mit Seitenmarken);
+        # angehängte Bilder als `images` (Id und Name), aufgelöst in `_vision_history`
+        out: list[dict[str, Any]] = []
+        for m in chat.get("messages") or []:
+            if m.get("role") not in ("user", "assistant") or not m.get("content"):
+                continue
+            item: dict[str, Any] = {"role": m["role"], "content": message_text(m)}
+            images = [i for i in (m.get("images") or []) if isinstance(i, dict) and i.get("id")]
+            if images and m["role"] == "user":
+                item["images"] = images
+            out.append(item)
+        return out
+
+    @staticmethod
+    def _image_note(images: list[dict[str, Any]], why: str = "") -> str:
+        names = ", ".join(f"„{i.get('name') or 'Bild'}“" for i in images)
+        word = "Bild" if len(images) == 1 else "Bilder"
+        return f"[{word} angehängt: {names}{why}]"
+
+    def _as_text(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Verlauf ohne Bilder: Bilder werden zu einem Hinweis im Text (Zusammenfassen, kein Bildmodus)."""
+        out = []
+        for m in history:
+            images = m.get("images")
+            if images:
+                out.append({"role": m["role"], "content": f"{self._image_note(images)}\n\n{m['content']}"})
+            else:
+                out.append(m)
+        return out
+
+    def _vision_history(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Bilder zu Dateipfaden auflösen: die neuesten `MAX_IMAGES_IN_CONTEXT` sieht Qwen,
+        ältere oder fehlende stehen nur als Hinweis im Text."""
+        budget = MAX_IMAGES_IN_CONTEXT
+        out: list[dict[str, Any]] = []
+        for m in reversed(history):
+            images = m.get("images") or []
+            if not images:
+                out.append(m)
+                continue
+            paths: list[str] = []
+            notes: list[dict[str, Any]] = []
+            for img in images:
+                path = self.image_path(str(img.get("id"))) if self.image_path is not None else None
+                if path is not None and budget > 0:
+                    paths.append(str(path))
+                    budget -= 1
+                else:
+                    notes.append(img)
+            content = m["content"]
+            if notes:
+                content = f"{self._image_note(notes, ', nicht mehr im Blick')}\n\n{content}"
+            item: dict[str, Any] = {"role": m["role"], "content": content}
+            if paths:
+                item["images"] = paths
+            out.append(item)
+        out.reverse()
+        return out
 
     def _system(self, chat: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
         if self.context is None:
@@ -288,17 +374,26 @@ class Assistant:
         thinking: bool,
         profile: str | None = None,
         documents: list[dict[str, Any]] | None = None,
+        images: list[dict[str, Any]] | None = None,
+        wissen: list[dict[str, Any]] | None = None,
+        wissen_hinweis: str | None = None,
     ) -> Run:
         self._check_free(chat_id)
         chat = self.chats.get(chat_id)
         if chat is None:
             raise AssistantError(404, "Chat nicht gefunden.")
+        if images and not self.llm.vision:
+            raise AssistantError(409, VISION_MISSING_DETAIL)
         used = self.context_tokens(chat)
         if used is not None and used >= CONTEXT_LIMIT:
             raise AssistantError(409, FULL_DETAIL.format(limit=f"{CONTEXT_LIMIT // 1024}k"))
-        if documents:
+        if documents or images or wissen:
             # Lange Dokumente: vorher prüfen, ob sie samt Antwort noch in den Kontext passen
-            need = estimate_tokens(prompt_chars(documents) + len(content))
+            found_chars = len(render_passages(wissen)) if wissen else 0
+            need = (
+                estimate_tokens(prompt_chars(documents or []) + found_chars + len(content))
+                + TOKENS_PER_IMAGE * len(images or [])
+            )
             if used is not None:
                 # gemessen: enthält Grundanweisung und Notizen schon
                 base = used
@@ -316,6 +411,13 @@ class Assistant:
             msg["profile"] = profile
         if documents:
             msg["documents"] = documents
+        if images:
+            msg["images"] = images
+        if wissen is not None:
+            # Fundstellen aus deinen Ordnern (auch leer: die Oberfläche zeigt dann den Hinweis)
+            msg["wissen"] = wissen
+        if wissen_hinweis:
+            msg["wissen_hinweis"] = wissen_hinweis
         self.chats.append(chat_id, msg)
         return self._start_chat_run(chat_id, thinking, profile)
 
@@ -334,7 +436,15 @@ class Assistant:
         return self._start_chat_run(chat_id, thinking, profile)
 
     def start_edit(
-        self, chat_id: str, message_id: str, content: str, thinking: bool | None = None, profile: str | None = None
+        self,
+        chat_id: str,
+        message_id: str,
+        content: str,
+        thinking: bool | None = None,
+        profile: str | None = None,
+        *,
+        wissen: list[dict[str, Any]] | None = None,
+        wissen_hinweis: str | None = None,
     ) -> Run:
         """Eigene Nachricht bearbeiten: sie ändert sich, alles danach wird neu beantwortet."""
         self._check_free(chat_id)
@@ -351,6 +461,10 @@ class Assistant:
         extra: dict[str, Any] = {"thinking_requested": thinking}
         if profile:
             extra["profile"] = profile
+        if wissen is not None:
+            # neue Frage, neu gesuchte Fundstellen (der alte Hinweis gilt nicht mehr)
+            extra["wissen"] = wissen
+            extra["wissen_hinweis"] = wissen_hinweis
         if self.chats.replace_user_message(chat_id, message_id, content, extra) is None:
             raise AssistantError(404, "Diese Nachricht gibt es nicht (mehr).")
         return self._start_chat_run(chat_id, thinking, profile)
@@ -379,7 +493,7 @@ class Assistant:
         chat = self.chats.get(chat_id)
         if chat is None:
             raise AssistantError(404, "Chat nicht gefunden.")
-        history = self._history(chat)
+        history = self._as_text(self._history(chat))
         if not any(m["role"] == "assistant" for m in history):
             raise AssistantError(409, "Hier gibt es noch nichts zusammenzufassen.")
         system, system_key = self._system(chat)
@@ -435,7 +549,14 @@ class Assistant:
                 prefix_thinking = not old_answer
             else:
                 prefix = old_answer
-        elif history and history[-1]["role"] == "user":
+        vision = any(m.get("images") for m in history)
+        if vision and not self.llm.vision:
+            # Bilder, aber kein Bildmodus (mehr): Qwen bekommt nur einen Hinweis im Text
+            history = self._as_text(history)
+            vision = False
+        if vision:
+            history = self._vision_history(history)
+        elif mode != "continue" and history and history[-1]["role"] == "user":
             cache = CacheUse(
                 chat_id=chat_id,
                 key=history_key(system_key, history[:-1]) if len(history) > 1 else None,
@@ -443,6 +564,7 @@ class Assistant:
                 thinking=thinking,
             )
         messages = [*system, *history]
+        images = flat_images(messages) if vision else []
         run = Run(kind="chat", chat_id=chat_id)
         self.chat_runs[chat_id] = run
         partial_id: str | None = cont.get("id") if cont else None
@@ -554,6 +676,8 @@ class Assistant:
             prefix=prefix,
             prefix_thinking=prefix_thinking,
             after=after,
+            vision=vision,
+            **({"images": images} if images else {}),
         )
         return run
 
@@ -567,8 +691,112 @@ class Assistant:
         def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
             return {"prompt": _clean_prompt(answer)}
 
-        self._spawn(run, messages, False, finish)
+        if self.helper is None or not self.helper.available:
+            self._spawn(run, messages, False, finish)
+            return run
+        # Qwen3.6 ab sofort halten (wie bei _spawn), bis feststeht, wer schreibt
+        hold = self.llm.in_use()
+        hold.__enter__()
+        task = asyncio.create_task(self._prompt_route(run, messages, finish, hold))
+        run.task = task
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
         return run
+
+    async def _helper_may_run(self) -> bool:
+        if self.helper is None or not self.helper.available:
+            return False
+        if self.helper_gate is None:
+            return True
+        try:
+            # misst den Arbeitsspeicher frisch (vm_stat): nicht auf der Ereignisschleife
+            blocked = await asyncio.to_thread(self.helper_gate)
+            if blocked and self.free_idle is not None and ("Arbeitsspeicher frei" in blocked or "Speicherdruck" in blocked):
+                # Leerlauf-Modelle (Bildbeschreibung, Embedding) haben Vorrang nie vor dir
+                if await self.free_idle():
+                    blocked = await asyncio.to_thread(self.helper_gate)
+            return blocked is None
+        except Exception:  # noqa: BLE001
+            log.exception("Prüfung für das Helfer-Modell fehlgeschlagen")
+            return False
+
+    async def _prompt_route(self, run: Run, messages, finish, hold: ContextManager[Any]) -> None:
+        """Helfer-Modell, wenn es darf („klein darf parallel“), sonst Qwen3.6 über die Werkbank."""
+        try:
+            if await self._helper_may_run():
+                hold.__exit__(None, None, None)
+                hold = None  # type: ignore[assignment]
+                await self._run_prompt_helper(run, messages, finish)
+            else:
+                await self._run(run, messages, False, finish)
+        finally:
+            if hold is not None:
+                hold.__exit__(None, None, None)
+
+    async def _run_prompt_helper(self, run: Run, messages, finish) -> None:
+        """Prompt-Helfer über das Helfer-Modell; schlägt es vor dem ersten Wort fehl, schreibt Qwen3.6."""
+        helper = self.helper
+        assert helper is not None
+        started = time.monotonic()
+        awake = ExitStack()
+        parts: list[str] = []
+        handed_over = False
+        try:
+            if self.keep_awake is not None:
+                try:
+                    awake.enter_context(self.keep_awake(run.kind))
+                except Exception:  # noqa: BLE001 - Wachhalten ist Kür
+                    log.exception("caffeinate für den Prompt-Helfer fehlgeschlagen")
+            parallel = self.workbench.holder is not None
+            if not helper.loaded:
+                run.phase = "loading"
+                run.emit("loading", {"model": helper.name, "helper": True, "parallel": parallel})
+            result: dict[str, Any] = {}
+            try:
+                async with aclosing(helper.stream(messages, PROMPT_MAX_TOKENS, run.stop)) as events:
+                    async for kind, item in events:
+                        if kind == "delta":
+                            if run.phase != "generating":
+                                run.phase = "generating"
+                            parts.append(item)
+                            first = {"model": helper.name, "parallel": parallel} if len(parts) == 1 else {}
+                            run.emit("token", {"text": item, **first})
+                        else:
+                            result = item
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if parts or run.stop.is_set():
+                    raise
+                # Helfer kam nicht in Gang (Laden fehlgeschlagen, Prozess beendet):
+                # dann wie früher über Qwen3.6 und die Werkbank
+                log.warning("Helfer-Modell für den Prompt-Helfer nicht verfügbar, Qwen3.6 übernimmt: %s", exc)
+                awake.close()
+                handed_over = True
+                with self.llm.in_use():
+                    await self._run(run, messages, False, finish)
+                return
+            tokens = int(result.get("tokens") or 0)
+            stopped = bool(result.get("stopped")) or run.stop.is_set()
+            stats = {
+                "tokens": tokens,
+                "seconds": round(time.monotonic() - started, 2),
+                "finish_reason": "stopped" if stopped else ("length" if tokens >= PROMPT_MAX_TOKENS else "stop"),
+                "model": helper.name,
+                "parallel": parallel,
+            }
+            text = str(result.get("text") or "".join(parts))
+            run.emit("done", {"stats": stats, **finish(text, "", stats), "model": helper.name})
+        except asyncio.CancelledError:
+            run.emit("error", {"detail": "Server wird beendet."})
+            raise
+        except Exception as exc:  # noqa: BLE001
+            run.emit("error", {"detail": f"Der Prompt-Helfer ist fehlgeschlagen: {exc}"})
+        finally:
+            if not handed_over:
+                awake.close()
+                run.finished = True
+                run.close()
 
     def stop_chat(self, chat_id: str) -> bool:
         run = self.chat_runs.get(chat_id)
@@ -661,6 +889,7 @@ class Assistant:
         interrupted=None,
         *,
         after: Callable[[], Awaitable[None]] | None = None,
+        vision: bool = False,
         **gen: Any,
     ) -> None:
         holder = Holder(kind="text", label="Eine andere Antwort wird gerade erzeugt.")
@@ -708,15 +937,30 @@ class Assistant:
                     awake.enter_context(self.keep_awake(run.kind))
                 except Exception:  # noqa: BLE001 - Wachhalten ist Kür
                     log.exception("caffeinate für die Antwort fehlgeschlagen")
-            if not self.llm.loaded:
+            # Text-Chat mit Prompt-Cache, aber Qwen steckt noch im Bildmodus (ohne Cache): bei
+            # längerem Verlauf zurück auf mlx-lm, sonst rechnet jede Nachricht alles neu vor
+            to_text = (
+                not vision
+                and gen.get("cache") is not None
+                and self.llm.loaded
+                and self.llm.mode == "vision"
+                and estimate_tokens(sum(len(str(m.get("content") or "")) for m in messages)) >= TEXT_RELOAD_MIN_TOKENS
+            )
+            if not self.llm.loaded or (vision and self.llm.mode != "vision") or to_text:
                 blocked = self.load_gate() if self.load_gate is not None else None
                 if blocked:
                     raise LoadBlocked(blocked)
+                if self.before_load is not None:
+                    try:
+                        await self.before_load()
+                    except Exception:  # noqa: BLE001 - Aufräumen ist Kür, Laden geht trotzdem
+                        log.exception("Kleine Modelle ließen sich vor dem Laden nicht entladen")
                 loaded_now = True
                 load_started = time.monotonic()
                 run.phase = "loading"
-                run.emit("loading", {"model": MODEL_NAME})
-                loader = asyncio.ensure_future(self.llm.ensure_loaded())
+                # Bildmodus: Qwen wird über mlx-vlm (neu) geladen, ein Text-Qwen vorher entladen
+                run.emit("loading", {"model": MODEL_NAME, **({"vision": True} if vision else {})})
+                loader = asyncio.ensure_future(self.llm.ensure_loaded(vision=vision, text=to_text))
                 stopper = asyncio.ensure_future(run.stop_async.wait())
                 try:
                     await asyncio.wait({loader, stopper}, return_when=asyncio.FIRST_COMPLETED)

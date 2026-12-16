@@ -19,6 +19,15 @@ Geprüft gegen mlx-lm 0.32.2 / mlx 0.32.5:
   <|im_start|>assistant\n` + Denk-Kopf); das Template neu zu rendern bricht das Präfix.
   Nach einer Antwort enthält der Cache Prompt + alle erzeugten Token (generate_step rechnet
   jedes ausgegebene Token schon in den Cache, bevor es ausgegeben wird).
+- Bilder im Chat (Labor 16.12.2026, Versuch i): Qwen3.6 bringt einen Bild-Encoder mit
+  (`vision_config`, 333 `vision_tower`-Tensoren). `mlx_vlm.load(path) -> (model, processor)`,
+  `mlx_vlm.apply_chat_template(processor, model.config, messages, num_images=n,
+  enable_thinking=bool)` mit Inhaltslisten `[{"type": "image"}, …, {"type": "text"}]` und
+  `mlx_vlm.stream_generate(model, processor, prompt, image=[pfade], max_tokens=…,
+  temperature=…, top_p=…, top_k=…)`; Streaming und Denken wie bei mlx-lm, Footprint 23,0 GB.
+  Studio lädt Qwen erst dann über mlx-vlm („Bildmodus“), wenn ein Chat Bilder enthält:
+  Text-Chats bleiben beim erprobten mlx-lm-Weg mit Prompt-Cache. Ist der Bildmodus geladen,
+  beantwortet er auch reine Text-Nachrichten (ohne Prompt-Cache), bis Qwen entladen wird.
 """
 
 from __future__ import annotations
@@ -157,8 +166,19 @@ class MlxBackend:
         self.model_dir = Path(model_dir)
         self.model = None
         self.tokenizer = None
+        # mlx-vlm: Prozessor (Bildvorverarbeitung + Tokenizer), nur im Bildmodus
+        self.processor = None
+        # "text" (mlx-lm) | "vision" (mlx-vlm) | None (nicht geladen)
+        self.mode: str | None = None
         # Prompt-Cache, nur für einen Chat (den zuletzt benutzten)
         self.session: _Session | None = None
+        self._vision: bool | None = None
+
+    def vision_available(self) -> bool:
+        """Hat das Modell einen Bild-Encoder und ist mlx-vlm installiert? (ohne zu laden)"""
+        if self._vision is None:
+            self._vision = vision_capable(self.model_dir)
+        return self._vision
 
     def _ensure_tokenizer(self) -> None:
         if self.tokenizer is None:
@@ -166,20 +186,45 @@ class MlxBackend:
 
             self.tokenizer = load_tokenizer(self.model_dir)
 
-    def load(self) -> None:
+    def load(self, vision: bool = False) -> None:
         if not self.model_dir.is_dir():
             raise FileNotFoundError(f"Modellordner fehlt: {self.model_dir}")
+        if vision:
+            if self.model is not None and self.mode == "vision":
+                return
+            if not self.vision_available():
+                raise RuntimeError("Dieses Modell kann keine Bilder ansehen (mlx-vlm oder Bild-Encoder fehlt).")
+            if self.model is not None:
+                # Speicherregel: nie zwei Fassungen von Qwen gleichzeitig im Speicher
+                self.unload()
+            from mlx_vlm import load as vlm_load
+
+            model, processor = vlm_load(str(self.model_dir))
+            self.model = model
+            self.processor = processor
+            self.tokenizer = getattr(processor, "tokenizer", processor)
+            self.mode = "vision"
+            return
+        if self.model is not None:
+            return  # Text geht auch im Bildmodus
         from mlx_lm import load
 
         model, tokenizer = load(str(self.model_dir))
         self.model = model
         self.tokenizer = tokenizer
+        self.processor = None
+        self.mode = "text"
 
     def unload(self) -> None:
         import mlx.core as mx
 
         model = self.model
+        if self.mode == "vision":
+            # Der Tokenizer des Prozessors gehört zu mlx-vlm; für Text lädt mlx-lm seinen eigenen
+            self.tokenizer = None
         self.model = None
+        self.processor = None
+        self.mode = None
         self.session = None
         del model
         # Die Gewichte sind ab hier freigegeben; Aufräumen ist nur noch Kür und darf den
@@ -190,13 +235,24 @@ class MlxBackend:
         except Exception:  # noqa: BLE001
             log.exception("Aufräumen nach dem Entladen fehlgeschlagen")
 
-    def render_prompt(self, messages: list[dict[str, str]], enable_thinking: bool) -> str:
+    def render_prompt(self, messages: list[dict[str, Any]], enable_thinking: bool) -> str:
+        if self.mode == "vision" and self.model is not None and self.processor is not None:
+            return self._vision_prompt(messages, enable_thinking)
         self._ensure_tokenizer()
         return self.tokenizer.apply_chat_template(
-            messages,
+            [{"role": m["role"], "content": m["content"]} for m in messages],
             add_generation_prompt=True,
             tokenize=False,
             enable_thinking=enable_thinking,
+        )
+
+    def _vision_prompt(self, messages: list[dict[str, Any]], enable_thinking: bool) -> str:
+        """Chat-Template über mlx-vlm; Bilder stehen als Bildmarken vor dem Text ihrer Nachricht."""
+        from mlx_vlm import apply_chat_template
+
+        prompt, total = vision_messages(messages)
+        return apply_chat_template(
+            self.processor, self.model.config, prompt, num_images=total, enable_thinking=enable_thinking
         )
 
     def _encode(self, text: str) -> list[int]:
@@ -218,6 +274,38 @@ class MlxBackend:
     def drop_cache(self) -> None:
         self.session = None
 
+    def _stream_vision(
+        self, prompt: str, max_tokens: int, cfg: dict[str, float], images: list[str] | None
+    ) -> Iterator[Chunk]:
+        from mlx_vlm import stream_generate as vlm_stream_generate
+
+        # Im Bildmodus kein Prompt-Cache (ein gehaltener mlx-lm-Cache passt nicht mehr)
+        self.session = None
+        kwargs: dict[str, Any] = {
+            "max_tokens": max_tokens,
+            "temperature": cfg["temp"],
+            "top_p": cfg["top_p"],
+            "top_k": int(cfg["top_k"]),
+        }
+        if cfg.get("presence_penalty"):
+            kwargs["presence_penalty"] = cfg["presence_penalty"]
+            kwargs["presence_context_size"] = PRESENCE_CONTEXT
+        gen = vlm_stream_generate(self.model, self.processor, prompt, image=list(images or []) or None, **kwargs)
+        try:
+            for r in gen:
+                yield Chunk(
+                    text=r.text,
+                    tokens=r.generation_tokens,
+                    tps=r.generation_tps,
+                    prompt_tokens=r.prompt_tokens,
+                    finish_reason=r.finish_reason,
+                    context_tokens=(r.prompt_tokens + r.generation_tokens) or None,
+                )
+        finally:
+            close = getattr(gen, "close", None)
+            if close:
+                close()
+
     def stream(
         self,
         prompt: str,
@@ -225,6 +313,7 @@ class MlxBackend:
         *,
         sampling: dict[str, float] | None = None,
         cache: CacheUse | None = None,
+        images: list[str] | None = None,
     ) -> Iterator[Chunk]:
         from mlx_lm import stream_generate
         from mlx_lm.sample_utils import make_logits_processors, make_sampler
@@ -232,6 +321,11 @@ class MlxBackend:
         if self.model is None:
             raise RuntimeError("Modell nicht geladen")
         cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
+        if self.mode == "vision":
+            yield from self._stream_vision(prompt, max_tokens, cfg, images)
+            return
+        if images:
+            raise RuntimeError("Für Bilder muss Qwen im Bildmodus geladen sein.")
         sampler = make_sampler(temp=cfg["temp"], top_p=cfg["top_p"], top_k=int(cfg["top_k"]))
         processors = None
         if cfg.get("presence_penalty"):
@@ -295,6 +389,46 @@ class MlxBackend:
                 # Der Cache enthält jetzt Prompt + jedes ausgegebene Token
                 session.tokens.extend(ids)
                 session.tokens.extend(seen)
+
+
+def vision_capable(model_dir: Path) -> bool:
+    """Bild-Encoder in der config.json und mlx-vlm installiert (ohne etwas zu laden)."""
+    import importlib.util
+    import json
+
+    try:
+        config = json.loads((Path(model_dir) / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(config, dict) or not isinstance(config.get("vision_config"), dict):
+        return False
+    try:
+        return importlib.util.find_spec("mlx_vlm") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def vision_messages(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Nachrichten für mlx-vlm: eigene Nachrichten mit Bildern bekommen Inhaltslisten.
+
+    `images` einer Nachricht sind Dateipfade; sie gehen in derselben Reihenfolge als
+    `image=[…]` an `stream_generate` (siehe `flat_images`).
+    """
+    out: list[dict[str, Any]] = []
+    total = 0
+    for m in messages:
+        n = len(m.get("images") or []) if m.get("role") == "user" else 0
+        if n:
+            content: Any = [{"type": "image"} for _ in range(n)] + [{"type": "text", "text": m["content"]}]
+            total += n
+        else:
+            content = m["content"]
+        out.append({"role": m["role"], "content": content})
+    return out, total
+
+
+def flat_images(messages: list[dict[str, Any]]) -> list[str]:
+    return [str(p) for m in messages if m.get("role") == "user" for p in (m.get("images") or [])]
 
 
 class ThinkParser:
@@ -551,13 +685,40 @@ class LLMService:
     async def _run(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self._executor, fn, *args)
 
-    async def ensure_loaded(self) -> bool:
-        """Lädt das Modell, falls nötig. True, wenn tatsächlich geladen wurde."""
-        if self.loaded:
+    @property
+    def vision(self) -> bool:
+        """Kann Qwen Bilder ansehen (Bild-Encoder vorhanden, mlx-vlm installiert)?"""
+        fn = getattr(self.backend, "vision_available", None)
+        try:
+            return bool(fn()) if fn is not None else False
+        except Exception:  # noqa: BLE001
+            return False
+
+    @property
+    def mode(self) -> str | None:
+        """"text" oder "vision", solange geladen; sonst None."""
+        if not self.loaded:
+            return None
+        return getattr(self.backend, "mode", None) or "text"
+
+    async def ensure_loaded(self, vision: bool = False, text: bool = False) -> bool:
+        """Lädt das Modell, falls nötig (mit `vision` im Bildmodus). True, wenn geladen wurde.
+
+        `text`: Steckt Qwen im Bildmodus, zurück auf mlx-lm (mit Prompt-Cache) umladen.
+        """
+        switch_to_text = text and not vision and self.loaded and self.mode == "vision"
+        if self.loaded and (not vision or self.mode == "vision") and not switch_to_text:
             return False
         self._set("loading")
         try:
-            await self._run(self.backend.load)
+            if switch_to_text:
+                # nie zwei Fassungen von Qwen im Speicher: erst die mlx-vlm-Fassung weg
+                await self._run(self.backend.unload)
+                await self._run(self.backend.load)
+            elif vision:
+                await self._run(lambda: self.backend.load(vision=True))
+            else:
+                await self._run(self.backend.load)
         except BaseException:
             self._set("unloaded")
             raise
@@ -604,6 +765,7 @@ class LLMService:
         cache: CacheUse | None = None,
         prefix: str = "",
         prefix_thinking: bool = False,
+        images: list[str] | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
         """Liefert ("thinking", text), ("token", text) und zum Schluss ("stats", dict).
 
@@ -620,6 +782,10 @@ class LLMService:
         parser = ThinkParser(thinking=prefix_thinking if prefix else starts_in_thinking(prompt), lstrip=not prefix)
         queue: asyncio.Queue = asyncio.Queue()
         opts: dict[str, Any] = {"sampling": sampling_for(profile, thinking)}
+        if images:
+            # Bilder: kein Prompt-Cache (mlx-vlm rechnet den ganzen Verlauf)
+            cache = None
+            opts["images"] = list(images)
         if cache is not None:
             opts["cache"] = cache
 
@@ -630,6 +796,8 @@ class LLMService:
             try:
                 return self.backend.stream(prompt, limit, **opts)
             except TypeError:
+                if images:
+                    raise
                 # Ältere Backends (Tests) kennen weder Antwortstil noch Cache
                 return self.backend.stream(prompt, limit)
 

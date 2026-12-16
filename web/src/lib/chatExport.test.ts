@@ -15,6 +15,13 @@ describe('chatToMarkdown', () => {
     )
   })
 
+  it('lists the passages from your folders so [W1] stays readable', () => {
+    const md = chatToMarkdown('Miete', [
+      { role: 'user', content: 'Wie hoch ist die Miete?', wissen: [{ n: 1, rel: 'Verträge/miete.pdf', seite: 3 }, { n: 2, rel: 'notiz.md', zeile: 4 }] },
+      { role: 'assistant', content: '840 Euro [W1].' },
+    ])
+    expect(md).toContain('_Fundstellen: W1 Verträge/miete.pdf, S. 3; W2 notiz.md, ab Zeile 4_')
+  })
   it('puts persona and summary of a continued chat on top', () => {
     const md = chatToMarkdown('Parser · Fortsetzung', [], { persona: 'Code', summary: '- CSV\n\n- Tests', summary_of: { title: 'Parser' } })
     expect(md).toContain('_Persona: Code_')

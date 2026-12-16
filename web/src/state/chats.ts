@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
-import type { Chat, ChatContextInfo, ChatDocument, ChatMessage, ChatSummary, SamplerProfile } from '../api/types'
+import type { Chat, ChatContextInfo, ChatDocument, ChatImage, ChatMessage, ChatSummary, KnowledgePassage, SamplerProfile } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
@@ -37,10 +37,15 @@ export interface Conversation {
 
 /** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Weiter". */
 export type SendMode =
-  | { kind: 'message'; documents?: ChatDocument[] }
+  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Mit Wissen": passages from your folders */ wissen?: boolean }
   | { kind: 'regenerate' }
   | { kind: 'edit'; messageId: string }
   | { kind: 'continue' }
+
+/** Sent with images only: the same question the server would ask. */
+export function imageQuestion(count: number): string {
+  return count === 1 ? 'Was ist auf dem Bild zu sehen? Beschreib es kurz.' : 'Was ist auf diesen Bildern zu sehen? Beschreib sie kurz.'
+}
 
 /** Sent with documents but no text: the same question the server would ask. */
 export function documentQuestion(count: number): string {
@@ -99,6 +104,11 @@ export interface StreamState {
   waitAt: number
   stopping: boolean
 }
+
+/** StreamState.note while Qwen3.6 loads in its image mode. */
+export const VISION_NOTE = 'vision'
+/** Stream note while Studio searches your folders before the question goes out ("Mit Wissen"). */
+export const KNOWLEDGE_NOTE = 'wissen'
 
 const THINK_KEY = 'studio.thinking.v1'
 const ACTIVE_KEY = 'studio.activeChat.v1'
@@ -451,8 +461,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const send = useCallback(
     async (text: string, mode: SendMode = { kind: 'message' }) => {
       const docs = mode.kind === 'message' ? (mode.documents ?? []) : []
-      // documents without a question: ask for a summary (the server does the same)
-      const content = text.trim() || (docs.length ? documentQuestion(docs.length) : '')
+      const images = mode.kind === 'message' ? (mode.images ?? []) : []
+      const withKnowledge = mode.kind === 'message' && !!mode.wissen
+      // documents (or images) without a question: ask for a summary (the server does the same)
+      const content =
+        text.trim() || (docs.length ? documentQuestion(docs.length) : images.length ? imageQuestion(images.length) : '')
       const needsText = mode.kind === 'message' || mode.kind === 'edit'
       if ((needsText && !content) || streamRef.current) return false
       if (mode.kind !== 'message' && !activeId) return false
@@ -460,7 +473,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (id && remoteChats.current.has(id)) throw new BusyError()
       const ctrl = new AbortController()
       abortRef.current = ctrl
-      const pendingStream: StreamState = { chatId: id ?? '', phase: 'sending', note: null, waitSeconds: null, waitAt: Date.now(), stopping: false }
+      const pendingStream: StreamState = { chatId: id ?? '', phase: 'sending', note: withKnowledge ? KNOWLEDGE_NOTE : null, waitSeconds: null, waitAt: Date.now(), stopping: false }
       streamRef.current = pendingStream
       setStream(pendingStream)
       const endStream = () => {
@@ -501,6 +514,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         thinking_requested: thinking,
         profile,
         ...(docs.length ? { documents: docs } : {}),
+        ...(images.length ? { images } : {}),
       }
       /** "Weiter": the answer as it was, to put back if nothing new arrives. */
       const lastNow = convRef.current[chatId]?.messages.at(-1)
@@ -570,14 +584,35 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           api.stopChat(chatId).catch(() => {})
         }
         switch (ev.event) {
+          case 'wissen': {
+            // passages from your folders, found for this question (or why there are none)
+            const data = (ev.data ?? {}) as { wissen?: KnowledgePassage[]; hinweis?: string | null }
+            const target = mode.kind === 'edit' ? mode.messageId : userMsg.key
+            patchConv(chatId, (c) => ({
+              ...c,
+              messages: c.messages.map((m) =>
+                m.key === target || (!!m.id && m.id === target)
+                  ? { ...m, wissen: Array.isArray(data.wissen) ? data.wissen : [], wissen_hinweis: data.hinweis ?? null }
+                  : m,
+              ),
+            }))
+            setStream((s) => (s && s.note === KNOWLEDGE_NOTE ? { ...s, note: null } : s))
+            break
+          }
           case 'waiting':
             phaseNow = 'waiting'
             setStream((s) => s && { ...s, phase: 'waiting', note: detailText(ev.data, 'Wartet, bis der Bildauftrag fertig ist'), waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
             break
-          case 'loading':
+          case 'loading': {
             phaseNow = 'loading'
-            setStream((s) => s && { ...s, phase: 'loading', note: null, waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
+            // vision: Qwen3.6 loads with its image encoder (the chat has images)
+            const vision = !!(ev.data as { vision?: boolean } | null)?.vision
+            setStream(
+              (s) =>
+                s && { ...s, phase: 'loading', note: vision ? VISION_NOTE : null, waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() },
+            )
             break
+          }
           case 'thinking':
             if (thinkStart == null) thinkStart = Date.now()
             enterPhase('thinking')
@@ -648,7 +683,17 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 ? ['continue', {}]
                 : mode.kind === 'edit'
                   ? [`messages/${encodeURIComponent(mode.messageId)}/edit`, { content, thinking, profile }]
-                  : ['messages', { content, thinking, profile, ...(docs.length ? { documents: docs.map((d) => d.id) } : {}) }]
+                  : [
+                      'messages',
+                      {
+                        content,
+                        thinking,
+                        profile,
+                        ...(docs.length ? { documents: docs.map((d) => d.id) } : {}),
+                        ...(images.length ? { images: images.map((im) => im.id) } : {}),
+                        ...(withKnowledge ? { wissen: true } : {}),
+                      },
+                    ]
           await postStream(`/api/chats/${encodeURIComponent(chatId)}/${target[0]}`, target[1], onEvent, ctrl.signal)
           dropped = !ended // closed without a final event: the server may still be writing
         } catch (err) {

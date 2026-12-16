@@ -146,8 +146,14 @@ def _pdf_pages(data: bytes) -> tuple[list[str], int]:
         raise DocumentError(422, "Das PDF ließ sich nicht lesen. Ist es beschädigt?") from exc
 
 
-def extract(name: str, data: bytes) -> dict[str, Any]:
-    """Text aus PDF/TXT/MD. Wirft DocumentError mit deutscher Meldung."""
+def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, Any]:
+    """Text aus PDF/TXT/MD. Wirft DocumentError mit deutscher Meldung.
+
+    `max_chars`: so viel Text übernimmt Studio (ganze Seiten ab dem Anfang). Für den Chat
+    `MAX_DOC_CHARS`; der Index deiner Ordner (wissen.py) liest mehr.
+    """
+    if max_chars is None:
+        max_chars = MAX_DOC_CHARS
     if not data:
         raise DocumentError(422, "Die Datei ist leer.")
     if len(data) > MAX_UPLOAD_BYTES:
@@ -168,9 +174,9 @@ def extract(name: str, data: bytes) -> dict[str, Any]:
         pages: list[dict[str, Any]] = []
         used = 0
         for i, text in enumerate(raw_pages):
-            if used + len(text) > MAX_DOC_CHARS:
+            if used + len(text) > max_chars:
                 if not pages:  # schon die erste Seite ist zu lang: anschneiden
-                    cut = text[:MAX_DOC_CHARS]
+                    cut = text[:max_chars]
                     pages.append({"n": i + 1, "text": cut})
                     used += len(cut)
                 break
@@ -189,10 +195,10 @@ def extract(name: str, data: bytes) -> dict[str, Any]:
         if not text:
             raise DocumentError(422, "In der Datei steht kein Text.")
         total_chars = len(text)
-        if total_chars > MAX_DOC_CHARS:
-            cut = text[:MAX_DOC_CHARS]
+        if total_chars > max_chars:
+            cut = text[:max_chars]
             nl = cut.rfind("\n")
-            if nl > MAX_DOC_CHARS // 2:
+            if nl > max_chars // 2:
                 cut = cut[:nl]
             text = cut.rstrip()
         doc.update(
@@ -211,7 +217,9 @@ TIMEOUT_DETAIL = "Das Dokument zu lesen hat zu lange gedauert. Ist das PDF sehr 
 BROKEN_DETAIL = "Das PDF ließ sich nicht lesen. Ist es beschädigt?"
 
 
-async def extract_isolated(name: str, data: bytes, timeout: float = EXTRACT_TIMEOUT) -> dict[str, Any]:
+async def extract_isolated(
+    name: str, data: bytes, timeout: float = EXTRACT_TIMEOUT, max_chars: int | None = None
+) -> dict[str, Any]:
     """Wie `extract`, aber PDFs in einem eigenen Prozess, der nach `timeout` beendet wird.
 
     pypdf kann an kaputten oder riesigen PDFs sehr lange rechnen. Ein Thread ließe sich
@@ -225,7 +233,7 @@ async def extract_isolated(name: str, data: bytes, timeout: float = EXTRACT_TIME
     if _kind(clean_name(name), data) != "pdf":
         # Text ist schnell gelesen; ein spätes Ergebnis wird einfach verworfen
         try:
-            return await asyncio.wait_for(asyncio.to_thread(extract, name, data), timeout)
+            return await asyncio.wait_for(asyncio.to_thread(extract, name, data, max_chars), timeout)
         except asyncio.TimeoutError:
             raise DocumentError(422, TIMEOUT_DETAIL) from None
     proc = await asyncio.create_subprocess_exec(
@@ -234,6 +242,7 @@ async def extract_isolated(name: str, data: bytes, timeout: float = EXTRACT_TIME
         "-m",
         "studio_server.dokumente",
         str(int(timeout) + 5),
+        str(int(max_chars if max_chars is not None else MAX_DOC_CHARS)),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -279,7 +288,8 @@ def _child_main(argv: list[str]) -> int:
     head, _, data = raw.partition(b"\n")
     try:
         name = str(json.loads(head.decode("utf-8")).get("name") or "")
-        doc = extract(name, data)
+        max_chars = int(argv[2]) if len(argv) > 2 else MAX_DOC_CHARS
+        doc = extract(name, data, max(1, max_chars))
         payload: dict[str, Any] = {"doc": doc}
     except DocumentError as exc:
         payload = {"error": {"status": exc.status, "detail": exc.detail}}
@@ -327,9 +337,17 @@ def message_text(message: dict[str, Any]) -> str:
     """Inhalt einer Nachricht für Qwen: angehängte Dokumente vor der Frage."""
     content = message.get("content") or ""
     docs = message.get("documents") or []
-    if not docs or message.get("role") != "user":
+    found = message.get("wissen") or []
+    if (not docs and not found) or message.get("role") != "user":
         return content
     parts = [render_for_prompt(d) for d in docs if isinstance(d, dict)]
+    if found:
+        # Fundstellen aus deinen Ordnern (wissen.py), mit Quellen [W1], [W2] …
+        from .wissen import render_passages
+
+        block = render_passages(found)
+        if block:
+            parts.append(block)
     return "\n\n".join([*parts, content]) if parts else content
 
 

@@ -29,8 +29,8 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { ChatDocument, Persona, SamplerProfile } from '../api/types'
-import { BusyError, PROFILE_LABELS, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
+import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile } from '../api/types'
+import { BusyError, KNOWLEDGE_NOTE, PROFILE_LABELS, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { approx, decimal, integer, loadingText } from '../lib/format'
@@ -38,6 +38,10 @@ import { ChatSettings, type SettingsTab } from './ChatSettings'
 import { ChipMenu, ContextMeter, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, NoteSuggest, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
 import { Markdown } from './Markdown'
 import { ComposerDocs, DOC_ACCEPT, DocumentViewer, MessageDocs, useDocumentDrafts } from './ChatDocuments'
+import { ChatImageViewer, ComposerImages, IMAGE_ACCEPT, MessageImages, isImageFile, useImageDrafts } from './ChatImages'
+import { DictateChip } from './Diktat'
+import { KnowledgeChip, MessageSources, PassageDialog, sourceName, useKnowledgeToggle } from './Wissen'
+import type { ChatImage } from '../api/types'
 import { CHAT_FOCUS_EVENT, highlightTerms, type ChatFocus } from '../lib/chatSearch'
 import { ModelPill } from './ModelPill'
 import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useNow, useToast } from './ui'
@@ -69,10 +73,15 @@ interface Props {
   /** Shell's new chat: pushes /chat (keeps the old chat in history) and focuses the composer. */
   onNewChat: () => void
   composerFocus: number
+  /**
+   * From the gallery ("Im Chat besprechen", "Bild prüfen lassen"): images for a new chat. With
+   * `text` the message goes out right away (the critique), otherwise the images wait in the composer.
+   */
+  incoming?: { seq: number; images: ChatImage[]; text?: string | null } | null
 }
 
-export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton, onUsePrompt, onNewChat, composerFocus }: Props) {
-  const { connection, runPromptHelper, helper, chatHelper } = useStudio()
+export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton, onUsePrompt, onNewChat, composerFocus, incoming }: Props) {
+  const { connection, runPromptHelper, helper, chatHelper, status } = useStudio()
   const toast = useToast()
   const compact = useMediaQuery(PHONE_QUERY)
   const coarse = useMediaQuery(COARSE_QUERY)
@@ -98,7 +107,67 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
   const pinNext = useRef(false)
   /** Documents attached in the composer (text already extracted on the server). */
   const docs = useDocumentDrafts()
+  /** Images for Qwen to look at (only when Qwen3.6 has its image encoder). */
+  const images = useImageDrafts()
+  const vision = !!status?.llm.vision
+  const [shownImage, setShownImage] = useState<ChatImage | null>(null)
+  /** "Wissen": passages from your shared folders go with the question. */
+  const [withKnowledge, setWithKnowledge] = useKnowledgeToggle()
+  const knowledge = status?.leerlauf?.wissen
+  const knowledgeOffered = !!knowledge?.available && knowledge.folders > 0
+  const [shownPassage, setShownPassage] = useState<KnowledgePassage | null>(null)
+  // a gallery image for a new chat: into the composer, or (critique) straight to Qwen
+  const handledIncoming = useRef(0)
+  const adoptImage = images.adopt
+  useEffect(() => {
+    if (!incoming || incoming.seq === handledIncoming.current || activeId) return
+    handledIncoming.current = incoming.seq
+    const toComposer = (note?: string) => {
+      for (const im of incoming.images) adoptImage(im)
+      if (incoming.text) setText(incoming.text)
+      if (note) setSendNote(note)
+      requestAnimationFrame(() => inputRef.current?.focus())
+    }
+    if (!incoming.text) {
+      toComposer()
+      return
+    }
+    pinNext.current = true
+    chats
+      .send(incoming.text, { kind: 'message', images: incoming.images })
+      .then((ok) => {
+        if (!ok) toComposer('Qwen antwortet gerade woanders. Die Bildkritik liegt bereit; schick sie, sobald die Antwort da ist.')
+      })
+      .catch((err) => {
+        toComposer()
+        setSendError(errorText(err))
+      })
+  }, [incoming, activeId, chats, adoptImage])
   const fileRef = useRef<HTMLInputElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  // The bar is one row. When it would overflow (mic, Wissen, recording …), the style and persona
+  // menus and the prompt helper fold into icon chips (`data-tight`), labels stay as aria-labels.
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    if (!bar) return
+    const check = () => {
+      const was = bar.hasAttribute('data-tight')
+      // measure the unfolded row (synchronous: no paint in between)
+      if (was) bar.removeAttribute('data-tight')
+      const tight = bar.scrollWidth > bar.clientWidth + 1
+      if (tight) bar.setAttribute('data-tight', '')
+    }
+    check()
+    const resize = new ResizeObserver(check)
+    resize.observe(bar)
+    // chips appear, vanish or change (mic recording, Wissen chip): measure again
+    const mutate = new MutationObserver(check)
+    mutate.observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] })
+    return () => {
+      resize.disconnect()
+      mutate.disconnect()
+    }
+  }, [])
   const [dropping, setDropping] = useState(false)
   /** Page view of a sent document ("(S. 3)" in an answer, or a click on the card). */
   const [viewer, setViewer] = useState<{ doc: ChatDocument; page: number | null; choices?: ChatDocument[] } | null>(null)
@@ -296,21 +365,41 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     if (say) setAnnounce((a) => (a === 'Antwort fertig' ? `${a}. ${say}` : say))
   }, [activeId, ctxLevel, meta?.continued_in])
 
+  /** Files from the picker, a drop or a paste: images to Qwen's eyes, the rest as documents. */
+  const attachFiles = (files: Iterable<File>) => {
+    const list = [...files]
+    const pics = list.filter(isImageFile)
+    const rest = list.filter((f) => !isImageFile(f))
+    if (pics.length) {
+      if (vision) images.add(pics)
+      else toast('Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells fehlt.', 'error')
+    }
+    if (rest.length) docs.add(rest)
+  }
+
   const submit = async () => {
     const t = text.trim()
     const attached = docs.ready
-    if ((!t && attached.length === 0) || docs.uploading || stream || offline || remoteHere) return
+    const pics = images.ready
+    if ((!t && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || stream || offline || remoteHere)
+      return
     setSendError(null)
     setSendNote(null)
     setText('')
     pinNext.current = true
+    // the images move onto the message right away (not only once the answer is done)
+    const sentImages = images.take()
+    let ok = false
     try {
-      const ok = await chats.send(t, { kind: 'message', documents: attached })
+      ok = await chats.send(t, { kind: 'message', documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge })
       if (ok) docs.clear()
     } catch (err) {
       setText(t)
       if (err instanceof BusyError) setSendNote(err.message)
       else setSendError(errorText(err))
+    } finally {
+      // not sent (error, or nothing went out): the images come back to the composer
+      sentImages(ok)
     }
   }
 
@@ -425,8 +514,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
 
   const chatFull = ctxLevel === 'full'
   const canSend =
-    (!!text.trim() || docs.ready.length > 0) &&
+    (!!text.trim() || docs.ready.length > 0 || images.ready.length > 0) &&
     !docs.uploading &&
+    !images.uploading &&
     !stream &&
     !offline &&
     !remoteHere &&
@@ -439,6 +529,16 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
     for (const m of messages) {
       if (m.role === 'user' && m.documents?.length) last = m.documents.filter((d) => d.kind === 'pdf')
       else if (m.role === 'assistant' && last.length) map.set(m.key, last)
+    }
+    return map
+  }, [messages])
+  // which passages an answer's "[W1]" points to: those of the own message right before it
+  const answerSources = useMemo(() => {
+    const map = new Map<string, KnowledgePassage[]>()
+    let last: KnowledgePassage[] = []
+    for (const m of messages) {
+      if (m.role === 'user') last = m.wissen ?? []
+      else if (last.length) map.set(m.key, last)
     }
     return map
   }, [messages])
@@ -569,7 +669,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
         e.preventDefault()
         setDropping(false)
         if (offline) toast('Server nicht erreichbar. Häng das Dokument an, sobald er wieder läuft.', 'error')
-        else if (e.dataTransfer.files.length) docs.add(e.dataTransfer.files)
+        else if (e.dataTransfer.files.length) attachFiles(e.dataTransfer.files)
       }}
     >
       <header className="pane-head">
@@ -629,6 +729,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
                     canRegenerate={canResend}
                     pageDocs={answerDocs.get(m.key)}
                     onOpenPage={openPage}
+                    sources={answerSources.get(m.key)}
+                    onOpenSource={setShownPassage}
                   />
                   {noteDraft && isLastMsg && messages[i - 1]?.key === noteDraft.key && (
                     <NoteSuggest
@@ -649,9 +751,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
             const isEditing = editing?.key === m.key
             return (
               <div key={m.key} className="msg-turn" data-msg-id={m.id}>
+                {!!m.images?.length && !isEditing && <MessageImages images={m.images} onOpen={setShownImage} />}
                 {!!m.documents?.length && !isEditing && (
                   <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, d.kind === 'pdf' ? 1 : null)} />
                 )}
+                {m.wissen && !isEditing && <MessageSources passages={m.wissen} hint={m.wissen_hinweis} onOpen={setShownPassage} />}
                 <div className={cx('msg msg--user', isEditing && 'is-editing')} data-turn={m.key}>
                   {isEditing ? (
                     <EditBox
@@ -748,6 +852,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
             submit()
           }}
         >
+          <ComposerImages drafts={images.drafts} onRemove={images.remove} />
           <ComposerDocs drafts={docs.drafts} onRemove={docs.remove} />
           <label htmlFor="composer-input" className="sr-only">
             Nachricht an Qwen3.6
@@ -767,9 +872,20 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
                     ? 'Was möchtest du über die Dokumente wissen?'
                     : docs.ready.length === 1
                       ? 'Was möchtest du über das Dokument wissen?'
-                      : 'Nachricht an Qwen3.6 …'
+                      : images.ready.length > 1
+                        ? 'Was möchtest du über die Bilder wissen?'
+                        : images.ready.length === 1
+                          ? 'Was möchtest du über das Bild wissen?'
+                          : 'Nachricht an Qwen3.6 …'
             }
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              // a screenshot or photo from the clipboard: attach it (text pastes as usual)
+              const files = [...e.clipboardData.files].filter(isImageFile)
+              if (!files.length) return
+              e.preventDefault()
+              attachFiles(files)
+            }}
             onKeyDown={(e) => {
               // touch keyboards have no Shift+Return: there Return is a new line, the button sends
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!coarse || e.metaKey || e.ctrlKey)) {
@@ -781,16 +897,16 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
             disabled={offline}
             enterKeyHint={coarse ? 'enter' : 'send'}
           />
-          <div className="composer__bar">
+          <div className="composer__bar" ref={barRef}>
             <input
               ref={fileRef}
               type="file"
-              accept={DOC_ACCEPT}
+              accept={vision ? `${DOC_ACCEPT},${IMAGE_ACCEPT}` : DOC_ACCEPT}
               multiple
               hidden
               tabIndex={-1}
               onChange={(e) => {
-                if (e.target.files?.length) docs.add(e.target.files)
+                if (e.target.files?.length) attachFiles(e.target.files)
                 e.target.value = ''
               }}
             />
@@ -799,11 +915,17 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
               className="chip chip--icon"
               onClick={() => fileRef.current?.click()}
               disabled={offline}
-              aria-label="Dokument anhängen"
-              title="PDF, TXT oder Markdown anhängen (oder hierher ziehen)"
+              aria-label={vision ? 'Dokument oder Bild anhängen' : 'Dokument anhängen'}
+              title={
+                vision
+                  ? 'PDF, TXT, Markdown oder ein Bild anhängen (oder hierher ziehen, Bilder auch einfügen)'
+                  : 'PDF, TXT oder Markdown anhängen (oder hierher ziehen)'
+              }
             >
               <Paperclip width={15} height={15} strokeWidth={1.75} aria-hidden />
             </button>
+            <DictateChip inputRef={inputRef} onInsert={setText} disabled={chatFull} label="Nachricht diktieren" />
+            {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
             <button
               type="button"
               className={cx('chip', chats.thinking && 'is-on')}
@@ -819,6 +941,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
               text={PROFILE_LABELS[chats.profile]}
               label={`Antwortstil: ${PROFILE_LABELS[chats.profile]}`}
               items={profileItems}
+              className="chip--fold"
             />
             <ChipMenu
               icon={<UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />}
@@ -826,10 +949,12 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
               label={`Persona: ${persona?.name ?? 'Standard'}`}
               items={personaItems}
               on={!!persona}
+              className="chip--fold"
             />
             <button
               type="button"
-              className="chip"
+              className="chip chip--fold"
+              aria-label="Prompt-Helfer"
               onClick={helperFromComposer}
               disabled={offline || helper.running}
               title="Macht aus deiner Idee einen englischen Bild-Prompt"
@@ -907,6 +1032,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, showMenuButton,
         onChoose={(doc) => setViewer((v) => (v ? { ...v, doc } : v))}
         onClose={() => setViewer(null)}
       />
+      <ChatImageViewer image={shownImage} onClose={() => setShownImage(null)} />
+      <PassageDialog passage={shownPassage} onClose={() => setShownPassage(null)} />
       <ChatSettings
         open={settings.open}
         tab={settings.tab}
@@ -1153,6 +1280,8 @@ function AssistantMessage({
   canRegenerate = true,
   pageDocs,
   onOpenPage,
+  sources,
+  onOpenSource,
 }: {
   m: UiMessage
   live: boolean
@@ -1168,8 +1297,24 @@ function AssistantMessage({
   /** PDFs this answer is about: "(S. 3)" in the text opens that page. */
   pageDocs?: ChatDocument[]
   onOpenPage?: (doc: ChatDocument, page: number, choices?: ChatDocument[]) => void
+  /** Passages from your folders the question came with: "[W1]" in the text opens one. */
+  sources?: KnowledgePassage[]
+  onOpenSource?: (p: KnowledgePassage) => void
 }) {
   const [copied, setCopied] = useState(false)
+  const sourcesRef = useRef(sources)
+  sourcesRef.current = sources
+  const onSource = useCallback(
+    (n: number) => {
+      const p = sourcesRef.current?.find((x) => x.n === n)
+      if (p) onOpenSource?.(p)
+    },
+    [onOpenSource],
+  )
+  const sourceLabel = useCallback((n: number) => {
+    const p = sourcesRef.current?.find((x) => x.n === n)
+    return p ? `Fundstelle W${n} zeigen: ${sourceName(p)}` : `Fundstelle W${n} zeigen`
+  }, [])
   const docsRef = useRef(pageDocs)
   docsRef.current = pageDocs
   const maxPage = Math.max(0, ...(pageDocs ?? []).map((d) => d.pages_total ?? 0))
@@ -1227,10 +1372,17 @@ function AssistantMessage({
       return (
         <div className="msg-status">
           <Spinner size={15} />
-          <span>{loadingText(secs)}</span>
+          <span>{loadingText(secs, { vision: stream?.note === VISION_NOTE })}</span>
         </div>
       )
     }
+    if (phase === 'sending' && stream?.note === KNOWLEDGE_NOTE)
+      return (
+        <div className="msg-status">
+          <Spinner size={15} />
+          <span>Sucht in deinen Ordnern …</span>
+        </div>
+      )
     if (phase === 'sending' || (!isThinking && !hasThinking))
       return (
         <div className="msg-status">
@@ -1290,6 +1442,9 @@ function AssistantMessage({
             onPage={maxPage > 0 && onOpenPage ? onPage : undefined}
             pageLabel={pageLabel}
             maxPage={maxPage}
+            onSource={sources?.length && onOpenSource ? onSource : undefined}
+            sourceLabel={sourceLabel}
+            maxSource={sources?.length ?? 0}
           />
         )}
         {remotePending && m.content && (

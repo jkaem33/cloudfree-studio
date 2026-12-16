@@ -166,6 +166,7 @@ export function ChipMenu({
   items,
   on,
   disabled,
+  className,
 }: {
   icon: ReactNode
   text: string
@@ -173,9 +174,10 @@ export function ChipMenu({
   items: MenuEntry[]
   on?: boolean
   disabled?: boolean
+  className?: string
 }) {
   return (
-    <MenuButton label={label} title={label} className={cx('chip chip--menu', on && 'is-on')} items={items} placement="up" disabled={disabled}>
+    <MenuButton label={label} title={label} className={cx('chip chip--menu', on && 'is-on', className)} items={items} placement="up" disabled={disabled}>
       {icon}
       <span className="chip-label">{text}</span>
       <ChevronDown width={13} height={13} aria-hidden className="chip__chev" />

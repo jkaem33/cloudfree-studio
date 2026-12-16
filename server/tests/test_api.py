@@ -17,6 +17,8 @@ def test_status_shape(client):
         "idle_unload_minutes": 15,
         "unload_at": None,
         "last_unload_reason": None,
+        "vision": False,
+        "mode": None,
     }
     assert s["engine"] == {
         "id": "drawthings",

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Check, ChevronLeft, ChevronRight, Columns2, Copy, Grid2x2, ImageOff, Info, Maximize2, PencilLine, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Columns2, Copy, Grid2x2, ImageOff, Info, Maximize2, MessageSquare, PencilLine, ScanSearch, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { StudioImage } from '../api/types'
 import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import { MODEL_LABEL, PRESET_LABEL, REFINE, SIZES, artLabel, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
 import { StarRating, variantLabel } from './BildExtras'
+import { ImageDescription } from './Wissen'
 import { CompareOverlay, DownloadMenu, EditPanel, FinalAction, MaskCanvas, UpscaleMenu, type FinalHandle, type MaskHandle } from './ViewerTools'
 import { IconButton, PHONE_QUERY, Spinner, copyText, cx, useMediaQuery, useToast, useToastHost } from './ui'
 
@@ -20,6 +21,8 @@ interface Props {
   onOpenId: (id: string) => void
   /** Where the picture was in the feed when it was opened: the viewer grows out of it. */
   from?: DOMRect | null
+  /** "Im Chat besprechen" (kritik false) or "Prüfen lassen" (the critique loop); only when Qwen can see. */
+  onDiscuss?: (img: StudioImage, kritik: boolean) => Promise<void> | void
 }
 
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)'
@@ -53,7 +56,7 @@ function tileRect(id: string): DOMRect | null {
   return r
 }
 
-export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, from }: Props) {
+export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, from, onDiscuss }: Props) {
   const { deleteImage, restoreImage, toggleFavorite, variantsFromImage, finalFromImage, jobs, gallery, status } = useStudio()
   const toast = useToast()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -64,6 +67,16 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const mobile = useMediaQuery(PHONE_QUERY)
   const [infoOpen, setInfoOpen] = useState(!mobile)
   const [deleting, setDeleting] = useState(false)
+  const [discussing, setDiscussing] = useState<'chat' | 'kritik' | null>(null)
+  const discuss = async (kritik: boolean) => {
+    if (!onDiscuss || discussing) return
+    setDiscussing(kritik ? 'kritik' : 'chat')
+    try {
+      await onDiscuss(list[index], kritik)
+    } finally {
+      setDiscussing(null)
+    }
+  }
   const [variantsBusy, setVariantsBusy] = useState(false)
   const [copied, setCopied] = useState<'prompt' | 'negative' | 'seed' | null>(null)
   /** "Ändern …" panel, painting a mask, comparing draft and Final (V). */
@@ -927,6 +940,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               )}
             </div>
 
+            <ImageDescription img={img} />
+
             <dl className="specs">
               <div>
                 <dt>Seed</dt>
@@ -1040,6 +1055,30 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                     </button>
                   )}
                   {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
+                  {onDiscuss && status?.llm.vision && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn--secondary"
+                        disabled={discussing != null}
+                        onClick={() => void discuss(false)}
+                        title="Neuer Chat mit diesem Bild im Eingabefeld: frag Qwen3.6 etwas dazu"
+                      >
+                        {discussing === 'chat' ? <Spinner size={14} /> : <MessageSquare width={15} height={15} strokeWidth={1.75} aria-hidden />}
+                        Im Chat besprechen
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--secondary"
+                        disabled={discussing != null}
+                        onClick={() => void discuss(true)}
+                        title="Qwen3.6 prüft Schrift und Prompt-Treue und schlägt einen besseren Prompt vor"
+                      >
+                        {discussing === 'kritik' ? <Spinner size={14} /> : <ScanSearch width={15} height={15} strokeWidth={1.75} aria-hidden />}
+                        Prüfen lassen
+                      </button>
+                    </>
+                  )}
                   {img.preset === 'entwurf' && canEdit && !edited && (
                     <button
                       type="button"

@@ -65,6 +65,12 @@ export interface HelperState {
   /** Chat target: the idea that was sent and the prompt Qwen wrote (streams while running). */
   idea?: string | null
   result?: string | null
+  /**
+   * Set when the small helper model writes ("Qwen3.5 4B"), not Qwen3.6; parallel = it runs
+   * next to an image job or an answer ("klein darf parallel", both a bit slower).
+   */
+  helperModel?: string | null
+  parallel?: boolean
 }
 
 /** The owner closed the "Final auf Akku?" question without starting anything. */
@@ -1190,10 +1196,25 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
                   }))
                 }
                 break
-              case 'loading':
-                setHelper((h) => ({ ...h, phase: 'loading', note: null, loadingAt: Date.now() }))
+              case 'loading': {
+                const d = ev.data as { model?: unknown; helper?: unknown; parallel?: unknown } | null
+                const small = d?.helper === true && typeof d.model === 'string' ? d.model : null
+                setHelper((h) => ({
+                  ...h,
+                  phase: 'loading',
+                  note: null,
+                  loadingAt: Date.now(),
+                  helperModel: small,
+                  parallel: small ? d?.parallel === true : false,
+                }))
                 break
+              }
               case 'token': {
+                const td = ev.data as { model?: unknown; parallel?: unknown } | null
+                if (typeof td?.model === 'string') {
+                  const tm = td.model
+                  setHelper((h) => ({ ...h, helperModel: tm, parallel: td.parallel === true }))
+                }
                 const t = chunkText(ev.data)
                 acc += t
                 batcher.push('content', t)

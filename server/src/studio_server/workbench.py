@@ -9,6 +9,15 @@ Textmodell (~20 GB) und Bildmodell (~16 GB) passen nicht gleichzeitig in
   generieren -> freigeben (Modell bleibt geladen).
 - Entladen nach Leerlauf oder per Knopf: Sperre sofort nehmen (`try_acquire`)
   -> Textmodell entladen -> freigeben. Ist sie belegt, wird nicht gewartet.
+
+Ausnahme „klein darf parallel“ (Labor 16.12.2026, Versuch j): Das Helfer-Modell
+(Qwen3.5 4B, ~3,4 GB) und das Diktat (Whisper, ~1,6 GB) laufen in eigenen
+Prozessen und nehmen die Werkbank *nicht*. Sie dürfen neben einem Render oder
+Qwen3.6 laufen, aber nur für kurze Aufgaben (Titel, Prompt-Helfer ≤ 200 Token,
+ein Diktat) und nur, wenn frisch gemessen genug Speicher frei ist und der
+Speicherdruck nicht kritisch ist. Beide teilen sich dann die GPU und werden
+langsamer; Swap wuchs im Labor nicht. Wartet ein Render auf Speicher, entlädt
+er untätige kleine Modelle zuerst (`JobManager.free_small_models`).
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-import type { Chat, ChatDocument, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
+import type { Chat, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
 
 /** Server answered with an error status. `detail` is the German text from the server. */
 export class ApiError extends Error {
@@ -124,6 +124,45 @@ export const api = {
       body: file,
       signal,
       headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
+  /** An image for Qwen to look at: the server keeps a cleaned JPEG copy (1024 px). */
+  uploadChatImage: (file: Blob, name: string, signal?: AbortSignal) =>
+    json<ChatImage>(`/api/chatbilder?${new URLSearchParams({ name })}`, {
+      method: 'POST',
+      body: file,
+      signal,
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
+  /** "Im Chat besprechen": a gallery image as a chat image. */
+  chatImageFromGallery: (imageId: string) => json<ChatImage>('/api/chatbilder/aus-galerie', body({ image_id: imageId })),
+  /** "Im Chat besprechen" / "Bild prüfen lassen": the image as a chat image, with `kritik` also the question. */
+  discussImage: (imageId: string, kritik = false) =>
+    json<{ bild: ChatImage; frage: string | null; sheet?: string | null }>(
+      `/api/images/${encodeURIComponent(imageId)}/besprechen`,
+      body({ kritik }),
+    ),
+  /** Drop the idle-time description; Studio writes a new one when the Mac is idle. */
+  forgetDescription: (imageId: string) =>
+    json<StudioImage>(`/api/images/${encodeURIComponent(imageId)}/beschreibung`, { method: 'DELETE' }),
+
+  /** Wissen: shared folders, index state, files that could not be read. */
+  knowledge: () => json<KnowledgeOverview>('/api/wissen'),
+  /** Subfolders for the folder picker (names only). No path = your home folder. */
+  browseFolders: (pfad?: string | null, signal?: AbortSignal) =>
+    json<FolderListing>(`/api/wissen/durchsuchen${pfad ? `?${new URLSearchParams({ pfad })}` : ''}`, { signal }),
+  addKnowledgeFolder: (pfad: string) => json<KnowledgeFolder>('/api/wissen/ordner', body({ pfad })),
+  removeKnowledgeFolder: (id: string) => json<unknown>(`/api/wissen/ordner/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  reindexKnowledge: () => json<unknown>('/api/wissen/neu-indizieren', { method: 'POST' }),
+  /** Probe: what Qwen would get for this question. */
+  probeKnowledge: (frage: string) => json<{ treffer: KnowledgePassage[] }>('/api/wissen/suche', body({ frage })),
+  discardChatImage: (id: string) => json<unknown>(`/api/chatbilder/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Dictation: a WAV (16 kHz, mono, 16 bit) becomes text. Nothing is stored. */
+  dictate: (wav: Blob, sprache: 'de' | 'en' | 'auto' = 'de', signal?: AbortSignal) =>
+    json<DiktatResult>(`/api/diktat?${new URLSearchParams({ sprache })}`, {
+      method: 'POST',
+      body: wav,
+      signal,
+      headers: { 'Content-Type': 'audio/wav' },
     }),
   /** Attached but not sent: drop it again. */
   discardDocument: (id: string) => json<unknown>(`/api/dokumente/${encodeURIComponent(id)}`, { method: 'DELETE' }),

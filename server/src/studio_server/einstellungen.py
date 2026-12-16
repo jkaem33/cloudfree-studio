@@ -11,6 +11,9 @@ hier bewusst nicht einstellbar (SPEC „Bild-Engine“).
   None = nie (Standard). Endgültiges Löschen gibt es nur als ausdrückliche Einstellung.
 - `nacht_ab`: „Später rechnen · nachts“ startet ab dieser Stunde (bis 7 Uhr).
 - `abkuehlen_minuten`: Pause nach einem Render, bevor ein „später“-Auftrag startet.
+- `bilder_beschreiben`: im Leerlauf deutsche Beschreibungen und Schlagwörter für die
+  Galerie schreiben (Helfer-Modell); False = pausiert.
+- `wissen_indizieren`: im Leerlauf die freigegebenen Ordner indizieren; False = pausiert.
 """
 
 from __future__ import annotations
@@ -32,7 +35,12 @@ DEFAULTS: dict[str, Any] = {
     # None = Standard aus dem Betrieb (22 Uhr, 3 Minuten)
     "nacht_ab": None,
     "abkuehlen_minuten": None,
+    # Leerlauf-Arbeit (Paket Wissen): an, bis du sie pausierst
+    "bilder_beschreiben": True,
+    "wissen_indizieren": True,
 }
+# Schalter (true/false) statt Auswahl
+BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren")
 
 
 class EinstellungenError(ValueError):
@@ -58,6 +66,10 @@ class Einstellungen:
         if key == "standardformat":
             if not isinstance(value, str) or value not in self.formats:
                 raise EinstellungenError("Unbekanntes Format.")
+            return value
+        if key in BOOL_KEYS:
+            if not isinstance(value, bool):
+                raise EinstellungenError(f"„{key}“ braucht true oder false.")
             return value
         if value is None and key != "standardformat":
             return None

@@ -22,6 +22,7 @@ from typing import Any, Iterator
 
 from .chats import ChatStore
 from .images import ImageStore
+from .wissen import where as passage_place
 
 CHUNK = 1024 * 1024
 
@@ -73,6 +74,17 @@ def chat_markdown(chat: dict[str, Any]) -> str:
         docs = [d for d in m.get("documents") or [] if isinstance(d, dict)]
         if docs:
             lines.append("_Angehängt: " + ", ".join(document_label(d) for d in docs) + "_")
+            lines.append("")
+        images = [i for i in m.get("images") or [] if isinstance(i, dict)]
+        if images:
+            # Nur die Namen: die Bilder selbst liegen in daten/chatbilder (nicht im Export)
+            word = "Bild" if len(images) == 1 else "Bilder"
+            lines.append(f"_{word}: " + ", ".join(str(i.get("name") or "Bild") for i in images) + "_")
+            lines.append("")
+        found = [p for p in m.get("wissen") or [] if isinstance(p, dict)]
+        if found:
+            # Fundstellen aus deinen Ordnern: damit [W1] in der Antwort lesbar bleibt
+            lines.append("_Fundstellen: " + "; ".join(source_label(p) for p in found) + "_")
             lines.append("")
         lines.append((m.get("content") or "").rstrip())
         if m.get("interrupted"):
@@ -173,3 +185,9 @@ def _zip_time(mtime: float) -> tuple[int, int, int, int, int, int]:
     if t.year < 1980:
         t = datetime(1980, 1, 1)
     return (t.year, t.month, t.day, t.hour, t.minute, t.second)
+
+
+def source_label(p: dict) -> str:
+    """„W1 Verträge/miete.pdf, S. 3“ für den Markdown-Export."""
+    place = passage_place(p)
+    return f"W{p.get('n')} {p.get('rel') or p.get('name') or 'Datei'}{', ' + place if place else ''}"

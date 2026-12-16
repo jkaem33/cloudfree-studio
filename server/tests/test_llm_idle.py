@@ -346,6 +346,8 @@ def test_api_manual_unload(client, fake_llm):
         "idle_unload_minutes": 15,
         "unload_at": None,
         "last_unload_reason": None,
+        "vision": False,
+        "mode": None,
     }
     chat(client)
     assert llm_status(client)["unload_at"] is not None

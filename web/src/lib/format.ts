@@ -391,8 +391,14 @@ export function randomSeed(): number {
   return a[0]
 }
 
-/** "Qwen3.6 wird geladen · 23 s (beim ersten Laden bis ~1 min)" – chat and prompt helper. */
-export function loadingText(seconds: number): string {
+/**
+ * "Qwen3.6 wird geladen · 23 s (beim ersten Laden bis ~1 min)" – chat and prompt helper.
+ * vision: Qwen3.6 loads with its image encoder (mlx-vlm) because the chat has images.
+ * helper: the small helper model (Qwen3.5 4B) loads in about a second.
+ */
+export function loadingText(seconds: number, opts: { vision?: boolean; helper?: string | null } = {}): string {
+  if (opts.helper) return `${opts.helper} wird geladen · ${seconds} s`
+  if (opts.vision) return `Qwen3.6 lädt mit Bildverständnis · ${seconds} s (beim ersten Mal bis ~1 min)`
   return `Qwen3.6 wird geladen · ${seconds} s (beim ersten Laden bis ~1 min)`
 }
 

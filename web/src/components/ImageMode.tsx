@@ -46,6 +46,7 @@ import { FailedTile, QueueBlock, RunningTile } from './Jobs'
 import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './BildExtras'
 import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
 import { isTypingTarget } from './Bedienung'
+import { DictateChip } from './Diktat'
 import { nextSelection } from '../lib/palette'
 import { orphanBreak } from '../lib/gridRows'
 import { ErrorNote, IconButton, Kbd, MOD, PHONE_QUERY, Segmented, Spinner, cx, openEngineSettings, useMediaQuery, useNow } from './ui'
@@ -1134,6 +1135,9 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   // helper queues right behind it ("Danach verbessern") and says so, visibly, not in a tooltip
   const imageTracked = studio.jobs.find((t) => t.job.state === 'druckt' || t.job.state === 'laedt_modell') ?? null
   const imageBusy = status?.workbench === 'bild' || !!imageTracked
+  // „Klein darf parallel“: the small helper model writes even while the image job runs
+  const helperParallel = status?.helper?.prompt?.model === 'helfer'
+  const queueBehind = imageBusy && !helperParallel
   const imageLeft = imageTracked ? jobProgress(imageTracked.job, imageTracked.at, Date.now()).remaining : null
   const helperQueued = helperRunning && helper.phase === 'waiting' && imageBusy
   const queuedEta =
@@ -1144,14 +1148,18 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         : null
   const helperStatus = helperRunning
     ? helper.phase === 'writing'
-      ? 'Qwen schreibt den Prompt …'
+      ? helper.helperModel
+        ? `${helper.helperModel} schreibt den Prompt${helper.parallel ? ' · neben dem Bildauftrag, beide etwas langsamer' : ''} …`
+        : 'Qwen schreibt den Prompt …'
       : helper.phase === 'loading'
-        ? loadingText(Math.max(0, Math.round((helperNow - (helper.loadingAt ?? helperNow)) / 1000)))
+        ? loadingText(Math.max(0, Math.round((helperNow - (helper.loadingAt ?? helperNow)) / 1000)), {
+            helper: helper.helperModel,
+          })
         : helperQueued
           ? `Eingereiht hinter ${imageTracked?.job.sheet ?? 'dem Bildauftrag'}. Qwen verbessert danach${queuedEta ? `, etwa ab ${queuedEta}` : ''}.`
           : helper.note || 'Qwen wird vorbereitet …'
     : null
-  const showHelperReason = imageBusy && !helperRunning && !chatHelperBusy && !offline && !!draft.prompt.trim()
+  const showHelperReason = queueBehind && !helperRunning && !chatHelperBusy && !offline && !!draft.prompt.trim()
 
   // a quiet label shows the choice at chip size; the real select sits on top, invisible,
   // so the native picker (and iOS's 16px rule) still applies
@@ -1389,21 +1397,23 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               title={
                 chatHelperBusy
                   ? 'Prompt-Helfer läuft im Chat'
-                  : imageBusy
+                  : queueBehind
                     ? 'Qwen verbessert den Prompt, sobald der Bildauftrag fertig ist'
-                    : 'Qwen macht aus deiner Idee einen detaillierten englischen Prompt'
+                    : imageBusy
+                      ? 'Das kleine Helfer-Modell schreibt den Prompt jetzt, neben dem Bildauftrag'
+                      : 'Qwen macht aus deiner Idee einen detaillierten englischen Prompt'
               }
-              aria-label={imageBusy && !chatHelperBusy ? 'Danach mit Qwen verbessern' : 'Mit Qwen verbessern'}
+              aria-label={queueBehind && !chatHelperBusy ? 'Danach mit Qwen verbessern' : 'Mit Qwen verbessern'}
               aria-describedby={(chatHelperBusy || showHelperReason) && draft.prompt.trim() && !offline ? 'helper-busy-note' : undefined}
             >
               {chatHelperBusy ? (
                 <Spinner size={14} />
-              ) : imageBusy ? (
+              ) : queueBehind ? (
                 <Clock width={15} height={15} strokeWidth={1.75} aria-hidden />
               ) : (
                 <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
               )}
-              <span className="chip-label">{imageBusy && !chatHelperBusy ? 'Danach verbessern' : 'Mit Qwen verbessern'}</span>
+              <span className="chip-label">{queueBehind && !chatHelperBusy ? 'Danach verbessern' : 'Mit Qwen verbessern'}</span>
             </button>
           )}
           <Segmented
@@ -1467,6 +1477,12 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           >
             <Palette width={15} height={15} strokeWidth={1.75} aria-hidden />
           </MenuButton>
+          <DictateChip
+            inputRef={promptRef}
+            onInsert={(prompt) => setDraft({ prompt })}
+            disabled={helperRunning}
+            label="Idee diktieren"
+          />
           <button
             type="button"
             className={cx('chip chip--collapse chip--seed', (showOptions || optionsSummary) && 'is-on')}

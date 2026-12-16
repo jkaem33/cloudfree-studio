@@ -1,13 +1,17 @@
-"""Kleines Helfer-Modell (Qwen3.5-4B, 4 bit, ~3,4 GB) für kurze Aufgaben wie Chat-Titel.
+"""Kleines Helfer-Modell (Qwen3.5-4B, 4 bit, ~3,4 GB) für kurze Aufgaben: Chat-Titel und Prompt-Helfer.
 
 Das Modell läuft in einem eigenen Prozess (`python -m studio_server.helfer_worker`):
 eigener Metal-Kontext, kein zweites MLX-Modell im Serverprozess, und Entladen heißt
 „Prozess beenden“, damit der Speicher sicher frei wird. Gesprochen wird über
-JSON-Zeilen auf stdin/stdout.
+JSON-Zeilen auf stdin/stdout; der Prompt-Helfer streamt (`stream`).
 
-Speicherregel: Der Helfer darf als Ausnahme „klein darf parallel“ neben einem Render
-oder Qwen laufen (Labor 16.12.2026, Versuch j: kein Swap-Zuwachs), aber nur für kurze
-Aufgaben. Wer ihn aufruft, prüft vorher, ob er gerade darf (z. B. kein Bildauftrag wartet).
+Speicherregel „klein darf parallel“ (Ausnahme zur Werkbank, Labor 16.12.2026, Versuch j):
+Der Helfer nimmt die Werkbank nicht und darf neben einem Render oder Qwen3.6 laufen. Gemessen:
+kein Swap-Zuwachs, aber beide teilen sich die GPU (Entwurf 86 statt 43 s, Helfer 12 statt
+45 tok/s). Deshalb nur für kurze Aufgaben: Titel (≤ 24 Token) und Prompt-Helfer
+(≤ `PROMPT_MAX_TOKENS`). Vor dem Laden misst der Aufrufer frisch den freien Speicher
+(`HELPER_MEMORY_BYTES`); lange Aufgaben laufen nur, wenn kein Bildauftrag wartet.
+Braucht ein Render den Speicher, entlädt der Auftrag einen untätigen Helfer (`unload_if_idle`).
 Nach `idle_seconds` ohne Aufgabe beendet sich der Prozess.
 """
 
@@ -24,7 +28,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, AsyncIterator, Callable, Protocol
 
 from . import OFFLINE_ENV
 
@@ -35,6 +39,9 @@ HELPER_NAME = "Qwen3.5 4B"
 # Ungefährer Bedarf beim Laden (Labor: Footprint 3,4 GB) plus Reserve
 HELPER_MEMORY_BYTES = 5 * 1024**3
 HELPER_IDLE_SECONDS = 120.0
+# Prompt-Helfer über den Helfer: 60–120 englische Wörter sind ~80–160 Token. Mehr lässt Studio
+# nicht zu, damit ein paralleler Render höchstens ~15 s länger braucht.
+PROMPT_MAX_TOKENS = 200
 LOAD_TIMEOUT = 120.0
 GENERATE_TIMEOUT = 60.0
 
@@ -49,10 +56,15 @@ class HelperBackend(Protocol):
     def load(self) -> None: ...
     def generate(self, messages: list[dict[str, str]], max_tokens: int) -> str: ...
     def unload(self) -> None: ...
+    # optional: stream(messages, max_tokens, on_delta, stop) -> {"text", "tokens", "stopped"}
 
 
 class SubprocessHelper:
     """Spricht mit `helfer_worker` über JSON-Zeilen. Nicht thread-sicher: ein Aufrufer-Thread."""
+
+    MSG_NOT_RUNNING = "Das Helfer-Modell läuft nicht."
+    MSG_ENDED = "Das Helfer-Modell hat sich beendet."
+    MSG_TIMEOUT = "Das Helfer-Modell hat nicht rechtzeitig geantwortet."
 
     def __init__(self, model_dir: Path, argv: list[str] | None = None, env: dict[str, str] | None = None) -> None:
         self.model_dir = Path(model_dir)
@@ -81,18 +93,23 @@ class SubprocessHelper:
         self._ready = False
         self._buf = b""
 
-    def _request(self, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    def _write(self, payload: dict[str, Any]) -> None:
         proc = self.proc
         if proc is None or proc.poll() is not None or proc.stdin is None or proc.stdout is None:
-            raise HelperError("Das Helfer-Modell läuft nicht.")
+            raise HelperError(self.MSG_NOT_RUNNING)
         try:
             proc.stdin.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
             proc.stdin.flush()
         except (BrokenPipeError, OSError) as exc:
             self._kill()
-            raise HelperError("Das Helfer-Modell hat sich beendet.") from exc
+            raise HelperError(self.MSG_ENDED) from exc
+
+    def _read(self, deadline: float, poll: Callable[[], None] | None = None) -> dict[str, Any]:
+        """Nächste JSON-Zeile des Prozesses. `poll` läuft etwa alle 0,2 s (z. B. Stopp senden)."""
+        proc = self.proc
+        if proc is None or proc.stdout is None:
+            raise HelperError(self.MSG_NOT_RUNNING)
         fd = proc.stdout.fileno()
-        deadline = time.monotonic() + timeout
         while True:
             # Ganze Zeilen aus dem eigenen Puffer (kein gepuffertes readline: select sähe es nicht)
             while b"\n" in self._buf:
@@ -106,18 +123,24 @@ class SubprocessHelper:
             left = deadline - time.monotonic()
             if left <= 0:
                 self._kill()
-                raise HelperError("Das Helfer-Modell hat nicht rechtzeitig geantwortet.")
-            ready, _, _ = select.select([fd], [], [], min(left, 1.0))
+                raise HelperError(self.MSG_TIMEOUT)
+            if poll is not None:
+                poll()
+            ready, _, _ = select.select([fd], [], [], min(left, 0.2 if poll is not None else 1.0))
             if not ready:
                 if proc.poll() is not None:
                     self._kill()
-                    raise HelperError("Das Helfer-Modell hat sich beendet.")
+                    raise HelperError(self.MSG_ENDED)
                 continue
             chunk = os.read(fd, 65536)
             if not chunk:
                 self._kill()
-                raise HelperError("Das Helfer-Modell hat sich beendet.")
+                raise HelperError(self.MSG_ENDED)
             self._buf += chunk
+
+    def _request(self, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        self._write(payload)
+        return self._read(time.monotonic() + timeout)
 
     def load(self) -> None:
         if self.loaded:
@@ -137,6 +160,43 @@ class SubprocessHelper:
         if "text" not in answer:
             raise HelperError(str(answer.get("error") or "Das Helfer-Modell hat keinen Text geliefert."))
         return str(answer["text"])
+
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        on_delta: Callable[[str], None],
+        stop: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        """Wie `generate`, aber jedes Stück geht sofort an `on_delta`. Ergebnis: text, tokens, stopped."""
+        self.load()
+        self._write({"cmd": "generate", "messages": messages, "max_tokens": max_tokens, "stream": True})
+        sent_stop = False
+
+        def poll() -> None:
+            nonlocal sent_stop
+            if stop is not None and stop.is_set() and not sent_stop:
+                sent_stop = True
+                try:
+                    self._write({"cmd": "stop"})
+                except HelperError:
+                    pass
+
+        deadline = time.monotonic() + GENERATE_TIMEOUT
+        while True:
+            answer = self._read(deadline, poll)
+            if "delta" in answer:
+                if not (stop is not None and stop.is_set()):
+                    on_delta(str(answer["delta"]))
+                continue
+            if "text" not in answer:
+                raise HelperError(str(answer.get("error") or "Das Helfer-Modell hat keinen Text geliefert."))
+            return {
+                "text": str(answer["text"]),
+                "tokens": int(answer.get("tokens") or 0),
+                # nur, was der Prozess meldet: Kam der Stopp erst nach der fertigen Antwort, ist sie vollständig
+                "stopped": bool(answer.get("stopped")),
+            }
 
     def _kill(self) -> None:
         proc = self.proc
@@ -179,7 +239,9 @@ class HelperService:
         *,
         idle_seconds: float = HELPER_IDLE_SECONDS,
         on_change: Callable[[], None] | None = None,
+        name: str = HELPER_NAME,
     ) -> None:
+        self.name = name
         self.backend = backend
         self.idle_seconds = idle_seconds
         self.on_change = on_change
@@ -208,25 +270,107 @@ class HelperService:
                     log.exception("Statusmeldung des Helfers fehlgeschlagen")
 
     def view(self) -> dict[str, Any]:
-        return {"model": HELPER_NAME, "state": self.state}
+        return {"model": self.name, "state": self.state}
 
-    async def generate(self, messages: list[dict[str, str]], max_tokens: int = 48) -> str:
+    async def call(self, method: str, *args: Any) -> Any:
+        """Eine Methode des Backends im Arbeits-Thread aufrufen (lädt bei Bedarf)."""
         if self.backend is None or self._closed:
-            raise HelperError("Kein Helfer-Modell vorhanden.")
+            raise HelperError(f"Kein Modell vorhanden ({self.name}).")
         backend = self.backend
         async with self._lock:
             self._cancel_timer()
             loop = asyncio.get_running_loop()
             self._set("busy" if backend.loaded else "loading")
             try:
-                text = await loop.run_in_executor(self._executor, backend.generate, messages, max_tokens)
+                result = await loop.run_in_executor(self._executor, getattr(backend, method), *args)
             except BaseException:
                 self._set("ready" if backend.loaded else "unloaded")
                 self._arm_timer()
                 raise
-            self._set("ready")
+            self._set("ready" if backend.loaded else "unloaded")
             self._arm_timer()
-            return text
+            return result
+
+    async def generate(self, messages: list[dict[str, str]], max_tokens: int = 48) -> str:
+        if self.backend is None or self._closed:
+            raise HelperError("Kein Helfer-Modell vorhanden.")
+        return str(await self.call("generate", messages, max_tokens))
+
+    @property
+    def busy(self) -> bool:
+        """Lädt oder schreibt gerade (die Sperre ist belegt)."""
+        return self._lock.locked()
+
+    async def stream(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        stop: threading.Event,
+    ) -> AsyncIterator[tuple[str, Any]]:
+        """Liefert ("delta", text) und zum Schluss ("done", {"text", "tokens", "stopped"}).
+
+        Ohne `stream` im Backend (z. B. Tests) kommt der ganze Text als ein Stück.
+        """
+        if self.backend is None or self._closed:
+            raise HelperError("Kein Helfer-Modell vorhanden.")
+        backend = self.backend
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def put(item: tuple[str, Any]) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+
+        def work() -> None:
+            try:
+                fn = getattr(backend, "stream", None)
+                if fn is not None:
+                    result = fn(messages, max_tokens, lambda t: put(("delta", t)), stop)
+                else:
+                    text = backend.generate(messages, max_tokens)
+                    if text and not stop.is_set():
+                        put(("delta", text))
+                    # ohne Streaming läuft die Antwort immer ganz durch
+                    result = {"text": text, "tokens": 0, "stopped": False}
+                put(("done", result))
+            except BaseException as exc:  # noqa: BLE001 - an den Aufrufer weiterreichen
+                put(("error", exc))
+
+        async with self._lock:
+            self._cancel_timer()
+            self._set("busy" if backend.loaded else "loading")
+            fut = loop.run_in_executor(self._executor, work)
+            ended = False  # Arbeits-Thread hat sein Ende (Ergebnis oder Fehler) schon gemeldet
+            try:
+                while True:
+                    kind, item = await queue.get()
+                    if kind == "delta":
+                        if self.state == "loading":
+                            self._set("busy")
+                        yield ("delta", item)
+                    elif kind == "error":
+                        ended = True
+                        raise item
+                    else:
+                        ended = True
+                        yield ("done", item)
+                        break
+            finally:
+                # Bricht der Leser ab: Stopp setzen und warten, bis der Arbeits-Thread fertig ist
+                if not ended:
+                    stop.set()
+                try:
+                    await asyncio.shield(fut)
+                except BaseException:  # noqa: BLE001
+                    pass
+                self._set("ready" if backend.loaded else "unloaded")
+                self._arm_timer()
+
+    async def unload_if_idle(self) -> bool:
+        """Für einen Render Speicher freimachen: entladen, wenn geladen und gerade unbenutzt."""
+        if self.backend is None or not self.backend.loaded or self._lock.locked():
+            return False
+        await self.unload()
+        return True
 
     def _cancel_timer(self) -> None:
         if self._timer is not None:
