@@ -1,0 +1,484 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
+import { CircleAlert, LoaderCircle, RotateCw } from 'lucide-react'
+
+export function cx(...parts: (string | false | null | undefined)[]) {
+  return parts.filter(Boolean).join(' ')
+}
+
+export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+export const MOD = isMac ? '⌘' : 'Strg'
+
+/**
+ * Phone layout: up to 743px wide (iPad mini, Air and Pro portrait keep the sidebar),
+ * plus phones held sideways (short and touch).
+ */
+export const PHONE_QUERY = '(max-width: 743px), (max-height: 500px) and (pointer: coarse)'
+/** Touch keyboard and finger input: Return makes a new line, hover is not available. */
+export const COARSE_QUERY = '(pointer: coarse)'
+
+/** Opens the engine status popover ("Bild-Engine") from anywhere; on the phone the shell opens the drawer first. */
+export const ENGINE_SETTINGS_EVENT = 'studio:engine-settings'
+export function openEngineSettings() {
+  window.dispatchEvent(new CustomEvent(ENGINE_SETTINGS_EVENT))
+}
+
+/** Keeps something mounted for its exit animation: `closing` is true for `ms` after `open` turns false. */
+export function usePresence(open: boolean, ms = 120): { mounted: boolean; closing: boolean } {
+  const [mounted, setMounted] = useState(open)
+  useEffect(() => {
+    if (open) {
+      setMounted(true)
+      return
+    }
+    if (!mounted) return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const t = window.setTimeout(() => setMounted(false), reduce ? 0 : ms)
+    return () => window.clearTimeout(t)
+  }, [open, mounted, ms])
+  return { mounted: open || mounted, closing: !open && mounted }
+}
+
+interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  label: string
+  children: ReactNode
+  size?: 'sm' | 'md'
+}
+
+export function IconButton({ label, children, className, size = 'md', ...rest }: IconButtonProps) {
+  return (
+    <button type="button" aria-label={label} title={label} className={cx('icon-btn', `icon-btn--${size}`, className)} {...rest}>
+      {children}
+    </button>
+  )
+}
+
+export function Spinner({ size = 16, label }: { size?: number; label?: string }) {
+  return (
+    <LoaderCircle
+      className="spinner"
+      width={size}
+      height={size}
+      aria-hidden={label ? undefined : true}
+      aria-label={label}
+      role={label ? 'img' : undefined}
+    />
+  )
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="kbd">{children}</kbd>
+}
+
+export interface SegmentOption<T extends string> {
+  value: T
+  label: ReactNode
+  hint?: ReactNode
+}
+
+/**
+ * Segmented control with a sliding thumb (same family as the Chat | Bild switch).
+ * Pointer changes slide over 200ms; arrow keys move it without a transition.
+ */
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  size = 'md',
+  name,
+}: {
+  options: SegmentOption<T>[]
+  value: T
+  onChange: (v: T) => void
+  label: string
+  size?: 'sm' | 'md'
+  name: string
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const root = useRef<HTMLDivElement>(null)
+  const [instant, setInstant] = useState(true)
+  const idx = options.findIndex((o) => o.value === value)
+
+  // place the thumb under the active option; options differ in width (inline durations)
+  useLayoutEffect(() => {
+    const el = refs.current[idx]
+    const r = root.current
+    if (!el || !r) return
+    const place = () => {
+      r.style.setProperty('--thumb-x', `${el.offsetLeft}px`)
+      r.style.setProperty('--thumb-w', `${el.offsetWidth}px`)
+    }
+    place()
+    const ro = new ResizeObserver(place)
+    ro.observe(r)
+    return () => ro.disconnect()
+  })
+  useEffect(() => {
+    if (!instant) return
+    const id = requestAnimationFrame(() => setInstant(false))
+    return () => cancelAnimationFrame(id)
+  }, [instant])
+
+  const onKey = (e: React.KeyboardEvent) => {
+    let next = -1
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (idx + 1) % options.length
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (idx - 1 + options.length) % options.length
+    if (next >= 0) {
+      e.preventDefault()
+      setInstant(true)
+      onChange(options[next].value)
+      refs.current[next]?.focus()
+    }
+  }
+  return (
+    <div
+      ref={root}
+      role="radiogroup"
+      aria-label={label}
+      className={cx('seg', `seg--${size}`)}
+      onKeyDown={onKey}
+      data-name={name}
+      data-instant={instant || undefined}
+    >
+      <span className="seg__thumb" aria-hidden />
+      {options.map((o, i) => (
+        <button
+          key={o.value}
+          ref={(el) => {
+            refs.current[i] = el
+          }}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          tabIndex={o.value === value ? 0 : -1}
+          className={cx('seg__opt', o.value === value && 'is-on')}
+          onClick={() => onChange(o.value)}
+        >
+          <span className="seg__label">{o.label}</span>
+          {o.hint != null && <span className="seg__hint">{o.hint}</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function ErrorNote({
+  children,
+  onRetry,
+  retryLabel = 'Erneut versuchen',
+}: {
+  children: ReactNode
+  onRetry?: () => void
+  retryLabel?: string
+}) {
+  return (
+    <div className="error-note" role="alert">
+      <CircleAlert width={16} height={16} aria-hidden className="error-note__icon" />
+      <div className="error-note__body">{children}</div>
+      {onRetry && (
+        <button type="button" className="btn btn--ghost btn--sm error-note__retry" onClick={onRetry}>
+          <RotateCw width={14} height={14} aria-hidden />
+          {retryLabel}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Confirmation dialog on the native <dialog> element: focus trap and Esc come for free. */
+export function ConfirmDialog({
+  open,
+  title,
+  children,
+  confirmLabel,
+  cancelLabel = 'Abbrechen',
+  danger,
+  busy,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean
+  title: string
+  children?: ReactNode
+  confirmLabel: string
+  cancelLabel?: string
+  danger?: boolean
+  busy?: boolean
+  /** Shown inside the dialog: it sits above everything, a toast would be hidden behind it. */
+  error?: string | null
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    const d = ref.current
+    if (!d) return
+    if (open && !d.open) d.showModal()
+    if (!open && d.open) d.close()
+  }, [open])
+  return (
+    <dialog
+      ref={ref}
+      className="confirm"
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        onCancel()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.stopPropagation()
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) onCancel()
+      }}
+    >
+      <div className="confirm__box">
+        <h2 id={titleId} className="confirm__title">
+          {title}
+        </h2>
+        {children && <div className="confirm__text">{children}</div>}
+        {error && <ErrorNote>{error}</ErrorNote>}
+        <div className="confirm__actions">
+          <button type="button" className="btn btn--secondary" onClick={onCancel} autoFocus>
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            className={cx('btn', danger ? 'btn--danger' : 'btn--primary')}
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy && <Spinner size={14} />}
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
+/* ---------- toasts ---------- */
+
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+interface Toast {
+  id: number
+  text: string
+  tone: 'neutral' | 'error'
+  action?: ToastAction
+  leaving?: boolean
+}
+
+type PushToast = (text: string, tone?: Toast['tone'], action?: ToastAction) => void
+
+const ToastContext = createContext<PushToast>(() => {})
+const ToastHostContext = createContext<(el: HTMLElement | null) => void>(() => {})
+
+export function useToast() {
+  return useContext(ToastContext)
+}
+
+/**
+ * A modal <dialog> sits in the browser's top layer and makes the page behind it inert, so
+ * toasts rendered in the page would be hidden and silent. A modal registers itself here
+ * while open and the toasts render inside it instead.
+ */
+export function useToastHost(ref: React.RefObject<HTMLElement | null>) {
+  const setHost = useContext(ToastHostContext)
+  useEffect(() => {
+    const el = ref.current
+    setHost(el)
+    return () => setHost(null)
+  }, [ref, setHost])
+}
+
+const LEAVE_MS = 160
+
+interface ToastTimer {
+  remaining: number
+  startedAt: number
+  handle: number | null
+}
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  const seq = useRef(0)
+  const timers = useRef(new Map<number, ToastTimer>())
+  const paused = useRef(false)
+
+  const remove = useCallback((id: number) => {
+    const t = timers.current.get(id)
+    if (t?.handle) window.clearTimeout(t.handle)
+    timers.current.delete(id)
+    setToasts((all) => all.map((x) => (x.id === id ? { ...x, leaving: true } : x)))
+    window.setTimeout(() => setToasts((all) => all.filter((x) => x.id !== id)), LEAVE_MS)
+  }, [])
+
+  const arm = useCallback(
+    (id: number) => {
+      const t = timers.current.get(id)
+      if (!t || paused.current) return
+      t.startedAt = Date.now()
+      t.handle = window.setTimeout(() => remove(id), t.remaining)
+    },
+    [remove],
+  )
+
+  const pauseAll = useCallback(() => {
+    if (paused.current) return
+    paused.current = true
+    const now = Date.now()
+    for (const t of timers.current.values()) {
+      if (t.handle) window.clearTimeout(t.handle)
+      t.handle = null
+      t.remaining = Math.max(1200, t.remaining - (now - t.startedAt))
+    }
+  }, [])
+  const resumeAll = useCallback(() => {
+    if (!paused.current) return
+    paused.current = false
+    for (const id of timers.current.keys()) arm(id)
+  }, [arm])
+
+  // timers stop while the tab is hidden (iPad cover closed): the notice waits for the owner
+  useEffect(() => {
+    const onVis = () => (document.visibilityState === 'hidden' ? pauseAll() : resumeAll())
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [pauseAll, resumeAll])
+
+  const push = useCallback<PushToast>(
+    (text, tone = 'neutral', action) => {
+      const id = ++seq.current
+      setToasts((t) => {
+        // at most three; the oldest leaves without its own timer
+        const keep = t.filter((x) => !x.leaving)
+        for (const old of keep.slice(0, Math.max(0, keep.length - 2))) window.setTimeout(() => remove(old.id), 0)
+        return [...t, { id, text, tone, action }]
+      })
+      const coarse = window.matchMedia('(pointer: coarse)').matches
+      const ms = action ? (coarse ? 10000 : 8000) : tone === 'error' ? 6000 : 3200
+      timers.current.set(id, { remaining: ms, startedAt: Date.now(), handle: null })
+      if (document.visibilityState === 'hidden') paused.current = true
+      arm(id)
+    },
+    [arm, remove],
+  )
+
+  const stack = (
+    <div
+      className="toasts"
+      role="status"
+      aria-live="polite"
+      onPointerEnter={pauseAll}
+      onPointerLeave={resumeAll}
+      onFocus={pauseAll}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) resumeAll()
+      }}
+    >
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className={cx('toast', t.tone === 'error' && 'toast--error', t.action && 'toast--action')}
+          data-leaving={t.leaving || undefined}
+        >
+          {t.tone === 'error' && <CircleAlert width={16} height={16} aria-hidden />}
+          <span className="toast__text">{t.text}</span>
+          {t.action && (
+            <button
+              type="button"
+              className="toast__btn"
+              onClick={() => {
+                remove(t.id)
+                t.action?.onClick()
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+  return (
+    <ToastContext.Provider value={push}>
+      <ToastHostContext.Provider value={setHost}>
+        {children}
+        {host ? createPortal(stack, host) : stack}
+      </ToastHostContext.Provider>
+    </ToastContext.Provider>
+  )
+}
+
+/* ---------- hooks ---------- */
+
+export function useMediaQuery(q: string): boolean {
+  const [match, setMatch] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches)
+  useEffect(() => {
+    const m = window.matchMedia(q)
+    const on = () => setMatch(m.matches)
+    on()
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [q])
+  return match
+}
+
+/** Re-render every `ms` while `active`. Returns Date.now() of the last tick. */
+export function useNow(active: boolean, ms = 1000): number {
+  const [now, setNow] = useState(() => Date.now())
+  // refresh before paint, so the first frame after activation never shows an old time
+  useLayoutEffect(() => {
+    if (active) setNow(Date.now())
+  }, [active])
+  useEffect(() => {
+    if (!active) return
+    const t = window.setInterval(() => setNow(Date.now()), ms)
+    return () => window.clearInterval(t)
+  }, [active, ms])
+  return now
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // Clipboard API needs a secure context; LAN over http is not one.
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    let ok = false
+    try {
+      ok = document.execCommand('copy')
+    } catch {
+      ok = false
+    }
+    ta.remove()
+    return ok
+  }
+}

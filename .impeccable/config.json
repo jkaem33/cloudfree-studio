@@ -1,0 +1,53 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "pulsing-dot",
+        "value": "*",
+        "files": [
+          "server/static/index.html"
+        ],
+        "createdAt": "2026-12-15T21:40:20.164Z",
+        "reason": "Claude triage: server/static is gitignored Vite build output; source animations (thinking, skeleton, running-job shimmer, indeterminate bar) are tied to live state and respect reduced motion."
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "server/static/index.html"
+        ],
+        "createdAt": "2026-12-15T21:40:20.176Z",
+        "reason": "Claude triage: server/static is gitignored Vite build output; source animations (thinking, skeleton, running-job shimmer, indeterminate bar) are tied to live state and respect reduced motion."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "server/static/assets/index-kwrhk5O7.css"
+        ],
+        "createdAt": "2026-12-15T21:40:20.187Z",
+        "reason": "Claude triage: build-output copy of the .viewer__info column divider, same false positive as web/src/styles/app.css."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "web/src/styles/app.css"
+        ],
+        "createdAt": "2026-12-15T21:40:24.585Z",
+        "reason": "Claude triage: only border-left in app.css is .viewer__info, a full-height column divider with no radius; mobile removes it before adding the radius."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "server/static/assets/*.css"
+        ],
+        "createdAt": "2026-12-15T21:40:24.600Z",
+        "reason": "Claude triage: gitignored build output; hashed name changes per build. Same divider false positive."
+      }
+    ]
+  }
+}

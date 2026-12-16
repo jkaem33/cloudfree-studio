@@ -1,0 +1,491 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Ellipsis, ImagePlus, Images, MessageSquare, Pencil, RotateCw, Sparkles, SquarePen, Trash2, X, Zap } from 'lucide-react'
+import type { ChatsApi } from '../state/chats'
+import { errorText, useStudio } from '../state/studio'
+import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, filterImages, integer, isActive, type GalleryFilter } from '../lib/format'
+import { SideJobs } from './Jobs'
+import { EngineSettings } from './EngineSettings'
+import { ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, usePresence, useToast } from './ui'
+
+export type Mode = 'chat' | 'bild'
+
+interface Props {
+  mode: Mode
+  chats: ChatsApi
+  drawer: boolean
+  /** The phone shows the mode switch as a tab bar; the drawer leaves it out. */
+  showSwitch: boolean
+  /** The last mode change came from the keyboard (⌘1/⌘2): the thumb jumps instead of sliding. */
+  instantSwitch: boolean
+  onClose: () => void
+  onMode: (m: Mode) => void
+  onNewChat: () => void
+  onSelectChat: (id: string) => void
+  onNewImage: () => void
+  filter: GalleryFilter
+  onFilter: (f: GalleryFilter) => void
+  /** "In Arbeit" row: show that job's tile in the feed. */
+  onShowJob: (id: string) => void
+}
+
+export function Sidebar(props: Props) {
+  const { mode, drawer, showSwitch, onClose, onMode, instantSwitch } = props
+  return (
+    <nav className="sidebar" aria-label="Seitenleiste" tabIndex={-1}>
+      <div className="sidebar__top">
+        <div className="brand">
+          <span className="brand__mark" aria-hidden />
+          <span className="brand__name">Studio</span>
+          {drawer && (
+            <IconButton label="Seitenleiste schließen" onClick={onClose} className="brand__close">
+              <X width={18} height={18} aria-hidden />
+            </IconButton>
+          )}
+        </div>
+        {showSwitch && <ModeSwitch mode={mode} onMode={onMode} instant={instantSwitch} />}
+      </div>
+      {mode === 'chat' ? <ChatNav {...props} /> : <ImageNav {...props} />}
+      <div className="sidebar__foot">
+        <SystemStatus mode={mode} />
+        <EngineSettings />
+      </div>
+    </nav>
+  )
+}
+
+/**
+ * Chat | Bild, like the Chat/Code switch of the Claude desktop app. Links, so the URL,
+ * a middle click and the back button all behave; the thumb slides to the active side.
+ */
+export function ModeSwitch({ mode, onMode, instant }: { mode: Mode; onMode: (m: Mode) => void; instant?: boolean }) {
+  const { jobs } = useStudio()
+  const active = jobs.filter((t) => isActive(t.job))
+  const running = active.some((t) => t.job.state !== 'wartet')
+  const item = (m: Mode, label: string, key: string, icon: React.ReactNode, extra?: React.ReactNode) => (
+    <a
+      href={m === 'chat' ? '/chat' : '/bild'}
+      className={cx('mode-switch__opt', mode === m && 'is-on')}
+      aria-current={mode === m ? 'page' : undefined}
+      title={`${label} (${MOD}${key})`}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+        e.preventDefault()
+        onMode(m)
+      }}
+    >
+      {icon}
+      <span>{label}</span>
+      {extra}
+    </a>
+  )
+  return (
+    <div
+      className={cx('mode-switch', `mode-switch--${mode}`)}
+      role="navigation"
+      aria-label="Modus"
+      data-instant={instant || undefined}
+    >
+      <span className="mode-switch__thumb" aria-hidden />
+      {item('chat', 'Chat', '1', <MessageSquare width={16} height={16} strokeWidth={1.75} aria-hidden />)}
+      {item(
+        'bild',
+        'Bild',
+        '2',
+        <ImagePlus width={16} height={16} strokeWidth={1.75} aria-hidden />,
+        mode !== 'bild' && active.length > 0 ? (
+          <span className={cx('mode-switch__badge', running && 'is-running')} aria-label={`${active.length} Aufträge aktiv`}>
+            {active.length}
+          </span>
+        ) : null,
+      )}
+    </div>
+  )
+}
+
+function ChatNav({ chats, mode, onNewChat, onSelectChat }: Props) {
+  const toast = useToast()
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const deletingChat = chats.chats.find((c) => c.id === deleting)
+
+  // fixed order Heute, Gestern, Diese Woche, Älter, newest first inside each; a chat with a
+  // broken date lands in "Älter" instead of opening a second group of that name
+  const groups = CHAT_GROUPS.map((label) => ({
+    label,
+    items: chats.chats
+      .filter((c) => chatGroup(c.updated_at) === label)
+      .sort((a, b) => dateValue(b.updated_at) - dateValue(a.updated_at)),
+  })).filter((g) => g.items.length > 0)
+  const listLabel = chats.chatsLoaded && chats.chats.length === 0 ? 'chats-label' : undefined
+
+  return (
+    <>
+      <div className="sidebar__action">
+        <button type="button" className="new-chat" onClick={onNewChat}>
+          <SquarePen width={16} height={16} strokeWidth={1.75} aria-hidden className="new-chat__icon" />
+          <span>Neuer Chat</span>
+          <span className="new-chat__kbd" aria-hidden>
+            <Kbd>{MOD}</Kbd>
+            <Kbd>K</Kbd>
+          </span>
+        </button>
+      </div>
+
+      {/* the date groups are the headings; the section label only frames the empty state */}
+      {listLabel && (
+        <h2 className="sidebar__label" id="chats-label">
+          Chats
+        </h2>
+      )}
+      <div className="sidebar__list" aria-labelledby={listLabel} aria-label={listLabel ? undefined : 'Chats'}>
+        {!chats.chatsLoaded && !chats.chatsError && (
+          <div aria-hidden>
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="chat-item chat-item--sk">
+                <div className="sk sk--line" style={{ width: `${78 - i * 11}%` }} />
+              </div>
+            ))}
+          </div>
+        )}
+        {chats.chatsError && !chats.chatsLoaded && (
+          <div className="sidebar__error">
+            <span>Chats nicht geladen.</span>
+            <button type="button" className="link-btn" onClick={() => chats.reloadChats()}>
+              <RotateCw width={13} height={13} aria-hidden /> Erneut
+            </button>
+          </div>
+        )}
+        {chats.chatsLoaded && chats.chats.length === 0 && (
+          <p className="sidebar__empty">Noch keine Chats. Deine Unterhaltungen erscheinen hier.</p>
+        )}
+        {groups.map((g) => (
+          <section key={g.label} className="chat-group" aria-label={g.label}>
+            <h3 className="chat-group__label">{g.label}</h3>
+            <div role="list">
+              {g.items.map((c) => {
+                const isOn = mode === 'chat' && c.id === chats.activeId
+                if (renaming === c.id)
+                  return (
+                    <RenameRow
+                      key={c.id}
+                      initial={c.title}
+                      onDone={async (title) => {
+                        setRenaming(null)
+                        if (title && title !== c.title) {
+                          try {
+                            await chats.rename(c.id, title)
+                          } catch (err) {
+                            toast(`Umbenennen fehlgeschlagen: ${errorText(err)}`, 'error')
+                          }
+                        }
+                      }}
+                    />
+                  )
+                return (
+                  <div key={c.id} role="listitem" className={cx('chat-item', isOn && 'is-on', menuFor === c.id && 'has-menu')}>
+                    <a
+                      href={`/chat/${encodeURIComponent(c.id)}`}
+                      className="chat-item__main"
+                      aria-current={isOn ? 'page' : undefined}
+                      title={`${c.title || 'Neuer Chat'} · ${chatDate(c.updated_at)}`}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+                        e.preventDefault()
+                        onSelectChat(c.id)
+                      }}
+                    >
+                      <span className="chat-item__title">{c.title || 'Neuer Chat'}</span>
+                    </a>
+                    <ChatMenu
+                      open={menuFor === c.id}
+                      onToggle={(o) => setMenuFor(o ? c.id : null)}
+                      title={c.title}
+                      onRename={() => {
+                        setMenuFor(null)
+                        setRenaming(c.id)
+                      }}
+                      onDelete={() => {
+                        setMenuFor(null)
+                        setDeleting(c.id)
+                      }}
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      <ConfirmDialog
+        open={!!deleting}
+        title="Chat löschen?"
+        confirmLabel="Löschen"
+        danger
+        busy={busy}
+        onCancel={() => setDeleting(null)}
+        onConfirm={async () => {
+          if (!deleting) return
+          setBusy(true)
+          try {
+            await chats.remove(deleting)
+            toast('Chat in den Papierkorb verschoben')
+          } catch (err) {
+            toast(`Löschen fehlgeschlagen: ${errorText(err)}`, 'error')
+          } finally {
+            setBusy(false)
+            setDeleting(null)
+          }
+        }}
+      >
+        „{deletingChat?.title || 'Neuer Chat'}“ wird in den Papierkorb von Studio verschoben (daten/chats/papierkorb) und
+        verschwindet aus der Liste.
+      </ConfirmDialog>
+    </>
+  )
+}
+
+function ImageNav({ onNewImage, filter, onFilter, onShowJob }: Props) {
+  const { gallery, status } = useStudio()
+  const total = status?.images_total ?? gallery.total ?? (gallery.loaded && !gallery.nextCursor ? gallery.images.length : null)
+  // per-preset counts are only exact when every page is loaded
+  const exact = gallery.loaded && !gallery.nextCursor
+  const counts: Record<GalleryFilter, number | null> = {
+    alle: total,
+    entwurf: exact ? filterImages(gallery.images, 'entwurf').length : null,
+    final: exact ? filterImages(gallery.images, 'final').length : null,
+  }
+  const icon = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
+  const views: { value: GalleryFilter; label: string; icon: React.ReactNode }[] = [
+    { value: 'alle', label: 'Alle Bilder', icon: <Images {...icon} /> },
+    { value: 'entwurf', label: 'Entwürfe', icon: <Zap {...icon} /> },
+    { value: 'final', label: 'Finals', icon: <Sparkles {...icon} /> },
+  ]
+  return (
+    <>
+      <div className="sidebar__action">
+        <button type="button" className="new-chat" onClick={onNewImage}>
+          <ImagePlus width={16} height={16} strokeWidth={1.75} aria-hidden className="new-chat__icon" />
+          <span>Neues Bild</span>
+        </button>
+      </div>
+      <div className="sidebar__list sidebar__list--image">
+        <SideJobs onShow={onShowJob} />
+        <section className="side-group" aria-labelledby="side-gallery">
+          <h2 className="sidebar__label" id="side-gallery">
+            Galerie
+          </h2>
+          <ul className="side-views">
+            {views.map((v) => {
+              const n = counts[v.value]
+              return (
+                <li key={v.value}>
+                  <button
+                    type="button"
+                    className={cx('nav-item', filter === v.value && 'is-on')}
+                    aria-pressed={filter === v.value}
+                    onClick={() => onFilter(v.value)}
+                  >
+                    {v.icon}
+                    <span>{v.label}</span>
+                    {n != null && n > 0 && <span className="nav-item__count">{integer(n)}</span>}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      </div>
+    </>
+  )
+}
+
+const MENU_H = 88
+
+function ChatMenu({
+  open,
+  onToggle,
+  title,
+  onRename,
+  onDelete,
+}: {
+  open: boolean
+  onToggle: (open: boolean) => void
+  title: string
+  onRename: () => void
+  onDelete: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef(onToggle)
+  toggleRef.current = onToggle
+  const { mounted, closing } = usePresence(open, 120)
+  const [place, setPlace] = useState<{ top: number; right: number; up: boolean } | null>(null)
+
+  // the menu lives in the top layer: no stacking context, no scroller clips it
+  useLayoutEffect(() => {
+    if (!open) return
+    const btn = ref.current?.querySelector<HTMLElement>('.chat-item__more')
+    if (!btn) return
+    const r = btn.getBoundingClientRect()
+    const up = r.bottom + 4 + MENU_H > window.innerHeight - 8
+    setPlace({ top: up ? r.top - 4 : r.bottom + 4, right: Math.max(8, window.innerWidth - r.right), up })
+  }, [open])
+
+  useLayoutEffect(() => {
+    const el = pop.current
+    if (!el || !mounted || !place) return
+    try {
+      if (!el.matches(':popover-open')) el.showPopover()
+    } catch {
+      /* no popover API: the menu still renders fixed */
+    }
+  }, [mounted, place])
+
+  useEffect(() => {
+    if (!open) return
+    const onToggle = (o: boolean) => toggleRef.current(o)
+    requestAnimationFrame(() => pop.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus())
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onToggle(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onToggle(false)
+        ref.current?.querySelector<HTMLButtonElement>('.chat-item__more')?.focus()
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = [...(pop.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])]
+        const i = items.indexOf(document.activeElement as HTMLButtonElement)
+        const next = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]
+        if (next) {
+          e.preventDefault()
+          next.focus()
+        }
+      }
+    }
+    const onScroll = () => onToggle(false)
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('resize', onScroll)
+    document.addEventListener('scroll', onScroll, true)
+    return () => {
+      document.removeEventListener('scroll', onScroll, true)
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [open])
+
+  return (
+    <div className="chat-item__menu" ref={ref}>
+      <IconButton
+        label={`Aktionen für „${title || 'Neuer Chat'}“`}
+        size="sm"
+        className="chat-item__more"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => onToggle(!open)}
+      >
+        <Ellipsis width={16} height={16} aria-hidden />
+      </IconButton>
+      {mounted && place && (
+        <div
+          ref={pop}
+          popover="manual"
+          className={cx('pop menu menu--float', place.up && 'menu--up')}
+          role="menu"
+          data-closing={closing || undefined}
+          style={place.up ? { bottom: window.innerHeight - place.top, right: place.right } : { top: place.top, right: place.right }}
+        >
+          <button type="button" role="menuitem" className="menu__item" onClick={onRename}>
+            <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /> Umbenennen
+          </button>
+          <button type="button" role="menuitem" className="menu__item menu__item--danger" onClick={onDelete}>
+            <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden /> Löschen …
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function RenameRow({ initial, onDone }: { initial: string; onDone: (title: string | null) => void }) {
+  const [value, setValue] = useState(initial)
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    ref.current?.focus()
+    ref.current?.select()
+  }, [])
+  return (
+    <div role="listitem" className="chat-item is-renaming">
+      <label className="sr-only" htmlFor="rename-input">
+        Neuer Titel
+      </label>
+      <input
+        id="rename-input"
+        ref={ref}
+        className="rename-input"
+        value={value}
+        maxLength={80}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onDone(value.trim())
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            onDone(null)
+          }
+        }}
+        onBlur={() => onDone(value.trim())}
+      />
+    </div>
+  )
+}
+
+/**
+ * Only speaks when something is wrong: offline, connecting, or (in Bild) the image engine not
+ * ready. The engine problem is two lines at most and opens the engine popover with the full text;
+ * in Chat it stays quiet, because the image engine does not block the chat.
+ */
+function SystemStatus({ mode }: { mode: Mode }) {
+  const { connection, status, retryConnection } = useStudio()
+  if (connection === 'offline')
+    return (
+      <div className="sys sys--err" role="status">
+        <div className="sys__row">
+          <span className="dot dot--err" aria-hidden />
+          <span className="sys__name">Studio-Server nicht erreichbar</span>
+        </div>
+        <p className="sys__hint">Auf dem Mac im Projektordner ./start.sh ausführen. Studio verbindet sich dann von selbst.</p>
+        <button type="button" className="link-btn" onClick={retryConnection}>
+          <RotateCw width={13} height={13} aria-hidden /> Jetzt prüfen
+        </button>
+      </div>
+    )
+  const engine = status?.engine
+  if (!status)
+    return (
+      <div className="sys" role="status">
+        <div className="sys__row">
+          <span className="dot dot--idle" aria-hidden />
+          <span className="sys__name">Verbinde mit Studio …</span>
+        </div>
+      </div>
+    )
+  if (!engine || engine.ready || mode !== 'bild') return <span className="sr-only" role="status" />
+  const problem = engineProblem(engine) ?? 'Aufträge warten, bis sie bereit ist.'
+  return (
+    <div role="status">
+      <button type="button" className="sys sys--warn sys--button" onClick={openEngineSettings} title={problem}>
+        <span className="sys__row">
+          <span className="dot dot--warn" aria-hidden />
+          <span className="sys__name">{engineName(engine)} nicht bereit</span>
+        </span>
+        <span className="sys__hint">{problem}</span>
+      </button>
+    </div>
+  )
+}

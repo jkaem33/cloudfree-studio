@@ -1,0 +1,124 @@
+/* Studio design tokens. Own world: white ground, slate-50 sidebar, slate-900 ink,
+   slate-200 hairlines, one indigo accent; emerald ready, amber waiting, red errors.
+   Always light, whatever the system appearance is (owner's decision, 2026-12-15). */
+
+:root {
+  color-scheme: only light;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto,
+    'Helvetica Neue', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* the Eight Sizes Rule: 11 / 12 / 13 / 14 / 15 / 17 / 22 / 28 */
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 22px;
+  --fs-2xl: 28px;
+  /* the one exception: form fields on touch screens, so iOS never zooms on focus */
+  --fs-touch-input: 16px;
+
+  /* tracking per size (SF Pro: tighter as it grows, neutral at body sizes) */
+  --track-2xl: -0.022em;
+  --track-xl: -0.018em;
+  --track-lg: -0.012em;
+  --track-md: -0.006em;
+  --track-caps: 0.06em;
+
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+
+  /* 4px spacing scale */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 28px;
+  --s-8: 32px;
+
+  --sidebar-w: 260px;
+  --composer-image-w: 980px;
+  --header-h: 56px;
+  --conv-w: 720px;
+  --pane-pad: 28px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-press: 120ms;
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-slow: 420ms;
+
+  --bg: #ffffff;
+  --bg-side: #f8fafc;
+  --bg-muted: #f1f5f9;
+  --bg-hover: #f1f5f9;
+  --bg-selected: #e8edf3;
+  --bg-raised: #ffffff;
+  --bg-inset: #f8fafc;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --ink: #0f172a;
+  --ink-2: #334155;
+  /* slate, one notch darker than slate-500: 4.7:1 on slate-100, 5.2:1 on white */
+  --ink-3: #5f6e83;
+  --ink-4: #94a3b8;
+  --placeholder: #5f6e83;
+
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-press: #3730a3;
+  --accent-ink: #4338ca;
+  --accent-soft: #eef2ff;
+  --accent-soft-2: #e0e7ff;
+  --on-accent: #ffffff;
+  --focus: #6366f1;
+
+  --ok: #10b981;
+  --ok-ink: #047857;
+  --ok-soft: #ecfdf5;
+  --wait: #f59e0b;
+  --wait-ink: #b45309;
+  --wait-soft: #fffbeb;
+  --wait-line: #fde68a;
+  --err: #dc2626;
+  --err-ink: #b91c1c;
+  --err-soft: #fef2f2;
+  --err-line: #fecaca;
+  /* error icon on the slate-ink toast */
+  --err-on-ink: #fca5a5;
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.1);
+  --shadow-thumb: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+  --shadow-composer: 0 4px 16px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-btn: 0 1px 2px rgba(79, 70, 229, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --ring-mark: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+
+  --scrim: rgba(15, 23, 42, 0.36);
+  /* legibility over photos: tags and captions on image tiles */
+  --image-tag: rgba(15, 23, 42, 0.62);
+  --image-fade: rgba(15, 23, 42, 0.7);
+  --image-edge: rgba(15, 23, 42, 0.06);
+  --on-image: #ffffff;
+  /* keyboard hints on the indigo button */
+  --on-accent-fill: rgba(255, 255, 255, 0.14);
+  --on-accent-line: rgba(255, 255, 255, 0.22);
+  --on-accent-dim: rgba(255, 255, 255, 0.92);
+  /* action button on the slate-ink toast */
+  --on-ink-fill: rgba(255, 255, 255, 0.14);
+  --on-ink-fill-hover: rgba(255, 255, 255, 0.22);
+  --viewer-bg: #f1f5f9;
+  --skeleton: #eef2f7;
+  --code-bg: #f8fafc;
+}

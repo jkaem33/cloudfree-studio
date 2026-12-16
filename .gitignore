@@ -1,0 +1,11 @@
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/questions/
+node_modules/
+dist/
+server/.venv/
+server/static/
+__pycache__/
+*.pyc
+.DS_Store
+.pytest_cache/

@@ -1,0 +1,406 @@
+---
+name: Studio
+description: Private local-AI workspace on one Mac. Chat, image generation, queue and gallery, played as the familiar category standard.
+colors:
+  ground: "#ffffff"
+  sidebar-slate: "#f8fafc"
+  muted-slate: "#f1f5f9"
+  selected-slate: "#e8edf3"
+  hairline: "#e2e8f0"
+  hairline-strong: "#cbd5e1"
+  ink: "#0f172a"
+  ink-secondary: "#334155"
+  ink-tertiary: "#5f6e83"
+  ink-quiet: "#94a3b8"
+  indigo: "#4f46e5"
+  indigo-hover: "#4338ca"
+  indigo-press: "#3730a3"
+  indigo-soft: "#eef2ff"
+  indigo-soft-strong: "#e0e7ff"
+  focus-indigo: "#6366f1"
+  ready-emerald: "#10b981"
+  ready-emerald-ink: "#047857"
+  ready-emerald-soft: "#ecfdf5"
+  waiting-amber: "#f59e0b"
+  waiting-amber-ink: "#b45309"
+  waiting-amber-soft: "#fffbeb"
+  waiting-amber-line: "#fde68a"
+  error-red: "#dc2626"
+  error-red-ink: "#b91c1c"
+  error-red-soft: "#fef2f2"
+  error-red-line: "#fecaca"
+  viewer-light: "#f1f5f9"
+typography:
+  display:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "28px"
+    fontWeight: 700
+    lineHeight: 1.2
+    letterSpacing: "-0.02em"
+  headline:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "22px"
+    fontWeight: 600
+    lineHeight: 1.3
+    letterSpacing: "-0.015em"
+  title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.35
+    letterSpacing: "-0.01em"
+  title-sm:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: 1.4
+    letterSpacing: "-0.005em"
+  body-chat:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.55
+  body:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.5
+    fontFeature: "'cv11', 'ss01'"
+  label:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "13px"
+    fontWeight: 600
+    lineHeight: 1.3
+  caption:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: 1.45
+    fontFeature: "'tnum'"
+  micro:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"
+    fontSize: "11px"
+    fontWeight: 600
+    lineHeight: 1.2
+  mono:
+    fontFamily: "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace"
+    fontSize: "0.86em"
+    fontWeight: 400
+rounded:
+  xs: "6px"
+  sm: "8px"
+  md: "10px"
+  lg: "12px"
+  xl: "16px"
+  pill: "999px"
+spacing:
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  lg: "16px"
+  xl: "24px"
+  2xl: "32px"
+components:
+  button-primary:
+    backgroundColor: "{colors.indigo}"
+    textColor: "{colors.ground}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    padding: "0 14px"
+    height: "36px"
+  button-primary-hover:
+    backgroundColor: "{colors.indigo-hover}"
+  button-primary-active:
+    backgroundColor: "{colors.indigo-press}"
+  button-secondary:
+    backgroundColor: "{colors.ground}"
+    textColor: "{colors.ink-secondary}"
+    rounded: "{rounded.md}"
+    padding: "0 14px"
+    height: "36px"
+  button-secondary-hover:
+    backgroundColor: "{colors.muted-slate}"
+    textColor: "{colors.ink}"
+  button-ghost:
+    textColor: "{colors.ink-secondary}"
+    rounded: "{rounded.md}"
+    padding: "0 14px"
+    height: "36px"
+  button-ghost-hover:
+    backgroundColor: "{colors.muted-slate}"
+  button-danger:
+    backgroundColor: "{colors.error-red}"
+    textColor: "{colors.ground}"
+    rounded: "{rounded.md}"
+    height: "36px"
+  icon-button:
+    textColor: "{colors.ink-tertiary}"
+    rounded: "{rounded.sm}"
+    size: "36px"
+  send-button:
+    backgroundColor: "{colors.indigo}"
+    textColor: "{colors.ground}"
+    rounded: "{rounded.md}"
+    size: "36px"
+  chip:
+    textColor: "{colors.ink-secondary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.pill}"
+    padding: "0 11px"
+    height: "30px"
+  chip-active:
+    backgroundColor: "{colors.indigo-soft}"
+    textColor: "{colors.indigo-hover}"
+  input:
+    backgroundColor: "{colors.ground}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    padding: "0 12px"
+    height: "42px"
+  segmented-track:
+    backgroundColor: "{colors.muted-slate}"
+    padding: "3px"
+  segmented-option-active:
+    backgroundColor: "{colors.ground}"
+    textColor: "{colors.ink}"
+  nav-item:
+    textColor: "{colors.ink-secondary}"
+    rounded: "{rounded.sm}"
+    padding: "0 10px"
+    height: "34px"
+  nav-item-active:
+    backgroundColor: "{colors.selected-slate}"
+    textColor: "{colors.ink}"
+  model-pill:
+    backgroundColor: "{colors.ground}"
+    textColor: "{colors.ink-secondary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.sm}"
+    height: "32px"
+  composer:
+    backgroundColor: "{colors.ground}"
+    rounded: "{rounded.xl}"
+    padding: "12px 12px 10px 16px"
+  mode-switch:
+    backgroundColor: "{colors.muted-slate}"
+    rounded: "{rounded.md}"
+    padding: "3px"
+  mode-switch-thumb:
+    backgroundColor: "{colors.ground}"
+    textColor: "{colors.ink}"
+    height: "32px"
+  side-job:
+    backgroundColor: "{colors.ground}"
+    rounded: "{rounded.lg}"
+    padding: "10px 10px 9px 12px"
+  feed-tile:
+    backgroundColor: "{colors.muted-slate}"
+    rounded: "{rounded.lg}"
+  feed-tile-waiting:
+    backgroundColor: "{colors.sidebar-slate}"
+    rounded: "{rounded.lg}"
+  user-bubble:
+    backgroundColor: "{colors.muted-slate}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body-chat}"
+    padding: "10px 16px"
+  tag-final:
+    backgroundColor: "{colors.indigo-soft}"
+    textColor: "{colors.indigo-hover}"
+    typography: "{typography.micro}"
+    rounded: "{rounded.xs}"
+    height: "20px"
+  toast:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.ground}"
+    rounded: "{rounded.md}"
+    padding: "10px 16px"
+---
+
+# Design System: Studio
+
+## Overview
+
+**Creative North Star: "The Straight Workbench"**
+
+Studio is the familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear: a white ground, a pale slate sidebar, slate ink, hairline dividers and one indigo accent. Nothing about the surface is novel on purpose. The specificity lives in exact details: which model holds the memory, honest time estimates, and draft to final in one step.
+
+Density is calm-operational. Two columns hold the work: the sidebar and the active mode, Chat or Bild, switched like Chat/Code in the Claude desktop app. Every surface is flat and separated by 1px slate hairlines. Only things that float (composer, popovers, dialogs, toasts, the open drawer) carry soft shadow. Color is almost entirely neutral. Indigo marks action, focus and progress. Emerald, amber and red speak only for status. Studio is always light, whatever the system appearance (owner's decision, 2026-12-15).
+
+The one signature is the model status pill. A tiny memory meter inside it shows which model holds the Mac's unified memory, and the label slides between states ("Qwen3.6 bereit", "Bildmodell aktiv · Chat wartet"). The one-model-at-a-time rule becomes visible instead of mysterious.
+
+**Key Characteristics:**
+- White ground, slate-50 sidebar, slate-900 ink, slate-200 hairlines.
+- One indigo accent; emerald, amber and red reserved for status.
+- System font stack (SF Pro on Apple devices), tabular numerals for every number.
+- Corners from 6px to 16px; pills only for chips, badges and counters.
+- Flat at rest; soft slate shadows only on floating layers.
+- Light only: `color-scheme: only light`, theme-color white, no `prefers-color-scheme` rules.
+
+## Colors
+
+A slate neutral world with a single indigo voice and a status trio that never decorates.
+
+### Primary
+- **Workbench Indigo** (indigo): primary buttons ("Generieren", "Senden"), the send button, progress bar fill, the brand mark, active chips, the "Final" tag and badges. Hover deepens to indigo-hover, press to indigo-press.
+- **Indigo Ink** (indigo-hover, used as accent text): link buttons, active tab label, active chip text and status text on soft indigo.
+- **Indigo Wash** (indigo-soft, indigo-soft-strong): the soft fill behind selected chips, the streaming prompt textarea and the 3px input focus halo. (No avatar, no shimmer: indigo never decorates.)
+- **Focus Indigo** (focus-indigo): the 2px focus-visible outline, offset 2px, on every interactive element.
+
+### Neutral
+- **Paper White** (ground): main panes, raised controls, cards, inputs.
+- **Sidebar Slate** (sidebar-slate): sidebar, login backdrop, code blocks, inset areas.
+- **Muted Slate** (muted-slate): hover fill, user message bubble, segmented track, image placeholders, empty-state icon tile.
+- **Hairline** (hairline): every 1px divider and default control border.
+- **Strong Hairline** (hairline-strong): hover and focus-within border, scrollbar thumb, dashed empty outlines.
+- **Slate Ink** (ink): primary text; also the toast fill and the stop button.
+- **Secondary Ink** (ink-secondary): control labels, nav items, field labels.
+- **Tertiary Ink** (ink-tertiary, #5f6e83): meta text, counts, icons at rest, placeholders. One notch darker than slate-500 so it passes 4.5:1 on slate-100 tracks (4.7:1) and white (5.2:1).
+- **Selected Slate** (selected-slate, #e8edf3): the flat tint of the current chat row, gallery view and open engine row. Selection is a tint, never a raised card.
+- **Quiet Ink** (ink-quiet): disabled text, idle status dot, empty memory block.
+- **Viewer Stage** (viewer-light): the full-screen image viewer backdrop and stage only.
+
+### Status
+- **Ready Emerald** (ready-emerald, ink, soft): "bereit" dots and the ready memory block.
+- **Waiting Amber** (waiting-amber, ink, soft, line): chat waiting for memory, waiting status notes, waiting pill border.
+- **Error Red** (error-red, ink, soft, line): error notes, failed rows, danger buttons and menu items, invalid inputs.
+
+### Light only
+There is no dark mode. The UI stays light when macOS or iOS is dark, and the image viewer is light too (viewer-light stage, white info panel). A dark OS scheme renders pixel-identical to light.
+
+### Named Rules
+**The One Indigo Rule.** Indigo means "act here", "you are here" or "this is moving". It never fills a large surface and never decorates. If a second hue seems needed for emphasis, use weight or ink level instead.
+
+**The Status Trio Rule.** Emerald, amber and red appear only when they report state (ready, waiting, error). Always pair the bright dot or fill with its `-ink` text and `-soft` background; never use the bright value for text.
+
+## Typography
+
+**Display Font:** System stack: -apple-system, SF Pro Text, SF Pro, system-ui (with Segoe UI, Roboto, Helvetica Neue)
+**Body Font:** Same system stack
+**Label/Mono Font:** ui-monospace, SF Mono, Menlo (code blocks and inline code only)
+
+**Character:** The native face of the devices Studio runs on, so the app reads like a well-made Mac tool rather than a website. Hierarchy comes from size steps, weight (400/500/600, 700 only for the brand name and login title) and slight negative tracking on titles.
+
+### Hierarchy
+- **Display** (700, 28px, -0.02em): the login title only.
+- **Headline** (600, 22px, -0.015em, balanced wrap): the empty-conversation greeting.
+- **Title** (600, 17px, -0.01em): dialog titles, viewer image title; the brand name uses 700 at 17px.
+- **Title Small** (600, 15px, -0.005em): pane header titles.
+- **Body Chat** (400, 15px, 1.55): chat messages, the composer input, user bubbles.
+- **Body** (400, 14px, 1.5): base interface text, inputs, buttons (buttons at 500, primary at 600).
+- **Label** (600, 13px): field labels, section titles; 500 for chips, menu items, pill text.
+- **Caption** (400, 12px): meta lines, job timings, nav counts, badges.
+- **Micro** (11px): tags, keyboard hints, segmented hints, tab-bar labels, mode-switch counts. Nothing is uppercase: sidebar group labels ("In Arbeit", "Galerie", the chat date groups) are sentence case at caption size, 500, tertiary ink.
+
+### Named Rules
+**The Tabular Numbers Rule.** Every count, duration, step, size, seed and percentage sets `font-variant-numeric: tabular-nums`, so estimates and counters never jitter while they update.
+
+**The Eight Sizes Rule.** Type sizes come only from the scale 11 / 12 / 13 / 14 / 15 / 17 / 22 / 28px. No new sizes for a new surface. The one documented exception: form fields are 16px on touch screens (`--fs-touch-input`), because iOS zooms into anything smaller. Tracking tightens with size: -0.022em at 28px, -0.018em at 22px, -0.012em at 17px, -0.006em at 15px, 0 below.
+
+## Layout
+
+A two-column app grid fills `100dvh`: sidebar 260px, main `minmax(0, 1fr)`. The main column shows one mode at a time (Chat or Bild); the URL holds the mode (`/chat`, `/chat/:id`, `/bild`, `/bild/:imageId`). Pane headers are 56px tall with a bottom hairline and 28px side padding. In Chat the conversation column caps at 720px and centers; the composer sits pinned below it. In Bild a feed (max 1044px: the 980px composer width plus 64px) grouped by day scrolls above a pinned image composer (max 980px). The header has one geometry in both modes (28px insets from the pane edges), so the title and the model pill stay put when Chat and Bild switch. On first run (no chats, no images) greeting, composer and suggestion pills form one centred group in both modes; the first message or job moves the composer to the bottom (320ms).
+
+Spacing follows a 4px base: 8px and 12px between controls, 16px and 24px between groups, 28px to 32px around pane content. Lists use 2px gaps between rows. Feed tiles sit in justified rows (12px gap, 8px on the phone): every tile keeps its image's own aspect ratio, so Hoch, Story and Quadrat are never cropped, and each row shares one height. The running job is a tile of the footprint its image will have; waiting jobs are compact rows beside it; failed jobs are tiles in the grid. In Chat the conversation column caps at 720px (about 80 characters per line).
+
+Responsive behavior:
+- **At or below 1100px:** the sidebar narrows to 240px, paddings tighten to 20–24px. iPad keeps the sidebar.
+- **Phone (≤743px wide, or a phone held sideways: ≤500px tall with a coarse pointer):** one column. iPad mini, Air and Pro keep the sidebar in portrait. The bottom tab bar (Chat | Bild, 56px, safe-area padded, hidden while the software keyboard is open) is the mode switch; the sidebar becomes an off-canvas drawer per mode (min(300px, 86vw)) that follows the finger and closes with a swipe; the scrim fades both ways. Jobs become rows: the running job a compact card with its bar on the bottom edge first, then each waiting job as one 56px line.
+- **Coarse pointer (iPad landscape included) or phone:** touch targets grow to 40–44px and form fields to 16px so iOS never zooms. Hover styles only exist for `(hover: hover) and (pointer: fine)`; keyboard hints hide on `(hover: none)`.
+- Safe-area insets pad the drawer, tab bar and login on iPhone and iPad.
+
+### Named Rules
+**The One Mode Rule.** The main area shows exactly one mode, Chat or Bild, and the sidebar content follows it. Two columns at most on desktop, one on the phone; never a third panel beside the work. Moving a prompt from chat to image goes through "Im Bild-Modus verwenden", not a side panel.
+
+## Elevation & Depth
+
+Flat by default. Depth comes from tonal steps (white on slate-50 sidebar, slate-100 hover and tracks) and 1px slate hairlines. Shadows are soft, slate-tinted and small, and only appear on layers that float above the work or on a control lifted from a track.
+
+### Shadow Vocabulary
+- **Hairline lift** (`box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05)`): raised controls at rest: the secondary button. In the sidebar only the mode-switch thumb is raised (thumb shadow); "Neuer Chat", rows and views are flat.
+- **Selected lift** (`box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1)`): the active segment in a segmented control.
+- **Composer** (`box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04)`): the composer and the login card.
+- **Popover** (`box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06)`): menus, the model pill popover, dialogs, toasts, the open drawer.
+- **Accent button** (`box-shadow: 0 1px 2px rgba(79, 70, 229, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.12)`): primary and send buttons only.
+
+### Named Rules
+**The Float-Only Rule.** A large shadow means the layer floats. Resting cards and panes get a hairline, never a popover shadow. Hard offset shadows are not part of this world.
+
+## Shapes
+
+Gently rounded, never sharp and never blobby. Nested shapes are concentric: a thumb or menu item inside a padded track takes the outer radius minus the inset (7px inside a 10px track with 3px padding). Controls use 8–10px corners (sm, md), cards and popovers 12px (lg), the composer, dialogs and login card 16px (xl). Full pills are kept for chips, badges, counters and the progress bar. User message bubbles use 18px corners with a 4px tail at the bottom right. Avatars and status dots are circles. Image tiles clip to 10–12px with an inset 1px slate hairline so light images keep an edge.
+
+## Components
+
+### Buttons
+Quiet, compact, native-feeling.
+- **Shape:** gently rounded (10px), 36px tall; small 32px, extra-small 28px (8px corners), large 44px.
+- **Primary:** indigo fill, white 600 text, accent-button shadow. Hover indigo-hover, press indigo-press plus a 0.5px downward nudge.
+- **Secondary:** white fill, hairline border, hairline lift; hover to muted slate with full ink.
+- **Ghost:** text only in secondary ink; hover fills muted slate.
+- **Danger / Ghost danger:** red fill with white text, or red ink that hovers onto red-soft.
+- **Icon button:** 36px (30px small) square, tertiary ink, hover fills muted slate.
+- **Send:** 36px indigo square at the composer's right edge; press scales to 0.96. While streaming it becomes a slate-ink stop button.
+- **Disabled:** opacity 0.45; the send button turns muted slate instead.
+
+### Chips
+- **Style:** 30px pill, hairline border, 13px/500 secondary ink, used in the composer bar (e.g. "Prompt-Helfer").
+- **State:** active fills indigo-soft with indigo-soft-strong border and indigo ink.
+
+### Segmented control
+- **Style:** muted slate track (3px padding, 9px corners), options at 7px corners with a micro hint line below ("~45 s", "~4 min").
+- **State:** the selected option lifts to white with the selected-lift shadow.
+
+### Cards / Containers
+- **Sidebar job ("In Arbeit"):** white, 12px corners, hairline ring plus hairline lift, 10px/12px padding: sheet name with cancel, the real step line, a pill progress bar in indigo, and a caption foot with tabular remaining time.
+- **Feed tile:** the image's own aspect ratio, 12px corners, muted-slate placeholder, an inset 6% slate hairline over the image; hover scales the image to 1.025 over 420ms and shows a two-line prompt caption. The scroll areas fade into the header (12px) and the composer (28px) instead of ending at a hard edge. A frosted slate tag (62% slate, 8px blur, white text) labels drafts and finals; "Final" stays visible, other tags appear on hover or focus (always on touch screens).
+- **Running job tile:** the first thing under "Heute" and the only image-shaped placeholder (the job's own aspect ratio, 236px tall beside a queue). Slate-50 with a hairline ring: Entwurf/Final tag and sheet top left, a 30px × cancel top right, a two-line prompt, one line "Schritt 5 von 8 · noch 0:20" ("5/8 · 0:20" in narrow tiles) and a 3px indigo bar flush with the bottom edge. The bar is the only motion. Narrow tiles drop the preset tag, never the sheet number.
+- **Queue rows:** waiting jobs sit beside the running tile as 56px dashed rows in queue order (Platz 1 first): tag, one-line prompt, "B-0014 · Platz 1 · ~44 s" (or "Engine pausiert" in amber ink), ×. More than four collapse to three plus one row "17 weitere warten · ~34 min". When the running job finishes, its image glides into the grid and the next row settles into the running slot (240ms).
+- **Failed tiles:** red soft and line pair, "B-9999 fehlgeschlagen", three lines of the message, "Erneut" and "Meldung" (full text in a dialog with "Kopieren"). They stay for 24 hours or until dismissed.
+- **Error note:** red-soft fill, red-line border, red ink, 10px corners. Waiting notes use the amber trio the same way.
+
+### Inputs / Fields
+- **Style:** white, 1px hairline border, 9px corners, 42px inputs, 44px selects with a custom chevron, textareas from 116px.
+- **Hover:** border to strong hairline.
+- **Focus:** border turns indigo plus a 3px indigo-soft halo.
+- **Streaming:** the image composer gets an indigo-soft ring while "Mit Qwen verbessern" writes into it.
+- **Invalid:** border turns error red.
+
+### Navigation
+- **Sidebar:** slate-50, 260px, 12px padding. Under the Studio mark sits the mode switch: a slate-100 track (10px corners, inset hairline) with a white 7px-corner thumb, the one raised thing in the sidebar, that slides (200ms ease-out; instant for ⌘1/⌘2) between "Chat" and "Bild"; options are 32px, 13px/500, tertiary ink, full ink when on, and the active icon turns indigo. Outside Bild mode, the Bild option carries a tabular count of active jobs: indigo-soft while they only wait, solid indigo while one runs. Then "Neuer Chat" or "Neues Bild", a flat 36px row with an indigo icon. Chat mode lists chats as single 34px lines grouped by "Heute", "Gestern", "Diese Woche", "Älter" (sentence case, 12px/500, tertiary ink); the title runs to the edge and fades under the ⋯, which opens a menu in the browser's top layer (it flips upward near the bottom). Bild mode lists "In Arbeit" (one quiet row per running job: prompt, "5/8 · 0:20", a 2px bar; one row "2 warten · ~5 min"; each scrolls the feed to its tile) and the gallery views Alle Bilder / Entwürfe / Finals with counts (hidden at zero).
+- **Sidebar footer:** speaks only when something is wrong (server offline; in Bild, the image engine not ready: two lines at most, a click opens the engine popover with the full text). Below it, always, the engine row: status dot, "Draw Things Engine" and an info glyph (tooltip "Bild-Engine: Zustand und Zeiten"). It opens the read-only "Bild-Engine" popover, flat with no inner cards: the engine name with its version on the right; "Bereit" with an emerald dot, or the full problem text in amber; the affected model files in mono under "Betroffene Modelldatei(en)"; the Entwurf and Final times at 1216 × 896, each marked "· n Läufe" or a muted "Richtwert"; and the one-line timing note. Nothing to choose, nothing to lock. The row, the footer warning and the composer's "Details" all open it; on the phone it opens inside the drawer. Focus moves into the popover and Escape returns it to the opener. Images made before 2026-12-16 with MLX (mflux) still show their stored engine name in the viewer.
+- **Nav items:** 34px rows, 8px corners, 500 weight. Hover fills muted slate. Active is the selected-slate tint with full ink and an indigo icon. Counts right-align in tabular caption.
+- **Phone tab bar:** two equal tabs (Chat, Bild), 11px labels, indigo ink when active, an indigo count badge with a 2px ring.
+
+### Model status pill (signature)
+A 32px hairline-bordered pill in the header of both modes (36px on the phone). A flat 24×8px bar stands for the 32 GB of unified memory; its block is the model that holds it: Qwen fills 62.5%, the image model 50%, and the block eases between them over 640ms. Block color reports state: emerald ready, indigo busy (an image job, or Qwen answering; breathing at 1.6s), amber only when something actually waits (a chat behind an image job), empty when nothing is loaded ("Qwen3.6 · ruht" in Chat, "Speicher frei" in Bild). One grammar in both modes: the bar is the only indicator, no extra dot; engine readiness lives in the sidebar footer only. The label cross-fades (old text leaves upward, new rises in, 320ms) while the pill eases to its new width; mounting or a mode switch plays nothing. The border turns amber while waiting and red on error. The popover shows one 8px track labelled 32 GB with the holder's segment, two legend rows (Qwen3.6 · ~20 GB, Bildmodell · ~16 GB) with their plain-language state, and the one-model note. Qwen's row carries a secondary xs "Entladen" button (right-aligned, tooltip "Gibt ~20 GB Arbeitsspeicher frei") whenever Qwen sits in memory; while Qwen loads or answers it stays focusable but aria-disabled, with the reason line "Qwen lädt gerade." / "Qwen antwortet gerade." Under the state sits one muted 12px line with tabular figures: the auto-unload countdown ("Entlädt sich automatisch in ~N min", minute steps, "in unter 1 min" at the end; it only ticks while the popover is open and is never announced), "Bleibt geladen, bis du entlädst oder ein Bild startest." when the idle rule is off, or after an unload why it happened ("Nach N min ohne Nutzung entladen. …" / "Entladen. …"; nothing extra after an image job, the one-model note covers that). A 409 shows inline as an amber waiting note with a clock icon, not as an error; a successful unload moves focus to the popover and confirms with the toast "Qwen entladen – ~20 GB frei."
+
+### Composer
+A floating 16px-corner white card with the composer shadow, 15px input that grows to 40vh, and a bar with chips, a caption note and the send button. Focus-within strengthens the border only; no glow. The Bild composer uses the same card: prompt, then a bar with "Mit Qwen verbessern", a pill-shaped Qualität segment with inline durations, a pill size select, a "Seed · Negativ" disclosure and the primary "Generieren" with its ⌘↵ hint. The prompt helper started from the chat shows its result in a slate-50 card above the chat composer with "Im Bild-Modus verwenden".
+
+### Viewer and dialogs
+The image viewer is a full-screen `dialog` on the light viewer stage (slate-100) with ink text, white round navigation arrows and a 360px info panel (prompt, negative prompt, specs with Modell, Engine and steps, copy buttons). It takes focus itself (no ring on open), shows the grid's preview instantly under the full PNG, preloads both neighbours, follows the finger when swiping (commit past 60px or a flick) and closes with a swipe down on the phone. On the phone the details are a sheet with a grab handle in its own grid row, so the picture always stays visible above it. Confirm dialogs are 420px, 16px corners, popover shadow, actions right-aligned. Toasts are slate-ink pills of 10px corners centered at the bottom (under the header on the phone); they pause while hovered, focused or while the tab is hidden, and leave over 160ms.
+
+### Motion
+Ease-out `cubic-bezier(0.16, 1, 0.3, 1)` for entrances, ease-in-out `cubic-bezier(0.65, 0, 0.35, 1)` for loops. Durations: 120ms for press and state colors (every control answers pointer-down with scale 0.98, large rows and tiles 0.985), 200ms for borders, fades and the segmented thumbs, 320ms for the pill label (cross-fade plus width), 420ms for the tile zoom, 300ms in / 240ms out for the drawer. Popovers and menus open from their trigger over 160ms and leave over 120ms. Progress eases to each real step over 600ms. Mode switches are instant; only the switch thumb slides, and not at all when ⌘1/⌘2 moved it. The viewer grows out of the clicked tile (320ms) and lands back in it. Under `prefers-reduced-motion` nothing moves, but meaning-carrying fades stay (150ms opacity: pill label, popovers, toasts, viewer, arriving images); the indeterminate bar becomes a full soft bar.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** separate surfaces with 1px hairline (#e2e8f0) before reaching for a shadow.
+- **Do** keep indigo to primary actions, focus, progress and selected states (The One Indigo Rule).
+- **Do** report status only with the emerald / amber / red trio, each with its ink and soft pair.
+- **Do** set tabular numerals on every number that can change.
+- **Do** show long work honestly: real engine steps ("Schritt 5 von 8") with a determinate bar, the indeterminate bar while the model loads ("Modell wird geladen …"), remaining time beside it; mark estimates with "~".
+- **Do** define every new color as a token in `tokens.css`.
+- **Do** use the system font stack and the eight-step type scale.
+
+### Don't:
+- **Don't** skin Studio with a novelty theme, gradients or a second accent hue; the owner chose the category standard, played straight.
+- **Don't** put popover-scale shadows on resting cards or panes (The Float-Only Rule).
+- **Don't** use status colors as decoration or brand color.
+- **Don't** invent a logo or brand mark beyond the plain indigo square; there is no logo yet.
+- **Don't** add uppercase tracked labels above headings or sections, and never an eyebrow above the chat date groups.
+- **Don't** hardcode hex or rgba values in components; go through `tokens.css`.
+- **Don't** add a dark theme, dark token values or `prefers-color-scheme` rules; Studio is light only (`color-scheme: only light`, theme-color #ffffff).
+- **Don't** put Chat and Bild side by side or add a third column (The One Mode Rule).

@@ -1,0 +1,82 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+## Stack
+
+React + Vite (TypeScript) for the interface, Python (FastAPI) for the local server, because MLX only runs from Python. Chosen by the user on 2026-12-15.
+
+## Users
+
+One person: the owner of the Mac, who uses Studio privately on their own computer to chat with a local language model and to generate photorealistic images.
+
+## Product Purpose
+
+Studio is a single private interface for local AI on this Mac: text chat with a local LLM, image generation, and a gallery of results. Nothing leaves the machine. It replaces switching between Draw Things, LM Studio and similar apps. Success: ideas go from a short German thought to a finished, high-quality image in one place, without cloud services and without waiting on the wrong model.
+
+## Positioning
+
+Built around one specific Mac and its measured limits instead of a generic model zoo. The model choices come from measurements on this machine (2026-12-15, 1216x896, seed 42):
+
+- Draft: Qwen Image 2.1 Turbo, 8-bit, 8 steps, about 45 s (Draw Things Engine).
+- Final: Qwen Image 2.1, 8-bit, 40 steps, about 4 min (Draw Things Engine, 257 s sustained on the fanless Air). 30 steps saves a minute but visibly breaks detail coherence.
+- Text: Qwen3.6 35B-A3B, MLX 4-bit (about 20 GB).
+
+Text and image models do not fit in 32 GB together, so Studio manages memory itself: it unloads the text model before an image job runs, after 15 minutes without use, or when the owner presses "Entladen" in the model pill. The next chat message loads it again.
+
+## Operating Context
+
+- One image engine ("Bild-Engine"), the **Draw Things Engine** (`drawthings`): the open-source headless `draw-things-cli` v26.1128.0 with the converted .ckpt files in `~/Projekte/studio/modelle/drawthings/`, always with `--local --offline --no-download-missing`. No Draw Things app, no open port. Studio sends every setting explicitly (`--config-json`); output is pixel-identical to the app's reference images from 2026-12-15. There is nothing to choose: the sidebar footer shows the engine's state, version and learned times in a read-only popover.
+- The engine runs as one process per image job and exits afterwards, so the image model's memory is freed completely between jobs.
+- The engine reports real sampling steps, so progress is real and running jobs can be cancelled. Every job and image records which engine made it; timings are learned per preset and size.
+- Text engine: mlx-lm inside the Studio server, model files in `~/Projekte/studio/modelle/`.
+- Generated images go to `~/Projekte/studio/medien/bilder/` with a metadata file per image, never into the repo.
+- Used from the Mac browser and from iPhone/iPad in the home network.
+
+## Capabilities and Constraints
+
+First version:
+
+- Text chat with streaming answers; conversations saved locally and listed in a sidebar.
+- Image generation with two presets, "Entwurf" (Turbo) and "Final" (base, 40 steps).
+- Prompt helper: the text model turns a short idea (German is fine) into a detailed English image prompt.
+- Draft to final: re-render a draft as a final image with the same prompt and seed.
+- Image queue: several image jobs run one after another while chatting continues.
+- Gallery of generated images with their settings.
+
+Constraints:
+
+- One user, no accounts. Access from other devices in the home network needs a simple access code; localhost needs none.
+- Only one large model in memory at a time.
+- UI language: German. Model prompts for images: English.
+- Qwen Image 2.1 license is non-commercial (research/evaluation); private use only.
+
+Decided 2026-12-15: the Draw Things app is no longer needed; `gRPCServerCLI` is not used.
+
+## Decided 2026-12-16: Draw Things Engine only
+
+The owner kept (A) the Draw Things Engine and dropped (B) MLX (mflux). In the comparison (A) was 1.7x faster for drafts (41–54 s vs 70–74 s) and 2x faster for finals (257 s vs 508–513 s), rendered sign text correctly in 4 of 4 test images (mflux 1 of 4) and needs 24.4 GB on disk instead of 37.5 GB.
+
+The mflux code and the engine switch are gone from Studio. The mflux venv, the 8-bit copies and the Hugging Face originals went to the Trash (`~/.Trash/studio-mflux-2026-12-16`). Measurements and image references stay in `~/Projekte/studio/medien/vergleich-2026-12-16/ENTSCHEIDUNG.md`.
+
+## Brand Commitments
+
+- The owner chose the category standard (2026-12-15): a familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear. No novelty skin.
+- Name: "Studio". No logo yet.
+
+## Evidence on Hand
+
+- Measured timings and test images from 2026-12-15 (see Positioning).
+- Engine comparison from 2026-12-16: two runs per engine and preset, extra seeds and mflux variants, images and raw logs in `~/Projekte/studio/medien/vergleich-2026-12-16/`.
+- No users besides the owner, no branding, no logo yet. Do not invent any.
+
+## Product Principles
+
+1. Local and private: nothing is sent to external services.
+2. Honest about time: every image job shows realistic progress and expected duration, because finals take minutes.
+3. The Mac's limits are part of the design: memory and model switching are handled for the user, not left to him.
+4. Draft fast, finish deliberately: the cheap path comes first, the expensive path is one explicit step.

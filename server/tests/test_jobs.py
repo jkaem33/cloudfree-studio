@@ -1,0 +1,613 @@
+"""Warteschlange, Speicherregel, Fortschritt, Abbruch und Aufruf der Bild-Engine."""
+
+import asyncio
+import json
+import os
+
+import pytest
+
+from studio_server.events import EventBus
+from studio_server.images import ImageStore
+from studio_server.jobs import JobError, JobManager
+from studio_server.llm import LLMService
+from studio_server.timing import Timing
+from studio_server.workbench import Holder, Workbench
+
+from conftest import FakeEngine
+
+pytestmark = pytest.mark.anyio
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def make_manager(settings, llm_backend, fake_engine: FakeEngine, clock=None, **kw):
+    settings.ensure_dirs()
+    bus = EventBus()
+    wb = Workbench()
+    llm = LLMService(llm_backend)
+    clock = clock or Clock()
+    mgr = JobManager(
+        jobs_file=settings.jobs_file,
+        engine=fake_engine.make(settings.arbeit_dir, clock=clock),
+        llm=llm,
+        workbench=wb,
+        images=ImageStore(settings.bilder_dir, settings.bilder_trash_dir),
+        timing=Timing(settings.timing_file),
+        bus=bus,
+        clock=clock,
+        retry_seconds=0.01,
+        tick_seconds=0.01,
+        **kw,
+    )
+    return mgr, bus, wb, llm
+
+
+def new_job(mgr, **kw):
+    args = dict(prompt="a red fox in snow", preset="entwurf", width=1216, height=896)
+    args.update(kw)
+    return mgr.create(**args)
+
+
+async def wait_until(predicate, timeout=10.0):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("Zeitüberschreitung beim Warten")
+
+
+def drain_job_events(q):
+    out = []
+    while not q.empty():
+        ev, data = q.get_nowait()
+        if ev == "job":
+            out.append(data)
+    return out
+
+
+async def test_sheet_numbers_are_sequential_and_never_reused(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    a = new_job(mgr)
+    b = new_job(mgr)
+    assert (a["sheet"], b["sheet"]) == ("B-0001", "B-0002")
+    mgr.cancel(b["id"])
+    assert 0 <= a["seed"] <= 2**32 - 1
+    # Neustart: Zähler kommt aus jobs.json
+    mgr2, *_ = make_manager(settings, fake_llm, fake_engine)
+    assert new_job(mgr2)["sheet"] == "B-0003"
+
+
+async def test_image_job_unloads_text_model_first(settings, fake_llm, fake_engine, log):
+    mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
+    await llm.ensure_loaded()
+    job = new_job(mgr, seed=42)
+    with bus.subscribe() as q:
+        await mgr.process(job)
+        events = drain_job_events(q)
+    states = [e["state"] for e in events]
+    assert log == ["llm.load", "llm.unload", "engine.run"]
+    assert llm.state == "unloaded"
+    assert states[:2] == ["laedt_modell", "druckt"]
+    assert events[0]["phase"] == "laedt_modell"
+    assert states[-1] == "fertig"
+    assert events[-1]["phase"] is None and events[-1]["progress"] == 1.0 and events[-1]["step"] == 8
+    image = mgr.images.get(job["image_id"])
+    assert image["seed"] == 42 and image["model"] == "qwen_image_2.1_turbo_i8x.ckpt"
+    assert image["model_name"] == "Qwen Image 2.1 Turbo"
+    assert image["sampler"] == "DDIM Trailing" and image["seed_mode"] == "Scale Alike"
+    assert wb.state == "frei"
+    # Bild ist RGB ohne Alpha, Arbeitsordner ist leer
+    from PIL import Image
+
+    with Image.open(settings.bilder_dir / image["file"]) as im:
+        assert im.mode == "RGB" and im.size == (1216, 896)
+    assert list(settings.arbeit_dir.iterdir()) == []
+
+
+async def test_engine_argv_is_offline_and_exact(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr, preset="final", width=896, height=1216, seed=7, prompt="-starts with dash \"quoted\"")
+    await mgr.process(job)
+    assert job["state"] == "fertig", job["error"]
+    call = fake_engine.calls[0]
+    argv = call["argv"]
+    assert argv[:4] == ["generate", "--local", "--offline", "--no-download-missing"]
+    assert argv[argv.index("--models-dir") + 1] == str(fake_engine.models_dir)
+    assert argv[argv.index("--model") + 1] == "qwen_image_2.1_i8x.ckpt"
+    assert (argv[argv.index("--width") + 1], argv[argv.index("--height") + 1]) == ("896", "1216")
+    assert argv[argv.index("--seed") + 1] == "7"
+    assert argv[argv.index("--negative-prompt") + 1] == ""
+    assert "--prompt" not in argv and "--cloud-compute" not in argv and "--remote" not in argv
+    # Prompt nur über eine private Datei
+    assert call["prompt"] == job["prompt"] and call["prompt_mode"] == "0o600"
+    assert not any(job["prompt"] in a for a in argv)
+    # eigene Prozessgruppe, keine fremden Zugangsdaten in der Umgebung
+    assert call["own_session"] is True
+    assert not any(k.startswith("DRAWTHINGS") for k in call["env"])
+    cfg = json.loads(argv[argv.index("--config-json") + 1])
+    assert cfg["steps"] == 40 and cfg["guidanceScale"] == 1 and cfg["sampler"] == 16
+    assert cfg["shift"] == 1.0 and cfg["resolutionDependentShift"] is True and cfg["seedMode"] == 2
+    assert cfg["hiresFix"] is False and cfg["upscaler"] == "" and cfg["tiledDiffusion"] is False
+    out = argv[argv.index("-o") + 1]
+    assert out.startswith(str(settings.arbeit_dir))
+
+
+async def test_entwurf_config_and_negative_prompt_file(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr, negative_prompt="-blurry, text")
+    await mgr.process(job)
+    call = fake_engine.calls[0]
+    argv = call["argv"]
+    assert "--negative-prompt" not in argv
+    assert call["negative_prompt"] == "-blurry, text"
+    cfg = json.loads(argv[argv.index("--config-json") + 1])
+    assert (cfg["steps"], cfg["shift"], cfg["resolutionDependentShift"], cfg["sampler"]) == (8, 6.5, False, 16)
+    assert argv[argv.index("--model") + 1] == "qwen_image_2.1_turbo_i8x.ckpt"
+
+
+async def test_no_unload_step_when_model_not_loaded(settings, fake_llm, fake_engine, log):
+    mgr, bus, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    with bus.subscribe() as q:
+        await mgr.process(job)
+        states = [d["state"] for d in drain_job_events(q)]
+    assert "laedt_modell" not in states
+    assert log == ["engine.run"]
+
+
+async def test_worker_runs_jobs_one_after_another(settings, fake_llm, fake_engine):
+    fake_engine.configure(hold_at=1)
+    mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
+    a, b = new_job(mgr), new_job(mgr, preset="final")
+    worker = asyncio.create_task(mgr.run_worker())
+    try:
+        await wait_until(lambda: fake_engine.holding)
+        assert a["state"] == "druckt" and b["state"] == "wartet"
+        assert mgr.queue_status()["waiting"] == 1
+        assert wb.state == "bild"
+        fake_engine.configure(hold_at=None)
+        fake_engine.release()
+        await wait_until(lambda: b["state"] == "fertig")
+        assert a["state"] == "fertig"
+        steps = [json.loads(c["argv"][c["argv"].index("--config-json") + 1])["steps"] for c in fake_engine.calls]
+        assert steps == [8, 40]
+    finally:
+        worker.cancel()
+
+
+async def test_cancel_waiting_job_is_skipped(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    a = new_job(mgr)
+    mgr.cancel(a["id"])
+    assert a["state"] == "abgebrochen" and a["finished_at"]
+    worker = asyncio.create_task(mgr.run_worker())
+    await asyncio.sleep(0.05)
+    worker.cancel()
+    assert fake_engine.calls == []
+    with pytest.raises(JobError) as err:
+        mgr.cancel(a["id"])
+    assert err.value.status == 409
+
+
+async def test_cancel_running_job_kills_engine_and_frees_workbench(settings, fake_llm, fake_engine, log):
+    fake_engine.configure(hold_at=3)
+    mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    nxt = new_job(mgr)
+    worker = asyncio.create_task(mgr.run_worker())
+    try:
+        await wait_until(lambda: fake_engine.holding)
+        pid = fake_engine.calls[0]["pid"]
+        await wait_until(lambda: mgr.view(job)["step"] == 3)
+        # Reste, die die echte Engine bei einem Abbruch hinterlässt
+        leak = fake_engine.cli_temp / "0F6C2C77-1D2B-4C1E-9B7E-2A1B3C4D5E6F"
+        leak.mkdir()
+        (leak / "config.sqlite3").write_bytes(b"x")
+        fake_engine.configure(hold_at=None)
+        result = await mgr.cancel_and_wait(job["id"])
+        assert result["state"] == "abgebrochen"
+        assert mgr.view(job)["phase"] is None
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        assert not leak.exists()
+        # Teildateien weg, Werkbank frei, nächster Auftrag läuft
+        await wait_until(lambda: nxt["state"] == "fertig")
+        assert job["image_id"] is None and mgr.images.count() == 1
+        assert list(settings.arbeit_dir.iterdir()) == []
+        assert wb.state == "frei"
+    finally:
+        worker.cancel()
+
+
+async def test_cancel_during_text_model_unload(settings, fake_llm, fake_engine, log):
+    mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
+    await llm.ensure_loaded()
+    job = new_job(mgr)
+    original = llm.unload
+
+    async def slow_unload(*args, **kwargs):
+        mgr.cancel(job["id"])  # während des Entladens
+        return await original(*args, **kwargs)
+
+    llm.unload = slow_unload
+    await mgr.process(job)
+    assert job["state"] == "abgebrochen"
+    assert "engine.run" not in log
+    assert wb.state == "frei"
+
+
+async def test_promote_to_final_keeps_prompt_seed_size(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    draft = new_job(mgr, width=768, height=1344, seed=1234)
+    final = mgr.promote(draft["id"])
+    assert final["preset"] == "final"
+    assert (final["prompt"], final["seed"], final["width"], final["height"]) == (
+        draft["prompt"], 1234, 768, 1344)
+    assert final["parent_id"] == draft["id"]
+    assert final["steps"] == 40
+
+
+# ---- Engine nicht bereit / Fehler -------------------------------------------
+
+async def test_missing_models_keep_job_waiting_and_retry(settings, fake_llm, fake_engine):
+    turbo = fake_engine.models_dir / "qwen_image_2.1_turbo_i8x.ckpt"
+    hidden = turbo.with_name("versteckt")
+    turbo.rename(hidden)
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    worker = asyncio.create_task(mgr.run_worker())
+    try:
+        await wait_until(lambda: job.get("note"))
+        assert job["state"] == "wartet"
+        assert "qwen_image_2.1_turbo_i8x.ckpt fehlt" in job["note"]
+        status = mgr.engine_status.as_dict()
+        assert status["ready"] is False and status["models_missing"] == ["qwen_image_2.1_turbo_i8x.ckpt"]
+        assert "Bild-Engine nicht bereit" in status["detail"]
+        assert fake_engine.calls == []
+        hidden.rename(turbo)
+        await wait_until(lambda: job["state"] == "fertig")
+        assert job["note"] is None
+        assert mgr.engine_status.ready is True
+    finally:
+        worker.cancel()
+
+
+async def test_final_missing_does_not_block_entwurf(settings, fake_llm, fake_engine):
+    # Final zuerst eingereiht, Entwurf dahinter: der Worker darf nicht am Final hängen
+    final_model = fake_engine.models_dir / "qwen_image_2.1_i8x.ckpt"
+    hidden = final_model.with_name("kopiert-noch")
+    final_model.rename(hidden)
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    mgr.retry_seconds = 30.0  # ein Warten auf das Final darf die Entwürfe nicht bremsen
+    final = new_job(mgr, preset="final")
+    draft = new_job(mgr)
+    later = new_job(mgr)
+    worker = asyncio.create_task(mgr.run_worker())
+    try:
+        await wait_until(lambda: draft["state"] == "fertig" and later["state"] == "fertig", timeout=5)
+        assert final["state"] == "wartet" and "qwen_image_2.1_i8x.ckpt" in final["note"]
+        assert [c["argv"][c["argv"].index("--model") + 1] for c in fake_engine.calls] == [
+            "qwen_image_2.1_turbo_i8x.ckpt", "qwen_image_2.1_turbo_i8x.ckpt"]
+        # Modell ist da: ein neuer Auftrag weckt den Worker, das Final läuft zuerst
+        hidden.rename(final_model)
+        nxt = new_job(mgr)
+        await wait_until(lambda: final["state"] == "fertig" and nxt["state"] == "fertig", timeout=5)
+        assert final["note"] is None
+        assert final["finished_at"] <= nxt["finished_at"]
+    finally:
+        worker.cancel()
+
+
+async def test_cancel_while_saving_result_is_honoured(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    original = mgr.engine.generate
+
+    async def generate_then_cancel(**kw):
+        result = await original(**kw)
+        mgr.cancel(job["id"])  # Abbruch kommt während „speichert“
+        return result
+
+    mgr.engine.generate = generate_then_cancel
+    await mgr.process(job)
+    assert job["state"] == "abgebrochen" and job["image_id"] is None
+    assert mgr.images.count() == 0
+    assert list(settings.arbeit_dir.iterdir()) == []
+    with pytest.raises(JobError) as err:
+        mgr.cancel(job["id"])
+    assert err.value.status == 409
+
+
+async def test_cancel_during_engine_precheck_is_not_requeued(settings, fake_llm, fake_engine):
+    from studio_server.engine import EngineUnavailable
+
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+
+    async def unavailable(**kw):
+        mgr.cancel(job["id"])
+        raise EngineUnavailable("Bild-Engine nicht bereit – qwen_image_2.1_turbo_i8x.ckpt fehlt.")
+
+    mgr.engine.generate = unavailable
+    assert await mgr.process(job) is False
+    assert job["state"] == "abgebrochen"
+    assert mgr.waiting() == []
+
+
+async def test_late_cancel_of_finished_job_is_409(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    await mgr.process(job)
+    assert job["state"] == "fertig"
+    with pytest.raises(JobError) as err:
+        await mgr.cancel_and_wait(job["id"])
+    assert err.value.status == 409
+
+
+async def test_missing_binary_is_status_not_crash(settings, fake_llm, fake_engine):
+    fake_engine.binary.unlink()
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    assert await mgr.process(job) is True
+    assert job["state"] == "wartet"
+    assert "Bild-Engine fehlt" in job["note"]
+    assert mgr.engine_status.ready is False
+
+
+async def test_failure_exit_code_marks_job_failed(settings, fake_llm, fake_engine):
+    fake_engine.configure(mode="fail")
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    await mgr.process(job)
+    assert job["state"] == "fehler"
+    assert job["error"] == "Die Bild-Engine meldet einen Fehler (Code 1): Something went wrong in the sampler"
+    assert list(settings.arbeit_dir.iterdir()) == []
+    assert mgr.workbench.state == "frei"
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("unresolved", "findet das Modell nicht"),
+        ("missing", "Modelldateien fehlen: qwen_image_2.1_i8x.ckpt."),
+        ("crash", "ist abgestürzt (SIGTRAP)"),
+        ("no_output", "hat kein Bild geschrieben"),
+        ("gray", "graues Rauschen"),
+        ("black", "ein leeres, einfarbiges Bild"),
+        ("white", "ein leeres, einfarbiges Bild"),
+    ],
+)
+async def test_engine_failures_have_german_messages(settings, fake_llm, fake_engine, mode, expected):
+    fake_engine.configure(mode=mode)
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    await mgr.process(job)
+    assert job["state"] == "fehler"
+    assert expected in job["error"]
+    assert mgr.images.count() == 0
+    assert list(settings.arbeit_dir.iterdir()) == []
+    assert not settings.timing_file.exists()
+
+
+async def test_restart_requeues_interrupted_job_and_kills_engine(settings, fake_llm, fake_engine):
+    fake_engine.configure(hold_at=2)
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    task = asyncio.create_task(mgr.process(job))
+    await wait_until(lambda: fake_engine.holding)
+    saved = json.loads(settings.jobs_file.read_text())
+    assert saved["jobs"][0]["state"] == "druckt"
+    pid = fake_engine.calls[0]["pid"]
+    task.cancel()  # Server wird beendet
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    assert list(settings.arbeit_dir.iterdir()) == []
+    assert job["state"] == "wartet"
+    mgr2, *_ = make_manager(settings, fake_llm, fake_engine)
+    again = mgr2.get(job["id"])
+    assert again["state"] == "wartet"
+
+
+async def test_engine_pid_is_recorded_and_cleared(settings, fake_llm, fake_engine):
+    fake_engine.configure(hold_at=2)
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    task = asyncio.create_task(mgr.process(job))
+    try:
+        await wait_until(lambda: fake_engine.holding)
+        pid_file = settings.arbeit_dir / "engine.pid"
+        await wait_until(pid_file.exists)
+        data = json.loads(pid_file.read_text())
+        assert data["pid"] == fake_engine.calls[0]["pid"] and data["lstart"]
+        fake_engine.release()
+        await task
+        assert job["state"] == "fertig"
+        assert not pid_file.exists()
+    finally:
+        fake_engine.release()
+        if not task.done():
+            task.cancel()
+
+
+async def test_orphaned_engine_is_killed_on_start(settings, fake_llm, fake_engine):
+    """Server hart beendet (SIGHUP/SIGKILL): die Engine läuft weiter und muss beim Start enden."""
+    import subprocess
+    import sys as _sys
+
+    settings.ensure_dirs()
+    # Enkelprozess in eigener Sitzung, dessen Elternteil schon weg ist (wie nach SIGHUP)
+    code = "import os, time; os.setsid(); time.sleep(60)"
+    out = subprocess.run(
+        ["/bin/sh", "-c", f"'{_sys.executable}' -c '{code}' >/dev/null 2>&1 & echo $!"],
+        capture_output=True, text=True, check=True)
+    pid = int(out.stdout.strip())
+    try:
+        await asyncio.sleep(0.2)  # setsid abwarten
+        engine = fake_engine.make(settings.arbeit_dir)
+        engine._record_pid(pid)
+        assert engine.pid_file.exists()
+        assert engine.kill_orphan(grace_seconds=2.0) is True
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        assert not engine.pid_file.exists()
+    finally:
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+
+
+async def test_stale_pid_file_with_reused_pid_kills_nothing(settings, fake_llm, fake_engine):
+    import subprocess
+    import sys as _sys
+
+    settings.ensure_dirs()
+    other = subprocess.Popen([_sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        engine = fake_engine.make(settings.arbeit_dir)
+        engine.pid_file.write_text(json.dumps(
+            {"pid": other.pid, "lstart": "Thu Jan  1 00:00:00 1970", "binary": "draw-things-cli"}))
+        assert engine.kill_orphan(grace_seconds=0.5) is False
+        assert other.poll() is None  # fremder Prozess mit gleicher PID bleibt
+        assert not engine.pid_file.exists()
+    finally:
+        other.kill()
+        other.wait()
+
+
+# ---- Schätzung und echter Fortschritt -----------------------------------------
+
+async def test_timing_start_values_scale_with_pixels(settings):
+    settings.ensure_dirs()
+    t = Timing(settings.timing_file)
+    assert t.expected("entwurf", 1216, 896) == pytest.approx(45.0)
+    assert t.expected("final", 1216, 896) == pytest.approx(257.0)
+    assert t.expected("final", 1024, 1024) == pytest.approx(257.0 * 1024 * 1024 / (1216 * 896))
+
+
+async def test_timing_learns_exponential_mean_and_persists(settings):
+    settings.ensure_dirs()
+    t = Timing(settings.timing_file)
+    assert t.estimate("entwurf", 1216, 896) == {"seconds": 45, "count": 0, "source": "Richtwert"}
+    v = t.record("entwurf", 1216, 896, 55.0)
+    assert v == pytest.approx(55.0)  # erste Messung: der Richtwert zählt nicht mit
+    assert t.estimate("entwurf", 1216, 896) == {"seconds": 55, "count": 1, "source": "gemessen"}
+    v2 = t.record("entwurf", 1216, 896, 65.0)
+    assert v2 == pytest.approx(0.3 * 65 + 0.7 * 55)
+    again = Timing(settings.timing_file)
+    assert again.expected("entwurf", 1216, 896) == pytest.approx(round(v2, 2))
+    assert again.estimate("entwurf", 1216, 896) == {"seconds": round(v2), "count": 2, "source": "gemessen"}
+    raw = json.loads(settings.timing_file.read_text())["drawthings:entwurf@1.09"]
+    assert raw["runs"] == [55.0, 65.0] and raw["count"] == 2 and raw["last"] == 65.0
+    # andere Größe desselben Presets: Sekunden pro Megapixel, aber als Richtwert
+    assert again.expected("entwurf", 1024, 1024) == pytest.approx(round(v2, 2) / 1.09 * 1.05)
+    assert again.estimate("entwurf", 1024, 1024)["source"] == "Richtwert"
+    # nur die letzten MAX_RUNS Läufe bleiben, die Zahl der Läufe zählt weiter
+    for _ in range(25):
+        again.record("entwurf", 1216, 896, 50.0)
+    raw = json.loads(settings.timing_file.read_text())["drawthings:entwurf@1.09"]
+    assert len(raw["runs"]) == 20 and raw["count"] == 27
+
+
+async def test_timing_migrates_prior_seeded_entries_to_their_last_run(settings):
+    """Alte Einträge begannen beim Richtwert; nur "last" ist eine reine Messung."""
+    settings.ensure_dirs()
+    settings.timing_file.write_text(json.dumps({
+        "drawthings:entwurf@1.09": {"seconds": 47.01, "count": 9, "last": 44.1},
+        "drawthings:final@1.09": {"seconds": 218.35, "count": 2},  # ohne reine Messung
+        "kaputt": "x",
+    }))
+    t = Timing(settings.timing_file)
+    assert t.estimate("entwurf", 1216, 896) == {"seconds": 44, "count": 1, "source": "gemessen"}
+    assert t.estimate("final", 1216, 896) == {"seconds": 257, "count": 0, "source": "Richtwert"}
+    assert t.record("entwurf", 1216, 896, 50.0) == pytest.approx(0.3 * 50 + 0.7 * 44.1)
+
+
+async def test_timing_uses_studio_wall_clock_not_engine_self_report(settings, fake_llm, fake_engine):
+    """Gemessen mit der Wanduhr vom Prozessstart bis zum Ende."""
+    fake_engine.configure(total=60.0)  # Selbstauskunft von draw-things-cli: ignoriert
+
+    class Ticking:
+        t = 1000.0
+
+        def __call__(self):
+            self.t += 0.5  # jede Abfrage eine halbe Sekunde später
+            return self.t
+
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine, clock=Ticking())
+    job = new_job(mgr)
+    await mgr.process(job)
+    seconds = mgr.images.get(job["image_id"])["seconds"]
+    assert seconds != 60.0 and seconds > 1
+    entry = json.loads(settings.timing_file.read_text())["drawthings:entwurf@1.09"]
+    assert entry["runs"] == [pytest.approx(seconds, abs=0.06)] and entry["count"] == 1
+
+
+async def test_real_progress_is_published_while_running(settings, fake_llm, fake_engine):
+    fake_engine.configure(hold_at=4)
+    clock = Clock()
+    mgr, bus, *_ = make_manager(settings, fake_llm, fake_engine, clock=clock)
+    job = new_job(mgr, preset="final")
+    with bus.subscribe() as q:
+        task = asyncio.create_task(mgr.process(job))
+        await wait_until(lambda: fake_engine.holding)
+        await wait_until(lambda: mgr.view(job)["step"] == 4)
+        v = mgr.view(job)
+        assert v["state"] == "druckt" and v["phase"] == "rechnet"
+        assert v["steps"] == 40 and v["step"] == 4 and v["step_estimate"] == 4
+        assert v["progress"] == pytest.approx(3 / 40, abs=1e-4)
+        assert v["estimated"] is False
+        await asyncio.sleep(0.05)
+        events = drain_job_events(q)
+        fake_engine.release()
+        await task
+    running = [e for e in events if e["state"] == "druckt"]
+    assert len(running) >= 2
+    assert any(e["phase"] == "rechnet" for e in running)
+    assert all(0.0 <= e["progress"] <= 0.99 for e in running)
+    assert mgr.view(job)["progress"] == 1.0 and mgr.view(job)["phase"] is None
+
+
+async def test_chat_waits_for_running_image_job(settings, fake_llm, fake_engine):
+    fake_engine.configure(hold_at=1)
+    mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    task = asyncio.create_task(mgr.process(job))
+    await wait_until(lambda: fake_engine.holding)
+    infos = []
+    chat = asyncio.create_task(wb.acquire(Holder("text"), on_wait=infos.append))
+    await asyncio.sleep(0.01)
+    assert infos and infos[0]["holder"] == "bild"
+    assert "B-0001" in infos[0]["reason"] and "Bild-Engine" in infos[0]["reason"]
+    assert infos[0]["seconds"] == 45
+    fake_engine.release()
+    await task
+    await chat
+    assert wb.state == "text"
+    wb.release()
+
+
+async def test_image_job_waits_for_running_chat(settings, fake_llm, fake_engine, log):
+    mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
+    await llm.ensure_loaded()
+    await wb.acquire(Holder("text"))
+    job = new_job(mgr)
+    task = asyncio.create_task(mgr.process(job))
+    await wait_until(lambda: job.get("note"))
+    assert job["state"] == "wartet"
+    assert "Chat" in job["note"]
+    assert "llm.unload" not in log
+    wb.release()
+    await task
+    assert job["state"] == "fertig"
+    assert log == ["llm.load", "llm.unload", "engine.run"]

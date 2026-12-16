@@ -1,0 +1,317 @@
+"""Fakes: kein echtes Modell, keine echte Bild-Engine."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from studio_server.app import create_app
+from studio_server.config import load_settings
+from studio_server.engine import REQUIRED_MODELS, SQLITE_MAGIC, Engine
+from studio_server.llm import Chunk
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-data"
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+class FakeLLM:
+    """Generator-Fake für das Textmodell. Protokolliert Aufrufe in `log`."""
+
+    def __init__(self, log: list[str] | None = None) -> None:
+        self.log = log if log is not None else []
+        self.loaded = False
+        self.script: list[str] = ["Hallo", " Welt", "!"]
+        self.token_delay = 0.0
+        self.load_gate: threading.Event | None = None
+        self.prompts: list[str] = []
+        self.messages: list[list[dict[str, str]]] = []
+        self.fail_load: Exception | None = None
+        self.yielded = 0
+
+    def load(self) -> None:
+        self.log.append("llm.load")
+        if self.load_gate is not None:
+            self.load_gate.wait(5)
+        if self.fail_load:
+            raise self.fail_load
+        self.loaded = True
+
+    def unload(self) -> None:
+        self.log.append("llm.unload")
+        self.loaded = False
+
+    def render_prompt(self, messages, enable_thinking: bool) -> str:
+        self.messages.append(messages)
+        tail = "<think>\n" if enable_thinking else "<think>\n\n</think>\n\n"
+        prompt = "".join(f"<{m['role']}>{m['content']}" for m in messages) + "<assistant>" + tail
+        self.prompts.append(prompt)
+        return prompt
+
+    def stream(self, prompt: str, max_tokens: int):
+        assert self.loaded, "Modell muss vor dem Generieren geladen sein"
+        self.log.append("llm.generate")
+        n = 0
+        for i, text in enumerate(self.script):
+            if self.token_delay:
+                time.sleep(self.token_delay)
+            n += 1
+            self.yielded += 1
+            yield Chunk(text=text, tokens=n, tps=50.0, prompt_tokens=10,
+                        finish_reason="stop" if i == len(self.script) - 1 else None)
+
+
+FAKE_ENGINE = r'''#!{python}
+"""Unechte Bild-Engine für Tests: druckt Fortschritt wie draw-things-cli v26.1128.0."""
+import json, os, sys, time
+from pathlib import Path
+
+me = Path(__file__)
+ctl = json.loads(me.with_suffix(".json").read_text()) if me.with_suffix(".json").exists() else {{}}
+argv = sys.argv[1:]
+
+def arg(name, default=None):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+record = {{
+    "argv": argv,
+    "pid": os.getpid(),
+    "own_session": os.getsid(0) == os.getpid(),
+    "cwd": os.getcwd(),
+    "env": sorted(os.environ),
+}}
+pf = arg("--prompt-file")
+record["prompt"] = Path(pf).read_text() if pf else None
+record["prompt_mode"] = oct(os.stat(pf).st_mode & 0o777) if pf else None
+nf = arg("--negative-prompt-file")
+record["negative_prompt"] = Path(nf).read_text() if nf else arg("--negative-prompt")
+with open(me.with_suffix(".calls"), "a") as f:
+    f.write(json.dumps(record) + "\n")
+
+out = sys.stdout.buffer
+def emit(text):
+    out.write(text.encode())
+    out.flush()
+
+def bar(label, pct):
+    emit("\x1b[1A\x1b[K" + label + " [\u2588] " + str(pct).ljust(3) + "%\n")
+
+mode = ctl.get("mode", "ok")
+if mode == "unresolved":
+    emit("Model table ...\n")
+    sys.stderr.write("Error: Could not resolve --model '" + arg("--model") + "'.\n")
+    sys.exit(64)
+if mode == "missing":
+    sys.stderr.write("Error: Missing model files:\n  - qwen_image_2.1_i8x.ckpt\n")
+    sys.exit(1)
+
+emit("Backend: local\nModels directory: " + str(arg("--models-dir")) + "\n\n")
+bar("Starting...", 0)
+bar("Processing...", 3)
+time.sleep(ctl.get("load_delay", 0.0))
+bar("Processing...", 8)
+steps = json.loads(arg("--config-json"))["steps"]
+delay = ctl.get("step_delay", 0.0)
+for k in range(1, steps + 1):
+    bar("Sampling... " + str(k) + " / " + str(steps), int(100 * k / (steps + 2)))
+    if ctl.get("hold_at") == k:
+        me.with_suffix(".holding").write_text(str(os.getpid()))
+        deadline = time.time() + 30
+        while not me.with_suffix(".gate").exists() and time.time() < deadline:
+            time.sleep(0.01)
+    if mode == "fail" and k == 2:
+        sys.stderr.write("Error: Something went wrong in the sampler\n")
+        sys.exit(1)
+    if mode == "crash" and k == 2:
+        # Exit like a SIGTRAP crash (128 + 5) without a real signal, so macOS
+        # shows no crash dialog and sends no report on every test run.
+        os._exit(133)
+    time.sleep(delay)
+bar("Finishing...", 90)
+bar("Finishing...", 100)
+bar("Generated", 100)
+
+if mode != "no_output":
+    from PIL import Image
+    w, h = int(arg("--width")), int(arg("--height"))
+    if mode == "gray":
+        im = Image.effect_noise((w, h), 10).convert("RGBA")
+    elif mode in ("black", "white"):
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 255) if mode == "black" else (255, 255, 255, 255))
+    else:
+        im = Image.linear_gradient("L").resize((w, h)).convert("RGBA")
+        r, g, b, a = im.split()
+        im = Image.merge("RGBA", (r, g.point(lambda v: 255 - v), b.point(lambda v: v // 2), a.point(lambda v: 253)))
+    if ctl.get("wrong_size"):
+        im = im.resize((64, 64))
+    o = Path(arg("-o"))
+    im.save(o)
+    emit("Wrote: " + str(o.resolve()) + "\n")
+emit("Generation timing:\n")
+emit("  Total generation time (including model loading): " + str(ctl.get("total", 44.0)) + " s\n")
+emit("  Sampling step time (" + str(steps) + " step(s)): avg 4.24 s, median 4.01 s\n")
+'''
+
+
+class FakeEngine:
+    """Unechtes draw-things-cli als Skript, steuerbar über eine JSON-Datei."""
+
+    def __init__(self, root: Path, log: list[str]) -> None:
+        self.root = root
+        self.log = log
+        bin_dir = root / "engine"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        self.binary = bin_dir / "draw-things-cli"
+        self.binary.write_text(FAKE_ENGINE.format(python=sys.executable))
+        self.binary.chmod(0o755)
+        self.models_dir = root / "modelle"
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+        for name in REQUIRED_MODELS:
+            (self.models_dir / name).write_bytes(SQLITE_MAGIC + b"\0" * 100)
+        self.cli_temp = root / "cli-tmp"
+        self.cli_temp.mkdir()
+        self.side_effect = root / "Documents-Models"
+        self.control: dict[str, Any] = {}
+
+    def configure(self, **kw: Any) -> None:
+        self.control.update(kw)
+        self.binary.with_suffix(".json").write_text(json.dumps(self.control))
+
+    @property
+    def calls(self) -> list[dict[str, Any]]:
+        f = self.binary.with_suffix(".calls")
+        if not f.exists():
+            return []
+        return [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
+
+    @property
+    def holding(self) -> bool:
+        return self.binary.with_suffix(".holding").exists()
+
+    def release(self) -> None:
+        self.binary.with_suffix(".gate").write_text("los")
+
+    def reset_gate(self) -> None:
+        for suffix in (".gate", ".holding"):
+            self.binary.with_suffix(suffix).unlink(missing_ok=True)
+
+    def make(self, work_dir: Path, clock=None) -> "LoggingEngine":
+        kw = {"clock": clock} if clock else {}
+        return LoggingEngine(
+            self.log,
+            binary=self.binary,
+            models_dir=self.models_dir,
+            work_dir=work_dir,
+            model_sizes={},
+            cli_temp_dir=self.cli_temp,
+            side_effect_dir=self.side_effect,
+            **kw,
+        )
+
+
+class LoggingEngine(Engine):
+    def __init__(self, log: list[str], **kw: Any) -> None:
+        super().__init__(**kw)
+        self.log = log
+
+    async def _run(self, *args, **kwargs):
+        self.log.append("engine.run")
+        return await super()._run(*args, **kwargs)
+
+
+@pytest.fixture
+def log() -> list[str]:
+    return []
+
+
+@pytest.fixture
+def fake_llm(log) -> FakeLLM:
+    return FakeLLM(log)
+
+
+@pytest.fixture
+def fake_engine(tmp_path, log) -> FakeEngine:
+    fe = FakeEngine(tmp_path / "fake", log)
+    fe.configure(step_delay=0.0)
+    yield fe
+    fe.release()  # hängende Fake-Prozesse freigeben
+
+
+@pytest.fixture
+def settings(tmp_path: Path):
+    static = tmp_path / "static"
+    return load_settings(
+        home=tmp_path / "studio",
+        model_dir=tmp_path / "modell",
+        engine_bin=tmp_path / "fake" / "engine" / "draw-things-cli",
+        engine_models_dir=tmp_path / "fake" / "modelle",
+        host="127.0.0.1",
+        port=0,
+        static_dir=static,
+        llm_idle_minutes=15.0,
+    )
+
+
+@pytest.fixture
+def make_app(settings, fake_llm, fake_engine):
+    def factory(**kwargs):
+        kwargs.setdefault("retry_seconds", 0.05)
+        kwargs.setdefault("tick_seconds", 0.05)
+        kwargs.setdefault("engine", fake_engine.make(settings.arbeit_dir))
+        return create_app(settings, llm_backend=fake_llm, **kwargs)
+
+    return factory
+
+
+@pytest.fixture
+def client(make_app):
+    """Lokaler Client (127.0.0.1 + Host localhost) – braucht keinen Code."""
+    app = make_app()
+    with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+        yield c
+
+
+def lan_client(app) -> TestClient:
+    return TestClient(app, base_url="http://192.168.1.20:8790", client=("192.168.1.50", 50000))
+
+
+def read_sse(response) -> list[tuple[str, Any]]:
+    events: list[tuple[str, Any]] = []
+    event, data = None, []
+    for line in response.iter_lines():
+        if line == "":
+            if event is not None or data:
+                events.append((event or "message", json.loads("\n".join(data)) if data else None))
+            event, data = None, []
+            continue
+        if line.startswith(":"):
+            continue
+        key, _, value = line.partition(":")
+        value = value[1:] if value.startswith(" ") else value
+        if key == "event":
+            event = value
+        elif key == "data":
+            data.append(value)
+    if event is not None or data:
+        events.append((event or "message", json.loads("\n".join(data)) if data else None))
+    return events
+
+
+def wait_for(predicate, timeout: float = 5.0, interval: float = 0.02):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(interval)
+    raise AssertionError("Zeitüberschreitung beim Warten")
