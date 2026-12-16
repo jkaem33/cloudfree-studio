@@ -208,4 +208,11 @@ def main() -> None:
     # uvicorn setzt die Handler seiner Logger in Config neu: Datei und Fehlerliste danach anhängen
     reattach_uvicorn()
     logging.getLogger("studio").info("Studio gestartet (Port %s, Bild-Engine %s)", port, studio.engine.version)
-    uvicorn.Server(config).run(sockets=sockets)
+    try:
+        uvicorn.Server(config).run(sockets=sockets)
+    except KeyboardInterrupt:
+        # uvicorn fährt bei Ctrl+C erst sauber herunter und löst das Signal danach erneut
+        # aus; das ist ein normales Ende, kein Fehler – also ohne Traceback beenden.
+        pass
+    logging.getLogger("studio").info("Studio beendet")
+    print("\n  Studio beendet.", flush=True)
