@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The local start, error and first-run page only. No remote origin (the Studio page on localhost) gets any IPC access.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

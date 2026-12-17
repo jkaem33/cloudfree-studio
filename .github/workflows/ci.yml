@@ -2,6 +2,13 @@ name: CI
 
 # macOS runners count 10x against the Actions quota of private repos,
 # so CI runs only for pull requests, version tags and by hand – not on every push.
+# Since 2.0 the server also runs on Linux and Windows. Linux minutes count 1x, Windows
+# minutes 2x against that quota; the macOS jobs stay as few as before (server, Mac app,
+# llama.cpp build). The Linux/Windows server jobs and the heavy real-binary jobs run only
+# when a pull request changes server code, the setup/start scripts or this file (job
+# "changes"); tags and manual runs always run everything. Skipped jobs count as passed.
+# Everything that needs a real llama.cpp / stable-diffusion.cpp binary or a model runs only
+# here (pinned, sha256-checked downloads), never on a developer Mac.
 on:
   pull_request:
   push:
@@ -16,7 +23,33 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    # Which parts a pull request touches (plain git, no third-party action)
+    name: Changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      server: ${{ steps.diff.outputs.server }}
+      scripts: ${{ steps.diff.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ] || [ -z "${BASE:-}" ]; then
+            echo "server=true" >> "$GITHUB_OUTPUT"; echo "scripts=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files="$(git diff --name-only "$BASE" HEAD)"
+          echo "$files"
+          if grep -qE '^(server/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "server=true" >> "$GITHUB_OUTPUT"; else echo "server=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^(server/|web/|setup\.ps1$|start\.ps1$|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
+
   server:
+    # The Mac as it is today: MLX, Draw Things, Whisper (the name stays for required checks)
     name: Server (ruff, pytest)
     runs-on: macos-15   # Apple silicon: MLX runs on arm64 only
     timeout-minutes: 25
@@ -37,6 +70,73 @@ jobs:
           find "${TMPDIR:-/tmp}" -path '*pytest-of-*' -name fake-log.jsonl 2>/dev/null | head -n 3 | while read -r f; do
             echo "== $f"; head -c 2000 "$f"; echo
           done
+
+  server-linux:
+    # The same suite on Linux without MLX (pyproject markers keep mlx-* Mac-only): Mac-only
+    # tests skip themselves with a reason (-rs lists them). Then the real server starts once
+    # and must describe Linux in /api/status "features" and stop through /api/app/shutdown.
+    name: Server (Linux, ruff, pytest)
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: No MLX off the Mac
+        run: |
+          uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper', 'mlx_embeddings') if u.find_spec(m)]; sys.exit(f'MLX installed on Linux: {found}' if found else 0)"
+      - run: uv run ruff check
+      - run: uv run pytest -q -rs
+      - name: Real server start, features and shutdown (tests/ci_smoke.py)
+        run: uv run python tests/ci_smoke.py --port 8899 --home "$RUNNER_TEMP/smoke-home" --expect-os linux
+      - name: Show the fake llama-server logs
+        if: failure()
+        run: |
+          find /tmp -path '*pytest-of-*' -name fake-log.jsonl 2>/dev/null | head -n 3 | while read -r f; do
+            echo "== $f"; head -c 2000 "$f"; echo
+          done
+
+  server-windows:
+    # Windows 10/11 x64. Blocking: ruff, the tests written for Windows (platform layer,
+    # sd.cpp engine and catalog, llama.cpp embeddings, each with its fake as a .cmd wrapper)
+    # and the real server start + shutdown. The rest of the suite (written on the Mac,
+    # POSIX-only parts skip themselves) runs too but does not block yet: it has never run on
+    # Windows before 2.0. Make it blocking once it is green (remove continue-on-error).
+    name: Server (Windows, ruff, pytest)
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"   # as start.ps1 and the desktop app run the server
+    defaults:
+      run:
+        working-directory: server
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: No MLX off the Mac
+        run: |
+          uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper', 'mlx_embeddings') if u.find_spec(m)]; sys.exit(f'MLX installed on Windows: {found}' if found else 0)"
+      - run: uv run ruff check
+      - name: Tests written for Windows (platform layer, sd.cpp, catalog, embeddings)
+        run: uv run pytest -q -rs tests/test_platform_support.py tests/test_platform_server.py tests/test_catalog_platforms.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_embedding_llamacpp.py
+      - name: Real server start, features and shutdown (tests/ci_smoke.py)
+        run: uv run python tests/ci_smoke.py --port 8899 --home "$env:RUNNER_TEMP\smoke-home" --expect-os windows
+      - name: Full suite (not blocking yet)
+        continue-on-error: true
+        run: uv run pytest -q -rs
 
   web:
     name: Web (tsc, ESLint, Vitest, Build)
@@ -160,3 +260,310 @@ jobs:
           uv run python -m studio_server.model_setup --models llama.cpp-linux-x64-cpu --verify
           uv run python -c "from pathlib import Path; from studio_server.llm_llamacpp import find_llama_server; import os; p = find_llama_server(Path(os.environ['STUDIO_HOME']) / 'engine'); print(p); assert p and p.is_file()"
           test -d "$STUDIO_HOME/models" && test ! -e "$STUDIO_HOME/modelle"
+
+  llama-cpp-windows:
+    # The Windows chat backend for real: the catalog's Windows CPU build installed with the
+    # app's own downloader (sha256, zip unpack, engine/llama.cpp/current) and the tiny pinned
+    # GGUF of the Linux job. tests/test_llamacpp_real.py then loads, streams, stops and
+    # unloads through LlamaCppBackend (process group, job object, taskkill on Windows).
+    name: llama.cpp integration (Windows, real llama-server.exe)
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      # Qwen3-0.6B Q2_K (296 MB, Apache-2.0): the same pinned file as the Linux job
+      GGUF_URL: https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q2_K.gguf
+      GGUF_FILE: Qwen3-0.6B-Q2_K.gguf
+      GGUF_SHA256: 26d035ea15c4a2853e8d20ffc56a76f6164e17dbb6c9e532c5766700c404519d
+    defaults:
+      run:
+        working-directory: server
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Cache the test model (keyed by checksum)
+        uses: actions/cache@v4
+        with:
+          path: ~/llama-downloads
+          key: gguf-${{ env.GGUF_SHA256 }}
+      - name: Download and verify the test model
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $HOME 'llama-downloads'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $f = Join-Path $dir $env:GGUF_FILE
+          if (-not (Test-Path $f)) { Invoke-WebRequest -Uri $env:GGUF_URL -OutFile $f }
+          $h = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+          if ($h -ne $env:GGUF_SHA256) { throw "sha256 mismatch: $h" }
+          "STUDIO_TEST_GGUF=$f" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - run: uv sync --frozen
+      - name: Install llama.cpp-windows-x64-cpu through the catalog and start llama-server.exe --version
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:STUDIO_HOME = Join-Path $env:RUNNER_TEMP 'studio-home'
+          uv run python -m studio_server.model_setup --models llama.cpp-windows-x64-cpu
+          uv run python -m studio_server.model_setup --models llama.cpp-windows-x64-cpu --verify
+          $server = (uv run python -c "import os; from pathlib import Path; from studio_server.llm_llamacpp import find_llama_server; p = find_llama_server(Path(os.environ['STUDIO_HOME']) / 'engine'); assert p and p.is_file(), p; print(p)").Trim()
+          Write-Host "llama-server: $server"
+          if (-not $server.EndsWith('.exe')) { throw "not an .exe: $server" }
+          Get-ChildItem (Split-Path $server) -Filter *.dll | Format-Table Name, Length
+          & $server --version
+          "STUDIO_TEST_LLAMA_SERVER=$server" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: llama.cpp backend against the real llama-server.exe
+        run: uv run pytest -q -rs -s tests/test_llamacpp_real.py
+
+  embeddings-linux:
+    # Knowledge embeddings on llama.cpp (the Windows/Linux path): the catalog's llama.cpp CPU build
+    # and the catalog entry qwen3-embedding-0.6b-gguf (639 MB, Apache-2.0), installed exactly as
+    # setup and the model manager do it (download, sha256, unpack, engine/llama.cpp/current).
+    # Then the real-server tests: vectors, German ranking, index + search end to end.
+    name: Knowledge embeddings (Linux, real llama-server)
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Cache the catalog downloads (sha256 is checked again on install)
+        uses: actions/cache@v4
+        with:
+          path: ~/studio-embed-home
+          key: embed-${{ hashFiles('server/src/studio_server/catalog.json') }}
+          restore-keys: embed-
+      - run: uv sync --frozen
+      - name: Install llama.cpp and Qwen3-Embedding GGUF through the catalog
+        run: |
+          set -euo pipefail
+          export STUDIO_HOME="$HOME/studio-embed-home"
+          uv run python -m studio_server.model_setup --models llama.cpp-linux-x64-cpu,qwen3-embedding-0.6b-gguf
+          uv run python -m studio_server.model_setup --models llama.cpp-linux-x64-cpu,qwen3-embedding-0.6b-gguf --verify
+          server="$(uv run python -c "import os; from pathlib import Path; from studio_server.llm_llamacpp import find_llama_server; p = find_llama_server(Path(os.environ['STUDIO_HOME']) / 'engine'); assert p and p.is_file(), p; print(p)")"
+          gguf="$STUDIO_HOME/models/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf"
+          test -f "$gguf"
+          "$server" --version || true
+          echo "STUDIO_TEST_LLAMA_SERVER=$server" >> "$GITHUB_ENV"
+          echo "STUDIO_TEST_EMBED_GGUF=$gguf" >> "$GITHUB_ENV"
+      - name: Knowledge embedding tests (fake server and real llama-server)
+        run: uv run pytest -q -rs -s tests/test_embedding_llamacpp_real.py tests/test_embedding_llamacpp.py
+      - name: Backend choice on Linux (no MLX)
+        run: |
+          STUDIO_HOME="$HOME/studio-embed-home" uv run python -c "from studio_server.config import load_settings; from studio_server.knowledge import create_embed_backend, embedding_support; s = load_settings(); b = create_embed_backend(s); sup = embedding_support(s, max_age=0); print(type(b).__name__, sup); assert type(b).__name__ == 'LlamaCppEmbedder' and sup['reason'] is None and sup['backend'] == 'llamacpp'"
+
+  sdcpp-linux:
+    # The image engine of Windows/Linux for real: the catalog's Linux CPU build and the
+    # Real-ESRGAN upscaler installed exactly like setup.sh and the app do it (download,
+    # sha256, safe unpack, engine/sd.cpp/current), plus a tiny pinned model (SDXS-512,
+    # CI only, never in the user catalog) for one real 256x256 render through SdCppEngine.
+    # The upstream Linux builds are made on Ubuntu 24.04 (glibc 2.39), hence ubuntu-24.04.
+    name: stable-diffusion.cpp (Linux, real sd-cli, CPU)
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # SDXS-512 (CreativeML Open RAIL++-M), pinned revision; LFS sha256 from the HF API
+      SDXS_URL: https://huggingface.co/akleine/sdxs-512/resolve/17ef024d73ebee1db9b0643f9c90454dae6c5772/sdxs.safetensors
+      SDXS_SHA256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Cache the CI model (keyed by checksum)
+        uses: actions/cache@v4
+        with:
+          path: ~/sd-downloads
+          key: sdxs-${{ env.SDXS_SHA256 }}
+      - name: Download and verify the CI model
+        run: |
+          set -euo pipefail
+          mkdir -p ~/sd-downloads
+          f="$HOME/sd-downloads/sdxs.safetensors"
+          [ -f "$f" ] || curl -fsSL --retry 3 -o "$f" "$SDXS_URL"
+          echo "$SDXS_SHA256  $f" | sha256sum -c -
+          echo "STUDIO_TEST_SD_MODEL=$f" >> "$GITHUB_ENV"
+      - name: Cache the catalog downloads (sha256 is checked again on install)
+        uses: actions/cache@v4
+        with:
+          path: ~/studio-sd-home
+          key: sdcpp-linux-${{ hashFiles('server/src/studio_server/catalog.json') }}
+      - run: uv sync --frozen
+      - name: Install sd.cpp-linux-x64-cpu and Real-ESRGAN through the catalog
+        run: |
+          set -euo pipefail
+          export STUDIO_HOME="$HOME/studio-sd-home"
+          uv run python -m studio_server.model_setup --models sd.cpp-linux-x64-cpu,realesrgan-sdcpp
+          uv run python -m studio_server.model_setup --models sd.cpp-linux-x64-cpu,realesrgan-sdcpp --verify
+          sd="$(uv run python -c "import os; from pathlib import Path; from studio_server.image_sdcpp import find_sd_binary; p = find_sd_binary(Path(os.environ['STUDIO_HOME']) / 'engine'); assert p and p.is_file(), p; print(p)")"
+          echo "sd-cli: $sd"
+          ls -la "$(dirname "$sd")"
+          ldd "$sd" | head -n 30
+          "$sd" --help | head -n 5
+          test -L "$STUDIO_HOME/engine/sd.cpp/current" || test -f "$STUDIO_HOME/engine/sd.cpp/current"
+          echo "STUDIO_TEST_SD_BIN=$sd" >> "$GITHUB_ENV"
+          echo "STUDIO_TEST_SD_UPSCALER=$STUDIO_HOME/models/sdcpp/upscale/RealESRGAN_x4plus.safetensors" >> "$GITHUB_ENV"
+      - name: sd.cpp engine tests (real sd-cli and the fake)
+        run: uv run pytest -q -rs tests/test_sdcpp_real.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_catalog_platforms.py
+
+  sdcpp-windows:
+    # The Windows builds from the catalog: the CPU build renders one real image through
+    # SdCppEngine (DLL layout, process group, job object, taskkill); the Vulkan build must
+    # at least start (`--help`) on a runner without a GPU. Each build gets its own
+    # STUDIO_HOME, because all variants of one release share the folder engine/sd.cpp/<build>.
+    name: stable-diffusion.cpp (Windows, real sd-cli.exe)
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      SDXS_URL: https://huggingface.co/akleine/sdxs-512/resolve/17ef024d73ebee1db9b0643f9c90454dae6c5772/sdxs.safetensors
+      SDXS_SHA256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        working-directory: server
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Cache the CI model (keyed by checksum)
+        uses: actions/cache@v4
+        with:
+          path: ~/sd-downloads
+          key: sdxs-${{ env.SDXS_SHA256 }}
+      - name: Download and verify the CI model
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $HOME 'sd-downloads'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $f = Join-Path $dir 'sdxs.safetensors'
+          if (-not (Test-Path $f)) { Invoke-WebRequest -Uri $env:SDXS_URL -OutFile $f }
+          $h = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+          if ($h -ne $env:SDXS_SHA256) { throw "sha256 mismatch: $h" }
+          "STUDIO_TEST_SD_MODEL=$f" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Cache the catalog downloads (sha256 is checked again on install)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/sd-home-cpu
+            ~/sd-home-vulkan
+          key: sdcpp-windows-${{ hashFiles('server/src/studio_server/catalog.json') }}
+      - run: uv sync --frozen
+      - name: Install the CPU and Vulkan builds through the catalog and start both
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($v in 'cpu', 'vulkan') {
+            $env:STUDIO_HOME = Join-Path $HOME "sd-home-$v"
+            $models = "sd.cpp-windows-x64-$v"
+            if ($v -eq 'cpu') { $models = "$models,realesrgan-sdcpp" }
+            uv run python -m studio_server.model_setup --models $models
+            if ($LASTEXITCODE) { throw "install $v failed" }
+            uv run python -m studio_server.model_setup --models $models --verify
+            if ($LASTEXITCODE) { throw "verify $v failed" }
+            $sd = (uv run python -c "import os; from pathlib import Path; from studio_server.image_sdcpp import find_sd_binary; p = find_sd_binary(Path(os.environ['STUDIO_HOME']) / 'engine'); assert p and p.is_file(), p; print(p)").Trim()
+            Write-Host "sd-cli ($v): $sd"
+            Get-ChildItem (Split-Path $sd) | Format-Table Name, Length
+            & $sd --help > "$env:RUNNER_TEMP\help-$v.txt" 2>&1
+            if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP\help-$v.txt" -Tail 20; throw "sd-cli.exe ($v) did not start: $LASTEXITCODE" }
+            Get-Content "$env:RUNNER_TEMP\help-$v.txt" -TotalCount 5
+            if ($v -eq 'cpu') {
+              "STUDIO_TEST_SD_BIN=$sd" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+              $up = Join-Path $env:STUDIO_HOME 'models\sdcpp\upscale\RealESRGAN_x4plus.safetensors'
+              "STUDIO_TEST_SD_UPSCALER=$up" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+            }
+          }
+      - name: sd.cpp engine tests (real sd-cli.exe and the fake via sd-cli.cmd)
+        run: uv run pytest -q -rs tests/test_sdcpp_real.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_catalog_platforms.py
+
+  powershell-scripts:
+    # setup.ps1 / start.ps1 were written on a Mac without PowerShell: this job is their first real
+    # parse and run. Windows PowerShell 5.1 (what the desktop app uses) and PowerShell 7 parse both
+    # files; setup.ps1 installs the runtime only (no models), with its output redirected like under
+    # the desktop app; start.ps1 starts the server and stops it through /api/app/shutdown.
+    name: setup.ps1 / start.ps1 (Windows PowerShell 5.1)
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Parse (Windows PowerShell 5.1), ASCII only
+        shell: powershell
+        run: |
+          foreach ($f in 'setup.ps1', 'start.ps1') {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$tokens, [ref]$errors)
+            if ($errors) { $errors | Format-List; throw "$f does not parse" }
+            if (@([IO.File]::ReadAllBytes((Resolve-Path $f).Path) | Where-Object { $_ -gt 127 }).Count -gt 0) { throw "$f is not ASCII" }
+          }
+      - name: Parse (PowerShell 7)
+        shell: pwsh
+        run: |
+          foreach ($f in 'setup.ps1', 'start.ps1') {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$tokens, [ref]$errors)
+            if ($errors) { $errors | Format-List; throw "$f does not parse" }
+          }
+      - name: setup.ps1 -Help, -Models none (output redirected), -List, -Verify
+        shell: powershell
+        env:
+          STUDIO_HOME: ${{ runner.temp }}\studio-home
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Help
+          if ($LASTEXITCODE -ne 0) { throw '-Help failed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Models none *> setup.log
+          $code = $LASTEXITCODE
+          Get-Content setup.log
+          if ($code -ne 0) { throw "setup.ps1 -Models none exited with $code" }
+          if (-not (Test-Path "$env:STUDIO_HOME\desktop.json")) { throw 'desktop.json missing' }
+          Get-Content "$env:STUDIO_HOME\desktop.json"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -List
+          if ($LASTEXITCODE -ne 0) { throw '-List failed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Verify
+          if ($LASTEXITCODE -ne 0) { throw '-Verify failed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 --models nonsense-id
+          if ($LASTEXITCODE -ne 2) { throw "unknown id must exit 2, got $LASTEXITCODE" }
+      - name: start.ps1 starts the server; /api/app/shutdown stops it with exit code 0
+        shell: powershell
+        env:
+          STUDIO_HOME: ${{ runner.temp }}\studio-home
+          STUDIO_PORT: "8897"
+          STUDIO_SHUTDOWN_TOKEN: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        run: |
+          $p = Start-Process powershell -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', '.\start.ps1' `
+            -PassThru -RedirectStandardOutput start.out -RedirectStandardError start.err
+          $null = $p.Handle   # keep the handle: without it ExitCode can be $null after the exit
+          $status = $null
+          for ($i = 0; $i -lt 120 -and -not $status; $i++) {
+            try { $status = Invoke-RestMethod http://127.0.0.1:8897/api/status } catch { Start-Sleep -Seconds 2 }
+          }
+          if (-not $status) { Get-Content start.out, start.err; throw 'server did not answer' }
+          if ($status.features.platform.os -ne 'windows') { throw "features.platform.os = $($status.features.platform.os)" }
+          Invoke-WebRequest -UseBasicParsing -Method Post -Headers @{ 'X-Studio-Shutdown-Token' = $env:STUDIO_SHUTDOWN_TOKEN } `
+            http://127.0.0.1:8897/api/app/shutdown | Out-Null
+          if (-not $p.WaitForExit(30000)) { Get-Content start.out, start.err; throw 'start.ps1 did not end within 30 s' }
+          Get-Content start.out, start.err
+          if ($p.ExitCode -ne 0) { throw "start.ps1 exited with $($p.ExitCode)" }

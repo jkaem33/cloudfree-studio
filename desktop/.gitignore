@@ -1,0 +1,3 @@
+# Build output of the Tauri shell (built only in GitHub Actions)
+src-tauri/target/
+src-tauri/gen/

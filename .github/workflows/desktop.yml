@@ -1,0 +1,206 @@
+name: Desktop app
+
+# Windows and Linux installers for the Tauri shell in desktop/. They are built only here, never on a
+# developer machine. Pull requests that touch desktop/ (or start.ps1/start.sh) get a full build; a version tag (v*) also
+# attaches the installers and SHA256SUMS.txt to the GitHub release of that tag. This workflow never
+# creates or publishes a release: the release must exist (draft or published) before the job runs.
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+      - "start.ps1"   # the app starts the server with it on Windows
+      - "start.sh"    # ... and with this on Linux
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Pinned: Rust stable of 2026-11-27 and the Tauri CLI matching the tauri crate in Cargo.toml.
+  RUST_TOOLCHAIN: "1.100.1"
+  TAURI_CLI_VERSION: "2.13.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Desktop (static checks)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Config, versions, no remote URLs
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib, re, sys
+          root = pathlib.Path("desktop")
+          conf = json.loads((root / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          json.loads((root / "src-tauri/capabilities/default.json").read_text(encoding="utf-8"))
+          cargo = (root / "src-tauri/Cargo.toml").read_text(encoding="utf-8")
+          version = re.search(r'^version = "([^"]+)"', cargo, re.M).group(1)
+          problems = []
+          if conf["version"] != version:
+              problems.append(f"tauri.conf.json version {conf['version']} != Cargo.toml {version}")
+          for icon in conf["bundle"]["icon"]:
+              if not (root / "src-tauri" / icon).is_file():
+                  problems.append(f"missing icon {icon}")
+          if conf["bundle"].get("createUpdaterArtifacts") not in (False, None):
+              problems.append("the updater must stay off")
+          # The shell loads nothing from the network: no remote URL in the bundled page or the config.
+          remote = re.compile(r"https?://(?!localhost|127\.0\.0\.1|\[::1\]|ipc\.localhost|tauri\.localhost)[^\s\"')]+")
+          for path in [root / "src-tauri/tauri.conf.json", *sorted((root / "ui").glob("*"))]:
+              if path.suffix in {".html", ".js", ".css", ".json"}:
+                  for hit in remote.findall(path.read_text(encoding="utf-8")):
+                      problems.append(f"remote URL in {path}: {hit}")
+          for line in cargo.splitlines():
+              m = re.match(r'^([a-z0-9_-]+)\s*=\s*(\{.*version\s*=\s*)?"([^"]+)"', line)
+              if m and m.group(1) not in {"name", "version", "description", "license", "edition", "rust-version", "codegen-units", "opt-level"}:
+                  if not m.group(3).startswith("="):
+                      problems.append(f"dependency {m.group(1)} is not pinned exactly: {m.group(3)}")
+          if problems:
+              print("\n".join(problems))
+              sys.exit(1)
+          print(f"desktop {version}: config ok")
+          EOF
+
+  build:
+    name: Desktop (${{ matrix.label }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x64
+            bundles: msi,nsis
+          - os: ubuntu-22.04
+            label: linux-x64
+            bundles: appimage,deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file patchelf libssl-dev libxdo-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            xvfb dbus
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ${{ matrix.label }}
+          cache-bin: "false"
+
+      - name: Cache the Tauri CLI
+        id: tauri-cli
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-tauri
+            ~/.cargo/bin/cargo-tauri.exe
+          key: tauri-cli-${{ env.TAURI_CLI_VERSION }}-${{ runner.os }}-rust-${{ env.RUST_TOOLCHAIN }}
+
+      - name: Install the Tauri CLI
+        if: steps.tauri-cli.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --version "${TAURI_CLI_VERSION}" --locked
+
+      - name: Build installers
+        # NO_STRIP: linuxdeploy's bundled strip fails on some newer system libraries (AppImage only).
+        env:
+          NO_STRIP: "true"
+        run: cargo tauri build --ci --bundles ${{ matrix.bundles }}
+
+      - name: Unit tests
+        run: cargo test
+
+      # Starts the built app under Xvfb with a fake Studio (desktop/tests/fake_studio.py) and checks
+      # repo discovery, the server environment, app.log and the language. Not blocking yet: it has
+      # not run on a real runner so far.
+      - name: Smoke test (Linux, fake Studio)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          BIN="$PWD/target/release/cloudfree-studio"
+          [ -x "$BIN" ] || BIN="$(find "$PWD/target/release" -maxdepth 1 -type f -executable -iname '*cloudfree*' | head -n 1)"
+          bash ../tests/smoke_linux.sh "$BIN"
+
+      - name: Collect installers
+        id: collect
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          shopt -s nullglob
+          found=0
+          for f in target/release/bundle/msi/*.msi target/release/bundle/nsis/*.exe \
+                   target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb; do
+            name="$(basename "$f")"
+            name="${name// /-}"   # "Cloudfree Studio_2.0.0_…" -> "Cloudfree-Studio_2.0.0_…"
+            cp "$f" "$GITHUB_WORKSPACE/dist/$name"
+            found=$((found + 1))
+          done
+          if [ "$found" -eq 0 ]; then echo "::error::no installers were built"; exit 1; fi
+          (cd "$GITHUB_WORKSPACE/dist" && ls -l && sha256sum *)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+      # No Cargo.lock can be made on a developer Mac (no Rust there): this one can be committed later.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock-${{ matrix.label }}
+          path: desktop/src-tauri/Cargo.lock
+          if-no-files-found: warn
+
+  release:
+    name: Attach installers to the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload to the release of this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::There is no GitHub release for $TAG yet. Create it (draft or published), then re-run this job."
+            exit 1
+          fi
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

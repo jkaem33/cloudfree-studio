@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="only light">
+    <title>Cloudfree Studio</title>
+    <link rel="stylesheet" href="app.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main class="panel" aria-labelledby="title">
+      <img class="mark" src="mark.svg" alt="" width="56" height="56">
+      <h1 id="title" tabindex="-1">Cloudfree Studio</h1>
+      <div id="progress" class="progress" aria-hidden="true"><span></span></div>
+      <p id="detail" class="detail" role="status" aria-live="polite"></p>
+      <div id="actions" class="actions">
+        <button id="retry" type="button" class="primary" hidden></button>
+        <button id="choose" type="button" class="primary" hidden></button>
+        <button id="open-log" type="button" class="secondary" hidden></button>
+      </div>
+      <section id="log-box" class="log-box" hidden>
+        <h2 id="log-label" class="log-label"></h2>
+        <pre id="log" class="log" tabindex="0" aria-labelledby="log-label"></pre>
+      </section>
+    </main>
+  </body>
+</html>

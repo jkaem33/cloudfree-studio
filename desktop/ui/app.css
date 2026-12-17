@@ -1,0 +1,174 @@
+/* Start, error and first-run page of the desktop shell. Colours from DESIGN.md (light only).
+   Contrast: ink #1c1c1e and #3a3936 on white > 10:1; control outline #7f7c74 and focus #2f6bff
+   on white >= 3:1. No remote fonts: the system font stacks of DESIGN.md. */
+
+:root {
+  color-scheme: only light;
+  --paper: #ffffff;
+  --paper-inset: #f5f4f1;
+  --hairline: #e5e3dd;
+  --control-outline: #7f7c74;
+  --graphite: #1c1c1e;
+  --graphite-hover: #2e2e31;
+  --ink: #1c1c1e;
+  --ink-secondary: #3a3936;
+  --signal-blue: #2f6bff;
+  --focus: #2f6bff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; min-height: 100%; }
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 32px 24px;
+}
+
+.panel {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+}
+
+.mark { width: 56px; height: 56px; }
+
+h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.35;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+h1:focus { outline: none; }
+h1:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+
+.detail {
+  margin: 0;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.detail:empty { display: none; }
+
+.progress {
+  position: relative;
+  width: 160px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hairline);
+  overflow: hidden;
+}
+
+.progress[hidden] { display: none; }
+
+.progress span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--signal-blue);
+  animation: slide 1.4s ease-in-out infinite;
+}
+
+@keyframes slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress span { animation: none; width: 100%; opacity: 0.35; }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.actions:not(:has(button:not([hidden]))) { display: none; }
+
+button {
+  font: inherit;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+button[hidden] { display: none; }
+
+button.primary {
+  color: #ffffff;
+  background: var(--graphite);
+  border: 1px solid var(--graphite);
+}
+
+button.primary:hover { background: var(--graphite-hover); }
+
+button.secondary {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--control-outline);
+}
+
+button.secondary:hover { background: var(--paper-inset); }
+
+button:focus-visible,
+.log:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.log-box {
+  width: 100%;
+  text-align: start;
+}
+
+.log-box[hidden] { display: none; }
+
+.log-label {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.log {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--paper-inset);
+  color: var(--ink);
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-contrast: more) {
+  .progress { background: var(--control-outline); }
+  .log { border-color: var(--control-outline); }
+}

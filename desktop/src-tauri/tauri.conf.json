@@ -1,0 +1,44 @@
+{
+  "productName": "Cloudfree Studio",
+  "version": "2.0.0",
+  "identifier": "local.cloudfree.studio",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "nsis", "appimage", "deb"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Cloudfree Studio contributors",
+    "copyright": "Copyright 2026 jkaem33 and the Cloudfree Studio contributors",
+    "license": "Apache-2.0",
+    "category": "Productivity",
+    "shortDescription": "Private, offline AI studio",
+    "longDescription": "Desktop app for Cloudfree Studio: starts the local Studio server on this computer and shows it in its own window. Everything stays on this computer.",
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1"]
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    }
+  }
+}
