@@ -751,6 +751,8 @@ class LlamaCppBackend:
                     if final:
                         finished = True
                         finish = "length" if data.get("stop_type") == "limit" else "stop"
+                    if stop is not None and stop.is_set():
+                        break  # stopped while this event was on its way: drop it
                     if text or final:
                         yield Chunk(
                             text=text, tokens=tokens, tps=tps, prompt_tokens=prompt_tokens, finish_reason=finish,
@@ -775,11 +777,25 @@ class LlamaCppBackend:
         while not done.is_set():
             if stop.wait(0.1):
                 if not done.is_set():
+                    # On Linux, close() from another thread does not wake a blocking recv(); a socket
+                    # shutdown does. llama-server cancels the task when the client goes away.
+                    _shutdown_socket(resp)
                     try:
-                        resp.close()  # llama-server cancels the task when the client goes away
+                        resp.close()
                     except Exception:  # noqa: BLE001
                         pass
                 return
+
+
+def _shutdown_socket(resp: httpx.Response) -> None:
+    """Shut the response's socket down so a read blocked in another thread returns at once."""
+    try:
+        stream = resp.extensions.get("network_stream")
+        sock = stream.get_extra_info("socket") if stream is not None else None
+        if sock is not None:
+            sock.shutdown(socket.SHUT_RDWR)
+    except Exception:  # noqa: BLE001 - already closed, or a transport without a socket
+        pass
 
 
 # ---- Helpers -----------------------------------------------------------------------------
