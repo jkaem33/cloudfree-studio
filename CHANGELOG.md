@@ -1,8 +1,12 @@
 # Changelog
 
-Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions will follow [SemVer](https://semver.org/) once there are releases.
+Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
+
+## [1.0.0] – 2026-12-17
+
+First release, for Macs with Apple silicon.
 
 ### Added
 - **Two languages:** the interface, server messages and the Mac app are English by default; German can be chosen in Settings › Language / Sprache and applies at once. Texts Studio writes for you (chat titles, image descriptions, storyboard plans, night-shift ratings, export file names) follow the language; your own chats and prompts are never translated.
@@ -42,3 +46,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 ## Beginning (16 Dec 2026)
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
+
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v1.0.0
