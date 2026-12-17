@@ -28,7 +28,8 @@ APP=$!
 cleanup() {
   kill "$APP" 2>/dev/null || true
   pkill -f "$REPO/fake_studio.py" 2>/dev/null || true
-  pkill -f "$BIN" 2>/dev/null || true
+  # Anchored: this script's own command line contains "$BIN" too, an unanchored match would end it
+  pkill -f "^$BIN( |$)" 2>/dev/null || true
 }
 trap cleanup EXIT
 

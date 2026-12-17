@@ -106,11 +106,9 @@ jobs:
           done
 
   server-windows:
-    # Windows 10/11 x64. Blocking: ruff, the tests written for Windows (platform layer,
-    # sd.cpp engine and catalog, llama.cpp embeddings, each with its fake as a .cmd wrapper)
-    # and the real server start + shutdown. The rest of the suite (written on the Mac,
-    # POSIX-only parts skip themselves) runs too but does not block yet: it has never run on
-    # Windows before 2.0. Make it blocking once it is green (remove continue-on-error).
+    # Windows 10/11 x64: ruff, the tests written for Windows (platform layer, sd.cpp engine and
+    # catalog, llama.cpp embeddings, each with its fake as a .cmd wrapper), the real server start +
+    # shutdown, then the full suite (POSIX-only parts skip themselves with a reason). All blocking.
     name: Server (Windows, ruff, pytest)
     needs: changes
     if: needs.changes.outputs.server == 'true'
@@ -136,8 +134,7 @@ jobs:
         run: uv run pytest -q -rs tests/test_platform_support.py tests/test_platform_server.py tests/test_catalog_platforms.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_embedding_llamacpp.py
       - name: Real server start, features and shutdown (tests/ci_smoke.py)
         run: uv run python tests/ci_smoke.py --port 8899 --home "$env:RUNNER_TEMP\smoke-home" --expect-os windows
-      - name: Full suite (not blocking yet)
-        continue-on-error: true
+      - name: Full suite
         run: uv run pytest -q -rs
 
   web:
@@ -586,6 +583,9 @@ jobs:
         env:
           STUDIO_HOME: ${{ runner.temp }}\studio-home
         run: |
+          # Judge setup.ps1 only by its exit codes: with 'Stop', Windows PowerShell 5.1 ends the step on the
+          # first stderr line of a child process (here the expected "unknown model id" message).
+          $ErrorActionPreference = 'Continue'
           powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Help
           if ($LASTEXITCODE -ne 0) { throw '-Help failed' }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Models none *> setup.log

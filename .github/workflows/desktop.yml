@@ -132,11 +132,9 @@ jobs:
         run: cargo test --locked
 
       # Starts the built app under Xvfb with a fake Studio (desktop/tests/fake_studio.py) and checks
-      # repo discovery, the server environment, app.log and the language. Not blocking yet: it has
-      # not run on a real runner so far.
+      # repo discovery, the server environment, app.log and the language.
       - name: Smoke test (Linux, fake Studio)
         if: runner.os == 'Linux'
-        continue-on-error: true
         timeout-minutes: 5
         run: |
           BIN="$PWD/target/release/cloudfree-studio"

@@ -171,7 +171,7 @@ def suffix(done, total, speed, eta=""):
 
 def die_hard():
     if os.name == "nt":
-        os._exit(0xC0000005)
+        os._exit(-1073741819)   # 0xC0000005 (access violation); os._exit takes a signed int
     os.kill(os.getpid(), signal.SIGKILL)
 
 

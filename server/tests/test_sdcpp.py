@@ -772,6 +772,21 @@ def test_image_job_through_the_api(make_app, sd, settings, log):
         assert not (settings.jobs_file.parent / "waerme.json").exists()
 
 
+def _rmtree_retry(path: Path, seconds: float = 10.0) -> None:
+    """rmtree that waits for Windows to release a file (Defender scans freshly written files)."""
+    import time
+
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            shutil.rmtree(path)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.25)
+
+
 def test_upscale_job_finishes_without_image_model_through_the_queue(make_app, sd, settings, cat):
     """The queue asks blocking() with the job kind: an upscale needs no image model."""
     from fastapi.testclient import TestClient
@@ -792,7 +807,7 @@ def test_upscale_job_finishes_without_image_model_through_the_queue(make_app, sd
 
         job = wait_for(lambda: finished(jid), timeout=20)
         assert job["state"] == "fertig", job
-        shutil.rmtree(settings.models_dir / "sdcpp" / "tiny-z")
+        _rmtree_retry(settings.models_dir / "sdcpp" / "tiny-z")
         assert sd.check().blocking("final") is not None  # images: blocked
         r = c.post(f"/api/images/{job['image_id']}/hochskalieren", json={"faktor": 4})
         assert r.status_code in (200, 201), r.text
