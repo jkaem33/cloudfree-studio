@@ -7,9 +7,13 @@
 - PDF (text, no scans), TXT and Markdown are read. As in the chat, PDFs are read by a
   separate process with a time limit (`dokumente.extract_isolated`).
 - The text is split into chunks of about `CHUNK_TARGET` characters (PDF with page, text
-  with line) and turned into vectors with Qwen3-Embedding-0.6B (8 bit, own process,
-  ~2.4 GB, MLX only for now; lab 2026-12-16: 6/6 German questions at rank 1). The index lives
-  in `<knowledge>/index/` (per file a .json with the chunks and a .npy, 0600).
+  with line) and turned into vectors with Qwen3-Embedding-0.6B (own process). On a Mac with
+  Apple silicon: MLX, 8 bit, ~2.4 GB (lab 2026-12-16: 6/6 German questions at rank 1).
+  On Windows and Linux: the GGUF Q8_0 on its own `llama-server --embedding`
+  (`embedding_llamacpp`, ~1.5 GB). `create_embed_backend` makes the choice
+  (`STUDIO_EMBED_BACKEND=auto|mlx|llamacpp`). The index lives in `<knowledge>/index/`
+  (per file a .json with the chunks and a .npy, 0600); each file records the model that
+  embedded it (`model`), and a file of another model is embedded again at the next scan.
 - Indexing only happens when idle (`idle.py`), file by file; changed files (size or
   modification time) are indexed again, deleted ones drop out.
 - In the chat Studio searches the best chunks for the question (cosine, at least
@@ -35,7 +39,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Protocol
 
 from .documents import (
     EXTRACT_TIMEOUT,
@@ -46,7 +50,7 @@ from .documents import (
     clean_text,
     extract_isolated,
 )
-from . import i18n
+from . import i18n, platform_support
 from .helper import HelperError, HelperService, SubprocessHelper, _with_detail
 from .i18n import msg
 from .idle import POLL_SECONDS, IdleGate, Waker, watch
@@ -97,6 +101,10 @@ i18n.register({
         "en": "Cloudfree Studio does not share the media library and system data under “Library” (iCloud Drive it does).",
         "de": "Die Mediathek und Systemdaten unter „Library“ gibt Cloudfree Studio nicht frei (iCloud Drive schon).",
     },
+    "wissen.appdata": {
+        "en": "Cloudfree Studio does not share program data under “AppData”.",
+        "de": "Programmdaten unter „AppData“ gibt Cloudfree Studio nicht frei.",
+    },
     "wissen.own_data": {
         "en": "These are Cloudfree Studio's own data or models. They do not belong in the knowledge.",
         "de": "Das sind eigene Daten oder Modelle von Cloudfree Studio. Die gehören nicht ins Wissen.",
@@ -120,6 +128,10 @@ i18n.register({
         "en": "Under “Library” Cloudfree Studio only shows iCloud Drive.",
         "de": "Unter „Library“ zeigt Cloudfree Studio nur iCloud Drive.",
     },
+    "wissen.browse_appdata": {
+        "en": "Cloudfree Studio does not show program data under “AppData”.",
+        "de": "Programmdaten unter „AppData“ zeigt Cloudfree Studio nicht.",
+    },
     "wissen.browse_own_data": {
         "en": "These are Cloudfree Studio's own data or models.",
         "de": "Das sind eigene Daten oder Modelle von Cloudfree Studio.",
@@ -127,6 +139,10 @@ i18n.register({
     "wissen.no_access": {
         "en": "Cloudfree Studio may not access this folder. Allow it in System Settings under Privacy & Security.",
         "de": "Auf diesen Ordner darf Cloudfree Studio nicht zugreifen. Erlaube es in den Systemeinstellungen unter Datenschutz.",
+    },
+    "wissen.no_access_other": {
+        "en": "Cloudfree Studio may not access this folder: your user account has no permission to read it.",
+        "de": "Auf diesen Ordner darf Cloudfree Studio nicht zugreifen: Dein Benutzerkonto darf ihn nicht lesen.",
     },
     "wissen.unreadable_folder": {"en": "The folder could not be read.", "de": "Der Ordner ließ sich nicht lesen."},
     "wissen.home_folder": {"en": "Home folder", "de": "Benutzerordner"},
@@ -172,6 +188,14 @@ i18n.register({
 
 EMBED_MODEL_FOLDER = "Qwen3-Embedding-0.6B-8bit"
 EMBED_NAME = "Qwen3 Embedding 0.6B"
+# GGUF on llama.cpp (Windows, Linux): own folder, own name (its vectors differ slightly from
+# the MLX ones, so an index of the other backend is embedded again)
+EMBED_GGUF_FOLDER = "Qwen3-Embedding-0.6B-GGUF"
+EMBED_GGUF_NAME = "Qwen3 Embedding 0.6B (GGUF)"
+EMBED_BACKEND_ENV = "STUDIO_EMBED_BACKEND"
+EMBED_BACKENDS = ("auto", "mlx", "llamacpp")
+# embedding_support() stats files: answers are reused this long (it runs on every /api/status)
+SUPPORT_CACHE_SECONDS = 5.0
 # lab: footprint 2.4 GB with batches of 16 × 512 tokens; plus reserve
 EMBED_MEMORY_BYTES = int(3.5 * 1024**3)
 EMBED_IDLE_SECONDS = 120.0
@@ -185,6 +209,10 @@ FILE_MAX_CHARS = 1_000_000
 MAX_FILES_PER_FOLDER = 5000
 MAX_FOLDERS = 20
 SKIP_DIRS = {"node_modules", "__pycache__", "venv", "site-packages", "Library", "Photos Library.photoslibrary"}
+# Windows: program data in the home folder (like ~/Library on the Mac)
+APPDATA = "AppData"
+# Windows file attributes: hidden or system files and folders are left out like dot files
+_WIN_HIDDEN = 0x2 | 0x4
 CHUNK_TARGET = 900
 CHUNK_MAX = 1400
 CHUNK_OVERLAP = 150
@@ -217,6 +245,16 @@ LOCAL_NAMES = {
     "Movies": "Filme",
     "Music": "Musik",
     "Public": "Öffentlich",
+}
+# … and how the German Windows Explorer shows them (Linux keeps the table above, as before 2.0;
+# XDG user folders of a German Linux already have German names on disk, e.g. ~/Dokumente).
+LOCAL_NAMES_WINDOWS = {
+    "Documents": "Dokumente",
+    "Desktop": "Desktop",
+    "Downloads": "Downloads",
+    "Pictures": "Bilder",
+    "Videos": "Videos",
+    "Music": "Musik",
 }
 
 
@@ -262,10 +300,33 @@ def reason_text(stored: Any) -> Any:
 
 
 # ---- Embedding model (own process) ----------------------------------------------------------
+class EmbeddingBackend(Protocol):
+    """What `HelperService.call("embed", ...)` and the index use (MLX worker or llama-server)."""
+
+    backend_id: str  # "mlx" | "llamacpp"
+    model_name: str  # stored in the index ("model"); another name = embed again
+    model_dir: Path
+    memory_bytes: int  # for the "small may run in parallel" memory gate
+
+    @property
+    def loaded(self) -> bool: ...
+    def load(self) -> None: ...
+    def embed(self, texts: list[str], query: bool = False) -> Any: ...  # (n, d) float32, L2-normalised
+    def unload(self) -> None: ...
+    def pids(self) -> list[int]: ...
+
+
 class SubprocessEmbedder(SubprocessHelper):
-    """Talks to `embedding_worker`; `embed` returns an (n, d) matrix (float32, normalized)."""
+    """Talks to `embedding_worker` (MLX); `embed` returns an (n, d) matrix (float32, normalized)."""
 
     MSG_PREFIX = "embedding"
+    backend_id = "mlx"
+    model_name = EMBED_NAME
+    memory_bytes = EMBED_MEMORY_BYTES
+
+    def pids(self) -> list[int]:
+        proc = self.proc
+        return [proc.pid] if proc is not None and proc.poll() is None else []
 
     def __init__(self, model_dir: Path, argv: list[str] | None = None, env: dict[str, str] | None = None) -> None:
         import sys
@@ -287,15 +348,180 @@ class SubprocessEmbedder(SubprocessHelper):
         return arr.reshape(n, d).astype(np.float32)
 
 
+def embed_backend_choice() -> str:
+    """`STUDIO_EMBED_BACKEND`: "auto" (default), "mlx" or "llamacpp"."""
+    raw = (os.environ.get(EMBED_BACKEND_ENV) or "").strip().lower()
+    if raw and raw not in EMBED_BACKENDS:
+        log.warning("%s=%r is unknown; using auto", EMBED_BACKEND_ENV, raw)
+        return "auto"
+    return raw or "auto"
+
+
+def _gguf_file(path: Path) -> Path | None:
+    from .llm_llamacpp import find_gguf
+
+    try:
+        return find_gguf(path)[0]
+    except OSError:
+        return None
+
+
+def _is_mlx_folder(path: Path) -> bool:
+    """An MLX model folder (the Mac case): a folder without a GGUF file in it."""
+    try:
+        return path.is_dir() and _gguf_file(path) is None
+    except OSError:
+        return False
+
+
+def _llama_server_finder(settings: Any) -> Callable[[], Path | None]:
+    from .llm_llamacpp import find_llama_server
+
+    def find() -> Path | None:
+        return find_llama_server(settings.engine_root, os.environ.get("STUDIO_LLAMA_SERVER") or None)
+
+    return find
+
+
+def _embed_gpu_layers() -> int:
+    """`STUDIO_EMBED_GPU_LAYERS`, else `STUDIO_LLAMA_GPU_LAYERS`, else all layers on the GPU."""
+    from .llm_llamacpp import GPU_LAYERS_ALL
+
+    for name in ("STUDIO_EMBED_GPU_LAYERS", "STUDIO_LLAMA_GPU_LAYERS"):
+        raw = (os.environ.get(name) or "").strip().lower()
+        if not raw:
+            continue
+        if raw in ("all", "max"):
+            return GPU_LAYERS_ALL
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            log.warning("%s=%r is not a number; using all layers", name, raw)
+    return GPU_LAYERS_ALL
+
+
+def gguf_model_name(model_file: Path) -> str:
+    """Name of a GGUF embedding model in the index: the catalog model by name, others by file."""
+    if model_file.name.lower().startswith("qwen3-embedding-0.6b"):
+        return EMBED_GGUF_NAME
+    return f"{model_file.stem} (GGUF)"
+
+
+def create_embed_backend(settings: Any, folder: Path | None = None) -> EmbeddingBackend | None:
+    """The embedding backend for this computer, or None (no model installed).
+
+    `STUDIO_EMBED_BACKEND` forces "mlx" or "llamacpp". Otherwise: on a Mac with Apple
+    silicon an MLX folder (`folder`, else `<models>/Qwen3-Embedding-0.6B-8bit`) gives the
+    MLX worker, exactly as before 2.0. Else a GGUF folder (`folder`, else
+    `<models>/Qwen3-Embedding-0.6B-GGUF`) gives an own llama-server. The server binary is
+    looked up again at loading, so an engine installed later works without a restart.
+    """
+    choice = embed_backend_choice()
+    models_dir = Path(settings.models_dir)
+    mlx_dir = Path(folder) if folder is not None else models_dir / EMBED_MODEL_FOLDER
+    gguf_dir = Path(folder) if folder is not None else models_dir / EMBED_GGUF_FOLDER
+    if choice != "llamacpp" and (choice == "mlx" or platform_support.mlx_supported()) and _is_mlx_folder(mlx_dir):
+        return SubprocessEmbedder(mlx_dir)
+    if choice != "mlx":
+        model_file = _gguf_file(gguf_dir)
+        if model_file is not None:
+            from .embedding_llamacpp import LlamaCppEmbedder
+
+            finder = _llama_server_finder(settings)
+            return LlamaCppEmbedder(
+                gguf_dir,
+                server_bin=finder(),
+                server_finder=finder,
+                run_dir=Path(settings.work_dir),
+                gpu_layers=_embed_gpu_layers(),
+                model_name=gguf_model_name(model_file),
+            )
+    return None
+
+
+_SUPPORT_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_SUPPORT_LOCK = threading.Lock()
+
+
+def embedding_support(settings: Any, max_age: float = SUPPORT_CACHE_SECONDS) -> dict[str, Any]:
+    """Can this computer have knowledge, and what is missing? Only stats files (no subprocess).
+
+    {"supported", "backend": "mlx"|"llamacpp"|None, "model_installed", "engine_installed",
+     "reason": None|"platform"|"model_missing"|"engine_missing"}. The same choice as
+    `create_embed_backend`: MLX on a Mac with Apple silicon (unless only the GGUF model is
+    installed there), llama.cpp everywhere else.
+    """
+    choice = embed_backend_choice()
+    key = (
+        str(settings.models_dir), str(settings.engine_root), choice, os.environ.get("STUDIO_LLAMA_SERVER") or "",
+        platform_support.os_name(), platform_support.mlx_supported(),
+    )
+    now = time.monotonic()
+    with _SUPPORT_LOCK:
+        hit = _SUPPORT_CACHE.get(key)
+        if hit is not None and now - hit[0] < max_age:
+            return dict(hit[1])
+    result = _embedding_support(settings, choice)
+    with _SUPPORT_LOCK:
+        _SUPPORT_CACHE.clear()
+        _SUPPORT_CACHE[key] = (now, result)
+    return dict(result)
+
+
+def _embedding_support(settings: Any, choice: str) -> dict[str, Any]:
+    models_dir = Path(settings.models_dir)
+    mlx_ok = platform_support.mlx_supported()
+    mlx_installed = _is_mlx_folder(models_dir / EMBED_MODEL_FOLDER)
+    gguf_installed = _gguf_file(models_dir / EMBED_GGUF_FOLDER) is not None
+    use_mlx = choice == "mlx" or (choice == "auto" and mlx_ok and (mlx_installed or not gguf_installed))
+    if use_mlx:
+        if not mlx_ok:
+            return {"supported": False, "backend": "mlx", "model_installed": mlx_installed,
+                    "engine_installed": False, "reason": "platform"}
+        return {"supported": True, "backend": "mlx", "model_installed": mlx_installed, "engine_installed": True,
+                "reason": None if mlx_installed else "model_missing"}
+    if platform_support.os_name() not in ("macos", "linux", "windows"):
+        return {"supported": False, "backend": None, "model_installed": gguf_installed,
+                "engine_installed": False, "reason": "platform"}
+    try:
+        engine_installed = _llama_server_finder(settings)() is not None
+    except OSError:
+        engine_installed = False
+    reason = None if gguf_installed and engine_installed else ("model_missing" if not gguf_installed else "engine_missing")
+    return {"supported": True, "backend": "llamacpp", "model_installed": gguf_installed,
+            "engine_installed": engine_installed, "reason": reason}
+
+
 # ---- Folders ----------------------------------------------------------------------------------
 def _hidden(part: str) -> bool:
     return part.startswith(".")
 
 
+def _win_hidden(path: Path | str) -> bool:
+    """Windows: a file or folder with the "hidden" or "system" attribute, or a junction
+    (the old `Application Data` links in the home folder). Always False elsewhere."""
+    if not platform_support.IS_WINDOWS:
+        return False
+    try:
+        st = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return False
+    if getattr(st, "st_file_attributes", 0) & _WIN_HIDDEN:
+        return True
+    try:
+        return bool(os.path.isjunction(path))
+    except (AttributeError, OSError):
+        return False
+
+
 def _fold(path: Path | str) -> str:
-    """Comparison key: APFS ignores case and NFC/NFD, but `resolve()` keeps the spelling of
-    the input (`~/library` is the same as `~/Library`)."""
-    return unicodedata.normalize("NFC", str(path)).casefold().rstrip("/") or "/"
+    """Comparison key: APFS and NTFS ignore case and NFC/NFD, but `resolve()` keeps the
+    spelling of the input (`~/library` is the same as `~/Library`). Windows paths are
+    compared with "/" as the separator (`C:\\Users\\x` -> `c:/users/x`)."""
+    text = str(path)
+    if os.sep != "/":
+        text = text.replace(os.sep, "/")
+    return unicodedata.normalize("NFC", text).casefold().rstrip("/") or "/"
 
 
 def _within(path: Path, base: Path) -> bool:
@@ -339,10 +565,11 @@ class Folders:
         if not _within(path, root):
             return str(path)
         parts = list(_rel_parts(path, root))
+        local = LOCAL_NAMES_WINDOWS if platform_support.IS_WINDOWS else LOCAL_NAMES
         if tuple(x.casefold() for x in parts[:3]) == tuple(x.casefold() for x in ICLOUD.parts):
             parts = ["iCloud Drive", *parts[3:]]
         elif parts and i18n.current_lang() == "de":
-            for name, shown in LOCAL_NAMES.items():
+            for name, shown in local.items():
                 if parts[0].casefold() == name.casefold():
                     parts[0] = shown
                     break
@@ -369,6 +596,23 @@ class Folders:
         root = self._root()
         return _within(path, root / "Library") and not _within(path, root / ICLOUD)
 
+    def _is_appdata(self, path: Path) -> bool:
+        """Windows: below ~/AppData (program data, the sibling of ~/Library)."""
+        return platform_support.IS_WINDOWS and _within(path, self._root() / APPDATA)
+
+    def _is_hidden_below(self, path: Path, root: Path) -> bool:
+        """A hidden part between the home folder and `path` (dot names; on Windows also the attribute)."""
+        parts = _rel_parts(path, root)
+        if any(_hidden(part) for part in parts):
+            return True
+        if platform_support.IS_WINDOWS:
+            current = root
+            for part in parts:
+                current = current / part
+                if _win_hidden(current):
+                    return True
+        return False
+
     def check(self, raw: str) -> Path:
         """Check a path: folder below the home folder, not hidden, not Studio's data."""
         text = (raw or "").strip()
@@ -388,10 +632,12 @@ class Folders:
             raise _err(422, "wissen.whole_home")
         if not _within(p, root):
             raise _err(422, "wissen.outside_home")
-        if any(_hidden(part) for part in _rel_parts(p, root)):
+        if self._is_hidden_below(p, root):
             raise _err(422, "wissen.hidden")
         if self._is_library(p):
             raise _err(422, "wissen.library")
+        if self._is_appdata(p):
+            raise _err(422, "wissen.appdata")
         if self.is_excluded(p):
             raise _err(422, "wissen.own_data")
         return p
@@ -442,10 +688,12 @@ class Folders:
         if not at_root:
             # as when sharing: nothing hidden (~/.ssh), nothing under Library except iCloud Drive,
             # not Studio's own data
-            if any(_hidden(part) for part in _rel_parts(p, root)):
+            if self._is_hidden_below(p, root):
                 raise _err(422, "wissen.browse_hidden")
             if self._is_library(p):
                 raise _err(422, "wissen.browse_library")
+            if self._is_appdata(p):
+                raise _err(422, "wissen.browse_appdata")
             if self.is_excluded(p):
                 raise _err(422, "wissen.browse_own_data")
         if not p.is_dir():
@@ -459,11 +707,15 @@ class Folders:
                     child = Path(e.path)
                     if at_root and e.name.casefold() == "library":
                         continue
+                    if platform_support.IS_WINDOWS and (
+                        (at_root and e.name.casefold() == APPDATA.casefold()) or _win_hidden(child)
+                    ):
+                        continue
                     if self.is_excluded(child):
                         continue
                     entries.append({"name": self.label(child), "pfad": str(child)})
         except PermissionError:
-            raise _err(403, "wissen.no_access") from None
+            raise _err(403, "wissen.no_access" if platform_support.IS_MACOS else "wissen.no_access_other") from None
         except OSError:
             raise _err(422, "wissen.unreadable_folder") from None
         entries.sort(key=lambda x: x["name"].casefold())
@@ -492,6 +744,15 @@ class Folders:
     def shortcuts(self) -> list[dict[str, str]]:
         root = self._root()
         out = []
+        if not platform_support.IS_MACOS:
+            # Windows: the standard folders (Explorer names); Linux: the XDG user folders
+            # (`~/.config/user-dirs.dirs`, already localised on disk, e.g. ~/Dokumente)
+            folders = _linux_user_dirs(root) if platform_support.IS_LINUX else {}
+            for key, rel in (("DOCUMENTS", "Documents"), ("DESKTOP", "Desktop"), ("DOWNLOAD", "Downloads")):
+                p = folders.get(key) or root / rel
+                if p.is_dir() and _within(p, root) and _fold(p) != _fold(root):
+                    out.append({"name": self.label(p), "pfad": str(p)})
+            return out
         for name, rel in (
             (msg("wissen.shortcut.documents"), "Documents"),
             (msg("wissen.shortcut.desktop"), "Desktop"),
@@ -502,6 +763,28 @@ class Folders:
             if p.is_dir():
                 out.append({"name": name, "pfad": str(p)})
         return out
+
+
+def _linux_user_dirs(root: Path) -> dict[str, Path]:
+    """XDG user folders from `~/.config/user-dirs.dirs` (`XDG_DOCUMENTS_DIR="$HOME/Dokumente"`)."""
+    out: dict[str, Path] = {}
+    try:
+        text = (root / ".config" / "user-dirs.dirs").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return out
+    for line in text.splitlines():
+        m = re.match(r'^\s*XDG_([A-Z]+)_DIR\s*=\s*"(.*)"\s*$', line)
+        if not m:
+            continue
+        value = m.group(2)
+        if value.startswith("$HOME/"):
+            path = root / value[len("$HOME/"):]
+        elif value.startswith("/"):
+            path = Path(value)
+        else:
+            continue
+        out[m.group(1)] = path
+    return out
 
 
 # ---- Reading and splitting text -----------------------------------------------------------------
@@ -635,6 +918,11 @@ def render_passages(passages: list[dict[str, Any]]) -> str:
 
 
 # ---- Index ------------------------------------------------------------------------------------
+def index_model(head: dict[str, Any]) -> str:
+    """Model that embedded an index entry (entries without the key are from the MLX model)."""
+    return str(head.get("model") or EMBED_NAME)
+
+
 def file_key(path: Path) -> str:
     return hashlib.sha1(str(path).encode("utf-8")).hexdigest()[:24]
 
@@ -654,8 +942,9 @@ class WissenIndex:
         self.entries: dict[str, dict[str, Any]] = {}
         self._loaded = False
         self._lock = threading.Lock()
-        # (matrix float16 (n, d), key per row, row in the file)
+        # (matrix float16 (n, d), key per row, row in the file) for the model in _matrix_model
         self._matrix: tuple[Any, list[str], Any] | None = None
+        self._matrix_model: str | None = None
 
     @staticmethod
     def _head(meta: dict[str, Any]) -> dict[str, Any]:
@@ -742,8 +1031,8 @@ class WissenIndex:
             "errors": sum(1 for e in entries if e.get("fehler")),
         }
 
-    def _build_matrix(self) -> tuple[Any, list[str], Any] | None:
-        """All vectors as one float16 matrix (in the thread, under the lock)."""
+    def _build_matrix(self, model: str | None = None) -> tuple[Any, list[str], Any] | None:
+        """All vectors (of `model`, if given) as one float16 matrix (in the thread, under the lock)."""
         import numpy as np
 
         parts = []
@@ -753,6 +1042,8 @@ class WissenIndex:
             n = int(head.get("n_chunks") or 0)
             if not n or head.get("fehler"):
                 continue
+            if model is not None and index_model(head) != model:
+                continue  # vectors of another model are not comparable (embedded again soon)
             try:
                 vec = np.load(self.dir / f"{key}.npy", allow_pickle=False)
             except (OSError, ValueError):
@@ -777,7 +1068,8 @@ class WissenIndex:
         chunks = (meta or {}).get("chunks") or []
         return chunks[i] if 0 <= i < len(chunks) and isinstance(chunks[i], dict) else None
 
-    def top(self, query: Any, k: int = TOP_K, min_score: float | None = None) -> list[dict[str, Any]]:
+    def top(self, query: Any, k: int = TOP_K, min_score: float | None = None, model: str | None = None) -> list[dict[str, Any]]:
+        """Best chunks for a query vector; with `model` only files embedded by that model."""
         import numpy as np
 
         if min_score is None:
@@ -785,8 +1077,9 @@ class WissenIndex:
 
         self.ensure_loaded()
         with self._lock:
-            if self._matrix is None:
-                self._matrix = self._build_matrix()
+            if self._matrix is None or self._matrix_model != model:
+                self._matrix = self._build_matrix(model)
+                self._matrix_model = model
             if self._matrix is None:
                 return []
             mat, keys, rows = self._matrix
@@ -877,11 +1170,22 @@ class Wissen:
         # `todo.pop` on None).
         self._rescan = False
         self._next_scan = 0.0
+        # model of the last scan: another backend (model installed, removed) means a new scan
+        self._scanned_model: str | None = None
         self.waker = Waker()
 
     @property
     def available(self) -> bool:
         return self.service is not None and self.service.available
+
+    @property
+    def embed_backend(self) -> Any:
+        return getattr(self.service, "backend", None) if self.service is not None else None
+
+    @property
+    def embed_model_name(self) -> str:
+        """Name the index stores per file (`model`); the MLX name if the backend tells none."""
+        return str(getattr(self.embed_backend, "model_name", None) or EMBED_NAME)
 
     def wake(self, rescan: bool = False) -> None:
         if rescan:
@@ -911,7 +1215,8 @@ class Wissen:
             "folders": len(self.folders.items),
             "pending": len(self.todo) if self.todo is not None else None,
             **stats,
-            "model": self.service.name if self.service is not None else None,
+            "model": (getattr(self.embed_backend, "model_name", None) or self.service.name) if self.service is not None else None,
+            "backend": getattr(self.embed_backend, "backend_id", None),
         }
 
     def folders_view(self) -> list[dict[str, Any]]:
@@ -959,7 +1264,8 @@ class Wissen:
 
     # ---- Scanning the folders (in a thread) -----------------------------------------------------
     def scan(self) -> tuple[list[dict[str, Any]], list[str]]:
-        """(files to index, keys to remove)."""
+        """(files to index, keys to remove). Files embedded by another model are indexed again."""
+        model = self.embed_model_name
         entries = self.index.snapshot()
         seen: set[str] = set()
         todo: list[dict[str, Any]] = []
@@ -976,10 +1282,10 @@ class Wissen:
                 dirnames[:] = sorted(
                     n for n in dirnames
                     if not _hidden(n) and n not in SKIP_DIRS and not n.endswith((".app", ".photoslibrary", ".bundle"))
-                    and not self.folders.is_excluded(d / n)
+                    and not self.folders.is_excluded(d / n) and not _win_hidden(d / n)
                 )
                 for name in sorted(filenames):
-                    if _hidden(name):
+                    if _hidden(name) or _win_hidden(d / name):
                         continue
                     kind = SUFFIXES.get(os.path.splitext(name)[1].lower())
                     if kind is None:
@@ -1005,6 +1311,7 @@ class Wissen:
                         and old.get("size") == st.st_size
                         and old.get("ordner") == item["id"]
                         and bool(old.get("dataless")) == dataless
+                        and (old.get("fehler") or not old.get("n_chunks") or index_model(old) == model)
                     ):
                         continue
                     todo.append({
@@ -1062,8 +1369,13 @@ class Wissen:
         if reason:
             self._set("wartet", reason)
             return self.poll_seconds
+        model = self.embed_model_name
+        if model != self._scanned_model:
+            # another embedding model: files of the old one are embedded again (scan)
+            self.todo = None
         now = time.monotonic()
         if self.todo is None or (not self.todo and now >= self._next_scan):
+            self._scanned_model = model
             self._set("prueft", None, None)
             todo, gone = await asyncio.to_thread(self.scan)
             if gone:
@@ -1160,6 +1472,7 @@ class Wissen:
         import numpy as np
 
         assert self.service is not None
+        model = self.embed_model_name
         stop = threading.Event()
         # batches already embedded stay on the entry: after a stop it continues there instead
         # of computing a large file from the start in every idle gap.
@@ -1178,7 +1491,7 @@ class Wissen:
             return False
         item.pop("_progress", None)
         vectors = np.concatenate(parts, axis=0)
-        meta = {**base, "chunks": chunks, "model": EMBED_NAME, "dims": int(vectors.shape[1]), "indexed_at": now_iso()}
+        meta = {**base, "chunks": chunks, "model": model, "dims": int(vectors.shape[1]), "indexed_at": now_iso()}
         await asyncio.to_thread(self.index.put, item["key"], meta, vectors)
         return True
 
@@ -1209,7 +1522,7 @@ class Wissen:
             vec = await self.service.call("embed", [q], True)
         except HelperError as exc:
             raise _err(503, "wissen.search_failed", error=str(exc)) from exc
-        hits = await asyncio.to_thread(self.index.top, vec[0], k)
+        hits = await asyncio.to_thread(self.index.top, vec[0], k, None, self.embed_model_name)
         return hits
 
 

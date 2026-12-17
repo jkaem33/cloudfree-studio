@@ -12,21 +12,36 @@ starts llama-server with a filtered environment. Keys (all optional):
 - model_path_override: /props reports this model path (a "foreign" server)
 - ignore_term: ignore SIGTERM (Studio must escalate to SIGKILL)
 - log: path of a JSON-lines file; every request and the start is appended there
+- embed_dims: length of the embedding vectors (default 1024)
+- embed_delay: seconds before an embedding answer
+- embed_fail: answer /v1/embeddings and /embedding with HTTP 500 and this message
+- embed_crash: exit the whole process (code 3) on the next embedding request
+- add_bos / add_eos: /tokenize with `add_special` adds BOS / EOS (default: neither, like
+  a GGUF without `add_eos_token`)
 
 Implements: GET /health, GET /props, POST /apply-template (ChatML like Qwen, honours
 `chat_template_kwargs.enable_thinking` and `tools`), POST /completion (SSE with
 `stream: true`, `n_predict` limit -> stop_type "limit", context size check,
 `multimodal_data` must match the media markers). Every route but /health needs
 `Authorization: Bearer $LLAMA_API_KEY`.
+
+With `--embedding` (embedding server, see `studio_server.embedding_llamacpp`):
+POST /tokenize (`add_special`, `parse_special`; a word = a token), POST /v1/embeddings and
+POST /embedding (strings or lists of token ids; a bag of the tokens, deliberately NOT
+normalised; inputs longer than `-ub` (default 512) are refused like the real server).
+Without `--embedding` both embedding routes answer 501 like the real server. The log
+records only counts, never text.
 """
 
 import json
 import os
+import re
 import signal
 import socketserver
 import sys
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -65,6 +80,46 @@ def arg(name, default=None):
         if i + 1 < len(argv):
             return argv[i + 1]
     return default
+
+
+# Token ids of the fake tokenizer (the Qwen3 values, so logs look familiar)
+BOS_ID = 151642
+EOS_ID = 151643
+SPECIAL = {"<|endoftext|>": EOS_ID, "<|im_start|>": 151644, "<|im_end|>": 151645}
+_SPECIAL_RE = re.compile("(" + "|".join(re.escape(t) for t in SPECIAL) + ")")
+
+
+def embedding_mode():
+    return "--embedding" in sys.argv[1:] or "--embeddings" in sys.argv[1:]
+
+
+def fake_tokenize(text, add_special=False, parse_special=True):
+    """A word or a punctuation mark = one token (id from a hash). Special tokens only with parse_special."""
+    ids = []
+    pieces = _SPECIAL_RE.split(text) if parse_special else [text]
+    for piece in pieces:
+        if parse_special and piece in SPECIAL:
+            ids.append(SPECIAL[piece])
+            continue
+        for word in re.findall(r"\w+|[^\w\s]", piece):
+            ids.append(1000 + zlib.crc32(word.lower().encode("utf-8")) % 100000)
+    if add_special:
+        if CONFIG.get("add_bos"):
+            ids.insert(0, BOS_ID)
+        if CONFIG.get("add_eos"):
+            ids.append(EOS_ID)
+    return ids
+
+
+def fake_vector(tokens, dims):
+    """Bag of the (non-special) tokens, scaled by 3 so that the client has to normalise."""
+    v = [0.0] * dims
+    for t in tokens:
+        if t not in (BOS_ID, EOS_ID):
+            v[t % dims] += 3.0
+    if not any(v):
+        v[0] = 3.0
+    return v
 
 
 def log(event):
@@ -112,6 +167,8 @@ class Handler(BaseHTTPRequestHandler):
                 "model_path": CONFIG.get("model_path_override") or arg("-m"),
                 "n_ctx": int(arg("-c", "4096")),
                 "modalities": {"vision": arg("--mmproj") is not None},
+                "bos_token": "<|endoftext|>",
+                "eos_token": "<|endoftext|>",
             })
         self._json(404, {"error": {"code": 404, "message": "File Not Found", "type": "not_found_error"}})
 
@@ -119,12 +176,69 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         body = self._body()
+        if self.path in ("/tokenize", "/v1/embeddings", "/embedding", "/embeddings"):
+            return self._embedding_routes(body)
         log({"path": self.path, "body": body})
         if self.path == "/apply-template":
             return self._apply_template(body)
         if self.path == "/completion":
             return self._completion(body)
         self._json(404, {"error": {"code": 404, "message": "File Not Found", "type": "not_found_error"}})
+
+    def _embedding_routes(self, body):
+        if self.path == "/tokenize":
+            content = body.get("content")
+            tokens = fake_tokenize(str(content or ""), bool(body.get("add_special", False)), bool(body.get("parse_special", True)))
+            log({"path": self.path, "n_tokens": len(tokens), "add_special": bool(body.get("add_special", False)),
+                 "parse_special": bool(body.get("parse_special", True))})
+            return self._json(200, {"tokens": tokens})
+        if not embedding_mode():
+            log({"path": self.path, "refused": "no --embedding"})
+            return self._json(501, {"error": {"code": 501, "type": "not_supported_error",
+                                              "message": "This server does not support embeddings. Start it with `--embeddings`"}})
+        oai = self.path == "/v1/embeddings"
+        prompt = body.get("input") if "input" in body else body.get("content")
+        if prompt is None:
+            return self._json(400, {"error": {"code": 400, "type": "invalid_request_error", "message": "\"input\" or \"content\" must be provided"}})
+        if isinstance(prompt, list) and prompt and all(isinstance(t, int) for t in prompt):
+            prompts = [prompt]
+        elif isinstance(prompt, list):
+            prompts = prompt
+        else:
+            prompts = [prompt]
+        tokenized = []
+        for p in prompts:
+            if isinstance(p, str):
+                tokenized.append(fake_tokenize(p, True, True))
+            elif isinstance(p, list) and all(isinstance(t, int) and not isinstance(t, bool) for t in p):
+                tokenized.append(list(p))
+            else:
+                return self._json(400, {"error": {"code": 400, "type": "invalid_request_error", "message": "bad input"}})
+        if not tokenized or any(not t for t in tokenized):
+            return self._json(400, {"error": {"code": 400, "type": "invalid_request_error", "message": "Input content cannot be empty"}})
+        log({"path": self.path, "n_inputs": len(tokenized), "n_tokens": [len(t) for t in tokenized],
+             "eos_last": [t[-1] == EOS_ID for t in tokenized], "kinds": sorted({type(p).__name__ for p in prompts})})
+        if CONFIG.get("embed_crash"):
+            os._exit(3)
+        delay = float(CONFIG.get("embed_delay") or 0)
+        if delay:
+            time.sleep(delay)
+        if CONFIG.get("embed_fail"):
+            return self._json(500, {"error": {"code": 500, "type": "server_error", "message": str(CONFIG.get("embed_fail"))}})
+        ub = int(arg("-ub", "512"))
+        for t in tokenized:
+            if len(t) > ub:
+                return self._json(500, {"error": {"code": 500, "type": "server_error", "message":
+                    f"input ({len(t)} tokens) is too large to process. increase the physical batch size (current batch size: {ub})"}})
+        dims = int(CONFIG.get("embed_dims") or 1024)
+        vectors = [fake_vector(t, dims) for t in tokenized]
+        if oai:
+            return self._json(200, {
+                "model": Path(arg("-m", "model.gguf")).name, "object": "list",
+                "usage": {"prompt_tokens": sum(len(t) for t in tokenized), "total_tokens": sum(len(t) for t in tokenized)},
+                "data": [{"embedding": v, "index": i, "object": "embedding"} for i, v in enumerate(vectors)],
+            })
+        return self._json(200, [{"index": i, "embedding": [v]} for i, v in enumerate(vectors)])
 
     def _apply_template(self, body):
         kwargs = body.get("chat_template_kwargs") or {}

@@ -29,7 +29,7 @@ from studio_server.dictation import (
 from studio_server.helper import HELPER_MEMORY_BYTES, PROMPT_MAX_TOKENS, HelperError, SubprocessHelper
 from studio_server.llm import flat_images, vision_capable, vision_messages
 
-from conftest import FakeLLM, quiet_betrieb, read_sse, wait_for
+from conftest import FakeLLM, quiet_betrieb, read_sse, wait_for, mode_is, helper_pipes
 
 GB = 1024**3
 JOB = {"prompt": "Ein Leuchtturm", "preset": "entwurf", "width": 1216, "height": 896}
@@ -298,6 +298,7 @@ while True:
 '''
 
 
+@helper_pipes
 def test_subprocess_helper_streams_and_stops(tmp_path):
     src = str(Path(__file__).resolve().parents[1] / "src")
     script = tmp_path / "worker.py"
@@ -393,7 +394,13 @@ def test_dictation_without_model_and_with_short_memory(make_app, settings):
     with open_client(app) as client:
         assert client.get("/api/status").json()["diktat"]["available"] is False
         r = client.post("/api/diktat", content=wav_bytes(1.0))
-        assert r.status_code == 409 and "Whisper" in r.json()["detail"]
+        from studio_server import platform_support
+        from studio_server.i18n import all_langs
+
+        if platform_support.mlx_supported():
+            assert r.status_code == 409 and "Whisper" in r.json()["detail"]
+        else:  # Windows/Linux (2.0): dictation needs a Mac with Apple silicon
+            assert r.status_code == 409 and r.json()["detail"] in all_langs("platform.dictation_mac_only")
     mem = {"available": 1 * GB, "total": 32 * GB, "pressure": "normal"}
     app = make_app(diktat_backend=FakeWhisper(), betrieb=quiet_betrieb(settings.home, memory_reader=lambda: dict(mem)))
     with open_client(app) as client:
@@ -441,8 +448,8 @@ def test_chat_image_upload_is_cleaned_and_resized(vision_app, settings):
         # rotated according to EXIF, long edge 1024
         assert (meta["width"], meta["height"]) == (683, CHAT_IMAGE_SIDE)
         stored = settings.daten_dir / "chatbilder" / f"{meta['id']}.jpg"
-        assert stored.stat().st_mode & 0o777 == 0o600
-        assert (settings.daten_dir / "chatbilder").stat().st_mode & 0o777 == 0o700
+        assert mode_is(stored, 0o600)
+        assert mode_is(settings.daten_dir / "chatbilder", 0o700)
         data = stored.read_bytes()
         with Image.open(io.BytesIO(data)) as im:
             assert im.format == "JPEG" and not im.getexif()
@@ -578,7 +585,10 @@ def test_vision_capable_reads_config_only(tmp_path):
     (d / "config.json").write_text(json.dumps({"model_type": "qwen3_5_moe"}))
     assert vision_capable(d) is False
     (d / "config.json").write_text(json.dumps({"model_type": "qwen3_5_moe", "vision_config": {"depth": 27}}))
-    assert vision_capable(d) is True  # mlx-vlm is installed
+    # True only with mlx-vlm installed: always on the Mac, never on Linux/Windows (pyproject markers)
+    import importlib.util
+
+    assert vision_capable(d) is (importlib.util.find_spec("mlx_vlm") is not None)
 
 
 def test_real_qwen_folder_has_vision(settings):
@@ -609,6 +619,7 @@ while True:
 '''
 
 
+@helper_pipes
 def test_subprocess_whisper_sends_pcm_over_the_pipe(tmp_path):
     from studio_server.dictation import SubprocessWhisper
 

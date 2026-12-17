@@ -29,7 +29,7 @@ from studio_server.knowledge import (
 )
 from studio_server.workbench import Holder
 
-from conftest import quiet_betrieb, read_sse
+from conftest import quiet_betrieb, read_sse, mode_is, helper_pipes
 
 GB = 1024**3
 
@@ -74,7 +74,7 @@ class FakeSeher:
         path = Path(user["images"][0])
         with Image.open(path) as im:
             self.seen.append({"exists": path.is_file(), "size": im.size, "format": im.format, "exif": bool(im.info.get("exif")),
-                              "mode": oct(path.stat().st_mode & 0o777), "prompt": user["content"]})
+                              "private": mode_is(path, 0o600), "prompt": user["content"]})
         step = max(1, len(self.answer) // self.pieces)
         text = ""
         for i in range(0, len(self.answer), step):
@@ -237,7 +237,7 @@ def test_describer_writes_german_description_and_gallery_finds_it(wissen_app):
     assert on_disk["tags"] == meta["tags"] and "url" not in on_disk
     seen = wissen_app.seher.seen[0]
     # the model saw a downscaled JPEG copy without metadata, which is gone afterwards
-    assert seen["format"] == "JPEG" and max(seen["size"]) == 1024 and not seen["exif"] and seen["mode"] == "0o600"
+    assert seen["format"] == "JPEG" and max(seen["size"]) == 1024 and not seen["exif"] and seen["private"]
     assert "A lighthouse in thick fog" in seen["prompt"]
     assert list((studio.settings.daten_dir / "leerlauf").iterdir()) == []
     # gallery search in German, with and without umlaut
@@ -355,7 +355,7 @@ def test_folder_rules(tmp_path, knowledge_home):
     with pytest.raises(WissenError, match="gibt es nicht"):
         f.add(str(knowledge_home / "fehlt"))
     item = f.add("~/Dokumente".replace("~", str(knowledge_home)))
-    assert item["name"] == "Dokumente" and (tmp_path / "ordner.json").stat().st_mode & 0o777 == 0o600
+    assert item["name"] == "Dokumente" and mode_is(tmp_path / "ordner.json", 0o600)
     with pytest.raises(WissenError, match="schon freigegeben"):
         f.add(str(knowledge_home / "Dokumente"))
     with pytest.raises(WissenError, match="liegt schon in"):
@@ -424,7 +424,7 @@ def test_index_search_update_and_remove(wissen_app, knowledge_home):
         assert stats["files"] == 2 and stats["errors"] == 0
         names = {e["name"] for e in studio.wissen.index.snapshot().values()}
         assert names == {"mietvertrag.md", "rezepte.txt"}
-        assert all(p.stat().st_mode & 0o777 == 0o600 for p in index_dir.iterdir())
+        assert all(mode_is(p, 0o600) for p in index_dir.iterdir())
 
         hits = asyncio.run(studio.wissen.search("Wie hoch ist die Kaltmiete im Monat?"))
         assert hits[0]["name"] == "mietvertrag.md" and hits[0]["rel"] == "Dokumente/Verträge/mietvertrag.md"
@@ -559,6 +559,7 @@ while True:
 '''
 
 
+@helper_pipes
 def test_subprocess_embedder_decodes_vectors(tmp_path):
     src = str(Path(__file__).resolve().parents[1] / "src")
     script = tmp_path / "embed.py"
@@ -647,3 +648,112 @@ def test_markdown_export_lists_sources():
         {"role": "assistant", "content": "840 Euro [W1]."},
     ]})
     assert "_Fundstellen: W1 Verträge/miete.pdf, S. 3_" in md
+
+
+# ---- Embedding backends (2.0): the index knows its model ---------------------------------------
+class NamedEmbedder(FakeEmbedder):
+    """FakeEmbedder that tells its model like the real backends (`model_name`, `backend_id`)."""
+
+    def __init__(self, model_name: str, backend_id: str = "llamacpp"):
+        super().__init__()
+        self.model_name = model_name
+        self.backend_id = backend_id
+
+
+def test_index_records_the_model_and_reembeds_after_a_backend_switch(wissen_app, knowledge_home):
+    from studio_server.knowledge import EMBED_GGUF_NAME, EMBED_NAME
+
+    app = wissen_app(start_workers=False)
+    studio = app.state.studio
+    with open_client(app) as c:
+        assert c.post("/api/wissen/ordner", json={"pfad": str(knowledge_home / "Dokumente")}).status_code == 201
+        run_until(studio, "fertig")
+        # FakeEmbedder tells no name: the MLX name, as every index before 2.0
+        assert {e["model"] for e in studio.wissen.index.snapshot().values()} == {EMBED_NAME}
+        before = len(wissen_app.emb.calls)
+        status = c.get("/api/wissen").json()["status"]
+        assert status["backend"] is None and status["model"] == studio.einbettung.name
+
+        # the person installs the GGUF model (Windows/Linux, or forced): another backend
+        gguf = NamedEmbedder(EMBED_GGUF_NAME)
+        studio.einbettung.backend = gguf
+        # until the files are embedded again, the search ignores vectors of the old model
+        assert asyncio.run(studio.wissen.search("Wie hoch ist die Kaltmiete im Monat?")) == []
+        run_until(studio, "fertig")
+        assert {e["model"] for e in studio.wissen.index.snapshot().values()} == {EMBED_GGUF_NAME}
+        assert len(gguf.calls) >= 2 and len(wissen_app.emb.calls) == before
+        hits = asyncio.run(studio.wissen.search("Wie hoch ist die Kaltmiete im Monat?"))
+        assert hits and hits[0]["name"] == "mietvertrag.md"
+        status = c.get("/api/wissen").json()["status"]
+        assert status["backend"] == "llamacpp" and status["model"] == EMBED_GGUF_NAME
+
+        # nothing changed: a rescan embeds nothing again
+        calls = len(gguf.calls)
+        studio.wissen.wake(rescan=True)
+        run_until(studio, "fertig")
+        assert len(gguf.calls) == calls
+
+
+def test_index_entries_without_model_count_as_mlx(tmp_path):
+    from studio_server.knowledge import EMBED_NAME, WissenIndex, index_model
+
+    assert index_model({}) == EMBED_NAME and index_model({"model": "X"}) == "X"
+    idx = WissenIndex(tmp_path / "index")
+    vec = bow("Kaltmiete 840 Euro")
+    base = {"pfad": "/a", "name": "a.md", "rel": "a.md", "ordner": "o-00000000", "kind": "text", "mtime_ns": 1, "size": 1}
+    idx.put("a" * 24, {**base, "chunks": [{"text": "Kaltmiete 840 Euro"}]}, vec[None, :])
+    idx.put("b" * 24, {**base, "name": "b.md", "chunks": [{"text": "Kaltmiete 840 Euro"}], "model": "Other (GGUF)"},
+            vec[None, :])
+    assert [h["name"] for h in idx.top(vec, min_score=0.1, model=EMBED_NAME)] == ["a.md"]
+    assert [h["name"] for h in idx.top(vec, min_score=0.1, model="Other (GGUF)")] == ["b.md"]
+    assert {h["name"] for h in idx.top(vec, min_score=0.1)} == {"a.md", "b.md"}
+
+
+def test_windows_folder_rules(tmp_path, monkeypatch):
+    from studio_server import platform_support
+    from studio_server.knowledge import _fold, _within
+
+    home = tmp_path / "home"
+    for rel in ("AppData/Roaming/x", "Documents/Verträge", "Desktop"):
+        (home / rel).mkdir(parents=True)
+    with monkeypatch.context() as m:
+        m.setattr(os, "sep", "\\")
+        assert _fold("C:\\Users\\Jan\\Documents\\") == "c:/users/jan/documents"
+        assert _within("C:\\Users\\Jan\\Documents\\A", "c:\\users\\jan")  # type: ignore[arg-type]
+        assert not _within("C:\\Users\\Janine", "C:\\Users\\Jan")  # type: ignore[arg-type]
+    f = Folders(tmp_path / "ordner.json", home, [])
+    with platform_support.simulate_os("windows"):
+        with pytest.raises(WissenError) as info:
+            f.check(str(home / "AppData" / "Roaming"))
+        assert info.value.status == 422 and "AppData" in info.value.detail
+        with pytest.raises(WissenError):
+            f.browse(str(home / "AppData"))
+        names = [e["name"] for e in f.browse(None)["ordner"]]
+        assert "AppData" not in names and {"Documents", "Dokumente"} & set(names)
+        from studio_server import i18n
+
+        with i18n.use_lang("de"):
+            # Explorer says "Desktop" in German, Finder says "Schreibtisch"
+            assert f.display(home / "Desktop") == "~/Desktop" and f.display(home / "Documents") == "~/Dokumente"
+        assert [s["pfad"] for s in f.shortcuts()] == [str(home / "Documents"), str(home / "Desktop")]
+    with platform_support.simulate_os("macos"):
+        from studio_server import i18n
+
+        with i18n.use_lang("de"):
+            assert f.display(home / "Desktop") == "~/Schreibtisch"
+
+
+def test_linux_shortcuts_follow_the_xdg_user_folders(tmp_path):
+    from studio_server import i18n, platform_support
+
+    home = tmp_path / "home"
+    for rel in ("Dokumente", "Schreibtisch", "Downloads", ".config"):
+        (home / rel).mkdir(parents=True)
+    (home / ".config" / "user-dirs.dirs").write_text(
+        '# written by xdg-user-dirs-update\nXDG_DESKTOP_DIR="$HOME/Schreibtisch"\nXDG_DOCUMENTS_DIR="$HOME/Dokumente"\n'
+        'XDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_MUSIC_DIR="/elsewhere/Musik"\n', encoding="utf-8")
+    f = Folders(tmp_path / "ordner.json", home, [])
+    with platform_support.simulate_os("linux"), i18n.use_lang("en"):
+        shortcuts = f.shortcuts()
+    assert [s["name"] for s in shortcuts] == ["Dokumente", "Schreibtisch", "Downloads"]
+    assert shortcuts[0]["pfad"] == str(home / "Dokumente")
