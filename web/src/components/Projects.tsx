@@ -3,10 +3,11 @@ import { ChevronDown, FolderOpen, FolderPlus, Pencil, Trash2, X } from 'lucide-r
 import { api } from '../api/client'
 import type { Projekt, ProjektInput } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
-import { PROJEKT_EVENT } from '../lib/projekt'
+import { PROJEKT_EVENT } from '../lib/project'
 import { integer } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ErrorNote, IconButton, Spinner, cx, useToast } from './ui'
+import { t, useT } from '../i18n'
 
 /* ---------- list of projects (server), reloaded on server events ---------- */
 
@@ -39,11 +40,12 @@ export function projekteChanged() {
   window.dispatchEvent(new CustomEvent(PROJEKT_EVENT))
 }
 
+/** "3 chats · 12 images" in the UI language (read at render time). */
 const counts = (p: Projekt) => {
   const parts = []
-  if (p.chats) parts.push(p.chats === 1 ? '1 Chat' : `${integer(p.chats)} Chats`)
-  if (p.bilder) parts.push(p.bilder === 1 ? '1 Bild' : `${integer(p.bilder)} Bilder`)
-  return parts.join(' · ') || 'Noch leer'
+  if (p.chats) parts.push(t('common.count.chats', { count: p.chats }))
+  if (p.bilder) parts.push(t('common.count.images', { count: p.bilder }))
+  return parts.join(' · ') || t('image.projects.empty')
 }
 
 /** The active project, or null. Resets a project that no longer exists (only after a successful load). */
@@ -64,13 +66,14 @@ export function useActiveProjekt(): {
 /* ---------- sidebar: switch the active project ---------- */
 
 export function ProjektSwitch() {
+  const t = useT()
   const { setView } = useStudio()
   const { projekt, list } = useActiveProjekt()
   const [dialog, setDialog] = useState<{ edit: Projekt | null } | null>(null)
   const items: MenuEntry[] = [
     {
       key: 'alle',
-      label: 'Alle Projekte',
+      label: t('image.projects.all'),
       checked: !projekt,
       onSelect: () => setView({ projekt: null }),
     },
@@ -88,7 +91,7 @@ export function ProjektSwitch() {
     })),
     {
       key: 'neu',
-      label: 'Neues Projekt …',
+      label: t('image.projects.new'),
       icon: <FolderPlus width={16} height={16} strokeWidth={1.75} aria-hidden />,
       separated: true,
       onSelect: () => setDialog({ edit: null }),
@@ -97,20 +100,20 @@ export function ProjektSwitch() {
   if (projekt)
     items.push({
       key: 'bearbeiten',
-      label: `„${projekt.name}“ bearbeiten …`,
+      label: t('image.projects.edit', { name: projekt.name }),
       icon: <Pencil width={16} height={16} strokeWidth={1.75} aria-hidden />,
       onSelect: () => setDialog({ edit: projekt }),
     })
   return (
     <>
       <MenuButton
-        label={projekt ? `Projekt: ${projekt.name}` : 'Projekt: Alle Projekte'}
-        title={projekt ? `Projekt „${projekt.name}“ · Chats, Bilder und Stil gebündelt` : 'Projekt wählen'}
+        label={t('image.projects.switchLabel', { name: projekt ? projekt.name : t('image.projects.all') })}
+        title={projekt ? t('image.projects.switchTitle', { name: projekt.name }) : t('image.projects.choose')}
         className={cx('projekt-switch', projekt && 'is-on')}
         items={items}
       >
         <FolderOpen width={16} height={16} strokeWidth={1.75} aria-hidden className="projekt-switch__icon" />
-        <span className="projekt-switch__name">{projekt ? projekt.name : 'Alle Projekte'}</span>
+        <span className="projekt-switch__name">{projekt ? projekt.name : t('image.projects.all')}</span>
         <ChevronDown width={14} height={14} strokeWidth={1.75} aria-hidden className="projekt-switch__chev" />
       </MenuButton>
       <ProjektDialog
@@ -134,17 +137,22 @@ export function ProjektSwitch() {
 
 /** A small tag next to a pane title: the project this view belongs to (with its style as tooltip). */
 export function ProjektTag({ projekt }: { projekt: Projekt | null }) {
+  const t = useT()
   if (!projekt) return null
   return (
     <span
       className="projekt-tag"
-      title={projekt.stil ? `Projekt „${projekt.name}“ · Bildstil: ${projekt.stil}` : `Projekt „${projekt.name}“`}
+      title={
+        projekt.stil
+          ? t('image.projects.tagStyle', { name: projekt.name, style: projekt.stil })
+          : t('image.projects.tag', { name: projekt.name })
+      }
     >
       <FolderOpen width={13} height={13} strokeWidth={1.75} aria-hidden />
       <span className="projekt-tag__name">
-        <span className="sr-only">Projekt: </span>
+        <span className="sr-only">{t('image.projects.tagSr')}</span>
         {projekt.name}
-        {projekt.stil && <span className="sr-only">, Bildstil: {projekt.stil}</span>}
+        {projekt.stil && <span className="sr-only">{t('image.projects.tagStyleSr', { style: projekt.stil })}</span>}
       </span>
     </span>
   )
@@ -168,6 +176,7 @@ export function ProjektDialog({
   onSaved: (p: Projekt, created: boolean) => void
   onDeleted: () => void
 }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const ids = {
@@ -260,19 +269,19 @@ export function ProjektDialog({
       >
         <header className="pj-form__head">
           <h2 id={ids.title} className="confirm__title">
-            {projekt ? 'Projekt bearbeiten' : 'Neues Projekt'}
+            {projekt ? t('image.projects.dialog.editTitle') : t('image.projects.dialog.newTitle')}
           </h2>
-          <IconButton label="Schließen" size="sm" onClick={requestClose}>
+          <IconButton label={t('image.projects.dialog.close')} size="sm" onClick={requestClose}>
             <X width={16} height={16} aria-hidden />
           </IconButton>
         </header>
         {askDiscard && (
           <div className="cs-discard" role="group" aria-labelledby={discardId}>
             <p id={discardId} className="cs-discard__text">
-              Änderungen verwerfen?
+              {t('image.projects.dialog.discardQuestion')}
             </p>
             <button type="button" className="btn btn--ghost btn--sm" autoFocus onClick={() => setAskDiscard(false)}>
-              Weiter bearbeiten
+              {t('image.projects.dialog.keepEditing')}
             </button>
             <button
               type="button"
@@ -282,29 +291,28 @@ export function ProjektDialog({
                 onClose()
               }}
             >
-              Verwerfen
+              {t('image.projects.dialog.discard')}
             </button>
           </div>
         )}
         <p className="pj-form__lead">
-          Ein Projekt bündelt Chats, Bilder und einen Bildstil. Was du hier über das Projekt schreibst, bekommt Qwen in jedem Chat des
-          Projekts mit.
+          {t('image.projects.dialog.lead')}
         </p>
         <label className="cs-field">
-          <span className="field__label">Name</span>
+          <span className="field__label">{t('image.projects.dialog.name')}</span>
           <input
             ref={nameRef}
             className="input"
             value={draft.name}
             maxLength={60}
             required
-            placeholder="z. B. Hochzeit Lea"
+            placeholder={t('image.projects.dialog.namePlaceholder')}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           />
         </label>
         <div className="cs-field">
           <label className="field__label" htmlFor={ids.kontext}>
-            Was Qwen wissen soll <span className="field__opt">(optional)</span>
+            {t('image.projects.dialog.context')} <span className="field__opt">{t('image.projects.dialog.optional')}</span>
           </label>
           <textarea
             id={ids.kontext}
@@ -313,17 +321,19 @@ export function ProjektDialog({
             maxLength={4000}
             rows={6}
             aria-describedby={ids.kontextHint}
-            placeholder="Worum es geht, wer beteiligt ist, Termine, Farben, was Qwen beachten soll."
+            placeholder={t('image.projects.dialog.contextPlaceholder')}
             onChange={(e) => setDraft({ ...draft, kontext: e.target.value })}
           />
           <p className="sb-hint" id={ids.kontextHint}>
-            <span>Geht in jedem Chat des Projekts an Qwen und an den Prompt-Helfer.</span>
-            <span className="sb-hint__count">{integer(draft.kontext.length)} / 4.000</span>
+            <span>{t('image.projects.dialog.contextHint')}</span>
+            <span className="sb-hint__count">
+              {integer(draft.kontext.length)} / {integer(4000)}
+            </span>
           </p>
         </div>
         <div className="cs-field">
           <label className="field__label" htmlFor={ids.stil}>
-            Bildstil <span className="field__opt">(optional, englisch)</span>
+            {t('image.projects.dialog.style')} <span className="field__opt">{t('image.projects.dialog.styleOptional')}</span>
           </label>
           <input
             id={ids.stil}
@@ -332,26 +342,26 @@ export function ProjektDialog({
             value={draft.stil}
             maxLength={300}
             aria-describedby={ids.stilHint}
-            placeholder="z. B. soft watercolor, sage green and cream palette"
+            placeholder={t('image.projects.dialog.stylePlaceholder')}
             onChange={(e) => setDraft({ ...draft, stil: e.target.value })}
           />
           <p className="sb-hint" id={ids.stilHint}>
-            Kommt an jeden Bild-Prompt in diesem Projekt, auch an Finals und Nachtschicht-Entwürfe.
+            {t('image.projects.dialog.styleHint')}
           </p>
         </div>
         {error && <ErrorNote>{error}</ErrorNote>}
         {askDelete && projekt ? (
-          <div className="cs-discard" role="group" aria-label="Projekt löschen?">
+          <div className="cs-discard" role="group" aria-label={t('image.projects.dialog.deleteGroup')}>
             <p className="cs-discard__text">
               {projekt.chats || projekt.bilder
-                ? `„${projekt.name}“ löschen? ${counts(projekt)} bleiben erhalten und gehören dann zu keinem Projekt mehr.`
-                : `„${projekt.name}“ löschen? Es gehören noch keine Chats oder Bilder dazu.`}
+                ? t('image.projects.dialog.deleteWithItems', { name: projekt.name, counts: counts(projekt) })
+                : t('image.projects.dialog.deleteEmpty', { name: projekt.name })}
             </p>
             <button type="button" className="btn btn--ghost btn--sm" autoFocus onClick={() => setAskDelete(false)}>
-              Nein
+              {t('image.projects.dialog.no')}
             </button>
             <button type="button" className="btn btn--danger btn--sm" disabled={busy} onClick={() => void remove()}>
-              Löschen
+              {t('image.projects.dialog.delete')}
             </button>
           </div>
         ) : (
@@ -359,16 +369,16 @@ export function ProjektDialog({
             {projekt && (
               <button type="button" className="btn btn--ghost-danger btn--sm pj-form__delete" onClick={() => setAskDelete(true)}>
                 <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
-                Projekt löschen …
+                {t('image.projects.dialog.deleteButton')}
               </button>
             )}
             {projekt && <span className="pj-form__counts">{counts(projekt)}</span>}
             <button type="button" className="btn btn--secondary" onClick={requestClose}>
-              Abbrechen
+              {t('image.projects.dialog.cancel')}
             </button>
             <button type="submit" className="btn btn--primary" disabled={busy || !draft.name.trim()}>
               {busy && <Spinner size={14} />}
-              {projekt ? 'Speichern' : 'Projekt anlegen'}
+              {projekt ? t('image.projects.dialog.save') : t('image.projects.dialog.create')}
             </button>
           </div>
         )}
@@ -397,6 +407,7 @@ export function ProjektPicker({
   onClose: () => void
   onDone?: (projektId: string | null) => void
 }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const name = useId()
@@ -432,7 +443,13 @@ export function ProjektPicker({
         image_ids: imageIds,
       })
       const p = list?.find((x) => x.id === target)
-      toast(p ? `In „${p.name}“ verschoben` : target ? 'Ins Projekt verschoben' : 'Aus dem Projekt genommen')
+      toast(
+        p
+          ? t('image.projects.picker.movedTo', { name: p.name })
+          : target
+            ? t('image.projects.picker.moved')
+            : t('image.projects.picker.removed'),
+      )
       projekteChanged()
       onDone?.(target)
       onClose()
@@ -443,7 +460,7 @@ export function ProjektPicker({
     }
   }
 
-  const options = [{ id: '', name: 'Kein Projekt' }, ...(list ?? [])]
+  const options = [{ id: '', name: t('image.projects.picker.none') }, ...(list ?? [])]
   return (
     <>
       <dialog
@@ -473,15 +490,15 @@ export function ProjektPicker({
           </h2>
           {list && list.length === 0 ? (
             <div className="pj-pick__empty">
-              <p className="confirm__text">Es gibt noch kein Projekt. Leg eins an, dann landet die Auswahl gleich darin.</p>
+              <p className="confirm__text">{t('image.projects.picker.noProjects')}</p>
               <button type="button" className="btn btn--secondary btn--sm" onClick={() => setCreating(true)}>
                 <FolderPlus width={15} height={15} strokeWidth={1.75} aria-hidden />
-                Neues Projekt …
+                {t('image.projects.picker.newProject')}
               </button>
             </div>
           ) : (
             <fieldset className="pj-pick__list">
-              <legend className="sr-only">Projekt</legend>
+              <legend className="sr-only">{t('image.projects.picker.legend')}</legend>
               {options.map((p) => (
                 <label key={p.id || 'none'} className={cx('pj-pick__row', choice === p.id && 'is-on')}>
                   <input type="radio" name={name} value={p.id} checked={choice === p.id} onChange={() => setChoice(p.id)} />
@@ -494,11 +511,11 @@ export function ProjektPicker({
           {error && <ErrorNote>{error}</ErrorNote>}
           <div className="confirm__actions">
             <button type="button" className="btn btn--secondary" onClick={onClose}>
-              Abbrechen
+              {t('image.projects.picker.cancel')}
             </button>
             <button type="submit" className="btn btn--primary" disabled={busy || !list || list.length === 0 || unchanged}>
               {busy && <Spinner size={14} />}
-              Verschieben
+              {t('image.projects.picker.move')}
             </button>
           </div>
         </form>

@@ -12,13 +12,19 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleAlert, LoaderCircle, RotateCw } from 'lucide-react'
+import { t, useT } from '../i18n'
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(' ')
 }
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-export const MOD = isMac ? '⌘' : 'Strg'
+/** The shortcut modifier in the UI language: "⌘" on the Mac, else "Ctrl" / "Strg". Read at render time. */
+export function modKey(): string {
+  return isMac ? '⌘' : t('common.key.ctrl')
+}
+/** @deprecated The modifier as of page load; use modKey() so it follows a language switch. */
+export const MOD = modKey()
 
 /**
  * Phone layout: up to 743px wide (iPad mini, Air and Pro portrait keep the sidebar),
@@ -28,7 +34,7 @@ export const PHONE_QUERY = '(max-width: 743px), (max-height: 500px) and (pointer
 /** Touch keyboard and finger input: Return makes a new line, hover is not available. */
 export const COARSE_QUERY = '(pointer: coarse)'
 
-/** Opens the engine status popover ("Bild-Engine") from anywhere; on the phone the shell opens the drawer first. */
+/** Opens the engine status popover ("Image engine") from anywhere; on the phone the shell opens the drawer first. */
 export const ENGINE_SETTINGS_EVENT = 'studio:engine-settings'
 /** The sidebar's ⌘ button opens the command palette (it lives in the shell). */
 export const PALETTE_EVENT = 'studio:palette'
@@ -40,7 +46,7 @@ export const SETTINGS_EVENT = 'studio:settings'
 export function openSettings() {
   window.dispatchEvent(new CustomEvent(SETTINGS_EVENT))
 }
-/** The palette (⌘K) opens the "Betrieb" dialog of the sidebar footer through this event. */
+/** The palette (⌘K) opens the "Operations" dialog of the sidebar footer through this event. */
 export const BETRIEB_EVENT = 'studio:betrieb'
 export function openBetrieb() {
   window.dispatchEvent(new CustomEvent(BETRIEB_EVENT))
@@ -66,8 +72,8 @@ export function usePresence(open: boolean, ms = 120): { mounted: boolean; closin
 }
 
 /**
- * Bildmarke „C mit Pixel“ (Logo-Kit 2026-12-16): Graphit-C hält einen Signalblau-Pixel.
- * Unter 48 px die Kleinfassung (Pixel = Strichstärke), sonst der Master. Dekorativ – der Name steht daneben.
+ * Brand mark "C with pixel" (logo kit 2026-12-16): a graphite C holds a signal-blue pixel.
+ * Below 48 px the small version (pixel = stroke width), else the master. Decorative: the name stands next to it.
  */
 export function BrandMark({ size = 24, className }: { size?: number; className?: string }) {
   const small = size < 48
@@ -126,7 +132,7 @@ export interface SegmentOption<T extends string> {
 }
 
 /**
- * Segmented control with a sliding thumb (same family as the Chat | Bild switch).
+ * Segmented control with a sliding thumb (same family as the Chat | Image switch).
  * Pointer changes slide over 200ms; arrow keys move it without a transition.
  */
 export function Segmented<T extends string>({
@@ -215,12 +221,14 @@ export function Segmented<T extends string>({
 export function ErrorNote({
   children,
   onRetry,
-  retryLabel = 'Erneut versuchen',
+  retryLabel,
 }: {
   children: ReactNode
   onRetry?: () => void
+  /** Default: "Try again" in the UI language. */
   retryLabel?: string
 }) {
+  const tr = useT()
   return (
     <div className="error-note" role="alert">
       <CircleAlert width={16} height={16} aria-hidden className="error-note__icon" />
@@ -228,7 +236,7 @@ export function ErrorNote({
       {onRetry && (
         <button type="button" className="btn btn--ghost btn--sm error-note__retry" onClick={onRetry}>
           <RotateCw width={14} height={14} aria-hidden />
-          {retryLabel}
+          {retryLabel ?? tr('common.action.retry')}
         </button>
       )}
     </div>
@@ -241,7 +249,7 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
-  cancelLabel = 'Abbrechen',
+  cancelLabel,
   danger,
   busy,
   error,
@@ -252,6 +260,7 @@ export function ConfirmDialog({
   title: string
   children?: ReactNode
   confirmLabel: string
+  /** Default: "Cancel" in the UI language. */
   cancelLabel?: string
   danger?: boolean
   busy?: boolean
@@ -260,6 +269,7 @@ export function ConfirmDialog({
   onConfirm: () => void
   onCancel: () => void
 }) {
+  const tr = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const textId = useId()
@@ -299,7 +309,7 @@ export function ConfirmDialog({
         {error && <ErrorNote>{error}</ErrorNote>}
         <div className="confirm__actions">
           <button type="button" className="btn btn--secondary" onClick={onCancel} autoFocus>
-            {cancelLabel}
+            {cancelLabel ?? tr('common.action.cancel')}
           </button>
           <button
             type="button"
@@ -321,13 +331,14 @@ export function ConfirmDialog({
 export interface ToastAction {
   label: string
   onClick: () => void
-  /** "Rückgängig": ⌘Z outside text fields triggers the newest one, also after the toast left. */
+  /** "Undo": ⌘Z outside text fields triggers the newest one, also after the toast left. */
   undo?: boolean
 }
 
 /** Appended to a trash toast: the keyboard way back (not on touch screens without keys). */
 export function undoHint(): string {
-  return typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches ? ` (${isMac ? '⌘Z' : 'Strg+Z'} holt es zurück)` : ''
+  if (typeof window === 'undefined' || !window.matchMedia('(pointer: fine)').matches) return ''
+  return t('common.key.undoHint', { keys: isMac ? '⌘Z' : `${t('common.key.ctrl')}+Z` })
 }
 
 interface Toast {
@@ -348,7 +359,7 @@ export function useToast() {
   return useContext(ToastContext)
 }
 
-/** A short status for the screen reader only ("Nachricht kopiert"), without a visible toast. */
+/** A short status for the screen reader only ("Message copied"), without a visible toast. */
 export function useAnnounce() {
   return useContext(AnnounceContext)
 }
@@ -382,7 +393,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [srMsg, setSrMsg] = useState('')
   const seq = useRef(0)
-  // the newest "Rückgängig" stays reachable by ⌘Z for a while after its toast left
+  // the newest "Undo" stays reachable by ⌘Z for a while after its toast left
   const lastUndo = useRef<{ action: ToastAction; id: number; until: number } | null>(null)
   const timers = useRef(new Map<number, ToastTimer>())
   const paused = useRef(false)
@@ -449,7 +460,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [arm, remove],
   )
 
-  // ⌘Z / Ctrl+Z outside text fields: the newest "Rückgängig" (painting in "Ändern …" takes it first)
+  // ⌘Z / Ctrl+Z outside text fields: the newest "Undo" (painting in "Change …" takes it first)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return

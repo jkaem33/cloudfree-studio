@@ -44,35 +44,29 @@ import {
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ModelPill } from './ModelPill'
 import { FailedTile, QueueBlock, RunningTile } from './Jobs'
-import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './BildExtras'
+import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './ImageExtras'
 import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
-import { ProjektTag, useActiveProjekt } from './Projekte'
-import { isTypingTarget } from './Bedienung'
-import { DictateChip } from './Diktat'
+import { ProjektTag, useActiveProjekt } from './Projects'
+import { isTypingTarget } from './Controls'
+import { DictateChip } from './Dictation'
 import { nextSelection } from '../lib/palette'
 import { orphanBreak } from '../lib/gridRows'
-import { ErrorNote, IconButton, Kbd, MOD, PHONE_QUERY, Segmented, Spinner, cx, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
+import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Segmented, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
+import { t, tDynamic, useLang, useT } from '../i18n'
 
-const FILTER_TITLE: Record<GalleryFilter, string> = {
-  alle: 'Alle Bilder',
-  entwurf: 'Entwürfe',
-  final: 'Finals',
-  favoriten: 'Favoriten',
-  papierkorb: 'Papierkorb',
-}
-const SEARCH_TITLE: Record<GalleryFilter, string> = {
-  alle: 'Suche in allen Bildern',
-  entwurf: 'Suche in den Entwürfen',
-  final: 'Suche in den Finals',
-  favoriten: 'Suche in den Favoriten',
-  papierkorb: 'Papierkorb',
+/** Example ideas on the first run, in the UI language (read at render time). */
+function ideas() {
+  return [
+    { label: t('image.mode.ideas.lighthouseLabel'), text: t('image.mode.ideas.lighthouseText') },
+    { label: t('image.mode.ideas.fisherwomanLabel'), text: t('image.mode.ideas.fisherwomanText') },
+    { label: t('image.mode.ideas.coffeeLabel'), text: t('image.mode.ideas.coffeeText') },
+  ]
 }
 
-const IDEAS = [
-  { label: 'Leuchtturm im Morgennebel', text: 'Ein Leuchtturm im Morgennebel, ruhige See, Kleinbildfilm' },
-  { label: 'Porträt einer alten Fischerin', text: 'Porträt einer alten Fischerin, weiches Fensterlicht' },
-  { label: 'Kaffee im Herbstlicht', text: 'Eine Tasse Kaffee auf einem Holztisch im Herbstlicht' },
-]
+/** A style snippet's label in the UI language (the English prompt fragment never changes). */
+function styleLabel(st: { key: string; label: string }) {
+  return tDynamic(`image.mode.style.${st.key}`, undefined, st.label)
+}
 
 const DISMISSED_KEY = 'studio.dismissedJobs.v1'
 const HISTORY_KEY = 'studio.promptHistory.v1'
@@ -117,9 +111,9 @@ interface Props {
   onOpenDrawer: () => void
   /** Phone drawer open (the menu button says so to the screen reader). */
   drawerOpen?: boolean
-  /** Shell's "Neues Bild": clears the prompt (with undo) and focuses it. */
+  /** Shell's "New image": clears the prompt (with undo) and focuses it. */
   onNewImage: () => void
-  /** Context menu "Prompt übernehmen": prompt, size and seed into the composer. */
+  /** Context menu "Use prompt": prompt, size and seed into the composer. */
   onUsePrompt: (img: StudioImage) => void
 }
 
@@ -133,6 +127,8 @@ interface Selection {
 }
 
 export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, drawerOpen, onOpenDrawer, onNewImage, onUsePrompt }: Props) {
+  const t = useT()
+  const lang = useLang()
   const { gallery, jobs, view, trash } = useStudio()
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const anchor = useRef<string | null>(null)
@@ -143,7 +139,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     anchor.current = null
     setSelected((s) => (s.size ? new Set() : s))
   }
-  // another view, another search or leaving Bild: the selection ends
+  // another view, another search or leaving Image mode: the selection ends
   useEffect(() => {
     anchor.current = null
     setSelected((s) => (s.size ? new Set() : s))
@@ -159,8 +155,8 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     })
   }, [gallery.images])
   useEffect(() => {
-    setSelectNote(selected.size ? `${selected.size === 1 ? '1 Bild' : `${selected.size} Bilder`} ausgewählt` : '')
-  }, [selected.size])
+    setSelectNote(selected.size ? t('image.mode.pane.selected', { count: selected.size }) : '')
+  }, [selected.size, t, lang])
 
   // Esc ends the selection, ⌫ moves it to the trash (with undo), ⌘A selects every loaded image
   const bulk = useBulkActions()
@@ -250,7 +246,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
   const compact = useMediaQuery(PHONE_QUERY)
   const { projekt } = useActiveProjekt()
   const searching = !!view.q.trim()
-  // "Alle": the stacked count (drafts under their Final are no tiles), like the grid and the viewer
+  // "All images": the stacked count (drafts under their Final are no tiles), like the grid and the viewer
   const viewCount = filter === 'alle' ? (gallery.counts?.gestapelt ?? gallery.counts?.alle) : gallery.counts?.[filter]
   const count = filter === 'papierkorb' ? (trash.loaded ? trash.items.length : null) : searching ? gallery.total : (viewCount ?? gallery.total)
   // first run: nothing made, nothing in progress. The composer sits in the middle with the invitation.
@@ -265,11 +261,11 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     !jobs.some((t) => isActive(t.job) || t.job.state === 'fehler')
 
   return (
-    <main className={cx('pane images', firstRun && 'images--empty')} aria-label="Bilder" hidden={!active || undefined}>
+    <main className={cx('pane images', firstRun && 'images--empty')} aria-label={t('image.mode.pane.label')} hidden={!active || undefined}>
       <header className="pane-head">
         {showMenuButton && (
           <IconButton
-            label="Seitenleiste öffnen"
+            label={t('common.a11y.openSidebar')}
             onClick={onOpenDrawer}
             className="pane-head__menu"
             aria-expanded={drawerOpen}
@@ -279,7 +275,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
           </IconButton>
         )}
         <h1 className="pane-head__title">
-          {searching ? SEARCH_TITLE[filter] : FILTER_TITLE[filter]}
+          {searching ? t(`image.mode.search.${filter}`) : t(`image.mode.filter.${filter}`)}
           {count != null && (count > 0 || searching) && (
             <span className="pane-head__count">
               <span className="sr-only">: </span>
@@ -291,7 +287,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
         {!compact && <GallerySearch />}
         <ModelPill stream={stream} compact={compact} mode="bild" />
         {compact && (
-          <IconButton label="Neues Bild" onClick={onNewImage}>
+          <IconButton label={t('image.mode.pane.newImage')} onClick={onNewImage}>
             <ImagePlus width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
@@ -358,7 +354,7 @@ type Item =
 type Waiting = { tracked: TrackedJob; position: number }
 
 /**
- * "Now" block at the top of Heute: the running job as the one image-shaped tile, waiting jobs
+ * "Now" block at the top of Today: the running job as the one image-shaped tile, waiting jobs
  * beside it as compact rows in queue order. Without a queue the running tile sits in the grid.
  */
 type Now = { running: Item[]; waiting: Waiting[] }
@@ -371,8 +367,7 @@ function dayKey(s: string) {
 }
 
 function dayLabel(s: string) {
-  const label = chatDate(s)
-  return label.startsWith('Heute') ? 'Heute' : label
+  return dayKey(s) === dayKey(new Date().toISOString()) ? t('common.time.today') : chatDate(s)
 }
 
 /** Aspect ratio of an image or a job's output, for the justified rows. */
@@ -500,6 +495,8 @@ function Feed({
   firstRun: boolean
   selection: Selection
 }) {
+  const t = useT()
+  const lang = useLang()
   const studio = useStudio()
   const { gallery, loadMoreImages, reloadImages, connection, jobs, view } = studio
   const [dismissed, setDismissed] = useState<string[]>(loadDismissed)
@@ -527,7 +524,7 @@ function Feed({
       return next
     })
 
-  // jobs show where their image will land: Alle and their preset view, not in Favoriten or a search
+  // jobs show where their image will land: All images and their preset view, not in Favorites or a search
   const searching = !!view.q.trim()
   const matches = (preset: string) => !searching && (filter === 'alle' || preset === filter)
   // the server filtered and searched; variants of one group read 1, 2, 3, 4 from left to right
@@ -538,7 +535,7 @@ function Feed({
     for (const img of gallery.images) if (img.job_id) byJob.set(img.job_id, img)
 
     const active = jobs.filter((t) => isActive(t.job))
-    // the server's queue order (drag, "Als Nächstes", "Später" last) over every waiting job, whatever the view shows
+    // the server's queue order (drag, "Next", "Later" last) over every waiting job, whatever the view shows
     const queue = active.filter((t) => t.job.state === 'wartet').sort((a, b) => queueCompare(a.job, b.job))
     const waiting: Waiting[] = queue
       .map((t, i) => ({ tracked: t, position: i + 1 }))
@@ -556,7 +553,7 @@ function Feed({
 
     const inSlot = new Set<string>()
     // the running job (oldest first if there were ever two); a result that arrived before the
-    // job's own "fertig" already shows in its place
+    // job's own "done" already shows in its place
     const running: Item[] = active
       .filter((t) => t.job.state !== 'wartet' && matches(t.job.preset))
       .map((t): Item => {
@@ -594,11 +591,11 @@ function Feed({
       if (out[0]?.key === today) {
         out[0].items.unshift(...head)
         out[0].now = now
-      } else out.unshift({ key: today, label: 'Heute', items: head, now })
+      } else out.unshift({ key: today, label: t('common.time.today'), items: head, now })
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list, gallery.images, jobs, dismissed, filter])
+  }, [list, gallery.images, jobs, dismissed, filter, lang])
 
   // the order the tiles appear in, for ⇧-click ranges and ⌘A
   selection.order.current = groups.flatMap((g) => g.items.flatMap((i) => (i.kind === 'image' ? [i.img.id] : [])))
@@ -636,7 +633,7 @@ function Feed({
     <div className="feed-scroll">
       <div className="feed" ref={feedRef}>
         {initialLoading && (
-          <ul className="feed__grid feed__grid--loading" aria-busy="true" aria-label="Bilder werden geladen">
+          <ul className="feed__grid feed__grid--loading" aria-busy="true" aria-label={t('image.mode.feed.loading')}>
             {[1.357, 0.737, 1.357, 1, 1.75, 1.357, 0.737, 1.357].map((ar, i) => (
               <li key={i} style={{ '--ar': ar } as CSSProperties}>
                 <div className="tile sk" />
@@ -647,7 +644,9 @@ function Feed({
 
         {loadFailed && (
           <div className="feed__state">
-            <ErrorNote onRetry={reloadImages}>Bilder nicht geladen. {gallery.error ?? 'Cloudfree-Studio-Server nicht erreichbar.'}</ErrorNote>
+            <ErrorNote onRetry={reloadImages}>
+              {t('image.mode.feed.loadFailed', { error: gallery.error ?? t('image.mode.feed.serverUnreachable') })}
+            </ErrorNote>
           </div>
         )}
 
@@ -657,35 +656,37 @@ function Feed({
           <div className="feed-empty feed-empty--small">
             <h2 className="feed-empty__title">
               {inProject
-                ? `Noch keine Bilder in „${projekt.name}“`
+                ? t('image.mode.feed.emptyProjectTitle', { name: projekt.name })
                 : searching
-                ? `Nichts gefunden für „${view.q.trim()}“`
+                ? t('image.mode.feed.emptySearchTitle', { query: view.q.trim() })
                 : filter === 'final'
-                  ? 'Noch keine Finals'
+                  ? t('image.mode.feed.emptyFinalTitle')
                   : filter === 'favoriten'
-                    ? 'Noch keine Favoriten'
+                    ? t('image.mode.feed.emptyFavoritesTitle')
                     : (gallery.counts?.final ?? 0) > 0
-                      ? 'Keine Entwürfe'
-                      : 'Noch keine Entwürfe'}
+                      ? t('image.mode.feed.noDraftsTitle')
+                      : t('image.mode.feed.emptyDraftsTitle')}
             </h2>
             <p className="feed-empty__text">
               {inProject
                 ? projekt.stil
-                  ? 'Neue Bilder gehören automatisch zu diesem Projekt, und sein Bildstil kommt an jeden Prompt. Vorhandene Bilder holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.'
-                  : 'Neue Bilder gehören automatisch zu diesem Projekt. Vorhandene Bilder holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.'
+                  ? t('image.mode.feed.emptyProjectStyleText')
+                  : t('image.mode.feed.emptyProjectText')
                 : searching
-                ? 'Gesucht wird in Prompts, Blattnummern und Figuren. Cloudfree Studio findet „brücke“ auch als „bruecke“.'
+                ? t('image.mode.feed.emptySearchText')
                 : filter === 'final'
-                  ? `Öffne einen Entwurf und wähle „Als Final verfeinern“. Gleiche Komposition, feineres Detail, etwa ${approx(expectedKind('final-verfeinern', studio.draft.width, studio.draft.height, studio.status))}.`
+                  ? t('image.mode.feed.emptyFinalText', {
+                      time: approx(expectedKind('final-verfeinern', studio.draft.width, studio.draft.height, studio.status)),
+                    })
                   : filter === 'favoriten'
-                    ? 'Markier im Viewer ein Bild mit dem Stern (Taste F). Favoriten sammeln sich hier.'
+                    ? t('image.mode.feed.emptyFavoritesText')
                     : (gallery.counts?.final ?? 0) > 0
-                      ? 'Alle Bilder hier sind Finals.'
-                      : 'Beschreib unten eine Idee und wähle Entwurf.'}
+                      ? t('image.mode.feed.allFinalsText')
+                      : t('image.mode.feed.emptyDraftsText')}
             </p>
             {inProject && (
               <button type="button" className="btn btn--secondary btn--sm feed-empty__action" onClick={() => studio.setView({ projekt: null })}>
-                Alle Projekte zeigen
+                {t('image.mode.feed.showAllProjects')}
               </button>
             )}
           </div>
@@ -715,13 +716,13 @@ function Feed({
         ))}
 
         <div ref={sentinel} className="feed__more">
-          {gallery.loaded && gallery.loading && <Spinner size={18} label="Weitere Bilder werden geladen" />}
+          {gallery.loaded && gallery.loading && <Spinner size={18} label={t('image.mode.feed.loadingMore')} />}
           {gallery.loaded && gallery.error && (
-            <ErrorNote onRetry={loadMoreImages}>Weitere Bilder nicht geladen. {gallery.error}</ErrorNote>
+            <ErrorNote onRetry={loadMoreImages}>{t('image.mode.feed.moreFailed', { error: gallery.error })}</ErrorNote>
           )}
           {gallery.nextCursor && !gallery.loading && !gallery.error && (
             <button type="button" className="btn btn--secondary btn--sm" onClick={loadMoreImages}>
-              Mehr laden
+              {t('image.mode.feed.loadMore')}
             </button>
           )}
         </div>
@@ -835,6 +836,7 @@ function ImageTile({
   onOpen: (img: StudioImage, from?: DOMRect) => void
   selection?: Selection
 }) {
+  const t = useT()
   const selecting = !!selection && selection.selected.size > 0
   const isSelected = !!selection?.selected.has(img.id)
   const menuAt = (el: HTMLElement) => {
@@ -913,7 +915,7 @@ function ImageTile({
       {missing && (
         <span className="tile__missing" aria-hidden>
           <ImageOff width={18} height={18} strokeWidth={1.75} />
-          Datei fehlt
+          {t('image.mode.tile.fileMissing')}
         </span>
       )}
       {selecting && (
@@ -924,14 +926,14 @@ function ImageTile({
       <span className="sr-only">
         {PRESET_LABEL[img.preset]} {img.sheet ?? ''}
         {art ? `, ${art}` : ''}
-        {variant ? `, Variante ${variant}` : ''}
-        {img.favorit ? ', Favorit' : ''}
-        {img.draft ? `, mit Entwurf ${img.draft.sheet ?? ''}` : ''}:{' '}
+        {variant ? t('image.mode.tile.variant', { variant }) : ''}
+        {img.favorit ? t('image.mode.tile.favorite') : ''}
+        {img.draft ? t('image.mode.tile.withDraft', { sheet: img.draft.sheet ?? '' }) : ''}:{' '}
         <span lang={promptLang(img.prompt) ?? undefined}>{shortPrompt(img.prompt, 80)}</span>
-        {missing ? ' (Bilddatei fehlt)' : ''}
+        {missing ? t('image.mode.tile.imageFileMissing') : ''}
       </span>
       <span className="tile__meta" aria-hidden>
-        {img.preset === 'final' && <span className="tag tag--final">Final</span>}
+        {img.preset === 'final' && <span className="tag tag--final">{PRESET_LABEL.final}</span>}
         {art && <span className="tag tag--art">{art}</span>}
         {variant && <span className="tag tag--variant">{variant}</span>}
         {img.sheet && <span className="tag tag--sheet">{img.sheet}</span>}
@@ -939,7 +941,7 @@ function ImageTile({
       {(img.favorit || img.draft) && (
         <span className="tile__flags" aria-hidden>
           {img.draft && (
-            <span className="tile__flag" title={`Liegt auf Entwurf ${img.draft.sheet ?? ''}`}>
+            <span className="tile__flag" title={t('image.mode.tile.onDraft', { sheet: img.draft.sheet ?? '' })}>
               <Layers width={13} height={13} strokeWidth={2} />
             </span>
           )}
@@ -958,15 +960,13 @@ function ImageTile({
 }
 
 function FeedEmpty() {
+  const t = useT()
   const { status, draft } = useStudio()
   const est = expectedSeconds('entwurf', draft.width, draft.height, status)
   return (
     <div className="feed-empty">
-      <h2 className="feed-empty__title">Dein erstes Bild</h2>
-      <p className="feed-empty__text">
-        Beschreib unten eine Idee, gern auf Deutsch. „Mit Qwen verbessern“ macht daraus einen genauen Prompt. Ein Entwurf
-        dauert etwa {approx(est)}.
-      </p>
+      <h2 className="feed-empty__title">{t('image.mode.feed.firstTitle')}</h2>
+      <p className="feed-empty__text">{t('image.mode.feed.firstText', { time: approx(est) })}</p>
     </div>
   )
 }
@@ -988,6 +988,7 @@ function useSlow(busy: boolean, ms = 300) {
 }
 
 function ImageComposer({ active, compact, firstRun }: { active: boolean; compact: boolean; firstRun: boolean }) {
+  const t = useT()
   const studio = useStudio()
   const { draft, setDraft, helper, status, connection, gallery } = studio
   const [submitting, setSubmitting] = useState(false)
@@ -1113,7 +1114,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     lastTop.current = firstRun ? wrap.getBoundingClientRect().top : null
   })
 
-  // anything else that changes the prompt (typing, Qwen, "Prompt übernehmen") ends the walk
+  // anything else that changes the prompt (typing, Qwen, "Use prompt") ends the walk
   useEffect(() => {
     if (browse && draft.prompt !== history[browse.index]) setBrowse(null)
   }, [browse, draft.prompt, history])
@@ -1155,14 +1156,14 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const activeStyles = STYLES.filter((st) => hasStyle(draft.prompt, st))
   const styleItems: MenuEntry[] = STYLES.map((st) => ({
     key: st.key,
-    label: st.label,
+    label: styleLabel(st),
     checked: hasStyle(draft.prompt, st),
     onSelect: () => setDraft({ prompt: toggleStyle(draft.prompt, st) }),
   }))
 
   const offline = connection === 'offline'
   const canGenerate = !!draft.prompt.trim() && !helperRunning && !submitting && !offline && !photo.busy
-  // Varianten only as drafts: four Finals would be ~17 minutes of full load
+  // Variants only as drafts: four Finals would be ~17 minutes of full load
   const variants = draft.variants === 4 && draft.preset === 'entwurf' ? 4 : 1
 
   // optimistic: the waiting tile is already in the feed, so there is no toast here
@@ -1180,14 +1181,14 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         return next
       })
     } catch (err) {
-      // "Final auf Akku?" closed without a choice: nothing to report
+      // "Render the final on battery?" closed without a choice: nothing to report
       if (!(err instanceof FinalDeclined)) setSubmitError(errorText(err))
     } finally {
       setSubmitting(false)
     }
   }
 
-  // ⌘↵ / Ctrl+↵ starts the job: from the composer or with nothing focused, only in Bild mode,
+  // ⌘↵ / Ctrl+↵ starts the job: from the composer or with nothing focused, only in Image mode,
   // never behind an open dialog (viewer).
   const generateRef = useRef(generate)
   generateRef.current = generate
@@ -1226,7 +1227,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   // helper queues right behind it ("Danach verbessern") and says so, visibly, not in a tooltip
   const imageTracked = studio.jobs.find((t) => t.job.state === 'druckt' || t.job.state === 'laedt_modell') ?? null
   const imageBusy = status?.workbench === 'bild' || !!imageTracked
-  // „Klein darf parallel“: the small helper model writes even while the image job runs
+  // "small model may run alongside": the small helper model writes even while the image job runs
   const helperParallel = status?.helper?.prompt?.model === 'helfer'
   const queueBehind = imageBusy && !helperParallel
   const imageLeft = imageTracked ? jobProgress(imageTracked.job, imageTracked.at, Date.now()).remaining : null
@@ -1240,15 +1241,20 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const helperStatus = helperRunning
     ? helper.phase === 'writing'
       ? helper.helperModel
-        ? `${helper.helperModel} schreibt den Prompt${helper.parallel ? ' · neben dem Bildauftrag, beide etwas langsamer' : ''} …`
-        : 'Qwen schreibt den Prompt …'
+        ? t(helper.parallel ? 'image.mode.composer.helperWritingParallel' : 'image.mode.composer.helperWriting', {
+            model: helper.helperModel,
+          })
+        : t('image.mode.composer.qwenWriting')
       : helper.phase === 'loading'
         ? loadingText(Math.max(0, Math.round((helperNow - (helper.loadingAt ?? helperNow)) / 1000)), {
             helper: helper.helperModel,
           })
         : helperQueued
-          ? `Eingereiht hinter ${imageTracked?.job.sheet ?? 'dem Bildauftrag'}. Qwen verbessert danach${queuedEta ? `, etwa ab ${queuedEta}` : ''}.`
-          : helper.note || 'Qwen wird vorbereitet …'
+          ? t(queuedEta ? 'image.mode.composer.queuedBehindAt' : 'image.mode.composer.queuedBehind', {
+              sheet: imageTracked?.job.sheet ?? t('image.mode.composer.theImageJob'),
+              time: queuedEta,
+            })
+          : helper.note || t('image.mode.composer.preparing')
     : null
   const showHelperReason = queueBehind && !helperRunning && !chatHelperBusy && !offline && !!draft.prompt.trim()
 
@@ -1257,14 +1263,14 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const sizeSelect = (
     <div className="chip-select">
       <span className="chip-select__label" aria-hidden>
-        {size?.label ?? 'Größe'}
+        {size?.label ?? t('image.mode.composer.size')}
         <span className="chip-select__dims">
           {draft.width} × {draft.height}
         </span>
       </span>
       <ChevronDown width={14} height={14} aria-hidden className="chip-select__chev" />
       <label htmlFor="image-size" className="sr-only">
-        Größe
+        {t('image.mode.composer.size')}
       </label>
       <select
         id="image-size"
@@ -1286,7 +1292,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const seedInput = (
     <div className="chip-seed">
       <IconButton
-        label="Zufälligen Seed einsetzen"
+        label={t('image.mode.composer.randomSeed')}
         size="sm"
         onClick={() => setDraft({ seed: String(randomSeed()) })}
         className="chip-seed__dice"
@@ -1294,14 +1300,14 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         <Dices width={15} height={15} strokeWidth={1.75} aria-hidden />
       </IconButton>
       <label htmlFor="image-seed" className="sr-only">
-        Seed
+        {t('image.mode.composer.seed')}
       </label>
       <input
         id="image-seed"
         className="chip-seed__input"
         inputMode="numeric"
         autoComplete="off"
-        placeholder="Seed zufällig"
+        placeholder={t('image.mode.composer.seedPlaceholder')}
         value={draft.seed}
         aria-describedby="image-seed-note"
         onChange={(e) => {
@@ -1310,27 +1316,27 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         }}
       />
       {draft.seed && (
-        <IconButton label="Seed leeren" size="sm" onClick={() => setDraft({ seed: '' })} className="chip-seed__clear">
+        <IconButton label={t('image.mode.composer.clearSeed')} size="sm" onClick={() => setDraft({ seed: '' })} className="chip-seed__clear">
           <X width={13} height={13} aria-hidden />
         </IconButton>
       )}
     </div>
   )
 
-  const optionsSummary = draft.seed ? `Seed ${draft.seed}` : ''
+  const optionsSummary = draft.seed ? t('image.mode.composer.seedSummary', { seed: draft.seed }) : ''
   const stepsShown = fromPhoto && draft.preset === 'final' ? REFINE.steps : PRESET_STEPS[draft.preset]
 
   const hint: ReactNode = compact ? (
     <>
-      {variants === 4 ? '4 Entwürfe' : PRESET_LABEL[draft.preset]} · ~{approx((draft.preset === 'final' ? estFinal : estEntwurf) * variants)} · {draft.width} ×{' '}
+      {variants === 4 ? t('image.mode.composer.fourDrafts') : PRESET_LABEL[draft.preset]} · ~{approx((draft.preset === 'final' ? estFinal : estEntwurf) * variants)} · {draft.width} ×{' '}
       {draft.height}
     </>
   ) : (
     <>
-      {MODEL_LABEL[draft.preset]} · {stepsShown} Schritte
-      {fromPhoto && draft.vorlage && <> · aus deinem Foto (Stärke {strengthText(draft.vorlage.staerke)})</>}
-      {draft.vorlage?.rolle === 'referenz' && <> · Foto als Referenz</>}
-      {variants === 4 && <> · 4 Varianten, Seed s bis s+3, zusammen ~{approx(estEntwurf * 4)}</>}
+      {MODEL_LABEL[draft.preset]} · {t('common.unit.steps', { count: stepsShown })}
+      {fromPhoto && draft.vorlage && t('image.mode.composer.fromPhoto', { strength: strengthText(draft.vorlage.staerke) })}
+      {draft.vorlage?.rolle === 'referenz' && t('image.mode.composer.photoAsReference')}
+      {variants === 4 && t('image.mode.composer.fourVariants', { time: approx(estEntwurf * 4) })}
     </>
   )
 
@@ -1339,11 +1345,12 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
       {engineDown && (
         <div className="composer-warn" role="status">
           <p className="composer-warn__text" title={engineProblem(engine) ?? undefined}>
-            <strong>{engineName ?? 'Bild-Engine'} nicht bereit.</strong> Neue Aufträge warten.{' '}
+            <strong>{t('image.mode.composer.engineNotReady', { engine: engineName ?? t('image.mode.composer.imageEngine') })}</strong>{' '}
+            {t('image.mode.composer.jobsWait')}{' '}
             <span className="composer-warn__detail">{engineProblem(engine)}</span>
           </p>
-          <button type="button" className="link-btn composer-warn__more" aria-label="Details zur Bild-Engine" onClick={openEngineSettings}>
-            Details
+          <button type="button" className="link-btn composer-warn__more" aria-label={t('image.mode.composer.engineDetails')} onClick={openEngineSettings}>
+            {t('image.mode.composer.details')}
           </button>
         </div>
       )}
@@ -1367,34 +1374,38 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         <p className="composer-info" id="helper-busy-note">
           <Clock width={13} height={13} aria-hidden className="composer-info__icon" />
           <span>
-            {`Bildmodell rechnet${imageTracked ? ` ${imageTracked.job.sheet}` : ''}${
-              imageLeft != null && imageLeft > 0 ? ` bis etwa ${clockAt(imageLeft)}` : ''
-            }. „Danach verbessern“ reiht Qwen direkt dahinter ein.`}
+            {imageLeft != null && imageLeft > 0
+              ? imageTracked?.job.sheet
+                ? t('image.mode.composer.imageModelBusySheetUntil', { sheet: imageTracked.job.sheet, time: clockAt(imageLeft) })
+                : t('image.mode.composer.imageModelBusyUntil', { time: clockAt(imageLeft) })
+              : imageTracked?.job.sheet
+                ? t('image.mode.composer.imageModelBusySheet', { sheet: imageTracked.job.sheet })
+                : t('image.mode.composer.imageModelBusy')}
           </span>
         </p>
       )}
       {chatHelperBusy && draft.prompt.trim() && !offline && (
         <p className="composer-info" id="helper-busy-note">
-          Prompt-Helfer läuft im Chat. „Mit Qwen verbessern“ geht wieder, sobald er fertig ist.
+          {t('image.mode.composer.chatHelperBusy')}
         </p>
       )}
       {/* live region stays mounted (an inserted, pre-filled region is often not read); only its text changes */}
       <p className="sr-only" id="history-status" role="status">
         {browse
-          ? `Früherer Prompt ${integer(browse.index + 1)} von ${integer(history.length)}. Pfeil nach unten: neuer. Escape: zurück zu deinem Text.`
+          ? t('image.mode.composer.historyStatus', { n: browse.index + 1, total: history.length })
           : ''}
       </p>
       {browse && (
         <p className="composer-info" aria-hidden>
           <History width={13} height={13} aria-hidden />
-          Früherer Prompt {integer(browse.index + 1)} von {integer(history.length)}
-          <span className="composer-info__keys">↓ neuer · Esc zurück zu deinem Text</span>
+          {t('image.mode.composer.historyLine', { n: browse.index + 1, total: history.length })}
+          <span className="composer-info__keys">{t('image.mode.composer.historyKeys')}</span>
         </p>
       )}
       {draftHelper && !helper.running && helper.previous && (
         <p className="composer-info">
           <button type="button" className="link-btn link-btn--muted" onClick={studio.restorePreviousPrompt}>
-            <RotateCcw width={13} height={13} aria-hidden /> Ursprüngliche Idee wiederherstellen
+            <RotateCcw width={13} height={13} aria-hidden /> {t('image.mode.composer.restoreIdea')}
           </button>
         </p>
       )}
@@ -1421,7 +1432,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           e.preventDefault()
           const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/') || /\.(heic|heif)$/i.test(x.name))
           if (!f) {
-            photo.fail('Das ist kein Bild. Zieh ein PNG, JPEG, WebP oder HEIC aufs Eingabefeld.')
+            photo.fail(t('image.mode.composer.notAnImage'))
             return
           }
           if (!offline) void photo.upload(f)
@@ -1435,7 +1446,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           onDismissError={photo.clearError}
         />
         <label htmlFor="image-prompt" className="sr-only">
-          Bild-Prompt
+          {t('image.mode.composer.promptLabel')}
         </label>
         <textarea
           id="image-prompt"
@@ -1455,14 +1466,18 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             caret.current = e.currentTarget.selectionStart
           }}
           placeholder={
-            offline ? 'Server nicht erreichbar' : compact ? 'Was soll aufs Bild?' : 'Was soll auf dem Bild sein? Eine kurze Idee reicht.'
+            offline
+              ? t('image.mode.composer.placeholderOffline')
+              : compact
+                ? t('image.mode.composer.placeholderCompact')
+                : t('image.mode.composer.placeholder')
           }
           onChange={(e) => setDraft({ prompt: e.target.value })}
           disabled={offline}
         />
 
         <span id="prompt-keys" className="sr-only">
-          Pfeil nach oben holt frühere Prompts zurück.
+          {t('image.mode.composer.promptKeys')}
         </span>
         {showOptions && (
           <div className="composer__opts" id="image-options">
@@ -1470,10 +1485,8 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               {compact && sizeSelect}
               {seedInput}
               <p className="composer__opts-note" id="image-seed-note">
-                {seedDropped && <strong className="composer__opts-warn">Nur Ziffern. </strong>}
-                Seed = Startzahl für den Zufall. Leer lassen: jedes Mal ein neues Bild. Gleicher Seed, gleicher Prompt, gleiche
-                Größe: gleiches Bild. Einen Negativ-Prompt gibt es nicht mehr, er wirkt bei
-                diesen Modellen nicht.
+                {seedDropped && <strong className="composer__opts-warn">{t('image.mode.composer.digitsOnly')}</strong>}
+                {t('image.mode.composer.seedNote')}
               </p>
             </div>
           </div>
@@ -1481,9 +1494,9 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
 
         <div className="composer__bar composer__bar--image" ref={barRef}>
           {helperRunning ? (
-            <button type="button" className="chip chip--collapse is-on" onClick={studio.cancelPromptHelper} aria-label="Verbessern abbrechen">
+            <button type="button" className="chip chip--collapse is-on" onClick={studio.cancelPromptHelper} aria-label={t('image.mode.composer.cancelImprove')}>
               <Square width={11} height={11} fill="currentColor" aria-hidden />
-              <span className="chip-label">Abbrechen</span>
+              <span className="chip-label">{t('image.mode.composer.cancel')}</span>
             </button>
           ) : (
             <button
@@ -1493,14 +1506,14 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               onClick={() => studio.runPromptHelper(draft.prompt, 'draft')}
               title={
                 chatHelperBusy
-                  ? 'Prompt-Helfer läuft im Chat'
+                  ? t('image.mode.composer.titleChatBusy')
                   : queueBehind
-                    ? 'Qwen verbessert den Prompt, sobald der Bildauftrag fertig ist'
+                    ? t('image.mode.composer.titleQueue')
                     : imageBusy
-                      ? 'Das kleine Helfer-Modell schreibt den Prompt jetzt, neben dem Bildauftrag'
-                      : 'Qwen macht aus deiner Idee einen detaillierten englischen Prompt'
+                      ? t('image.mode.composer.titleParallel')
+                      : t('image.mode.composer.titleImprove')
               }
-              aria-label={queueBehind && !chatHelperBusy ? 'Danach mit Qwen verbessern' : 'Mit Qwen verbessern'}
+              aria-label={queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfter') : t('image.mode.composer.improve')}
               aria-describedby={(chatHelperBusy || showHelperReason) && draft.prompt.trim() && !offline ? 'helper-busy-note' : undefined}
             >
               {chatHelperBusy ? (
@@ -1510,12 +1523,14 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               ) : (
                 <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
               )}
-              <span className="chip-label">{queueBehind && !chatHelperBusy ? 'Danach verbessern' : 'Mit Qwen verbessern'}</span>
+              <span className="chip-label">
+                {queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfterShort') : t('image.mode.composer.improve')}
+              </span>
             </button>
           )}
           <Segmented
             name="preset"
-            label="Qualität"
+            label={t('image.mode.composer.quality')}
             size="sm"
             value={draft.preset}
             // Final has no variants: leave ×4 off, so it does not come back unnoticed later
@@ -1524,16 +1539,26 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               {
                 value: 'entwurf',
                 label: (
-                  <span title={`${MODEL_LABEL.entwurf}, ${PRESET_STEPS.entwurf} Schritte`}>
-                    Entwurf <span className="seg__inline">~{approx(estEntwurf)}</span>
+                  <span
+                    title={t('image.mode.composer.presetTitle', {
+                      model: MODEL_LABEL.entwurf,
+                      steps: t('common.unit.steps', { count: PRESET_STEPS.entwurf }),
+                    })}
+                  >
+                    {t('image.mode.composer.draft')} <span className="seg__inline">~{approx(estEntwurf)}</span>
                   </span>
                 ),
               },
               {
                 value: 'final',
                 label: (
-                  <span title={`${MODEL_LABEL.final}, ${PRESET_STEPS.final} Schritte`}>
-                    Final <span className="seg__inline">~{approx(estFinal)}</span>
+                  <span
+                    title={t('image.mode.composer.presetTitle', {
+                      model: MODEL_LABEL.final,
+                      steps: t('common.unit.steps', { count: PRESET_STEPS.final }),
+                    })}
+                  >
+                    {t('image.mode.composer.final')} <span className="seg__inline">~{approx(estFinal)}</span>
                   </span>
                 ),
               },
@@ -1544,14 +1569,12 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             type="button"
             className={cx('chip chip--count', variants === 4 && 'is-on')}
             aria-pressed={variants === 4}
-            aria-label={draft.preset === 'final' ? 'Varianten ×4 (stellt auf Entwurf um)' : 'Varianten ×4'}
+            aria-label={draft.preset === 'final' ? t('image.mode.composer.variantsFinal') : t('image.mode.composer.variants')}
             title={
-              draft.preset === 'final'
-                ? 'Varianten gibt es nur als Entwurf: stellt auf Entwurf um'
-                : 'Vier Entwürfe mit Seed s, s+1, s+2, s+3. Dann den besten als Final verfeinern.'
+              draft.preset === 'final' ? t('image.mode.composer.variantsFinalTitle') : t('image.mode.composer.variantsTitle')
             }
             onClick={() =>
-              // in Final mode the chip switches to Entwurf with four variants (never a dead grey button)
+              // in Final mode the chip switches to Draft with four variants (never a dead grey button)
               setDraft(draft.preset === 'final' ? { preset: 'entwurf', variants: 4 } : { variants: draft.variants === 4 ? 1 : 4 })
             }
           >
@@ -1560,11 +1583,15 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           <PhotoChip onFile={(f) => void photo.upload(f)} disabled={offline || !!photo.busy} on={!!draft.vorlage} />
           <FigurenChip onInsert={insertFigure} onEdit={() => setFigurenOpen(true)} />
           <MenuButton
-            label={activeStyles.length ? `Stil-Bausteine: ${activeStyles.map((st) => st.label).join(', ')}` : 'Stil-Bausteine'}
+            label={
+              activeStyles.length
+                ? t('image.mode.composer.stylesActive', { styles: activeStyles.map(styleLabel).join(', ') })
+                : t('image.mode.composer.styles')
+            }
             title={
               activeStyles.length
-                ? `Im Prompt: ${activeStyles.map((st) => st.label).join(', ')}. Noch einmal wählen nimmt einen Baustein wieder heraus.`
-                : 'Stil-Bausteine: hängen einen englischen Zusatz an den Prompt'
+                ? t('image.mode.composer.stylesActiveTitle', { styles: activeStyles.map(styleLabel).join(', ') })
+                : t('image.mode.composer.stylesTitle')
             }
             className={cx('chip chip--icon', activeStyles.length > 0 && 'is-on')}
             items={styleItems}
@@ -1578,33 +1605,45 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             inputRef={promptRef}
             onInsert={(prompt) => setDraft({ prompt })}
             disabled={helperRunning}
-            label="Idee diktieren"
+            label={t('image.mode.composer.dictate')}
           />
           <button
             type="button"
             className={cx('chip chip--collapse chip--seed', (showOptions || optionsSummary) && 'is-on')}
             aria-expanded={showOptions}
             aria-controls="image-options"
-            aria-label={compact ? 'Größe und Seed' : `Seed${optionsSummary ? `: ${optionsSummary}` : ''}`}
-            title={optionsSummary || 'Seed festlegen'}
+            aria-label={
+              compact
+                ? t('image.mode.composer.sizeAndSeed')
+                : optionsSummary
+                  ? t('image.mode.composer.seedLabel', { summary: optionsSummary })
+                  : t('image.mode.composer.seed')
+            }
+            title={optionsSummary || t('image.mode.composer.setSeed')}
             onClick={() => setShowOptions((v) => !v)}
           >
             <SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span className="chip-label">{optionsSummary || 'Seed'}</span>
+            <span className="chip-label">{optionsSummary || t('image.mode.composer.seed')}</span>
             {optionsSummary && <span className="chip__dot" aria-hidden />}
           </button>
           {compact ? (
-            <button type="submit" className="send" aria-label="Generieren" title="Generieren" disabled={!canGenerate}>
+            <button
+              type="submit"
+              className="send"
+              aria-label={t('image.mode.composer.generate')}
+              title={t('image.mode.composer.generate')}
+              disabled={!canGenerate}
+            >
               {slow ? <Spinner size={16} /> : <ArrowUp width={18} height={18} aria-hidden strokeWidth={2.25} />}
             </button>
           ) : (
             <button type="submit" className="btn btn--primary composer__go" disabled={!canGenerate}>
               <span className="composer__go-label">
                 {slow ? <Spinner size={15} /> : null}
-                {variants === 4 ? '4 Entwürfe' : 'Generieren'}
+                {variants === 4 ? t('image.mode.composer.fourDrafts') : t('image.mode.composer.generate')}
               </span>
               <span className="btn__kbd" aria-hidden>
-                <Kbd>{MOD}</Kbd>
+                <Kbd>{modKey()}</Kbd>
                 <Kbd>↵</Kbd>
               </span>
             </button>
@@ -1614,8 +1653,8 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
       <p className="composer-hint">{hint}</p>
       <FigurenDialog open={figurenOpen} onClose={() => setFigurenOpen(false)} />
       {firstRun && (
-        <div className="suggest-row" aria-label="Ideen">
-          {IDEAS.map((idea) => (
+        <div className="suggest-row" aria-label={t('image.mode.ideas.label')}>
+          {ideas().map((idea) => (
             <button
               key={idea.label}
               type="button"

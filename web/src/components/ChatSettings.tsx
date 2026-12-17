@@ -2,23 +2,30 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Brain, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Note, Persona, SamplerProfile, SystemPrompt } from '../api/types'
-import { PROFILE_LABELS } from '../state/chats'
 import { errorText } from '../state/studio'
-import { integer } from '../lib/format'
+import { t as translate, useLang, useT, type MessageKey } from '../i18n'
 import { ErrorNote, IconButton, Segmented, Spinner, cx } from './ui'
 
 export type SettingsTab = 'personas' | 'notizen' | 'grundanweisung'
 
-const TABS: { value: SettingsTab; label: string }[] = [
-  { value: 'personas', label: 'Personas' },
-  { value: 'notizen', label: 'Notizen' },
-  { value: 'grundanweisung', label: 'Grundanweisung' },
-]
+const PROFILE_KEYS: Record<SamplerProfile, MessageKey> = {
+  praezise: 'chat.profile.praezise',
+  normal: 'chat.profile.normal',
+  kreativ: 'chat.profile.kreativ',
+}
+
+/** Label of an answer style (sampler profile) in the UI language; the ids stay German. */
+export function profileLabel(p: SamplerProfile): string {
+  return translate(PROFILE_KEYS[p])
+}
+
+const NAME_MAX = 40
+const PROMPT_MAX = 4000
 
 /**
- * "Personas und Notizen": what Qwen gets before every answer. Personas (own instruction,
- * Denken default, answer style), notes about the owner ("Merk dir das", only confirmed ones)
- * and the base instruction in daten/grundanweisung.md.
+ * "Personas and notes": what Qwen gets before every answer. Personas (own instruction,
+ * thinking default, answer style), notes about the owner ("Remember", only confirmed ones)
+ * and the base instruction (data/system-prompt.md, in older installs daten/grundanweisung.md).
  */
 export function ChatSettings({
   open,
@@ -34,6 +41,7 @@ export function ChatSettings({
   /** Personas were created, changed or deleted: the composer reloads its list. */
   onPersonasChanged: () => void
 }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const discardId = useId()
@@ -60,7 +68,7 @@ export function ChatSettings({
   const onNotesDirty = useCallback((v: boolean) => markDirty('notizen', v), [markDirty])
   const onSystemDirty = useCallback((v: boolean) => markDirty('grundanweisung', v), [markDirty])
 
-  // Schließen (X, Klick daneben, Esc): Ungespeichertes nie stillschweigend verwerfen
+  // closing (X, a click outside, Esc): never silently drop unsaved changes
   const requestClose = () => {
     if (anyDirty) setAskDiscard(true)
     else onClose()
@@ -86,19 +94,19 @@ export function ChatSettings({
       <div className="bt">
         <header className="bt__head">
           <h2 id={titleId} className="confirm__title">
-            Personas und Notizen
+            {t('chat.settings.title')}
           </h2>
-          <IconButton label="Schließen" onClick={requestClose} size="sm">
+          <IconButton label={t('common.action.close')} onClick={requestClose} size="sm">
             <X width={16} height={16} aria-hidden />
           </IconButton>
         </header>
         {askDiscard && (
           <div className="cs-discard" role="group" aria-labelledby={discardId}>
             <p id={discardId} className="cs-discard__text">
-              Du hast Änderungen, die noch nicht gespeichert sind. Verwerfen?
+              {t('chat.settings.unsaved')}
             </p>
             <button type="button" className="btn btn--ghost btn--sm" autoFocus onClick={() => setAskDiscard(false)}>
-              Weiter bearbeiten
+              {t('chat.settings.keepEditing')}
             </button>
             <button
               type="button"
@@ -108,15 +116,26 @@ export function ChatSettings({
                 onClose()
               }}
             >
-              Verwerfen
+              {t('chat.settings.discard')}
             </button>
           </div>
         )}
         <div className="cs-tabs">
-          <Segmented options={TABS} value={tab} onChange={onTab} label="Bereich" name="chat-settings" size="sm" />
+          <Segmented
+            options={[
+              { value: 'personas', label: t('chat.settings.tabPersonas') },
+              { value: 'notizen', label: t('chat.settings.tabNotes') },
+              { value: 'grundanweisung', label: t('chat.settings.tabBase') },
+            ]}
+            value={tab}
+            onChange={onTab}
+            label={t('chat.settings.tabs')}
+            name="chat-settings"
+            size="sm"
+          />
         </div>
         <div className="bt__body cs-body">
-          {/* alle drei bleiben geladen: Wechseln der Bereiche verliert keinen Entwurf */}
+          {/* all three stay mounted: switching sections never loses a draft */}
           {open && (
             <>
               <div hidden={tab !== 'personas'}>
@@ -138,7 +157,7 @@ export function ChatSettings({
 
 const CLEAN: Record<SettingsTab, boolean> = { personas: false, notizen: false, grundanweisung: false }
 
-/** Nach dem nächsten Rendern einen Knopf in `root` fokussieren (Fokus nie auf <body> fallen lassen). */
+/** Focus a button in `root` after the next render (never let focus fall to <body>). */
 function useFocusAfterRender() {
   const root = useRef<HTMLElement>(null)
   const pending = useRef<string | null>(null)
@@ -167,6 +186,7 @@ interface PersonaDraft {
 const EMPTY_DRAFT: PersonaDraft = { id: null, name: '', prompt: '', thinking: false, profile: null }
 
 function PersonasPanel({ onChanged, onDirty }: { onChanged: () => void; onDirty: (dirty: boolean) => void }) {
+  const t = useT()
   const [list, setList] = useState<Persona[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<PersonaDraft | null>(null)
@@ -237,14 +257,12 @@ function PersonasPanel({ onChanged, onDirty }: { onChanged: () => void; onDirty:
   }
 
   return (
-    <section className="cs-sec" aria-label="Personas" ref={root}>
-      <p className="cs-intro">
-        Eine Persona gibt Qwen eine Rolle mit eigener Anweisung und eigener Denk-Voreinstellung. Du wählst sie unten im Chat; ohne Persona gilt „Standard“.
-      </p>
+    <section className="cs-sec" aria-label={t('chat.settings.tabPersonas')} ref={root}>
+      <p className="cs-intro">{t('chat.personas.intro')}</p>
       {error && <ErrorNote onRetry={load}>{error}</ErrorNote>}
       {!list && !error && (
         <p className="cs-loading">
-          <Spinner size={14} /> Wird geladen …
+          <Spinner size={14} /> {t('common.state.loading')}
         </p>
       )}
       {list && (
@@ -261,16 +279,16 @@ function PersonasPanel({ onChanged, onDirty }: { onChanged: () => void; onDirty:
                     <span className="cs-row__name">{p.name}</span>
                     {p.thinking && (
                       <span className="cs-badge">
-                        <Brain width={12} height={12} aria-hidden /> Denken
+                        <Brain width={12} height={12} aria-hidden /> {t('chat.personas.thinking')}
                       </span>
                     )}
-                    {p.profile && <span className="cs-badge">{PROFILE_LABELS[p.profile]}</span>}
+                    {p.profile && <span className="cs-badge">{profileLabel(p.profile)}</span>}
                   </div>
-                  <p className="cs-row__text">{p.prompt || 'Keine eigene Anweisung.'}</p>
+                  <p className="cs-row__text">{p.prompt || t('chat.personas.noPrompt')}</p>
                 </div>
                 {confirmDelete === p.id ? (
                   <DeleteConfirm
-                    label={`„${p.name}“ löschen?`}
+                    label={t('chat.personas.deleteAsk', { name: p.name })}
                     busy={busy}
                     onNo={() => {
                       setConfirmDelete(null)
@@ -281,14 +299,14 @@ function PersonasPanel({ onChanged, onDirty }: { onChanged: () => void; onDirty:
                 ) : (
                   <div className="cs-row__actions">
                     <IconButton
-                      label={`„${p.name}“ bearbeiten`}
+                      label={t('chat.personas.edit', { name: p.name })}
                       size="sm"
                       data-act="edit"
                       onClick={() => openDraft({ id: p.id, name: p.name, prompt: p.prompt, thinking: p.thinking, profile: p.profile })}
                     >
                       <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
                     </IconButton>
-                    <IconButton label={`„${p.name}“ löschen`} size="sm" data-act="delete" onClick={() => setConfirmDelete(p.id)}>
+                    <IconButton label={t('chat.personas.delete', { name: p.name })} size="sm" data-act="delete" onClick={() => setConfirmDelete(p.id)}>
                       <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
                     </IconButton>
                   </div>
@@ -306,15 +324,16 @@ function PersonasPanel({ onChanged, onDirty }: { onChanged: () => void; onDirty:
       {list && !draft && (
         <button type="button" className="btn btn--secondary btn--sm cs-add" data-act="add-persona" onClick={() => openDraft({ ...EMPTY_DRAFT })}>
           <Plus width={15} height={15} aria-hidden />
-          Neue Persona
+          {t('chat.personas.add')}
         </button>
       )}
     </section>
   )
 }
 
-/** Inline-Rückfrage vor dem Löschen; „Nein“ bekommt den Fokus. */
+/** Inline question before deleting; "No" gets the focus. */
 function DeleteConfirm({ label, busy, onNo, onYes }: { label: string; busy: boolean; onNo: () => void; onYes: () => void }) {
+  const t = useT()
   return (
     <div
       className="cs-row__confirm"
@@ -328,12 +347,12 @@ function DeleteConfirm({ label, busy, onNo, onYes }: { label: string; busy: bool
         }
       }}
     >
-      <span className="cs-row__ask">Löschen?</span>
+      <span className="cs-row__ask">{t('chat.settings.deleteAsk')}</span>
       <button type="button" className="btn btn--ghost btn--xs" autoFocus onClick={onNo}>
-        Nein
+        {t('common.action.no')}
       </button>
       <button type="button" className="btn btn--danger btn--xs" onClick={onYes} disabled={busy}>
-        Löschen
+        {t('common.action.delete')}
       </button>
     </div>
   )
@@ -354,9 +373,10 @@ function PersonaForm({
   onSave: () => void
   onCancel: () => void
 }) {
+  const t = useT()
   const id = useId()
   const nameRef = useRef<HTMLInputElement>(null)
-  // Speichern stays clickable: an empty name is explained at the field instead of a grey button
+  // Save stays clickable: an empty name is explained at the field instead of a grey button
   const [nameMissing, setNameMissing] = useState(false)
   useEffect(() => {
     nameRef.current?.focus()
@@ -376,7 +396,7 @@ function PersonaForm({
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
-          // preventDefault verhindert das „cancel“ des Dialogs (sonst schlösse Esc alles)
+          // preventDefault stops the dialog's "cancel" (Esc would otherwise close everything)
           e.preventDefault()
           e.stopPropagation()
           onCancel()
@@ -385,18 +405,18 @@ function PersonaForm({
     >
       <div className="cs-field">
         <label className="field__label" htmlFor={`${id}-name`}>
-          Name
+          {t('chat.personas.name')}
         </label>
         <input
           id={`${id}-name`}
           ref={nameRef}
           className={cx('input', nameMissing && 'is-invalid')}
           value={draft.name}
-          maxLength={40}
+          maxLength={NAME_MAX}
           aria-required
           aria-invalid={nameMissing || undefined}
           aria-describedby={nameMissing ? `${id}-name-err ${id}-name-count` : `${id}-name-count`}
-          placeholder="z. B. Reiseplanung"
+          placeholder={t('chat.personas.namePlaceholder')}
           onChange={(e) => {
             setDraft({ ...draft, name: e.target.value })
             if (e.target.value.trim()) setNameMissing(false)
@@ -405,41 +425,41 @@ function PersonaForm({
         <p className="cs-field__hint">
           {nameMissing && (
             <span className="cs-field__error" id={`${id}-name-err`}>
-              Gib der Persona einen Namen.
+              {t('chat.personas.nameMissing')}
             </span>
           )}
           <span className="cs-field__count" id={`${id}-name-count`}>
-            {draft.name.length} / 40 Zeichen
+            {t('chat.settings.count', { n: draft.name.length, max: NAME_MAX })}
           </span>
         </p>
       </div>
       <div className="cs-field">
         <label className="field__label" htmlFor={`${id}-prompt`}>
-          Anweisung an Qwen
+          {t('chat.personas.prompt')}
         </label>
         <textarea
           id={`${id}-prompt`}
           className="input cs-textarea"
           value={draft.prompt}
-          maxLength={4000}
+          maxLength={PROMPT_MAX}
           rows={5}
           aria-describedby={`${id}-prompt-count`}
-          placeholder="Was soll Qwen in dieser Rolle tun, worauf achten, wie antworten?"
+          placeholder={t('chat.personas.promptPlaceholder')}
           onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
         />
         <p className="cs-field__hint">
           <span className="cs-field__count" id={`${id}-prompt-count`}>
-            {integer(draft.prompt.length)} / 4.000 Zeichen
+            {t('chat.settings.count', { n: draft.prompt.length, max: PROMPT_MAX })}
           </span>
         </p>
       </div>
       <div className="cs-form__row">
         <label className="bt-check">
           <input type="checkbox" checked={draft.thinking} onChange={(e) => setDraft({ ...draft, thinking: e.target.checked })} />
-          Denken standardmäßig an
+          {t('chat.personas.thinkingDefault')}
         </label>
         <label className="cs-inline" htmlFor={`${id}-profile`}>
-          <span>Antwortstil</span>
+          <span>{t('chat.personas.style')}</span>
           <span className="cs-select-wrap">
             <select
               id={`${id}-profile`}
@@ -447,10 +467,10 @@ function PersonaForm({
               value={draft.profile ?? ''}
               onChange={(e) => setDraft({ ...draft, profile: (e.target.value || null) as SamplerProfile | null })}
             >
-              <option value="">Wie im Chat gewählt</option>
-              <option value="praezise">Präzise</option>
-              <option value="normal">Normal</option>
-              <option value="kreativ">Kreativ</option>
+              <option value="">{t('chat.personas.styleFromChat')}</option>
+              <option value="praezise">{profileLabel('praezise')}</option>
+              <option value="normal">{profileLabel('normal')}</option>
+              <option value="kreativ">{profileLabel('kreativ')}</option>
             </select>
             <ChevronDown className="cs-select-wrap__chev" width={16} height={16} strokeWidth={1.75} aria-hidden />
           </span>
@@ -459,20 +479,21 @@ function PersonaForm({
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="cs-form__actions">
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
-          Abbrechen
+          {t('common.action.cancel')}
         </button>
         <button type="submit" className="btn btn--primary btn--sm" disabled={busy}>
           {busy && <Spinner size={13} />}
-          Speichern
+          {t('common.action.save')}
         </button>
       </div>
     </form>
   )
 }
 
-/* ---------- Notizen ---------- */
+/* ---------- Notes ---------- */
 
 function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
+  const t = useT()
   const [list, setList] = useState<Note[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -527,17 +548,15 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   }
 
   return (
-    <section className="cs-sec" aria-label="Notizen" ref={root}>
-      <p className="cs-intro">
-        Notizen über dich gehen mit jeder Antwort an Qwen. Cloudfree Studio speichert nur, was du hier einträgst oder unter einer Antwort mit „Merken“ bestätigst.
-      </p>
+    <section className="cs-sec" aria-label={t('chat.settings.tabNotes')} ref={root}>
+      <p className="cs-intro">{t('chat.notes.intro')}</p>
       {error && <ErrorNote onRetry={load}>{error}</ErrorNote>}
       {!list && !error && (
         <p className="cs-loading">
-          <Spinner size={14} /> Wird geladen …
+          <Spinner size={14} /> {t('common.state.loading')}
         </p>
       )}
-      {list && list.length === 0 && <p className="cs-empty">Noch keine Notizen.</p>}
+      {list && list.length === 0 && <p className="cs-empty">{t('chat.notes.empty')}</p>}
       {list && list.length > 0 && (
         <ul className="cs-list">
           {list.map((n) => (
@@ -551,7 +570,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
-                      // preventDefault: sonst schließt das „cancel“ des Dialogs alles
+                      // preventDefault: otherwise the dialog's "cancel" closes everything
                       e.preventDefault()
                       e.stopPropagation()
                       stopEditing(n.id)
@@ -560,17 +579,17 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                 >
                   <input
                     className="input"
-                    aria-label="Notiz"
+                    aria-label={t('chat.notes.field')}
                     value={editing.text}
                     maxLength={500}
                     autoFocus
                     onChange={(e) => setEditing({ ...editing, text: e.target.value })}
                   />
                   <button type="button" className="btn btn--ghost btn--sm" onClick={() => stopEditing(n.id)}>
-                    Abbrechen
+                    {t('common.action.cancel')}
                   </button>
                   <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !editing.text.trim()}>
-                    Speichern
+                    {t('common.action.save')}
                   </button>
                 </form>
               ) : (
@@ -578,7 +597,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                   <p className="cs-row__note">{n.text}</p>
                   {confirmDelete === n.id ? (
                     <DeleteConfirm
-                      label="Notiz löschen?"
+                      label={t('chat.notes.deleteAsk')}
                       busy={busy}
                       onNo={() => {
                         setConfirmDelete(null)
@@ -589,14 +608,14 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                   ) : (
                     <div className="cs-row__actions">
                       <IconButton
-                        label="Notiz bearbeiten"
+                        label={t('chat.notes.edit')}
                         size="sm"
                         data-act="edit"
                         onClick={() => setEditing({ id: n.id, text: n.text, origin: n.text })}
                       >
                         <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
                       </IconButton>
-                      <IconButton label="Notiz löschen" size="sm" data-act="delete" onClick={() => setConfirmDelete(n.id)} disabled={busy}>
+                      <IconButton label={t('chat.notes.delete')} size="sm" data-act="delete" onClick={() => setConfirmDelete(n.id)} disabled={busy}>
                         <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
                       </IconButton>
                     </div>
@@ -618,16 +637,16 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
         >
           <input
             className="input"
-            aria-label="Neue Notiz"
+            aria-label={t('chat.notes.new')}
             data-act="add-note"
-            placeholder="z. B. Ich wohne in Hamburg und fahre Rad"
+            placeholder={t('chat.notes.placeholder')}
             value={text}
             maxLength={500}
             onChange={(e) => setText(e.target.value)}
           />
           <button type="submit" className="btn btn--secondary btn--sm" disabled={busy || !text.trim()}>
             <Plus width={15} height={15} aria-hidden />
-            Hinzufügen
+            {t('common.action.add')}
           </button>
         </form>
       )}
@@ -635,9 +654,14 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   )
 }
 
-/* ---------- Grundanweisung ---------- */
+/* ---------- Base instruction ---------- */
+
+/** Stands in for the file path while the intro is translated; split out again for the <code>. */
+const FILE_MARK = '\u0000'
 
 function SystemPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
+  const t = useT()
+  const lang = useLang()
   const [data, setData] = useState<SystemPrompt | null>(null)
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -678,22 +702,30 @@ function SystemPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   useEffect(() => onDirty(dirty), [dirty, onDirty])
   const showsDefault = !!data && text === data.default_text
   const status = saved
-    ? 'Gespeichert. Gilt ab der nächsten Antwort.'
+    ? t('chat.base.saved')
     : dirty && showsDefault
-      ? 'Standardfassung eingesetzt. Mit „Speichern“ übernehmen.'
+      ? t('chat.base.defaultInserted')
       : data?.is_default && !dirty
-        ? 'Standardfassung'
+        ? t('chat.base.isDefault')
         : ''
+  // the server fills either spelling of the time placeholders, in both languages
+  const [introBefore, introAfter = ''] = t('chat.base.intro', {
+    weekday: lang === 'de' ? '{wochentag}' : '{weekday}',
+    date: lang === 'de' ? '{datum}' : '{date}',
+    time: lang === 'de' ? '{uhrzeit}' : '{time}',
+    file: FILE_MARK,
+  }).split(FILE_MARK)
   return (
-    <section className="cs-sec" aria-label="Grundanweisung">
+    <section className="cs-sec" aria-label={t('chat.base.field')}>
       <p className="cs-intro">
-        Die Grundanweisung steht vor jedem Chat. {'{wochentag}'}, {'{datum}'} und {'{uhrzeit}'} füllt Cloudfree Studio mit der Zeit des Macs. Sie liegt in{' '}
-        <code>{data?.file ?? 'daten/grundanweisung.md'}</code> und lässt sich auch dort ändern.
+        {introBefore}
+        <code>{data?.file ?? '…'}</code>
+        {introAfter}
       </p>
       {error && <ErrorNote onRetry={data ? undefined : load}>{error}</ErrorNote>}
       {!data && !error && (
         <p className="cs-loading">
-          <Spinner size={14} /> Wird geladen …
+          <Spinner size={14} /> {t('common.state.loading')}
         </p>
       )}
       {data && (
@@ -705,7 +737,7 @@ function SystemPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
           }}
         >
           <label className="cs-field">
-            <span className="sr-only">Grundanweisung</span>
+            <span className="sr-only">{t('chat.base.field')}</span>
             <textarea
               className="input cs-textarea cs-textarea--tall"
               value={text}
@@ -726,17 +758,17 @@ function SystemPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
               className="btn btn--ghost btn--sm"
               disabled={busy || showsDefault}
               onClick={() => {
-                // nur ins Feld laden; erst „Speichern“ ersetzt die eigene Fassung
+                // only into the field; "Save" is what replaces the own version
                 setText(data.default_text)
                 setSaved(false)
               }}
-              title="Setzt die Fassung von Cloudfree Studio ins Feld. Gespeichert wird erst mit „Speichern“."
+              title={t('chat.base.insertDefaultTitle')}
             >
-              Standard einsetzen
+              {t('chat.base.insertDefault')}
             </button>
             <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !dirty}>
               {busy && <Spinner size={13} />}
-              Speichern
+              {t('common.action.save')}
             </button>
           </div>
         </form>

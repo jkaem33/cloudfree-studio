@@ -1,7 +1,7 @@
 /**
  * Gallery context menu (right click, or ⇧F10 on a focused tile) and the multi-select bar
  * (⌘-click, ⇧-click). Bulk actions go to the server in one request (POST /api/images/sammel);
- * the trash keeps everything, and the toast offers "Rückgängig" like in the viewer.
+ * the trash keeps everything, and the toast offers "Undo" like in the viewer.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CircleCheck, FolderInput, Grid2x2, ImageIcon, Maximize2, PencilLine, Sparkles, Star, StarOff, Trash2, X } from 'lucide-react'
@@ -9,9 +9,9 @@ import { api } from '../api/client'
 import type { StudioImage } from '../api/types'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import { REFINE, SIZES, approx, expectedKind, isActive } from '../lib/format'
-import { bilder } from '../lib/palette'
-import { IconButton, Kbd, MOD, Spinner, cx, undoHint, useToast } from './ui'
-import { ProjektPicker } from './Projekte'
+import { IconButton, Kbd, Spinner, cx, modKey, undoHint, useToast } from './ui'
+import { useT } from '../i18n'
+import { ProjektPicker } from './Projects'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 
@@ -23,29 +23,30 @@ export interface MenuTarget {
   from: HTMLElement | null
 }
 
-/** Trash several images at once, with one "Rückgängig" for all of them. */
+/** Trash several images at once, with one "Undo" for all of them. */
 export function useBulkActions() {
+  const t = useT()
   const { bulkImages } = useStudio()
   const toast = useToast()
   const trash = async (ids: string[]) => {
     try {
       const r = await bulkImages(ids, 'papierkorb')
       const n = r.ok.length
-      toast(n === 1 ? `1 Bild liegt im Papierkorb${undoHint()}` : `${bilder(n)} liegen im Papierkorb${undoHint()}`, 'neutral', {
-        label: 'Rückgängig',
+      toast(t('image.gallery.trashed', { count: n, hint: undoHint() }), 'neutral', {
+        label: t('common.action.undo'),
         undo: true,
         onClick: async () => {
           try {
             const back = await bulkImages(r.ok, 'wiederherstellen')
-            toast(back.images.length === 1 ? '1 Bild ist wieder da' : `${bilder(back.images.length)} sind wieder da`)
+            toast(t('image.gallery.restored', { count: back.images.length }))
           } catch (err) {
-            toast(`Zurückholen ging nicht: ${errorText(err)}`, 'error')
+            toast(t('image.gallery.restoreFailed', { error: errorText(err) }), 'error')
           }
         },
       })
       return r.ok
     } catch (err) {
-      toast(`Papierkorb ging nicht: ${errorText(err)}`, 'error')
+      toast(t('image.gallery.trashFailed', { error: errorText(err) }), 'error')
       return []
     }
   }
@@ -53,15 +54,9 @@ export function useBulkActions() {
     try {
       const r = await bulkImages(ids, on ? 'favorit' : 'kein_favorit')
       const n = r.ok.length
-      toast(
-        on
-          ? `${bilder(n)} als Favorit markiert`
-          : n === 1
-            ? '1 Bild ist kein Favorit mehr'
-            : `${bilder(n)} sind keine Favoriten mehr`,
-      )
+      toast(on ? t('image.gallery.favorited', { count: n }) : t('image.gallery.unfavorited', { count: n }))
     } catch (err) {
-      toast(`Favoriten nicht gespeichert: ${errorText(err)}`, 'error')
+      toast(t('image.gallery.favoritesFailed', { error: errorText(err) }), 'error')
     }
   }
   return { trash, favorite }
@@ -96,7 +91,7 @@ export function TileMenu({
   target: MenuTarget
   /** The selection, when the menu acts on it (the right-clicked tile is one of several selected). */
   selection: string[] | null
-  /** This tile is selected (single menu: "Abwählen"). */
+  /** This tile is selected (single menu: "Deselect"). */
   selected: boolean
   onClose: (restoreFocus: boolean) => void
   onOpen: (img: StudioImage) => void
@@ -106,6 +101,7 @@ export function TileMenu({
   /** Images left the gallery: the feed moves focus to a neighbour. */
   onTrashed: (ids: string[]) => void
 }) {
+  const t = useT()
   const studio = useStudio()
   const { deleteImage, restoreImage, toggleFavorite, finalFromImage, variantsFromImage, jobs, status, gallery } = studio
   const toast = useToast()
@@ -127,28 +123,28 @@ export function TileMenu({
     entries.push(
       {
         key: 'fav',
-        label: 'Als Favorit markieren',
+        label: t('image.gallery.markFavorite'),
         icon: <Star {...ICON} />,
         disabled: favs === selection.length,
         run: () => bulk.favorite(selection, true),
       },
       {
         key: 'unfav',
-        label: 'Kein Favorit mehr',
+        label: t('image.gallery.unmarkFavorite'),
         icon: <StarOff {...ICON} />,
         disabled: favs === 0,
         run: () => bulk.favorite(selection, false),
       },
       {
         key: 'clear',
-        label: 'Auswahl aufheben',
+        label: t('image.gallery.clearSelection'),
         icon: <X {...ICON} />,
         hint: <Kbd>esc</Kbd>,
         run: onClearSelection,
       },
       {
         key: 'trash',
-        label: `${bilder(selection.length)} in den Papierkorb`,
+        label: t('image.gallery.trashSelection', { count: selection.length }),
         icon: <Trash2 {...ICON} />,
         danger: true,
         separated: true,
@@ -162,23 +158,23 @@ export function TileMenu({
       },
     )
   } else {
-    entries.push({ key: 'open', label: 'Öffnen', icon: <ImageIcon {...ICON} />, hint: <Kbd>↵</Kbd>, run: () => onOpen(img) })
+    entries.push({ key: 'open', label: t('image.gallery.open'), icon: <ImageIcon {...ICON} />, hint: <Kbd>↵</Kbd>, run: () => onOpen(img) })
     if (img.preset === 'entwurf' && offered) {
       if (finalId)
         entries.push({
           key: 'final',
-          label: 'Final ansehen',
+          label: t('image.gallery.viewFinal'),
           icon: <Maximize2 {...ICON} />,
           run: async () => onOpen(gallery.images.find((i) => i.id === finalId) ?? (await api.image(finalId))),
         })
       else
         entries.push({
           key: 'final',
-          label: 'Als Final verfeinern',
+          label: t('image.gallery.refine'),
           icon: <Sparkles {...ICON} />,
           // disabled with a reason: the reason stays readable (ink-3), not faded like the label
           hint: runningFinal ? (
-            <span className="menu__reason">Final {runningFinal.sheet} läuft</span>
+            <span className="menu__reason">{t('image.gallery.finalRunning', { sheet: runningFinal.sheet })}</span>
           ) : (
             <span className="menu__hint-text">~{approx(expectedKind('final-verfeinern', img.width, img.height, status))}</span>
           ),
@@ -186,9 +182,9 @@ export function TileMenu({
           run: async () => {
             try {
               const job = await finalFromImage(img, { art: 'verfeinern', strength: REFINE.strength })
-              toast(job.spaeter ? `${job.sheet} · Final für später vorgemerkt` : `${job.sheet} · Final in der Warteschlange`)
+              toast(job.spaeter ? t('image.gallery.finalLater', { sheet: job.sheet }) : t('image.gallery.finalQueued', { sheet: job.sheet }))
             } catch (err) {
-              if (!(err instanceof FinalDeclined)) toast(`Final konnte nicht starten: ${errorText(err)}`, 'error')
+              if (!(err instanceof FinalDeclined)) toast(t('image.gallery.finalFailed', { error: errorText(err) }), 'error')
             }
           },
         })
@@ -196,69 +192,70 @@ export function TileMenu({
     if (img.preset === 'entwurf' && offered && !edited)
       entries.push({
         key: 'varianten',
-        label: 'Varianten ×4',
+        label: t('image.gallery.variants'),
         icon: <Grid2x2 {...ICON} />,
         run: async () => {
           try {
             const made = await variantsFromImage(img)
-            toast(`${made[0]?.sheet ?? ''}–${made[made.length - 1]?.sheet ?? ''} · 4 Varianten in der Warteschlange`)
+            toast(t('image.gallery.variantsQueued', { first: made[0]?.sheet ?? '', last: made[made.length - 1]?.sheet ?? '' }))
           } catch (err) {
-            toast(`Varianten gingen nicht: ${errorText(err)}`, 'error')
+            toast(t('image.gallery.variantsFailed', { error: errorText(err) }), 'error')
           }
         },
       })
     entries.push(
-      { key: 'prompt', label: 'Prompt übernehmen', icon: <PencilLine {...ICON} />, run: () => onUsePrompt(img) },
+      { key: 'prompt', label: t('image.gallery.usePrompt'), icon: <PencilLine {...ICON} />, run: () => onUsePrompt(img) },
       {
         key: 'fav',
-        label: img.favorit ? 'Kein Favorit mehr' : 'Als Favorit markieren',
+        label: img.favorit ? t('image.gallery.unmarkFavorite') : t('image.gallery.markFavorite'),
         icon: img.favorit ? <StarOff {...ICON} /> : <Star {...ICON} />,
         run: async () => {
           try {
             const next = await toggleFavorite(img)
-            toast(next.favorit ? `${img.sheet ?? 'Bild'} ist ein Favorit` : `${img.sheet ?? 'Bild'} ist kein Favorit mehr`)
+            const sheet = img.sheet ?? t('image.gallery.image')
+            toast(next.favorit ? t('image.gallery.isFavorite', { sheet }) : t('image.gallery.notFavorite', { sheet }))
           } catch (err) {
-            toast(`Favorit nicht gespeichert: ${errorText(err)}`, 'error')
+            toast(t('image.gallery.favoriteFailed', { error: errorText(err) }), 'error')
           }
         },
       },
       {
         key: 'select',
-        label: selected ? 'Abwählen' : 'Auswählen',
+        label: selected ? t('image.gallery.deselect') : t('image.gallery.select'),
         icon: <CircleCheck {...ICON} />,
         hint: (
           <span className="menu__hint-text">
-            {MOD}-Klick
+            {t('image.gallery.modClick', { key: modKey() })}
           </span>
         ),
         run: () => onToggleSelect(img),
       },
       {
         key: 'trash',
-        label: 'In den Papierkorb',
+        label: t('image.gallery.toTrash'),
         icon: <Trash2 {...ICON} />,
         danger: true,
         separated: true,
         run: async () => {
           const id = img.id
-          const sheet = img.sheet ?? 'Bild'
+          const sheet = img.sheet ?? t('image.gallery.image')
           try {
             await deleteImage(id)
             onTrashed([id])
-            toast(`${sheet} liegt im Papierkorb${undoHint()}`, 'neutral', {
-              label: 'Rückgängig',
+            toast(t('image.gallery.inTrash', { sheet, hint: undoHint() }), 'neutral', {
+              label: t('common.action.undo'),
               undo: true,
               onClick: async () => {
                 try {
                   await restoreImage(id)
-                  toast(`${sheet} ist wieder da`)
+                  toast(t('image.gallery.isBack', { sheet }))
                 } catch (err) {
-                  toast(`Zurückholen ging nicht: ${errorText(err)}`, 'error')
+                  toast(t('image.gallery.restoreFailed', { error: errorText(err) }), 'error')
                 }
               },
             })
           } catch (err) {
-            toast(`Papierkorb ging nicht: ${errorText(err)}`, 'error')
+            toast(t('image.gallery.trashFailed', { error: errorText(err) }), 'error')
           }
         },
       },
@@ -330,7 +327,7 @@ export function TileMenu({
     }
   }, [])
 
-  const label = selection ? `${bilder(selection.length)} ausgewählt` : `${img.sheet ?? 'Bild'}`
+  const label = selection ? t('image.gallery.selectedImages', { count: selection.length }) : `${img.sheet ?? t('image.gallery.image')}`
   return (
     <div
       ref={pop}
@@ -375,12 +372,13 @@ export function SelectionBar({
   onTrashed,
 }: {
   ids: string[]
-  /** How many images are loaded (for "Alle auswählen"). */
+  /** How many images are loaded (for "Select all"). */
   allCount: number
   onSelectAll: () => void
   onClear: () => void
   onTrashed: (ids: string[]) => void
 }) {
+  const t = useT()
   const { gallery } = useStudio()
   const bulk = useBulkActions()
   const [busy, setBusy] = useState<'fav' | 'unfav' | 'trash' | null>(null)
@@ -405,38 +403,43 @@ export function SelectionBar({
   }
   return (
     <div className="select-dock">
-      <div className="select-bar" role="toolbar" aria-label="Auswahl">
-        <span className="select-bar__count">{ids.length === 1 ? '1 ausgewählt' : `${ids.length.toLocaleString('de-DE')} ausgewählt`}</span>
+      <div className="select-bar" role="toolbar" aria-label={t('image.gallery.bar')}>
+        <span className="select-bar__count">{t('image.gallery.selectedCount', { count: ids.length })}</span>
         {ids.length < allCount && (
-          <button type="button" className="link-btn select-bar__all" onClick={onSelectAll} title={`Alle geladenen Bilder auswählen (${MOD}A)`}>
-            Alle auswählen
+          <button
+            type="button"
+            className="link-btn select-bar__all"
+            onClick={onSelectAll}
+            title={t('image.gallery.selectAllTitle', { keys: `${modKey()}A` })}
+          >
+            {t('image.gallery.selectAll')}
           </button>
         )}
         <span className="select-bar__sep" aria-hidden />
         <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy || favs === ids.length} onClick={() => run('fav')}>
           {busy === 'fav' ? <Spinner size={14} /> : <Star {...ICON} />}
-          Favorit
+          {t('image.gallery.favorite')}
         </button>
         <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy || favs === 0} onClick={() => run('unfav')}>
           {busy === 'unfav' ? <Spinner size={14} /> : <StarOff {...ICON} />}
-          Kein Favorit
+          {t('image.gallery.noFavorite')}
         </button>
         <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy} onClick={() => setMoving(true)}>
           <FolderInput {...ICON} />
-          Ins Projekt …
+          {t('image.gallery.toProject')}
         </button>
         <button type="button" className="btn btn--ghost-danger btn--sm" disabled={!!busy} onClick={() => run('trash')}>
           {busy === 'trash' ? <Spinner size={14} /> : <Trash2 {...ICON} />}
-          In den Papierkorb
+          {t('image.gallery.toTrash')}
         </button>
         <span className="select-bar__sep" aria-hidden />
-        <IconButton label="Auswahl aufheben (Esc)" size="sm" onClick={onClear}>
+        <IconButton label={t('image.gallery.clearSelectionEsc')} size="sm" onClick={onClear}>
           <X width={16} height={16} aria-hidden />
         </IconButton>
       </div>
       <ProjektPicker
         open={moving}
-        title={ids.length === 1 ? '1 Bild in ein Projekt' : `${ids.length.toLocaleString('de-DE')} Bilder in ein Projekt`}
+        title={t('image.gallery.moveTitle', { count: ids.length })}
         current={current}
         imageIds={ids}
         onClose={() => setMoving(false)}

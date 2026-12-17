@@ -3,6 +3,7 @@ import { ArrowRight, Check, ChevronDown, ChevronRight, ScrollText, Square } from
 import type { ChatContextInfo } from '../api/types'
 import { tokensShort } from '../lib/chatExport'
 import { integer } from '../lib/format'
+import { getLocale, useT } from '../i18n'
 import { ErrorNote, Spinner, cx, usePresence } from './ui'
 
 /* ---------- small menu (header ⋯, composer chips) ---------- */
@@ -12,7 +13,7 @@ export interface MenuEntry {
   label: ReactNode
   icon?: ReactNode
   onSelect: () => void
-  /** Radio items (Antwortstil, Persona): checked shows a tick. */
+  /** Radio items (answer style, persona): checked shows a tick. */
   checked?: boolean
   danger?: boolean
   disabled?: boolean
@@ -84,9 +85,10 @@ export function MenuButton({
       if (e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey && menu.current?.contains(document.activeElement)) {
         const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
         const i = list.indexOf(document.activeElement as HTMLButtonElement)
-        const k = e.key.toLocaleLowerCase('de')
+        const locale = getLocale()
+        const k = e.key.toLocaleLowerCase(locale)
         const hit = [...list.slice(i + 1), ...list.slice(0, i + 1)].find((b) =>
-          (b.querySelector('.menu__label')?.textContent ?? '').trim().toLocaleLowerCase('de').startsWith(k),
+          (b.querySelector('.menu__label')?.textContent ?? '').trim().toLocaleLowerCase(locale).startsWith(k),
         )
         if (hit) {
           e.preventDefault()
@@ -213,7 +215,7 @@ export function MenuButton({
   )
 }
 
-/** Chip in the composer bar that opens a menu upward (Antwortstil, Persona). */
+/** Chip in the composer bar that opens a menu upward (answer style, persona). */
 export function ChipMenu({
   icon,
   text,
@@ -250,10 +252,11 @@ export function contextLevel(ctx: ChatContextInfo | null | undefined): 'none' | 
 }
 
 export function ContextMeter({ ctx }: { ctx: ChatContextInfo | null | undefined }) {
+  const t = useT()
   const level = contextLevel(ctx)
   if (!ctx || ctx.tokens == null || level === 'none') return null
   const share = Math.min(1, ctx.tokens / ctx.limit)
-  const full = `Kontext: ${integer(ctx.tokens)} von ${integer(ctx.limit)} Token`
+  const full = t('chat.context.full', { used: integer(ctx.tokens), limit: integer(ctx.limit) })
   return (
     <span className={cx('ctx-meter', `ctx-meter--${level}`)} title={full}>
       <span className="ctx-meter__bar" aria-hidden>
@@ -267,7 +270,7 @@ export function ContextMeter({ ctx }: { ctx: ChatContextInfo | null | undefined 
   )
 }
 
-/** Above the composer once a chat gets long: suggest "Zusammenfassen und neu weiter". */
+/** Above the composer once a chat gets long: suggest "Summarize and continue in a new chat". */
 export function LongChatNote({
   ctx,
   onSummarize,
@@ -277,6 +280,7 @@ export function LongChatNote({
   onSummarize: () => void
   disabled: boolean
 }) {
+  const t = useT()
   const level = contextLevel(ctx)
   if (level !== 'warn' && level !== 'full') return null
   return (
@@ -284,12 +288,12 @@ export function LongChatNote({
     <div className={cx('long-note', level === 'full' && 'is-full')}>
       <span className="long-note__text">
         {level === 'full'
-          ? `Dieser Chat ist voll (${tokensShort(ctx.limit)} Token). Fass ihn zusammen, um weiterzuschreiben.`
-          : `Der Chat ist lang: ${tokensShort(ctx.tokens ?? 0)} von ${tokensShort(ctx.limit)} Token. Antworten brauchen mehr Zeit und Speicher.`}
+          ? t('chat.context.longFull', { limit: tokensShort(ctx.limit) })
+          : t('chat.context.longWarn', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })}
       </span>
       <button type="button" className="btn btn--secondary btn--xs" onClick={onSummarize} disabled={disabled}>
         <ScrollText width={13} height={13} aria-hidden />
-        Zusammenfassen und neu weiter
+        {t('chat.menu.summarize')}
       </button>
     </div>
   )
@@ -309,16 +313,17 @@ export function SummaryProgress({
   onCancel: () => void
   onRetry: () => void
 }) {
+  const t = useT()
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = box.current
     if (el && running) el.scrollTop = el.scrollHeight
   }, [text, running])
   return (
-    <section className="helper-card summary-card" aria-label="Zusammenfassung für einen neuen Chat">
+    <section className="helper-card summary-card" aria-label={t('chat.summary.region')}>
       <div className="helper-card__head">
         <ScrollText width={15} height={15} aria-hidden className="helper-card__icon" />
-        <span className="helper-card__title">Zusammenfassen und neu weiter</span>
+        <span className="helper-card__title">{t('chat.menu.summarize')}</span>
       </div>
       {error ? (
         <ErrorNote onRetry={onRetry}>{error}</ErrorNote>
@@ -326,7 +331,7 @@ export function SummaryProgress({
         <div className={cx('helper-card__text', running && 'is-streaming')} ref={box} aria-live="off">
           {text || (
             <span className="helper-card__status" role="status">
-              <Spinner size={13} /> Qwen fasst den Chat zusammen …
+              <Spinner size={13} /> {t('chat.summary.running')}
             </span>
           )}
         </div>
@@ -334,15 +339,15 @@ export function SummaryProgress({
       <div className="helper-card__actions">
         {running ? (
           <>
-            <span className="summary-card__note">Danach geht es in einem neuen Chat weiter.</span>
+            <span className="summary-card__note">{t('chat.summary.after')}</span>
             <button type="button" className="btn btn--secondary btn--xs" onClick={onCancel}>
               <Square width={10} height={10} fill="currentColor" aria-hidden />
-              Abbrechen
+              {t('common.action.cancel')}
             </button>
           </>
         ) : (
           <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
-            Schließen
+            {t('common.action.close')}
           </button>
         )}
       </div>
@@ -352,6 +357,7 @@ export function SummaryProgress({
 
 /** Top of a chat that continues another one: where it came from and the summary Qwen got. */
 export function ContinuedFrom({ title, summary, onOpen }: { title: string; summary: string; onOpen: () => void }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const id = useId()
   return (
@@ -359,10 +365,10 @@ export function ContinuedFrom({ title, summary, onOpen }: { title: string; summa
       <div className="carry__head">
         <button type="button" className="think__toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
           <ChevronRight width={14} height={14} aria-hidden className="think__chev" />
-          <span>Zusammenfassung von „{title}“</span>
+          <span>{t('chat.continued.from', { title })}</span>
         </button>
         <button type="button" className="link-btn carry__open" onClick={onOpen}>
-          Alten Chat öffnen
+          {t('chat.continued.openOld')}
         </button>
       </div>
       {open && (
@@ -376,18 +382,19 @@ export function ContinuedFrom({ title, summary, onOpen }: { title: string; summa
 
 /** End of a chat that was continued elsewhere. */
 export function ContinuedIn({ title, onOpen }: { title: string; onOpen: () => void }) {
+  const t = useT()
   return (
     <div className="carry carry--end">
-      <span className="carry__label">Weiter in „{title || 'Fortsetzung'}“</span>
+      <span className="carry__label">{t('chat.continued.in', { title: title || t('chat.continued.fallbackTitle') })}</span>
       <button type="button" className="btn btn--secondary btn--xs" onClick={onOpen}>
-        Öffnen
+        {t('common.action.open')}
         <ArrowRight width={13} height={13} aria-hidden />
       </button>
     </div>
   )
 }
 
-/* ---------- "Merk dir das" ---------- */
+/* ---------- "Remember this" (a note from a chat) ---------- */
 
 export function NoteSuggest({
   initial,
@@ -401,6 +408,7 @@ export function NoteSuggest({
   /** Opened by the user (bookmark): focus the field with the draft selected, ready to edit. */
   focus?: boolean
 }) {
+  const t = useT()
   const [text, setText] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -427,7 +435,7 @@ export function NoteSuggest({
         try {
           await onSave(text.trim())
         } catch (err) {
-          setError(err instanceof Error ? err.message : 'Die Notiz ließ sich nicht speichern.')
+          setError(err instanceof Error ? err.message : t('chat.note.failed'))
         } finally {
           setBusy(false)
         }
@@ -441,24 +449,24 @@ export function NoteSuggest({
       }}
     >
       <p className="note-suggest__title" id={`${id}-t`}>
-        Als Notiz merken?
+        {t('chat.note.title')}
       </p>
-      <p className="note-suggest__hint">Qwen bekommt die Notiz künftig in jedem Chat. Du kannst sie vorher ändern.</p>
+      <p className="note-suggest__hint">{t('chat.note.hint')}</p>
       <div className="note-suggest__row">
         <input
           ref={inputRef}
           className="input"
-          aria-label="Text der Notiz"
+          aria-label={t('chat.note.field')}
           value={text}
           maxLength={500}
           onChange={(e) => setText(e.target.value)}
         />
         <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
-          Nicht merken
+          {t('chat.note.dismiss')}
         </button>
         <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !text.trim()}>
           {busy && <Spinner size={13} />}
-          Merken
+          {t('chat.note.save')}
         </button>
       </div>
       {error && <ErrorNote>{error}</ErrorNote>}

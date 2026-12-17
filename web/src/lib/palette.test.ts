@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bilder, inChunks, matchScore, nextSelection, promptSnippet, rangeIds, rank, sheetQuery } from './palette'
+import { setLang } from '../i18n'
 
 describe('sheet numbers in the palette', () => {
   it('reads what people type', () => {
@@ -43,10 +44,20 @@ describe('multi-select', () => {
     // without an anchor, ⇧ starts a selection with this tile
     expect([...nextSelection(new Set(), order, null, 'c', { toggle: false, range: true })!]).toEqual(['c'])
   })
+  it('counts in English', () => {
+    expect(bilder(1)).toBe('1 image')
+    expect(bilder(3)).toBe('3 images')
+    expect(bilder(1200)).toBe('1,200 images')
+  })
   it('counts in German', () => {
-    expect(bilder(1)).toBe('1 Bild')
-    expect(bilder(3)).toBe('3 Bilder')
-    expect(bilder(1200)).toBe('1.200 Bilder')
+    setLang('de', { persist: false })
+    try {
+      expect(bilder(1)).toBe('1 Bild')
+      expect(bilder(3)).toBe('3 Bilder')
+      expect(bilder(1200)).toBe('1.200 Bilder')
+    } finally {
+      setLang('en', { persist: false })
+    }
   })
 })
 

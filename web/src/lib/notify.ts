@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 /**
- * Mac notifications and the tab title. Studio runs on http://localhost, which browsers
+ * System notifications and the tab title. Studio runs on http://localhost, which browsers
  * treat as a secure context, so the Notification API works without HTTPS. Both are opt-in
  * per browser (the permission belongs to the browser, not to Studio's server), so the
  * choice lives in this browser's localStorage.

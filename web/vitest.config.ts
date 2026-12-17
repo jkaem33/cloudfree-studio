@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config'
 
-// Unit-Tests für reine Logik (Stream-Parser, Chat-Zustand, Markdown-Blöcke). Kein Browser nötig.
+// Unit tests for pure logic (stream parser, chat state, Markdown blocks). No browser needed.
 export default defineConfig({
   test: {
     environment: 'node',

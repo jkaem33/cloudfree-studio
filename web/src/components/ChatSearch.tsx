@@ -5,6 +5,7 @@ import type { SearchHit, SearchResponse, SearchResult } from '../api/types'
 import { errorText } from '../state/studio'
 import { focusChatMessage, markedParts } from '../lib/chatSearch'
 import { chatDate, integer } from '../lib/format'
+import { useT } from '../i18n'
 import { Spinner, cx } from './ui'
 
 /** Shorter queries do not search (the server needs two characters, too). */
@@ -73,19 +74,20 @@ function Marked({ text, marks }: { text: string; marks?: [number, number][] }) {
 
 /** The search field at the top of the chat list. Escape empties it; ↓ moves into the results. */
 export function SearchField({ search, resultsId }: { search: SearchState; resultsId: string }) {
+  const t = useT()
   const ref = useRef<HTMLInputElement>(null)
   return (
     <div className={cx('side-search', search.query && 'has-value')} role="search">
       <Search width={15} height={15} strokeWidth={1.75} aria-hidden className="side-search__icon" />
       <label htmlFor="chat-search" className="sr-only">
-        Chats durchsuchen
+        {t('chat.search.label')}
       </label>
       <input
         id="chat-search"
         ref={ref}
         className="side-search__input"
         type="search"
-        placeholder="Chats durchsuchen"
+        placeholder={t('chat.search.label')}
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"
@@ -117,8 +119,8 @@ export function SearchField({ search, resultsId }: { search: SearchState; result
           <button
             type="button"
             className="side-search__clear"
-            aria-label="Suche leeren"
-            title="Suche leeren (Esc)"
+            aria-label={t('chat.search.clear')}
+            title={t('chat.search.clearTitle')}
             onClick={() => {
               search.setQuery('')
               ref.current?.focus()
@@ -144,6 +146,7 @@ export function SearchResults({
   activeId: string | null
   onOpen: (chatId: string) => void
 }) {
+  const t = useT()
   const { data, error, loading } = search
   const results = data?.results ?? []
   const open = (r: SearchResult, hit: SearchHit | null) => {
@@ -166,15 +169,17 @@ export function SearchResults({
   return (
     <div className="search-results" id={id} aria-busy={loading || undefined}>
       <p className="sr-only" role="status">
-        {data && !loading ? (data.total === 0 ? 'Keine Treffer' : `${data.total} ${data.total === 1 ? 'Chat gefunden' : 'Chats gefunden'}`) : ''}
+        {data && !loading ? (data.total === 0 ? t('chat.search.noHits') : t('chat.search.found', { count: data.total })) : ''}
       </p>
-      {error && <p className="search-results__note search-results__note--err">Suche ging nicht: {error}</p>}
+      {error && <p className="search-results__note search-results__note--err">{t('chat.search.failed', { error })}</p>}
       {data && !error && results.length === 0 && !loading && (
-        <p className="search-results__note">Nichts gefunden für „{search.query.trim()}“.</p>
+        <p className="search-results__note">{t('chat.search.nothing', { query: search.query.trim() })}</p>
       )}
       {results.length > 0 && (
         <h3 className="chat-group__label">
-          {data!.truncated ? `Die ersten ${integer(results.length)} von ${integer(data!.total)} Chats` : data!.total === 1 ? '1 Chat' : `${integer(data!.total)} Chats`}
+          {data!.truncated
+            ? t('chat.search.firstOf', { shown: integer(results.length), total: integer(data!.total) })
+            : t('common.count.chats', { count: data!.total })}
         </h3>
       )}
       <div role="list" className={cx('search-results__list', loading && 'is-stale')}>
@@ -198,12 +203,12 @@ export function SearchResults({
                 open(r, r.hits.find((h) => !h.document) ?? r.hits[0] ?? null)
               }}
             >
-              <span className="hit__title" title={r.title || 'Neuer Chat'}>
-                <Marked text={r.title || 'Neuer Chat'} marks={r.title_marks} />
+              <span className="hit__title" title={r.title || t('chat.view.newChat')}>
+                <Marked text={r.title || t('chat.view.newChat')} marks={r.title_marks} />
               </span>
               <span className="hit__meta">
                 {chatDate(r.updated_at)}
-                {r.hit_count > 0 ? ` · ${r.hit_count === 1 ? '1 Treffer' : `${integer(r.hit_count)} Treffer`}` : ''}
+                {r.hit_count > 0 ? ` · ${t('chat.search.hits', { count: r.hit_count })}` : ''}
               </span>
             </a>
             {r.hits.slice(0, 2).map((h, i) => (
@@ -212,20 +217,28 @@ export function SearchResults({
                 type="button"
                 className="hit__snip"
                 onClick={() => open(r, h)}
-                title={h.document ? `Im Dokument ${h.document.name}` : h.role === 'user' ? 'In deiner Nachricht' : 'In Qwens Antwort'}
+                title={
+                  h.document
+                    ? t('chat.search.inDocument', { name: h.document.name })
+                    : h.role === 'user'
+                      ? t('chat.search.inYours')
+                      : t('chat.search.inQwen')
+                }
               >
                 {h.document && (
                   <span className="hit__doc" aria-hidden>
                     <FileText width={12} height={12} strokeWidth={2} aria-hidden />
-                    {h.document.page ? `S. ${h.document.page}` : h.document.name}
+                    {h.document.page ? t('chat.search.page', { page: String(h.document.page) }) : h.document.name}
                   </span>
                 )}
                 <span className="sr-only">
                   {h.document
-                    ? `Im Dokument ${h.document.name}${h.document.page ? `, Seite ${h.document.page}` : ''}: `
+                    ? h.document.page
+                      ? t('chat.search.srDocumentPage', { name: h.document.name, page: String(h.document.page) })
+                      : t('chat.search.srDocument', { name: h.document.name })
                     : h.role === 'user'
-                      ? 'Du: '
-                      : 'Qwen: '}
+                      ? t('chat.search.srYou')
+                      : t('chat.search.srQwen')}
                 </span>
                 <Marked text={h.snippet} marks={h.marks} />
               </button>

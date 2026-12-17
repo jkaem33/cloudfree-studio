@@ -4,6 +4,8 @@
  * to 16 kHz in an OfflineAudioContext, and send a 16-bit WAV. No ffmpeg, nothing stored.
  */
 
+import { t } from '../i18n'
+
 export const DIKTAT_MAX_SECONDS = 120
 export const DIKTAT_RATE = 16_000
 
@@ -100,15 +102,14 @@ export function insertDictation(value: string, start: number, end: number, text:
   return { value: next, caret: (before + lead + clean).length }
 }
 
-/** German message for a getUserMedia / recorder error. */
+/** Message in the UI language for a getUserMedia / recorder error. */
 export function micErrorText(err: unknown): string {
   const name = err instanceof DOMException || err instanceof Error ? err.name : ''
-  if (name === 'NotAllowedError' || name === 'SecurityError')
-    return 'Das Mikrofon ist für Cloudfree Studio gesperrt. Erlaube es in den Website-Einstellungen des Browsers für localhost.'
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Kein Mikrofon gefunden.'
-  if (name === 'NotReadableError') return 'Das Mikrofon wird gerade von einer anderen App benutzt.'
-  if (name === 'EncodingError') return 'Die Aufnahme ließ sich nicht lesen. Versuch es noch einmal.'
-  return 'Die Aufnahme hat nicht geklappt. Versuch es noch einmal.'
+  if (name === 'NotAllowedError' || name === 'SecurityError') return t('shell.mic.blocked')
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return t('shell.mic.notFound')
+  if (name === 'NotReadableError') return t('shell.mic.busy')
+  if (name === 'EncodingError') return t('shell.mic.unreadable')
+  return t('shell.mic.failed')
 }
 
 /** "0:07" for the running recording. */

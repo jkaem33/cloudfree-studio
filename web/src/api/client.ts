@@ -1,42 +1,54 @@
 import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
+import { LANG_HEADER, getLang, t } from '../i18n'
 
-/** Server answered with an error status. `detail` is the German text from the server. */
+/** Server answered with an error status. `detail` is the server's text, in the UI language it was sent (X-Cloudfree-Lang). */
 export class ApiError extends Error {
   status: number
-  constructor(status: number, detail: string) {
+  /** Stable error code from the body (`{"detail", "code", ...}`), e.g. "license_required". */
+  code?: string
+  /** The whole JSON error body, for extra fields (needed_bytes, license, ...). */
+  data?: Record<string, unknown>
+  constructor(status: number, detail: string, data?: Record<string, unknown>) {
     super(detail)
     this.status = status
+    if (data) {
+      this.data = data
+      if (typeof data.code === 'string') this.code = data.code
+    }
   }
 }
 
 /** The server could not be reached at all. */
 export class OfflineError extends Error {
   constructor() {
-    super('Cloudfree-Studio-Server nicht erreichbar. Läuft ./start.sh auf dem Mac?')
+    super(t('common.error.offline'))
   }
 }
 
 function fallbackDetail(status: number): string {
-  if (status === 403 || status === 421) return 'Cloudfree Studio ist nur auf diesem Mac unter localhost erreichbar.'
-  if (status === 404) return 'Nicht gefunden.'
-  if (status >= 500) return 'Cloudfree Studio hatte einen internen Fehler. Versuch es noch einmal; Details stehen unter Betrieb › Letzte Fehler.'
-  if (status === 409) return 'Das geht gerade nicht, weil Cloudfree Studio noch etwas anderes erledigt. Warte kurz und versuch es noch einmal.'
-  return `Das hat nicht geklappt (${status}). Versuch es noch einmal.`
+  if (status === 403 || status === 421) return t('common.error.localOnly')
+  if (status === 404) return t('common.error.notFound')
+  if (status >= 500) return t('common.error.internal')
+  if (status === 409) return t('common.error.busy')
+  return t('common.error.generic', { status: String(status) })
 }
 
-async function readDetail(res: Response): Promise<string> {
+async function readError(res: Response): Promise<{ detail: string; data?: Record<string, unknown> }> {
   try {
     const body = await res.json()
-    if (body && typeof body.detail === 'string') return body.detail
-    if (body && Array.isArray(body.detail) && body.detail[0]?.msg) return String(body.detail[0].msg)
+    const data = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined
+    if (body && typeof body.detail === 'string') return { detail: body.detail, data }
+    if (body && Array.isArray(body.detail) && body.detail[0]?.msg) return { detail: String(body.detail[0].msg), data }
   } catch {
     /* body was not JSON */
   }
-  return fallbackDetail(res.status)
+  return { detail: fallbackDetail(res.status) }
 }
 
 export async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
+  // every request says the UI language, so server messages come back in it
+  if (!headers.has(LANG_HEADER)) headers.set(LANG_HEADER, getLang())
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   let res: Response
   try {
@@ -49,7 +61,10 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   if ((res.status === 502 || res.status === 503 || res.status === 504) && !res.headers.get('content-type')?.includes('json')) {
     throw new OfflineError()
   }
-  if (!res.ok) throw new ApiError(res.status, await readDetail(res))
+  if (!res.ok) {
+    const err = await readError(res)
+    throw new ApiError(res.status, err.detail, err.data)
+  }
   return res
 }
 
@@ -77,7 +92,7 @@ function unwrapList<T>(data: unknown, key: string): T[] {
 
 export const api = {
   status: () => json<Status>('/api/status'),
-  /** Frees Qwen's memory now. Answers status.llm; 409 while Qwen is busy (German detail). */
+  /** Frees Qwen's memory now. Answers status.llm; 409 while Qwen is busy (detail in the UI language). */
   unloadLlm: () => json<LlmStatus>('/api/llm/unload', { method: 'POST' }),
   /** Local-only checks: loopback bind, network self-test, engine and model checksums. */
   security: () => json<SecurityStatus>('/api/sicherheit'),
@@ -113,7 +128,7 @@ export const api = {
   renameChat: (id: string, title: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
   deleteChat: (id: string) => json<unknown>(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  /** Pin to "Angeheftet" or unpin; does not change the chat's date. */
+  /** Pin to "Pinned" or unpin; does not change the chat's date. */
   pinChat: (id: string, pinned: boolean) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ pinned }) }),
   /** Full text over titles, messages and attached documents of all chats. */
@@ -137,7 +152,7 @@ export const api = {
     }),
   /** "Im Chat besprechen": a gallery image as a chat image. */
   chatImageFromGallery: (imageId: string) => json<ChatImage>('/api/chatbilder/aus-galerie', body({ image_id: imageId })),
-  /** "Im Chat besprechen" / "Bild prüfen lassen": the image as a chat image, with `kritik` also the question. */
+  /** "Discuss in chat" / "Get a review": the image as a chat image, with `kritik` also the question. */
   discussImage: (imageId: string, kritik = false) =>
     json<{ bild: ChatImage; frage: string | null; sheet?: string | null }>(
       `/api/images/${encodeURIComponent(imageId)}/besprechen`,
@@ -147,7 +162,7 @@ export const api = {
   forgetDescription: (imageId: string) =>
     json<StudioImage>(`/api/images/${encodeURIComponent(imageId)}/beschreibung`, { method: 'DELETE' }),
 
-  /** Wissen: shared folders, index state, files that could not be read. */
+  /** Knowledge: shared folders, index state, files that could not be read. */
   knowledge: () => json<KnowledgeOverview>('/api/wissen'),
   /** Subfolders for the folder picker (names only). No path = your home folder. */
   browseFolders: (pfad?: string | null, signal?: AbortSignal) =>
@@ -184,12 +199,12 @@ export const api = {
     json<Job>(`/api/jobs/${encodeURIComponent(id)}/final`, body(Object.fromEntries(Object.entries(opts).filter(([, v]) => v != null)))),
   /** Variants ×n: n jobs with seeds s…s+n-1 as one group. */
   createVariants: (job: NewJob, anzahl = 4) => json<{ group: string; jobs: Job[] }>('/api/jobs/varianten', body({ ...job, anzahl })),
-  /** Später rechnen on or off for a waiting job (409 once it started). */
+  /** "Render later" on or off for a waiting job (409 once it started). */
   setJobLater: (id: string, spaeter: LaterMode | null) =>
     json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ spaeter }) }),
   /** Reorder waiting jobs: the given ids swap their places in this order (others stay). */
   reorderJobs: (ids: string[]) => json<{ jobs: Job[]; uebersprungen?: string[] }>('/api/jobs/reihenfolge', body({ ids })),
-  /** "Als Nächstes": to the front of the queue (the running job finishes first). */
+  /** "Next": to the front of the queue (the running job finishes first). */
   jobNext: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}/als-naechstes`, { method: 'POST' }),
   /** Pause or resume the queue by hand; a running job finishes. */
   pauseQueue: (pausiert: boolean) =>
@@ -230,7 +245,7 @@ export const api = {
     json<StudioImage>(`/api/images/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   /** ESRGAN 2× or 4× as its own job (~15 s, no sampling). 409 when the upscaler file is missing. */
   upscaleImage: (id: string, faktor: 2 | 4) => json<Job>(`/api/images/${encodeURIComponent(id)}/hochskalieren`, body({ faktor })),
-  /** "Ändern …": an instruction on the picture; with a mask only there (Retusche). */
+  /** "Change …": an instruction on the picture; with a mask only there (retouch). */
   editImage: (id: string, anweisung: string, maskId?: string | null) =>
     json<Job>(`/api/images/${encodeURIComponent(id)}/aendern`, body(maskId ? { anweisung, mask_id: maskId } : { anweisung })),
   trash: async () => (await json<{ items: TrashItem[] }>('/api/papierkorb')).items,
@@ -278,7 +293,7 @@ export const api = {
   nachtschichtJetzt: (id: string) => json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}/jetzt`, { method: 'POST' }),
   deleteNachtschicht: (id: string) => json<unknown>(`/api/nachtschicht/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  /** A draft Qwen only proposed (documents or Wissen in the context): order it, or drop it. */
+  /** A draft Qwen only proposed (documents or Knowledge in the context): order it, or drop it. */
   decideChatAuftrag: (chatId: string, d: { message_id: string; index: number; aktion: 'bestellen' | 'verwerfen' }) =>
     json<{ auftrag: ChatAuftrag }>(`/api/chats/${encodeURIComponent(chatId)}/auftraege`, body(d)),
   /* ---------- storyboards: Qwen plans a shot list, all shots go as drafts into a contact sheet ---------- */

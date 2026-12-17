@@ -12,8 +12,8 @@ interface MdNode {
 }
 
 export const PAGE_HREF = '#seite-'
-/** Matches "S. 3", "Seite 3"; a surrounding "(…)" is folded into the link. */
-const PAGE_RE = /(?<![\p{L}\p{N}])(S\.|Seite|Seiten)\s?(\d{1,4})(?![\p{N}])/gu
+/** Matches "S. 3", "Seite 3", "p. 3", "page 3" (German and English answers); a surrounding "(…)" is folded into the link. */
+const PAGE_RE = /(?<![\p{L}\p{N}])(S\.|Seite|Seiten|p\.|pp\.|[Pp]age|[Pp]ages)\s?(\d{1,4})(?![\p{N}])/gu
 const SKIP = new Set(['code', 'inlineCode', 'link', 'linkReference', 'definition', 'math', 'inlineMath', 'html'])
 
 /** Split one text into text and link nodes. Pages outside 1..maxPage stay text. */

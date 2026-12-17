@@ -1,9 +1,10 @@
 import { request } from './client'
+import { t } from '../i18n'
 
 /** The stream broke after it had started (network drop, Mac asleep, tab in the background). */
 export class StreamDropError extends Error {
   constructor() {
-    super('Verbindung unterbrochen.')
+    super(t('common.error.connectionLost'))
   }
 }
 
@@ -115,7 +116,7 @@ export interface StreamOptions {
 
 /** Read an SSE response body to the end. Throws StreamDropError when the connection breaks. */
 export async function readSse(res: Response, onEvent: (ev: SseEvent) => void, opts: StreamOptions = {}): Promise<void> {
-  if (!res.body) throw new Error('Leere Antwort vom Server.')
+  if (!res.body) throw new Error(t('common.error.emptyResponse'))
   const { signal, idleMs = STREAM_IDLE_MS } = opts
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   const parser = new SseParser(onEvent)

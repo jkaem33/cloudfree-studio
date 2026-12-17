@@ -3,7 +3,7 @@ import { ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
 import type { ChatImage, Job, StudioImage } from './api/types'
 import { NACHTSCHICHT_EVENT, StudioProvider, errorText, useStudio } from './state/studio'
-import { AkkuFinalDialog } from './components/Betrieb'
+import { AkkuFinalDialog } from './components/Operations'
 import { useChats } from './state/chats'
 import { SIZES, basePrompt, isActive, jobProgress, queueCompare, type GalleryFilter } from './lib/format'
 import { Sidebar, type Mode } from './components/Sidebar'
@@ -11,11 +11,15 @@ import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
 import { Viewer } from './components/Viewer'
 import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useMediaQuery, useNow, useToast } from './components/ui'
-import { CommandPalette, ShortcutsDialog, isTypingTarget, modalOpen } from './components/Bedienung'
-import { SettingsPage } from './components/Einstellungen'
-import { OPEN_IMAGE_EVENT, StoryboardPage, useStoryboards } from './components/Gross'
-import { NachtschichtPage } from './components/Nachtschicht'
+import { CommandPalette, ShortcutsDialog, isTypingTarget, modalOpen } from './components/Controls'
+import { SettingsPage } from './components/Settings'
+import { OPEN_IMAGE_EVENT, StoryboardPage, useStoryboards } from './components/BigIdeas'
+import { NachtschichtPage } from './components/NightShift'
+import { ModelsPage } from './components/Models'
+import { Onboarding } from './components/Onboarding'
+import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
+import { t, useT } from './i18n'
 
 /** Studio runs only on this Mac (127.0.0.1/::1): no login, the app starts right away. */
 export default function App() {
@@ -29,15 +33,17 @@ export default function App() {
   )
 }
 
-/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId, /storyboard(/:id), /nachtschicht(/:id), /einstellungen ---------- */
+/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId, /storyboard(/:id), /nachtschicht(/:id), /einstellungen, /models ---------- */
 
 type Route =
   | { mode: 'chat'; /** undefined: "/" (last chat), null: new chat */ chatId: string | null | undefined }
   | { mode: 'bild'; imageId: string | null }
   | { mode: 'einstellungen' }
-  /** A storyboard page (null: new storyboard); the sidebar stays in Bild mode. */
+  /** The model manager, a sub-page of the settings (the sidebar keeps the last mode). */
+  | { mode: 'models' }
+  /** A storyboard page (null: new storyboard); the sidebar stays in Image mode. */
   | { mode: 'storyboard'; id: string | null }
-  /** The night shift page (null: plan a new one); the sidebar stays in Bild mode. */
+  /** The night shift page (null: plan a new one); the sidebar stays in Image mode. */
   | { mode: 'nachtschicht'; id: string | null }
 
 const SETTINGS_PATH = '/einstellungen'
@@ -46,6 +52,7 @@ function parseRoute(path: string): Route {
   const [first, second] = path.split('/').filter(Boolean)
   const id = second ? safeDecode(second) : null
   if (first === 'einstellungen') return { mode: 'einstellungen' }
+  if (first === 'models' || first === 'modelle') return { mode: 'models' }
   if (first === 'storyboard') return { mode: 'storyboard', id }
   if (first === 'nachtschicht') return { mode: 'nachtschicht', id }
   if (first === 'bild') return { mode: 'bild', imageId: id }
@@ -73,6 +80,7 @@ interface HistoryMark {
 
 function Shell() {
   const studio = useStudio()
+  const tr = useT()
   const [initialRoute] = useState(() => parseRoute(window.location.pathname))
   const chats = useChats(true, initialRoute.mode === 'chat' ? initialRoute.chatId : undefined)
   const toast = useToast()
@@ -88,7 +96,7 @@ function Shell() {
   const [keysOpen, setKeysOpen] = useState(false)
   /** The drawer was opened by keyboard: focus its first action (a tap focuses the panel itself). */
   const drawerByKey = useRef(false)
-  // gallery view (Alle, Entwürfe, Finals, Favoriten, Papierkorb) lives in the studio state: the server filters
+  // gallery view (All images, Drafts, Finals, Favorites, Trash) lives in the studio state: the server filters
   const filter = studio.view.filter
   const setFilter = useCallback((f: GalleryFilter) => studio.setView({ filter: f }), [studio])
   const [composerFocus, setComposerFocus] = useState(0)
@@ -98,19 +106,20 @@ function Shell() {
   const sidebarSlot = useRef<HTMLDivElement>(null)
   // the settings page keeps the sidebar of the mode it was opened from
   const lastMode = useRef<Mode>(
-    route.mode === 'einstellungen' ? 'chat' : route.mode === 'storyboard' || route.mode === 'nachtschicht' ? 'bild' : route.mode,
+    route.mode === 'einstellungen' || route.mode === 'models' ? 'chat' : route.mode === 'storyboard' || route.mode === 'nachtschicht' ? 'bild' : route.mode,
   )
   if (route.mode === 'chat' || route.mode === 'bild') lastMode.current = route.mode
   else if (route.mode === 'storyboard' || route.mode === 'nachtschicht') lastMode.current = 'bild'
   const settingsOpen = route.mode === 'einstellungen'
+  const modelsOpen = route.mode === 'models'
   const storyboardOpen = route.mode === 'storyboard'
   const storyboardId = route.mode === 'storyboard' ? route.id : null
   const nachtschichtOpen = route.mode === 'nachtschicht'
   const nachtschichtId = route.mode === 'nachtschicht' ? route.id : null
   const mode: Mode =
-    route.mode === 'einstellungen' ? lastMode.current : route.mode === 'storyboard' || route.mode === 'nachtschicht' ? 'bild' : route.mode
-  const settingsRef = useRef(settingsOpen || storyboardOpen || nachtschichtOpen)
-  settingsRef.current = settingsOpen || storyboardOpen || nachtschichtOpen
+    route.mode === 'einstellungen' || route.mode === 'models' ? lastMode.current : route.mode === 'storyboard' || route.mode === 'nachtschicht' ? 'bild' : route.mode
+  const settingsRef = useRef(settingsOpen || modelsOpen || storyboardOpen || nachtschichtOpen)
+  settingsRef.current = settingsOpen || modelsOpen || storyboardOpen || nachtschichtOpen
   const modeRef = useRef(mode)
   modeRef.current = mode
   const activeIdRef = useRef(chats.activeId)
@@ -130,7 +139,7 @@ function Shell() {
       if (!e.dataTransfer?.types.includes('Files')) return
       const handled = e.defaultPrevented
       e.preventDefault()
-      if (e.type === 'drop' && !handled && modeRef.current === 'bild') toast('Fotos zieh bitte aufs Eingabefeld unten.')
+      if (e.type === 'drop' && !handled && modeRef.current === 'bild') toast(t('shell.app.dropOnComposer'))
     }
     window.addEventListener('dragover', guard)
     window.addEventListener('drop', guard)
@@ -220,8 +229,8 @@ function Shell() {
     if (before.prompt.trim() || before.seed || before.vorlage || sizeChanged) {
       studio.setDraft({ prompt: '', seed: '', vorlage: null, width: size.width, height: size.height })
       if (before.prompt.trim() || before.seed || before.vorlage)
-        toast('Prompt geleert', 'neutral', {
-          label: 'Rückgängig',
+        toast(t('shell.app.promptCleared'), 'neutral', {
+          label: t('common.action.undo'),
           onClick: () =>
             studio.setDraft({ prompt: before.prompt, seed: before.seed, vorlage: before.vorlage, width: before.width, height: before.height }),
         })
@@ -255,9 +264,9 @@ function Shell() {
       const id = d.id
       if (parseRoute(window.location.pathname).mode === 'nachtschicht') return
       const finals = d.zahlen?.finals_fertig ?? 0
-      const text = finals ? `Nachtschicht fertig · ${finals === 1 ? '1 Final' : `${finals} Finals`}` : 'Nachtschicht fertig'
-      if (studioInBackground()) notifyMac(text, 'Klick für die Übersicht.', { tag: `ns-${id}`, onOpen: () => openNachtschicht(id) })
-      toast(text, 'neutral', { label: 'Übersicht', onClick: () => openNachtschicht(id) })
+      const text = finals ? t('shell.app.nightShiftDoneFinals', { count: finals }) : t('shell.app.nightShiftDone')
+      if (studioInBackground()) notifyMac(text, t('shell.app.nightShiftNotifyBody'), { tag: `ns-${id}`, onOpen: () => openNachtschicht(id) })
+      toast(text, 'neutral', { label: t('shell.app.overview'), onClick: () => openNachtschicht(id) })
     }
     window.addEventListener(NACHTSCHICHT_EVENT, on)
     return () => window.removeEventListener(NACHTSCHICHT_EVENT, on)
@@ -280,7 +289,7 @@ function Shell() {
     if (parseRoute(window.location.pathname).mode !== 'einstellungen') navigate(SETTINGS_PATH)
   }, [navigate])
 
-  // ⌘K palette · ⌘⇧O new chat · ⌘1 Chat · ⌘2 Bild · ? shortcuts · Esc closes the drawer
+  // ⌘K palette · ⌘⇧O new chat · ⌘1 Chat · ⌘2 Image · ? shortcuts · Esc closes the drawer
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey
@@ -330,6 +339,18 @@ function Shell() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [newChat, switchMode, drawerOpen, openSettingsPage])
+
+  // the Models page: from the palette, the model pill, the settings and the onboarding
+  const openModels = useCallback(() => {
+    setDrawerOpen(false)
+    setPaletteOpen(false)
+    setKeysOpen(false)
+    if (parseRoute(window.location.pathname).mode !== 'models') navigate(MODELS_PATH)
+  }, [navigate])
+  useEffect(() => {
+    window.addEventListener(MODELS_PAGE_EVENT, openModels)
+    return () => window.removeEventListener(MODELS_PAGE_EVENT, openModels)
+  }, [openModels])
 
   // the sidebar's gear button
   useEffect(() => {
@@ -398,7 +419,7 @@ function Shell() {
     }
     if (missingImages.has(viewerId)) {
       navigate('/bild', { replace: true })
-      toast('Dieses Bild gibt es nicht mehr.')
+      toast(t('shell.app.imageGone'))
     } else if (studio.gallery.loaded) ensureImage(viewerId)
   }, [viewerId, viewer, filtered, missingImages, ensureImage, navigate, toast, studio.gallery.loaded])
 
@@ -421,11 +442,10 @@ function Shell() {
       ...(offered ? { width: img.width, height: img.height } : {}),
       seed: String(img.seed),
     })
-    const what = fromOriginal ? 'Prompt des Originals' : 'Prompt'
     toast(
       offered
-        ? `${what}, Größe und Seed übernommen`
-        : `${what} und Seed übernommen, die Größe bleibt (hochskaliertes Bild)`,
+        ? t(fromOriginal ? 'shell.app.takenAllOriginal' : 'shell.app.takenAll')
+        : t(fromOriginal ? 'shell.app.takenKeepSizeOriginal' : 'shell.app.takenKeepSize'),
     )
     const mark = window.history.state as HistoryMark | null
     if (mark?.viewer) {
@@ -450,8 +470,8 @@ function Shell() {
     navigate('/bild')
     studio.requestPromptFocus()
     if (before.trim() && before !== prompt) {
-      toast('Prompt ersetzt', 'neutral', {
-        label: 'Rückgängig',
+      toast(t('shell.app.promptReplaced'), 'neutral', {
+        label: t('common.action.undo'),
         onClick: () => studio.setDraft({ prompt: before }),
       })
     }
@@ -464,8 +484,8 @@ function Shell() {
     navigate('/bild')
     studio.requestPromptFocus()
     if (before.trim() && before !== prompt) {
-      toast('Prompt ersetzt', 'neutral', {
-        label: 'Rückgängig',
+      toast(t('shell.app.promptReplaced'), 'neutral', {
+        label: t('common.action.undo'),
         onClick: () => studio.setDraft({ prompt: before }),
       })
     }
@@ -589,7 +609,7 @@ function Shell() {
   )
 
   // a job finished or failed: say so where the owner is looking. A Mac notification when
-  // Studio is not in front (opt-in), a toast otherwise; in Bild mode only when its tile is not
+  // Studio is not in front (opt-in), a toast otherwise; in Image mode only when its tile is not
   // in sight (viewer open, scrolled away, another view), since the image takes its tile's place.
   const { subscribeJobTransitions, imageById } = studio
   const imageByIdRef = useRef(imageById)
@@ -609,50 +629,52 @@ function Shell() {
         const away = studioInBackground()
         if (job.state === 'fehler') {
           // neutral text: macOS keeps notifications in its history and may show them on the lock screen
-          if (away) notifyMac(`${job.sheet} fehlgeschlagen`, 'Was schiefging, steht in Cloudfree Studio.', { tag: job.id })
-          toast(`${job.sheet} fehlgeschlagen${job.error ? `: ${job.error}` : ''}`, 'error')
+          if (away) notifyMac(t('shell.app.jobFailed', { sheet: job.sheet }), t('shell.app.jobFailedNotifyBody'), { tag: job.id })
+          toast(job.error ? t('shell.app.jobFailedWith', { sheet: job.sheet, error: job.error }) : t('shell.app.jobFailed', { sheet: job.sheet }), 'error')
           return
         }
         if (job.state !== 'fertig') return
         // spoken once: by this status line, or by the toast below (not both)
         if (!job.image_id) {
-          setAnnounce(`${job.sheet} fertig`)
+          setAnnounce(t('shell.app.jobDone', { sheet: job.sheet }))
           return
         }
         const imageId = job.image_id
         if (away) {
           // no prompt and no thumbnail: they would stay in the Mac's notification history
-          notifyMac(`${job.sheet} ist fertig`, 'Klick zum Ansehen.', {
+          notifyMac(t('shell.app.jobDoneNotify', { sheet: job.sheet }), t('shell.app.jobDoneNotifyBody'), {
             tag: job.id,
             onOpen: () => void open(imageId),
           })
         }
         if (modeRef.current === 'bild' && !settingsRef.current && !viewerOpenRef.current && tileInSight(job)) {
-          setAnnounce(`${job.sheet} fertig`)
+          setAnnounce(t('shell.app.jobDone', { sheet: job.sheet }))
           return
         }
-        toast(`${job.sheet} fertig`, 'neutral', { label: 'Ansehen', onClick: () => void open(imageId) })
+        toast(t('shell.app.jobDone', { sheet: job.sheet }), 'neutral', { label: t('shell.app.view'), onClick: () => void open(imageId) })
       }),
     [subscribeJobTransitions, toast, openImage, navigate],
   )
 
   viewerOpenRef.current = !!viewerId
 
-  // the tab title names the view: "Mein Chat · Chat · Studio", "Favoriten · Bild · Studio"
+  // the tab title names the view: "My chat · Chat · Studio", "Favorites · Image · Studio"
   const activeChatTitle = chats.chats.find((c) => c.id === chats.activeId)?.title
   const viewTitle = settingsOpen
-    ? 'Einstellungen'
+    ? tr('shell.word.settings')
+    : modelsOpen
+      ? tr('models.page.title')
     : storyboardOpen
       ? { storyboard: storyboardId }
       : nachtschichtOpen
         ? nachtschichtId
-          ? 'Nachtschicht'
-          : 'Nachtschicht planen'
+          ? tr('shell.title.nightShift')
+          : tr('shell.title.planNightShift')
         : mode === 'chat'
-          ? `${activeChatTitle || 'Neuer Chat'} · Chat`
+          ? tr('shell.title.chat', { title: activeChatTitle || tr('shell.word.newChat') })
           : viewer
-            ? (viewer.list[viewer.index]?.sheet ?? 'Bild')
-            : `${FILTER_TITLE[filter]} · Bild`
+            ? (viewer.list[viewer.index]?.sheet ?? tr('shell.word.image'))
+            : tr('shell.title.gallery', { view: tr(`shell.view.${filter}`) })
 
   const drawerMode = mobile
   const behindDrawer = drawerMode && drawerOpen ? true : undefined
@@ -660,7 +682,7 @@ function Shell() {
   return (
     <div className={cx('app', `app--${mode}`, drawerMode && 'app--drawer', drawerOpen && 'drawer-open')}>
       {/* first Tab stop: past the sidebar's rows straight into the input field */}
-      {!settingsOpen && !storyboardOpen && !nachtschichtOpen && !behindDrawer && (
+      {!settingsOpen && !modelsOpen && !storyboardOpen && !nachtschichtOpen && !behindDrawer && (
         <a
           className="skip-link"
           href={mode === 'bild' ? '#image-prompt' : '#composer-input'}
@@ -669,7 +691,7 @@ function Shell() {
             document.getElementById(mode === 'bild' ? 'image-prompt' : 'composer-input')?.focus()
           }}
         >
-          Zum Eingabefeld
+          {tr('shell.app.skipToInput')}
         </a>
       )}
       <p className="sr-only" role="status">
@@ -688,7 +710,7 @@ function Shell() {
       >
         <Sidebar
           mode={mode}
-          settingsOpen={settingsOpen}
+          settingsOpen={settingsOpen || modelsOpen}
           chats={chats}
           drawer={drawerMode}
           showSwitch={!mobile}
@@ -714,13 +736,14 @@ function Shell() {
             setFilter(f)
             setDrawerOpen(false)
             // a gallery view leaves a storyboard (or the settings) for the gallery itself
-            if (route.mode === 'storyboard' || route.mode === 'nachtschicht' || route.mode === 'einstellungen') navigate('/bild')
+            if (route.mode === 'storyboard' || route.mode === 'nachtschicht' || route.mode === 'einstellungen' || route.mode === 'models') navigate('/bild')
           }}
         />
       </div>
 
       <div className="main-slot" inert={behindDrawer}>
         <SettingsPage active={settingsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} />
+        <ModelsPage active={modelsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} onBack={openSettingsPage} />
         <StoryboardPage active={storyboardOpen} id={storyboardId} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} onOpen={openStoryboard} />
         <NachtschichtPage
           active={nachtschichtOpen}
@@ -731,7 +754,7 @@ function Shell() {
         />
         <ChatView
           chats={chats}
-          active={mode === 'chat' && !settingsOpen}
+          active={mode === 'chat' && !settingsOpen && !modelsOpen}
           showMenuButton={drawerMode}
           onOpenDrawer={openDrawer} drawerOpen={drawerOpen}
           onUsePrompt={applyHelperPrompt}
@@ -740,7 +763,7 @@ function Shell() {
           incoming={incoming}
         />
         <ImageMode
-          active={mode === 'bild' && !settingsOpen && !storyboardOpen && !nachtschichtOpen}
+          active={mode === 'bild' && !settingsOpen && !modelsOpen && !storyboardOpen && !nachtschichtOpen}
           filter={filter}
           stream={chats.stream}
           onOpenImage={openImage}
@@ -752,11 +775,11 @@ function Shell() {
       </div>
 
       {mobile && (
-        <nav className="tabbar" aria-label="Modus" inert={behindDrawer}>
-          <TabButton label="Chat" on={mode === 'chat'} onClick={() => switchMode('chat')}>
+        <nav className="tabbar" aria-label={tr('shell.app.modeNav')} inert={behindDrawer}>
+          <TabButton label={tr('shell.word.chat')} on={mode === 'chat'} onClick={() => switchMode('chat')}>
             <MessageSquare width={22} height={22} strokeWidth={1.75} aria-hidden />
           </TabButton>
-          <TabButton label="Bild" on={mode === 'bild'} onClick={() => switchMode('bild')} badge={mode !== 'bild' && activeJobs ? activeJobs : undefined}>
+          <TabButton label={tr('shell.word.image')} on={mode === 'bild'} onClick={() => switchMode('bild')} badge={mode !== 'bild' && activeJobs ? activeJobs : undefined}>
             <ImagePlus width={22} height={22} strokeWidth={1.75} aria-hidden />
           </TabButton>
         </nav>
@@ -806,6 +829,13 @@ function Shell() {
         />
       )}
       {keysOpen && <ShortcutsDialog onClose={() => setKeysOpen(false)} />}
+      <Onboarding
+        suppressed={modelsOpen}
+        onFinish={() => {
+          navigate(chatPath(activeIdRef.current))
+          setComposerFocus((n) => n + 1)
+        }}
+      />
     </div>
   )
 }
@@ -823,12 +853,13 @@ function TabButton({
   badge?: number
   children: React.ReactNode
 }) {
+  const tr = useT()
   return (
     <button type="button" className={cx('tab', on && 'is-on')} aria-current={on ? 'page' : undefined} onClick={onClick}>
       <span className="tab__icon">
         {children}
         {badge ? (
-          <span className="tab__badge" aria-label={`${badge} Aufträge aktiv`}>
+          <span className="tab__badge" aria-label={tr('shell.word.jobsActive', { count: badge })}>
             {badge}
           </span>
         ) : null}
@@ -855,16 +886,9 @@ function tileInSight(job: Job): boolean {
  * another tab shows how far the image is. A result that arrived while the tab was in the
  * background stays in the title ("Fertig: B-0004") until Studio is looked at again.
  */
-const FILTER_TITLE: Record<GalleryFilter, string> = {
-  alle: 'Alle Bilder',
-  entwurf: 'Entwürfe',
-  final: 'Finals',
-  favoriten: 'Favoriten',
-  papierkorb: 'Papierkorb',
-}
-
 function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
   const { jobs, subscribeJobTransitions } = useStudio()
+  const tr = useT()
   // a storyboard's title comes from the list the sidebar loads as well
   const sbId = typeof view === 'string' ? null : view.storyboard
   const { list: storyboards } = useStoryboards(typeof view !== 'string')
@@ -872,8 +896,8 @@ function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
     typeof view === 'string'
       ? view
       : sbId
-        ? `${storyboards?.find((b) => b.id === sbId)?.titel || 'Storyboard'} · Storyboard`
-        : 'Storyboard'
+        ? tr('shell.title.storyboardNamed', { title: storyboards?.find((b) => b.id === sbId)?.titel || tr('shell.title.storyboard') })
+        : tr('shell.title.storyboard')
   const [prefs] = useNotifyPrefs()
   const active = jobs.filter((t) => isActive(t.job))
   const running = active.find((t) => t.job.state !== 'wartet') ?? null
@@ -908,10 +932,12 @@ function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
   } else if (running) {
     const p = jobProgress(running.job, running.at, now)
     const head =
-      running.job.state === 'laedt_modell' || p.kind === 'loading-model' ? 'Lädt' : `${Math.round(Math.min(1, p.progress) * 100)} %`
+      running.job.state === 'laedt_modell' || p.kind === 'loading-model'
+        ? tr('shell.title.loading')
+        : tr('common.unit.percent', { n: Math.round(Math.min(1, p.progress) * 100) })
     title = `${head} · ${running.job.sheet}${waiting ? ` (+${waiting})` : ''} · ${base}`
   } else if (doneWhileAway) {
-    title = `Fertig: ${doneWhileAway} · ${base}`
+    title = `${tr('shell.title.doneAway', { sheet: doneWhileAway })} · ${base}`
   } else if (waiting) {
     title = `(${waiting}) ${base}`
   }

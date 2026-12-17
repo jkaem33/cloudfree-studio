@@ -159,7 +159,7 @@ textarea {
 
 /* ---------- shell layout ---------- */
 
-/* "Zum Eingabefeld": out of sight until it has keyboard focus */
+/* "Skip to input field": out of sight until it has keyboard focus */
 .skip-link {
   position: absolute;
   left: var(--s-3);
@@ -179,7 +179,7 @@ textarea {
   box-shadow: var(--shadow-pop);
 }
 
-/* two columns: the sidebar, then the active mode (Chat or Bild). Modes swap instantly. */
+/* two columns: the sidebar, then the active mode (Chat or Image). Modes swap instantly. */
 .app {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
@@ -218,7 +218,7 @@ textarea {
   padding: 0 var(--pane-pad);
   border-bottom: 1px solid var(--line);
 }
-/* one header geometry in both modes: title and pill keep their insets when Chat and Bild switch */
+/* one header geometry in both modes: title and pill keep their insets when Chat and Image switch */
 
 .pane-head__title {
   flex: 1;
@@ -516,7 +516,7 @@ textarea {
   color: var(--accent-ink);
 }
 
-/* segmented control: a white thumb slides under the active option (same family as Chat | Bild) */
+/* segmented control: a white thumb slides under the active option (same family as Chat | Image) */
 .seg {
   position: relative;
   display: flex;
@@ -726,8 +726,8 @@ textarea {
   margin-bottom: var(--s-3);
   container-type: inline-size;
 }
-/* Schmale Seitenleiste (Inhaltsbreite unter 210 px, z. B. Fenster um 1024 px; bei 1440 px sind es 223 px): „Studio“ würde in den ⌘-Knopf laufen. Sichtbar bleibt „Cloudfree“,
-   vorgelesen wird weiter der volle Name (visuell versteckt statt display:none). */
+/* Narrow sidebar (content width under 210 px, e.g. a window around 1024 px; at 1440 px it is 223 px): "Studio" would run into the ⌘ button. "Cloudfree" stays visible,
+   screen readers still read the full name (visually hidden instead of display:none). */
 @container (max-width: 210px) {
   .brand__suffix {
     position: absolute;
@@ -956,7 +956,7 @@ textarea {
   }
 }
 
-/* mode switch: Chat | Bild. The thumb is the one raised thing in the sidebar. */
+/* mode switch: Chat | Image. The thumb is the one raised thing in the sidebar. */
 .mode-switch {
   position: relative;
   display: grid;
@@ -984,7 +984,7 @@ textarea {
 .mode-switch--bild .mode-switch__thumb {
   transform: translateX(100%);
 }
-/* Einstellungen offen: der letzte Modus bleibt angedeutet, ist aber nicht „aktuell“ */
+/* Settings open: the last mode stays hinted at, but is not "current" */
 .mode-switch--aside .mode-switch__thumb {
   opacity: 0.45;
   box-shadow: none;
@@ -1038,7 +1038,7 @@ textarea {
   color: var(--on-accent);
 }
 
-/* "Neuer Chat" / "Neues Bild": a plain row with a graphite icon, not a card (an action, so no Signalblau) */
+/* "New chat" / "New image": a plain row with a graphite icon, not a card (an action, so no signal blue) */
 .new-chat {
   display: flex;
   align-items: center;
@@ -1235,7 +1235,7 @@ textarea {
   flex-direction: column;
   gap: 1px;
 }
-/* In Arbeit: one quiet row per running job; the feed tile is the primary surface */
+/* In progress: one quiet row per running job; the feed tile is the primary surface */
 .side-job {
   display: flex;
   flex-direction: column;
@@ -1359,8 +1359,10 @@ textarea {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
-  padding: 0 10px;
+  /* one line as a rule; a long label (or a longer language) wraps instead of being cut */
+  min-height: 36px;
+  padding: 7px 10px;
+  line-height: 1.3;
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   font-weight: 500;
@@ -1377,15 +1379,13 @@ textarea {
 .engine-row__label {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .engine-row__icon {
   flex: none;
   color: var(--ink-3);
 }
-/* "nicht bereit" / "nicht erreichbar" beside the name: the dot is not the only sign */
+/* "not ready" / "not reachable" beside the name: the dot is not the only sign */
 .engine-row__state {
   flex: none;
   font-weight: 400;
@@ -1911,7 +1911,7 @@ textarea {
 .is-holder .mem-legend__swatch--image {
   background: var(--accent);
 }
-/* Qwen's row carries its own action: Entladen sits at the right of name and state */
+/* Qwen's row carries its own action: Unload sits at the right of name and state */
 .mem-legend__llm.has-action {
   position: relative;
 }
@@ -2555,7 +2555,7 @@ textarea {
 }
 .chip.is-on {
   background: var(--accent-soft);
-  /* the blue outline marks "an" beyond the tint (4.5:1 on white, 4.05:1 on paper) */
+  /* the blue outline marks "on" beyond the tint (4.5:1 on white, 4.05:1 on paper) */
   border-color: var(--accent);
   color: var(--accent-ink);
 }
@@ -2606,8 +2606,8 @@ textarea {
   box-shadow: none;
 }
 .send--stop {
-  /* the second step: a white sheet with a control outline, so Senden stays the only graphite
-     field and the switch to "Stopp" is plain to see (outline 4.2:1 on white) */
+  /* the second step: a white sheet with a control outline, so Send stays the only graphite
+     field and the switch to "Stop" is plain to see (outline 4.2:1 on white) */
   background: var(--bg-raised);
   color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--line-control);
@@ -2616,7 +2616,7 @@ textarea {
   background: var(--bg-muted);
 }
 
-/* "Nach unten": appears once the answer runs past the fold */
+/* "Scroll to the bottom": appears once the answer runs past the fold */
 .jump {
   position: absolute;
   z-index: 3;
@@ -2726,7 +2726,7 @@ textarea {
   border-radius: 0;
 }
 
-/* ---------- Bild mode: feed ---------- */
+/* ---------- Image mode: feed ---------- */
 
 /* feed and pinned composer share one column: grid edges = composer edges */
 .feed {
@@ -2850,7 +2850,7 @@ textarea {
   margin-top: var(--s-4);
 }
 
-/* first run in Bild: invitation, composer and ideas are one centred group, as in Chat */
+/* first run in Image mode: invitation, composer and ideas are one centred group, as in Chat */
 .images--empty .feed-scroll {
   flex: none;
   overflow: visible;
@@ -3055,7 +3055,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 /* the message uses the free tile height and scrolls only when it really does not fit;
-   "Meldung" stays the keyboard way to the full text */
+   "Message" stays the keyboard way to the full text */
 .tile--failed .tile__job-prompt {
   -webkit-line-clamp: unset;
   display: block;
@@ -3132,7 +3132,7 @@ textarea {
   background: var(--bg-side);
   text-align: left;
 }
-/* one tag width, so the prompts of Entwurf and Final rows share an edge */
+/* one tag width, so the prompts of Draft and Final rows share an edge */
 .qrow > .tag {
   flex: none;
   min-width: 60px;
@@ -3158,7 +3158,7 @@ textarea {
   font-size: var(--fs-xs);
   line-height: 1.4;
   color: var(--ink-3);
-  /* wraps instead of cutting "Platz 2 · pausiert" on narrow widths */
+  /* wraps instead of cutting "Place 2 · paused" on narrow widths */
   white-space: normal;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
@@ -3201,7 +3201,7 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
-/* the queue: head line with the clock time and "Pausieren", rows draggable by their grip */
+/* the queue: head line with the clock time and "Pause", rows draggable by their grip */
 .queue {
   flex: 1;
   min-width: 0;
@@ -3234,7 +3234,7 @@ textarea {
   min-width: 0;
   font-size: var(--fs-xs);
   color: var(--ink-3);
-  /* may break into a second line, never cut ("Pausiert · der laufende Auftrag rechnet zu Ende") */
+  /* may break into a second line, never cut ("Paused · the running job finishes") */
   white-space: normal;
   font-variant-numeric: tabular-nums;
 }
@@ -3327,7 +3327,7 @@ textarea {
   color: var(--accent-ink);
 }
 
-/* "Chip warm · 6,8 s/Schritt": quiet, only when the steps clearly slowed down */
+/* "Chip warm · 6.8 s/step": quiet, only when the steps clearly slowed down */
 .tile__job-heat {
   margin-top: auto;
   font-size: var(--fs-2xs);
@@ -3358,7 +3358,7 @@ textarea {
   visibility: hidden;
 }
 
-/* ---------- Bild mode: composer ---------- */
+/* ---------- Image mode: composer ---------- */
 
 .composer-wrap--image .composer,
 .composer-wrap--image .composer-error,
@@ -3607,7 +3607,7 @@ textarea {
   padding-top: 0;
   border-top: 0;
 }
-/* chat composer: when the row would overflow (mic and Wissen present, recording), ChatView sets
+/* chat composer: when the row would overflow (mic and Knowledge present, recording), ChatView sets
    data-tight and the style menu, persona menu and prompt helper fold into icon chips */
 .composer__bar[data-tight] .chip--fold {
   width: 32px;
@@ -3944,7 +3944,7 @@ textarea {
   justify-content: space-between;
   gap: 4px var(--s-2);
 }
-/* focus lands on the label after "Beschreibung verwerfen?" (a place, not a control: no ring) */
+/* focus lands on the label after "Discard description?" (a place, not a control: no ring) */
 .viewer__label[tabindex='-1']:focus {
   outline: none;
 }
@@ -3957,7 +3957,7 @@ textarea {
   font-weight: 600;
   color: var(--ink-3);
 }
-/* one scroller only (.viewer__info): long prompts clamp to eight lines with "Mehr anzeigen" */
+/* one scroller only (.viewer__info): long prompts clamp to eight lines with "Show more" */
 .viewer__prompt {
   margin: 6px 0 var(--s-3);
   font-size: var(--fs-base);
@@ -4098,7 +4098,7 @@ textarea {
   gap: var(--s-2);
 }
 
-/* ---------- Betrieb (footer row + dialog), "Final auf Akku?" ---------- */
+/* ---------- Operations (footer row + dialog), "Render the final on battery?" ---------- */
 
 .bt-dialog {
   width: min(640px, calc(100vw - 32px));
@@ -4282,7 +4282,8 @@ textarea {
   overflow-wrap: anywhere;
 }
 .bt-update code {
-  white-space: nowrap;
+  /* the command may break on a narrow phone instead of running past the dialog's edge */
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   color: var(--ink-2);
@@ -4356,7 +4357,7 @@ textarea {
   color: var(--wait-ink);
 }
 
-/* "Später rechnen" toggle in a waiting Final row */
+/* "Render later" toggle in a waiting Final row */
 .qrow__later {
   flex: none;
 }
@@ -5099,7 +5100,7 @@ textarea {
   }
 }
 
-/* ---------- Chat-Grundlagen: Menüs, Kontext, Bearbeiten, Notizen, Personas ---------- */
+/* ---------- Chat basics: menus, context, editing, notes, personas ---------- */
 
 /* menus anchored to their trigger (header ⋯, composer chips) */
 .menu-anchor {
@@ -5337,7 +5338,7 @@ textarea {
   min-width: 12em;
 }
 
-/* "Antwort gekürzt" uses the amber strip of "Abgebrochen" */
+/* "Answer cut short" uses the amber strip of "Interrupted" */
 .msg-cut--length .btn {
   margin-left: auto;
 }
@@ -5401,7 +5402,7 @@ textarea {
   color: var(--ink-3);
 }
 
-/* "Als Notiz merken?" */
+/* "Remember as a note?" */
 .note-suggest {
   padding: 12px 12px 12px 14px;
   border-radius: var(--r-lg);
@@ -5434,7 +5435,7 @@ textarea {
   margin-top: var(--s-2);
 }
 
-/* "Personas und Notizen" dialog */
+/* "Personas and notes" dialog */
 .cs-dialog {
   height: min(720px, calc(100dvh - 48px));
 }
@@ -5589,7 +5590,7 @@ textarea {
   font-size: var(--fs-base);
   color: var(--ink-2);
 }
-/* Feld-Select nach DESIGN.md: 44px, eigener Chevron statt des System-Pfeils */
+/* Field select per DESIGN.md: 44px, its own chevron instead of the system arrow */
 .cs-select-wrap {
   position: relative;
   display: inline-flex;
@@ -5610,7 +5611,7 @@ textarea {
   color: var(--ink-3);
   pointer-events: none;
 }
-/* Schließen mit ungespeicherten Änderungen: Rückfrage unter dem Kopf */
+/* Closing with unsaved changes: confirmation below the header */
 .cs-discard {
   flex: none;
   display: flex;
@@ -5671,7 +5672,7 @@ textarea {
   }
 }
 
-/* "Drucken oder als PDF": only the conversation, no app chrome */
+/* "Print or save as PDF": only the conversation, no app chrome */
 @media print {
   @page {
     margin: 18mm 16mm;
@@ -5732,7 +5733,7 @@ textarea {
 }
 
 /* ==========================================================================
-   Chat: Suche, Anheften, Code-Farben, Formeln, Dokumente (16.12.2026)
+   Chat: search, pinning, code colours, formulas, documents (2026-12-16)
    ========================================================================== */
 
 /* ---------- search field in the sidebar ---------- */
@@ -6314,11 +6315,11 @@ textarea {
 }
 
 /* ==========================================================================
-   Bild: Verfeinern, Varianten, Fotos, Figuren, Favoriten, Papierkorb,
-   Ändern und Retusche, Vergleich (16.12.2026)
+   Image: refine, variants, photos, characters, favorites, trash,
+   change and retouch, compare (2026-12-16)
    ========================================================================== */
 
-/* ---------- search in the Bild header ---------- */
+/* ---------- search in the Image header ---------- */
 .gallery-search {
   flex: none;
   width: clamp(168px, 22vw, 240px);
@@ -6433,7 +6434,7 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- range slider (Stärke, Pinsel) ---------- */
+/* ---------- range slider (strength, brush) ---------- */
 .range {
   flex: 1;
   min-width: 96px;
@@ -7078,7 +7079,7 @@ textarea {
   }
 }
 
-/* ---------- Bedienung: command palette (⌘K), shortcut overview (?), viewer zoom, gallery selection ---------- */
+/* ---------- Controls: command palette (⌘K), shortcut overview (?), viewer zoom, gallery selection ---------- */
 
 /* the palette sits high, like Spotlight: the list grows downward without moving the field */
 .palette {
@@ -7252,6 +7253,18 @@ textarea {
   margin-left: auto;
   font-size: var(--fs-xs);
 }
+/* Narrow screens (mostly touch): the key hints do not fit next to the link and are of little use
+   there, so they go; the footer may grow instead of pushing the link off-screen. */
+@media (max-width: 480px) {
+  .palette__foot {
+    height: auto;
+    min-height: 40px;
+    flex-wrap: wrap;
+  }
+  .palette__foot > span {
+    display: none;
+  }
+}
 
 /* "?": the shortcut overview */
 .keys-dialog {
@@ -7407,7 +7420,7 @@ textarea {
   }
 }
 
-/* gallery multi-select: Signalblau (--accent) ring plus a check badge; every tile shows its circle while selecting */
+/* gallery multi-select: signal blue (--accent) ring plus a check badge; every tile shows its circle while selecting */
 .tile--image.is-selected {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -7510,7 +7523,7 @@ textarea {
 }
 
 /* ==========================================================================
-   Wissen (16.12.2026): dictation, images in the chat
+   Knowledge (2026-12-16): dictation, images in the chat
    ========================================================================== */
 
 /* ---------- dictation chip: mic → recording (red, tabular time, level dot) → spinner ---------- */
@@ -7544,7 +7557,7 @@ textarea {
 }
 
 /* the mic chip is the eleventh control in the image bar: in a 1024 window the ⌘↵ hint
-   leaves the Generieren button first (the shortcut still works and sits in the overview) */
+   leaves the Generate button first (the shortcut still works and sits in the overview) */
 @container (max-width: 780px) {
   .composer--image .composer__go .btn__kbd {
     display: none;
@@ -7745,8 +7758,8 @@ textarea {
   }
 }
 
-/* ---------- Wissen (16.12.2026): passages from your folders, idle work, folder picker ---------- */
-/* source chip in an answer: "[W1]" becomes a small Signalblau pill like the page chips */
+/* ---------- Knowledge (2026-12-16): passages from your folders, idle work, folder picker ---------- */
+/* source chip in an answer: "[W1]" becomes a small signal blue pill like the page chips */
 .md-source {
   display: inline-flex;
   align-items: center;
@@ -8137,7 +8150,7 @@ textarea {
   color: var(--ink-3);
 }
 
-/* viewer: German description and tags */
+/* viewer: image description and tags */
 .viewer__desc {
   margin-bottom: var(--s-3);
 }
@@ -8179,7 +8192,7 @@ textarea {
   }
 }
 
-/* ---------- Große Ideen: Bilder im Chat (Auftragskarten), Storyboard, Figuren-Seed ---------- */
+/* ---------- Big ideas: images in the chat (job cards), storyboard, character seed ---------- */
 
 /* job cards under Qwen's answer: the order first, then the picture */
 .auftraege {
@@ -8312,7 +8325,7 @@ textarea {
 .auftrag__actions:empty {
   display: none;
 }
-/* proposed, not ordered yet (documents or Wissen in the context): dashed until you order it */
+/* proposed, not ordered yet (documents or Knowledge in the context): dashed until you order it */
 .auftrag.is-proposal {
   border-style: dashed;
   border-color: var(--line-strong, var(--line));
@@ -8889,7 +8902,7 @@ textarea {
   height: 44px;
 }
 
-/* ---------- Projekte (16.12.2026): switch in the sidebar, tag in the pane head, dialogs ---------- */
+/* ---------- Projects (2026-12-16): switch in the sidebar, tag in the pane head, dialogs ---------- */
 
 .sidebar__top > .menu-anchor {
   display: flex;
@@ -8995,7 +9008,7 @@ textarea {
   height: 26px;
   padding: 0 10px 0 8px;
   border-radius: var(--r-pill);
-  /* a label, not a state: neutral paper, no Signalblau */
+  /* a label, not a state: neutral paper, no signal blue */
   background: var(--bg-muted);
   color: var(--ink-2);
   font-size: var(--fs-xs);
@@ -9139,7 +9152,7 @@ textarea {
   }
 }
 
-/* ---------- Nachtschicht (16.12.2026): plan, progress, morning summary ---------- */
+/* ---------- Night shift (2026-12-16): plan, progress, morning summary ---------- */
 
 .ns-nav__new {
   flex: none;
@@ -9368,7 +9381,7 @@ textarea {
   gap: 4px;
   white-space: nowrap;
 }
-/* the selection bar got "Ins Projekt …": keep it inside a narrow Mac window (1024 px) */
+/* the selection bar got "Add to project …": keep it inside a narrow Mac window (1024 px) */
 @media (max-width: 1180px) {
   .select-bar .btn--sm {
     padding-left: 8px;
@@ -9376,7 +9389,7 @@ textarea {
   }
 }
 
-/* macOS "Kontrast erhöhen" (prefers-contrast: more): field borders and on/off chips need
+/* macOS "Increase contrast" (prefers-contrast: more): field borders and on/off chips need
    more than the hairline look; the default look stays as DESIGN.md describes it */
 @media (prefers-contrast: more) {
   .chip.is-on {
@@ -9398,5 +9411,49 @@ textarea {
     border-color: var(--focus);
     outline: 2px solid var(--focus);
     outline-offset: 2px;
+  }
+}
+
+/* Image mode on short viewports (e.g. 200 % zoom on a laptop, 640 × 400 CSS px): header, engine
+   note, composer and tab bar must not eat the gallery. Compact paddings, a one-line engine note
+   (its full text stays in the title and behind “Details”) and capped input and option heights. */
+@media (max-height: 480px) {
+  .composer-warn {
+    margin-bottom: 4px;
+    padding: 3px 6px 3px 10px;
+    align-items: center;
+  }
+  .composer-warn__text {
+    -webkit-line-clamp: 1;
+  }
+  .composer-wrap--image {
+    padding-bottom: 4px;
+  }
+  .composer-wrap--image .composer {
+    gap: 4px;
+    padding: 6px 8px 6px 12px;
+  }
+  .composer-wrap--image .composer__input {
+    max-height: 18vh;
+  }
+  .composer-wrap--image .composer__opts {
+    max-height: 30vh;
+    overflow-y: auto;
+  }
+  .composer-wrap--image .composer-hint {
+    margin-top: 2px;
+  }
+  .composer-wrap--image .composer-info {
+    margin-bottom: 4px;
+  }
+  /* The first-run example ideas are optional; on a short screen they would push the composer
+     over the tab bar. The empty state above still explains what to do. */
+  .composer-wrap--image .suggest-row {
+    display: none;
+  }
+  /* the first-run empty state may scroll instead of pushing the composer down */
+  .images--empty .feed-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
   }
 }

@@ -6,51 +6,51 @@ import { errorText, useStudio, type DraftVorlage } from '../state/studio'
 import { PRESET_LABEL, VORLAGE, chatDate, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast } from './ui'
+import { useT } from '../i18n'
 
-/* ---------- search over the whole gallery (header of the Bild pane) ---------- */
+/* ---------- search over the whole gallery (header of the Image pane) ---------- */
 
 /** Searches prompts, sheet numbers and figures on the server; 250 ms after the last key. */
 export function GallerySearch() {
+  const t = useT()
   const { view, setView, gallery } = useStudio()
   const [text, setText] = useState(view.q)
   const inputRef = useRef<HTMLInputElement>(null)
-  // screen readers hear the result once the server answered ("5 Bilder gefunden")
+  // screen readers hear the result once the server answered ("5 images found")
   const q = view.q.trim()
   const result = !q || gallery.loading || gallery.total == null
     ? null
     : gallery.total === 0
-      ? `Nichts gefunden für „${q}“`
-      : gallery.total === 1
-        ? '1 Bild gefunden'
-        : `${integer(gallery.total)} Bilder gefunden`
+      ? t('image.extras.search.nothing', { query: q })
+      : t('image.extras.search.found', { count: gallery.total })
   const [announce, setAnnounce] = useState('')
   useEffect(() => {
     if (!q) setAnnounce('')
     else if (result) setAnnounce(result)
   }, [q, result])
-  // a reset from elsewhere (e.g. "In Arbeit" jumps to Alle) clears the field too
+  // a reset from elsewhere (e.g. "In progress" jumps to All images) clears the field too
   useEffect(() => {
     setText(view.q)
   }, [view.q])
   useEffect(() => {
     if (text === view.q) return
-    const t = window.setTimeout(() => setView({ q: text.trim() ? text : '' }), 250)
-    return () => window.clearTimeout(t)
+    const timer = window.setTimeout(() => setView({ q: text.trim() ? text : '' }), 250)
+    return () => window.clearTimeout(timer)
   }, [text, view.q, setView])
   if (view.filter === 'papierkorb') return null
   return (
     <div className={cx('side-search gallery-search', text && 'has-value')} role="search">
       <Search width={15} height={15} strokeWidth={1.75} aria-hidden className="side-search__icon" />
       <label htmlFor="gallery-search" className="sr-only">
-        Bilder durchsuchen
+        {t('image.extras.search.label')}
       </label>
       <input
         ref={inputRef}
         id="gallery-search"
         type="search"
         className="side-search__input"
-        placeholder="Bilder durchsuchen"
-        title="Sucht im Prompt, in der Blattnummer und in den deutschen Beschreibungen und Schlagwörtern"
+        placeholder={t('image.extras.search.label')}
+        title={t('image.extras.search.title')}
         autoComplete="off"
         spellCheck={false}
         value={text}
@@ -68,7 +68,7 @@ export function GallerySearch() {
         <button
           type="button"
           className="side-search__clear"
-          aria-label="Suche leeren"
+          aria-label={t('image.extras.search.clear')}
           onClick={() => {
             setText('')
             setView({ q: '' })
@@ -88,6 +88,7 @@ export function GallerySearch() {
 /* ---------- stars (0–5) ---------- */
 
 export function StarRating({ img }: { img: StudioImage }) {
+  const t = useT()
   const { setStars } = useStudio()
   const toast = useToast()
   const [hover, setHover] = useState<number | null>(null)
@@ -98,18 +99,18 @@ export function StarRating({ img }: { img: StudioImage }) {
       // the same star again clears the rating
       await setStars(img, n === value ? 0 : n)
     } catch (err) {
-      toast(`Bewertung nicht gespeichert: ${errorText(err)}`, 'error')
+      toast(t('image.extras.stars.saveFailed', { error: errorText(err) }), 'error')
     }
   }
   return (
-    <div className="stars" role="radiogroup" aria-label="Bewertung" onPointerLeave={() => setHover(null)}>
+    <div className="stars" role="radiogroup" aria-label={t('image.extras.stars.label')} onPointerLeave={() => setHover(null)}>
       {[1, 2, 3, 4, 5].map((n) => (
         <button
           key={n}
           type="button"
           role="radio"
           aria-checked={value === n}
-          aria-label={n === 1 ? '1 Stern' : `${n} Sterne`}
+          aria-label={t('image.extras.stars.star', { count: n })}
           tabIndex={value === n || (value === 0 && n === 1) ? 0 : -1}
           className={cx('stars__star', n <= shown && 'is-on')}
           onPointerEnter={() => setHover(n)}
@@ -133,6 +134,7 @@ export function StarRating({ img }: { img: StudioImage }) {
 /* ---------- trash view: restore instead of confirm dialogs ---------- */
 
 export function TrashView() {
+  const t = useT()
   const { trash, reloadTrash, restoreImage, connection } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState<string | null>(null)
@@ -145,7 +147,7 @@ export function TrashView() {
     const neighbour = trash.items[at + 1] ?? trash.items[at - 1]
     try {
       const img = await restoreImage(item.id)
-      toast(`${img.sheet ?? 'Bild'} ist wieder in der Galerie`)
+      toast(t('image.extras.trash.restored', { sheet: img.sheet ?? t('image.extras.trash.image') }))
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           const next = neighbour
@@ -155,7 +157,7 @@ export function TrashView() {
         }),
       )
     } catch (err) {
-      toast(`Wiederherstellen ging nicht: ${errorText(err)}`, 'error')
+      toast(t('image.extras.trash.restoreFailed', { error: errorText(err) }), 'error')
       void reloadTrash()
     } finally {
       setBusy(null)
@@ -166,26 +168,26 @@ export function TrashView() {
       <div className="feed trash">
         {loading && (
           <div className="feed__state">
-            <Spinner size={18} label="Papierkorb wird geladen" />
+            <Spinner size={18} label={t('image.extras.trash.loading')} />
           </div>
         )}
         {trash.error && (
           <div className="feed__state">
-            <ErrorNote onRetry={reloadTrash}>Papierkorb nicht geladen. {trash.error}</ErrorNote>
+            <ErrorNote onRetry={reloadTrash}>{t('image.extras.trash.loadFailed', { error: trash.error })}</ErrorNote>
           </div>
         )}
         {trash.loaded && trash.items.length === 0 && (
           <div className="feed-empty feed-empty--small">
             <h2 className="feed-empty__title" ref={emptyHeading} tabIndex={-1}>
-              Der Papierkorb ist leer
+              {t('image.extras.trash.emptyTitle')}
             </h2>
-            <p className="feed-empty__text">Bilder, die du in den Papierkorb legst, landen hier und lassen sich zurückholen.</p>
+            <p className="feed-empty__text">{t('image.extras.trash.emptyText')}</p>
           </div>
         )}
         {trash.items.length > 0 && (
           <>
             <p className="trash__note">
-              Bilder hier liegen in medien/papierkorb. Cloudfree Studio löscht nichts endgültig; das geht nur im Finder.
+              {t('image.extras.trash.note')}
             </p>
             <ul className="feed__grid trash__grid">
               {trash.items.map((item) => (
@@ -206,27 +208,32 @@ export function TrashView() {
 }
 
 function TrashTile({ item, busy, onRestore }: { item: TrashItem; busy: boolean; onRestore: () => void }) {
+  const t = useT()
   const [missing, setMissing] = useState(false)
+  const sheet = item.sheet ?? t('image.extras.trash.image')
   return (
-    <div className="tile tile--image tile--trash is-loaded" role="group" aria-label={`${item.sheet ?? 'Bild'} im Papierkorb`}>
+    <div className="tile tile--image tile--trash is-loaded" role="group" aria-label={t('image.extras.trash.tile', { sheet })}>
       {missing ? (
         <span className="tile__missing" aria-hidden>
           <ImageOff width={18} height={18} strokeWidth={1.75} />
-          Datei fehlt
+          {t('image.extras.trash.fileMissing')}
         </span>
       ) : (
         <img src={item.thumb_url} alt="" loading="lazy" decoding="async" width={item.width} height={item.height} onError={() => setMissing(true)} />
       )}
       <span className="trash__foot">
         <span className="trash__meta">
-          <span className="trash__sheet">{item.sheet ?? 'Bild'}</span>
-          <span className="trash__when" title={item.trashed_at ? `In den Papierkorb gelegt: ${chatDate(item.trashed_at)}` : undefined}>
+          <span className="trash__sheet">{sheet}</span>
+          <span
+            className="trash__when"
+            title={item.trashed_at ? t('image.extras.trash.trashedAt', { date: chatDate(item.trashed_at) }) : undefined}
+          >
             {item.trashed_at ? chatDate(item.trashed_at) : PRESET_LABEL[item.preset]}
           </span>
         </span>
         <button type="button" className="btn btn--secondary btn--xs" onClick={onRestore} disabled={busy} data-restore={item.id}>
           {busy ? <Spinner size={13} /> : <RotateCcw width={13} height={13} aria-hidden />}
-          Wiederherstellen
+          {t('image.extras.trash.restore')}
         </button>
       </span>
       <span className="sr-only">{shortPrompt(item.prompt, 80)}</span>
@@ -297,6 +304,7 @@ export function VorlageCard({
   onCancel: () => void
   onDismissError: () => void
 }) {
+  const t = useT()
   const { setDraft } = useStudio()
   const sliderId = useId()
   if (busyName)
@@ -305,9 +313,9 @@ export function VorlageCard({
         <Spinner size={15} />
         <span className="vorlage__text">
           <span className="vorlage__name">{busyName}</span>
-          <span className="vorlage__meta">Foto wird gelesen, ohne Ortsdaten gespeichert …</span>
+          <span className="vorlage__meta">{t('image.extras.photo.reading')}</span>
         </span>
-        <IconButton label="Hochladen abbrechen" size="sm" onClick={onCancel}>
+        <IconButton label={t('image.extras.photo.cancelUpload')} size="sm" onClick={onCancel}>
           <X width={14} height={14} aria-hidden />
         </IconButton>
       </div>
@@ -317,10 +325,10 @@ export function VorlageCard({
       <div className="vorlage vorlage--error" role="alert">
         <ImageOff width={16} height={16} strokeWidth={1.75} aria-hidden className="vorlage__icon" />
         <span className="vorlage__text">
-          <span className="vorlage__name">Foto nicht übernommen</span>
+          <span className="vorlage__name">{t('image.extras.photo.notTaken')}</span>
           <span className="vorlage__meta">{error}</span>
         </span>
-        <IconButton label="Meldung schließen" size="sm" onClick={onDismissError}>
+        <IconButton label={t('image.extras.photo.dismiss')} size="sm" onClick={onDismissError}>
           <X width={14} height={14} aria-hidden />
         </IconButton>
       </div>
@@ -328,7 +336,7 @@ export function VorlageCard({
   if (!vorlage) return null
   const set = (patch: Partial<DraftVorlage>) => setDraft({ vorlage: { ...vorlage, ...patch } })
   return (
-    <div className="vorlage" role="group" aria-label="Eigenes Foto">
+    <div className="vorlage" role="group" aria-label={t('image.extras.photo.group')}>
       <img className="vorlage__thumb" src={vorlage.url} alt="" width={vorlage.width} height={vorlage.height} />
       <div className="vorlage__body">
         <div className="vorlage__row">
@@ -337,26 +345,26 @@ export function VorlageCard({
           </span>
           <Segmented
             name="vorlage-rolle"
-            label="Foto verwenden als"
+            label={t('image.extras.photo.useAs')}
             size="sm"
             value={vorlage.rolle}
             onChange={(v) => set({ rolle: v })}
             options={[
-              { value: 'ausgang', label: 'Ausgangsbild' },
-              { value: 'referenz', label: 'Referenz' },
+              { value: 'ausgang', label: t('image.extras.photo.start') },
+              { value: 'referenz', label: t('image.extras.photo.reference') },
             ]}
           />
-          <IconButton label="Foto entfernen" size="sm" onClick={() => setDraft({ vorlage: null })} className="vorlage__remove">
+          <IconButton label={t('image.extras.photo.remove')} size="sm" onClick={() => setDraft({ vorlage: null })} className="vorlage__remove">
             <X width={14} height={14} aria-hidden />
           </IconButton>
         </div>
         {vorlage.rolle === 'ausgang' ? (
           <div className="vorlage__strength">
             <label htmlFor={sliderId} className="vorlage__label">
-              Stärke <span className="vorlage__value">{strengthText(vorlage.staerke)}</span>
+              {t('image.extras.photo.strength')} <span className="vorlage__value">{strengthText(vorlage.staerke)}</span>
             </label>
             <span className="range-ends" aria-hidden>
-              Nah am Foto
+              {t('image.extras.photo.closeToPhoto')}
             </span>
             <input
               id={sliderId}
@@ -366,15 +374,22 @@ export function VorlageCard({
               max={VORLAGE.max}
               step={0.05}
               value={vorlage.staerke}
-              aria-valuetext={`${strengthText(vorlage.staerke)}, ${vorlage.staerke < 0.6 ? 'nah am Foto' : vorlage.staerke > 0.9 ? 'frei nach dem Prompt' : 'dazwischen'}`}
+              aria-valuetext={t(
+                vorlage.staerke < 0.6
+                  ? 'image.extras.photo.valueClose'
+                  : vorlage.staerke > 0.9
+                    ? 'image.extras.photo.valueFree'
+                    : 'image.extras.photo.valueBetween',
+                { value: strengthText(vorlage.staerke) },
+              )}
               onChange={(e) => set({ staerke: Number(e.target.value) })}
             />
             <span className="range-ends" aria-hidden>
-              Frei
+              {t('image.extras.photo.free')}
             </span>
           </div>
         ) : (
-          <p className="vorlage__hint">Das Foto wirkt als Vorbild für Personen, Kleidung und Stimmung, nicht als Bildaufbau.</p>
+          <p className="vorlage__hint">{t('image.extras.photo.referenceHint')}</p>
         )}
       </div>
     </div>
@@ -383,19 +398,20 @@ export function VorlageCard({
 
 /** The photo chip in the composer bar: opens the file picker. */
 export function PhotoChip({ onFile, disabled, on }: { onFile: (f: File) => void; disabled?: boolean; on?: boolean }) {
+  const t = useT()
   const input = useRef<HTMLInputElement>(null)
   return (
     <>
       <button
         type="button"
         className={cx('chip chip--icon', on && 'is-on')}
-        aria-label={on ? 'Anderes Foto wählen' : 'Eigenes Foto als Vorlage'}
-        title="Eigenes Foto als Ausgangsbild oder Referenz (PNG, JPEG, HEIC)"
+        aria-label={on ? t('image.extras.photo.another') : t('image.extras.photo.own')}
+        title={t('image.extras.photo.chipTitle')}
         disabled={disabled}
         onClick={() => input.current?.click()}
       >
         <ImageUp width={15} height={15} strokeWidth={1.75} aria-hidden />
-        <span className="chip-label">Foto</span>
+        <span className="chip-label">{t('image.extras.photo.chip')}</span>
       </button>
       <input
         ref={input}
@@ -433,25 +449,32 @@ export function useFiguren(open: boolean) {
 
 /** "@" chip: insert a figure into the prompt, or open the figure dialog. */
 export function FigurenChip({ onInsert, onEdit }: { onInsert: (name: string) => void; onEdit: () => void }) {
+  const t = useT()
   const { list } = useFiguren(true)
   const items: MenuEntry[] = [
     ...(list ?? []).map((f) => ({
       key: f.id,
       label: `@${f.name}`,
       icon: <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      hint: f.vorlage_id ? 'mit Foto' : undefined,
+      hint: f.vorlage_id ? t('image.extras.figures.withPhoto') : undefined,
       onSelect: () => onInsert(f.name),
     })),
     {
       key: 'edit',
-      label: list && list.length ? 'Figuren bearbeiten …' : 'Figur anlegen …',
+      label: list && list.length ? t('image.extras.figures.edit') : t('image.extras.figures.create'),
       icon: <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />,
       separated: !!list?.length,
       onSelect: onEdit,
     },
   ]
   return (
-    <MenuButton label="Figur einsetzen" title="Figur einsetzen (@Name): Beschreibung, Foto und fester Seed gehen mit" className="chip chip--icon" items={items} placement="up">
+    <MenuButton
+      label={t('image.extras.figures.insert')}
+      title={t('image.extras.figures.insertTitle')}
+      className="chip chip--icon"
+      items={items}
+      placement="up"
+    >
       <AtSign width={15} height={15} strokeWidth={1.75} aria-hidden />
     </MenuButton>
   )
@@ -469,6 +492,7 @@ type FigurDraft = {
 }
 
 export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const { list, error, reload } = useFiguren(open)
@@ -497,7 +521,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
     try {
       const seed = edit.seed.trim() === '' ? undefined : Number(edit.seed)
       if (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 4294967295)) {
-        setFormError('Der Seed ist eine ganze Zahl von 0 bis 4294967295.')
+        setFormError(t('image.extras.figures.seedRange'))
         return
       }
       const data = {
@@ -509,7 +533,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
       }
       if (edit.id) await api.updateFigur(edit.id, data)
       else await api.createFigur(data)
-      toast(`@${data.name} gespeichert`)
+      toast(t('image.extras.figures.saved', { name: data.name }))
       setEdit(null)
       await reload()
     } catch (err) {
@@ -531,6 +555,8 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
       setBusy(false)
     }
   }
+  // the intro wraps "@Name" in <code>: split the sentence at its placeholder
+  const [introBefore, introAfter = ''] = t('image.extras.figures.intro', { code: '\u0000' }).split('\u0000')
   const remove = async (id: string) => {
     try {
       await api.deleteFigur(id)
@@ -561,23 +587,23 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
       <div className="bt">
         <header className="bt__head">
           <h2 id={titleId} className="confirm__title">
-            Figuren
+            {t('image.extras.figures.title')}
           </h2>
-          <IconButton label="Schließen" onClick={onClose} size="sm">
+          <IconButton label={t('image.extras.figures.close')} onClick={onClose} size="sm">
             <X width={16} height={16} aria-hidden />
           </IconButton>
         </header>
         <div className="bt__body cs-body">
           <div className="cs-sec">
             <p className="cs-intro">
-              Schreib <code>@Name</code> in den Prompt: Cloudfree Studio setzt die Beschreibung ein, gibt das Foto als Referenz mit und
-              rechnet mit dem festen Seed der Figur, solange du keinen eigenen Seed angibst. Das hält eine Figur ähnlich, aber
-              nicht identisch. Ohne Foto bleiben nur Beschreibung und Seed. Höchstens zwei Figuren pro Bild.
+              {introBefore}
+              <code>@Name</code>
+              {introAfter}
             </p>
             {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
             {list === null && !error && (
               <p className="cs-loading">
-                <Spinner size={14} /> Figuren werden geladen …
+                <Spinner size={14} /> {t('image.extras.figures.loading')}
               </p>
             )}
             {list && (
@@ -607,25 +633,27 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                       <div className="cs-row__main">
                         <div className="cs-row__title">
                           <span className="cs-row__name">@{f.name}</span>
-                          {!f.bild_url && <span className="cs-badge">ohne Foto</span>}
-                          {f.fester_seed && <span className="cs-badge cs-badge--num">Seed {f.seed}</span>}
+                          {!f.bild_url && <span className="cs-badge">{t('image.extras.figures.noPhoto')}</span>}
+                          {f.fester_seed && (
+                            <span className="cs-badge cs-badge--num">{t('image.extras.figures.seed', { seed: String(f.seed ?? '') })}</span>
+                          )}
                         </div>
-                        <p className="cs-row__text">{f.beschreibung || 'Keine Beschreibung.'}</p>
+                        <p className="cs-row__text">{f.beschreibung || t('image.extras.figures.noDescription')}</p>
                       </div>
                       {askDelete === f.id ? (
-                        <div className="cs-row__confirm" role="group" aria-label={`@${f.name} löschen?`}>
-                          <span className="cs-row__ask">Löschen?</span>
+                        <div className="cs-row__confirm" role="group" aria-label={t('image.extras.figures.askDelete', { name: f.name })}>
+                          <span className="cs-row__ask">{t('image.extras.figures.deleteQuestion')}</span>
                           <button type="button" className="btn btn--ghost btn--xs" autoFocus onClick={() => setAskDelete(null)}>
-                            Nein
+                            {t('image.extras.figures.no')}
                           </button>
                           <button type="button" className="btn btn--danger btn--xs" onClick={() => remove(f.id)}>
-                            Löschen
+                            {t('image.extras.figures.delete')}
                           </button>
                         </div>
                       ) : (
                         <div className="cs-row__actions">
                           <IconButton
-                            label={`@${f.name} bearbeiten`}
+                            label={t('image.extras.figures.editOne', { name: f.name })}
                             size="sm"
                             onClick={() =>
                               setEdit({
@@ -641,7 +669,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                           >
                             <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
                           </IconButton>
-                          <IconButton label={`@${f.name} löschen`} size="sm" onClick={() => setAskDelete(f.id)}>
+                          <IconButton label={t('image.extras.figures.deleteOne', { name: f.name })} size="sm" onClick={() => setAskDelete(f.id)}>
                             <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
                           </IconButton>
                         </div>
@@ -672,7 +700,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                   onClick={() => setEdit({ id: null, name: '', beschreibung: '', vorlage_id: null, bild_url: null, seed: '', fester_seed: true })}
                 >
                   <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />
-                  Neue Figur
+                  {t('image.extras.figures.new')}
                 </button>
               </div>
             )}
@@ -711,6 +739,7 @@ function FigurForm({
   onSave: () => void
   onCancel: () => void
 }) {
+  const t = useT()
   const name = value.name.trim()
   const nameOk = /^@?[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_-]{0,31}$/.test(name)
   const seedId = useId()
@@ -724,13 +753,13 @@ function FigurForm({
     ? null
     : !name
       ? tried
-        ? 'Gib der Figur einen Namen.'
+        ? t('image.extras.form.nameMissing')
         : null
       : /\s/.test(name)
-        ? 'Ohne Leerzeichen schreiben, z. B. LenaMüller oder Lena_Müller.'
+        ? t('image.extras.form.nameSpaces')
         : !/^@?[A-Za-zÄÖÜäöüß]/.test(name)
-          ? 'Der Name muss mit einem Buchstaben beginnen.'
-          : 'Erlaubt sind Buchstaben (auch ä, ö, ü, ß), Ziffern, - und _. Akzente wie é gehen nicht.'
+          ? t('image.extras.form.nameLetter')
+          : t('image.extras.form.nameChars')
   return (
     <form
       className="cs-form"
@@ -751,14 +780,17 @@ function FigurForm({
       }}
     >
       <div className="fig-form">
-        <button type="button" className="fig-form__photo" onClick={onPhoto} disabled={busy} aria-label={value.bild_url ? 'Anderes Foto wählen' : 'Foto wählen'}>
+        <button type="button" className="fig-form__photo" onClick={onPhoto} disabled={busy} aria-label={value.bild_url ? t('image.extras.form.otherPhoto') : t('image.extras.form.choosePhoto')}
+        >
           {value.bild_url ? <img src={value.bild_url} alt="" /> : <ImageUp width={20} height={20} strokeWidth={1.75} aria-hidden />}
-          <span className="fig-form__photo-label">{value.bild_url ? 'Foto ändern' : 'Foto'}</span>
+          <span className="fig-form__photo-label">
+            {value.bild_url ? t('image.extras.form.changePhoto') : t('image.extras.form.photo')}
+          </span>
         </button>
         <div className="fig-form__fields">
           <div className="cs-field">
             <label className="field__label" htmlFor={nameId}>
-              Name (ein Wort: Buchstaben, Ziffern, - oder _)
+              {t('image.extras.form.name')}
             </label>
             <input
               id={nameId}
@@ -784,7 +816,7 @@ function FigurForm({
             )}
           </div>
           <label className="cs-field">
-            <span className="field__label">Beschreibung (englisch, kommt in den Prompt)</span>
+            <span className="field__label">{t('image.extras.form.description')}</span>
             <textarea
               className="input cs-textarea fig-form__desc"
               lang="en"
@@ -805,23 +837,23 @@ function FigurForm({
                 checked={value.fester_seed}
                 onChange={(e) => onChange({ ...value, fester_seed: e.target.checked })}
               />
-              <span>Gleicher Seed für jedes Bild</span>
+              <span>{t('image.extras.form.sameSeed')}</span>
             </label>
             <span className="fig-seed__field">
               <label className="sr-only" htmlFor={seedId}>
-                Seed der Figur
+                {t('image.extras.form.seedLabel')}
               </label>
               <input
                 id={seedId}
                 className="input fig-seed__input"
                 inputMode="numeric"
                 value={value.seed}
-                placeholder="wird gewürfelt"
+                placeholder={t('image.extras.form.seedPlaceholder')}
                 disabled={!value.fester_seed}
                 onChange={(e) => onChange({ ...value, seed: e.target.value.replace(/[^\d]/g, '').slice(0, 10) })}
               />
               <IconButton
-                label="Neuen Seed würfeln"
+                label={t('image.extras.form.rollSeed')}
                 size="sm"
                 disabled={!value.fester_seed}
                 onClick={() => onChange({ ...value, seed: String(randomSeed()) })}
@@ -835,11 +867,11 @@ function FigurForm({
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="cs-form__actions">
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
-          Abbrechen
+          {t('image.extras.form.cancel')}
         </button>
         <button type="submit" className="btn btn--primary btn--sm" disabled={busy}>
           {busy && <Spinner size={13} />}
-          Speichern
+          {t('image.extras.form.save')}
         </button>
       </div>
     </form>

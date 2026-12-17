@@ -3,15 +3,17 @@ import { Check, ChevronDown, Menu } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
-import { MODEL_LABEL, REFINE, SIZES, decimal, engineName, integer, parseDate, strengthText } from '../lib/format'
+import { MODEL_LABEL, PRESET_STEPS, REFINE, SIZES, decimal, engineName, parseDate, strengthText } from '../lib/format'
 import { askNotifyPermission, notifyPermission, useNotifyPrefs, type Permission } from '../lib/notify'
 import { ChatSettings, type SettingsTab } from './ChatSettings'
-import { KnowledgeSection } from './Wissen'
-import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useToast } from './ui'
+import { KnowledgeSection } from './Knowledge'
+import { openModelsPage } from '../state/models'
+import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useAnnounce, useToast } from './ui'
+import { adoptServerLang, dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
 
 /**
- * Einstellungen: what the owner may change (Qwen's idle time, the default format,
- * notifications, "Später rechnen", the trash deadline, base instruction and personas).
+ * Settings: what the owner may change (Qwen's idle time, the default format,
+ * notifications, "Render later", the trash deadline, base instruction and personas).
  * The image engine's parameters stay fixed and are only shown. Every control saves at once.
  */
 export function SettingsPage({
@@ -27,6 +29,7 @@ export function SettingsPage({
 }) {
   const { settings, reloadSettings, patchSettings, connection, status } = useStudio()
   const toast = useToast()
+  const tr = useT()
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
@@ -95,11 +98,11 @@ export function SettingsPage({
   })
 
   return (
-    <main className="pane settings" aria-label="Einstellungen" hidden={!active || undefined}>
+    <main className="pane settings" aria-label={tr('shell.settings.title')} hidden={!active || undefined}>
       <header className="pane-head">
         {showMenuButton && (
           <IconButton
-            label="Seitenleiste öffnen"
+            label={tr('common.a11y.openSidebar')}
             onClick={onOpenDrawer}
             className="pane-head__menu"
             aria-expanded={drawerOpen}
@@ -109,41 +112,54 @@ export function SettingsPage({
           </IconButton>
         )}
         <h1 className="pane-head__title" ref={headingRef} tabIndex={-1}>
-          Einstellungen
+          {tr('shell.settings.title')}
         </h1>
       </header>
       <div className="settings__scroll">
         <div className="settings__body">
+          <LanguageSection />
+          <Section title={tr('models.settings.title')}>
+            <ActionRow
+              label={tr('models.settings.row')}
+              hint={
+                status?.models && !status.models.active_chat && status.models.needs_setup
+                  ? tr('models.settings.hintNone')
+                  : tr('models.settings.hint', { name: status?.llm.model ?? '–' })
+              }
+              action={tr('models.settings.open')}
+              onClick={openModelsPage}
+            />
+          </Section>
           {!s && !loadFailed && (
             <p className="settings__loading">
-              <Spinner size={16} /> Einstellungen werden geladen …
+              <Spinner size={16} /> {tr('shell.settings.loading')}
             </p>
           )}
           {!s && loadFailed && (
             <ErrorNote onRetry={() => reloadSettings().then((x) => setLoadFailed(!x))}>
-              Einstellungen nicht geladen. Cloudfree-Studio-Server nicht erreichbar.
+              {tr('shell.settings.loadFailed')}
             </ErrorNote>
           )}
           {s && (
             <>
-              <Section title="Qwen">
+              <Section title={tr('shell.settings.qwen.title')}>
                 <SelectRow
-                  label="Entladen nach"
-                  hint="Nach so langer Pause gibt Qwen den Arbeitsspeicher frei und lädt bei der nächsten Nachricht neu, das dauert einige Sekunden."
+                  label={tr('shell.settings.qwen.unloadAfter')}
+                  hint={tr('shell.settings.qwen.unloadHint')}
                   value={s.leerlauf_minuten == null ? '' : String(s.leerlauf_minuten)}
                   options={[
-                    { value: '', label: `Standard (${minutesText(s.leerlauf_standard)})` },
-                    ...s.auswahl.leerlauf_minuten.map((m) => ({ value: String(m), label: m === 0 ? 'Nie automatisch' : minutesText(m) })),
+                    { value: '', label: tr('shell.settings.defaultValue', { value: minutesText(s.leerlauf_standard) }) },
+                    ...s.auswahl.leerlauf_minuten.map((m) => ({ value: String(m), label: m === 0 ? tr('shell.settings.qwen.neverAuto') : minutesText(m) })),
                   ]}
                   onChange={(v) => save('leerlauf', { leerlauf_minuten: v === '' ? null : Number(v) })}
                   {...row('leerlauf')}
                 />
               </Section>
 
-              <Section title="Bild">
+              <Section title={tr('shell.settings.image.title')}>
                 <SelectRow
-                  label="Standardformat"
-                  hint="Gilt für „Neues Bild“ und den allerersten Entwurf. Im Eingabefeld wählst du es jederzeit um."
+                  label={tr('shell.settings.image.defaultFormat')}
+                  hint={tr('shell.settings.image.defaultFormatHint')}
                   value={s.standardformat}
                   options={SIZES.filter((x) => s.auswahl.standardformat.includes(x.key)).map((x) => ({
                     value: x.key,
@@ -156,39 +172,39 @@ export function SettingsPage({
 
               <NotifySection />
 
-              <Section title="Später rechnen">
+              <Section title={tr('shell.settings.later.title')}>
                 <SelectRow
-                  label="Nachts ab"
-                  hint="„Später rechnen · nachts“ startet ab dieser Uhrzeit, bis 7 Uhr morgens."
+                  label={tr('shell.settings.later.nightFrom')}
+                  hint={tr('shell.settings.later.nightHint')}
                   value={s.nacht_ab == null ? '' : String(s.nacht_ab)}
                   options={[
-                    { value: '', label: `Standard (${s.standard.nacht_ab} Uhr)` },
-                    ...s.auswahl.nacht_ab.map((h) => ({ value: String(h), label: `${h} Uhr` })),
+                    { value: '', label: tr('shell.settings.defaultValue', { value: hourText(s.standard.nacht_ab) }) },
+                    ...s.auswahl.nacht_ab.map((h) => ({ value: String(h), label: hourText(h) })),
                   ]}
                   onChange={(v) => save('nacht', { nacht_ab: v === '' ? null : Number(v) })}
                   {...row('nacht')}
                 />
                 <SelectRow
-                  label="Abkühlpause"
-                  hint="So lange wartet ein Auftrag für später nach dem letzten Render. Das lüfterlose Air rechnet kühl schneller."
+                  label={tr('shell.settings.later.cooldown')}
+                  hint={tr('shell.settings.later.cooldownHint')}
                   value={s.abkuehlen_minuten == null ? '' : String(s.abkuehlen_minuten)}
                   options={[
-                    { value: '', label: `Standard (${s.standard.abkuehlen_minuten.toLocaleString('de-DE', { maximumFractionDigits: 1 })} min)` },
-                    ...s.auswahl.abkuehlen_minuten.map((m) => ({ value: String(m), label: m === 0 ? 'Keine' : `${m} min` })),
+                    { value: '', label: tr('shell.settings.defaultValue', { value: tr('common.unit.minutes', { n: decimalMax1(s.standard.abkuehlen_minuten) }) }) },
+                    ...s.auswahl.abkuehlen_minuten.map((m) => ({ value: String(m), label: m === 0 ? tr('shell.settings.later.none') : tr('common.unit.minutes', { n: m }) })),
                   ]}
                   onChange={(v) => save('abkuehlen', { abkuehlen_minuten: v === '' ? null : Number(v) })}
                   {...row('abkuehlen')}
                 />
               </Section>
 
-              <Section title="Papierkorb">
+              <Section title={tr('shell.settings.trash.title')}>
                 <SelectRow
-                  label="Bilder endgültig löschen"
-                  hint="Ohne Frist bleibt alles im Papierkorb, bis du es wiederherstellst. Mit Frist löscht Cloudfree Studio ältere Bilder endgültig, ohne Wiederherstellen."
+                  label={tr('shell.settings.trash.deleteForGood')}
+                  hint={tr('shell.settings.trash.hint')}
                   value={s.papierkorb_tage == null ? '' : String(s.papierkorb_tage)}
                   options={[
-                    { value: '', label: 'Nie (Standard)' },
-                    ...s.auswahl.papierkorb_tage.map((d) => ({ value: String(d), label: `Nach ${d} Tagen` })),
+                    { value: '', label: tr('shell.settings.trash.never') },
+                    ...s.auswahl.papierkorb_tage.map((d) => ({ value: String(d), label: tr('shell.settings.trash.afterDays', { count: d }) })),
                   ]}
                   onChange={(v) => askTrash(v === '' ? null : Number(v))}
                   {...row('papierkorb')}
@@ -197,24 +213,24 @@ export function SettingsPage({
 
               <KnowledgeSection settings={s} save={save} row={row} />
 
-              <Section title="Chat">
+              <Section title={tr('shell.settings.chat.title')}>
                 <ToggleRow
-                  label="Bilder im Chat"
-                  hint="Bittest du Qwen im Chat um ein Bild, bestellt es selbst einen Entwurf. Die Karte zeigt erst den Auftrag, dann das Bild. Für den Render wird Qwen entladen und bei deiner nächsten Nachricht neu geladen. Ein Final gibt es nur, wenn du es an der Karte anforderst."
+                  label={tr('shell.settings.chat.imagesInChat')}
+                  hint={tr('shell.settings.chat.imagesHint')}
                   checked={s.bilder_im_chat}
                   onChange={(v) => save('chatbilder', { bilder_im_chat: v })}
                   {...row('chatbilder')}
                 />
                 <ActionRow
-                  label="Grundanweisung"
-                  hint="Steht vor jedem Chat: Datum, Sprache, wie Qwen antwortet."
-                  action="Bearbeiten …"
+                  label={tr('shell.settings.chat.baseInstruction')}
+                  hint={tr('shell.settings.chat.baseHint')}
+                  action={tr('shell.settings.chat.edit')}
                   onClick={() => setChatDialog({ open: true, tab: 'grundanweisung' })}
                 />
                 <ActionRow
-                  label="Personas und Notizen"
-                  hint="Profile mit eigener Anweisung und was Qwen über dich wissen darf."
-                  action="Öffnen …"
+                  label={tr('shell.settings.chat.personas')}
+                  hint={tr('shell.settings.chat.personasHint')}
+                  action={tr('shell.settings.chat.open')}
                   onClick={() => setChatDialog({ open: true, tab: 'personas' })}
                 />
               </Section>
@@ -234,9 +250,9 @@ export function SettingsPage({
       />
       <ConfirmDialog
         open={!!trashAsk}
-        title={trashAsk ? `Papierkorb nach ${trashAsk.days} Tagen leeren?` : ''}
-        confirmLabel="Frist einschalten"
-        cancelLabel="Abbrechen"
+        title={trashAsk ? tr('shell.settings.trash.confirmTitle', { count: trashAsk.days }) : ''}
+        confirmLabel={tr('shell.settings.trash.confirmLabel')}
+        cancelLabel={tr('common.action.cancel')}
         danger
         busy={saving === 'papierkorb'}
         error={error?.key === 'papierkorb' ? error.text : null}
@@ -246,18 +262,17 @@ export function SettingsPage({
           // not saved: the dialog stays open and shows the error
           if (!(await save('papierkorb', { papierkorb_tage: trashAsk.days }))) return
           setTrashAsk(null)
-          toast(`Papierkorb: Bilder werden nach ${trashAsk.days} Tagen endgültig gelöscht.`)
+          toast(tr('shell.settings.trash.done', { count: trashAsk.days }))
         }}
       >
         <p>
-          Bilder, die länger als {trashAsk?.days} Tage im Papierkorb liegen, löscht Cloudfree Studio endgültig. Das lässt sich nicht
-          rückgängig machen.{' '}
+          {trashAsk ? tr('shell.settings.trash.confirmBody', { count: trashAsk.days }) : ''}{' '}
           {trashAsk?.older == null
             ? ''
             : trashAsk.older > 0
-              ? `${integer(trashAsk.older)} ${trashAsk.older === 1 ? 'Bild liegt' : 'Bilder liegen'} schon so lange dort und ${trashAsk.older === 1 ? 'ist' : 'sind'} gleich weg.`
+              ? tr('shell.settings.trash.olderGone', { count: trashAsk.older })
               : trashAsk.older === 0
-                ? 'Gerade liegt kein Bild so lange dort.'
+                ? tr('shell.settings.trash.noneOlder')
                 : ''}
         </p>
       </ConfirmDialog>
@@ -265,10 +280,81 @@ export function SettingsPage({
   )
 }
 
+/**
+ * Language / Sprache: always shown first and in both languages, so anyone finds it. The choice
+ * applies at once in this browser (localStorage) and is saved on the server as `language`
+ * (best effort: the Mac app and fresh browsers follow it; older servers ignore the key).
+ */
+function LanguageSection() {
+  const { settings, patchSettings, connection } = useStudio()
+  const lang = useLang()
+  const tr = useT()
+  const announce = useAnnounce()
+  const id = useId()
+  const [saved, setSaved] = useState(false)
+  const serverLang = settings?.language
+
+  // a browser without its own choice follows the Studio-wide language
+  useEffect(() => {
+    adoptServerLang(serverLang)
+  }, [serverLang])
+
+  const choose = (next: Lang) => {
+    if (next === getLang()) return
+    setLang(next)
+    announce(translate('common.language.changed'))
+    setSaved(false)
+    if (connection === 'offline') return
+    patchSettings({ language: next })
+      .then(() => setSaved(true))
+      .catch(() => {
+        /* the choice still holds in this browser */
+      })
+  }
+
+  return (
+    <Section title={tr('common.language.title')}>
+      <div className="set-row">
+        <div className="set-row__text">
+          <span className="set-row__label" id={`${id}-l`}>
+            {tr('common.language.label')}
+          </span>
+          <p className="set-row__hint" id={`${id}-h`}>
+            {tr('common.language.hint')}
+          </p>
+        </div>
+        <div className="set-row__control">
+          <RowState saved={saved} />
+          <Segmented<Lang>
+            name="language"
+            label={tr('common.language.title')}
+            value={lang}
+            onChange={choose}
+            options={[
+              { value: 'en', label: <span lang="en">{tr('common.language.en')}</span> },
+              { value: 'de', label: <span lang="de">{tr('common.language.de')}</span> },
+            ]}
+          />
+        </div>
+      </div>
+    </Section>
+  )
+}
+
 function minutesText(m: number) {
-  if (m === 0) return 'nie'
-  if (m >= 60 && m % 60 === 0) return m === 60 ? '1 Stunde' : `${m / 60} Stunden`
-  return `${m.toLocaleString('de-DE', { maximumFractionDigits: 1 })} min`
+  if (m === 0) return translate('shell.settings.never')
+  if (m >= 60 && m % 60 === 0) return translate('common.count.hours', { count: m / 60 })
+  return translate('common.unit.minutes', { n: decimalMax1(m) })
+}
+
+/** "2.5" / "2,5", whole numbers without decimals. */
+function decimalMax1(n: number): string {
+  return Number.isInteger(n) ? String(n) : decimal(n)
+}
+
+/** An hour of the day as the language writes it: "10 PM" / "22 Uhr". */
+function hourText(h: number): string {
+  return dateFormat({ hour: 'numeric' }).format(new Date(2000, 0, 1, h))
 }
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -284,13 +370,14 @@ export function Section({ title, children }: { title: string; children: ReactNod
 }
 
 export function RowState({ busy, saved, error }: { busy?: boolean; saved?: boolean; error?: string | null }) {
+  const tr = useT()
   return (
     <>
       <span className={cx('set-row__state', (busy || saved) && 'is-on')} aria-hidden>
         {busy ? <Spinner size={13} /> : saved ? <Check width={14} height={14} strokeWidth={2} /> : null}
       </span>
       <span className="sr-only" role="status">
-        {saved ? 'Gespeichert' : ''}
+        {saved ? tr('common.state.saved') : ''}
       </span>
       {error && (
         <div className="set-row__error">
@@ -449,6 +536,7 @@ function NotifySection() {
   const [perm, setPerm] = useState<Permission>(notifyPermission)
   const [asking, setAsking] = useState(false)
   const toast = useToast()
+  const tr = useT()
   const doneId = useId()
   const titleId = useId()
 
@@ -470,7 +558,7 @@ function NotifySection() {
     setPerm(answer)
     if (answer === 'granted') {
       setPrefs({ fertig: true })
-      toast('Mitteilungen an. Cloudfree Studio meldet sich, wenn ein Bild fertig ist und du woanders bist.')
+      toast(translate('shell.settings.notify.on'))
     } else {
       setPrefs({ fertig: false })
     }
@@ -479,16 +567,16 @@ function NotifySection() {
   const blocked = perm === 'denied'
   const doneHint =
     perm === 'unsupported'
-      ? 'Dieser Browser kann keine Mitteilungen anzeigen.'
+      ? tr('shell.settings.notify.unsupported')
       : blocked
-        ? 'Der Browser blockiert Mitteilungen für localhost. Erlaube sie in den Website-Einstellungen des Browsers, dann hier einschalten.'
-        : 'Eine Mitteilung vom Mac, wenn ein Bild fertig ist oder fehlschlägt. Nur, wenn Cloudfree Studio gerade nicht vorn ist.'
+        ? tr('shell.settings.notify.blocked')
+        : tr('shell.settings.notify.hint')
   return (
-    <Section title="Mitteilungen">
+    <Section title={tr('shell.settings.notify.title')}>
       <div className="set-row">
         <div className="set-row__text">
           <span className="set-row__label" id={`${doneId}-l`}>
-            Mitteilung, wenn ein Bild fertig ist
+            {tr('shell.settings.notify.done')}
           </span>
           <p className={cx('set-row__hint', blocked && 'is-warn')} id={`${doneId}-h`}>
             {doneHint}
@@ -499,17 +587,17 @@ function NotifySection() {
               className="link-btn set-row__link"
               onClick={() => {
                 try {
-                  const n = new Notification('Cloudfree Studio', { body: 'So sieht eine Mitteilung aus.', tag: 'studio-probe' })
+                  const n = new Notification('Cloudfree Studio', { body: tr('shell.settings.notify.testBody'), tag: 'studio-probe' })
                   n.onclick = () => {
                     window.focus()
                     n.close()
                   }
                 } catch {
-                  toast('Die Probe-Mitteilung ging nicht.', 'error')
+                  toast(tr('shell.settings.notify.testFailed'), 'error')
                 }
               }}
             >
-              Probe senden
+              {tr('shell.settings.notify.test')}
             </button>
           )}
         </div>
@@ -529,10 +617,10 @@ function NotifySection() {
       <div className="set-row">
         <div className="set-row__text">
           <span className="set-row__label" id={`${titleId}-l`}>
-            Fortschritt im Tab-Titel
+            {tr('shell.settings.notify.tabTitle')}
           </span>
           <p className="set-row__hint" id={`${titleId}-h`}>
-            „62 % · B-0004“ steht im Tab, so siehst du den Stand auch aus einem anderen Tab.
+            {tr('shell.settings.notify.tabTitleHint')}
           </p>
         </div>
         <div className="set-row__control">
@@ -555,38 +643,44 @@ function EngineSection({
   version: string | null
   ready: boolean | null
 }) {
+  const tr = useT()
   const w = settings.waerme
   const heat =
     w.quelle === 'gemessen' && w.dauer_s_pro_schritt && w.start_s_pro_schritt
-      ? `Am Anfang ${decimal(w.start_s_pro_schritt)} s pro Schritt, nach zwei Minuten Volllast ${decimal(w.dauer_s_pro_schritt)} s. Gelernt aus ${w.laeufe === 1 ? 'einem langen Lauf' : `${integer(w.laeufe)} langen Läufen`}; die Restzeit rechnet damit.`
-      : `Noch kein langer Lauf gemessen. Bis dahin rechnet die Restzeit mit dem Laborwert: nach zwei Minuten etwa ${decimal(w.faktor)}× so lange pro Schritt.`
+      ? tr('shell.settings.engine.heatMeasured', { count: w.laeufe, start: decimal(w.start_s_pro_schritt), after: decimal(w.dauer_s_pro_schritt) })
+      : tr('shell.settings.engine.heatGuide', { factor: decimal(w.faktor) })
   return (
     <section className="set-sec" aria-labelledby="set-engine">
       <h2 className="set-sec__title" id="set-engine">
-        Bild-Engine
+        {tr('shell.settings.engine.title')}
       </h2>
-      <p className="set-sec__intro">Fest eingestellt, damit Zeiten und Ergebnisse vergleichbar bleiben.</p>
+      <p className="set-sec__intro">{tr('shell.settings.engine.intro')}</p>
       <dl className="set-facts">
         <div>
-          <dt>Engine</dt>
+          <dt>{tr('shell.settings.engine.engine')}</dt>
           <dd>
             {engineLabel}
             {version ? ` ${version}` : ''}
-            {ready === false ? ' · nicht bereit' : ''}
+            {ready === false ? ` · ${tr('shell.settings.engine.notReady')}` : ''}
           </dd>
         </div>
         <div>
-          <dt>Entwurf</dt>
-          <dd>{MODEL_LABEL.entwurf} · 8 Schritte</dd>
+          <dt>{tr('shell.settings.engine.draft')}</dt>
+          <dd>{tr('shell.settings.engine.draftLine', { model: MODEL_LABEL.entwurf, steps: PRESET_STEPS.entwurf })}</dd>
         </div>
         <div>
-          <dt>Final</dt>
+          <dt>{tr('shell.settings.engine.final')}</dt>
           <dd>
-            {MODEL_LABEL.final} · verfeinert {REFINE.steps} Schritte bei Stärke {strengthText(REFINE.strength)}, frei 40 Schritte
+            {tr('shell.settings.engine.finalLine', {
+              model: MODEL_LABEL.final,
+              steps: REFINE.steps,
+              strength: strengthText(REFINE.strength),
+              free: PRESET_STEPS.final,
+            })}
           </dd>
         </div>
         <div>
-          <dt>Chip</dt>
+          <dt>{tr('shell.settings.engine.chip')}</dt>
           <dd>{heat}</dd>
         </div>
       </dl>

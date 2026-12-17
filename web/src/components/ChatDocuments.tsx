@@ -4,7 +4,7 @@ import { api } from '../api/client'
 import type { ChatDocument, ChatDocumentFull } from '../api/types'
 import { errorText } from '../state/studio'
 import { tokensShort } from '../lib/chatExport'
-import { integer } from '../lib/format'
+import { t as translate, useT } from '../i18n'
 import { ErrorNote, IconButton, Spinner, cx } from './ui'
 
 /** What the file picker offers; the server checks the content again. */
@@ -13,32 +13,35 @@ export const DOC_MAX_BYTES = 25 * 1024 * 1024
 export const DOC_MAX_COUNT = 5
 const DOC_EXT = /\.(pdf|txt|text|md|markdown)$/i
 
-/** "12 Seiten · ≈ 9,4k Token", or for a text file just the tokens. */
+/** "12 pages · ≈ 9.4k tokens", or for a text file just the tokens. */
 export function docMeta(d: ChatDocument): string {
   const parts: string[] = []
   if (d.kind === 'pdf' && d.pages_total) {
-    parts.push(d.pages_total === 1 ? '1 Seite' : `${integer(d.pages_total)} Seiten`)
+    parts.push(translate('chat.docs.pages', { count: d.pages_total }))
   }
-  parts.push(`≈ ${tokensShort(d.tokens)} Token`)
+  parts.push(translate('chat.docs.tokens', { n: tokensShort(d.tokens) }))
   return parts.join(' · ')
 }
 
-/** Amber, short: only part of the document goes to Qwen ("Nur S. 1–19 von 40"). */
-export function docCut(d: ChatDocument): string | null {
+/** Which part of a cut document Qwen got: pages 1..shown of total (PDF), or the beginning. */
+function cutInfo(d: ChatDocument): { shown: number; total: number } | 'start' | null {
   if (!d.truncated) return null
   if (d.kind === 'pdf' && d.page_count && d.pages_total && !(d.page_count === 1 && d.pages_total === 1))
-    return `Nur S. 1–${d.page_count} von ${d.pages_total}`
-  return 'Nur der Anfang'
+    return { shown: d.page_count, total: d.pages_total }
+  return 'start'
 }
 
-const lower = (t: string | null) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : '')
-
-const CUT_WHY = 'Zu lang für eine Nachricht: Qwen bekommt nur den Teil ab dem Anfang.'
+/** Amber, short: only part of the document goes to Qwen ("Only p. 1–19 of 40"). */
+export function docCut(d: ChatDocument): string | null {
+  const cut = cutInfo(d)
+  if (!cut) return null
+  return cut === 'start' ? translate('chat.docs.onlyStart') : translate('chat.docs.onlyPages', { shown: String(cut.shown), total: String(cut.total) })
+}
 
 /** Chip and card line: the cut (amber) with the tokens, else pages and tokens. */
 function docLine(d: ChatDocument): string {
   const cut = docCut(d)
-  return cut ? `${cut} · ≈ ${tokensShort(d.tokens)} Token` : docMeta(d)
+  return cut ? `${cut} · ${translate('chat.docs.tokens', { n: tokensShort(d.tokens) })}` : docMeta(d)
 }
 
 export interface DocDraft {
@@ -67,15 +70,15 @@ export function useDocumentDrafts() {
     list.forEach((file, i) => {
       const key = `d${++draftSeq}`
       if (i >= room) {
-        next.push({ key, name: file.name, state: 'error', error: `Höchstens ${DOC_MAX_COUNT} Dokumente pro Nachricht.` })
+        next.push({ key, name: file.name, state: 'error', error: translate('chat.docs.tooMany', { count: DOC_MAX_COUNT }) })
         return
       }
       if (!DOC_EXT.test(file.name) && file.type !== 'application/pdf' && !file.type.startsWith('text/')) {
-        next.push({ key, name: file.name, state: 'error', error: 'Nur PDF, TXT oder Markdown.' })
+        next.push({ key, name: file.name, state: 'error', error: translate('chat.docs.onlyTypes') })
         return
       }
       if (file.size > DOC_MAX_BYTES) {
-        next.push({ key, name: file.name, state: 'error', error: 'Größer als 25 MB.' })
+        next.push({ key, name: file.name, state: 'error', error: translate('chat.docs.tooLarge', { n: DOC_MAX_BYTES / 1024 / 1024 }) })
         return
       }
       const ctrl = new AbortController()
@@ -115,16 +118,18 @@ export function useDocumentDrafts() {
 
 /** The attached documents above the composer input. */
 export function ComposerDocs({ drafts, onRemove }: { drafts: DocDraft[]; onRemove: (key: string) => void }) {
+  const t = useT()
   if (drafts.length === 0) return null
+  const cutWhy = t('chat.docs.cutWhy')
   return (
-    <ul className="composer__docs" aria-label="Angehängte Dokumente">
+    <ul className="composer__docs" aria-label={t('chat.docs.attached')}>
       {drafts.map((d) => {
         const cut = d.doc ? docCut(d.doc) : null
         return (
           <li
             key={d.key}
             className={cx('doc-chip', d.state === 'error' && 'is-error', cut && 'is-cut')}
-            title={cut ? CUT_WHY : undefined}
+            title={cut ? cutWhy : undefined}
           >
             <span className="doc-chip__icon" aria-hidden>
               {d.state === 'uploading' ? (
@@ -140,13 +145,13 @@ export function ComposerDocs({ drafts, onRemove }: { drafts: DocDraft[]; onRemov
                 {d.name}
               </span>
               <span className="doc-chip__meta" role={d.state === 'error' ? 'alert' : undefined}>
-                {d.state === 'uploading' ? 'Text wird gelesen …' : d.state === 'error' ? d.error : docLine(d.doc!)}
+                {d.state === 'uploading' ? t('chat.docs.reading') : d.state === 'error' ? d.error : docLine(d.doc!)}
               </span>
               {/* the reason is also in the title; that one only shows on hover */}
-              {cut && <span className="sr-only">. {CUT_WHY}</span>}
+              {cut && <span className="sr-only">. {cutWhy}</span>}
             </span>
             <IconButton
-              label={`${d.name} entfernen`}
+              label={t('chat.docs.remove', { name: d.name })}
               size="sm"
               className="doc-chip__remove"
               onClick={() => onRemove(d.key)}
@@ -162,6 +167,7 @@ export function ComposerDocs({ drafts, onRemove }: { drafts: DocDraft[]; onRemov
 
 /** Documents of an own message: cards above the bubble; a click opens the page view. */
 export function MessageDocs({ docs, onOpen }: { docs: ChatDocument[]; onOpen: (doc: ChatDocument) => void }) {
+  const t = useT()
   return (
     <div className="msg-docs">
       {docs.map((d) => (
@@ -170,7 +176,7 @@ export function MessageDocs({ docs, onOpen }: { docs: ChatDocument[]; onOpen: (d
           type="button"
           className="msg-doc"
           onClick={() => onOpen(d)}
-          title={d.kind === 'pdf' ? 'Seiten ansehen' : 'Text ansehen'}
+          title={d.kind === 'pdf' ? t('chat.docs.viewPages') : t('chat.docs.viewText')}
         >
           <span className="msg-doc__icon" aria-hidden>
             <FileText width={16} height={16} strokeWidth={1.75} />
@@ -187,7 +193,7 @@ export function MessageDocs({ docs, onOpen }: { docs: ChatDocument[]; onOpen: (d
 
 /**
  * The text Qwen got from a document, page by page (PDF) or in one piece. Opens at `page`
- * when an answer's "(S. 3)" was clicked. Read-only; the original file is not stored.
+ * when an answer's "(p. 3)" was clicked. Read-only; the original file is not stored.
  */
 export function DocumentViewer({
   chatId,
@@ -200,11 +206,12 @@ export function DocumentViewer({
   chatId: string | null
   doc: ChatDocument | null
   page: number | null
-  /** "S. 3" in an answer about several PDFs: every document that has that page. */
+  /** "p. 3" in an answer about several PDFs: every document that has that page. */
   choices?: ChatDocument[]
   onChoose?: (doc: ChatDocument) => void
   onClose: () => void
 }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -251,7 +258,7 @@ export function DocumentViewer({
 
   const pdf = doc?.kind === 'pdf'
   const missing = pdf && page && full && !full.pages.some((p) => p.n === page)
-  const cut = doc ? docCut(doc) : null
+  const cut = doc ? cutInfo(doc) : null
 
   return (
     <dialog
@@ -273,17 +280,17 @@ export function DocumentViewer({
         <header className="bt__head">
           <div className="dv__title">
             <h2 id={titleId} className="confirm__title dv__name">
-              {doc?.name ?? 'Dokument'}
+              {doc?.name ?? t('chat.docs.fallbackName')}
             </h2>
             {doc && <p className="dv__meta">{docMeta(doc)}</p>}
           </div>
-          <IconButton label="Schließen" onClick={onClose} size="sm">
+          <IconButton label={t('common.action.close')} onClick={onClose} size="sm">
             <X width={16} height={16} aria-hidden />
           </IconButton>
         </header>
         {choices && choices.length > 1 && doc && (
-          <div className="dv__choices" role="group" aria-label={`Seite ${page ?? ''} in welchem Dokument?`}>
-            <span className="dv__choices-label">Seite {page} gibt es in mehreren Dokumenten:</span>
+          <div className="dv__choices" role="group" aria-label={t('chat.docs.choicesLabel', { page: String(page ?? '') })}>
+            <span className="dv__choices-label">{t('chat.docs.choicesText', { page: String(page ?? '') })}</span>
             {choices.map((c) => (
               <button
                 key={c.id}
@@ -302,19 +309,23 @@ export function DocumentViewer({
           <p className="dv__note" role="note">
             <CircleAlert width={14} height={14} strokeWidth={1.75} aria-hidden />
             {missing
-              ? `Seite ${page} hat Qwen nicht bekommen: Das Dokument war zu lang (${lower(cut)}).`
-              : `Zu lang für eine Nachricht. Qwen hat ${pdf && cut !== 'Nur der Anfang' ? lower(cut) : 'nur den Anfang'} bekommen.`}
+              ? cut && cut !== 'start'
+                ? t('chat.docs.missingPagePages', { page: String(page), shown: String(cut.shown), total: String(cut.total) })
+                : t('chat.docs.missingPageStart', { page: String(page) })
+              : pdf && cut && cut !== 'start'
+                ? t('chat.docs.cutPages', { shown: String(cut.shown), total: String(cut.total) })
+                : t('chat.docs.cutStart')}
           </p>
         )}
         <div className="bt__body dv__body" ref={bodyRef}>
           {!full && !state.error && (
             <div className="dv__loading">
               <Spinner size={16} />
-              <span>Text wird geladen …</span>
+              <span>{t('chat.docs.loading')}</span>
             </div>
           )}
           {state.error && state.key === key && (
-            <ErrorNote onRetry={() => setReload((n) => n + 1)}>Dokument nicht geladen. {state.error}</ErrorNote>
+            <ErrorNote onRetry={() => setReload((n) => n + 1)}>{t('chat.docs.loadFailed', { error: state.error })}</ErrorNote>
           )}
           {full &&
             full.pages.map((p) => (
@@ -323,14 +334,14 @@ export function DocumentViewer({
                 className={cx('dv-page', pdf && page === p.n && 'is-target')}
                 data-page={p.n}
                 tabIndex={-1}
-                aria-label={pdf ? `Seite ${p.n}` : undefined}
+                aria-label={pdf ? t('chat.docs.page', { n: String(p.n) }) : undefined}
               >
-                {pdf && <h3 className="dv-page__label">Seite {p.n}</h3>}
-                <p className="dv-page__text">{p.text || <span className="dv-page__empty">Kein Text auf dieser Seite.</span>}</p>
+                {pdf && <h3 className="dv-page__label">{t('chat.docs.page', { n: String(p.n) })}</h3>}
+                <p className="dv-page__text">{p.text || <span className="dv-page__empty">{t('chat.docs.emptyPage')}</span>}</p>
               </section>
             ))}
         </div>
-        <p className="dv__foot">Das ist der Text, den Cloudfree Studio aus der Datei gelesen hat. Die Datei selbst wird nicht gespeichert.</p>
+        <p className="dv__foot">{t('chat.docs.foot')}</p>
       </div>
     </dialog>
   )

@@ -17,6 +17,7 @@ import {
   Keyboard,
   MemoryStick,
   MessageSquare,
+  Package,
   Pause,
   Play,
   Search,
@@ -33,10 +34,12 @@ import type { SearchResponse, StudioImage } from '../api/types'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import type { ChatsApi } from '../state/chats'
 import { focusChatMessage } from '../lib/chatSearch'
-import { REFINE, SIZES, approx, expectedKind, isActive, shortPrompt, type GalleryFilter } from '../lib/format'
+import { PRESET_LABEL, REFINE, SIZES, approx, expectedKind, isActive, shortPrompt, type GalleryFilter } from '../lib/format'
 import { promptSnippet, rank, sheetQuery } from '../lib/palette'
 import type { Mode } from './Sidebar'
-import { IconButton, Kbd, MOD, Spinner, cx, openBetrieb, openEngineSettings, useToast } from './ui'
+import { openModelsPage } from '../state/models'
+import { IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openBetrieb, openEngineSettings, useMediaQuery, useToast } from './ui'
+import { t, useLang, useT } from '../i18n'
 
 const HISTORY_KEY = 'studio.promptHistory.v1'
 const DEBOUNCE_MS = 160
@@ -57,7 +60,7 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   return !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="slider"]')
 }
 
-/** A modal of Studio's own (confirm, Betrieb, Personas …) is open: global shortcuts wait. */
+/** A modal of Studio's own (confirm, Operations, Personas …) is open: global shortcuts wait. */
 export function modalOpen(except?: Element | null): boolean {
   return [...document.querySelectorAll('dialog[open].confirm')].some((d) => d !== except)
 }
@@ -89,7 +92,7 @@ export interface PaletteProps {
   onClose: () => void
   mode: Mode
   chats: ChatsApi
-  /** The picture open in the viewer (its draft is "der aktuelle Entwurf"). */
+  /** The picture open in the viewer (its draft is "the current draft"). */
   viewerImage: StudioImage | null
   onNewChat: () => void
   onNewImage: () => void
@@ -148,6 +151,10 @@ function useRemote<T>(q: string, enabled: boolean, load: (q: string, signal: Abo
 export function CommandPalette(props: PaletteProps) {
   const { onClose, mode, chats, viewerImage } = props
   const studio = useStudio()
+  const tr = useT()
+  const lang = useLang()
+  const phone = useMediaQuery(PHONE_QUERY)
+  const MOD = modKey()
   const toast = useToast()
   const ref = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -213,7 +220,7 @@ export function CommandPalette(props: PaletteProps) {
   const queuePaused = !!status?.queue?.paused
   const llm = status?.llm
   const offered = (i: StudioImage) => SIZES.some((x) => x.w === i.width && x.h === i.height)
-  // "der aktuelle Entwurf": the draft open in the viewer, else the newest draft without a Final
+  // "the current draft": the draft open in the viewer, else the newest draft without a Final
   const current =
     viewerImage && viewerImage.preset === 'entwurf' && offered(viewerImage)
       ? viewerImage
@@ -225,22 +232,22 @@ export function CommandPalette(props: PaletteProps) {
   const actions = useMemo<Cmd[]>(() => {
     const goBild = (f: GalleryFilter) => () => props.onFilter(f)
     const unloadReason = !llm
-      ? 'Cloudfree-Studio-Server nicht erreichbar'
+      ? t('shell.word.serverOffline')
       : llm.state === 'ready'
         ? null
         : llm.state === 'unloaded'
-          ? 'Qwen ist gerade nicht geladen'
+          ? t('shell.palette.qwenNotLoaded')
           : llm.state === 'loading'
-            ? 'Qwen lädt gerade'
-            : 'Qwen antwortet gerade'
+            ? t('shell.palette.qwenLoading')
+            : t('shell.palette.qwenAnswering')
     const finalCmd: Cmd = !current
       ? {
           id: 'final',
           group: 'aktionen',
           icon: <Sparkles {...ICON} />,
-          label: 'Als Final verfeinern (aktueller Entwurf)',
-          text: 'final aus aktuellem entwurf verfeinern',
-          disabled: 'Noch kein Entwurf ohne Final da',
+          label: t('shell.palette.finalCurrent'),
+          text: t('shell.palette.kw.final'),
+          disabled: t('shell.palette.noDraft'),
           primary: true,
         }
       : current.final_id
@@ -248,8 +255,8 @@ export function CommandPalette(props: PaletteProps) {
             id: 'final',
             group: 'aktionen',
             icon: <Sparkles {...ICON} />,
-            label: `Final zu ${current.sheet ?? 'diesem Entwurf'} ansehen`,
-            text: 'final aus aktuellem entwurf ansehen',
+            label: current.sheet ? t('shell.palette.viewFinalOf', { sheet: current.sheet }) : t('shell.palette.viewFinalThis'),
+            text: t('shell.palette.kw.final'),
             primary: true,
             run: async () => props.onOpenImage(await api.image(current.final_id!)),
           }
@@ -257,18 +264,18 @@ export function CommandPalette(props: PaletteProps) {
             id: 'final',
             group: 'aktionen',
             icon: <Sparkles {...ICON} />,
-            label: `Final aus ${current.sheet ?? 'aktuellem Entwurf'} verfeinern`,
+            label: current.sheet ? t('shell.palette.refineFrom', { sheet: current.sheet }) : t('shell.palette.refineFromCurrent'),
             sub: shortPrompt(current.prompt, 70),
-            text: `final aus aktuellem entwurf verfeinern ${current.sheet ?? ''}`,
+            text: `${t('shell.palette.kw.final')} ${current.sheet ?? ''}`,
             hint: <span className="palette__note">~{approx(expectedKind('final-verfeinern', current.width, current.height, status))}</span>,
-            disabled: runningFinal ? `Final ${runningFinal.sheet} ist beauftragt` : null,
+            disabled: runningFinal ? t('shell.palette.finalOrdered', { sheet: runningFinal.sheet }) : null,
             primary: true,
             run: async () => {
               try {
                 const job = await finalFromImage(current, { art: 'verfeinern', strength: REFINE.strength })
-                toast(job.spaeter ? `${job.sheet} · Final für später vorgemerkt` : `${job.sheet} · Final in der Warteschlange`)
+                toast(t(job.spaeter ? 'shell.palette.finalLater' : 'shell.palette.finalQueued', { sheet: job.sheet }))
               } catch (err) {
-                if (!(err instanceof FinalDeclined)) toast(`Final konnte nicht starten: ${errorText(err)}`, 'error')
+                if (!(err instanceof FinalDeclined)) toast(t('shell.palette.finalFailed', { error: errorText(err) }), 'error')
               }
             },
           }
@@ -277,8 +284,8 @@ export function CommandPalette(props: PaletteProps) {
         id: 'neuer-chat',
         group: 'aktionen',
         icon: <SquarePen {...ICON} />,
-        label: 'Neuer Chat',
-        text: 'neuer chat unterhaltung frage',
+        label: t('shell.word.newChat'),
+        text: t('shell.palette.kw.newChat'),
         hint: keys(MOD, '⇧', 'O'),
         primary: true,
         run: props.onNewChat,
@@ -287,8 +294,8 @@ export function CommandPalette(props: PaletteProps) {
         id: 'neues-bild',
         group: 'aktionen',
         icon: <ImagePlus {...ICON} />,
-        label: 'Neues Bild',
-        text: 'neues bild prompt generieren entwurf',
+        label: t('shell.word.newImage'),
+        text: t('shell.palette.kw.newImage'),
         primary: true,
         run: props.onNewImage,
       },
@@ -297,17 +304,17 @@ export function CommandPalette(props: PaletteProps) {
         id: 'qwen-entladen',
         group: 'aktionen',
         icon: <MemoryStick {...ICON} />,
-        label: 'Qwen entladen',
-        sub: unloadReason ? undefined : 'gibt seinen Arbeitsspeicher frei',
-        text: 'qwen entladen speicher frei arbeitsspeicher modell sprachmodell',
+        label: t('shell.palette.unload'),
+        sub: unloadReason ? undefined : t('shell.palette.unloadSub'),
+        text: t('shell.palette.kw.unload'),
         disabled: unloadReason,
         primary: llm?.state === 'ready',
         run: async () => {
           try {
             await unloadLlm()
-            toast('Qwen entladen. Der Speicher ist wieder frei.')
+            toast(t('shell.palette.unloaded'))
           } catch (err) {
-            toast(`Entladen ging nicht: ${errorText(err)}`, 'error')
+            toast(t('shell.palette.unloadFailed', { error: errorText(err) }), 'error')
           }
         },
       },
@@ -316,8 +323,8 @@ export function CommandPalette(props: PaletteProps) {
             id: 'zu-bild',
             group: 'aktionen',
             icon: <ArrowRightLeft {...ICON} />,
-            label: 'Zu Bild wechseln',
-            text: 'zu bild wechseln modus galerie',
+            label: t('shell.palette.toImage'),
+            text: t('shell.palette.kw.toImage'),
             hint: keys(MOD, '2'),
             primary: true,
             run: () => props.onMode('bild'),
@@ -326,23 +333,23 @@ export function CommandPalette(props: PaletteProps) {
             id: 'zu-chat',
             group: 'aktionen',
             icon: <ArrowRightLeft {...ICON} />,
-            label: 'Zu Chat wechseln',
-            text: 'zu chat wechseln modus',
+            label: t('shell.palette.toChat'),
+            text: t('shell.palette.kw.toChat'),
             hint: keys(MOD, '1'),
             primary: true,
             run: () => props.onMode('chat'),
           },
-      { id: 'v-alle', group: 'aktionen', icon: <Images {...ICON} />, label: 'Alle Bilder anzeigen', text: 'alle bilder anzeigen galerie', run: goBild('alle') },
-      { id: 'v-entwurf', group: 'aktionen', icon: <Zap {...ICON} />, label: 'Entwürfe anzeigen', text: 'entwuerfe anzeigen galerie', run: goBild('entwurf') },
-      { id: 'v-final', group: 'aktionen', icon: <Sparkles {...ICON} />, label: 'Finals anzeigen', text: 'finals anzeigen galerie', run: goBild('final') },
-      { id: 'v-fav', group: 'aktionen', icon: <Star {...ICON} />, label: 'Favoriten anzeigen', text: 'favoriten anzeigen galerie stern', run: goBild('favoriten') },
-      { id: 'v-trash', group: 'aktionen', icon: <Trash2 {...ICON} />, label: 'Papierkorb öffnen', text: 'papierkorb oeffnen geloescht wiederherstellen', run: goBild('papierkorb') },
+      { id: 'v-alle', group: 'aktionen', icon: <Images {...ICON} />, label: t('shell.palette.showAll'), text: t('shell.palette.kw.all'), run: goBild('alle') },
+      { id: 'v-entwurf', group: 'aktionen', icon: <Zap {...ICON} />, label: t('shell.palette.showDrafts'), text: t('shell.palette.kw.drafts'), run: goBild('entwurf') },
+      { id: 'v-final', group: 'aktionen', icon: <Sparkles {...ICON} />, label: t('shell.palette.showFinals'), text: t('shell.palette.kw.finals'), run: goBild('final') },
+      { id: 'v-fav', group: 'aktionen', icon: <Star {...ICON} />, label: t('shell.palette.showFavorites'), text: t('shell.palette.kw.favorites'), run: goBild('favoriten') },
+      { id: 'v-trash', group: 'aktionen', icon: <Trash2 {...ICON} />, label: t('shell.palette.openTrash'), text: t('shell.palette.kw.trash'), run: goBild('papierkorb') },
       {
         id: 'kuerzel',
         group: 'aktionen',
         icon: <Keyboard {...ICON} />,
-        label: 'Tastaturkürzel anzeigen',
-        text: 'tastaturkuerzel anzeigen hilfe tasten shortcuts',
+        label: t('shell.palette.shortcuts'),
+        text: t('shell.palette.kw.shortcuts'),
         hint: keys('?'),
         primary: true,
         run: props.onShortcuts,
@@ -351,8 +358,8 @@ export function CommandPalette(props: PaletteProps) {
         id: 'engine',
         group: 'aktionen',
         icon: <ImageIcon {...ICON} />,
-        label: 'Bild-Engine: Zustand und Zeiten',
-        text: 'bild engine draw things zustand zeiten modell',
+        label: t('shell.palette.engine'),
+        text: t('shell.palette.kw.engine'),
         run: () => {
           if (mode !== 'bild') props.onMode('bild')
           requestAnimationFrame(() => openEngineSettings())
@@ -362,31 +369,40 @@ export function CommandPalette(props: PaletteProps) {
         id: 'betrieb',
         group: 'aktionen',
         icon: <Gauge {...ICON} />,
-        label: 'Betrieb: Akku, Speicher, Export',
-        text: 'betrieb akku speicher platz export diagnose messwerte',
+        label: t('shell.palette.operations'),
+        text: t('shell.palette.kw.operations'),
         run: () => requestAnimationFrame(() => openBetrieb()),
       },
       {
         id: 'einstellungen',
         group: 'aktionen',
         icon: <SettingsIcon {...ICON} />,
-        label: 'Einstellungen',
-        text: 'einstellungen leerlauf standardformat mitteilungen papierkorb nachts abkuehlen grundanweisung personas',
+        label: t('shell.word.settings'),
+        text: t('shell.palette.kw.settings'),
         hint: keys(MOD, ','),
         run: props.onSettings,
+      },
+      {
+        id: 'modelle',
+        group: 'aktionen',
+        icon: <Package {...ICON} />,
+        label: t('models.palette.open'),
+        sub: t('models.palette.sub'),
+        text: t('models.palette.keywords'),
+        run: () => openModelsPage(),
       },
       {
         id: 'warteschlange',
         group: 'aktionen',
         icon: queuePaused ? <Play {...ICON} /> : <Pause {...ICON} />,
-        label: queuePaused ? 'Warteschlange fortsetzen' : 'Warteschlange pausieren',
-        sub: queuePaused ? undefined : 'der laufende Auftrag rechnet zu Ende',
-        text: 'warteschlange pausieren fortsetzen anhalten auftraege bilder',
+        label: queuePaused ? t('shell.palette.queueResume') : t('shell.palette.queuePause'),
+        sub: queuePaused ? undefined : t('shell.palette.queuePauseSub'),
+        text: t('shell.palette.kw.queue'),
         primary: queuePaused,
         run: async () => {
           try {
             await setQueuePaused(!queuePaused)
-            toast(queuePaused ? 'Warteschlange läuft weiter' : 'Warteschlange pausiert. Der laufende Auftrag rechnet zu Ende.')
+            toast(queuePaused ? t('shell.palette.queueResumed') : t('shell.palette.queuePaused'))
           } catch (err) {
             toast(errorText(err), 'error')
           }
@@ -395,7 +411,7 @@ export function CommandPalette(props: PaletteProps) {
     ]
     return all
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, llm, current, runningFinal, status, finalFromImage, unloadLlm, toast, queuePaused])
+  }, [mode, llm, current, runningFinal, status, finalFromImage, unloadLlm, toast, queuePaused, lang])
 
   /* ---------- the list ---------- */
 
@@ -410,19 +426,20 @@ export function CommandPalette(props: PaletteProps) {
           group: 'blatt',
           icon: <Hash {...ICON} />,
           thumb: imageThumbUrl(d),
-          label: `${d.sheet ?? sheet} öffnen`,
+          label: t('shell.palette.openSheet', { sheet: d.sheet ?? sheet }),
           sub: shortPrompt(d.prompt, 70),
           text: sheet,
-          hint: <span className="palette__note">{d.preset === 'final' ? 'Final' : 'Entwurf'}</span>,
+          hint: <span className="palette__note">{PRESET_LABEL[d.preset === 'final' ? 'final' : 'entwurf']}</span>,
           run: () => props.onOpenImage(d),
         })
       } else if (d && 'missing' in d) {
-        const trashed = /Papierkorb/.test(d.missing)
+        // the server's 404 text names the trash (English or German)
+        const trashed = /papierkorb|trash/i.test(d.missing)
         out.push({
           id: 'blatt-fehlt',
           group: 'blatt',
           icon: <Hash {...ICON} />,
-          label: trashed ? 'Papierkorb öffnen' : `${sheet} öffnen`,
+          label: trashed ? t('shell.palette.openTrash') : t('shell.palette.openSheet', { sheet }),
           sub: d.missing,
           text: sheet,
           disabled: trashed ? null : d.missing,
@@ -433,10 +450,10 @@ export function CommandPalette(props: PaletteProps) {
           id: 'blatt-laedt',
           group: 'blatt',
           icon: <Hash {...ICON} />,
-          label: `${sheet} öffnen`,
-          sub: sheetHit.error ?? 'Wird gesucht …',
+          label: t('shell.palette.openSheet', { sheet }),
+          sub: sheetHit.error ?? t('shell.palette.searching'),
           text: sheet,
-          disabled: sheetHit.error ?? 'Wird gesucht …',
+          disabled: sheetHit.error ?? t('shell.palette.searching'),
         })
       }
     }
@@ -445,13 +462,13 @@ export function CommandPalette(props: PaletteProps) {
     out.push(...shownActions.slice(0, q ? 6 : 8))
 
     // chats: titles right away, then full-text hits from the server that are not already listed
-    const titled = q ? rank(chats.chats, q, (c) => c.title || 'Neuer Chat').slice(0, 5) : [...chats.chats].slice(0, 5)
+    const titled = q ? rank(chats.chats, q, (c) => c.title || t('shell.word.newChat')).slice(0, 5) : [...chats.chats].slice(0, 5)
     for (const c of titled)
       out.push({
         id: `chat-${c.id}`,
         group: 'chats',
         icon: <MessageSquare {...ICON} />,
-        label: c.title || 'Neuer Chat',
+        label: c.title || t('shell.word.newChat'),
         text: c.title,
         run: () => props.onSelectChat(c.id),
       })
@@ -464,7 +481,7 @@ export function CommandPalette(props: PaletteProps) {
           id: `chat-${r.id}`,
           group: 'chats',
           icon: <MessageSquare {...ICON} />,
-          label: r.title || 'Neuer Chat',
+          label: r.title || t('shell.word.newChat'),
           sub: hit ? (hit.document ? `${hit.document.name}: ${hit.snippet}` : hit.snippet) : undefined,
           text: r.title,
           run: () => {
@@ -487,11 +504,11 @@ export function CommandPalette(props: PaletteProps) {
           group: 'bilder',
           icon: <ImageIcon {...ICON} />,
           thumb: imageThumbUrl(img),
-          label: img.sheet ?? 'Bild',
+          label: img.sheet ?? t('shell.word.image'),
           // the part of the prompt that matched, not always its start (six watchmakers look alike)
           sub: promptSnippet(img.prompt, q, 80),
           text: img.prompt,
-          hint: <span className="palette__note">{img.preset === 'final' ? 'Final' : 'Entwurf'}</span>,
+          hint: <span className="palette__note">{PRESET_LABEL[img.preset === 'final' ? 'final' : 'entwurf']}</span>,
           run: () => props.onOpenImage(img),
         })
 
@@ -503,12 +520,12 @@ export function CommandPalette(props: PaletteProps) {
           icon: <History {...ICON} />,
           label: shortPrompt(p, 90),
           text: p,
-          hint: <span className="palette__note">einsetzen</span>,
+          hint: <span className="palette__note">{t('shell.palette.insert')}</span>,
           run: () => props.onInsertPrompt(p),
         })
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, slow, sheet, sheetHit, chatHits, imageHits, actions, chats.chats, history])
+  }, [q, slow, sheet, sheetHit, chatHits, imageHits, actions, chats.chats, history, lang])
 
   // the first runnable entry is active after every new query; when late server hits arrive
   // for the same query, the entry the owner moved to stays active (Enter runs what they chose)
@@ -563,16 +580,16 @@ export function CommandPalette(props: PaletteProps) {
 
   const groupLabel = (g: Group) =>
     g === 'blatt'
-      ? 'Blattnummer'
+      ? tr('shell.palette.group.sheet')
       : g === 'aktionen'
-        ? 'Aktionen'
+        ? tr('shell.palette.group.actions')
         : g === 'chats'
           ? q
-            ? 'Chats'
-            : 'Letzte Chats'
+            ? tr('shell.palette.group.chats')
+            : tr('shell.palette.group.recentChats')
           : g === 'bilder'
-            ? 'Bilder'
-            : 'Frühere Prompts'
+            ? tr('shell.palette.group.images')
+            : tr('shell.palette.group.prompts')
   const groups: { g: Group; entries: { c: Cmd; i: number }[] }[] = []
   items.forEach((c, i) => {
     const last = groups[groups.length - 1]
@@ -581,13 +598,13 @@ export function CommandPalette(props: PaletteProps) {
   })
   const activeItem = items[active]
   const searching = q.length >= 2 && !sheet && (chatHits.loading || imageHits.loading || chatHits.q !== slow || imageHits.q !== slow)
-  const announce = !q ? '' : searching ? '' : items.length ? `${items.length} Treffer` : `Nichts gefunden für „${q}“`
+  const announce = !q ? '' : searching ? '' : items.length ? tr('shell.palette.found', { count: items.length }) : tr('shell.palette.nothingFor', { q })
 
   return (
     <dialog
       ref={ref}
       className="confirm palette"
-      aria-label="Befehlspalette"
+      aria-label={tr('shell.palette.label')}
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -608,8 +625,8 @@ export function CommandPalette(props: PaletteProps) {
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={activeItem ? `${listId}-${active}` : undefined}
-          aria-label="Suchen oder Befehl eingeben"
-          placeholder="Chats, Bilder, B-0012 oder Befehl …"
+          aria-label={tr('shell.palette.input')}
+          placeholder={tr(phone ? 'shell.palette.placeholderShort' : 'shell.palette.placeholder')}
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
@@ -618,12 +635,19 @@ export function CommandPalette(props: PaletteProps) {
           onKeyDown={onKeyDown}
         />
         {loading && <Spinner size={14} />}
-        <IconButton label="Schließen (Esc)" size="sm" onClick={() => close()} className="palette__close">
+        <IconButton label={tr('shell.palette.close')} size="sm" onClick={() => close()} className="palette__close">
           <X width={16} height={16} aria-hidden />
         </IconButton>
       </div>
 
-      <div ref={list} className="palette__list" role="listbox" id={listId} aria-label="Ergebnisse">
+      {/* a listbox needs options: while nothing is found, the list is a plain region with the note */}
+      <div
+        ref={list}
+        className="palette__list"
+        role={items.length ? 'listbox' : undefined}
+        id={listId}
+        aria-label={items.length ? tr('shell.palette.results') : undefined}
+      >
         {groups.map(({ g, entries }) => (
           <div key={g} role="group" aria-labelledby={`${listId}-g-${g}`} className="palette__group">
             <div className="palette__group-label" id={`${listId}-g-${g}`} role="presentation">
@@ -660,8 +684,8 @@ export function CommandPalette(props: PaletteProps) {
         ))}
         {q && !items.length && !searching && (
           <div className="palette__empty">
-            <p className="palette__empty-title">Nichts gefunden für „{q}“</p>
-            <p className="palette__empty-text">Gesucht wird in Aktionen, Chats, Prompts und Blattnummern wie B-0012.</p>
+            <p className="palette__empty-title">{tr('shell.palette.nothingFor', { q })}</p>
+            <p className="palette__empty-text">{tr('shell.palette.emptyText')}</p>
           </div>
         )}
       </div>
@@ -669,13 +693,13 @@ export function CommandPalette(props: PaletteProps) {
       <div className="palette__foot">
         <span>
           <Kbd>↑</Kbd>
-          <Kbd>↓</Kbd> wählen
+          <Kbd>↓</Kbd> {tr('shell.palette.footSelect')}
         </span>
         <span>
-          <Kbd>↵</Kbd> ausführen
+          <Kbd>↵</Kbd> {tr('shell.palette.footRun')}
         </span>
         <span>
-          <Kbd>esc</Kbd> schließen
+          <Kbd>esc</Kbd> {tr('shell.palette.footClose')}
         </span>
         <button
           type="button"
@@ -685,7 +709,7 @@ export function CommandPalette(props: PaletteProps) {
             props.onShortcuts()
           }}
         >
-          Alle Tastaturkürzel
+          {tr('shell.palette.allShortcuts')}
         </button>
       </div>
       <p className="sr-only" role="status">
@@ -703,72 +727,80 @@ function K({ children }: { children: string }) {
   return <Kbd>{children}</Kbd>
 }
 
-/** Two columns on wide windows: Überall, Chat, Bild left; Viewer and Ändern right. */
-const SECTIONS: { title: string; col: 1 | 2; rows: Row[] }[] = [
-  {
-    title: 'Überall',
-    col: 1,
-    rows: [
-      { keys: <><K>{MOD}</K><K>K</K></>, text: 'Befehlspalette: Chats, Bilder, B-0012, Aktionen' },
-      { keys: <><K>{MOD}</K><K>⇧</K><K>O</K></>, text: 'Neuer Chat' },
-      { keys: <><K>{MOD}</K><K>1</K></>, text: 'Chat (Fokus ins Eingabefeld)' },
-      { keys: <><K>{MOD}</K><K>2</K></>, text: 'Bild (Fokus ins Prompt-Feld)' },
-      { keys: <><K>{MOD}</K><K>,</K></>, text: 'Einstellungen' },
-      { keys: <K>?</K>, text: 'Diese Übersicht' },
-    ],
-  },
-  {
-    title: 'Chat',
-    col: 1,
-    rows: [
-      { keys: <K>↵</K>, text: 'Senden' },
-      { keys: <><K>⇧</K><K>↵</K></>, text: 'Neue Zeile' },
-    ],
-  },
-  {
-    title: 'Bild',
-    col: 1,
-    rows: [
-      { keys: <><K>{MOD}</K><K>↵</K></>, text: 'Generieren' },
-      { keys: <K>↑</K>, text: 'Früherer Prompt (im leeren Feld)' },
-      { keys: <><K>{MOD}</K><span className="keys__word">Klick</span><span className="keys__or">oder</span><K>⇧</K><K>Leertaste</K></>, text: 'Bild auswählen oder abwählen' },
-      { keys: <><K>↵</K><span className="keys__or">oder</span><K>Leertaste</K></>, text: 'Während einer Auswahl: weiteres Bild an- oder abwählen' },
-      { keys: <><K>⇧</K><span className="keys__word">Klick</span></>, text: 'Alle Bilder bis hierher auswählen' },
-      { keys: <><K>{MOD}</K><K>A</K></>, text: 'Alle geladenen Bilder dazu' },
-      { keys: <><span className="keys__word">Rechtsklick</span><span className="keys__or">oder</span><K>⇧</K><K>F10</K></>, text: 'Menü zum Bild' },
-      { keys: <K>⌫</K>, text: 'Auswahl in den Papierkorb (mit Rückgängig)' },
-      { keys: <><K>{MOD}</K><K>Z</K></>, text: 'Papierkorb rückgängig machen' },
-      { keys: <K>esc</K>, text: 'Auswahl aufheben' },
-    ],
-  },
-  {
-    title: 'Viewer',
-    col: 2,
-    rows: [
-      { keys: <><K>←</K><K>→</K></>, text: 'Vorheriges oder nächstes Bild' },
-      { keys: <K>E</K>, text: 'Als Final verfeinern' },
-      { keys: <K>P</K>, text: 'Prompt übernehmen' },
-      { keys: <K>F</K>, text: 'Favorit an oder aus' },
-      { keys: <K>V</K>, text: 'Mit dem Entwurf vergleichen' },
-      { keys: <><K>Z</K><span className="keys__or">oder</span><span className="keys__word">Doppelklick</span></>, text: 'Originalgröße (100 %) oder einpassen' },
-      { keys: <><K>+</K><K>−</K><K>0</K></>, text: 'Vergrößern, verkleinern, einpassen' },
-      { keys: <span className="keys__word">Ziehen · Pinch</span>, text: 'Vergrößert verschieben und zoomen' },
-      { keys: <K>⌫</K>, text: 'In den Papierkorb (mit Rückgängig)' },
-      { keys: <K>esc</K>, text: 'Einpassen, dann schließen' },
-    ],
-  },
-  {
-    title: 'Ändern …',
-    col: 2,
-    rows: [
-      { keys: <><K>{MOD}</K><K>↵</K></>, text: 'Ändern starten' },
-      { keys: <><K>{MOD}</K><K>Z</K><span className="keys__or">oder</span><K>⌫</K></>, text: 'Letzten Strich zurücknehmen' },
-      { keys: <K>esc</K>, text: 'Ändern schließen' },
-    ],
-  },
-]
+/** Two columns on wide windows: Everywhere, Chat, Image left; Viewer and Edit right. Built at render time (language). */
+function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
+  const MOD = modKey()
+  const or = <span className="keys__or">{t('shell.keys.word.or')}</span>
+  const word = (k: 'click' | 'rightClick' | 'doubleClick' | 'dragPinch') => <span className="keys__word">{t(`shell.keys.word.${k}`)}</span>
+  const space = t('shell.keys.word.space')
+  return [
+    {
+      title: t('shell.keys.sec.everywhere'),
+      col: 1,
+      rows: [
+        { keys: <><K>{MOD}</K><K>K</K></>, text: t('shell.keys.row.palette') },
+        { keys: <><K>{MOD}</K><K>⇧</K><K>O</K></>, text: t('shell.keys.row.newChat') },
+        { keys: <><K>{MOD}</K><K>1</K></>, text: t('shell.keys.row.chatFocus') },
+        { keys: <><K>{MOD}</K><K>2</K></>, text: t('shell.keys.row.imageFocus') },
+        { keys: <><K>{MOD}</K><K>,</K></>, text: t('shell.keys.row.settings') },
+        { keys: <K>?</K>, text: t('shell.keys.row.thisOverview') },
+      ],
+    },
+    {
+      title: t('shell.keys.sec.chat'),
+      col: 1,
+      rows: [
+        { keys: <K>↵</K>, text: t('shell.keys.row.send') },
+        { keys: <><K>⇧</K><K>↵</K></>, text: t('shell.keys.row.newLine') },
+      ],
+    },
+    {
+      title: t('shell.keys.sec.image'),
+      col: 1,
+      rows: [
+        { keys: <><K>{MOD}</K><K>↵</K></>, text: t('shell.keys.row.generate') },
+        { keys: <K>↑</K>, text: t('shell.keys.row.earlierPrompt') },
+        { keys: <><K>{MOD}</K>{word('click')}{or}<K>⇧</K><K>{space}</K></>, text: t('shell.keys.row.selectToggle') },
+        { keys: <><K>↵</K>{or}<K>{space}</K></>, text: t('shell.keys.row.selectMore') },
+        { keys: <><K>⇧</K>{word('click')}</>, text: t('shell.keys.row.selectRange') },
+        { keys: <><K>{MOD}</K><K>A</K></>, text: t('shell.keys.row.selectAll') },
+        { keys: <>{word('rightClick')}{or}<K>⇧</K><K>F10</K></>, text: t('shell.keys.row.imageMenu') },
+        { keys: <K>⌫</K>, text: t('shell.keys.row.selectionTrash') },
+        { keys: <><K>{MOD}</K><K>Z</K></>, text: t('shell.keys.row.undoTrash') },
+        { keys: <K>esc</K>, text: t('shell.keys.row.clearSelection') },
+      ],
+    },
+    {
+      title: t('shell.keys.sec.viewer'),
+      col: 2,
+      rows: [
+        { keys: <><K>←</K><K>→</K></>, text: t('shell.keys.row.prevNext') },
+        { keys: <K>E</K>, text: t('shell.keys.row.refineFinal') },
+        { keys: <K>P</K>, text: t('shell.keys.row.usePrompt') },
+        { keys: <K>F</K>, text: t('shell.keys.row.favorite') },
+        { keys: <K>V</K>, text: t('shell.keys.row.compare') },
+        { keys: <><K>Z</K>{or}{word('doubleClick')}</>, text: t('shell.keys.row.actualSize') },
+        { keys: <><K>+</K><K>−</K><K>0</K></>, text: t('shell.keys.row.zoom') },
+        { keys: word('dragPinch'), text: t('shell.keys.row.pan') },
+        { keys: <K>⌫</K>, text: t('shell.keys.row.trash') },
+        { keys: <K>esc</K>, text: t('shell.keys.row.fitThenClose') },
+      ],
+    },
+    {
+      title: t('shell.keys.sec.edit'),
+      col: 2,
+      rows: [
+        { keys: <><K>{MOD}</K><K>↵</K></>, text: t('shell.keys.row.editStart') },
+        { keys: <><K>{MOD}</K><K>Z</K>{or}<K>⌫</K></>, text: t('shell.keys.row.undoStroke') },
+        { keys: <K>esc</K>, text: t('shell.keys.row.editClose') },
+      ],
+    },
+  ]
+}
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const tr = useT()
+  const SECTIONS = sections()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const prev = useRef<HTMLElement | null>(null)
@@ -807,17 +839,17 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     >
       <header className="keys-dialog__head">
         <h2 id={titleId} className="confirm__title">
-          Tastaturkürzel
+          {tr('shell.keys.title')}
         </h2>
-        <IconButton label="Schließen (Esc)" onClick={close} size="sm">
+        <IconButton label={tr('shell.palette.close')} onClick={close} size="sm">
           <X width={16} height={16} aria-hidden />
         </IconButton>
       </header>
-      <div className="keys-dialog__body" tabIndex={0} aria-label="Tastaturkürzel">
+      <div className="keys-dialog__body" tabIndex={0} aria-label={tr('shell.keys.title')}>
         {([1, 2] as const).map((col) => (
           <div key={col} className="keys-col">
         {SECTIONS.map((s, i) => ({ s, i })).filter(({ s }) => s.col === col).map(({ s, i }) => (
-          // the index, not the title, in the id: "Ändern …" has a space and would split the IDREF
+          // the index, not the title, in the id: "Edit …" has a space and would split the IDREF
           <section key={s.title} className="keys-sec" aria-labelledby={`${titleId}-s${i}`}>
             <h3 className="keys-sec__title" id={`${titleId}-s${i}`}>
               {s.title}
@@ -836,7 +868,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <p className="keys-dialog__foot">
-        Kürzel ohne {MOD} wirken nicht, solange du in einem Eingabefeld schreibst.
+        {tr('shell.keys.foot', { mod: modKey() })}
       </p>
     </dialog>
   )

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { passagePlace, sourceFromHref, splitSources } from './wissenLinks'
+import { passagePlace, sourceFromHref, splitSources } from './knowledgeLinks'
+import { setLang } from '../i18n'
 
 describe('source markers', () => {
   it('turns [W1] and [W1, W3] into links within range', () => {
@@ -20,8 +21,17 @@ describe('source markers', () => {
   it('reads the number back and names the place', () => {
     expect(sourceFromHref('#wissen-2')).toBe(2)
     expect(sourceFromHref('#seite-2')).toBeNull()
-    expect(passagePlace({ seite: 3 })).toBe('S. 3')
-    expect(passagePlace({ zeile: 12 })).toBe('ab Zeile 12')
+    expect(passagePlace({ seite: 3 })).toBe('p. 3')
+    expect(passagePlace({ zeile: 1200 })).toBe('from line 1200')
     expect(passagePlace({})).toBe('')
+  })
+  it('names the place in German', () => {
+    setLang('de', { persist: false })
+    try {
+      expect(passagePlace({ seite: 3 })).toBe('S. 3')
+      expect(passagePlace({ zeile: 12 })).toBe('ab Zeile 12')
+    } finally {
+      setLang('en', { persist: false })
+    }
   })
 })

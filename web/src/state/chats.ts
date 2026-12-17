@@ -4,7 +4,8 @@ import { StreamDropError, chunkText, detailText, getStream, postStream, type Sse
 import type { Chat, ChatContextInfo, ChatDocument, ChatImage, ChatMessage, ChatSummary, KnowledgePassage, SamplerProfile } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
-import { storedProjekt } from '../lib/projekt'
+import { t } from '../i18n'
+import { storedProjekt } from '../lib/project'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 
 export interface UiMessage extends ChatMessage {
@@ -36,26 +37,24 @@ export interface Conversation {
   meta: ChatMeta
 }
 
-/** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Weiter". */
+/** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Continue". */
 export type SendMode =
-  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Mit Wissen": passages from your folders */ wissen?: boolean }
+  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean }
   | { kind: 'regenerate' }
   | { kind: 'edit'; messageId: string }
   | { kind: 'continue' }
 
-/** Sent with images only: the same question the server would ask. */
+/** Sent with images only: the same question the server would ask, in the UI language. */
 export function imageQuestion(count: number): string {
-  return count === 1 ? 'Was ist auf dem Bild zu sehen? Beschreib es kurz.' : 'Was ist auf diesen Bildern zu sehen? Beschreib sie kurz.'
+  return count === 1 ? t('chat.defaultQuestion.image') : t('chat.defaultQuestion.images')
 }
 
-/** Sent with documents but no text: the same question the server would ask. */
+/** Sent with documents but no text: the same question the server would ask, in the UI language. */
 export function documentQuestion(count: number): string {
-  return count === 1
-    ? 'Worum geht es? Fasse das Wichtigste kurz zusammen.'
-    : 'Worum geht es in diesen Dokumenten? Fasse das Wichtigste kurz zusammen.'
+  return count === 1 ? t('chat.defaultQuestion.doc') : t('chat.defaultQuestion.docs')
 }
 
-/** "Zusammenfassen und neu weiter" in progress (or failed). */
+/** "Summarize and continue in a new chat" in progress (or failed). */
 export interface SummaryState {
   chatId: string
   text: string
@@ -63,18 +62,17 @@ export interface SummaryState {
   error: string | null
 }
 
-export const PROFILE_LABELS: Record<SamplerProfile, string> = { praezise: 'Präzise', normal: 'Normal', kreativ: 'Kreativ' }
-
-export const DROP_NOTE = 'Verbindung unterbrochen – Qwen antwortet auf dem Mac weiter.'
-export const REMOTE_NOTE = 'Qwen antwortet auf dem Mac …'
+/** Notes under an answer. Functions, so they follow the current UI language. */
+export const dropNote = (): string => t('chat.answer.dropped')
+export const remoteNote = (): string => t('chat.answer.remote')
 /** Under an answer whose live text this view follows again (after a reload or a lost stream). */
-export const LIVE_NOTE = 'Qwen schreibt weiter …'
-export const BUSY_NOTE = 'Qwen antwortet noch in diesem Chat. Senden geht wieder, sobald die Antwort da ist.'
+export const liveNote = (): string => t('chat.answer.live')
+export const busyNote = (): string => t('chat.answer.busy')
 
 /** Sending was refused because an answer is still being written in this chat (server 409). */
 export class BusyError extends Error {
   constructor() {
-    super(BUSY_NOTE)
+    super(busyNote())
   }
 }
 
@@ -108,7 +106,7 @@ export interface StreamState {
 
 /** StreamState.note while Qwen3.6 loads in its image mode. */
 export const VISION_NOTE = 'vision'
-/** Stream note while Studio searches your folders before the question goes out ("Mit Wissen"). */
+/** Stream note while Studio searches your folders before the question goes out ("Knowledge"). */
 export const KNOWLEDGE_NOTE = 'wissen'
 /** Stream note while Qwen writes a call of the tool "bild_erzeugen" (the call itself stays hidden). */
 export const TOOL_NOTE = 'werkzeug'
@@ -307,8 +305,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           // keep a partial answer that was streamed here before the connection broke
           const keep = last && last.role === 'assistant' && last.pending ? last : null
           const pending: UiMessage = keep
-            ? { ...keep, error: null, note: keep.note ?? REMOTE_NOTE }
-            : { key: nextKey(), role: 'assistant', content: '', thinking: '', pending: true, note: REMOTE_NOTE }
+            ? { ...keep, error: null, note: keep.note ?? remoteNote() }
+            : { key: nextKey(), role: 'assistant', content: '', thinking: '', pending: true, note: remoteNote() }
           return { messages: [...server, pending], loading: false, loaded: true, error: null, remote: true, meta: metaOf(chat) }
         })
         // follow the live text instead of polling (falls back to polling if that fails)
@@ -351,7 +349,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const batcher = createTextBatcher((d) => {
         const fresh = replace
         replace = false
-        patchPending((m) => ({ ...(fresh ? { ...m, content: d.content, thinking: d.thinking } : withDelta(m, d)), note: LIVE_NOTE }))
+        patchPending((m) => ({ ...(fresh ? { ...m, content: d.content, thinking: d.thinking } : withDelta(m, d)), note: liveNote() }))
       })
       let ended = false
       let next: 'sync' | 'poll' | 'offline' | null
@@ -362,13 +360,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             if (!gate.accept(ev.id)) return
             switch (ev.event) {
               case 'waiting':
-                patchPending((m) => ({ ...m, note: detailText(ev.data, REMOTE_NOTE) }))
+                patchPending((m) => ({ ...m, note: detailText(ev.data, remoteNote()) }))
                 break
               case 'loading':
-                patchPending((m) => ({ ...m, note: 'Qwen3.6 wird geladen …' }))
+                patchPending((m) => ({ ...m, note: t('chat.answer.loadingModel') }))
                 break
               case 'werkzeug':
-                patchPending((m) => ({ ...m, note: 'Qwen bestellt einen Entwurf …' }))
+                patchPending((m) => ({ ...m, note: t('chat.answer.orderingDraft') }))
                 break
               case 'thinking':
                 batcher.push('thinking', chunkText(ev.data))
@@ -386,7 +384,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               case 'error':
                 ended = true
                 batcher.flush()
-                patchPending((m) => ({ ...m, pending: false, note: null, error: detailText(ev.data, 'Die Antwort ist fehlgeschlagen.') }))
+                patchPending((m) => ({ ...m, pending: false, note: null, error: detailText(ev.data, t('chat.answer.failed')) }))
                 break
             }
           },
@@ -460,9 +458,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const newChat = useCallback(() => rememberActive(null), [rememberActive])
 
   /**
-   * Send a message, or (mode) answer the last own message again ("Neu erzeugen": the server
+   * Send a message, or (mode) answer the last own message again ("Regenerate": the server
    * drops the answers after it), edit an own message (it changes, everything after it is
-   * answered anew, no branches), or continue an answer cut at the length limit ("Weiter").
+   * answered anew, no branches), or continue an answer cut at the length limit ("Continue").
    */
   const send = useCallback(
     async (text: string, mode: SendMode = { kind: 'message' }) => {
@@ -526,7 +524,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         ...(docs.length ? { documents: docs } : {}),
         ...(images.length ? { images } : {}),
       }
-      /** "Weiter": the answer as it was, to put back if nothing new arrives. */
+      /** "Continue": the answer as it was, to put back if nothing new arrives. */
       const lastNow = convRef.current[chatId]?.messages.at(-1)
       const continued: UiMessage | null = mode.kind === 'continue' && lastNow?.role === 'assistant' ? lastNow : null
       if (mode.kind === 'continue' && !continued) {
@@ -611,7 +609,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           }
           case 'waiting':
             phaseNow = 'waiting'
-            setStream((s) => s && { ...s, phase: 'waiting', note: detailText(ev.data, 'Wartet, bis der Bildauftrag fertig ist'), waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
+            setStream((s) => s && { ...s, phase: 'waiting', note: detailText(ev.data, t('chat.answer.waitImage')), waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
             break
           case 'loading': {
             phaseNow = 'loading'
@@ -624,7 +622,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             break
           }
           case 'werkzeug':
-            // Qwen writes a tool call (hidden): "Bestellt einen Entwurf …" until the answer ends
+            // Qwen writes a tool call (hidden): "Ordering a draft …" until the answer ends
             setStream((s) => s && { ...s, note: TOOL_NOTE })
             break
           case 'thinking':
@@ -663,7 +661,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           case 'error':
             ended = true
             batcher.flush()
-            patchAssistant((m) => ({ ...m, pending: false, error: detailText(ev.data, 'Die Antwort ist fehlgeschlagen.') }))
+            patchAssistant((m) => ({ ...m, pending: false, error: detailText(ev.data, t('chat.answer.failed')) }))
             break
         }
       }
@@ -694,7 +692,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         patchConv(chatId, (c) => ({ ...c, remote: true }))
         // the remote view picks the live text up from here
         if (gate.run) resumeAt.current.set(chatId, { run: gate.run, seq: gate.last })
-        patchAssistant((m) => ({ ...m, pending: true, error: null, note: DROP_NOTE }))
+        patchAssistant((m) => ({ ...m, pending: true, error: null, note: dropNote() }))
       }
       try {
         let dropped = false
@@ -837,7 +835,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   }, [])
 
   /**
-   * "Zusammenfassen und neu weiter": Qwen summarizes the open chat, the server starts a new chat
+   * "Summarize and continue in a new chat": Qwen summarizes the open chat, the server starts a new chat
    * that carries the summary, and the view switches to it. Resolves with the new chat's id.
    */
   const summarize = useCallback(async (): Promise<string | null> => {
@@ -864,7 +862,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               newId = chat.id
               newTitle = typeof chat.title === 'string' ? chat.title : ''
             }
-          } else if (ev.event === 'error') failed = detailText(ev.data, 'Zusammenfassen ist fehlgeschlagen.')
+          } else if (ev.event === 'error') failed = detailText(ev.data, t('chat.summary.failed'))
         },
         ctrl.signal,
       )
@@ -886,7 +884,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       rememberActive(created)
       return created
     }
-    setSummary((s) => ({ chatId, text: s?.text ?? '', running: false, error: failed ?? 'Qwen hat die Zusammenfassung abgebrochen.' }))
+    setSummary((s) => ({ chatId, text: s?.text ?? '', running: false, error: failed ?? t('chat.summary.aborted') }))
     return null
   }, [activeId, patchConv, reloadChats, rememberActive])
 
@@ -913,12 +911,12 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
   }, [reloadChats])
 
-  /** After "In ein Projekt …" (the server already moved it): the sidebar list follows at once. */
+  /** After "Move to project …" (the server already moved it): the sidebar list follows at once. */
   const setProjekt = useCallback((id: string, projektId: string | null) => {
     setChats((list) => list.map((c) => (c.id === id ? { ...c, projekt_id: projektId } : c)))
   }, [])
 
-  /** "Anheften" / "Lösen": the chat moves to or out of "Angeheftet" at once. */
+  /** "Pin" / "Unpin": the chat moves to or out of "Pinned" at once. */
   const setPinned = useCallback(
     async (id: string, pinned: boolean) => {
       setChats((list) => list.map((c) => (c.id === id ? { ...c, pinned } : c)))

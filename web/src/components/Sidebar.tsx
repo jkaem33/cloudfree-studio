@@ -2,16 +2,17 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CircleAlert, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Settings, Sparkles, SquarePen, Star, Trash2, X, Zap } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
-import { CHAT_GROUPS, chatDate, chatGroup, dateValue, engineName, engineProblem, integer, isActive, type GalleryFilter } from '../lib/format'
+import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, engineName, engineProblem, integer, isActive, type GalleryFilter } from '../lib/format'
 import { SideJobs } from './Jobs'
 import { EngineSettings } from './EngineSettings'
 import { SecurityStatus } from './SecurityStatus'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
-import { BetriebRow } from './Betrieb'
-import { StoryboardNav } from './Gross'
-import { NachtschichtNav } from './Nachtschicht'
-import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projekte'
-import { BrandMark, ConfirmDialog, IconButton, Kbd, MOD, cx, openEngineSettings, openPalette, openSettings, usePresence, useToast } from './ui'
+import { BetriebRow } from './Operations'
+import { StoryboardNav } from './BigIdeas'
+import { NachtschichtNav } from './NightShift'
+import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projects'
+import { BrandMark, ConfirmDialog, IconButton, Kbd, cx, modKey, openEngineSettings, openPalette, openSettings, usePresence, useToast } from './ui'
+import { useT } from '../i18n'
 
 export type Mode = 'chat' | 'bild'
 
@@ -34,11 +35,11 @@ interface Props {
   onFilter: (f: GalleryFilter) => void
   /** "In Arbeit" row: show that job's tile in the feed. */
   onShowJob: (id: string) => void
-  /** Storyboards (Bild mode): the open one, and how to open one (null = new). */
+  /** Storyboards (Image mode): the open one, and how to open one (null = new). */
   storyboardOpen?: boolean
   storyboardId?: string | null
   onOpenStoryboard?: (id: string | null) => void
-  /** Night shift (Bild mode): the open one, and how to open one (null = plan a new one). */
+  /** Night shift (Image mode): the open one, and how to open one (null = plan a new one). */
   nachtschichtOpen?: boolean
   nachtschichtId?: string | null
   onOpenNachtschicht?: (id: string | null) => void
@@ -46,8 +47,9 @@ interface Props {
 
 export function Sidebar(props: Props) {
   const { mode, drawer, showSwitch, onClose, onMode, instantSwitch, settingsOpen } = props
+  const tr = useT()
   return (
-    <nav id="sidebar" className="sidebar" aria-label="Seitenleiste" tabIndex={-1}>
+    <nav id="sidebar" className="sidebar" aria-label={tr('shell.sidebar.label')} tabIndex={-1}>
       <div className="sidebar__top">
         <div className="brand">
           <BrandMark />
@@ -55,12 +57,12 @@ export function Sidebar(props: Props) {
             Cloudfree<span className="brand__suffix"> Studio</span>
           </span>
           {!drawer && (
-            <IconButton label={`Befehle und Suche (${MOD}K)`} size="sm" onClick={openPalette} className="brand__palette">
+            <IconButton label={tr('shell.sidebar.palette', { keys: `${modKey()}K` })} size="sm" onClick={openPalette} className="brand__palette">
               <Command width={15} height={15} strokeWidth={1.75} aria-hidden />
             </IconButton>
           )}
           <IconButton
-            label={`Einstellungen (${MOD},)`}
+            label={tr('shell.sidebar.settings', { keys: `${modKey()},` })}
             size="sm"
             onClick={openSettings}
             className={cx('brand__settings', settingsOpen && 'is-on')}
@@ -69,7 +71,7 @@ export function Sidebar(props: Props) {
             <Settings width={15} height={15} strokeWidth={1.75} aria-hidden />
           </IconButton>
           {drawer && (
-            <IconButton label="Seitenleiste schließen" onClick={onClose} className="brand__close">
+            <IconButton label={tr('shell.sidebar.close')} onClick={onClose} className="brand__close">
               <X width={18} height={18} aria-hidden />
             </IconButton>
           )}
@@ -89,7 +91,7 @@ export function Sidebar(props: Props) {
 }
 
 /**
- * Chat | Bild, like the Chat/Code switch of the Claude desktop app. Links, so the URL,
+ * Chat | Image, like the Chat/Code switch of the Claude desktop app. Links, so the URL,
  * a middle click and the back button all behave; the thumb slides to the active side.
  */
 export function ModeSwitch({
@@ -105,14 +107,15 @@ export function ModeSwitch({
   aside?: boolean
 }) {
   const { jobs } = useStudio()
-  const active = jobs.filter((t) => isActive(t.job))
-  const running = active.some((t) => t.job.state !== 'wartet')
+  const tr = useT()
+  const active = jobs.filter((j) => isActive(j.job))
+  const running = active.some((j) => j.job.state !== 'wartet')
   const item = (m: Mode, label: string, key: string, icon: React.ReactNode, extra?: React.ReactNode) => (
     <a
       href={m === 'chat' ? '/chat' : '/bild'}
       className={cx('mode-switch__opt', mode === m && !aside && 'is-on')}
       aria-current={mode === m && !aside ? 'page' : undefined}
-      title={`${label} (${MOD}${key})`}
+      title={tr('shell.word.withKeys', { label, keys: `${modKey()}${key}` })}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
         e.preventDefault()
@@ -128,18 +131,18 @@ export function ModeSwitch({
     <div
       className={cx('mode-switch', `mode-switch--${mode}`, aside && 'mode-switch--aside')}
       role="navigation"
-      aria-label="Modus"
+      aria-label={tr('shell.app.modeNav')}
       data-instant={instant || undefined}
     >
       <span className="mode-switch__thumb" aria-hidden />
-      {item('chat', 'Chat', '1', <MessageSquare width={16} height={16} strokeWidth={1.75} aria-hidden />)}
+      {item('chat', tr('shell.word.chat'), '1', <MessageSquare width={16} height={16} strokeWidth={1.75} aria-hidden />)}
       {item(
         'bild',
-        'Bild',
+        tr('shell.word.image'),
         '2',
         <ImagePlus width={16} height={16} strokeWidth={1.75} aria-hidden />,
         mode !== 'bild' && active.length > 0 ? (
-          <span className={cx('mode-switch__badge', running && 'is-running')} aria-label={`${active.length} Aufträge aktiv`}>
+          <span className={cx('mode-switch__badge', running && 'is-running')} aria-label={tr('shell.word.jobsActive', { count: active.length })}>
             {active.length}
           </span>
         ) : null,
@@ -150,6 +153,7 @@ export function ModeSwitch({
 
 function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) {
   const toast = useToast()
+  const tr = useT()
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -163,22 +167,23 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   const search = useChatSearch(mode === 'chat')
   const resultsId = useId()
 
-  // "Angeheftet" first, then the fixed order Heute, Gestern, Diese Woche, Älter, newest first
-  // inside each; a chat with a broken date lands in "Älter" instead of opening a second group
+  // "Pinned" first, then the fixed order Today, Yesterday, This week, Older, newest first
+  // inside each; a chat with a broken date lands in "Older" instead of opening a second group
   const byDate = (a: { updated_at: string }, b: { updated_at: string }) => dateValue(b.updated_at) - dateValue(a.updated_at)
   const pinned = visible.filter((c) => c.pinned).sort(byDate)
   const groups = [
-    { label: 'Angeheftet', items: pinned },
-    ...CHAT_GROUPS.map((label) => ({
-      label,
-      items: visible.filter((c) => !c.pinned && chatGroup(c.updated_at) === label).sort(byDate),
+    { id: 'pinned', label: tr('shell.sidebar.pinned'), items: pinned },
+    ...CHAT_GROUP_IDS.map((id) => ({
+      id,
+      label: chatGroupLabel(id),
+      items: visible.filter((c) => !c.pinned && chatGroupId(c.updated_at) === id).sort(byDate),
     })),
   ].filter((g) => g.items.length > 0)
   const listLabel = chats.chatsLoaded && visible.length === 0 ? 'chats-label' : undefined
   const showSearch = chats.chatsLoaded && chats.chats.length > 0
 
   // after a menu action the menu item is gone: focus goes back to the chat's row (⋯ or the link),
-  // or to "Neuer Chat" when the row is gone too
+  // or to "New chat" when the row is gone too
   const focusChat = (id: string | null, part: 'link' | 'more' = 'more') =>
     requestAnimationFrame(() => {
       const row = id ? document.querySelector(`.chat-item [href="/chat/${CSS.escape(encodeURIComponent(id))}"]`)?.closest('.chat-item') : null
@@ -197,9 +202,9 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       <div className="sidebar__action">
         <button type="button" className="new-chat" onClick={onNewChat}>
           <SquarePen width={16} height={16} strokeWidth={1.75} aria-hidden className="new-chat__icon" />
-          <span>Neuer Chat</span>
+          <span>{tr('shell.word.newChat')}</span>
           <span className="new-chat__kbd" aria-hidden>
-            <Kbd>{MOD}</Kbd>
+            <Kbd>{modKey()}</Kbd>
             <Kbd>⇧</Kbd>
             <Kbd>O</Kbd>
           </span>
@@ -210,10 +215,10 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
 
       {/* the date groups are h3 under this h2; visible only as the frame of the empty state */}
       <h2 className={cx('sidebar__label', !listLabel && 'sr-only')} id="chats-label">
-        Chats
+        {tr('shell.sidebar.chats')}
       </h2>
       {search.active && showSearch ? (
-        <div className="sidebar__list" role="group" aria-label="Suchergebnisse">
+        <div className="sidebar__list" role="group" aria-label={tr('shell.sidebar.searchResults')}>
           <SearchResults search={search} id={resultsId} activeId={mode === 'chat' && !settingsOpen ? chats.activeId : null} onOpen={onSelectChat} />
         </div>
       ) : (
@@ -229,22 +234,22 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
           )}
           {chats.chatsError && !chats.chatsLoaded && (
             <div className="sidebar__error">
-              <span>Chats nicht geladen.</span>
+              <span>{tr('shell.sidebar.chatsNotLoaded')}</span>
               <button type="button" className="link-btn" onClick={() => chats.reloadChats()}>
-                <RotateCw width={13} height={13} aria-hidden /> Erneut
+                <RotateCw width={13} height={13} aria-hidden /> {tr('shell.sidebar.retry')}
               </button>
             </div>
           )}
           {chats.chatsLoaded && visible.length === 0 && (
             <p className="sidebar__empty">
               {projekt
-                ? `Noch keine Chats in „${projekt.name}“. Ein neuer Chat gehört automatisch dazu, und Qwen kennt den Projektkontext.`
-                : 'Noch keine Chats. Deine Unterhaltungen erscheinen hier.'}
+                ? tr('shell.sidebar.emptyProject', { name: projekt.name })
+                : tr('shell.sidebar.empty')}
             </p>
           )}
           <BrokenChats />
           {groups.map((g) => (
-            <section key={g.label} className="chat-group" aria-label={g.label}>
+            <section key={g.id} className="chat-group" aria-label={g.label}>
               <h3 className="chat-group__label">{g.label}</h3>
               <div role="list">
                 {g.items.map((c) => {
@@ -263,7 +268,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                             try {
                               await chats.rename(c.id, title)
                             } catch (err) {
-                              toast(`Umbenennen fehlgeschlagen: ${errorText(err)}`, 'error')
+                              toast(tr('shell.sidebar.renameFailed', { error: errorText(err) }), 'error')
                             }
                           }
                         }}
@@ -275,14 +280,14 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                         href={`/chat/${encodeURIComponent(c.id)}`}
                         className="chat-item__main"
                         aria-current={isOn ? 'page' : undefined}
-                        title={`${c.title || 'Neuer Chat'} · ${chatDate(c.updated_at)}`}
+                        title={`${c.title || tr('shell.word.newChat')} · ${chatDate(c.updated_at)}`}
                         onClick={(e) => {
                           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
                           e.preventDefault()
                           onSelectChat(c.id)
                         }}
                       >
-                        <span className="chat-item__title">{c.title || 'Neuer Chat'}</span>
+                        <span className="chat-item__title">{c.title || tr('shell.word.newChat')}</span>
                       </a>
                       <ChatMenu
                         open={menuFor === c.id}
@@ -294,7 +299,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                           try {
                             await chats.setPinned(c.id, !c.pinned)
                           } catch (err) {
-                            toast(`${c.pinned ? 'Lösen' : 'Anheften'} fehlgeschlagen: ${errorText(err)}`, 'error')
+                            toast(tr(c.pinned ? 'shell.sidebar.unpinFailed' : 'shell.sidebar.pinFailed', { error: errorText(err) }), 'error')
                           }
                           focusChat(c.id)
                         }}
@@ -322,7 +327,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
 
       <ProjektPicker
         open={!!moving}
-        title={`„${movingChat?.title || 'Neuer Chat'}“ in ein Projekt`}
+        title={tr('shell.sidebar.moveTitle', { title: movingChat?.title || tr('shell.word.newChat') })}
         current={movingChat?.projekt_id ?? null}
         chatIds={moving ? [moving] : []}
         onClose={() => {
@@ -335,8 +340,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       />
       <ConfirmDialog
         open={!!deleting}
-        title="Chat löschen?"
-        confirmLabel="Löschen"
+        title={tr('shell.sidebar.deleteTitle')}
+        confirmLabel={tr('common.action.delete')}
         danger
         busy={busy}
         onCancel={() => {
@@ -349,19 +354,18 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
           const next = neighbour(deleting)
           try {
             await chats.remove(deleting)
-            toast('Chat gelöscht. Eine Kopie liegt im Ordner daten/chats/papierkorb.')
+            toast(tr('shell.sidebar.deleted'))
             focusChat(next)
           } catch (err) {
             focusChat(deleting)
-            toast(`Löschen fehlgeschlagen: ${errorText(err)}`, 'error')
+            toast(tr('shell.sidebar.deleteFailed', { error: errorText(err) }), 'error')
           } finally {
             setBusy(false)
             setDeleting(null)
           }
         }}
       >
-        „{deletingChat?.title || 'Neuer Chat'}“ verschwindet aus der Liste. Eine Kopie bleibt im Ordner daten/chats/papierkorb;
-        wiederherstellen geht nur im Finder.
+        {tr('shell.sidebar.deleteBody', { title: deletingChat?.title || tr('shell.word.newChat') })}
       </ConfirmDialog>
     </>
   )
@@ -380,6 +384,7 @@ function ImageNav({
   onOpenNachtschicht,
 }: Props) {
   const { gallery, status } = useStudio()
+  const tr = useT()
   // counts come from the server over the whole gallery (not only the loaded pages)
   const c = gallery.counts
   const counts: Record<GalleryFilter, number | null> = {
@@ -392,25 +397,25 @@ function ImageNav({
   }
   const icon = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
   const views: { value: GalleryFilter; label: string; icon: React.ReactNode }[] = [
-    { value: 'alle', label: 'Alle Bilder', icon: <Images {...icon} /> },
-    { value: 'entwurf', label: 'Entwürfe', icon: <Zap {...icon} /> },
-    { value: 'final', label: 'Finals', icon: <Sparkles {...icon} /> },
-    { value: 'favoriten', label: 'Favoriten', icon: <Star {...icon} /> },
-    { value: 'papierkorb', label: 'Papierkorb', icon: <Trash2 {...icon} /> },
+    { value: 'alle', label: tr('shell.view.alle'), icon: <Images {...icon} /> },
+    { value: 'entwurf', label: tr('shell.view.entwurf'), icon: <Zap {...icon} /> },
+    { value: 'final', label: tr('shell.view.final'), icon: <Sparkles {...icon} /> },
+    { value: 'favoriten', label: tr('shell.view.favoriten'), icon: <Star {...icon} /> },
+    { value: 'papierkorb', label: tr('shell.view.papierkorb'), icon: <Trash2 {...icon} /> },
   ]
   return (
     <>
       <div className="sidebar__action">
         <button type="button" className="new-chat" onClick={onNewImage}>
           <ImagePlus width={16} height={16} strokeWidth={1.75} aria-hidden className="new-chat__icon" />
-          <span>Neues Bild</span>
+          <span>{tr('shell.word.newImage')}</span>
         </button>
       </div>
       <div className="sidebar__list sidebar__list--image">
         <SideJobs onShow={onShowJob} />
         <section className="side-group" aria-labelledby="side-gallery">
           <h2 className="sidebar__label" id="side-gallery">
-            Galerie
+            {tr('shell.sidebar.gallery')}
           </h2>
           <ul className="side-views">
             {views.map((v) => {
@@ -467,6 +472,8 @@ function ChatMenu({
   const toggleRef = useRef(onToggle)
   toggleRef.current = onToggle
   const menuId = useId()
+  const tr = useT()
+  const menuLabel = tr('shell.sidebar.actionsFor', { title: title || tr('shell.word.newChat') })
   const { mounted, closing } = usePresence(open, 120)
   const [place, setPlace] = useState<{ top: number; right: number; up: boolean } | null>(null)
 
@@ -540,7 +547,7 @@ function ChatMenu({
   return (
     <div className="chat-item__menu" ref={ref}>
       <IconButton
-        label={`Aktionen für „${title || 'Neuer Chat'}“`}
+        label={menuLabel}
         size="sm"
         className="chat-item__more"
         aria-haspopup="menu"
@@ -557,7 +564,7 @@ function ChatMenu({
           id={menuId}
           className={cx('pop menu menu--float', place.up && 'menu--up')}
           role="menu"
-          aria-label={`Aktionen für „${title || 'Neuer Chat'}“`}
+          aria-label={menuLabel}
           data-closing={closing || undefined}
           style={place.up ? { bottom: window.innerHeight - place.top, right: place.right } : { top: place.top, right: place.right }}
         >
@@ -567,16 +574,16 @@ function ChatMenu({
             ) : (
               <Pin width={15} height={15} strokeWidth={1.75} aria-hidden />
             )}{' '}
-            {pinned ? 'Nicht mehr anheften' : 'Anheften'}
+            {pinned ? tr('shell.sidebar.unpin') : tr('shell.sidebar.pin')}
           </button>
           <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onRename}>
-            <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /> Umbenennen
+            <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('common.action.rename')}
           </button>
           <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onProject}>
-            <FolderInput width={15} height={15} strokeWidth={1.75} aria-hidden /> In ein Projekt …
+            <FolderInput width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('shell.sidebar.toProject')}
           </button>
           <button type="button" role="menuitem" tabIndex={-1} className="menu__item menu__item--danger" onClick={onDelete}>
-            <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden /> Löschen …
+            <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('shell.sidebar.delete')}
           </button>
         </div>
       )}
@@ -586,6 +593,7 @@ function ChatMenu({
 
 function RenameRow({ initial, onDone }: { initial: string; onDone: (title: string | null, viaKey: boolean) => void }) {
   const [value, setValue] = useState(initial)
+  const tr = useT()
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
     ref.current?.focus()
@@ -594,7 +602,7 @@ function RenameRow({ initial, onDone }: { initial: string; onDone: (title: strin
   return (
     <div role="listitem" className="chat-item is-renaming">
       <label className="sr-only" htmlFor="rename-input">
-        Neuer Titel
+        {tr('shell.sidebar.newTitle')}
       </label>
       <input
         id="rename-input"
@@ -617,41 +625,52 @@ function RenameRow({ initial, onDone }: { initial: string; onDone: (title: strin
 }
 
 /**
- * Only speaks when something is wrong: offline, connecting, or (in Bild) the image engine not
- * ready. The engine problem is two lines at most and opens the engine popover with the full text;
- * in Chat it stays quiet, because the image engine does not block the chat.
- */
-/**
- * Chat files the server could not read: not hidden silently. A copy lies in daten/defekt/chats/,
- * the original stays so a repair by hand shows up again.
+ * Chat files the server could not read: not hidden silently. A copy lies in the data folder's
+ * broken-files folder (data/broken/chats/, or daten/defekt/chats/ in legacy installs), the original stays so a
+ * repair by hand shows up again.
  */
 function BrokenChats() {
   const { status } = useStudio()
+  const tr = useT()
   const broken = status?.betrieb?.broken_chats ?? []
   if (broken.length === 0) return null
+  const folder = copyFolder(broken)
   return (
     <p className="sidebar__broken" role="status">
       <CircleAlert width={14} height={14} strokeWidth={1.75} aria-hidden className="sidebar__broken-icon" />
       <span>
-        {broken.length === 1 ? 'Ein Chat ließ sich nicht lesen.' : `${broken.length} Chats ließen sich nicht lesen.`} Eine
-        Kopie liegt in daten/defekt/chats/.
+        {tr('shell.sidebar.broken', { count: broken.length })}{' '}
+        {folder ? tr('shell.sidebar.brokenCopyIn', { folder }) : tr('shell.sidebar.brokenCopy')}
       </span>
     </p>
   )
 }
 
+/** The folder of the copies of broken chats ("data/broken/chats/", legacy "daten/defekt/chats/"), when all lie in one. */
+function copyFolder(broken: { copy?: string | null }[]): string | null {
+  const dirs = new Set(broken.map((b) => (b.copy && b.copy.includes('/') ? b.copy.slice(0, b.copy.lastIndexOf('/') + 1) : null)))
+  if (dirs.size !== 1) return null
+  return [...dirs][0]
+}
+
+/**
+ * Only speaks when something is wrong: offline, connecting, or (in Image mode) the image engine not
+ * ready. The engine problem is two lines at most and opens the engine popover with the full text;
+ * in Chat it stays quiet, because the image engine does not block the chat.
+ */
 function SystemStatus({ mode }: { mode: Mode }) {
   const { connection, status, retryConnection } = useStudio()
+  const tr = useT()
   if (connection === 'offline')
     return (
       <div className="sys sys--err" role="status">
         <div className="sys__row">
           <span className="dot dot--err" aria-hidden />
-          <span className="sys__name">Cloudfree-Studio-Server nicht erreichbar</span>
+          <span className="sys__name">{tr('shell.word.serverOffline')}</span>
         </div>
-        <p className="sys__hint">Auf dem Mac im Projektordner ./start.sh ausführen. Cloudfree Studio verbindet sich dann von selbst.</p>
+        <p className="sys__hint">{tr('shell.sidebar.offlineHint')}</p>
         <button type="button" className="link-btn" onClick={retryConnection}>
-          <RotateCw width={13} height={13} aria-hidden /> Jetzt prüfen
+          <RotateCw width={13} height={13} aria-hidden /> {tr('shell.word.checkNow')}
         </button>
       </div>
     )
@@ -661,18 +680,18 @@ function SystemStatus({ mode }: { mode: Mode }) {
       <div className="sys" role="status">
         <div className="sys__row">
           <span className="dot dot--idle" aria-hidden />
-          <span className="sys__name">Verbinde mit Cloudfree Studio …</span>
+          <span className="sys__name">{tr('shell.sidebar.connecting')}</span>
         </div>
       </div>
     )
   if (!engine || engine.ready || mode !== 'bild') return <span className="sr-only" role="status" />
-  const problem = engineProblem(engine) ?? 'Aufträge warten, bis sie bereit ist.'
+  const problem = engineProblem(engine) ?? tr('shell.sidebar.engineWaiting')
   return (
     <div role="status">
       <button type="button" className="sys sys--warn sys--button" onClick={openEngineSettings} title={problem}>
         <span className="sys__row">
           <span className="dot dot--warn" aria-hidden />
-          <span className="sys__name">{engineName(engine)} nicht bereit</span>
+          <span className="sys__name">{tr('shell.sidebar.engineNotReady', { name: engineName(engine) })}</span>
         </span>
         <span className="sys__hint">{problem}</span>
       </button>

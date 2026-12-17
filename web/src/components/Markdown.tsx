@@ -4,11 +4,12 @@ import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
 import { Check, ChevronDown, Copy, Eye, FileText, ImagePlus } from 'lucide-react'
 import { copyText, cx, useAnnounce } from './ui'
+import { t as translate, useLang, useT } from '../i18n'
 import { splitMarkdownBlocks } from '../lib/markdownBlocks'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { mightHaveMath, normalizeMath } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
-import { remarkSourceLinks, sourceFromHref } from '../lib/wissenLinks'
+import { remarkSourceLinks, sourceFromHref } from '../lib/knowledgeLinks'
 
 type Plugins = NonNullable<Options['remarkPlugins']>
 
@@ -59,18 +60,19 @@ export function previewDocument(code: string): string {
 }
 
 function HtmlPreview({ code }: { code: string }) {
+  const t = useT()
   const srcDoc = useMemo(() => previewDocument(code), [code])
   return (
     <div className="md-code__preview">
       <iframe
         className="md-code__frame"
-        title="HTML-Vorschau"
+        title={t('chat.md.previewFrame')}
         sandbox=""
         srcDoc={srcDoc}
         referrerPolicy="no-referrer"
         loading="lazy"
       />
-      <p className="md-code__seal">Abgeschottet: ohne JavaScript, ohne Netzwerk, ohne Zugriff auf Cloudfree Studio.</p>
+      <p className="md-code__seal">{t('chat.md.sealed')}</p>
     </div>
   )
 }
@@ -85,6 +87,7 @@ function CodeBlock({
   /** The answer is still streaming: no colours, no folding, no preview yet. */
   live: boolean
 }) {
+  const t = useT()
   const [copied, setCopied] = useState(false)
   const announce = useAnnounce()
   const [open, setOpen] = useState(false)
@@ -110,12 +113,12 @@ function CodeBlock({
       style={folded ? ({ '--fold-lines': COLLAPSED_LINES } as React.CSSProperties) : undefined}
     >
       <div className="md-code__bar">
-        <span className="md-code__lang">{prose ? 'Text' : lang}</span>
+        <span className="md-code__lang">{prose ? t('chat.md.text') : lang}</span>
         <span className="md-code__actions">
           {prose && onUsePrompt && (
             <button type="button" className="md-code__btn md-code__btn--accent" onClick={() => onUsePrompt(code)}>
               <ImagePlus width={14} height={14} strokeWidth={1.75} aria-hidden />
-              Im Bild-Modus verwenden
+              {t('chat.helper.useInImage')}
             </button>
           )}
           {canPreview && (
@@ -123,27 +126,27 @@ function CodeBlock({
               type="button"
               className="md-code__btn"
               aria-pressed={preview}
-              title={preview ? 'Vorschau an: Klick zeigt wieder den Code' : 'HTML abgeschottet anzeigen: ohne JavaScript, ohne Netzwerk'}
+              title={preview ? t('chat.md.previewOnTitle') : t('chat.md.previewOffTitle')}
               onClick={() => setPreview((p) => !p)}
             >
               <Eye width={14} height={14} strokeWidth={1.75} aria-hidden />
-              Vorschau
+              {t('chat.md.preview')}
             </button>
           )}
           <button
             type="button"
             className="md-code__btn"
-            aria-label="Code kopieren"
+            aria-label={t('chat.md.copyCode')}
             onClick={async () => {
               if (await copyText(code)) {
-                announce('Code kopiert')
+                announce(t('chat.md.codeCopied'))
                 setCopied(true)
                 window.setTimeout(() => setCopied(false), 1600)
               }
             }}
           >
             {copied ? <Check width={14} height={14} aria-hidden /> : <Copy width={14} height={14} strokeWidth={1.75} aria-hidden />}
-            {copied ? 'Kopiert' : 'Kopieren'}
+            {copied ? t('common.state.copied') : t('common.action.copy')}
           </button>
         </span>
       </div>
@@ -182,7 +185,7 @@ function CodeBlock({
               onClick={() => setOpen((o) => !o)}
             >
               <ChevronDown width={14} height={14} strokeWidth={1.75} aria-hidden className="md-code__chev" />
-              {open ? 'Einklappen' : `Alle ${lineCount} Zeilen zeigen`}
+              {open ? t('chat.md.collapse') : t('chat.md.showAll', { count: lineCount })}
             </button>
           )}
         </>
@@ -194,6 +197,7 @@ function CodeBlock({
 /** A table wider than the answer scrolls sideways: then it says so (edge shadow), takes keyboard
  *  focus (Safari does not focus scrollers by itself) and is named for the screen reader. */
 function TableWrap({ children }: { children: ReactNode }) {
+  const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const [wide, setWide] = useState(false)
   useEffect(() => {
@@ -209,7 +213,7 @@ function TableWrap({ children }: { children: ReactNode }) {
     <div
       ref={ref}
       className={cx('md-table', wide && 'is-wide')}
-      {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': 'Tabelle, seitlich verschiebbar' } : {})}
+      {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': t('chat.md.table') } : {})}
       onKeyDown={(e) => {
         // arrows scroll it in every browser (Safari leaves a focused scroller alone)
         if (!wide || e.target !== e.currentTarget || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
@@ -241,7 +245,7 @@ function makeComponents(opts: {
       const source = sourceFromHref(href)
       if (source != null) {
         if (!onSource) return <>[{children}]</>
-        const label = sourceLabel?.(source) ?? `Fundstelle W${source} zeigen`
+        const label = sourceLabel?.(source) ?? translate('chat.answer.showSourceBare', { n: String(source) })
         return (
           <button type="button" className="md-source" onClick={() => onSource(source)} title={label} aria-label={label}>
             {children}
@@ -256,8 +260,8 @@ function makeComponents(opts: {
             type="button"
             className="md-page"
             onClick={() => onPage(page)}
-            title={pageLabel?.(page) ?? `Seite ${page} im Dokument zeigen`}
-            aria-label={pageLabel?.(page) ?? `Seite ${page} im Dokument zeigen`}
+            title={pageLabel?.(page) ?? translate('chat.answer.showPage', { page: String(page) })}
+            aria-label={pageLabel?.(page) ?? translate('chat.answer.showPage', { page: String(page) })}
           >
             <FileText width={12} height={12} strokeWidth={2} aria-hidden />
             {children}
@@ -271,7 +275,7 @@ function makeComponents(opts: {
       )
     },
     table: ({ children }) => <TableWrap>{children}</TableWrap>,
-    // the chat title is the page's h1 and each message an h2 ("Du", "Qwen3.6"): headings in an
+    // the chat title is the page's h1 and each message an h2 ("You", "Qwen3.6"): headings in an
     // answer start one level below, same look as before
     h1: ({ children }) => <h3 className="md-h1">{children}</h3>,
     h2: ({ children }) => <h4 className="md-h2">{children}</h4>,
@@ -279,7 +283,9 @@ function makeComponents(opts: {
     h4: ({ children }) => <h6 className="md-h4">{children}</h6>,
     h5: ({ children }) => <h6 className="md-h4">{children}</h6>,
     h6: ({ children }) => <h6 className="md-h4">{children}</h6>,
-    img: ({ alt }) => <span className="md-img-alt">[Bild: {alt || 'ohne Beschreibung'}]</span>,
+    img: ({ alt }) => (
+      <span className="md-img-alt">{alt ? translate('chat.md.image', { alt }) : translate('chat.md.imageNoAlt')}</span>
+    ),
   }
 }
 
@@ -342,7 +348,7 @@ const Block = memo(function Block({
  * While `streaming`, the text is cut into top-level blocks and only the last one is parsed
  * again on each update; the finished answer is parsed in one piece.
  * Code gets colours (Shiki) and formulas KaTeX, both loaded only when an answer needs them.
- * With `onPage` (the chat has a PDF with `maxPage` pages), "(S. 3)" opens that page.
+ * With `onPage` (the chat has a PDF with `maxPage` pages), "(p. 3)" or "(S. 3)" opens that page.
  */
 export const Markdown = memo(function Markdown({
   text,
@@ -359,7 +365,7 @@ export const Markdown = memo(function Markdown({
   onUsePrompt?: (text: string) => void
   streaming?: boolean
   onPage?: (page: number) => void
-  /** Accessible name and tooltip of a page button, e.g. "Seite 3 in Mietvertrag.pdf zeigen". */
+  /** Accessible name and tooltip of a page button, e.g. "Show page 3 in lease.pdf". */
   pageLabel?: (page: number) => string
   maxPage?: number
   /** With `onSource` (the question came with passages from your folders), "[W1]" opens that passage. */
@@ -369,6 +375,8 @@ export const Markdown = memo(function Markdown({
 }) {
   const pages = onPage && maxPage > 0 ? maxPage : 0
   const sources = onSource && maxSource > 0 ? maxSource : 0
+  // the components carry translated fallback texts: rebuild them when the language changes
+  const lang = useLang()
   const components = useMemo(
     () =>
       makeComponents({
@@ -379,7 +387,8 @@ export const Markdown = memo(function Markdown({
         sourceLabel,
         live: streaming,
       }),
-    [onUsePrompt, onPage, pageLabel, pages, onSource, sourceLabel, sources, streaming],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onUsePrompt, onPage, pageLabel, pages, onSource, sourceLabel, sources, streaming, lang],
   )
   const math = useMath(mightHaveMath(text))
   const remarkPlugins = useMemo<Plugins>(() => {

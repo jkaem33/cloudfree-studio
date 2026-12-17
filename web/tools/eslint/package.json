@@ -1,7 +1,7 @@
 {
   "name": "studio-web-eslint",
   "private": true,
-  "description": "ESLint für web/. Eigener Ordner, weil typescript-eslint noch TypeScript < 6.1 braucht, das Projekt aber TypeScript 7 nutzt.",
+  "description": "ESLint for web/. A separate folder because typescript-eslint still needs TypeScript < 6.1 while the project uses TypeScript 7.",
   "type": "module",
   "scripts": {
     "lint": "cd ../.. && eslint --config tools/eslint/eslint.config.js --max-warnings 0 src"

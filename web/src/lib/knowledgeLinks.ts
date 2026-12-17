@@ -4,6 +4,8 @@
  * A remark plugin on the syntax tree (like pageLinks), so code, links and formulas stay untouched.
  */
 
+import { t } from '../i18n'
+
 interface MdNode {
   type: string
   value?: string
@@ -68,9 +70,10 @@ export function sourceFromHref(href: string | undefined): number | null {
   return Number.isInteger(n) && n > 0 ? n : null
 }
 
-/** "S. 3" for a PDF page, "ab Zeile 12" for a text file, else "". */
+/** "p. 3" for a PDF page, "from line 12" for a text file, else "" (German "S. 3", "ab Zeile 12"). */
 export function passagePlace(p: { seite?: number | null; zeile?: number | null }): string {
-  if (p.seite) return `S. ${p.seite}`
-  if (p.zeile) return `ab Zeile ${p.zeile}`
+  // page and line numbers as digits, without grouping ("line 1200", not "1,200")
+  if (p.seite) return t('shell.place.page', { n: String(p.seite) })
+  if (p.zeile) return t('shell.place.fromLine', { n: String(p.zeile) })
   return ''
 }

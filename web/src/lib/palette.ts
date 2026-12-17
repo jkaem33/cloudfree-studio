@@ -3,6 +3,7 @@
  * No React here, so Vitest can check them directly.
  */
 import { foldSearch } from './format'
+import { t } from '../i18n'
 
 /** A sheet number as people type it: "B-0012", "b12", "B 12", "0012" or "12" (mirrors the server). */
 const SHEET_QUERY_RE = /^\s*(?:b\s*-?\s*)?0*(\d{1,9})\s*$/i
@@ -80,9 +81,9 @@ export function nextSelection(
   return null
 }
 
-/** "1 Bild" / "3 Bilder" */
+/** "1 image" / "3 images" (German "1 Bild" / "3 Bilder"), in the UI language. */
 export function bilder(n: number): string {
-  return n === 1 ? '1 Bild' : `${n.toLocaleString('de-DE')} Bilder`
+  return t('common.count.images', { count: n })
 }
 
 /** The server takes at most this many ids per bulk request (POST /api/images/sammel). */
@@ -95,8 +96,8 @@ export interface BulkResult<T> {
 }
 
 /**
- * Run a bulk action in requests of at most `size` ids and merge the answers, so "Alle
- * auswählen" works for galleries with more than 200 loaded images. A chunk whose images
+ * Run a bulk action in requests of at most `size` ids and merge the answers, so "Select
+ * all" works for galleries with more than 200 loaded images. A chunk whose images
  * are all gone (404) counts as missing; any other error stops and is thrown. If nothing
  * at all worked, the last 404 is thrown, like a single request would.
  */

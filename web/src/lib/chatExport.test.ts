@@ -1,7 +1,31 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { NOTE_MAX, chatToMarkdown, markdownFileName, noteDraftFrom, rememberDraft, tokensShort } from './chatExport'
+import { setLang } from '../i18n'
 
-describe('chatToMarkdown', () => {
+describe('chatToMarkdown in English', () => {
+  it('writes title, turns, marks and sources like the server export', () => {
+    const md = chatToMarkdown('Rent', [
+      { role: 'user', content: 'How much is the rent?', wissen: [{ n: 1, rel: 'lease.pdf', seite: 3 }, { n: 2, rel: 'note.md', zeile: 4 }] },
+      { role: 'assistant', content: 'Half', stats: { finish_reason: 'length' } },
+      { role: 'assistant', content: 'Gone', interrupted: true },
+      { role: 'user', content: 'See this', documents: [{ name: 'Lease.pdf', kind: 'pdf', pages_total: 1 }], images: [{ name: 'a.png' }, { name: 'b.png' }] },
+    ])
+    expect(md).toContain('# Rent\n\n## You\n\n_Sources: W1 lease.pdf, p. 3; W2 note.md, from line 4_')
+    expect(md).toContain('## Qwen\n\nHalf\n\n_(Answer cut short)_')
+    expect(md).toContain('## Qwen\n\nGone\n\n_(Stopped)_')
+    expect(md).toContain('_Attached: Lease.pdf (1 page)_\n\n_Images: a.png, b.png_\n\nSee this')
+  })
+  it('puts persona and summary of a continued chat on top', () => {
+    expect(chatToMarkdown('Parser', [], { persona: 'Code', summary: 'CSV', summary_of: { title: 'Parser' } })).toContain(
+      '_Persona: Code_\n\n> Continues “Parser”. Summary:\n>\n> CSV',
+    )
+    expect(chatToMarkdown('Parser', [], { summary: 'CSV' })).toContain('> Continues an earlier chat. Summary:')
+  })
+})
+
+describe('chatToMarkdown in German', () => {
+  beforeEach(() => setLang('de', { persist: false }))
+  afterEach(() => setLang('en', { persist: false }))
   it('writes title, turns and marks without thinking', () => {
     const md = chatToMarkdown('Steuer', [
       { role: 'user', content: 'Wie lange aufbewahren?' },
@@ -61,6 +85,15 @@ describe('rememberDraft', () => {
     expect(noteDraftFrom('  kurz  ')).toBe('kurz')
   })
 
+  it('turns "remember that …" into a note draft', () => {
+    expect(rememberDraft('Remember that I live in Hamburg.')).toBe('I live in Hamburg')
+    expect(rememberDraft('please remember: my tax advisor is called Weber!')).toBe('My tax advisor is called Weber')
+    expect(rememberDraft('Remember this: I do not drink coffee')).toBe('I do not drink coffee')
+    expect(rememberDraft('Remember that.')).toBeNull()
+    expect(rememberDraft('Remember when we met?')).toBeNull()
+    expect(rememberDraft('Remembering is hard')).toBeNull()
+  })
+
   it('ignores other messages and empty requests', () => {
     expect(rememberDraft('Kannst du dir Dinge merken?')).toBeNull()
     expect(rememberDraft('Merk dir das.')).toBeNull()
@@ -73,11 +106,21 @@ describe('tokensShort', () => {
     expect(tokensShort(640)).toBe('640')
     expect(tokensShort(12345)).toBe('12k')
     expect(tokensShort(65536)).toBe('64k')
-    expect(tokensShort(3500)).toBe('3,4k')
+    expect(tokensShort(3500)).toBe('3.4k')
+  })
+  it('uses the decimal mark of the UI language', () => {
+    setLang('de', { persist: false })
+    try {
+      expect(tokensShort(3500)).toBe('3,4k')
+    } finally {
+      setLang('en', { persist: false })
+    }
   })
 })
 
 describe('chatToMarkdown with documents', () => {
+  beforeEach(() => setLang('de', { persist: false }))
+  afterEach(() => setLang('en', { persist: false }))
   it('names attached documents like the server export', () => {
     const md = chatToMarkdown('Vertrag', [
       { role: 'user', content: 'Wie hoch ist die Kaution?', documents: [{ name: 'Mietvertrag.pdf', kind: 'pdf', pages_total: 6 }] },

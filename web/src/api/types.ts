@@ -1,6 +1,8 @@
 // Types for the Studio server API (see SPEC.md, section "API").
 // Optional fields are ones SPEC.md does not pin down; the UI tolerates their absence.
 
+import type { ModelsStatus } from './models'
+
 export type LlmState = 'unloaded' | 'loading' | 'ready' | 'generating'
 export type Workbench = 'frei' | 'text' | 'bild'
 export type Preset = 'entwurf' | 'final'
@@ -47,9 +49,9 @@ export interface Job {
   engine?: string | null
   /** Display name of that engine as the server reports it. */
   engine_label?: string | null
-  /** "Später rechnen": runs only when nothing else waits, on power ("nacht": also at night). */
+  /** "Render later": runs only when nothing else waits, on power ("nacht": also at night). */
   spaeter?: LaterMode | null
-  /** Why the job does not start right now (battery, disk, memory, später, cool-down). */
+  /** Why the job does not start right now (battery, disk, memory, render later, cool-down). */
   hold?: string | null
   hold_kind?: HoldKind | null
   art?: JobArt
@@ -78,11 +80,11 @@ export interface Job {
   anweisung?: string | null
   /** The prompt as typed, with "@Name" (only when figures were resolved into `prompt`). */
   prompt_raw?: string | null
-  /** Bearbeiten/Retusche: the original's scene prompt (`prompt` is the wrapped instruction). */
+  /** Edit/retouch: the original's scene prompt (`prompt` is the wrapped instruction). */
   prompt_scene?: string | null
   /** Photo or figure reference pictures sent with the job. */
   references?: { art: 'foto' | 'figur'; vorlage_id?: string | null; name?: string | null }[] | null
-  /** Place in the queue (smaller = earlier); dragging and "Als Nächstes" change it. */
+  /** Place in the queue (smaller = earlier); dragging and "Next" change it. */
   order?: number | null
   /** Running: seconds per step over the last 5 steps. */
   seconds_per_step?: number | null
@@ -111,7 +113,7 @@ export interface EngineStatus {
 }
 
 /** Why Qwen was last unloaded in this server run: idle timer, the owner, or an image job. */
-export type LlmUnloadReason = 'leerlauf' | 'manuell' | 'bild'
+export type LlmUnloadReason = 'leerlauf' | 'manuell' | 'bild' | 'absturz' | 'wechsel'
 
 export interface LlmStatus {
   model: string
@@ -125,6 +127,8 @@ export interface LlmStatus {
   vision?: boolean
   /** While loaded: "text" (mlx-lm, with prompt cache) or "vision" (mlx-vlm, after an image). */
   mode?: 'text' | 'vision' | null
+  /** Chat backend: "mlx" (Apple silicon) or "llamacpp" (llama-server, GGUF). */
+  backend?: string | null
 }
 
 /** Power, memory, disk and the queue rules (pmset, vm_stat, disk usage; cached server-side). */
@@ -139,7 +143,7 @@ export interface BetriebStatus {
   awake: { available: boolean; active: string[] }
   night: boolean
   worker: { state: 'idle' | 'sleeping' | 'working' | 'stopped'; restarts: number; last_restart: string | null }
-  /** Chat files that could not be read; a copy lies in daten/defekt/chats/. */
+  /** Chat files that could not be read; a copy lies in data/broken/chats/ (legacy: daten/defekt/chats/). */
   broken_chats: { file: string; copy: string | null; since: string }[]
 }
 
@@ -158,7 +162,7 @@ export interface HelperStatus {
 export interface DiktatStatus {
   model: string
   state: 'fehlt' | 'unloaded' | 'loading' | 'busy' | 'ready'
-  /** The Whisper folder exists in modelle/. */
+  /** The Whisper folder exists in models/ (legacy: modelle/). */
   available: boolean
 }
 
@@ -185,7 +189,7 @@ export interface IdleWork {
   available: boolean
   /** Not paused in the settings. */
   enabled: boolean
-  /** fehlt: no model · aus: paused · wartet: Studio is busy (reason) · arbeitet · fertig · leer: no folders · prueft: scanning */
+  /** fehlt: no model · aus: paused · wartet: Studio is busy (reason) · arbeitet: working · fertig: done · leer: no folders · prueft: scanning */
   state: 'fehlt' | 'aus' | 'wartet' | 'arbeitet' | 'fertig' | 'leer' | 'prueft'
   reason: string | null
   /** Sheet (descriptions) or relative file path (index) being worked on. */
@@ -211,7 +215,7 @@ export interface KnowledgeStatus extends IdleWork {
 export interface KnowledgePassage {
   n: number
   name: string
-  /** Path inside the shared folder, starting with its name ("Dokumente/Verträge/miete.pdf"). */
+  /** Path inside the shared folder, starting with its name ("Documents/Contracts/lease.pdf"; Finder names, so "Dokumente/…" on a German Mac). */
   rel: string
   pfad: string
   seite?: number | null
@@ -270,7 +274,7 @@ export interface Status {
   llm: LlmStatus
   /** The local image engine (headless binary). Optional only to survive an older server. */
   engine?: EngineStatus
-  /** paused: stopped by hand ("Pausieren"); battery, disk and engine check live in betrieb. */
+  /** paused: stopped by hand ("Pause"); battery, disk and engine check live in betrieb. */
   queue: { waiting: number; later?: number; running: Job | null; paused?: boolean }
   workbench: Workbench
   /**
@@ -280,6 +284,8 @@ export interface Status {
   estimates?: Partial<Record<Preset | EstimateKind, number>>
   /** Optional: total number of images in the gallery. */
   images_total?: number
+  /** Model manager: active chat model, downloads, first-run setup. Optional for older servers. */
+  models?: ModelsStatus
 }
 
 export interface ChatSummary {
@@ -287,7 +293,7 @@ export interface ChatSummary {
   title: string
   updated_at: string
   preview?: string
-  /** Pinned chats sit in "Angeheftet" at the top of the sidebar. */
+  /** Pinned chats sit in "Pinned" at the top of the sidebar. */
   pinned?: boolean
   /** Project the chat belongs to (its context goes to Qwen). */
   projekt_id?: string | null
@@ -347,7 +353,7 @@ export interface SearchResponse {
 }
 
 export interface MessageStats {
-  /** "stop" | "length" (cut at the length limit: "Antwort gekürzt" with "Weiter") | "stopped" */
+  /** "stop" | "length" (cut at the length limit: "Answer cut short" with "Continue") | "stopped" */
   finish_reason?: string
   tokens?: number
   tokens_per_second?: number
@@ -358,11 +364,11 @@ export interface MessageStats {
   context_tokens?: number
   prompt_tokens?: number
   profile?: SamplerProfile
-  /** How often "Weiter" continued this answer. */
+  /** How often "Continue" continued this answer. */
   continued?: number
 }
 
-/** Answer style: "Präzise · Normal · Kreativ" (sampler settings on the server). */
+/** Answer style: "Precise · Normal · Creative" (sampler settings on the server). */
 export type SamplerProfile = 'praezise' | 'normal' | 'kreativ'
 
 export interface Persona {
@@ -377,7 +383,7 @@ export interface Persona {
   updated_at?: string
 }
 
-/** "Merk dir das": a note about the owner that goes with every chat (only after confirmation). */
+/** "Remember this": a note about the owner that goes with every chat (only after confirmation). */
 export interface Note {
   id: string
   text: string
@@ -385,7 +391,7 @@ export interface Note {
   updated_at?: string
 }
 
-/** The base instruction (system prompt) in daten/grundanweisung.md. */
+/** The base instruction (system prompt) in data/system-prompt.md (legacy: daten/grundanweisung.md). */
 export interface SystemPrompt {
   text: string
   default_text: string
@@ -415,7 +421,7 @@ export interface ChatMessage {
   documents?: ChatDocument[]
   /** Own message: attached images Qwen looked at (thumbnails above the bubble). */
   images?: ChatImage[]
-  /** Own message sent "Mit Wissen": passages from your folders (empty = nothing found, see the hint). */
+  /** Own message sent with "Knowledge": passages from your folders (empty = nothing found, see the hint). */
   wissen?: KnowledgePassage[]
   /** Why there are no passages (no folders, not indexed yet, no memory …). */
   wissen_hinweis?: string | null
@@ -434,7 +440,7 @@ export interface ChatAuftrag {
   width?: number
   height?: number
   seed?: number
-  /** 'vorschlag': only proposed (documents or Wissen in the context), ordered by a click; 'verworfen': dropped. */
+  /** 'vorschlag': only proposed (documents or Knowledge in the context), ordered by a click; 'verworfen': dropped. */
   state: JobState | 'vorschlag' | 'verworfen' | null
   image_id?: string | null
   error?: string | null
@@ -496,7 +502,7 @@ export interface ChatContextInfo {
   /** Tokens in Qwen's context after the last answer; null before the first answer. */
   tokens: number | null
   limit: number
-  /** From here on Studio suggests "Zusammenfassen und neu weiter". */
+  /** From here on Studio suggests "Summarize and continue in a new chat". */
   warn_at: number
 }
 
@@ -508,7 +514,7 @@ export interface Chat extends ChatSummary {
   summarizing?: boolean
   persona_id?: string | null
   context?: ChatContextInfo
-  /** Set on a chat that continues another one ("Zusammenfassen und neu weiter"). */
+  /** Set on a chat that continues another one ("Summarize and continue in a new chat"). */
   summary?: string | null
   summary_of?: { id: string; title: string } | null
   /** Set on the old chat once it was continued elsewhere. */
@@ -518,7 +524,7 @@ export interface Chat extends ChatSummary {
 
 export interface StudioImage {
   id: string
-  /** File name in medien/bilder as the server stores it. */
+  /** File name in media/images (legacy: medien/bilder) as the server stores it. */
   file?: string
   filename?: string
   url?: string
@@ -568,11 +574,11 @@ export interface StudioImage {
   upscale?: number | null
   figuren?: string[] | null
   vorlage?: { rolle: 'ausgang'; staerke?: number | null } | null
-  /** "Ändern …": the instruction as typed (the prompt adds the scene or "keep the rest"). */
+  /** "Change …": the instruction as typed (the prompt adds the scene or "keep the rest"). */
   anweisung?: string | null
   /** The prompt as typed, with "@Name" (the server resolves the figures again). */
   prompt_raw?: string | null
-  /** Bearbeiten/Retusche: the original's scene prompt. */
+  /** Edit/retouch: the original's scene prompt. */
   prompt_scene?: string | null
   /** German description and tags written in idle time (gallery search finds them). */
   beschreibung?: string | null
@@ -603,7 +609,7 @@ export interface ImagePage {
   counts?: GalleryCounts
 }
 
-/** An image in medien/papierkorb (restorable). `id` is the trash entry, `image_id` the old gallery id. */
+/** An image in media/trash (legacy: medien/papierkorb, restorable). `id` is the trash entry, `image_id` the old gallery id. */
 export interface TrashItem extends StudioImage {
   image_id: string
   trashed_at?: string | null
@@ -775,6 +781,8 @@ export interface Settings {
   wissen_indizieren: boolean
   /** Qwen may order drafts in the chat (tool "bild_erzeugen"). */
   bilder_im_chat: boolean
+  /** Studio-wide UI language (also read by the Mac app). Absent on servers that do not know it yet. */
+  language?: 'en' | 'de'
   auswahl: {
     leerlauf_minuten: number[]
     papierkorb_tage: number[]
@@ -796,10 +804,10 @@ export interface Settings {
 }
 
 export type SettingsPatch = Partial<
-  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat'>
+  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat' | 'language'>
 >
 
-/* ---------- Projekte: chats, images and a style bundled; the context goes to Qwen ---------- */
+/* ---------- Projects: chats, images and a style bundled; the context goes to Qwen ---------- */
 
 export interface Projekt {
   id: string
@@ -816,7 +824,7 @@ export interface Projekt {
 
 export type ProjektInput = Pick<Projekt, 'name' | 'kontext' | 'stil'>
 
-/* ---------- Nachtschicht: many drafts overnight, Qwen rates, the best become Finals ---------- */
+/* ---------- Night shift: many drafts overnight, Qwen rates, the best become Finals ---------- */
 
 export type NachtschichtPhase = 'geplant' | 'entwuerfe' | 'bewerten' | 'finals' | 'fertig' | 'abgebrochen'
 

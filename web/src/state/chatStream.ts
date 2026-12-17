@@ -4,6 +4,7 @@
  * so all of it runs under Vitest.
  */
 import { parseEventId } from '../api/sse'
+import { t } from '../i18n'
 import type { ChatAuftrag, MessageStats } from '../api/types'
 
 // ---- numbered events (resume with ?after=n) --------------------------------------------
@@ -155,7 +156,7 @@ export function parseDone(data: unknown, stopping = false): DoneInfo {
 /** Same rule as the server (chats.auto_title): one line, at most 48 characters. */
 export function autoTitle(text: string, limit = 48): string {
   const clean = text.split(/\s+/).filter(Boolean).join(' ')
-  if (!clean) return 'Neuer Chat'
+  if (!clean) return t('chat.view.newChat')
   if (clean.length <= limit) return clean
   let cut = clean.slice(0, limit - 1)
   const space = cut.lastIndexOf(' ')

@@ -1,19 +1,40 @@
 import type { EstimateKind, Job, JobArt, Preset, Status, StudioImage } from '../api/types'
+import { dateFormat, getLang, numberFormat, t, type MessageKey } from '../i18n'
 
-const nf1 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1, minimumFractionDigits: 1 })
-const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 })
-const timeFmt = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
-const dayFmt = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short' })
-const dayYearFmt = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })
-const fullFmt = new Intl.DateTimeFormat('de-DE', {
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-})
+/*
+ * Every text and number here follows the active UI language (src/i18n) at call time.
+ * A component that shows these values re-renders on a language switch when it calls
+ * useT() or useLang() (or sits below one that does).
+ */
+const nf1 = () => numberFormat({ maximumFractionDigits: 1, minimumFractionDigits: 1 })
+const nf0 = () => numberFormat({ maximumFractionDigits: 0 })
+const nf2 = () => numberFormat({ minimumFractionDigits: 1, maximumFractionDigits: 2 })
+/**
+ * Hour style per language: English reads "7:31 PM" (not "07:31 PM"), German keeps "07:31".
+ * Use with dateFormat({ hour: hourStyle(), minute: '2-digit' }).
+ */
+export const hourStyle = (): '2-digit' | 'numeric' => (getLang() === 'de' ? '2-digit' : 'numeric')
+const timeFmt = () => dateFormat({ hour: hourStyle(), minute: '2-digit' })
+const dayFmt = () => dateFormat({ day: 'numeric', month: 'short' })
+const dayYearFmt = () => dateFormat({ day: 'numeric', month: 'short', year: 'numeric' })
+const fullFmt = () =>
+  dateFormat({
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: hourStyle(),
+    minute: '2-digit',
+  })
 
-export const PRESET_LABEL: Record<Preset, string> = { entwurf: 'Entwurf', final: 'Final' }
+/** Preset names in the UI language ("Draft", "Final"); read at render time. */
+export const PRESET_LABEL: Readonly<Record<Preset, string>> = {
+  get entwurf() {
+    return t('format.preset.entwurf')
+  },
+  get final() {
+    return t('format.preset.final')
+  },
+}
 export const PRESET_STEPS: Record<Preset, number> = { entwurf: 8, final: 40 }
 /** The image model behind each preset (measured choice, see PRODUCT.md). */
 export const MODEL_LABEL: Record<Preset, string> = { entwurf: 'Qwen Image 2.1 Turbo', final: 'Qwen Image 2.1' }
@@ -25,17 +46,34 @@ export const MODEL_LABEL: Record<Preset, string> = { entwurf: 'Qwen Image 2.1 Tu
 const BASE_SECONDS: Record<Preset, number> = { entwurf: 45, final: 257 }
 const BASE_PIXELS = 1216 * 896
 
+/** A size whose `label` is translated when read ("Landscape" / "Quer"). */
+function named<K extends string>(key: K, w: number, h: number, labelKey: MessageKey) {
+  return {
+    key,
+    w,
+    h,
+    get label(): string {
+      return t(labelKey)
+    },
+  } as const
+}
+/** A size labelled by its ratio ("4:5"), the same in every language. */
+function ratio<K extends string>(key: K, w: number, h: number, label: string) {
+  return { key, w, h, label } as const
+}
+
+/** Offered sizes. `key` is stored in settings and data and never changes; `label` follows the UI language. */
 export const SIZES = [
-  { key: 'quer', w: 1216, h: 896, label: 'Quer' },
-  { key: 'hoch', w: 896, h: 1216, label: 'Hoch' },
-  { key: 'quadrat', w: 1024, h: 1024, label: 'Quadrat' },
-  { key: 'breit', w: 1344, h: 768, label: 'Breit' },
-  { key: 'story', w: 768, h: 1344, label: 'Story' },
-  { key: 'vier-fuenf', w: 960, h: 1216, label: '4:5' },
-  { key: 'drei-zwei', w: 1344, h: 896, label: '3:2' },
-  { key: 'zwei-drei', w: 896, h: 1344, label: '2:3' },
-  { key: 'kino', w: 1664, h: 704, label: '21:9' },
-  { key: 'iphone', w: 704, h: 1536, label: 'iPhone-Hintergrund' },
+  named('quer', 1216, 896, 'format.size.quer'),
+  named('hoch', 896, 1216, 'format.size.hoch'),
+  named('quadrat', 1024, 1024, 'format.size.quadrat'),
+  named('breit', 1344, 768, 'format.size.breit'),
+  named('story', 768, 1344, 'format.size.story'),
+  ratio('vier-fuenf', 960, 1216, '4:5'),
+  ratio('drei-zwei', 1344, 896, '3:2'),
+  ratio('zwei-drei', 896, 1344, '2:3'),
+  ratio('kino', 1664, 704, '21:9'),
+  named('iphone', 704, 1536, 'format.size.iphone'),
 ] as const
 
 /** Size of a format key from the settings ("hoch"), or null for an unknown key. */
@@ -43,16 +81,16 @@ export function sizeByKey(key: string | null | undefined) {
   return SIZES.find((s) => s.key === key) ?? null
 }
 
-/** Label of a size ("Quer", "21:9"), or "1216 × 896" for one Studio does not offer (upscaled). */
+/** Label of a size ("Landscape", "21:9"), or "1216 × 896" for one Studio does not offer (upscaled). */
 export function sizeName(w: number, h: number): string {
   return SIZES.find((s) => s.w === w && s.h === h)?.label ?? `${w} × ${h}`
 }
 
 /* ---------- image kinds (LABOR.md 16.12.2026) ---------- */
 
-/** Final as a refinement of the draft: default strength and range of "nah am Entwurf ↔ frei". */
+/** Final as a refinement of the draft: default strength and range of "close to the draft ↔ free". */
 export const REFINE = { strength: 0.55, min: 0.35, max: 0.75, steps: 24 } as const
-/** Own photo as starting picture: strength range (1,0 = Qwen takes it as a template). */
+/** Own photo as starting picture: strength range (1.0 = Qwen takes it as a template). */
 export const VORLAGE = { strength: 0.8, min: 0.3, max: 1 } as const
 
 /** Measured guide values at 1216×896 for runs with an input picture (server: RUN_KIND_SECONDS). */
@@ -70,7 +108,7 @@ export function expectedKind(kind: EstimateKind, w: number, h: number, status?: 
 }
 
 /**
- * The prompt to reuse for new pictures (variants, Final, "Prompt übernehmen"): with "@Name"
+ * The prompt to reuse for new pictures (variants, Final, "Use prompt"): with "@Name"
  * so the server attaches the figure's photo again, and for edits the original scene, never the
  * wrapped instruction ("… Keep everything else …").
  */
@@ -84,38 +122,33 @@ export function shownPrompt(x: Pick<Job, 'prompt' | 'art' | 'anweisung' | 'promp
   return x.prompt_raw || x.prompt
 }
 
-/** Short German label for what a job or image is ("Verfeinert", "Bearbeitet", "2×"). Null for plain text. */
+/** Short label for what a job or image is ("Refined", "Edited", "2×"). Null for plain text. */
 export function artLabel(art: JobArt | null | undefined, upscale?: number | null): string | null {
   switch (art) {
     case 'verfeinern':
-      return 'Verfeinert'
     case 'bearbeiten':
-      return 'Bearbeitet'
     case 'retusche':
-      return 'Retusche'
-    case 'hochskalieren':
-      return `${upscale ?? 2}×`
     case 'vorlage':
-      return 'Aus Foto'
+      return t(`format.art.${art}`)
+    case 'hochskalieren':
+      return t('format.art.hochskalieren', { factor: upscale ?? 2 })
     default:
       return null
   }
 }
 
-/** What a running job of this kind is doing, for its tile ("Verfeinert B-0012"). */
+/** What a running job of this kind is doing, for its tile ("Refining B-0012"). */
 export function artAction(job: Pick<Job, 'art' | 'upscale' | 'source_sheet'>): string | null {
   const from = job.source_sheet ? ` ${job.source_sheet}` : ''
   switch (job.art) {
     case 'verfeinern':
-      return `Verfeinert${from}`
     case 'bearbeiten':
-      return `Ändert${from}`
     case 'retusche':
-      return `Retuschiert${from}`
+      return t(`format.action.${job.art}`, { from })
     case 'hochskalieren':
-      return `Skaliert${from} ${job.upscale ?? 2}× hoch`
+      return t('format.action.hochskalieren', { from, factor: job.upscale ?? 2 })
     case 'vorlage':
-      return 'Aus deinem Foto'
+      return t('format.action.vorlage')
     default:
       return null
   }
@@ -131,20 +164,20 @@ function sameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
-/** "Heute, 14:12" · "Gestern" · "12. Dez." */
+/** "Today, 2:12 PM" · "Yesterday" · "Dec 12" (German: "Heute, 14:12" · "Gestern" · "12. Dez.") */
 export function chatDate(s: string | null | undefined, now = new Date()): string {
   const d = parseDate(s)
   if (!d) return ''
-  if (sameDay(d, now)) return `Heute, ${timeFmt.format(d)}`
+  if (sameDay(d, now)) return t('common.time.todayAt', { time: timeFmt().format(d) })
   const y = new Date(now)
   y.setDate(now.getDate() - 1)
-  if (sameDay(d, y)) return 'Gestern'
-  return d.getFullYear() === now.getFullYear() ? dayFmt.format(d) : dayYearFmt.format(d)
+  if (sameDay(d, y)) return t('common.time.yesterday')
+  return d.getFullYear() === now.getFullYear() ? dayFmt().format(d) : dayYearFmt().format(d)
 }
 
 export function fullDate(s: string | null | undefined): string {
   const d = parseDate(s)
-  return d ? fullFmt.format(d) : '–'
+  return d ? fullFmt().format(d) : t('common.time.unknownDate')
 }
 
 /** Remaining time as clock: "1:42", "12:05" */
@@ -157,31 +190,32 @@ export function clock(seconds: number): string {
 /** Rough duration: "45 s", "4 min", "1 h 5 min" */
 export function approx(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))
-  if (s < 90) return `${s} s`
+  if (s < 90) return t('common.unit.seconds', { n: s })
   const m = Math.round(s / 60)
-  if (m < 60) return `${m} min`
-  return `${Math.floor(m / 60)} h ${m % 60} min`
+  if (m < 60) return t('common.unit.minutes', { n: m })
+  return t('common.unit.hoursMinutes', { h: Math.floor(m / 60), m: m % 60 })
 }
 
-/** Exact duration: "44,8 s", "3 min 59 s" */
+/** Exact duration: "44.8 s" (German "44,8 s"), "3 min 59 s" */
 export function duration(seconds: number | null | undefined): string {
-  if (seconds == null || !Number.isFinite(seconds)) return '–'
-  if (seconds < 60) return `${nf1.format(seconds)} s`
+  if (seconds == null || !Number.isFinite(seconds)) return t('common.time.unknownDate')
+  if (seconds < 60) return t('common.unit.seconds', { n: nf1().format(seconds) })
   const m = Math.floor(seconds / 60)
   const s = Math.round(seconds % 60)
-  return s ? `${m} min ${s} s` : `${m} min`
+  return s ? t('common.unit.minutesSeconds', { m, s }) : t('common.unit.minutes', { n: m })
 }
 
+/** One decimal: "6.8" (German "6,8"). */
 export function decimal(n: number) {
-  return nf1.format(n)
+  return nf1().format(n)
 }
-const nf2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
-/** img2img strength as set on the slider: "0,55", "0,4", "1,0". */
+/** img2img strength as set on the slider: "0.55", "0.4", "1.0" (German "0,55"). */
 export function strengthText(n: number) {
-  return nf2.format(n)
+  return nf2().format(n)
 }
+/** Whole number with grouping: "1,234" (German "1.234"). */
 export function integer(n: number) {
-  return nf0.format(n)
+  return nf0().format(n)
 }
 
 export function sizeLabel(w: number, h: number): string {
@@ -246,7 +280,7 @@ export function jobProgress(job: Job, receivedAt: number, now: number): JobProgr
       steps,
       remaining: left,
       estimated: job.estimated === true,
-      // the countdown ran out between two server updates: never show "noch 0:00"
+      // the countdown ran out between two server updates: never show "0:00 left"
       overdue: left === 0 && progress < 1,
     }
   }
@@ -264,54 +298,54 @@ export function jobProgress(job: Job, receivedAt: number, now: number): JobProgr
   return { kind: 'estimate', progress, step, steps, remaining, estimated: true, overdue: raw >= 1 }
 }
 
-/** One line for a running job: "Schritt 5 von 8", "Modell wird geladen …". */
+/** One line for a running job: "Step 5 of 8", "Loading model …". */
 export function progressLine(p: JobProgress): string {
   switch (p.kind) {
     case 'unloading':
-      return 'Qwen wird aus dem Speicher entladen …'
+      return t('format.progress.unloading')
     case 'loading-model':
-      return 'Modell wird geladen …'
+      return t('format.progress.loadingModel')
     case 'saving':
-      return 'Wird gespeichert …'
+      return t('format.progress.saving')
     case 'steps':
-      return p.step ? `Schritt ${p.step} von ${p.steps}` : 'Startet …'
+      return p.step ? t('format.progress.step', { step: p.step, steps: p.steps }) : t('format.progress.starting')
     default:
-      return `Schritt ~${p.step} von ${p.steps}`
+      return t('format.progress.stepApprox', { step: p.step ?? 0, steps: p.steps })
   }
 }
 
-/** Remaining time for a running job: "noch 0:32", "noch ~1:42". */
+/** Remaining time for a running job: "0:32 left", "~1:42 left". */
 export function remainingLine(p: JobProgress): string | null {
   if (p.kind === 'saving') return null
-  if (p.kind === 'steps' && p.remaining === 0) return 'gleich fertig'
-  if (p.overdue) return 'dauert länger als geschätzt'
+  if (p.kind === 'steps' && p.remaining === 0) return t('format.progress.almostDone')
+  if (p.overdue) return t('format.progress.overdue')
   if (p.remaining == null) return null
-  return p.estimated ? `noch ~${clock(p.remaining)}` : `noch ${clock(p.remaining)}`
+  return t(p.estimated ? 'format.progress.leftApprox' : 'format.progress.left', { time: clock(p.remaining) })
 }
 
-/** Clock time so many seconds from now: "14:32", rounded up to the next full minute (never too early). */
+/** Clock time so many seconds from now: "2:32 PM" / "14:32", rounded up to the next full minute (never too early). */
 export function clockAt(secondsFromNow: number, now: number = Date.now()): string {
-  const t = new Date(now + Math.max(0, secondsFromNow) * 1000)
-  if (t.getSeconds() > 0 || t.getMilliseconds() > 0) t.setMinutes(t.getMinutes() + 1, 0, 0)
-  return timeFmt.format(t)
+  const at = new Date(now + Math.max(0, secondsFromNow) * 1000)
+  if (at.getSeconds() > 0 || at.getMilliseconds() > 0) at.setMinutes(at.getMinutes() + 1, 0, 0)
+  return timeFmt().format(at)
 }
 
 /** From this much time left a running job says when it is done, not how long it takes. */
 export const CLOCK_FROM_SECONDS = 120
 
-/** "fertig gegen 14:32" for a long run; a short one keeps its countdown ("noch 0:42"). */
+/** "done around 2:32 PM" for a long run; a short one keeps its countdown ("0:42 left"). */
 export function finishLine(p: JobProgress, now: number = Date.now()): string | null {
   if (p.kind === 'saving' || p.overdue || p.remaining == null || p.remaining < CLOCK_FROM_SECONDS) return remainingLine(p)
-  return `fertig gegen ${clockAt(p.remaining, now)}`
+  return t('format.progress.doneAt', { time: clockAt(p.remaining, now) })
 }
 
-/** The fanless Air throttles under load: "Chip warm · 6,8 s/Schritt" once the steps clearly slowed. */
+/** The fanless Air throttles under load: "Chip warm · 6.8 s/step" once the steps clearly slowed. */
 export function chipLine(job: Pick<Job, 'chip_warm' | 'seconds_per_step'>): string | null {
   if (!job.chip_warm || !job.seconds_per_step) return null
-  return `Chip warm · ${nf1.format(job.seconds_per_step)} s/Schritt`
+  return t('format.progress.chipWarm', { seconds: nf1().format(job.seconds_per_step) })
 }
 
-/** Waiting jobs in the order the server runs them: normal ones by their place, "Später rechnen" last. */
+/** Waiting jobs in the order the server runs them: normal ones by their place, "Compute later" (spaeter) last. */
 export function queueCompare(a: Job, b: Job): number {
   const later = Number(!!a.spaeter) - Number(!!b.spaeter)
   if (later !== 0) return later
@@ -321,7 +355,7 @@ export function queueCompare(a: Job, b: Job): number {
 }
 
 export interface QueueSchedule {
-  /** Seconds from now until each waiting job (not "Später rechnen") is done. */
+  /** Seconds from now until each waiting job (not "Compute later") is done. */
   finishIn: Map<string, number>
   /** Seconds until running plus normal waiting jobs are all done; null when nothing waits. */
   allIn: number | null
@@ -329,8 +363,8 @@ export interface QueueSchedule {
 
 /**
  * When the queue is done: the running job's remaining time, then each waiting job's expected
- * duration (learned from real runs, so a warm chip is in it) one after the other. "Später
- * rechnen" has no time: it waits for power, night or a cool-down.
+ * duration (learned from real runs, so a warm chip is in it) one after the other. "Compute
+ * later" has no time: it waits for power, night or a cool-down.
  */
 export function queueSchedule(runningLeft: number, waiting: Job[], status?: Status | null): QueueSchedule {
   const finishIn = new Map<string, number>()
@@ -393,27 +427,27 @@ export function randomSeed(): number {
 }
 
 /**
- * "Qwen3.6 wird geladen · 23 s (beim ersten Laden bis ~1 min)" – chat and prompt helper.
+ * "Loading Qwen3.6 · 23 s (up to ~1 min the first time)" – chat and prompt helper.
  * vision: Qwen3.6 loads with its image encoder (mlx-vlm) because the chat has images.
  * helper: the small helper model (Qwen3.5 4B) loads in about a second.
  */
 export function loadingText(seconds: number, opts: { vision?: boolean; helper?: string | null } = {}): string {
-  if (opts.helper) return `${opts.helper} wird geladen · ${seconds} s`
-  if (opts.vision) return `Qwen3.6 lädt mit Bildverständnis · ${seconds} s (beim ersten Mal bis ~1 min)`
-  return `Qwen3.6 wird geladen · ${seconds} s (beim ersten Laden bis ~1 min)`
+  if (opts.helper) return t('format.loading.helper', { name: opts.helper, seconds })
+  if (opts.vision) return t('format.loading.vision', { seconds })
+  return t('format.loading.chat', { seconds })
 }
 
-/** Compact step line for tight rows: "5/8", "lädt", "speichert". */
+/** Compact step line for tight rows: "5/8", "loading model", "saving". */
 export function stepShort(p: JobProgress): string {
   switch (p.kind) {
     case 'unloading':
-      return 'Qwen entlädt'
+      return t('format.short.unloading')
     case 'loading-model':
-      return 'lädt Modell'
+      return t('format.short.loadingModel')
     case 'saving':
-      return 'speichert'
+      return t('format.short.saving')
     case 'steps':
-      return p.step ? `${p.step}/${p.steps}` : 'startet'
+      return p.step ? `${p.step}/${p.steps}` : t('format.short.starting')
     default:
       return `~${p.step}/${p.steps}`
   }
@@ -441,32 +475,59 @@ export function engineLabel(engine: string | null | undefined, label?: string | 
 
 /**
  * The engine's own problem text without the generic headline: the server starts it with
- * "Bild-Engine nicht bereit – ", while the UI already names the engine above it.
+ * "Image engine not ready – " (older or German: "Bild-Engine nicht bereit – "), while the
+ * UI already names the engine above it.
  * Missing models only when there is no text, because the text already names them.
  */
 export function engineProblem(e: { detail: string | null; models_missing: string[] } | null | undefined): string | null {
   if (!e) return null
-  const text = (e.detail ?? '').replace(/^\s*(Bild-Engine|Draw Things Engine)\s+nicht bereit\s*[–—:-]\s*/i, '').trim()
+  const text = (e.detail ?? '')
+    .replace(/^\s*(Bild-Engine|Image engine|Draw Things Engine)\s+(nicht bereit|not ready)\s*[–—:-]\s*/i, '')
+    .trim()
   if (text) return text
-  if (e.models_missing.length) return `Fehlt: ${e.models_missing.join(', ')}`
+  if (e.models_missing.length) return t('format.engine.missing', { models: e.models_missing.join(', ') })
   return null
 }
 
 /* ---------- chat list groups ---------- */
 
-/** Sentence-case group for the chat list: Heute, Gestern, Diese Woche, Älter. */
-export function chatGroup(s: string | null | undefined, now = new Date()): string {
+/** Stable ids of the chat list groups, newest first. */
+export const CHAT_GROUP_IDS = ['today', 'yesterday', 'thisWeek', 'older'] as const
+export type ChatGroupId = (typeof CHAT_GROUP_IDS)[number]
+
+/** Group id for the chat list (use this to compare; it does not change with the language). */
+export function chatGroupId(s: string | null | undefined, now = new Date()): ChatGroupId {
   const d = parseDate(s)
-  if (!d) return 'Älter'
+  if (!d) return 'older'
   const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
   const days = Math.round((startOfDay(now) - startOfDay(d)) / 86400000)
-  if (days <= 0) return 'Heute'
-  if (days === 1) return 'Gestern'
-  if (days < 7) return 'Diese Woche'
-  return 'Älter'
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 7) return 'thisWeek'
+  return 'older'
 }
 
-export const CHAT_GROUPS = ['Heute', 'Gestern', 'Diese Woche', 'Älter'] as const
+/** Heading of a chat list group in the UI language: "Today", "Yesterday", "This week", "Older". */
+export function chatGroupLabel(id: ChatGroupId): string {
+  return t(`common.time.${id}`)
+}
+
+/** Sentence-case group label for the chat list (translated). Compare with CHAT_GROUPS, or better use chatGroupId. */
+export function chatGroup(s: string | null | undefined, now = new Date()): string {
+  return chatGroupLabel(chatGroupId(s, now))
+}
+
+/**
+ * Group labels in the UI language, in order. Each element is read at access time, so it
+ * always matches chatGroup(). New code: CHAT_GROUP_IDS with chatGroupId/chatGroupLabel.
+ */
+export const CHAT_GROUPS: readonly string[] = Object.defineProperties(
+  [] as string[],
+  Object.fromEntries([
+    ...CHAT_GROUP_IDS.map((id, i) => [String(i), { get: () => chatGroupLabel(id), enumerable: true }]),
+    ['length', { value: CHAT_GROUP_IDS.length, writable: false }],
+  ]),
+)
 
 /** Sort key for "newest first" that survives a hand-edited or old date ("gestern"): those sink. */
 export function dateValue(s: string | null | undefined): number {

@@ -3,19 +3,20 @@ import { RotateCw, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api, ApiError } from '../api/client'
 import type { NetCheck, SecurityStatus as Security } from '../api/types'
 import { useStudio } from '../state/studio'
-import { parseDate } from '../lib/format'
+import { hourStyle, parseDate } from '../lib/format'
 import { ConfirmDialog, cx, usePresence, useToast } from './ui'
+import { dateFormat, t, useT } from '../i18n'
 
 type Tone = 'ok' | 'warn' | 'idle'
 
-/** "14:02" today, "15.12., 14:02" before. */
+/** "2:02 PM" today, "12/15, 2:02 PM" before (German "14:02", "15.12., 14:02"). */
 function when(iso: string | null | undefined): string {
   const d = parseDate(iso)
   if (!d) return ''
-  const time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+  const time = dateFormat({ hour: hourStyle(), minute: '2-digit' }).format(d)
   const today = new Date()
   if (d.toDateString() === today.toDateString()) return time
-  return `${d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })}, ${time}`
+  return `${dateFormat({ day: 'numeric', month: 'numeric' }).format(d)}, ${time}`
 }
 
 /** Long model paths may break after a slash or underscore, never inside a word. */
@@ -28,26 +29,23 @@ function breakable(path: string) {
   ))
 }
 
-function samples(n: number) {
-  return n === 1 ? '1 Probe' : `${n.toLocaleString('de-DE')} Proben`
-}
-
-function files(n: number) {
-  return n === 1 ? '1 Datei' : `${n.toLocaleString('de-DE')} Dateien`
-}
-
 function netLine(name: string, c: NetCheck | null) {
   if (!c) return null
-  return `${name}: ${when(c.at)}, ${samples(c.samples)}${c.clean ? '' : ', Befund'}`
+  return t(c.clean ? 'shell.security.netLine' : 'shell.security.netLineFinding', {
+    name,
+    when: when(c.at),
+    samples: t('shell.security.samples', { count: c.samples }),
+  })
 }
 
 function Check({ tone, name, children }: { tone: Tone; name: string; children?: React.ReactNode }) {
+  const tr = useT()
   return (
     <li className={cx('sec-check', `is-${tone}`)}>
       <span className={cx('dot', `dot--${tone}`)} aria-hidden />
       <div className="sec-check__text">
         <p className="sec-check__name">
-          <span className="sr-only">{tone === 'ok' ? 'In Ordnung: ' : tone === 'warn' ? 'Achtung: ' : ''}</span>
+          <span className="sr-only">{tone === 'ok' ? tr('shell.word.toneOk') : tone === 'warn' ? tr('shell.word.toneWarn') : ''}</span>
           {name}
         </p>
         {children}
@@ -58,11 +56,11 @@ function Check({ tone, name, children }: { tone: Tone; name: string; children?: 
 
 /** What the footer row says: the first problem, otherwise the promise that holds. */
 function summary(s: Security | undefined): { label: string; tone: Tone } {
-  if (!s) return { label: 'Nur auf diesem Mac', tone: 'idle' }
-  if (s.network.state === 'verkehr') return { label: 'Netzverkehr entdeckt', tone: 'warn' }
-  if (s.integrity.engine.state === 'abweichend') return { label: 'Bild-Engine verändert', tone: 'warn' }
-  if (s.integrity.models.state === 'abweichend') return { label: 'Modelle verändert', tone: 'warn' }
-  return { label: 'Nur auf diesem Mac', tone: 'ok' }
+  if (!s) return { label: t('shell.security.localOnly'), tone: 'idle' }
+  if (s.network.state === 'verkehr') return { label: t('shell.security.traffic'), tone: 'warn' }
+  if (s.integrity.engine.state === 'abweichend') return { label: t('shell.security.engineChanged'), tone: 'warn' }
+  if (s.integrity.models.state === 'abweichend') return { label: t('shell.security.modelsChanged'), tone: 'warn' }
+  return { label: t('shell.security.localOnly'), tone: 'ok' }
 }
 
 /**
@@ -72,6 +70,7 @@ function summary(s: Security | undefined): { label: string; tone: Tone } {
 export function SecurityStatus() {
   const { status, connection } = useStudio()
   const toast = useToast()
+  const tr = useT()
   const [open, setOpen] = useState(false)
   const [fresh, setFresh] = useState<Security | null>(null)
   const [busy, setBusy] = useState(false)
@@ -119,7 +118,7 @@ export function SecurityStatus() {
     }
   }, [open])
 
-  const { label, tone } = connection === 'offline' ? { label: 'Nur auf diesem Mac', tone: 'idle' as Tone } : summary(security)
+  const { label, tone } = connection === 'offline' ? { label: tr('shell.security.localOnly'), tone: 'idle' as Tone } : summary(security)
   const Icon = tone === 'warn' ? ShieldAlert : ShieldCheck
 
   const verify = async () => {
@@ -127,7 +126,7 @@ export function SecurityStatus() {
     try {
       setFresh(await api.verifyModels())
     } catch (err) {
-      if (!(err instanceof ApiError && err.status === 409)) toast(err instanceof Error ? err.message : 'Prüfen ging nicht.', 'error')
+      if (!(err instanceof ApiError && err.status === 409)) toast(err instanceof Error ? err.message : t('shell.security.verifyFailed'), 'error')
     } finally {
       setBusy(false)
     }
@@ -139,9 +138,9 @@ export function SecurityStatus() {
     try {
       setFresh(await api.acceptModels())
       setConfirm(false)
-      toast('Stand übernommen. Cloudfree Studio rechnet die Prüfsummen neu.')
+      toast(t('shell.security.accepted'))
     } catch (err) {
-      setConfirmError(err instanceof Error ? err.message : 'Übernehmen ging nicht.')
+      setConfirmError(err instanceof Error ? err.message : t('shell.security.acceptFailed'))
     } finally {
       setBusy(false)
     }
@@ -151,6 +150,8 @@ export function SecurityStatus() {
   const net = security?.network
   const engine = security?.integrity.engine
   const models = security?.integrity.models
+  // the model manager's downloads (newer servers): their connections are no finding
+  const downloading = !!(net as { download_active?: boolean } | undefined)?.download_active
 
   return (
     <div className="engine sec" ref={wrap}>
@@ -161,11 +162,11 @@ export function SecurityStatus() {
         aria-controls={popId}
         aria-haspopup="dialog"
         onClick={() => setOpen((o) => !o)}
-        title="Sicherheit: nur lokal, Netzverkehr, Prüfsummen"
+        title={tr('shell.security.rowTitle')}
       >
         <span className={cx('dot', `dot--${tone}`)} aria-hidden />
         <span className="engine-row__label">
-          <span className="sr-only">Sicherheit: </span>
+          <span className="sr-only">{tr('shell.security.srPrefix')}</span>
           {label}
         </span>
         <Icon className="engine-row__icon" width={16} height={16} strokeWidth={1.75} aria-hidden />
@@ -177,20 +178,20 @@ export function SecurityStatus() {
           id={popId}
           className="pop engine-pop sec-pop"
           role="dialog"
-          aria-label="Sicherheit"
+          aria-label={tr('shell.word.security')}
           tabIndex={-1}
           data-closing={closing || undefined}
         >
-          <p className="pop__title">Sicherheit</p>
+          <p className="pop__title">{tr('shell.word.security')}</p>
 
           {!security ? (
             <p className="engine-pop__note">
-              {connection === 'offline' ? 'Cloudfree Studio ist nicht erreichbar.' : 'Zustand wird geladen …'}
+              {connection === 'offline' ? tr('shell.word.unreachable') : tr('shell.word.loadingState')}
             </p>
           ) : (
             <ul className="sec-list">
-              <Check tone="ok" name="Nur auf diesem Mac">
-                <p className="sec-check__detail">Erreichbar unter {host}, nicht im WLAN. Kein Login nötig.</p>
+              <Check tone="ok" name={tr('shell.security.localOnly')}>
+                <p className="sec-check__detail">{tr('shell.security.reachable', { host })}</p>
               </Check>
 
               {net && (
@@ -198,20 +199,20 @@ export function SecurityStatus() {
                   tone={net.state === 'verkehr' ? 'warn' : net.state === 'sauber' ? 'ok' : 'idle'}
                   name={
                     net.state === 'verkehr'
-                      ? 'Netzverkehr entdeckt'
+                      ? tr('shell.security.traffic')
                       : net.state === 'nicht_verfuegbar'
-                        ? 'Netzverkehr nicht prüfbar'
-                        : 'Kein Netzverkehr'
+                        ? tr('shell.security.notCheckable')
+                        : tr('shell.security.noTraffic')
                   }
                 >
                   {net.state === 'nicht_verfuegbar' ? (
-                    <p className="sec-check__detail">lsof fehlt auf diesem Mac, die Stichprobe läuft nicht.</p>
+                    <p className="sec-check__detail">{tr('shell.security.lsofMissing')}</p>
                   ) : net.state === 'ungeprueft' && !net.active ? (
-                    <p className="sec-check__detail">Wird beim nächsten Render oder bei der nächsten Chat-Antwort geprüft.</p>
+                    <p className="sec-check__detail">{tr('shell.security.nextCheck')}</p>
                   ) : (
                     <p className="sec-check__detail">
-                      {net.active && <span className="sec-check__live">Prüft gerade … </span>}
-                      {[netLine('Letzter Render', net.render), netLine('Letzte Chat-Antwort', net.chat)]
+                      {net.active && <span className="sec-check__live">{tr('shell.security.checkingNow')}</span>}
+                      {[netLine(tr('shell.security.lastRender'), net.render), netLine(tr('shell.security.lastChat'), net.chat)]
                         .filter(Boolean)
                         .map((line) => (
                           <span key={line} className="sec-check__line">
@@ -220,11 +221,15 @@ export function SecurityStatus() {
                         ))}
                     </p>
                   )}
+                  {downloading && <p className="sec-check__detail">{tr('shell.security.downloadActive')}</p>}
                   {net.state === 'verkehr' && (
-                    <ul className="sec-check__files" aria-label="Befunde">
+                    <ul className="sec-check__files" aria-label={tr('shell.security.findings')}>
                       {[...(net.render?.findings ?? []), ...(net.chat?.findings ?? [])].map((f, i) => (
                         <li key={`${f.command}-${f.address}-${i}`}>
-                          {f.command} {f.kind === 'verbindung' ? 'nach' : 'offen auf'} {f.address}
+                          {tr(f.kind === 'verbindung' ? 'shell.security.findingTo' : 'shell.security.findingOpen', {
+                            command: f.command,
+                            address: f.address,
+                          })}
                         </li>
                       ))}
                     </ul>
@@ -237,21 +242,19 @@ export function SecurityStatus() {
                   tone={engine.state === 'ok' ? 'ok' : engine.state === 'abweichend' ? 'warn' : 'idle'}
                   name={
                     engine.state === 'abweichend'
-                      ? 'Bild-Engine verändert'
+                      ? tr('shell.security.engineChanged')
                       : engine.state === 'fehlt'
-                        ? 'Bild-Engine fehlt'
+                        ? tr('shell.security.engineMissing')
                         : engine.state === 'ungeprueft'
-                          ? 'Bild-Engine nicht geprüft'
-                          : 'Bild-Engine geprüft'
+                          ? tr('shell.security.engineUnchecked')
+                          : tr('shell.security.engineChecked')
                   }
                 >
                   <p className="sec-check__detail">
-                    {engine.state === 'ok' && <>Prüfsumme stimmt mit der geprüften Fassung überein.</>}
-                    {engine.state === 'abweichend' && (
-                      <>Die Prüfsumme stimmt nicht mit der geprüften Fassung überein. Bildaufträge sind gesperrt.</>
-                    )}
-                    {engine.state === 'fehlt' && <>Das Programm ist nicht da, es gibt nichts zu prüfen.</>}
-                    {engine.state === 'ungeprueft' && <>Für diese Engine ist keine Prüfsumme hinterlegt.</>}
+                    {engine.state === 'ok' && tr('shell.security.engineOk')}
+                    {engine.state === 'abweichend' && tr('shell.security.engineDiffers')}
+                    {engine.state === 'fehlt' && tr('shell.security.engineAbsent')}
+                    {engine.state === 'ungeprueft' && tr('shell.security.engineNoSum')}
                   </p>
                   {engine.sha256 && <p className="sec-check__hash">sha256 {engine.sha256}</p>}
                 </Check>
@@ -262,32 +265,30 @@ export function SecurityStatus() {
                   tone={models.state === 'ok' ? 'ok' : models.state === 'abweichend' ? 'warn' : 'idle'}
                   name={
                     models.state === 'abweichend'
-                      ? 'Modelle verändert'
+                      ? tr('shell.security.modelsChanged')
                       : models.state === 'prueft'
-                        ? 'Modelle werden geprüft'
+                        ? tr('shell.security.modelsChecking')
                         : models.state === 'leer'
-                          ? 'Keine Modelle gefunden'
-                          : 'Modelle geprüft'
+                          ? tr('shell.security.modelsNone')
+                          : tr('shell.security.modelsChecked')
                   }
                 >
                   <p className="sec-check__detail">
-                    {models.state === 'prueft' ? (
-                      <>
-                        Prüfsummen werden berechnet
-                        {models.progress != null ? `, ${Math.round(models.progress * 100)} %` : ' …'}. Läuft nur, wenn
-                        nichts rechnet.
-                      </>
-                    ) : models.state === 'leer' ? (
-                      <>Im Ordner modelle liegen keine Gewichtsdateien.</>
-                    ) : (
-                      <>
-                        {files(models.files)} im Manifest
-                        {models.last_full_check ? `, zuletzt ganz geprüft ${when(models.last_full_check)}` : ''}.
-                      </>
-                    )}
+                    {models.state === 'prueft'
+                      ? models.progress != null
+                        ? tr('shell.security.computing', { pct: tr('common.unit.percent', { n: Math.round(models.progress * 100) }) })
+                        : tr('shell.security.computingNoPct')
+                      : models.state === 'leer'
+                        ? tr('shell.security.modelsEmpty')
+                        : models.last_full_check
+                          ? tr('shell.security.inManifestChecked', {
+                              files: tr('shell.security.files', { count: models.files }),
+                              when: when(models.last_full_check),
+                            })
+                          : tr('shell.security.inManifest', { files: tr('shell.security.files', { count: models.files }) })}
                   </p>
                   {models.problems.length > 0 && (
-                    <ul className="sec-check__files" aria-label="Abweichende Dateien">
+                    <ul className="sec-check__files" aria-label={tr('shell.security.changedFiles')}>
                       {models.problems.map((p) => (
                         <li key={p.file}>
                           <span className="sec-check__path">{breakable(p.file)}</span>
@@ -303,11 +304,11 @@ export function SecurityStatus() {
                       onClick={verify}
                       disabled={busy || models.state === 'prueft'}
                     >
-                      <RotateCw width={13} height={13} aria-hidden /> Jetzt prüfen
+                      <RotateCw width={13} height={13} aria-hidden /> {tr('shell.word.checkNow')}
                     </button>
                     {models.state === 'abweichend' && (
                       <button type="button" className="link-btn link-btn--muted" onClick={() => setConfirm(true)} disabled={busy}>
-                        Stand übernehmen …
+                        {tr('shell.security.accept')}
                       </button>
                     )}
                   </div>
@@ -316,17 +317,14 @@ export function SecurityStatus() {
             </ul>
           )}
 
-          <p className="engine-pop__note">
-            Den Netzverkehr prüft Cloudfree Studio alle 2 s, solange ein Bild rechnet oder Qwen antwortet. Das ist eine Stichprobe,
-            kein Filter.
-          </p>
+          <p className="engine-pop__note">{tr('shell.security.note')}</p>
         </div>
       )}
 
       <ConfirmDialog
         open={confirm}
-        title="Aktuellen Stand übernehmen?"
-        confirmLabel="Übernehmen"
+        title={tr('shell.security.confirmTitle')}
+        confirmLabel={tr('shell.security.confirmLabel')}
         busy={busy}
         error={confirmError}
         onConfirm={accept}
@@ -335,8 +333,7 @@ export function SecurityStatus() {
           setConfirmError(null)
         }}
       >
-        Cloudfree Studio nimmt die Modelldateien, wie sie jetzt sind, als neue Referenz und rechnet alle Prüfsummen neu. Mach das
-        nur, wenn du ein Modell absichtlich ersetzt hast.
+        {tr('shell.security.confirmBody')}
       </ConfirmDialog>
     </div>
   )

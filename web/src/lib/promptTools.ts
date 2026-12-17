@@ -4,10 +4,12 @@
  * All of it runs in the browser and costs no model memory.
  */
 
+import { t, type MessageKey } from '../i18n'
+
 export interface StyleBlock {
   key: string
-  /** German name on the chip menu. */
-  label: string
+  /** Name on the chip menu, in the UI language (read at render time). */
+  readonly label: string
   /** English fragment appended to the prompt; the image models read English best. */
   fragment: string
 }
@@ -16,16 +18,26 @@ export interface StyleBlock {
  * Style building blocks. The fragments are plain photographic and painterly terms the
  * Qwen Image models know; each is short so it never drowns the subject of the prompt.
  */
+function style(key: string, labelKey: MessageKey, fragment: string): StyleBlock {
+  return {
+    key,
+    get label() {
+      return t(labelKey)
+    },
+    fragment,
+  }
+}
+
 export const STYLES: readonly StyleBlock[] = [
-  { key: 'film', label: 'Kleinbildfilm', fragment: 'shot on 35mm film, natural film grain, soft contrast' },
-  { key: 'produkt', label: 'Produktfoto', fragment: 'studio product photo, seamless background, softbox lighting, sharp focus' },
-  { key: 'portraet', label: 'Porträt', fragment: 'portrait, 85mm lens, shallow depth of field, soft window light' },
-  { key: 'architektur', label: 'Architektur', fragment: 'architectural photography, straight verticals, wide angle, even daylight' },
-  { key: 'goldene-stunde', label: 'Goldene Stunde', fragment: 'golden hour light, warm low sun, long shadows' },
-  { key: 'schwarzweiss', label: 'Schwarzweiß', fragment: 'black and white photograph, rich tonal range' },
-  { key: 'aquarell', label: 'Aquarell', fragment: 'watercolor painting, soft washes, visible paper texture' },
-  { key: 'bleistift', label: 'Bleistift', fragment: 'pencil sketch, graphite on paper, fine hatching' },
-  { key: 'isometrisch', label: 'Isometrisch', fragment: 'isometric 3D illustration, clean shapes, soft shadows' },
+  style('film', 'shell.style.film', 'shot on 35mm film, natural film grain, soft contrast'),
+  style('produkt', 'shell.style.produkt', 'studio product photo, seamless background, softbox lighting, sharp focus'),
+  style('portraet', 'shell.style.portraet', 'portrait, 85mm lens, shallow depth of field, soft window light'),
+  style('architektur', 'shell.style.architektur', 'architectural photography, straight verticals, wide angle, even daylight'),
+  style('goldene-stunde', 'shell.style.goldeneStunde', 'golden hour light, warm low sun, long shadows'),
+  style('schwarzweiss', 'shell.style.schwarzweiss', 'black and white photograph, rich tonal range'),
+  style('aquarell', 'shell.style.aquarell', 'watercolor painting, soft washes, visible paper texture'),
+  style('bleistift', 'shell.style.bleistift', 'pencil sketch, graphite on paper, fine hatching'),
+  style('isometrisch', 'shell.style.isometrisch', 'isometric 3D illustration, clean shapes, soft shadows'),
 ]
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -137,10 +149,13 @@ export function promptLang(text: string): 'en' | 'de' | null {
   return null
 }
 
-/** DOM attributes for a prompt field: English text gets lang="en", no autocorrect, no spell check. */
-export function englishFieldProps(text: string, fallback: 'en' | null = null) {
+/**
+ * DOM attributes for a prompt field: English text gets lang="en", no autocorrect, no spell check;
+ * German text gets lang="de"; when the language cannot be told, the field keeps the page's language.
+ */
+export function englishFieldProps(text: string, fallback: 'en' | null = null): { lang?: 'en' | 'de'; spellCheck?: false; autoCorrect?: 'off'; autoCapitalize?: 'off' } {
   const lang = promptLang(text) ?? fallback
-  return lang === 'en'
-    ? ({ lang: 'en', spellCheck: false, autoCorrect: 'off', autoCapitalize: 'off' } as const)
-    : ({ lang: 'de' } as const)
+  if (lang === 'en') return { lang: 'en', spellCheck: false, autoCorrect: 'off', autoCapitalize: 'off' }
+  if (lang === 'de') return { lang: 'de' }
+  return {}
 }

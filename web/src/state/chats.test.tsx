@@ -157,7 +157,7 @@ describe('useChats: answer stream', () => {
     await vi.waitFor(() => expect(view.api.stream?.chatId).toBe('c1'))
     first.live.push(ev('thinking', { text: 'Hm. ' }, 'abc-1') + ev('token', { text: 'Eins ' }, 'abc-2') + ev('token', { text: 'zwei ' }, 'abc-3'))
     await vi.waitFor(() => expect(lastMessage(view.api)?.content).toBe('Eins zwei '))
-    first.live.fail() // Mac schläft ein, Verbindung weg
+    first.live.fail() // the Mac falls asleep, the connection drops
 
     await vi.waitFor(() => expect(srv.calls).toContain('GET /api/chats/c1/stream?after=3&run=abc'))
     // the stream state survives the drop: Stop stays available

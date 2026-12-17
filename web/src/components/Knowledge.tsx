@@ -4,15 +4,16 @@ import { api } from '../api/client'
 import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, KnowledgeStatus, Settings, SettingsPatch, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
 import { integer } from '../lib/format'
-import { passagePlace } from '../lib/wissenLinks'
-import { RowState, Section, Switch } from './Einstellungen'
+import { passagePlace } from '../lib/knowledgeLinks'
+import { t as translate, useT } from '../i18n'
+import { RowState, Section, Switch } from './Settings'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, copyText, cx, useToast, useToastHost } from './ui'
 
-/* ---------- "Wissen" in the chat composer ---------- */
+/* ---------- "Knowledge" in the chat composer ---------- */
 
 const KNOWLEDGE_KEY = 'studio.wissen'
 
-/** The composer's "Wissen" chip: remembered in this browser, like Denken. */
+/** The composer's "Knowledge" chip: remembered in this browser, like Think. */
 export function useKnowledgeToggle(): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(() => {
     try {
@@ -34,14 +35,15 @@ export function useKnowledgeToggle(): [boolean, (on: boolean) => void] {
 
 /** Shown once at least one folder is shared (the chip makes no sense before). */
 export function KnowledgeChip({ on, onToggle, status }: { on: boolean; onToggle: (on: boolean) => void; status: KnowledgeStatus }) {
+  const t = useT()
   const empty = status.chunks === 0
   const title = empty
-    ? 'Deine Ordner sind noch nicht indiziert; Cloudfree Studio macht das, wenn der Mac nichts anderes rechnet.'
-    : `Sucht in deinen freigegebenen Ordnern (${integer(status.files)} ${status.files === 1 ? 'Datei' : 'Dateien'}) passende Stellen und gibt sie Qwen mit. Qwen nennt sie als [W1] …`
+    ? t('chat.knowledge.chipTitleEmpty')
+    : t('chat.knowledge.chipTitle', { files: t('chat.knowledge.files', { count: status.files }) })
   return (
     <button type="button" className={cx('chip', on && 'is-on')} aria-pressed={on} onClick={() => onToggle(!on)} title={title}>
       <BookOpenText width={15} height={15} strokeWidth={1.75} aria-hidden />
-      <span className="chip-label">Wissen</span>
+      <span className="chip-label">{t('chat.knowledge.chip')}</span>
     </button>
   )
 }
@@ -53,7 +55,7 @@ export function sourceName(p: KnowledgePassage): string {
   return `${p.name}${place ? `, ${place}` : ''}`
 }
 
-/** "3 Fundstellen aus deinen Ordnern" under the question; open lists them, a row opens the passage. */
+/** "3 sources from your folders" under the question; open lists them, a row opens the passage. */
 export function MessageSources({
   passages,
   hint,
@@ -63,13 +65,14 @@ export function MessageSources({
   hint?: string | null
   onOpen: (p: KnowledgePassage) => void
 }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const listId = useId()
   if (!passages.length) {
     return (
       <p className="msg-sources__hint">
         <BookOpenText width={13} height={13} strokeWidth={1.75} aria-hidden />
-        {hint || 'In deinen Ordnern stand nichts Passendes.'}
+        {hint || t('chat.knowledge.sourcesNone')}
       </p>
     )
   }
@@ -78,7 +81,7 @@ export function MessageSources({
     <div className="msg-sources">
       <button type="button" className="msg-sources__toggle" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)}>
         <BookOpenText width={14} height={14} strokeWidth={1.75} aria-hidden />
-        {n === 1 ? '1 Fundstelle' : `${integer(n)} Fundstellen`} aus deinen Ordnern
+        {t('chat.knowledge.sourcesToggle', { count: n })}
         <ChevronDown className={cx('msg-sources__chev', open && 'is-open')} width={14} height={14} strokeWidth={1.75} aria-hidden />
       </button>
       {open && (
@@ -102,6 +105,7 @@ export function MessageSources({
 
 /** The passage as Qwen got it, with where it lives on the Mac. */
 export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage | null; onClose: () => void }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const [copied, setCopied] = useState(false)
@@ -136,7 +140,7 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
             <h2 id={titleId} className="ci-dialog__title">
               <span className="ps-dialog__n">W{passage.n}</span> {sourceName(passage)}
             </h2>
-            <IconButton label="Schließen" onClick={onClose} autoFocus>
+            <IconButton label={t('common.action.close')} onClick={onClose} autoFocus>
               <X width={18} height={18} aria-hidden />
             </IconButton>
           </header>
@@ -150,11 +154,11 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
               }}
             >
               {copied ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
-              {copied ? 'Pfad kopiert' : 'Pfad kopieren'}
+              {copied ? t('chat.knowledge.pathCopied') : t('chat.knowledge.copyPath')}
             </button>
           </p>
           <div className="ps-dialog__text">{passage.text}</div>
-          <p className="ci-dialog__note">Diesen Auszug hat Qwen zur Frage bekommen. Die Datei selbst bleibt, wo sie ist.</p>
+          <p className="ci-dialog__note">{t('chat.knowledge.passageNote')}</p>
         </div>
       )}
     </dialog>
@@ -165,44 +169,52 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
 
 function describeLine(s: DescribeStatus | undefined): string {
   if (!s) return ''
-  const count = s.total ? `${integer(s.described)} von ${integer(s.total)} Bildern beschrieben` : 'Noch keine Bilder'
+  const count = s.total
+    ? translate('chat.knowledge.describedCount', { done: integer(s.described), total: integer(s.total) })
+    : translate('chat.knowledge.noImages')
   switch (s.state) {
     case 'fehlt':
-      return 'Das Helfer-Modell mit Bildverständnis fehlt (modelle/Qwen3.5-4B-4bit).'
+      return translate('chat.knowledge.describeMissing')
     case 'aus':
-      return `Pausiert · ${count}`
+      return translate('chat.knowledge.paused', { count })
     case 'arbeitet':
-      return `Beschreibt ${s.current ?? 'ein Bild'} · ${count}`
+      return translate('chat.knowledge.describing', { name: s.current ?? translate('chat.knowledge.anImage'), count })
     case 'wartet':
-      return `${count} · wartet: ${s.reason ?? 'Leerlauf'}`
+      return translate('chat.knowledge.waiting', { count, reason: s.reason ?? translate('chat.knowledge.idleReason') })
     default:
-      return s.total === 1 ? 'Das Bild ist beschrieben.' : s.total ? `Alle ${integer(s.total)} Bilder beschrieben.` : count
+      return s.total === 1
+        ? translate('chat.knowledge.describedOne')
+        : s.total
+          ? translate('chat.knowledge.describedAll', { count: s.total })
+          : count
   }
 }
 
+/** The index status line: a few parts joined with " · " (each part a whole phrase). */
 function knowledgeLine(s: KnowledgeStatus | undefined): string {
   if (!s) return ''
-  const files = `${countText(s.files, 'Datei', 'Dateien')} · ${countText(s.chunks, 'Abschnitt', 'Abschnitte')}`
-  const pending = s.pending ? ` · noch ${integer(s.pending)} ${s.pending === 1 ? 'Datei' : 'Dateien'}` : ''
+  const files = `${translate('chat.knowledge.files', { count: s.files })} · ${translate('chat.knowledge.sections', { count: s.chunks })}`
+  const pending = s.pending ? translate('chat.knowledge.pending', { files: translate('chat.knowledge.files', { count: s.pending }) }) : null
+  const join = (...parts: (string | null)[]) => parts.filter(Boolean).join(' · ')
   switch (s.state) {
     case 'fehlt':
-      return 'Das Embedding-Modell fehlt (modelle/Qwen3-Embedding-0.6B-8bit).'
+      return translate('chat.knowledge.indexMissing')
     case 'leer':
-      return 'Noch kein Ordner freigegeben.'
+      return translate('chat.knowledge.indexEmpty')
     case 'aus':
-      return `Pausiert · ${files}${pending}`
+      return join(translate('chat.knowledge.pausedShort'), files, pending)
     case 'prueft':
-      return `Sieht die Ordner durch … · ${files}`
+      return join(translate('chat.knowledge.checking'), files)
     case 'arbeitet':
-      return `Liest ${s.current ?? 'eine Datei'} · ${files}${pending}`
+      return join(translate('chat.knowledge.reading', { name: s.current ?? translate('chat.knowledge.aFile') }), files, pending)
     case 'wartet':
-      return `${files}${pending} · wartet: ${s.reason ?? 'Leerlauf'}`
+      return join(files, pending, translate('chat.knowledge.waitingShort', { reason: s.reason ?? translate('chat.knowledge.idleReason') }))
     default:
-      return `Aktuell · ${files}`
+      return join(translate('chat.knowledge.current'), files)
   }
 }
 
-/** "Wissen": descriptions in idle time, shared folders, a probe search. */
+/** "Knowledge": descriptions in idle time, shared folders, a probe search. */
 export function KnowledgeSection({
   settings,
   save,
@@ -214,6 +226,7 @@ export function KnowledgeSection({
 }) {
   const { status, connection } = useStudio()
   const toast = useToast()
+  const t = useT()
   const idle = status?.leerlauf
   const [data, setData] = useState<KnowledgeOverview | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -256,15 +269,14 @@ export function KnowledgeSection({
   const wissen = idle?.wissen ?? data?.status
 
   return (
-    <Section title="Wissen">
+    <Section title={t('chat.knowledge.title')}>
       <div className="set-row">
         <div className="set-row__text">
           <span className="set-row__label" id={`${describeId}-l`}>
-            Bilder beschreiben
+            {t('chat.knowledge.describeLabel')}
           </span>
           <p className="set-row__hint" id={`${describeId}-h`}>
-            Im Leerlauf schreibt Qwen3.5 4B zu jedem Bild eine kurze deutsche Beschreibung und Schlagwörter. Die Galerie-Suche findet
-            Bilder dann auch auf Deutsch.
+            {t('chat.knowledge.describeHint')}
           </p>
           <p className={cx('set-row__status', idle?.beschreiben.state === 'arbeitet' && 'is-busy')}>{describeLine(idle?.beschreiben)}</p>
         </div>
@@ -284,11 +296,10 @@ export function KnowledgeSection({
       <div className="set-row">
         <div className="set-row__text">
           <span className="set-row__label" id={`${indexId}-l`}>
-            Ordner indizieren
+            {t('chat.knowledge.indexLabel')}
           </span>
           <p className="set-row__hint" id={`${indexId}-h`}>
-            Cloudfree Studio liest PDF, TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt Qwen die passenden Stellen und nennt sie
-            als Quelle. Gerechnet wird nur im Leerlauf und am Netzteil; nichts verlässt den Mac.
+            {t('chat.knowledge.indexHint')}
           </p>
           <p className={cx('set-row__status', wissen?.state === 'arbeitet' && 'is-busy')}>{knowledgeLine(wissen)}</p>
         </div>
@@ -307,7 +318,7 @@ export function KnowledgeSection({
 
       <div className="set-row set-row--stack">
         <div className="kn-head">
-          <span className="set-row__label">Freigegebene Ordner</span>
+          <span className="set-row__label">{t('chat.knowledge.folders')}</span>
           <span className="kn-head__actions">
             {folders.length > 0 && (
               <button
@@ -316,25 +327,25 @@ export function KnowledgeSection({
                 onClick={async () => {
                   try {
                     await api.reindexKnowledge()
-                    toast('Cloudfree Studio sieht die Ordner im nächsten Leerlauf neu durch.')
+                    toast(t('chat.knowledge.rescanToast'))
                   } catch (err) {
                     toast(errorText(err), 'error')
                   }
                 }}
               >
                 <RefreshCw width={14} height={14} strokeWidth={1.75} aria-hidden />
-                Neu durchsehen
+                {t('chat.knowledge.rescan')}
               </button>
             )}
             <button ref={addRef} type="button" className="btn btn--secondary btn--sm" onClick={() => setPicker(true)} disabled={connection === 'offline'}>
               <FolderPlus width={15} height={15} strokeWidth={1.75} aria-hidden />
-              Ordner hinzufügen …
+              {t('chat.knowledge.addFolder')}
             </button>
           </span>
         </div>
-        {loadError && !data && <ErrorNote onRetry={() => void load()}>Ordner nicht geladen. {loadError}</ErrorNote>}
+        {loadError && !data && <ErrorNote onRetry={() => void load()}>{t('chat.knowledge.loadFailed', { error: loadError })}</ErrorNote>}
         {data && folders.length === 0 && (
-          <p className="kn-empty">Noch kein Ordner. Cloudfree Studio liest nur, was du hier freigibst, und nur in deinem Benutzerordner.</p>
+          <p className="kn-empty">{t('chat.knowledge.noFolders')}</p>
         )}
         {folders.length > 0 && (
           <ul className="kn-folders">
@@ -349,16 +360,16 @@ export function KnowledgeSection({
                     {f.anzeige ?? homeShort(f.pfad)}
                   </span>
                   {f.fehlt ? (
-                    <span className="kn-folder__meta is-warn">Gerade nicht da (z. B. externe Platte). Der Index bleibt.</span>
+                    <span className="kn-folder__meta is-warn">{t('chat.knowledge.away')}</span>
                   ) : (
                     <span className="kn-folder__meta">
-                      {countText(f.dateien, 'Datei', 'Dateien')} · {countText(f.abschnitte, 'Abschnitt', 'Abschnitte')}
-                      {f.fehler > 0 && <span className="is-warn"> · {integer(f.fehler)} nicht lesbar</span>}
+                      {t('chat.knowledge.files', { count: f.dateien })} · {t('chat.knowledge.sections', { count: f.abschnitte })}
+                      {f.fehler > 0 && <span className="is-warn"> · {t('chat.knowledge.unreadableCount', { count: f.fehler })}</span>}
                     </span>
                   )}
                 </span>
                 <IconButton
-                  label={`Freigabe für ${f.name} entfernen`}
+                  label={t('chat.knowledge.removeLabel', { name: f.name })}
                   size="sm"
                   onClick={() => {
                     setRemoveError(null)
@@ -375,7 +386,7 @@ export function KnowledgeSection({
           <div className="kn-errors">
             <button type="button" className="link-btn link-btn--muted" aria-expanded={errorsOpen} aria-controls={errorsId} onClick={() => setErrorsOpen((o) => !o)}>
               <ChevronRight className={cx('kn-errors__chev', errorsOpen && 'is-open')} width={14} height={14} strokeWidth={1.75} aria-hidden />
-              {errors.length === 1 ? '1 Datei' : `${integer(errors.length)} Dateien`} nicht lesbar
+              {t('chat.knowledge.errorsToggle', { count: errors.length })}
             </button>
             {errorsOpen && (
               <ul className="kn-errors__list" id={errorsId}>
@@ -401,15 +412,15 @@ export function KnowledgeSection({
         onAdded={(f) => {
           setPicker(false)
           void load()
-          toast(`${f.name} freigegeben. Cloudfree Studio liest den Ordner, wenn der Mac nichts anderes rechnet.`)
+          toast(t('chat.knowledge.added', { name: f.name }))
           requestAnimationFrame(() => addRef.current?.focus())
         }}
         shortcuts={data?.schnellwahl ?? []}
       />
       <ConfirmDialog
         open={!!removing}
-        title={removing ? `${removing.name} aus dem Wissen nehmen?` : ''}
-        confirmLabel="Freigabe entfernen"
+        title={removing ? t('chat.knowledge.removeTitle', { name: removing.name }) : ''}
+        confirmLabel={t('chat.knowledge.removeConfirm')}
         danger
         busy={removeBusy}
         error={removeError}
@@ -422,7 +433,7 @@ export function KnowledgeSection({
           setRemoveBusy(true)
           try {
             await api.removeKnowledgeFolder(removing.id)
-            toast(`${removing.name} ist nicht mehr freigegeben.`)
+            toast(t('chat.knowledge.removed', { name: removing.name }))
             setRemoving(null)
             void load()
             requestAnimationFrame(() => addRef.current?.focus())
@@ -433,14 +444,10 @@ export function KnowledgeSection({
           }
         }}
       >
-        <p>Deine Dateien bleiben, wie sie sind. Cloudfree Studio vergisst nur seinen Index für diesen Ordner und nutzt ihn im Chat nicht mehr.</p>
+        <p>{t('chat.knowledge.removeBody')}</p>
       </ConfirmDialog>
     </Section>
   )
-}
-
-function countText(n: number, one: string, many: string): string {
-  return `${integer(n)} ${n === 1 ? one : many}`
 }
 
 function homeShort(path: string): string {
@@ -450,6 +457,7 @@ function homeShort(path: string): string {
 
 /** Try a question: shows what Qwen would get (and proves the index works). */
 function ProbeRow() {
+  const t = useT()
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [hits, setHits] = useState<KnowledgePassage[] | null>(null)
@@ -474,10 +482,10 @@ function ProbeRow() {
     <div className="set-row set-row--stack">
       <div className="set-row__text">
         <label className="set-row__label" htmlFor={id}>
-          Frage ausprobieren
+          {t('chat.knowledge.probeLabel')}
         </label>
         <p className="set-row__hint" id={`${id}-h`}>
-          Zeigt, welche Stellen Qwen zu dieser Frage bekäme. Es antwortet nichts.
+          {t('chat.knowledge.probeHint')}
         </p>
       </div>
       <form
@@ -492,20 +500,20 @@ function ProbeRow() {
           className="input kn-probe__input"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="z. B. Wie hoch ist die Kaution?"
+          placeholder={t('chat.knowledge.probePlaceholder')}
           aria-describedby={`${id}-h`}
           maxLength={2000}
         />
         <button type="submit" className="btn btn--secondary" disabled={!q.trim() || busy}>
           {busy ? <Spinner size={14} /> : <Search width={15} height={15} strokeWidth={1.75} aria-hidden />}
-          Suchen
+          {t('common.action.search')}
         </button>
       </form>
       {error && <ErrorNote>{error}</ErrorNote>}
       <p className="sr-only" role="status">
-        {hits == null ? '' : hits.length ? `${hits.length} Fundstellen` : 'Keine passende Stelle gefunden'}
+        {hits == null ? '' : hits.length ? t('chat.knowledge.probeFound', { count: hits.length }) : t('chat.knowledge.probeNone')}
       </p>
-      {hits && hits.length === 0 && <p className="kn-empty">Keine passende Stelle gefunden.</p>}
+      {hits && hits.length === 0 && <p className="kn-empty">{t('chat.knowledge.probeNone')}</p>}
       {hits && hits.length > 0 && (
         <ol className="msg-sources__list kn-probe__hits">
           {hits.map((p) => (
@@ -541,6 +549,7 @@ function FolderPicker({
   onAdded: (f: KnowledgeFolder) => void
   shortcuts: { name: string; pfad: string }[]
 }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const listRef = useRef<HTMLUListElement>(null)
@@ -612,14 +621,14 @@ function FolderPicker({
       <div className="fp-dialog__box">
         <header className="ci-dialog__head">
           <h2 id={titleId} className="ci-dialog__title">
-            Ordner freigeben
+            {t('chat.knowledge.pickerTitle')}
           </h2>
-          <IconButton label="Schließen" onClick={onClose}>
+          <IconButton label={t('common.action.close')} onClick={onClose}>
             <X width={18} height={18} aria-hidden />
           </IconButton>
         </header>
         {shortcuts.length > 0 && (
-          <div className="fp-shortcuts" role="group" aria-label="Schnellwahl">
+          <div className="fp-shortcuts" role="group" aria-label={t('chat.knowledge.shortcuts')}>
             {shortcuts.map((s) => (
               <button
                 key={s.pfad}
@@ -634,7 +643,7 @@ function FolderPicker({
         )}
         <div className="fp-where">
           <IconButton
-            label="Übergeordneter Ordner"
+            label={t('chat.knowledge.parent')}
             size="sm"
             disabled={!listing?.eltern || loading}
             onClick={() => listing?.eltern && void go(listing.eltern, true)}
@@ -644,9 +653,9 @@ function FolderPicker({
           <span className="fp-where__path" aria-live="polite">
             {listing?.anzeige ?? '~'}
           </span>
-          {loading && <Spinner size={14} label="Lädt" />}
+          {loading && <Spinner size={14} label={t('chat.knowledge.pickerLoading')} />}
         </div>
-        <ul className="fp-list" ref={listRef} aria-label={`Ordner in ${listing?.name ?? 'deinem Benutzerordner'}`} aria-busy={loading}>
+        <ul className="fp-list" ref={listRef} aria-label={t('chat.knowledge.listLabel', { name: listing?.name ?? t('chat.knowledge.homeFolder') })} aria-busy={loading}>
           {listing?.ordner.map((o) => (
             <li key={o.pfad}>
               <button type="button" className="fp-item" onClick={() => void go(o.pfad, true)}>
@@ -656,24 +665,24 @@ function FolderPicker({
               </button>
             </li>
           ))}
-          {listing && listing.ordner.length === 0 && <li className="fp-empty">Keine Unterordner.</li>}
-          {listing && listing.mehr > 0 && <li className="fp-empty">… und {integer(listing.mehr)} weitere</li>}
+          {listing && listing.ordner.length === 0 && <li className="fp-empty">{t('chat.knowledge.noSubfolders')}</li>}
+          {listing && listing.mehr > 0 && <li className="fp-empty">{t('chat.knowledge.more', { count: listing.mehr })}</li>}
         </ul>
         {error && <ErrorNote>{error}</ErrorNote>}
         <p className="ci-dialog__note">
           {listing && !listing.waehlbar
             ? listing.eltern == null
-              ? 'Den ganzen Benutzerordner gibt Cloudfree Studio nicht frei. Öffne einen Ordner darin.'
-              : 'Diesen Ordner gibt Cloudfree Studio nicht frei (versteckt, Systemdaten oder eigene Daten von Cloudfree Studio).'
-            : 'Cloudfree Studio liest PDF, TXT und Markdown darin, auch in Unterordnern, aber keine versteckten Dateien.'}
+              ? t('chat.knowledge.homeNotAllowed')
+              : t('chat.knowledge.notAllowed')
+            : t('chat.knowledge.readsHint')}
         </p>
         <div className="confirm__actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>
-            Abbrechen
+            {t('common.action.cancel')}
           </button>
           <button type="button" className="btn btn--primary" onClick={() => void add()} disabled={!listing?.waehlbar || adding || loading}>
             {adding && <Spinner size={14} />}
-            {listing && listing.waehlbar ? `„${listing.name}“ freigeben` : 'Diesen Ordner freigeben'}
+            {listing && listing.waehlbar ? t('chat.knowledge.shareNamed', { name: listing.name }) : t('chat.knowledge.shareThis')}
           </button>
         </div>
       </div>
@@ -681,13 +690,14 @@ function FolderPicker({
   )
 }
 
-/* ---------- viewer: the image's German description ---------- */
+/* ---------- viewer: the image's description ---------- */
 
 export function ImageDescription({ img }: { img: StudioImage }) {
   const { status } = useStudio()
   const toast = useToast()
+  const t = useT()
   const [busy, setBusy] = useState(false)
-  /** Inline "Beschreibung verwerfen?": there is no way back once it is gone. */
+  /** Inline "Discard description?": there is no way back once it is gone. */
   const [asking, setAsking] = useState(false)
   const blockRef = useRef<HTMLDivElement>(null)
   const describe = status?.leerlauf?.beschreiben
@@ -699,12 +709,10 @@ export function ImageDescription({ img }: { img: StudioImage }) {
     return (
       <div className="viewer__block viewer__desc" ref={blockRef}>
         <span className="viewer__label" tabIndex={-1}>
-          Beschreibung
+          {t('chat.knowledge.description')}
         </span>
         <p className="viewer__desc-none">
-          {describe.enabled
-            ? 'Noch keine. Cloudfree Studio schreibt sie, wenn der Mac nichts anderes rechnet.'
-            : 'Noch keine. Bilder beschreiben ist in den Einstellungen pausiert.'}
+          {describe.enabled ? t('chat.knowledge.descNoneWillWrite') : t('chat.knowledge.descNonePaused')}
         </p>
       </div>
     )
@@ -714,7 +722,7 @@ export function ImageDescription({ img }: { img: StudioImage }) {
     try {
       await api.forgetDescription(img.id)
       setAsking(false)
-      toast('Beschreibung verworfen. Cloudfree Studio schreibt eine neue, sobald der Mac frei ist.')
+      toast(t('chat.knowledge.descDiscarded'))
       focusLabel()
     } catch (err) {
       toast(errorText(err), 'error')
@@ -726,15 +734,15 @@ export function ImageDescription({ img }: { img: StudioImage }) {
     <div className="viewer__block viewer__desc" ref={blockRef}>
       <div className="viewer__label-row">
         <span className="viewer__label" tabIndex={-1}>
-          Beschreibung
+          {t('chat.knowledge.description')}
         </span>
-        {/* only when Studio will actually write a new one (Bilder beschreiben is on) */}
+        {/* only when Studio will actually write a new one (Describe images is on) */}
         {describe?.enabled &&
           (asking ? (
             <div
               className="cs-row__confirm"
               role="group"
-              aria-label="Beschreibung verwerfen"
+              aria-label={t('chat.knowledge.descDiscardGroup')}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   e.preventDefault()
@@ -744,7 +752,7 @@ export function ImageDescription({ img }: { img: StudioImage }) {
                 }
               }}
             >
-              <span className="cs-row__ask">Beschreibung verwerfen?</span>
+              <span className="cs-row__ask">{t('chat.knowledge.descDiscardAsk')}</span>
               <button
                 type="button"
                 className="btn btn--ghost btn--xs"
@@ -754,31 +762,31 @@ export function ImageDescription({ img }: { img: StudioImage }) {
                   focusLabel()
                 }}
               >
-                Nein
+                {t('common.action.no')}
               </button>
               <button type="button" className="btn btn--danger btn--xs" disabled={busy} onClick={() => void forget()}>
                 {busy && <Spinner size={12} />}
-                Ja, verwerfen
+                {t('chat.knowledge.descYesDiscard')}
               </button>
             </div>
           ) : (
             <button
               type="button"
               className="link-btn link-btn--muted"
-              title="Beschreibung verwerfen; Cloudfree Studio schreibt im nächsten Leerlauf eine neue"
+              title={t('chat.knowledge.descRewriteTitle')}
               onClick={() => setAsking(true)}
             >
               <RefreshCw width={12} height={12} aria-hidden />
-              Neu schreiben lassen
+              {t('chat.knowledge.descRewrite')}
             </button>
           ))}
       </div>
       <p className="viewer__desc-text">{img.beschreibung}</p>
       {!!img.tags?.length && (
-        <ul className="viewer__tags" aria-label="Schlagwörter">
-          {img.tags.map((t) => (
-            <li key={t} className="viewer__tag">
-              {t}
+        <ul className="viewer__tags" aria-label={t('chat.knowledge.tags')}>
+          {img.tags.map((tag) => (
+            <li key={tag} className="viewer__tag">
+              {tag}
             </li>
           ))}
         </ul>

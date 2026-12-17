@@ -1,5 +1,5 @@
 /* Cloudfree Studio design tokens. Own world: a bright white ground (#ffffff), a warm off-white
-   sidebar, graphite ink and primary buttons (#1c1c1e), warm hairlines, one Signalblau accent
+   sidebar, graphite ink and primary buttons (#1c1c1e), warm hairlines, one signal blue accent
    (#2f6bff) for focus, selection and progress; emerald ready, amber waiting, red errors.
    Always light, whatever the system appearance is (owner's decision, 2026-12-15). */
 
@@ -59,11 +59,11 @@
   --dur: 200ms;
   --dur-slow: 420ms;
 
-  /* Palette (2026-12-16): Primär Graphit #1c1c1e, Sekundär Weiß #ffffff (strahlender Grund, auf Wunsch des Nutzers
-     statt Papier #f4f3ef – Papier lebt im App-Icon weiter), Akzent Signalblau #2f6bff.
+  /* Palette (2026-12-16): primary graphite #1c1c1e, secondary white #ffffff (a bright ground, at the owner's request
+     instead of paper #f4f3ef; paper lives on in the app icon), accent signal blue #2f6bff.
      Contrast ratios below are WCAG 2.x, measured against the surfaces they sit on. */
 
-  /* Sekundär: a bright white ground; the steps above it are warm-neutral greys, never slate */
+  /* Secondary: a bright white ground; the steps above it are warm-neutral greys, never slate */
   --bg: #ffffff;
   /* the sidebar sits one quiet step off the white */
   --bg-side: #f7f7f5;
@@ -78,7 +78,7 @@
   /* outline of an off control (switch, field): 3.5:1 on the sidebar, 3.75:1 on paper, 4.2:1 on white */
   --line-control: #7f7c74;
 
-  /* Primär: graphite ink. --ink 15.3:1 on paper, --ink-2 10.4:1 */
+  /* Primary: graphite ink. --ink 15.3:1 on paper, --ink-2 10.4:1 */
   --ink: #1c1c1e;
   --ink-2: #3a3936;
   /* warm graphite for secondary text: 6.2:1 on paper, 5.3:1 on hover, 4.8:1 on selected, 6.9:1 on white */
@@ -87,14 +87,14 @@
   --ink-4: #9a978f;
   --placeholder: #5c5a55;
 
-  /* Primär as action: the main buttons (Senden, Generieren, primary dialog buttons) and the mark */
+  /* Primary as action: the main buttons (Send, Generate, primary dialog buttons) and the mark */
   --primary: #1c1c1e;
   --primary-hover: #2e2e31;
   --primary-press: #000000;
   /* 17:1 on graphite, 4.8:1 on the error red of the danger button */
   --on-primary: #ffffff;
 
-  /* Akzent: Signalblau, used sparingly (~10 %): focus, selection, active states, progress, links.
+  /* Accent: signal blue, used sparingly (~10 %): focus, selection, active states, progress, links.
      As a fill or outline it clears 3:1 everywhere it sits (4.05:1 on paper, 3.8:1 on the sidebar).
      Blue text uses --accent-ink (6.1:1 on paper, 6.8:1 on white, 4.8:1 on selected, 5.3:1 on accent-soft-2). */
   --accent: #2f6bff;
@@ -173,7 +173,7 @@
   --mark-ink: #1c1c1e;
 }
 
-/* macOS "Kontrast erhöhen": stronger hairlines and muted inks, same light look */
+/* macOS "Increase contrast": stronger hairlines and muted inks, same light look */
 @media (prefers-contrast: more) {
   :root {
     --line: #a8a49b;

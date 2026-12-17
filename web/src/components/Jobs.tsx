@@ -14,7 +14,6 @@ import {
   CLOCK_FROM_SECONDS,
   engineName,
   expectedSeconds,
-  integer,
   isActive,
   jobProgress,
   finishLine,
@@ -29,6 +28,7 @@ import {
 } from '../lib/format'
 import { promptLang } from '../lib/promptTools'
 import { ConfirmDialog, IconButton, Spinner, copyText, cx, useNow, useToast } from './ui'
+import { t, useT } from '../i18n'
 
 /** Active jobs split into running (incl. model handoff) and waiting, in queue order. */
 export function useActiveJobs() {
@@ -36,7 +36,7 @@ export function useActiveJobs() {
   const active = jobs.filter((t) => isActive(t.job))
   return {
     running: active.filter((t) => t.job.state !== 'wartet'),
-    // the server's order: normal jobs by their place (drag, "Als Nächstes"), "Später rechnen" last
+    // the server's order: normal jobs by their place (drag, "Next"), "Render later" last
     waiting: active.filter((t) => t.job.state === 'wartet').sort((a, b) => queueCompare(a.job, b.job)),
   }
 }
@@ -65,6 +65,7 @@ export function useJobProgress(tracked: TrackedJob): JobProgress {
  * a running Final asks first, because it may already hold minutes of work.
  */
 export function CancelJob({ job, className }: { job: Job; className?: string }) {
+  const t = useT()
   const { cancelJob } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -79,17 +80,17 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
     try {
       const result = await cancelJob(job.id)
       setConfirm(false)
-      if (!result || result.state === 'abgebrochen') toast(`${job.sheet} abgebrochen`)
-      else if (isActive(result)) toast(`${job.sheet}: Abbrechen dauert länger als erwartet.`, 'error')
-      else toast(`${job.sheet} war schon fertig.`)
+      if (!result || result.state === 'abgebrochen') toast(t('image.jobs.cancel.cancelled', { sheet: job.sheet }))
+      else if (isActive(result)) toast(t('image.jobs.cancel.slow', { sheet: job.sheet }), 'error')
+      else toast(t('image.jobs.cancel.alreadyDone', { sheet: job.sheet }))
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         // finished before the cancel took effect: not an error, the result stays
         setConfirm(false)
-        toast(`${job.sheet} war schon fertig.`)
+        toast(t('image.jobs.cancel.alreadyDone', { sheet: job.sheet }))
         return
       }
-      const text = `Abbrechen fehlgeschlagen: ${errorText(err)}`
+      const text = t('image.jobs.cancel.failed', { error: errorText(err) })
       if (confirm) setError(text)
       else toast(text, 'error')
     } finally {
@@ -97,7 +98,7 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
     }
   }
 
-  const label = `${job.sheet} abbrechen`
+  const label = t('image.jobs.cancel.label', { sheet: job.sheet })
   return (
     <>
       <IconButton
@@ -112,9 +113,9 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
       {needsConfirm && (
         <ConfirmDialog
           open={confirm}
-          title={`Final ${job.sheet} abbrechen?`}
-          confirmLabel="Final abbrechen"
-          cancelLabel="Weiterrechnen"
+          title={t('image.jobs.cancel.title', { sheet: job.sheet })}
+          confirmLabel={t('image.jobs.cancel.confirm')}
+          cancelLabel={t('image.jobs.cancel.keep')}
           danger
           busy={busy}
           error={error}
@@ -124,7 +125,7 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
           }}
           onConfirm={run}
         >
-          Die Bild-Engine hört sofort auf. Was bisher gerechnet wurde, wird verworfen.
+          {t('image.jobs.cancel.text')}
         </ConfirmDialog>
       )}
     </>
@@ -144,7 +145,7 @@ function ProgressBar({ p, label, edge }: { p: JobProgress; label: string; edge?:
     <div
       className={cx('bar', edge && 'bar--edge')}
       role="progressbar"
-      aria-label={`${label}: ${p.estimated ? 'geschätzter ' : ''}Fortschritt`}
+      aria-label={t(p.estimated ? 'image.jobs.progress.estimated' : 'image.jobs.progress.plain', { label })}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={pct}
@@ -155,7 +156,7 @@ function ProgressBar({ p, label, edge }: { p: JobProgress; label: string; edge?:
   )
 }
 
-/* ---------- sidebar (Bild mode): one quiet row per running job, one for the queue ---------- */
+/* ---------- sidebar (Image mode): one quiet row per running job, one for the queue ---------- */
 
 function SideRunning({ tracked, onShow }: { tracked: TrackedJob; onShow: (id: string) => void }) {
   const { job } = tracked
@@ -168,7 +169,7 @@ function SideRunning({ tracked, onShow }: { tracked: TrackedJob; onShow: (id: st
         className="side-job"
         onClick={() => onShow(job.id)}
         title={shownPrompt(job)}
-        aria-label={`${job.sheet} ${PRESET_LABEL[job.preset]}: ${progressLine(p)}${left ? `, ${left}` : ''}${chipLine(job) ? `, ${chipLine(job)}` : ''}. Im Feed zeigen`}
+        aria-label={`${job.sheet} ${PRESET_LABEL[job.preset]}: ${progressLine(p)}${left ? `, ${left}` : ''}${chipLine(job) ? `, ${chipLine(job)}` : ''}${t('image.jobs.side.showInFeed')}`}
       >
         <span className="side-job__row">
           <span className="side-job__name">{shortPrompt(shownPrompt(job), 60)}</span>
@@ -186,23 +187,30 @@ function SideRunning({ tracked, onShow }: { tracked: TrackedJob; onShow: (id: st
 /** Compact time for tight rows: "· 14:32" for long runs, "· 0:42" for short ones. */
 function ShortLeft({ p }: { p: JobProgress }) {
   if (p.remaining == null || p.kind === 'saving' || p.overdue || p.remaining <= 0) return null
-  return p.remaining >= CLOCK_FROM_SECONDS ? <> · bis {clockAt(p.remaining)}</> : <> · {clock(p.remaining)}</>
+  return p.remaining >= CLOCK_FROM_SECONDS ? <>{t('image.jobs.side.until', { time: clockAt(p.remaining) })}</> : <> · {clock(p.remaining)}</>
 }
 
 export function SideJobs({ onShow }: { onShow: (id: string) => void }) {
+  const t = useT()
   const { running, waiting, allIn, now, paused } = useQueueSchedule()
   if (running.length === 0 && waiting.length === 0 && !paused) return null
-  const count = waiting.length === 1 ? '1 wartet' : `${integer(waiting.length)} warten`
-  const later = waiting.filter((t) => t.job.spaeter).length
-  const eta = paused ? 'pausiert' : allIn != null ? `bis ${clockAt(allIn, now)}` : later ? 'später' : null
+  const count = t('image.jobs.side.waiting', { count: waiting.length })
+  const later = waiting.filter((w) => w.job.spaeter).length
+  const eta = paused
+    ? t('image.jobs.side.paused')
+    : allIn != null
+      ? t('image.jobs.side.etaUntil', { time: clockAt(allIn, now) })
+      : later
+        ? t('image.jobs.side.later')
+        : null
   return (
     <section className="side-group" aria-labelledby="side-running">
       <h2 className="sidebar__label" id="side-running">
-        In Arbeit
+        {t('image.jobs.side.title')}
       </h2>
       <ul className="side-jobs">
-        {running.map((t) => (
-          <SideRunning key={t.job.id} tracked={t} onShow={onShow} />
+        {running.map((r) => (
+          <SideRunning key={r.job.id} tracked={r} onShow={onShow} />
         ))}
         {(waiting.length > 0 || paused) && (
           <li className="side-queue-row">
@@ -212,15 +220,16 @@ export function SideJobs({ onShow }: { onShow: (id: string) => void }) {
                 className="side-queue"
                 onClick={() => onShow(waiting[0].job.id)}
               >
-                {/* the name starts with the visible text ("2 warten pausiert"), for voice control too */}
+                {/* the name starts with the visible text ("2 waiting paused"), for voice control too */}
                 <span className="side-queue__label">{count}</span>
                 {eta && <span className={cx('side-queue__eta', paused && 'is-paused')}>{eta}</span>}
                 <span className="sr-only">
-                  {!paused && allIn != null ? `, alles fertig gegen ${clockAt(allIn, now)}` : ''}, im Feed zeigen
+                  {!paused && allIn != null ? t('image.jobs.side.allDoneAt', { time: clockAt(allIn, now) }) : ''}
+                  {t('image.jobs.side.showFeed')}
                 </span>
               </button>
             ) : (
-              <span className="side-queue side-queue--idle">Warteschlange pausiert</span>
+              <span className="side-queue side-queue--idle">{t('image.jobs.side.queuePaused')}</span>
             )}
             <QueuePauseButton compact />
           </li>
@@ -230,18 +239,19 @@ export function SideJobs({ onShow }: { onShow: (id: string) => void }) {
   )
 }
 
-/** "Pausieren" / "Fortsetzen" for the whole queue; the running job always finishes. */
+/** "Pause" / "Resume" for the whole queue; the running job always finishes. */
 export function QueuePauseButton({ compact }: { compact?: boolean }) {
+  const t = useT()
   const { status, setQueuePaused } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const paused = !!status?.queue?.paused
-  const label = paused ? 'Warteschlange fortsetzen' : 'Warteschlange pausieren'
+  const label = paused ? t('image.jobs.pause.resumeQueue') : t('image.jobs.pause.pauseQueue')
   const run = async () => {
     setBusy(true)
     try {
       await setQueuePaused(!paused)
-      toast(paused ? 'Warteschlange läuft weiter' : 'Warteschlange pausiert. Der laufende Auftrag rechnet zu Ende.')
+      toast(paused ? t('image.jobs.pause.resumed') : t('image.jobs.pause.paused'))
     } catch (err) {
       toast(errorText(err), 'error')
     } finally {
@@ -258,7 +268,7 @@ export function QueuePauseButton({ compact }: { compact?: boolean }) {
   return (
     <button type="button" className={cx('btn btn--secondary btn--xs queue-head__pause', paused && 'is-on')} disabled={busy} onClick={run}>
       {icon}
-      {paused ? 'Fortsetzen' : 'Pausieren'}
+      {paused ? t('image.jobs.pause.resume') : t('image.jobs.pause.pause')}
     </button>
   )
 }
@@ -272,6 +282,7 @@ function JobTag({ job }: { job: Job }) {
 }
 
 export function RunningTile({ tracked }: { tracked: TrackedJob }) {
+  const t = useT()
   const { job } = tracked
   const p = useJobProgress(tracked)
   const left = finishLine(p)
@@ -282,7 +293,11 @@ export function RunningTile({ tracked }: { tracked: TrackedJob }) {
   return (
     <div
       className={cx('tile tile--job', source && 'has-source')}
-      aria-label={`${job.sheet} in Arbeit${action ? ` (${action})` : ''}: ${shortPrompt(shownPrompt(job), 80)}`}
+      aria-label={
+        action
+          ? t('image.jobs.tile.workingAction', { sheet: job.sheet, action, prompt: shortPrompt(shownPrompt(job), 80) })
+          : t('image.jobs.tile.working', { sheet: job.sheet, prompt: shortPrompt(shownPrompt(job), 80) })
+      }
       role="group"
     >
       {source && <img className="tile__job-source" src={source} alt="" aria-hidden decoding="async" />}
@@ -305,7 +320,7 @@ export function RunningTile({ tracked }: { tracked: TrackedJob }) {
           {shownPrompt(job)}
         </p>
         {heat && (
-          <p className="tile__job-heat" title="Das lüfterlose Air drosselt unter Dauerlast. Die Restzeit rechnet damit.">
+          <p className="tile__job-heat" title={t('image.jobs.tile.heatTitle')}>
             {heat}
           </p>
         )}
@@ -349,6 +364,7 @@ export function WaitingRow({
   canNext?: boolean
   onNext?: (job: Job) => void
 }) {
+  const t = useT()
   const { status } = useStudio()
   const { job } = tracked
   const est = job.expected_seconds ?? expectedSeconds(job.preset, job.width, job.height, status)
@@ -356,37 +372,41 @@ export function WaitingRow({
   const engineDown = engine ? !engine.ready : false
   // short on purpose: the composer warning and the footer already say which engine and why
   const hold = job.hold_kind === 'nutzer' ? null : (job.hold ?? null)
-  const variant = job.group_index && job.group_size ? ` · ${job.storyboard_id ? 'Shot' : 'Variante'} ${job.group_index}/${job.group_size}` : ''
+  const variant =
+    job.group_index && job.group_size
+      ? ` · ${job.storyboard_id ? t('image.jobs.waiting.shot') : t('image.jobs.waiting.variant')} ${job.group_index}/${job.group_size}`
+      : ''
   const when =
-    finishIn != null && finishIn >= CLOCK_FROM_SECONDS ? `fertig gegen ${clockAt(finishIn)}` : `~${approx(est)}`
+    finishIn != null && finishIn >= CLOCK_FROM_SECONDS ? t('image.jobs.waiting.doneAt', { time: clockAt(finishIn) }) : `~${approx(est)}`
   const line = engineDown
-    ? 'Engine pausiert'
+    ? t('image.jobs.waiting.enginePaused')
     : paused || job.hold_kind === 'nutzer'
-      ? `Platz ${position} · pausiert`
+      ? t('image.jobs.waiting.placePaused', { n: position })
       : hold
         ? hold
         : job.note
           ? job.note
           : job.spaeter
-            ? 'Später rechnen'
-            : `Platz ${position} · ${when}${variant}`
+            ? t('image.jobs.waiting.later')
+            : `${t('image.jobs.waiting.place', { n: position, when })}${variant}`
   const waitTone = engineDown || !!job.note || (!!hold && job.hold_kind !== 'spaeter')
   return (
-    <div className="qrow" role="group" aria-label={`${job.sheet} wartet: ${shortPrompt(shownPrompt(job), 80)}`}>
+    <div className="qrow" role="group" aria-label={t('image.jobs.waiting.label', { sheet: job.sheet, prompt: shortPrompt(shownPrompt(job), 80) })}>
       {handle}
       <JobTag job={job} />
       <span className="qrow__body">
         <span className="qrow__prompt" title={shownPrompt(job)} lang={promptLang(shownPrompt(job)) ?? undefined}>
           {shownPrompt(job)}
         </span>
-        <span className={cx('qrow__meta', waitTone && 'qrow__meta--wait')} title={engineDown ? `${engineName(engine)} nicht bereit` : (hold ?? job.note ?? `${job.sheet} · ${line}`)}>
+        <span className={cx('qrow__meta', waitTone && 'qrow__meta--wait')} title={engineDown ? t('image.jobs.waiting.engineNotReady', { engine: engineName(engine) }) : (hold ?? job.note ?? `${job.sheet} · ${line}`)}
+        >
           <span className="qrow__sheet">{job.sheet}</span>
           <span className="qrow__line"> · {line}</span>
         </span>
       </span>
       {canNext && onNext && !tracked.optimistic && (
         <IconButton
-          label={`${job.sheet} als Nächstes rechnen`}
+          label={t('image.jobs.waiting.next', { sheet: job.sheet })}
           size="sm"
           className="qrow__next"
           onClick={() => onNext(job)}
@@ -412,11 +432,12 @@ export type QueueEntry = { tracked: TrackedJob; position: number }
 export const QUEUE_SHOWN = 3
 
 /**
- * The queue in the feed: a head line ("alles fertig gegen 14:51", Pausieren), the waiting rows
+ * The queue in the feed: a head line ("all done around 2:51 PM", Pause), the waiting rows
  * in the server's order, draggable by their grip (pointer or ↑/↓ on the grip), and
- * "Als Nächstes" per row. A long queue folds into one row for the rest.
+ * "Next" per row. A long queue folds into one row for the rest.
  */
 export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[]; open: boolean; onToggle: () => void }) {
+  const t = useT()
   const { reorderJobs, moveJobNext } = useStudio()
   const toast = useToast()
   const { finishIn, allIn, now, paused } = useQueueSchedule()
@@ -437,7 +458,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
     items: HTMLElement[]
     rects: DOMRect[]
   } | null>(null)
-  // only normal jobs move: "Später rechnen" always waits behind them
+  // only normal jobs move: "Render later" always waits behind them
   const movable = shown.filter((w) => !w.tracked.job.spaeter && !w.tracked.optimistic)
   const movableIds = movable.map((w) => w.tracked.job.id)
   const canDrag = movable.length > 1
@@ -456,17 +477,17 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
     try {
       await reorderJobs(ids)
       const n = ids.indexOf(moved) + 1
-      setSay(`${sheet} jetzt auf Platz ${Math.min(n, place)}`)
+      setSay(t('image.jobs.queue.nowAt', { sheet, n: Math.min(n, place) }))
     } catch (err) {
-      toast(`Umsortieren fehlgeschlagen: ${errorText(err)}`, 'error')
+      toast(t('image.jobs.queue.reorderFailed', { error: errorText(err) }), 'error')
     }
   }
 
   const next = async (job: Job) => {
     try {
       await moveJobNext(job.id)
-      setSay(`${job.sheet} kommt als Nächstes dran`)
-      toast(`${job.sheet} kommt als Nächstes dran`)
+      setSay(t('image.jobs.queue.nextUp', { sheet: job.sheet }))
+      toast(t('image.jobs.queue.nextUp', { sheet: job.sheet }))
     } catch (err) {
       toast(errorText(err), 'error')
     }
@@ -568,17 +589,17 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
   return (
     <div className={cx('queue', paused && 'is-paused')}>
       <div className="queue-head">
-        <h3 className="queue-head__title">Warteschlange</h3>
+        <h3 className="queue-head__title">{t('image.jobs.queue.title')}</h3>
         <span className="queue-head__eta">
           {paused
-            ? 'Pausiert · der laufende Auftrag rechnet zu Ende'
+            ? t('image.jobs.queue.paused')
             : allIn != null && waiting.length > 0
-              ? `alles fertig gegen ${clockAt(allIn, now)}`
+              ? t('image.jobs.queue.allDoneAt', { time: clockAt(allIn, now) })
               : null}
         </span>
         <QueuePauseButton />
       </div>
-      <ol className={cx('feed__queue', dragging && 'is-dragging')} aria-label="Warteschlange" ref={listRef}>
+      <ol className={cx('feed__queue', dragging && 'is-dragging')} aria-label={t('image.jobs.queue.title')} ref={listRef}>
         {shown.map((w) => {
           const id = w.tracked.job.id
           const draggable = canDrag && movableIds.includes(id)
@@ -603,9 +624,9 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
                       type="button"
                       className="qrow__grip"
                       data-grip={id}
-                      aria-label={`${w.tracked.job.sheet} verschieben, Platz ${w.position}`}
+                      aria-label={t('image.jobs.queue.move', { sheet: w.tracked.job.sheet, n: w.position })}
                       aria-describedby="queue-grip-hint"
-                      title="Ziehen oder mit ↑ ↓ verschieben"
+                      title={t('image.jobs.queue.moveTitle')}
                       onPointerDown={(e) => onDown(e, id)}
                       onPointerMove={onMove}
                       onPointerUp={onUp}
@@ -629,7 +650,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
       </ol>
       {/* visible while a grip has keyboard focus (CSS), always its description */}
       <p className="queue__hint" id="queue-grip-hint">
-        Mit Pfeil hoch und runter verschieben, fn und Pfeil links an den Anfang, fn und Pfeil rechts ans Ende.
+        {t('image.jobs.queue.hint')}
       </p>
       <p className="sr-only" role="status">
         {say}
@@ -639,19 +660,20 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
 }
 
 /**
- * "Später rechnen" for a waiting Final: it then starts only when nothing else waits, on
+ * "Render later" for a waiting Final: it then starts only when nothing else waits, on
  * power, after a cool-down. Pressed again, it goes back into the normal queue.
  */
 function LaterToggle({ job }: { job: Job }) {
+  const t = useT()
   const { setJobLater } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const on = !!job.spaeter
-  const label = on ? `${job.sheet} jetzt einreihen` : `${job.sheet} später rechnen (am Netzteil)`
+  const label = on ? t('image.jobs.later.queueNow', { sheet: job.sheet }) : t('image.jobs.later.renderLater', { sheet: job.sheet })
   return (
     <IconButton
       label={label}
-      title={on ? 'Wieder normal einreihen' : 'Später rechnen: am Netzteil, wenn nichts anderes wartet'}
+      title={on ? t('image.jobs.later.queueNowTitle') : t('image.jobs.later.renderLaterTitle')}
       size="sm"
       className={cx('qrow__later', on && 'is-on')}
       aria-pressed={on}
@@ -674,11 +696,12 @@ function LaterToggle({ job }: { job: Job }) {
 
 /** The rest of a long queue as one row: "17 weitere warten · ~1 h 20 min". */
 function QueueMore({ count, total, open, onToggle }: { count: number; total: number; open: boolean; onToggle: () => void }) {
+  const t = useT()
   return (
     <button type="button" className="qrow qrow--more" aria-expanded={open} onClick={onToggle}>
       <ChevronDown className="qrow__chev" width={15} height={15} strokeWidth={1.75} aria-hidden />
       <span className="qrow__more-label">
-        {open ? 'Weniger anzeigen' : `${integer(count)} ${count === 1 ? 'weiterer wartet' : 'weitere warten'}`}
+        {open ? t('image.jobs.queue.showLess') : t('image.jobs.queue.more', { count })}
       </span>
       {!open && total > 0 && <span className="qrow__more-eta">~{approx(total)}</span>}
     </button>
@@ -686,11 +709,12 @@ function QueueMore({ count, total, open, onToggle }: { count: number; total: num
 }
 
 export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
+  const t = useT()
   const { retryJob } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const [showError, setShowError] = useState(false)
-  const message = job.error || 'Die Bild-Engine hat kein Bild geliefert.'
+  const message = job.error || t('image.jobs.failed.noImage')
   // the message fills the tile and scrolls only when it does not fit: then the keyboard can scroll it too
   const msgRef = useRef<HTMLParagraphElement>(null)
   const [scrolls, setScrolls] = useState(false)
@@ -704,16 +728,16 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
     return () => ro.disconnect()
   }, [message])
   return (
-    <div className="tile tile--failed" role="group" aria-label={`${job.sheet} fehlgeschlagen`}>
+    <div className="tile tile--failed" role="group" aria-label={t('image.jobs.failed.label', { sheet: job.sheet })}>
       <div className="tile__job">
         <div className="tile__job-top">
           <span className="tile__failed-icon" aria-hidden>
             <CircleAlert width={15} height={15} />
           </span>
           <span className="tile__job-sheet tile__job-sheet--err">
-            <span>{job.sheet}</span> <span className="tile__job-err">fehlgeschlagen</span>
+            <span>{job.sheet}</span> <span className="tile__job-err">{t('image.jobs.failed.failed')}</span>
           </span>
-          <IconButton label={`Meldung zu ${job.sheet} ausblenden`} size="sm" onClick={onDismiss} className="tile__dismiss">
+          <IconButton label={t('image.jobs.failed.hide', { sheet: job.sheet })} size="sm" onClick={onDismiss} className="tile__dismiss">
             <X width={15} height={15} aria-hidden />
           </IconButton>
         </div>
@@ -723,7 +747,7 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
           title={message}
           tabIndex={scrolls ? 0 : undefined}
           role={scrolls ? 'region' : undefined}
-          aria-label={scrolls ? `Meldung zu ${job.sheet}` : undefined}
+          aria-label={scrolls ? t('image.jobs.failed.message', { sheet: job.sheet }) : undefined}
         >
           {message}
         </p>
@@ -732,36 +756,41 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
             type="button"
             className="btn btn--secondary btn--xs"
             disabled={busy}
-            title="Gleicher Prompt, gleicher Seed, gleiche Größe"
+            title={t('image.jobs.failed.retryTitle')}
             onClick={async () => {
               setBusy(true)
               try {
                 const again = await retryJob(job)
-                toast(`${again.sheet} · erneut in der Warteschlange`)
+                toast(t('image.jobs.failed.requeued', { sheet: again.sheet }))
                 onDismiss()
               } catch (err) {
-                toast(`Erneut starten fehlgeschlagen: ${errorText(err)}`, 'error')
+                toast(t('image.jobs.failed.retryFailed', { error: errorText(err) }), 'error')
               } finally {
                 setBusy(false)
               }
             }}
           >
             {busy ? <Spinner size={13} /> : <RotateCw width={13} height={13} aria-hidden />}
-            Erneut
+            {t('image.jobs.failed.retry')}
           </button>
-          <button type="button" className="link-btn tile__more" aria-label={`Meldung zu ${job.sheet}`} onClick={() => setShowError(true)}>
-            Meldung
+          <button
+            type="button"
+            className="link-btn tile__more"
+            aria-label={t('image.jobs.failed.message', { sheet: job.sheet })}
+            onClick={() => setShowError(true)}
+          >
+            {t('image.jobs.failed.show')}
           </button>
         </div>
       </div>
       <ConfirmDialog
         open={showError}
-        title={`${job.sheet} fehlgeschlagen`}
-        confirmLabel="Kopieren"
-        cancelLabel="Schließen"
+        title={t('image.jobs.failed.label', { sheet: job.sheet })}
+        confirmLabel={t('image.jobs.failed.copy')}
+        cancelLabel={t('image.jobs.failed.close')}
         onCancel={() => setShowError(false)}
         onConfirm={async () => {
-          if (await copyText(message)) toast('Meldung kopiert')
+          if (await copyText(message)) toast(t('image.jobs.failed.copied'))
         }}
       >
         <p className="confirm__message">{message}</p>

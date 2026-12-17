@@ -30,40 +30,42 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile } from '../api/types'
-import { BusyError, KNOWLEDGE_NOTE, PROFILE_LABELS, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
+import { BusyError, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
-import { approx, decimal, integer, loadingText } from '../lib/format'
-import { ChatSettings, type SettingsTab } from './ChatSettings'
+import { approx, decimal, loadingText } from '../lib/format'
+import { ChatSettings, profileLabel, type SettingsTab } from './ChatSettings'
 import { ChipMenu, ContextMeter, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, NoteSuggest, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
 import { Markdown } from './Markdown'
 import { ComposerDocs, DOC_ACCEPT, DocumentViewer, MessageDocs, useDocumentDrafts } from './ChatDocuments'
 import { ChatImageViewer, ComposerImages, IMAGE_ACCEPT, MessageImages, isImageFile, useImageDrafts } from './ChatImages'
-import { DictateChip } from './Diktat'
-import { KnowledgeChip, MessageSources, PassageDialog, sourceName, useKnowledgeToggle } from './Wissen'
+import { DictateChip } from './Dictation'
+import { KnowledgeChip, MessageSources, PassageDialog, sourceName, useKnowledgeToggle } from './Knowledge'
 import type { ChatImage } from '../api/types'
 import { CHAT_FOCUS_EVENT, highlightTerms, type ChatFocus } from '../lib/chatSearch'
 import { ModelPill } from './ModelPill'
-import { ChatAuftraege } from './Gross'
-import { ProjektTag, useActiveProjekt } from './Projekte'
-import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, MOD, PHONE_QUERY, Spinner, copyText, cx, useAnnounce, useMediaQuery, useNow, useToast, useToastClearance } from './ui'
+import { ChatAuftraege } from './BigIdeas'
+import { ProjektTag, useActiveProjekt } from './Projects'
+import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, modKey, useAnnounce, useMediaQuery, useNow, useToast, useToastClearance } from './ui'
 import { promptLang } from '../lib/promptTools'
+import { t as translate, useT, type MessageKey } from '../i18n'
 
 /** Stable empty list, so effects that depend on the messages do not re-run every render. */
 const NO_MESSAGES: UiMessage[] = []
 
-const SUGGESTIONS = [
-  { label: 'Bild-Prompt: Porträt bei Kerzenlicht', text: 'Schreib mir einen Bild-Prompt für ein ruhiges Porträt bei Kerzenlicht.' },
-  { label: 'Wie baut ein Diffusionsmodell ein Bild?', text: 'Erklär mir in drei Sätzen, wie ein Diffusionsmodell ein Bild aufbaut.' },
-  { label: 'Absage an den Vermieter', text: 'Hilf mir, eine höfliche Absage an einen Vermieter zu formulieren.' },
+/** Example prompts on the empty chat, in the UI language (keys: label, text). */
+const SUGGESTIONS: { label: MessageKey; text: MessageKey }[] = [
+  { label: 'chat.suggestion.portraitLabel', text: 'chat.suggestion.portraitText' },
+  { label: 'chat.suggestion.diffusionLabel', text: 'chat.suggestion.diffusionText' },
+  { label: 'chat.suggestion.landlordLabel', text: 'chat.suggestion.landlordText' },
 ]
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-const PROFILE_HINTS: Record<SamplerProfile, string> = {
-  praezise: 'Sachlich, wenig Zufall',
-  normal: 'Empfehlung von Qwen',
-  kreativ: 'Mehr Abwechslung',
+const PROFILE_HINTS: Record<SamplerProfile, MessageKey> = {
+  praezise: 'chat.profile.praeziseHint',
+  normal: 'chat.profile.normalHint',
+  kreativ: 'chat.profile.kreativHint',
 }
 
 interface Props {
@@ -73,13 +75,13 @@ interface Props {
   /** Phone drawer open (the menu button says so to the screen reader). */
   drawerOpen?: boolean
   showMenuButton: boolean
-  /** "Im Bild-Modus verwenden": put the helper's prompt into the image composer and switch. */
+  /** "Use in Image mode": put the helper's prompt into the image composer and switch. */
   onUsePrompt: (prompt: string) => void
   /** Shell's new chat: pushes /chat (keeps the old chat in history) and focuses the composer. */
   onNewChat: () => void
   composerFocus: number
   /**
-   * From the gallery ("Im Chat besprechen", "Bild prüfen lassen"): images for a new chat. With
+   * From the gallery ("Discuss in chat", "Critique image"): images for a new chat. With
    * `text` the message goes out right away (the critique), otherwise the images wait in the composer.
    */
   incoming?: { seq: number; images: ChatImage[]; text?: string | null } | null
@@ -88,6 +90,7 @@ interface Props {
 export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onNewChat, composerFocus, incoming }: Props) {
   const { connection, runPromptHelper, helper, chatHelper, status } = useStudio()
   const toast = useToast()
+  const t = useT()
   const compact = useMediaQuery(PHONE_QUERY)
   const coarse = useMediaQuery(COARSE_QUERY)
   const { active, activeId, activeSummary, stream } = chats
@@ -95,10 +98,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const [settings, setSettings] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'personas' })
   /** Own message being edited in place. */
   const [editing, setEditing] = useState<{ key: string; id: string; text: string } | null>(null)
-  /** "Merk dir das": the draft note under a turn (from "merk dir …" or the Merken action). */
+  /** "Remember this": the draft note under a turn (from "merk dir …"/"remember …" or the Remember action). */
   const [noteFor, setNoteFor] = useState<{ key: string; text: string } | null>(null)
   const [dismissedNotes, setDismissedNotes] = useState<Set<string>>(() => new Set())
-  /** "Erneut senden" in the middle of a chat replaces what follows: ask first. */
+  /** "Send again" in the middle of a chat replaces what follows: ask first. */
   const [confirmResend, setConfirmResend] = useState<{ id: string; content: string; after: number } | null>(null)
   const [text, setText] = useState('')
   const [sendError, setSendError] = useState<string | null>(null)
@@ -116,7 +119,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const images = useImageDrafts()
   const vision = !!status?.llm.vision
   const [shownImage, setShownImage] = useState<ChatImage | null>(null)
-  /** "Wissen": passages from your shared folders go with the question. */
+  /** "Knowledge": passages from your shared folders go with the question. */
   const [withKnowledge, setWithKnowledge] = useKnowledgeToggle()
   const knowledge = status?.leerlauf?.wissen
   const knowledgeOffered = !!knowledge?.available && knowledge.folders > 0
@@ -141,7 +144,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     chats
       .send(incoming.text, { kind: 'message', images: incoming.images })
       .then((ok) => {
-        if (!ok) toComposer('Qwen antwortet gerade woanders. Die Bildkritik liegt bereit; schick sie, sobald die Antwort da ist.')
+        if (!ok) toComposer(translate('chat.view.critiqueWaiting'))
       })
       .catch((err) => {
         toComposer()
@@ -150,7 +153,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   }, [incoming, activeId, chats, adoptImage])
   const fileRef = useRef<HTMLInputElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
-  // The bar is one row. When it would overflow (mic, Wissen, recording …), the style and persona
+  // The bar is one row. When it would overflow (mic, Knowledge, recording …), the style and persona
   // menus and the prompt helper fold into icon chips (`data-tight`), labels stay as aria-labels.
   // Still too wide after folding (extreme zoom), it wraps (`data-wrap`, not observed: no loop).
   useLayoutEffect(() => {
@@ -174,7 +177,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       frame = requestAnimationFrame(check)
     })
     resize.observe(bar)
-    // chips appear, vanish or change (mic recording, Wissen chip): measure again
+    // chips appear, vanish or change (mic recording, Knowledge chip): measure again
     const mutate = new MutationObserver(check)
     mutate.observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] })
     return () => {
@@ -184,7 +187,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
   }, [])
   const [dropping, setDropping] = useState(false)
-  /** Page view of a sent document ("(S. 3)" in an answer, or a click on the card). */
+  /** Page view of a sent document ("(p. 3)" in an answer, or a click on the card). */
   const [viewer, setViewer] = useState<{ doc: ChatDocument; page: number | null; choices?: ChatDocument[] } | null>(null)
   const openPage = useCallback(
     (doc: ChatDocument, page: number | null, choices?: ChatDocument[]) => setViewer({ doc, page, choices }),
@@ -192,7 +195,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   )
   /** Focus to restore once the edit box is gone (keyboard users keep their place). */
   const focusAfterEdit = useRef<string | null>(null)
-  /** Denken and Antwortstil before a persona set its own defaults; "Standard" restores them. */
+  /** Think and answer style before a persona set its own defaults; "Default" restores them. */
   const beforePersona = useRef<{ thinking: boolean; profile: SamplerProfile } | null>(null)
   /** A search hit to show once its chat is open. */
   const [found, setFound] = useState<ChatFocus | null>(null)
@@ -203,7 +206,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   // the Mac is still writing an answer here that this device does not stream (e.g. after a drop)
   const remoteHere = !!active?.remote && !streamingHere
 
-  const title = activeSummary?.title || (activeId ? 'Chat' : 'Neuer Chat')
+  const title = activeSummary?.title || (activeId ? t('chat.view.chatTitle') : t('chat.view.newChat'))
   // the open chat's project (a new chat joins the active one): its context goes to Qwen
   const { list: projektList, projekt: activeProjekt } = useActiveProjekt()
   const chatProjekt = activeId ? (projektList?.find((p) => p.id === activeSummary?.projekt_id) ?? null) : activeProjekt
@@ -220,7 +223,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     try {
       setPersonas(await api.personas())
     } catch {
-      /* the chip shows "Standard"; the dialog reports errors itself */
+      /* the chip shows "Default"; the dialog reports errors itself */
     }
   }, [])
   useEffect(() => {
@@ -303,10 +306,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const userEl = el.querySelector<HTMLElement>(`[data-turn="${lastUser.key}"]`)
     if (!userEl) return
     pinNext.current = false
-    // attached images, documents and "Fundstellen" sit above the bubble in the same turn
+    // attached images, documents and knowledge sources sit above the bubble in the same turn
     // (.msg-turn is display: contents): pin the turn's first piece, not the bubble, or they
     // end up scrolled away under the header
-    // (the sr-only "Du" heading comes first but has no box of its own: skip it)
+    // (the sr-only "You" heading comes first but has no box of its own: skip it)
     const first = userEl.parentElement?.querySelector<HTMLElement>(':scope > :not(.sr-only)') ?? userEl
     const turnHeight = userEl.offsetTop + userEl.offsetHeight - first.offsetTop
     const px = Math.max(0, el.clientHeight - turnHeight - 28 - 16 - 24)
@@ -359,10 +362,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     if (phase) {
       wasStreaming.current = true
       const say: Record<string, string> = {
-        waiting: 'Qwen wartet auf den Bildauftrag',
-        loading: 'Qwen wird geladen',
-        thinking: 'Qwen denkt nach',
-        writing: 'Qwen schreibt',
+        waiting: translate('chat.announce.waiting'),
+        loading: translate('chat.announce.loading'),
+        thinking: translate('chat.announce.thinking'),
+        writing: translate('chat.announce.writing'),
       }
       // waiting: say what Qwen waits for (image job, another answer, an unload), without the suffix
       const note = phase === 'waiting' ? waitNote?.replace(/ · .*$/, '').replace(/\.$/, '') : null
@@ -370,7 +373,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       else if (say[phase]) setAnnounce(say[phase])
     } else if (wasStreaming.current) {
       wasStreaming.current = false
-      setAnnounce('Antwort fertig')
+      setAnnounce(translate('chat.announce.done'))
     }
   }, [phase, waitNote])
 
@@ -383,11 +386,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     if (prev.chat !== activeId || prev.level === ctxLevel || meta?.continued_in) return
     const say =
       ctxLevel === 'full'
-        ? 'Dieser Chat ist voll. Fass ihn zusammen, um weiterzuschreiben.'
+        ? translate('chat.announce.full')
         : ctxLevel === 'warn' && (prev.level === 'ok' || prev.level === 'none')
-          ? 'Der Chat wird lang. Zusammenfassen hilft.'
+          ? translate('chat.announce.long')
           : null
-    if (say) setAnnounce((a) => (a === 'Antwort fertig' ? `${a}. ${say}` : say))
+    if (say) setAnnounce((a) => (a === translate('chat.announce.done') ? translate('chat.announce.doneAnd', { note: say }) : say))
   }, [activeId, ctxLevel, meta?.continued_in])
 
   /** Files from the picker, a drop or a paste: images to Qwen's eyes, the rest as documents. */
@@ -397,16 +400,16 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const rest = list.filter((f) => !isImageFile(f))
     if (pics.length) {
       if (vision) images.add(pics)
-      else toast('Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells fehlt.', 'error')
+      else toast(t('chat.view.noVision'), 'error')
     }
     if (rest.length) docs.add(rest)
   }
 
   const submit = async () => {
-    const t = text.trim()
+    const msg = text.trim()
     const attached = docs.ready
     const pics = images.ready
-    if ((!t && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || stream || offline || remoteHere)
+    if ((!msg && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || stream || offline || remoteHere)
       return
     setSendError(null)
     setSendNote(null)
@@ -416,10 +419,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const sentImages = images.take()
     let ok = false
     try {
-      ok = await chats.send(t, { kind: 'message', documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge })
+      ok = await chats.send(msg, { kind: 'message', documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge })
       if (ok) docs.clear()
     } catch (err) {
-      setText(t)
+      setText(msg)
       if (err instanceof BusyError) setSendNote(err.message)
       else setSendError(errorText(err))
     } finally {
@@ -453,19 +456,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     else if (m.id) setConfirmResend({ id: m.id, content: m.content, after })
   }
 
-  // "Neu erzeugen": the last answer makes way for a new one
+  // "Regenerate": the last answer makes way for a new one
   const regenerate = () => void run('', { kind: 'regenerate' })
-  // "Weiter": the answer was cut at the length limit
+  // "Continue": the answer was cut at the length limit
   const continueAnswer = () => void run('', { kind: 'continue' }, false)
 
   const submitEdit = async () => {
     if (!editing) return
-    const t = editing.text.trim()
-    if (!t) return
+    const msg = editing.text.trim()
+    if (!msg) return
     const target = editing
     focusAfterEdit.current = '#composer-input'
     setEditing(null)
-    const ok = await run(t, { kind: 'edit', messageId: target.id })
+    const ok = await run(msg, { kind: 'edit', messageId: target.id })
     if (!ok) setEditing(target)
   }
   const cancelEdit = () => {
@@ -484,8 +487,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     try {
       await chats.setChatPersona(p?.id ?? null)
       if (p) {
-        // the persona's own defaults: Denken and, if it has one, the answer style.
-        // What was set before is kept, so that "Standard" brings it back.
+        // the persona's own defaults: Think and, if it has one, the answer style.
+        // What was set before is kept, so that "Default" brings it back.
         if (!beforePersona.current) beforePersona.current = { thinking: chats.thinking, profile: chats.profile }
         chats.setThinking(p.thinking)
         if (p.profile) chats.setProfile(p.profile)
@@ -495,7 +498,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         beforePersona.current = null
       }
     } catch (err) {
-      toast(`Persona ließ sich nicht setzen: ${errorText(err)}`, 'error')
+      toast(t('chat.view.personaFailed', { error: errorText(err) }), 'error')
     }
   }
 
@@ -514,8 +517,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
     if (noteFor) setDismissedNotes((d) => new Set(d).add(noteFor.key))
     setNoteFor(null)
-    toast('Notiz gespeichert. Qwen bekommt sie ab der nächsten Antwort.', 'neutral', {
-      label: 'Notizen',
+    toast(t('chat.view.noteSaved'), 'neutral', {
+      label: t('chat.view.notes'),
       onClick: () => openSettings('notizen'),
     })
   }
@@ -547,7 +550,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     !remoteHere &&
     !chatFull &&
     !summaryHere?.running
-  // which documents an answer's "(S. 3)" points to: those of the nearest own message before it
+  // which documents an answer's "(p. 3)" points to: those of the nearest own message before it
   const answerDocs = useMemo(() => {
     const map = new Map<string, ChatDocument[]>()
     let last: ChatDocument[] = []
@@ -569,7 +572,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   }, [messages])
   const lastAssistantKey = [...messages].reverse().find((m) => m.role === 'assistant')?.key
 
-  // "merk dir …" in the newest question: offer to keep it as a note once the answer is there
+  // "merk dir …" / "remember …" in the newest question: offer to keep it as a note once the answer is there
   const autoNote = useMemo(() => {
     const last = messages[messages.length - 1]
     const q = messages[messages.length - 2]
@@ -583,7 +586,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const headerItems: MenuEntry[] = [
     {
       key: 'pin',
-      label: pinned ? 'Nicht mehr anheften' : 'Anheften',
+      label: pinned ? t('chat.menu.unpin') : t('chat.menu.pin'),
       icon: pinned ? (
         <PinOff width={15} height={15} strokeWidth={1.75} aria-hidden />
       ) : (
@@ -594,40 +597,40 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         if (!activeId) return
         try {
           await chats.setPinned(activeId, !pinned)
-          toast(pinned ? 'Nicht mehr angeheftet.' : 'Angeheftet. Der Chat steht jetzt oben in der Seitenleiste.')
+          toast(pinned ? t('chat.menu.unpinned') : t('chat.menu.pinned'))
         } catch (err) {
-          toast(`${pinned ? 'Lösen' : 'Anheften'} fehlgeschlagen: ${errorText(err)}`, 'error')
+          toast(t(pinned ? 'chat.menu.unpinFailed' : 'chat.menu.pinFailed', { error: errorText(err) }), 'error')
         }
       },
     },
     {
       key: 'md',
       separated: true,
-      label: 'Als Markdown laden',
+      label: t('chat.menu.markdown'),
       icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
       disabled: messages.length === 0,
       onSelect: () => downloadText(markdownFileName(title), exportMarkdown()),
     },
     {
       key: 'copy',
-      label: 'Ganzen Chat kopieren',
+      label: t('chat.menu.copy'),
       icon: <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />,
       disabled: messages.length === 0,
       onSelect: async () => {
-        if (await copyText(exportMarkdown())) toast('Chat als Markdown kopiert.')
-        else toast('Kopieren ging nicht. Lade den Chat als Markdown.', 'error')
+        if (await copyText(exportMarkdown())) toast(t('chat.menu.copied'))
+        else toast(t('chat.menu.copyFailed'), 'error')
       },
     },
     {
       key: 'print',
-      label: 'Drucken oder als PDF …',
+      label: t('chat.menu.print'),
       icon: <Printer width={15} height={15} strokeWidth={1.75} aria-hidden />,
       disabled: messages.length === 0,
       onSelect: () => window.print(),
     },
     {
       key: 'sum',
-      label: 'Zusammenfassen und neu weiter',
+      label: t('chat.menu.summarize'),
       icon: <ScrollText width={15} height={15} strokeWidth={1.75} aria-hidden />,
       separated: true,
       disabled:
@@ -636,7 +639,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     },
     {
       key: 'settings',
-      label: 'Personas und Notizen …',
+      label: t('chat.menu.settings'),
       icon: <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />,
       onSelect: () => openSettings('personas'),
     },
@@ -644,8 +647,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   const profileItems: MenuEntry[] = (['praezise', 'normal', 'kreativ'] as SamplerProfile[]).map((p) => ({
     key: p,
-    label: PROFILE_LABELS[p],
-    hint: PROFILE_HINTS[p],
+    label: profileLabel(p),
+    hint: t(PROFILE_HINTS[p]),
     checked: chats.profile === p,
     onSelect: () => chats.setProfile(p),
   }))
@@ -653,8 +656,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const personaItems: MenuEntry[] = [
     {
       key: 'std',
-      label: 'Standard',
-      hint: beforePersona.current ? 'stellt Denken und Stil zurück' : undefined,
+      label: t('chat.persona.standard'),
+      hint: beforePersona.current ? t('chat.persona.restoreHint') : undefined,
       checked: !chats.persona || !persona,
       onSelect: () => void pickPersona(null),
     },
@@ -667,7 +670,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     })),
     {
       key: 'edit',
-      label: 'Personas bearbeiten …',
+      label: t('chat.persona.edit'),
       icon: <Pencil width={14} height={14} strokeWidth={1.75} aria-hidden />,
       separated: true,
       onSelect: () => openSettings('personas'),
@@ -677,7 +680,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   return (
     <main
       className={cx('pane chat', empty && 'chat--empty')}
-      aria-label="Chat"
+      aria-label={t('chat.view.label')}
       hidden={!visible || undefined}
       // the whole chat takes files (not just the composer); the composer shows the ring
       onDragOver={(e) => {
@@ -693,14 +696,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         setDropping(false)
-        if (offline) toast('Server nicht erreichbar. Häng das Dokument an, sobald er wieder läuft.', 'error')
+        if (offline) toast(t('chat.view.dropOffline'), 'error')
         else if (e.dataTransfer.files.length) attachFiles(e.dataTransfer.files)
       }}
     >
       <header className="pane-head">
         {showMenuButton && (
           <IconButton
-            label="Seitenleiste öffnen"
+            label={t('common.a11y.openSidebar')}
             onClick={onOpenDrawer}
             className="pane-head__menu"
             aria-expanded={drawerOpen}
@@ -713,13 +716,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           {title}
         </h1>
         <ProjektTag projekt={chatProjekt} />
-        <ContextMeter ctx={meta?.context} />
-        <MenuButton label="Chat-Aktionen" className="icon-btn" items={headerItems}>
+        {/* on a phone the header has no room for it; the long-chat note above the composer still warns */}
+        {!compact && <ContextMeter ctx={meta?.context} />}
+        <MenuButton label={t('chat.view.actions')} className="icon-btn" items={headerItems}>
           <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
         </MenuButton>
         <ModelPill stream={stream} compact={compact} />
         {compact && (
-          <IconButton label={`Neuer Chat (${MOD}⇧O)`} onClick={onNewChat}>
+          <IconButton label={t('chat.view.newChatShortcut', { keys: `${modKey()}⇧O` })} onClick={onNewChat}>
             <SquarePen width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
@@ -730,17 +734,17 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       </p>
 
       <div className="conv-scroll" ref={scroller} onScroll={onScroll}>
-        <div className="conv" role="log" aria-live="off" aria-label="Unterhaltung">
+        <div className="conv" role="log" aria-live="off" aria-label={t('chat.view.conversation')}>
           {activeId && active?.loading && !active.loaded && <ConversationSkeleton />}
           {activeId && active?.error && !active.loaded && (
             <ErrorNote onRetry={() => chats.retryConversation(activeId)}>
-              Chat konnte nicht geladen werden. {active.error}
+              {t('chat.view.loadFailed', { error: active.error })}
             </ErrorNote>
           )}
           {empty && (
             <div className="conv-empty">
-              <h2 className="conv-empty__title">Woran arbeitest du?</h2>
-              <p className="conv-empty__text">Qwen3.6 läuft lokal auf diesem Mac. Bilder entstehen im Modus „Bild“.</p>
+              <h2 className="conv-empty__title">{t('chat.view.emptyTitle')}</h2>
+              <p className="conv-empty__text">{t('chat.view.emptyText')}</p>
             </div>
           )}
           {continuedFrom && meta?.summary && (
@@ -786,7 +790,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             const isEditing = editing?.key === m.key
             return (
               <div key={m.key} className="msg-turn" data-msg-id={m.id}>
-                <h2 className="sr-only">Du</h2>
+                <h2 className="sr-only">{t('chat.view.you')}</h2>
                 {!!m.images?.length && !isEditing && <MessageImages images={m.images} onOpen={setShownImage} />}
                 {!!m.documents?.length && !isEditing && (
                   <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, d.kind === 'pdf' ? 1 : null)} />
@@ -797,7 +801,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     <EditBox
                       text={editing.text}
                       replaces={messages.length - 1 - i}
-                      onChange={(t) => setEditing({ ...editing, text: t })}
+                      onChange={(value) => setEditing({ ...editing, text: value })}
                       onCancel={cancelEdit}
                       onSubmit={submitEdit}
                       coarse={coarse}
@@ -820,7 +824,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 {lost && !isEditing && (
                   <LostReply
                     disabled={!canResend}
-                    hint={!next ? 'Stellt die Frage noch einmal' : 'Beantwortet die Frage hier neu; die Nachrichten danach werden ersetzt'}
+                    hint={!next ? t('chat.view.lostHintLast') : t('chat.view.lostHintMiddle')}
                     onResend={() => resend(m, i)}
                   />
                 )}
@@ -838,8 +842,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           <button
             type="button"
             className={cx('jump', !atBottom && 'is-shown')}
-            aria-label="Nach unten"
-            title="Nach unten"
+            aria-label={t('chat.view.jumpDown')}
+            title={t('chat.view.jumpDown')}
             tabIndex={atBottom ? -1 : 0}
             aria-hidden={atBottom || undefined}
             onClick={() => {
@@ -877,7 +881,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           (streamingElsewhere || remoteHere) && (
             <p className="composer-info" role="status">
               <Hourglass width={14} height={14} aria-hidden />
-              {streamingElsewhere ? 'Qwen antwortet in einem anderen Chat. Senden geht danach.' : 'Qwen antwortet noch.'}
+              {streamingElsewhere ? t('chat.view.busyElsewhere') : t('chat.view.stillAnswering')}
             </p>
           )
         )}
@@ -891,7 +895,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           <ComposerImages drafts={images.drafts} onRemove={images.remove} />
           <ComposerDocs drafts={docs.drafts} onRemove={docs.remove} />
           <label htmlFor="composer-input" className="sr-only">
-            Nachricht an Qwen3.6
+            {t('chat.composer.label')}
           </label>
           <textarea
             id="composer-input"
@@ -901,18 +905,18 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             value={text}
             placeholder={
               offline
-                ? 'Server nicht erreichbar'
+                ? t('chat.composer.placeholderOffline')
                 : chatFull
-                  ? 'Chat ist voll – erst zusammenfassen'
+                  ? t('chat.composer.placeholderFull')
                   : docs.ready.length > 1
-                    ? 'Was möchtest du über die Dokumente wissen?'
+                    ? t('chat.composer.placeholderDocs')
                     : docs.ready.length === 1
-                      ? 'Was möchtest du über das Dokument wissen?'
+                      ? t('chat.composer.placeholderDoc')
                       : images.ready.length > 1
-                        ? 'Was möchtest du über die Bilder wissen?'
+                        ? t('chat.composer.placeholderImages')
                         : images.ready.length === 1
-                          ? 'Was möchtest du über das Bild wissen?'
-                          : 'Nachricht an Qwen3.6 …'
+                          ? t('chat.composer.placeholderImage')
+                          : t('chat.composer.placeholder')
             }
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
@@ -951,38 +955,34 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               className="chip chip--icon"
               onClick={() => fileRef.current?.click()}
               disabled={offline}
-              aria-label={vision ? 'Dokument oder Bild anhängen' : 'Dokument anhängen'}
-              title={
-                vision
-                  ? 'PDF, TXT, Markdown oder ein Bild anhängen (oder hierher ziehen, Bilder auch einfügen)'
-                  : 'PDF, TXT oder Markdown anhängen (oder hierher ziehen)'
-              }
+              aria-label={vision ? t('chat.composer.attachVision') : t('chat.composer.attach')}
+              title={vision ? t('chat.composer.attachTitleVision') : t('chat.composer.attachTitle')}
             >
               <Paperclip width={15} height={15} strokeWidth={1.75} aria-hidden />
             </button>
-            <DictateChip inputRef={inputRef} onInsert={setText} disabled={chatFull} label="Nachricht diktieren" />
+            <DictateChip inputRef={inputRef} onInsert={setText} disabled={chatFull} label={t('chat.composer.dictate')} />
             {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
             <button
               type="button"
               className={cx('chip', chats.thinking && 'is-on')}
               aria-pressed={chats.thinking}
               onClick={() => chats.setThinking(!chats.thinking)}
-              title="Qwen denkt vor der Antwort nach. Langsamer, oft gründlicher."
+              title={t('chat.composer.thinkingTitle')}
             >
               <Brain width={15} height={15} strokeWidth={1.75} aria-hidden />
-              <span className="chip-label">Denken</span>
+              <span className="chip-label">{t('chat.composer.thinking')}</span>
             </button>
             <ChipMenu
               icon={<SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />}
-              text={PROFILE_LABELS[chats.profile]}
-              label={`Antwortstil: ${PROFILE_LABELS[chats.profile]}`}
+              text={profileLabel(chats.profile)}
+              label={t('chat.composer.style', { style: profileLabel(chats.profile) })}
               items={profileItems}
               className="chip--fold"
             />
             <ChipMenu
               icon={<UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />}
-              text={persona?.name ?? 'Standard'}
-              label={`Persona: ${persona?.name ?? 'Standard'}`}
+              text={persona?.name ?? t('chat.persona.standard')}
+              label={t('chat.composer.persona', { name: persona?.name ?? t('chat.persona.standard') })}
               items={personaItems}
               on={!!persona}
               className="chip--fold"
@@ -990,25 +990,25 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <button
               type="button"
               className="chip chip--fold"
-              aria-label="Prompt-Helfer"
+              aria-label={t('chat.composer.helper')}
               onClick={helperFromComposer}
               disabled={offline || helper.running}
-              title="Macht aus deiner Idee einen englischen Bild-Prompt"
+              title={t('chat.composer.helperTitle')}
             >
               {helper.running && helper.target === 'chat' ? (
                 <Spinner size={14} />
               ) : (
                 <Sparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
               )}
-              <span className="chip-label">Prompt-Helfer</span>
+              <span className="chip-label">{t('chat.composer.helper')}</span>
             </button>
             {streamingHere ? (
               <button
                 type="button"
                 className="send send--stop"
                 onClick={chats.stop}
-                aria-label="Antwort stoppen"
-                title="Antwort stoppen"
+                aria-label={t('chat.composer.stop')}
+                title={t('chat.composer.stop')}
                 disabled={stream?.stopping}
               >
                 {stream?.stopping ? <Spinner size={16} /> : <Square width={14} height={14} fill="currentColor" aria-hidden />}
@@ -1017,8 +1017,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               <button
                 type="submit"
                 className="send"
-                aria-label="Senden"
-                title={remoteHere ? 'Qwen antwortet noch' : coarse ? 'Senden' : 'Senden (Enter)'}
+                aria-label={t('chat.composer.send')}
+                title={remoteHere ? t('chat.composer.stillAnswering') : coarse ? t('chat.composer.send') : t('chat.composer.sendEnter')}
                 disabled={!canSend}
               >
                 <ArrowUp width={18} height={18} aria-hidden strokeWidth={2.25} />
@@ -1027,19 +1027,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           </div>
         </form>
         {empty && (
-          <div className="suggest-row" role="group" aria-label="Vorschläge">
+          <div className="suggest-row" role="group" aria-label={t('chat.composer.suggestions')}>
             {SUGGESTIONS.map((s) => (
               <button
                 key={s.label}
                 type="button"
                 className="suggest"
-                title={s.text}
+                title={t(s.text)}
                 onClick={() => {
-                  setText(s.text)
+                  setText(t(s.text))
                   inputRef.current?.focus()
                 }}
               >
-                {s.label}
+                {t(s.label)}
               </button>
             ))}
           </div>
@@ -1047,8 +1047,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       </div>
       <ConfirmDialog
         open={!!confirmResend}
-        title="Frage hier neu beantworten?"
-        confirmLabel="Neu beantworten"
+        title={t('chat.resend.title')}
+        confirmLabel={t('chat.resend.confirm')}
         onCancel={() => setConfirmResend(null)}
         onConfirm={() => {
           const c = confirmResend
@@ -1056,9 +1056,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           if (c) void run(c.content, { kind: 'edit', messageId: c.id })
         }}
       >
-        {confirmResend?.after === 1
-          ? 'Qwen beantwortet die Frage an ihrer Stelle. Die Nachricht danach wird ersetzt.'
-          : `Qwen beantwortet die Frage an ihrer Stelle. Die ${confirmResend?.after ?? 0} Nachrichten danach werden ersetzt.`}
+        {t('chat.resend.body', { count: confirmResend?.after ?? 0 })}
       </ConfirmDialog>
       <DocumentViewer
         chatId={activeId}
@@ -1097,6 +1095,7 @@ function EditBox({
   onSubmit: () => void
   coarse: boolean
 }) {
+  const t = useT()
   const ref = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const ta = ref.current
@@ -1119,7 +1118,7 @@ function EditBox({
       }}
     >
       <label className="sr-only" htmlFor="msg-edit-input">
-        Nachricht bearbeiten
+        {t('chat.edit.label')}
       </label>
       <textarea
         id="msg-edit-input"
@@ -1141,13 +1140,13 @@ function EditBox({
       />
       <div className="msg-edit__bar">
         <span className="msg-edit__hint">
-          {replaces > 0 ? (replaces === 1 ? 'Ersetzt die Antwort danach.' : `Ersetzt die ${replaces} Nachrichten danach.`) : 'Qwen antwortet neu.'}
+          {replaces > 0 ? t('chat.edit.replaces', { count: replaces }) : t('chat.edit.answersAgain')}
         </span>
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
-          Abbrechen
+          {t('common.action.cancel')}
         </button>
         <button type="submit" className="btn btn--primary btn--sm" disabled={!text.trim()}>
-          Senden
+          {t('chat.composer.send')}
         </button>
       </div>
     </form>
@@ -1156,6 +1155,7 @@ function EditBox({
 
 /** Under an own message (on hover or focus): edit, remember as a note, copy. */
 function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit: boolean; onEdit: () => void; onRemember: () => void }) {
+  const t = useT()
   const [copied, setCopied] = useState(false)
   const announce = useAnnounce()
   return (
@@ -1166,12 +1166,12 @@ function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit
         data-act="edit"
         onClick={onEdit}
         disabled={!canEdit}
-        aria-label="Nachricht bearbeiten"
-        title="Bearbeiten: Qwen antwortet ab hier neu"
+        aria-label={t('chat.user.edit')}
+        title={t('chat.user.editTitle')}
       >
         <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
       </button>
-      <button type="button" className="msg__copy" onClick={onRemember} aria-label="Als Notiz merken" title="Als Notiz merken">
+      <button type="button" className="msg__copy" onClick={onRemember} aria-label={t('chat.user.remember')} title={t('chat.user.remember')}>
         <Bookmark width={15} height={15} strokeWidth={1.75} aria-hidden />
       </button>
       <button
@@ -1179,25 +1179,26 @@ function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit
         className="msg__copy"
         onClick={async () => {
           if (await copyText(m.content)) {
-            announce('Nachricht kopiert')
+            announce(t('chat.user.copied'))
             setCopied(true)
             window.setTimeout(() => setCopied(false), 1600)
           }
         }}
-        aria-label="Nachricht kopieren"
-        title="Nachricht kopieren"
+        aria-label={t('chat.user.copy')}
+        title={t('chat.user.copy')}
       >
         {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}
       </button>
-      {m.edited_at && <span className="msg-user-actions__edited">bearbeitet</span>}
+      {m.edited_at && <span className="msg-user-actions__edited">{t('chat.user.edited')}</span>}
     </div>
   )
 }
 
 const IDLE_CARD: HelperState = { target: 'chat', running: false, phase: 'idle', note: null, error: null }
 
-/** The prompt helper, started from the chat: the result waits here until it goes to the Bild mode. */
+/** The prompt helper, started from the chat: the result waits here until it goes to the Image mode. */
 function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
+  const t = useT()
   const { chatHelper, cancelPromptHelper, dismissHelperResult } = useStudio()
   const helper = chatHelper ?? IDLE_CARD
   const [copied, setCopied] = useState(false)
@@ -1213,17 +1214,17 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
       ? null
       : helper.phase === 'loading'
         ? loadingText(Math.max(0, Math.round((now - (helper.loadingAt ?? now)) / 1000)))
-        : helper.note || 'Qwen wird vorbereitet …'
+        : helper.note || t('chat.helper.preparing')
     : null
   const result = helper.result ?? ''
   return (
-    <section className={cx('helper-card', helper.running && 'is-running')} aria-label="Bild-Prompt vom Prompt-Helfer">
+    <section className={cx('helper-card', helper.running && 'is-running')} aria-label={t('chat.helper.region')}>
       <div className="helper-card__head">
         <WandSparkles width={15} height={15} aria-hidden className="helper-card__icon" />
-        <span className="helper-card__title">Bild-Prompt</span>
-        {helper.idea && <span className="helper-card__idea">aus „{helper.idea}“</span>}
+        <span className="helper-card__title">{t('chat.helper.title')}</span>
+        {helper.idea && <span className="helper-card__idea">{t('chat.helper.from', { idea: helper.idea })}</span>}
         {!helper.running && (
-          <IconButton label="Prompt verwerfen" size="sm" onClick={dismissHelperResult} className="helper-card__close">
+          <IconButton label={t('chat.helper.dismiss')} size="sm" onClick={dismissHelperResult} className="helper-card__close">
             <X width={15} height={15} aria-hidden />
           </IconButton>
         )}
@@ -1250,7 +1251,7 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
         {helper.running ? (
           <button type="button" className="btn btn--secondary btn--xs" onClick={cancelPromptHelper}>
             <Square width={10} height={10} fill="currentColor" aria-hidden />
-            Abbrechen
+            {t('common.action.cancel')}
           </button>
         ) : (
           !helper.error &&
@@ -1258,21 +1259,21 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
             <>
               <button type="button" className="btn btn--primary btn--sm" onClick={() => onUse(result)}>
                 <ImagePlus width={15} height={15} aria-hidden />
-                Im Bild-Modus verwenden
+                {t('chat.helper.useInImage')}
               </button>
               <button
                 type="button"
                 className="btn btn--ghost btn--sm"
                 onClick={async () => {
                   if (await copyText(result)) {
-                    announce('Prompt kopiert')
+                    announce(t('chat.helper.copied'))
                     setCopied(true)
                     window.setTimeout(() => setCopied(false), 1500)
                   }
                 }}
               >
                 {copied ? <Check width={14} height={14} aria-hidden /> : <Copy width={14} height={14} aria-hidden />}
-                {copied ? 'Kopiert' : 'Kopieren'}
+                {copied ? t('common.state.copied') : t('common.action.copy')}
               </button>
             </>
           )
@@ -1283,15 +1284,16 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
 }
 
 function LostReply({ disabled, hint, onResend }: { disabled: boolean; hint: string; onResend: () => void }) {
+  const t = useT()
   return (
     <div className="msg msg--ai msg--lost">
       <div className="msg__body">
-        <h2 className="sr-only">Qwen3.6</h2>
+        <h2 className="sr-only">{t('chat.answer.heading')}</h2>
         <div className="msg-lost">
-          <span className="msg-lost__text">Keine Antwort erhalten</span>
+          <span className="msg-lost__text">{t('chat.lost.text')}</span>
           <button type="button" className="btn btn--secondary btn--xs" onClick={onResend} disabled={disabled} title={hint}>
             <RotateCw width={13} height={13} aria-hidden />
-            Erneut senden
+            {t('chat.lost.resend')}
           </button>
         </div>
       </div>
@@ -1300,8 +1302,9 @@ function LostReply({ disabled, hint, onResend }: { disabled: boolean; hint: stri
 }
 
 function ConversationSkeleton() {
+  const t = useT()
   return (
-    <div className="conv-skeleton" aria-busy="true" aria-label="Chat wird geladen">
+    <div className="conv-skeleton" aria-busy="true" aria-label={t('chat.view.loadingChat')}>
       <div className="sk sk--bubble" />
       <div className="sk-lines">
         <div className="sk sk--line" style={{ width: '92%' }} />
@@ -1336,18 +1339,19 @@ function AssistantMessage({
   last: boolean
   minHeight?: number
   onUsePrompt: (prompt: string) => void
-  /** Only for the last answer: "Neu erzeugen" (in the foot, and in the "Abgebrochen" strip). */
+  /** Only for the last answer: "Regenerate" (in the foot, and in the "Interrupted" strip). */
   onRegenerate?: () => void
-  /** Only for the last answer when it was cut at the length limit: "Weiter". */
+  /** Only for the last answer when it was cut at the length limit: "Continue". */
   onContinue?: () => void
   canRegenerate?: boolean
-  /** PDFs this answer is about: "(S. 3)" in the text opens that page. */
+  /** PDFs this answer is about: "(p. 3)" in the text opens that page. */
   pageDocs?: ChatDocument[]
   onOpenPage?: (doc: ChatDocument, page: number, choices?: ChatDocument[]) => void
   /** Passages from your folders the question came with: "[W1]" in the text opens one. */
   sources?: KnowledgePassage[]
   onOpenSource?: (p: KnowledgePassage) => void
 }) {
+  const t = useT()
   const [copied, setCopied] = useState(false)
   const announce = useAnnounce()
   const sourcesRef = useRef(sources)
@@ -1359,10 +1363,13 @@ function AssistantMessage({
     },
     [onOpenSource],
   )
-  const sourceLabel = useCallback((n: number) => {
-    const p = sourcesRef.current?.find((x) => x.n === n)
-    return p ? `Fundstelle W${n} zeigen: ${sourceName(p)}` : `Fundstelle W${n} zeigen`
-  }, [])
+  const sourceLabel = useCallback(
+    (n: number) => {
+      const p = sourcesRef.current?.find((x) => x.n === n)
+      return p ? t('chat.answer.showSource', { n: String(n), name: sourceName(p) }) : t('chat.answer.showSourceBare', { n: String(n) })
+    },
+    [t],
+  )
   const docsRef = useRef(pageDocs)
   docsRef.current = pageDocs
   const maxPage = Math.max(0, ...(pageDocs ?? []).map((d) => d.pages_total ?? 0))
@@ -1376,12 +1383,16 @@ function AssistantMessage({
     },
     [onOpenPage],
   )
-  const pageLabel = useCallback((n: number) => {
-    const fits = (docsRef.current ?? []).filter((d) => (d.pages_total ?? 0) >= n)
-    if (fits.length === 1) return `Seite ${n} in ${fits[0].name} zeigen`
-    if (fits.length > 1) return `Seite ${n} zeigen, in ${fits.length} Dokumenten möglich`
-    return `Seite ${n} im Dokument zeigen`
-  }, [])
+  const pageLabel = useCallback(
+    (n: number) => {
+      const page = String(n)
+      const fits = (docsRef.current ?? []).filter((d) => (d.pages_total ?? 0) >= n)
+      if (fits.length === 1) return t('chat.answer.showPageIn', { page, name: fits[0].name })
+      if (fits.length > 1) return t('chat.answer.showPageMany', { page, count: fits.length })
+      return t('chat.answer.showPage', { page })
+    },
+    [t],
+  )
   const [showThinking, setShowThinking] = useState(false)
   const phase = live ? stream?.phase : undefined
   const isThinking = phase === 'thinking'
@@ -1398,7 +1409,7 @@ function AssistantMessage({
       return (
         <div className="msg-status">
           <Spinner size={15} />
-          <span>{m.note || 'Qwen antwortet auf dem Mac …'}</span>
+          <span>{m.note || t('chat.answer.remote')}</span>
         </div>
       )
     if (!live || m.content || stream?.note === TOOL_NOTE) return null
@@ -1409,8 +1420,8 @@ function AssistantMessage({
         <div className="msg-status msg-status--wait">
           <Hourglass width={15} height={15} aria-hidden />
           <span>
-            {stream?.note || 'Wartet, bis der Bildauftrag fertig ist'}
-            {left != null && left > 0 ? <span className="msg-status__left"> · noch ~{approx(left)}</span> : null}
+            {stream?.note || t('chat.answer.waitImage')}
+            {left != null && left > 0 ? <span className="msg-status__left">{t('chat.answer.left', { time: approx(left) })}</span> : null}
           </span>
         </div>
       )
@@ -1428,7 +1439,7 @@ function AssistantMessage({
       return (
         <div className="msg-status">
           <Spinner size={15} />
-          <span>Sucht in deinen Ordnern …</span>
+          <span>{t('chat.answer.searching')}</span>
         </div>
       )
     if (phase === 'sending' || (!isThinking && !hasThinking))
@@ -1446,11 +1457,11 @@ function AssistantMessage({
 
   const stats = m.stats
   const statParts: string[] = []
-  if (stats?.tokens_per_second != null) statParts.push(`${decimal(stats.tokens_per_second)} Token/s`)
-  if (stats?.seconds != null) statParts.push(`${decimal(stats.seconds)} s`)
-  if (stats?.tokens != null) statParts.push(`${integer(stats.tokens)} Token`)
+  if (stats?.tokens_per_second != null) statParts.push(t('chat.answer.tokensPerSecond', { n: decimal(stats.tokens_per_second) }))
+  if (stats?.seconds != null) statParts.push(t('common.unit.seconds', { n: decimal(stats.seconds) }))
+  if (stats?.tokens != null) statParts.push(t('chat.answer.tokens', { count: stats.tokens }))
   const cut = stats?.finish_reason === 'length'
-  if (cut && !onContinue) statParts.push('gekürzt')
+  if (cut && !onContinue) statParts.push(t('chat.answer.cut'))
   const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted || cut || !!m.auftraege?.length)
 
   return (
@@ -1459,7 +1470,7 @@ function AssistantMessage({
       style={minHeight ? { minHeight } : undefined}
     >
       <div className="msg__body">
-        <h2 className="sr-only">Qwen3.6</h2>
+        <h2 className="sr-only">{t('chat.answer.heading')}</h2>
         {(hasThinking || isThinking) && (
           <div className="think">
             <button
@@ -1470,11 +1481,11 @@ function AssistantMessage({
             >
               <ChevronRight width={14} height={14} aria-hidden className="think__chev" />
               {isThinking ? (
-                <span className="think__live">Denkt nach …</span>
+                <span className="think__live">{t('chat.answer.thinkingLive')}</span>
               ) : (
                 <span>
-                  Gedankengang
-                  {m.thinkingSeconds ? <span className="think__secs"> · {m.thinkingSeconds} s</span> : null}
+                  {t('chat.answer.thoughts')}
+                  {m.thinkingSeconds ? <span className="think__secs"> · {t('common.unit.seconds', { n: m.thinkingSeconds })}</span> : null}
                 </span>
               )}
             </button>
@@ -1498,7 +1509,7 @@ function AssistantMessage({
         {live && stream?.note === TOOL_NOTE && (
           <div className="msg-status">
             <Spinner size={15} />
-            <span>Bestellt einen Entwurf …</span>
+            <span>{t('chat.answer.orderingDraft')}</span>
           </div>
         )}
         {m.auftraege && m.auftraege.length > 0 && (
@@ -1507,53 +1518,56 @@ function AssistantMessage({
         {remotePending && m.content && (
           <div className="msg-status">
             <Spinner size={15} />
-            <span>{m.note || 'Qwen antwortet auf dem Mac …'}</span>
+            <span>{m.note || t('chat.answer.remote')}</span>
           </div>
         )}
         {m.error && !m.interrupted && <ErrorNote>{m.error}</ErrorNote>}
         {live && <div className="msg__foot is-pending" aria-hidden />}
         {done && m.interrupted && (
           <div className="msg-cut" title={m.error ?? undefined}>
-            <span className="msg-cut__label">Abgebrochen</span>
-            <span className="msg-cut__why">{m.error ?? 'Die Antwort ist nicht fertig geworden.'}</span>
+            <span className="msg-cut__label">{t('chat.answer.interrupted')}</span>
+            <span className="msg-cut__why">{m.error ?? t('chat.answer.notFinished')}</span>
             {onRegenerate && (
               <button
                 type="button"
                 className="btn btn--secondary btn--xs"
                 onClick={onRegenerate}
                 disabled={!canRegenerate}
-                title="Ersetzt diese Antwort durch eine neue"
+                title={t('chat.answer.regenerateTitle')}
               >
                 <RotateCw width={13} height={13} aria-hidden />
-                Neu erzeugen
+                {t('chat.answer.regenerate')}
               </button>
             )}
           </div>
         )}
         {done && cut && !m.interrupted && onContinue && (
           <div className="msg-cut msg-cut--length">
-            <span className="msg-cut__label">Antwort gekürzt</span>
-            <span className="msg-cut__why">
-              {m.stats?.continued ? 'Qwen hat die Längengrenze erneut erreicht.' : 'Qwen hat die Längengrenze erreicht.'}
-            </span>
+            <span className="msg-cut__label">{t('chat.answer.cutLabel')}</span>
+            <span className="msg-cut__why">{m.stats?.continued ? t('chat.answer.hitLimitAgain') : t('chat.answer.hitLimit')}</span>
             <button
               type="button"
               className="btn btn--secondary btn--xs"
               onClick={onContinue}
               disabled={!canRegenerate}
-              title="Qwen schreibt an dieser Stelle weiter"
+              title={t('chat.answer.continueTitle')}
             >
               <StepForward width={13} height={13} aria-hidden />
-              Weiter
+              {t('chat.answer.continue')}
             </button>
           </div>
         )}
         {done && (
           <div className={cx('msg__foot', wasLive.current && 'is-fresh')}>
             {(statParts.length > 0 || m.stopped) && (
-              <span className="msg__stats" title="Token sind Wortteile, die Qwen erzeugt">
+              <span className="msg__stats" title={t('chat.answer.statsTitle')}>
                 {statParts.join(' · ')}
-                {m.stopped && <span className="msg__stopped">{statParts.length ? ' · ' : ''}gestoppt</span>}
+                {m.stopped && (
+                  <span className="msg__stopped">
+                    {statParts.length ? ' · ' : ''}
+                    {t('chat.answer.stopped')}
+                  </span>
+                )}
               </span>
             )}
             {m.content && (
@@ -1562,13 +1576,13 @@ function AssistantMessage({
                 className="msg__copy"
                 onClick={async () => {
                   if (await copyText(m.content)) {
-                    announce('Antwort kopiert')
+                    announce(t('chat.answer.copied'))
                     setCopied(true)
                     window.setTimeout(() => setCopied(false), 1600)
                   }
                 }}
-                aria-label="Antwort kopieren"
-                title="Antwort kopieren"
+                aria-label={t('chat.answer.copy')}
+                title={t('chat.answer.copy')}
               >
                 {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}
               </button>
@@ -1579,8 +1593,8 @@ function AssistantMessage({
                 className="msg__copy"
                 onClick={onRegenerate}
                 disabled={!canRegenerate}
-                aria-label="Neu erzeugen"
-                title="Neu erzeugen: ersetzt diese Antwort"
+                aria-label={t('chat.answer.regenerate')}
+                title={t('chat.answer.regenerateFootTitle')}
               >
                 <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />
               </button>
@@ -1592,7 +1606,11 @@ function AssistantMessage({
   )
 }
 
-/** What choosing a persona changes, shown in the menu ("setzt Denken an · Präzise"). */
+/** What choosing a persona changes, shown in the menu ("turns thinking on · Precise"). */
 function personaHint(p: Persona): string {
-  return `setzt Denken ${p.thinking ? 'an' : 'aus'}${p.profile ? ` · ${PROFILE_LABELS[p.profile]}` : ''}`
+  if (p.profile) {
+    const profile = profileLabel(p.profile)
+    return translate(p.thinking ? 'chat.persona.thinkingOnWith' : 'chat.persona.thinkingOffWith', { profile })
+  }
+  return translate(p.thinking ? 'chat.persona.thinkingOn' : 'chat.persona.thinkingOff')
 }

@@ -3,16 +3,17 @@ import { Brush, ChevronDown, ChevronsLeftRight, Download, Eraser, Maximize, Spar
 import { downloadUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
-import { REFINE, approx, strengthText, expectedKind, expectedSeconds } from '../lib/format'
+import { PRESET_STEPS, REFINE, approx, strengthText, expectedKind, expectedSeconds } from '../lib/format'
 import { MenuButton } from './ChatExtras'
-import { ErrorNote, IconButton, Spinner, cx, useToast } from './ui'
+import { ErrorNote, IconButton, Spinner, cx, modKey, useToast } from './ui'
+import { useT } from '../i18n'
 import { englishFieldProps } from '../lib/promptTools'
 
 /* ---------- Final from a draft: refine (default) or free ---------- */
 
 /**
- * "Als Final verfeinern": the draft goes in as the starting picture (img2img, LABOR.md b). The
- * slider sets "nah am Entwurf ↔ frei" (0,35–0,75); "Frei neu rechnen" is the plain 40-step Final.
+ * "Refine as final": the draft goes in as the starting picture (img2img, LABOR.md b). The
+ * slider sets "close to the draft ↔ free" (0.35–0.75); "Render from scratch" is the plain 40-step Final.
  */
 /** Lets the viewer's E key start the same refine run as the button (same strength, same busy state). */
 export interface FinalHandle {
@@ -28,6 +29,7 @@ export function FinalAction({
   disabledLabel: string | null
   handle?: React.Ref<FinalHandle>
 }) {
+  const t = useT()
   const { finalFromImage, status } = useStudio()
   const toast = useToast()
   const [open, setOpen] = useState(false)
@@ -50,10 +52,10 @@ export function FinalAction({
     setError(null)
     try {
       const job = await finalFromImage(img, art === 'verfeinern' ? { art, strength } : { art })
-      toast(job.spaeter ? `${job.sheet} · Final für später vorgemerkt` : `${job.sheet} · Final in der Warteschlange`)
+      toast(job.spaeter ? t('image.tools.final.later', { sheet: job.sheet }) : t('image.tools.final.queued', { sheet: job.sheet }))
       setOpen(false)
     } catch (err) {
-      if (!(err instanceof FinalDeclined)) setError(`Final konnte nicht starten: ${errorText(err)}`)
+      if (!(err instanceof FinalDeclined)) setError(t('image.tools.final.failed', { error: errorText(err) }))
     } finally {
       setBusy(null)
     }
@@ -82,11 +84,11 @@ export function FinalAction({
       <div className="final-act__row">
         <button type="button" className="btn btn--primary final-act__go" disabled={!!busy} onClick={() => start('verfeinern')}>
           {busy === 'verfeinern' ? <Spinner size={15} /> : <Sparkles width={16} height={16} strokeWidth={1.75} aria-hidden />}
-          Als Final verfeinern
+          {t('image.tools.final.refine')}
           <span className="btn__hint">~{approx(estRefine)}</span>
         </button>
         <IconButton
-          label="Final-Einstellungen"
+          label={t('image.tools.final.settings')}
           className={cx('final-act__more', open && 'is-on')}
           aria-expanded={open}
           aria-controls={panelId}
@@ -98,11 +100,11 @@ export function FinalAction({
       {open && (
         <div className="final-act__panel" id={panelId}>
           <label htmlFor={sliderId} className="final-act__label">
-            Wie frei? <span className="final-act__value">{strengthText(strength)}</span>
+            {t('image.tools.final.howFree')} <span className="final-act__value">{strengthText(strength)}</span>
           </label>
           <div className="final-act__range">
             <span className="range-ends" aria-hidden>
-              Nah am Entwurf
+              {t('image.tools.final.closeToDraft')}
             </span>
             <input
               id={sliderId}
@@ -112,19 +114,26 @@ export function FinalAction({
               max={REFINE.max}
               step={0.05}
               value={strength}
-              aria-valuetext={`${strengthText(strength)}, ${strength <= 0.45 ? 'nah am Entwurf' : strength >= 0.65 ? 'freier, etwas körniger' : 'empfohlen'}`}
+              aria-valuetext={t(
+                strength <= 0.45
+                  ? 'image.tools.final.valueClose'
+                  : strength >= 0.65
+                    ? 'image.tools.final.valueFree'
+                    : 'image.tools.final.valueRecommended',
+                { value: strengthText(strength) },
+              )}
               onChange={(e) => setStrength(Number(e.target.value))}
             />
             <span className="range-ends" aria-hidden>
-              Frei
+              {t('image.tools.final.free')}
             </span>
           </div>
           <p className="final-act__note">
-            Gleiche Komposition und Schrift, feineres Detail. 0,55 ist der gemessene Mittelweg; ab 0,7 wird es leicht körnig.
+            {t('image.tools.final.note', { mid: strengthText(REFINE.strength), grainy: strengthText(0.7) })}
           </p>
           <button type="button" className="link-btn final-act__free" disabled={!!busy} onClick={() => start('text')}>
             {busy === 'text' && <Spinner size={13} />}
-            Lieber frei neu rechnen (40 Schritte, ~{approx(estFree)}, anderes Bild)
+            {t('image.tools.final.fresh', { steps: t('common.unit.steps', { count: PRESET_STEPS.final }), time: approx(estFree) })}
           </button>
         </div>
       )}
@@ -136,6 +145,7 @@ export function FinalAction({
 /* ---------- download (with or without metadata) and upscale ---------- */
 
 export function DownloadMenu({ img }: { img: StudioImage }) {
+  const t = useT()
   const go = (meta: boolean) => {
     const a = document.createElement('a')
     a.href = downloadUrl(img, meta)
@@ -146,35 +156,36 @@ export function DownloadMenu({ img }: { img: StudioImage }) {
   }
   return (
     <MenuButton
-      label="Herunterladen"
-      title="Herunterladen: mit oder ohne Prompt und Seed in der Datei"
+      label={t('image.tools.download.label')}
+      title={t('image.tools.download.title')}
       className="btn btn--secondary"
       placement="up"
       items={[
         {
           key: 'mit',
-          label: 'PNG mit Metadaten',
-          hint: 'Prompt, Seed, Modell',
+          label: t('image.tools.download.withMeta'),
+          hint: t('image.tools.download.withMetaHint'),
           icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
           onSelect: () => go(true),
         },
         {
           key: 'ohne',
-          label: 'PNG ohne Metadaten',
-          hint: 'zum Teilen',
+          label: t('image.tools.download.withoutMeta'),
+          hint: t('image.tools.download.withoutMetaHint'),
           icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
           onSelect: () => go(false),
         },
       ]}
     >
       <Download width={15} height={15} strokeWidth={1.75} aria-hidden />
-      Herunterladen
+      {t('image.tools.download.label')}
       <ChevronDown width={14} height={14} aria-hidden className="btn__chev" />
     </MenuButton>
   )
 }
 
 export function UpscaleMenu({ img }: { img: StudioImage }) {
+  const t = useT()
   const { upscaleImage, status } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -182,9 +193,9 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
     setBusy(true)
     try {
       const job = await upscaleImage(img, f)
-      toast(`${job.sheet} · ${f}× in der Warteschlange`)
+      toast(t('image.tools.upscale.queued', { sheet: job.sheet, factor: f }))
     } catch (err) {
-      toast(`Hochskalieren geht nicht: ${errorText(err)}`, 'error')
+      toast(t('image.tools.upscale.failed', { error: errorText(err) }), 'error')
     } finally {
       setBusy(false)
     }
@@ -193,8 +204,8 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
   const tooBig = (f: number) => Math.max(img.width, img.height) * f > 6144
   return (
     <MenuButton
-      label="Hochskalieren"
-      title="Größer rechnen für Druck und 5K-Hintergründe (ESRGAN, ohne neues Bild)"
+      label={t('image.tools.upscale.label')}
+      title={t('image.tools.upscale.title')}
       className="btn btn--secondary"
       placement="up"
       disabled={busy}
@@ -202,7 +213,7 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
         {
           key: '2',
           label: `2× · ${img.width * 2} × ${img.height * 2}`,
-          hint: tooBig(2) ? 'zu groß' : `~${est(2)}`,
+          hint: tooBig(2) ? t('image.tools.upscale.tooBig') : `~${est(2)}`,
           icon: <Maximize width={15} height={15} strokeWidth={1.75} aria-hidden />,
           disabled: tooBig(2),
           onSelect: () => run(2),
@@ -210,7 +221,7 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
         {
           key: '4',
           label: `4× · ${img.width * 4} × ${img.height * 4}`,
-          hint: tooBig(4) ? 'zu groß' : `~${est(4)}`,
+          hint: tooBig(4) ? t('image.tools.upscale.tooBig') : `~${est(4)}`,
           icon: <Maximize width={15} height={15} strokeWidth={1.75} aria-hidden />,
           disabled: tooBig(4),
           onSelect: () => run(4),
@@ -218,13 +229,13 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
       ]}
     >
       {busy ? <Spinner size={14} /> : <Maximize width={15} height={15} strokeWidth={1.75} aria-hidden />}
-      Hochskalieren
+      {t('image.tools.upscale.label')}
       <ChevronDown width={14} height={14} aria-hidden className="btn__chev" />
     </MenuButton>
   )
 }
 
-/* ---------- "Ändern …": instruction, optionally only inside a painted mask ---------- */
+/* ---------- "Change …": instruction, optionally only inside a painted mask ---------- */
 
 export interface MaskHandle {
   toBlob: () => Promise<Blob | null>
@@ -233,15 +244,16 @@ export interface MaskHandle {
   undo: () => void
 }
 
-/** Snapshots for "Letzten Strich zurück": one per stroke, at most this many (about 4 MB each). */
+/** Snapshots for "Take back the last stroke": one per stroke, at most this many (about 4 MB each). */
 const UNDO_LIMIT = 15
 
 /**
  * Painting layer over the picture. Internal resolution is the image's own size, so the mask
- * matches pixel for pixel; strokes show as soft Signalblau (--accent). Pointer events stay here (no swipe).
+ * matches pixel for pixel; strokes show as soft signal blue (--accent). Pointer events stay here (no swipe).
  */
 export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number; brush: number; onChange: (painted: boolean) => void }>(
   function MaskCanvas({ width, height, brush, onChange }, ref) {
+    const t = useT()
     const canvas = useRef<HTMLCanvasElement>(null)
     const last = useRef<{ x: number; y: number } | null>(null)
     const painted = useRef(false)
@@ -296,7 +308,7 @@ export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number
       const c = canvas.current
       const ctx = c?.getContext('2d')
       if (!c || !ctx) return
-      // the stroke colour only shows on screen (Signalblau from the CSS); the server reads the alpha channel
+      // the stroke colour only shows on screen (signal blue from the CSS); the server reads the alpha channel
       const ink = getComputedStyle(c).color
       ctx.strokeStyle = ink
       ctx.fillStyle = ink
@@ -319,7 +331,7 @@ export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number
         height={height}
         className="mask-canvas"
         style={{ '--brush': `${brush}px` } as CSSProperties}
-        aria-label="Stelle markieren: mit gedrückter Maustaste übermalen"
+        aria-label={t('image.tools.mask.label')}
         role="img"
         onPointerDown={(e) => {
           if (e.button !== 0) return
@@ -373,6 +385,7 @@ export function EditPanel({
   mask: React.RefObject<MaskHandle | null>
   onClose: () => void
 }) {
+  const t = useT()
   const { editImage, status } = useStudio()
   const toast = useToast()
   const [text, setText] = useState('')
@@ -388,7 +401,7 @@ export function EditPanel({
   const submit = async () => {
     if (!text.trim()) return
     if (masking && !painted) {
-      setError('Markier zuerst die Stelle, die sich ändern soll, oder schalte „Nur an einer Stelle“ aus.')
+      setError(t('image.tools.edit.markFirst'))
       return
     }
     setBusy(true)
@@ -396,7 +409,7 @@ export function EditPanel({
     try {
       const blob = masking ? await mask.current?.toBlob() : null
       const job = await editImage(img, text.trim(), blob ?? null)
-      toast(`${job.sheet} · ${masking ? 'Retusche' : 'Änderung'} in der Warteschlange`)
+      toast(t(masking ? 'image.tools.edit.retouchQueued' : 'image.tools.edit.changeQueued', { sheet: job.sheet }))
       onClose()
     } catch (err) {
       setError(errorText(err))
@@ -407,7 +420,7 @@ export function EditPanel({
   return (
     <form
       className="edit-panel"
-      aria-label="Bild ändern"
+      aria-label={t('image.tools.edit.form')}
       onSubmit={(e) => {
         e.preventDefault()
         void submit()
@@ -426,14 +439,14 @@ export function EditPanel({
     >
       <div className="edit-panel__head">
         <h3 className="edit-panel__title">
-          <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden /> Ändern
+          <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden /> {t('image.tools.edit.title')}
         </h3>
-        <IconButton label="Ändern schließen" size="sm" onClick={onClose}>
+        <IconButton label={t('image.tools.edit.close')} size="sm" onClick={onClose}>
           <X width={15} height={15} aria-hidden />
         </IconButton>
       </div>
       <label htmlFor={fieldId} className="field__label">
-        Was soll sich ändern?
+        {t('image.tools.edit.what')}
       </label>
       <textarea
         id={fieldId}
@@ -443,18 +456,18 @@ export function EditPanel({
         maxLength={4000}
         value={text}
         {...englishFieldProps(text)}
-        placeholder={masking ? 'Was an die markierte Stelle soll, z. B. a hand-painted sign that reads "Café Luna"' : 'z. B. Change the sign so it reads "Café Luna"'}
+        placeholder={masking ? t('image.tools.edit.placeholderMask') : t('image.tools.edit.placeholder')}
         onChange={(e) => setText(e.target.value)}
       />
       <label className="edit-panel__check">
         <input type="checkbox" checked={masking} onChange={(e) => onMasking(e.target.checked)} />
-        Nur an einer Stelle (im Bild übermalen)
+        {t('image.tools.edit.onlyArea')}
       </label>
       {masking && (
         <div className="edit-panel__brush">
           <Brush width={15} height={15} strokeWidth={1.75} aria-hidden />
           <label htmlFor={brushId} className="sr-only">
-            Pinselgröße
+            {t('image.tools.edit.brushSize')}
           </label>
           <input
             id={brushId}
@@ -464,7 +477,7 @@ export function EditPanel({
             max={96}
             step={4}
             value={brush}
-            aria-valuetext={`${brush} Pixel`}
+            aria-valuetext={t('image.tools.edit.pixels', { n: brush })}
             onChange={(e) => onBrush(Number(e.target.value))}
           />
           <button
@@ -472,30 +485,29 @@ export function EditPanel({
             className="btn btn--ghost btn--xs"
             disabled={!painted}
             onClick={() => mask.current?.undo()}
-            title="Letzten Strich zurücknehmen (⌘Z)"
+            title={t('image.tools.edit.undoTitle', { keys: `${modKey()}Z` })}
           >
             <Undo2 width={13} height={13} aria-hidden />
-            Zurück
+            {t('image.tools.edit.undo')}
           </button>
           <button type="button" className="btn btn--ghost btn--xs" disabled={!painted} onClick={() => mask.current?.clear()}>
             <Eraser width={13} height={13} aria-hidden />
-            Leeren
+            {t('image.tools.edit.clear')}
           </button>
         </div>
       )}
-      {masking && <p className="edit-panel__note">Markieren geht mit Maus oder Trackpad: Stelle im Bild übermalen.</p>}
+      {masking && <p className="edit-panel__note">{t('image.tools.edit.markHint')}</p>}
       <p className="edit-panel__note">
-        Gut für einzelne Dinge wie Schrift oder Gegenstände, schwach für Licht und Tageszeit. Englisch klappt am
-        zuverlässigsten. Ändere immer vom Original aus, jede Runde macht das Bild etwas körniger.
+        {t('image.tools.edit.note')}
       </p>
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="edit-panel__actions">
         <button type="button" className="btn btn--ghost" onClick={onClose}>
-          Abbrechen
+          {t('image.tools.edit.cancel')}
         </button>
         <button type="submit" className="btn btn--primary" disabled={busy || !text.trim()}>
           {busy ? <Spinner size={14} /> : <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />}
-          {masking ? 'Stelle ändern' : 'Ändern'}
+          {masking ? t('image.tools.edit.changeArea') : t('image.tools.edit.change')}
           <span className="btn__hint">~{est}</span>
         </button>
       </div>
@@ -506,7 +518,8 @@ export function EditPanel({
 /* ---------- compare draft and Final (key V) ---------- */
 
 /** The draft over the Final, cut at a draggable line: left the draft, right the Final. */
-export function CompareOverlay({ src, label = 'Entwurf' }: { src: string; label?: string }) {
+export function CompareOverlay({ src, label }: { src: string; label?: string }) {
+  const t = useT()
   const [split, setSplit] = useState(50)
   const box = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
@@ -538,20 +551,20 @@ export function CompareOverlay({ src, label = 'Entwurf' }: { src: string; label?
     >
       <img className="compare__img" src={src} alt="" draggable={false} />
       <span className="compare__tag compare__tag--left" aria-hidden>
-        {label}
+        {label ?? t('image.tools.compare.draft')}
       </span>
       <span className="compare__tag compare__tag--right" aria-hidden>
-        Final
+        {t('image.tools.compare.final')}
       </span>
       <div
         className="compare__handle"
         role="slider"
         tabIndex={0}
-        aria-label="Vergleich: links der Entwurf, rechts das Final"
+        aria-label={t('image.tools.compare.label')}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(split)}
-        aria-valuetext={`${Math.round(split)} % Entwurf`}
+        aria-valuetext={t('image.tools.compare.value', { percent: Math.round(split) })}
         onKeyDown={(e) => {
           const step = e.shiftKey ? 10 : 2
           const d = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0

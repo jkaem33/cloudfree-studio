@@ -148,7 +148,7 @@ describe('parseDone / parseStats', () => {
     expect(parseDone({ message: { id: 'm5', auftraege: [a], auftraege_zu_viele: 0 } }).zuViele).toBeNull()
   })
 
-  it('keeps the length finish, context size and answer style ("Antwort gekürzt", "12k / 64k")', () => {
+  it('keeps the length finish, context size and answer style ("Answer cut short", "12k / 64k")', () => {
     const s = parseStats({ stats: { tokens: 8192, seconds: 120, finish_reason: 'length', context_tokens: 12345, profile: 'kreativ', continued: 1 } })
     expect(s?.finish_reason).toBe('length')
     expect(s?.context_tokens).toBe(12345)
@@ -174,7 +174,7 @@ describe('parseDone / parseStats', () => {
 describe('autoTitle', () => {
   it('follows the server rule: one line, at most 48 characters', () => {
     expect(autoTitle('  Hallo\n  Welt  ')).toBe('Hallo Welt')
-    expect(autoTitle('')).toBe('Neuer Chat')
+    expect(autoTitle('')).toBe('New chat')
     const long = 'Schreib mir einen Bild-Prompt für ein ruhiges Porträt bei Kerzenlicht im Winter'
     const t = autoTitle(long)
     expect(t.length).toBeLessThanOrEqual(48)

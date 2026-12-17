@@ -6,11 +6,11 @@ import {
   DIKTAT_MAX_SECONDS,
   canDictate,
   insertDictation,
-  micErrorText,
   pickRecorderType,
   recordClock,
   recordingToWav,
-} from '../lib/diktat'
+} from '../lib/dictation'
+import { getLang, t as translate, useT } from '../i18n'
 import { Spinner, cx, useToast } from './ui'
 
 type Phase = 'idle' | 'starting' | 'recording' | 'working'
@@ -20,11 +20,21 @@ interface Props {
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   /** The field's new value (the parent owns the state). */
   onInsert: (value: string) => void
-  /** "de" for chat and ideas; "auto" lets Whisper detect the language. */
+  /** Whisper's language; default: the UI language. "auto" lets Whisper detect it. */
   sprache?: 'de' | 'en' | 'auto'
   disabled?: boolean
-  /** Where it sits, for the accessible name ("Nachricht diktieren"). */
+  /** Where it sits, for the accessible name ("Dictate message"). Default: "Dictate". */
   label?: string
+}
+
+/** Why the microphone or the recording failed, in the UI language (by the DOMException name). */
+function micError(err: unknown): string {
+  const name = err instanceof DOMException || err instanceof Error ? err.name : ''
+  if (name === 'NotAllowedError' || name === 'SecurityError') return translate('chat.dictation.micBlocked')
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return translate('chat.dictation.micNotFound')
+  if (name === 'NotReadableError') return translate('chat.dictation.micBusy')
+  if (name === 'EncodingError') return translate('chat.dictation.micUnreadable')
+  return translate('chat.dictation.micFailed')
 }
 
 /**
@@ -32,9 +42,10 @@ interface Props {
  * Whisper writes the text in, at the caret. Esc while recording discards the recording.
  * Hidden when Whisper is not installed or the browser cannot record.
  */
-export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, label = 'Diktieren' }: Props) {
+export function DictateChip({ inputRef, onInsert, sprache, disabled, label }: Props) {
   const { status, connection } = useStudio()
   const toast = useToast()
+  const t = useT()
   const [phase, setPhase] = useState<Phase>('idle')
   const [elapsed, setElapsed] = useState(0)
   const [announce, setAnnounce] = useState('')
@@ -82,15 +93,15 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
   const transcribe = useCallback(
     async (blob: Blob) => {
       setPhase('working')
-      setAnnounce('Whisper schreibt ab …')
+      setAnnounce(translate('chat.dictation.working'))
       const ac = new AbortController()
       ctrl.current = ac
       try {
         const { wav } = await recordingToWav(blob)
-        const result = await api.dictate(wav, sprache, ac.signal)
+        const result = await api.dictate(wav, sprache ?? getLang(), ac.signal)
         if (result.leer || !result.text.trim()) {
-          toast('Nichts verstanden. Sprich etwas näher am Mac und versuch es noch einmal.')
-          setAnnounce('Nichts verstanden.')
+          toast(translate('chat.dictation.nothing'))
+          setAnnounce(translate('chat.dictation.nothingShort'))
           return
         }
         const el = inputRef.current
@@ -99,7 +110,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
         const end = el ? el.selectionEnd : value.length
         const next = insertDictation(value, start, end, result.text)
         onInsert(next.value)
-        setAnnounce('Diktat eingefügt.')
+        setAnnounce(translate('chat.dictation.inserted'))
         requestAnimationFrame(() => {
           const field = inputRef.current
           if (!field) return
@@ -109,7 +120,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
       } catch (err) {
         if (ac.signal.aborted) return
         const name = err instanceof DOMException ? err.name : ''
-        toast(name === 'EncodingError' ? micErrorText(err) : `Diktat: ${errorText(err)}`, 'error')
+        toast(name === 'EncodingError' ? micError(err) : translate('chat.dictation.failed', { error: errorText(err) }), 'error')
         setAnnounce('')
       } finally {
         if (ctrl.current === ac) ctrl.current = null
@@ -137,7 +148,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
     } catch (err) {
       if (!mounted.current) return
       setPhase('idle')
-      toast(micErrorText(err), 'error')
+      toast(micError(err), 'error')
       return
     }
     if (!mounted.current) {
@@ -152,7 +163,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
     } catch (err) {
       stream.getTracks().forEach((t) => t.stop())
       setPhase('idle')
-      toast(micErrorText(err), 'error')
+      toast(micError(err), 'error')
       return
     }
     const chunks: Blob[] = []
@@ -199,7 +210,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
       release()
       if (discard || !chunks.length) {
         setPhase('idle')
-        setAnnounce(discard ? 'Diktat verworfen.' : '')
+        setAnnounce(discard ? translate('chat.dictation.discarded') : '')
         return
       }
       void transcribe(new Blob(chunks, { type }))
@@ -219,7 +230,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
     state.raf = requestAnimationFrame(meter)
     setElapsed(0)
     setPhase('recording')
-    setAnnounce('Aufnahme läuft. Noch einmal drücken zum Einfügen, Escape verwirft. Höchstens 2 Minuten.')
+    setAnnounce(translate('chat.dictation.recording'))
   }, [phase, release, toast, transcribe])
 
   // Esc while recording: discard (anywhere on the page, the focus may be in the field)
@@ -238,7 +249,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
   // 20 seconds before the end: said once, the countdown in the title shows only on hover
   const nearEnd = phase === 'recording' && DIKTAT_MAX_SECONDS - elapsed < 20
   useEffect(() => {
-    if (nearEnd) setAnnounce('Noch 20 Sekunden, dann fügt Cloudfree Studio das Diktat ein.')
+    if (nearEnd) setAnnounce(translate('chat.dictation.nearEnd'))
   }, [nearEnd])
 
   if (!available) return null
@@ -253,13 +264,15 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
         className={cx('chip dictate', recording ? 'is-recording' : 'chip--icon', working && 'is-working')}
         // an action button, not a toggle: the name says what a click does and stays put while
         // the clock ticks; time and Esc sit in the description (no live region)
-        aria-label={recording ? 'Diktat beenden und einfügen' : working ? 'Diktat wird abgeschrieben' : label}
+        aria-label={recording ? t('chat.dictation.stopInsert') : working ? t('chat.dictation.transcribing') : (label ?? t('chat.dictation.label'))}
         aria-describedby={recording ? descId : undefined}
         aria-busy={working || undefined}
         title={
           recording
-            ? `Noch einmal klicken: einfügen. Esc: verwerfen.${left < 20 ? ` Endet in ${Math.ceil(left)} s.` : ''}`
-            : 'Diktieren: Whisper schreibt lokal auf diesem Mac mit (höchstens 2 Minuten)'
+            ? left < 20
+              ? t('chat.dictation.titleRecordingEnds', { n: Math.ceil(left) })
+              : t('chat.dictation.titleRecording')
+            : t('chat.dictation.titleIdle')
         }
         // while Whisper writes the chip keeps focus (aria-disabled), so the keyboard user stays put
         disabled={(disabled || offline) && !recording && !working}
@@ -286,7 +299,7 @@ export function DictateChip({ inputRef, onInsert, sprache = 'de', disabled, labe
       </button>
       {recording && (
         <span id={descId} className="sr-only">
-          Läuft seit {recordClock(elapsed)} von höchstens {recordClock(DIKTAT_MAX_SECONDS)}. Esc verwirft.
+          {t('chat.dictation.running', { elapsed: recordClock(elapsed), max: recordClock(DIKTAT_MAX_SECONDS) })}
         </span>
       )}
       <span className="sr-only" role="status">

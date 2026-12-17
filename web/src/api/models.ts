@@ -1,0 +1,263 @@
+// Model manager API (server: studio_server/models.py, SPEC.md "Model manager and catalog").
+// Network rule: Studio is offline. The only requests that reach the internet are the
+// downloads the person starts here; the server fetches them from the catalog hosts.
+
+import { request } from './client'
+
+export type ModelRole = 'chat' | 'image' | 'helper' | 'dictation' | 'embedding' | 'upscale' | 'engine'
+export type ModelBackend = 'mlx' | 'llamacpp' | 'drawthings'
+export type ModelState =
+  | 'not_installed'
+  | 'partial'
+  | 'queued'
+  | 'downloading'
+  | 'verifying'
+  | 'installing'
+  | 'paused'
+  | 'failed'
+  | 'installed'
+export type FitLevel = 'good' | 'tight' | 'partial' | 'cpu' | 'too_large' | 'unsupported' | 'unknown'
+export type FitReason =
+  | 'fits_unified'
+  | 'close_other_apps'
+  | 'not_enough_memory'
+  | 'fits_vram'
+  | 'partial_offload'
+  | 'cpu_only'
+  | 'mlx_needs_apple_silicon'
+  | 'ram_unknown'
+  | 'platform'
+export type JobPhase = 'check' | 'download' | 'verify' | 'unpack'
+export type JobErrorCode =
+  | 'checksum'
+  | 'network'
+  | 'http'
+  | 'host_not_allowed'
+  | 'redirect_not_allowed'
+  | 'disk_full'
+  | 'unsafe_archive'
+  | 'verify_failed'
+  | 'too_large'
+  | 'internal'
+
+export interface ModelLicense {
+  id: string
+  name: string
+  url: string
+  requires_acceptance: boolean
+  accepted: boolean
+  accepted_at: string | null
+}
+
+export interface ModelFit {
+  fit: FitLevel
+  reason: FitReason | string
+  needed_bytes?: number | null
+}
+
+export interface ModelJobError {
+  code: JobErrorCode | string
+  message: string
+  /** verify_failed: the files that do not match */
+  files?: string[]
+  file?: string
+  status?: number
+  [key: string]: unknown
+}
+
+export interface ModelJob {
+  kind: 'download' | 'verify'
+  state: 'queued' | 'running' | 'paused' | 'failed' | 'done' | 'canceled'
+  phase: JobPhase | null
+  file: string | null
+  bytes_done: number
+  bytes_total: number
+  progress: number | null
+  speed_bps: number | null
+  eta_seconds: number | null
+  error: ModelJobError | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface ModelFile {
+  path: string
+  size: number
+  state: 'missing' | 'partial' | 'complete'
+  present_bytes: number
+  verified: boolean
+}
+
+export interface Model {
+  id: string
+  name: string
+  variant: string
+  role: ModelRole
+  roles: ModelRole[]
+  format: string
+  backend: ModelBackend | string
+  bundle: 'core' | 'extra' | 'optional' | string
+  required: boolean
+  vision: boolean
+  description: string
+  license: ModelLicense
+  size_bytes: number
+  missing_bytes: number
+  min_ram_gb: number
+  recommended_ram_gb: number
+  platforms: string[]
+  supported: boolean
+  /** null for engines */
+  fit: ModelFit | null
+  recommended: boolean
+  requires: { id: string; installed: boolean }[]
+  install: 'complete' | 'partial' | 'missing'
+  verified: boolean
+  state: ModelState
+  job: ModelJob | null
+  active: boolean
+  files: ModelFile[]
+  path: string
+  source: { repo?: string; revision?: string } | null
+}
+
+export interface ActiveModels {
+  chat: string | null
+  source: 'setting' | 'default' | 'env' | 'auto' | 'none' | string
+  backend: string | null
+}
+
+export interface ModelList {
+  catalog: { schema: number; updated: string; hosts: string[] }
+  platform: string
+  backend: string
+  active: ActiveModels
+  disk_free_bytes: number | null
+  models: Model[]
+}
+
+export interface Preset {
+  ids: string[]
+  chat: string | null
+  image: string | null
+  extras: string[]
+  engines: string[]
+  download_bytes: number
+  missing_bytes: number
+  fits_disk: boolean
+  /** ids whose license still needs acceptance */
+  licenses: string[]
+}
+
+export type PresetName = 'recommended' | 'without_extras' | 'minimal'
+
+export interface ModelOption {
+  id: string
+  name: string
+  variant: string
+  backend: string
+  size_bytes: number
+  fit: FitLevel | null
+  reason: string | null
+  recommended: boolean
+  installed: boolean
+  vision: boolean
+  description: string
+}
+
+export interface HardwareSummary {
+  os: string
+  arch: string
+  ram_bytes: number | null
+  apple_silicon: boolean
+  gpus: { name: string; vendor: string; vram_bytes: number | null }[]
+  budget: { gpu_bytes: number | null; ram_bytes: number | null; unified: boolean; kind: string }
+}
+
+export interface Recommendations {
+  platform: string
+  hardware: HardwareSummary
+  backend: string
+  disk_free_bytes: number | null
+  needs_setup: boolean
+  onboarding_done: boolean
+  presets: Record<PresetName, Preset>
+  chat: ModelOption[]
+  image: ModelOption[]
+  extras: ModelOption[]
+}
+
+/** GET /api/hardware */
+export interface Hardware {
+  os: string
+  os_version?: string | null
+  arch: string
+  cpu?: string | null
+  cpu_cores?: number | null
+  ram_bytes: number | null
+  apple_silicon: boolean
+  unified_memory?: boolean
+  gpus: { name: string; vendor: string; vram_bytes: number | null; driver?: string | null; metal?: string | null; cores?: number | null }[]
+  nvidia_smi?: boolean
+  vulkan?: boolean
+  metal?: boolean
+  budget: { gpu_bytes: number | null; ram_bytes: number | null; unified: boolean; kind: string }
+  disk_free_bytes: number | null
+  recommended_backend: string
+  llm_backend?: string | null
+}
+
+/** `models` block of /api/status */
+export interface ModelsStatus {
+  active_chat: string | null
+  downloads: {
+    id: string
+    name: string
+    kind: 'download' | 'verify'
+    state: string
+    progress: number | null
+    bytes_done: number
+    bytes_total: number
+    speed_bps: number | null
+    eta_seconds: number | null
+  }[]
+  network: boolean
+  needs_setup: boolean
+}
+
+/** SSE event "models" */
+export interface ModelEvent {
+  id: string
+  state: ModelState
+  install: Model['install']
+  verified: boolean
+  job: ModelJob | null
+}
+
+async function json<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await request(path, init)
+  const text = await res.text()
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+const post = (data?: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(data ?? {}) })
+const path = (id: string, action = '') => `/api/models/${encodeURIComponent(id)}${action ? `/${action}` : ''}`
+
+export const modelsApi = {
+  list: () => json<ModelList>('/api/models'),
+  get: (id: string) => json<Model>(path(id)),
+  recommendations: () => json<Recommendations>('/api/models/recommendations'),
+  hardware: (refresh = false) => json<Hardware>(`/api/hardware${refresh ? '?refresh=1' : ''}`),
+  acceptLicense: (id: string, accepted = true) => json<Model>(path(id, 'license'), post({ accepted })),
+  /** 202: queued ids (engines it needs come first). 409 license_required, 422 unsupported, 507 disk_full. */
+  download: (id: string, acceptLicense = false) =>
+    json<{ queued: string[]; model: Model }>(path(id, 'download'), post(acceptLicense ? { accept_license: true } : {})),
+  resume: (id: string) => json<{ queued: string[]; model: Model }>(path(id, 'resume'), post()),
+  pause: (id: string) => json<Model>(path(id, 'pause'), post()),
+  cancel: (id: string) => json<Model>(path(id, 'cancel'), post()),
+  verify: (id: string) => json<Model>(path(id, 'verify'), post()),
+  /** Moves the files to the Trash. 409 active_model | job_running | in_use | not_installed. */
+  remove: (id: string) => json<{ id: string; trashed: string[]; model: Model }>(path(id), { method: 'DELETE' }),
+  setActiveChat: (id: string) => json<{ active: ActiveModels; model: Model }>('/api/models/active', post({ role: 'chat', id })),
+  finishOnboarding: (done = true) => json<{ onboarding_done: boolean }>('/api/models/onboarding', post({ done })),
+}

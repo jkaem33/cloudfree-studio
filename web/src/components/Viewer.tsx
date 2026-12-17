@@ -5,10 +5,11 @@ import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
 import { FinalDeclined, errorText, useStudio } from '../state/studio'
 import { MODEL_LABEL, PRESET_LABEL, REFINE, SIZES, artLabel, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
 import { promptLang } from '../lib/promptTools'
-import { StarRating, variantLabel } from './BildExtras'
-import { ImageDescription } from './Wissen'
+import { StarRating, variantLabel } from './ImageExtras'
+import { ImageDescription } from './Knowledge'
 import { CompareOverlay, DownloadMenu, EditPanel, FinalAction, MaskCanvas, UpscaleMenu, type FinalHandle, type MaskHandle } from './ViewerTools'
 import { IconButton, PHONE_QUERY, Spinner, copyText, cx, undoHint, useAnnounce, useMediaQuery, useToast, useToastHost } from './ui'
+import { useT } from '../i18n'
 
 interface Props {
   list: StudioImage[]
@@ -22,7 +23,7 @@ interface Props {
   onOpenId: (id: string) => void
   /** Where the picture was in the feed when it was opened: the viewer grows out of it. */
   from?: DOMRect | null
-  /** "Im Chat besprechen" (kritik false) or "Prüfen lassen" (the critique loop); only when Qwen can see. */
+  /** "Discuss in chat" (kritik false) or "Get a review" (the critique loop); only when Qwen can see. */
   onDiscuss?: (img: StudioImage, kritik: boolean) => Promise<void> | void
 }
 
@@ -58,6 +59,7 @@ function tileRect(id: string): DOMRect | null {
 }
 
 export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, from, onDiscuss }: Props) {
+  const t = useT()
   const { deleteImage, restoreImage, toggleFavorite, variantsFromImage, finalFromImage, jobs, gallery, status } = useStudio()
   const toast = useToast()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -81,7 +83,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const [variantsBusy, setVariantsBusy] = useState(false)
   const [copied, setCopied] = useState<'prompt' | 'negative' | 'seed' | null>(null)
   const announce = useAnnounce()
-  /** "Ändern …" panel, painting a mask, comparing draft and Final (V). */
+  /** "Change …" panel, painting a mask, comparing draft and Final (V). */
   const [editOpen, setEditOpen] = useState(false)
   const [masking, setMasking] = useState(false)
   const [painted, setPainted] = useState(false)
@@ -103,7 +105,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   }
   const pan = useRef<{ id: number; x: number; y: number; ox: number; oy: number } | null>(null)
   const editButton = useRef<HTMLButtonElement>(null)
-  /** Close "Ändern …" and give focus back to its button (the form unmounts while it holds focus). */
+  /** Close "Change …" and give focus back to its button (the form unmounts while it holds focus). */
   const closeEdit = useCallback(() => {
     setEditOpen(false)
     setMasking(false)
@@ -157,7 +159,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       const target = tile ?? (prev?.isConnected ? prev : null)
       tile?.scrollIntoView({ block: 'nearest' })
       requestAnimationFrame(() => {
-        // something else took focus meanwhile ("Prompt übernehmen" focuses the prompt): leave it.
+        // something else took focus meanwhile ("Use prompt" focuses the prompt): leave it.
         // The opener itself does not count: closing a modal <dialog> hands focus back to it.
         const now = document.activeElement
         if (now && now !== document.body && now !== prev) return
@@ -252,10 +254,10 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   }
 
   // Arrow keys on the document, not on the dialog: after a button in the dialog gets
-  // disabled (e.g. "Als Final rechnen"), focus falls back to <body> and a dialog-level
+  // disabled (e.g. "Refine as final"), focus falls back to <body> and a dialog-level
   // handler would never see the key again. Keyboard steps are instant (frequent action).
-  // F = Favorit, V = Vergleich mit dem Entwurf, ⌫ = Papierkorb (mit Rückgängig).
-  // E = Als Final verfeinern, P = Prompt übernehmen, Z / + / − / 0 = Zoom (arrows pan while zoomed).
+  // F = favorite, V = compare with the draft, ⌫ = Trash (with undo).
+  // E = refine as final, P = use prompt, Z / + / − / 0 = zoom (arrows pan while zoomed).
   type KeyActions = Record<'fav' | 'compare' | 'trash' | 'final' | 'prompt' | 'zoom' | 'zoomIn' | 'zoomOut' | 'fit', () => void> & {
     pan: (dx: number, dy: number) => void
   }
@@ -277,7 +279,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       if ((e.target as HTMLElement | null)?.closest?.('textarea, input, select, [role="slider"], [role="menu"]')) return
       if (document.querySelector('dialog[open].confirm')) return
-      // "Ändern …" open (typing, painting a mask): no viewer shortcuts. ⌫ there means
+      // "Change …" open (typing, painting a mask): no viewer shortcuts. ⌫ there means
       // "undo my stroke", never "trash the picture" (and never the browser's "back");
       // arrows must not leave the edit.
       if (editOpen || masking) {
@@ -481,7 +483,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     if (!canZoomRef.current) return
     if (zoomRef.current) {
       zoomTo(1, undefined, undefined, true)
-      setZoomNote('Eingepasst')
+      setZoomNote(t('image.viewer.fitted'))
       return
     }
     setCompare(false)
@@ -489,7 +491,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     // a picture already shown at (nearly) full size gets 200 % instead
     const target = one > 1.1 ? one : 2 * one > 1.1 ? 2 * one : 2
     zoomTo(target, ax, ay, true)
-    setZoomNote(`Zoom ${percent(Math.min(target, Math.max(2, one * 4)))} %`)
+    setZoomNote(t('image.viewer.zoom', { percent: percent(Math.min(target, Math.max(2, one * 4))) }))
   }
 
   useEffect(() => {
@@ -607,7 +609,9 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
 
   const doCopy = async (what: 'prompt' | 'negative' | 'seed', text: string) => {
     if (await copyText(text)) {
-      announce(what === 'prompt' ? 'Prompt kopiert' : what === 'negative' ? 'Negativ-Prompt kopiert' : 'Seed kopiert')
+      announce(
+        what === 'prompt' ? t('image.viewer.copiedPrompt') : what === 'negative' ? t('image.viewer.copiedNegative') : t('image.viewer.copiedSeed'),
+      )
       setCopied(what)
       window.setTimeout(() => setCopied(null), 1500)
     }
@@ -616,33 +620,34 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const fav = async () => {
     try {
       const next = await toggleFavorite(img)
-      toast(next.favorit ? `${img.sheet ?? 'Bild'} ist ein Favorit` : `${img.sheet ?? 'Bild'} ist kein Favorit mehr`)
+      const sheet = img.sheet ?? t('image.viewer.image')
+      toast(next.favorit ? t('image.viewer.isFavorite', { sheet }) : t('image.viewer.notFavorite', { sheet }))
     } catch (err) {
-      toast(`Favorit nicht gespeichert: ${errorText(err)}`, 'error')
+      toast(t('image.viewer.favoriteFailed', { error: errorText(err) }), 'error')
     }
   }
-  // no confirm dialog: the image goes to the trash at once and the toast offers "Rückgängig"
+  // no confirm dialog: the image goes to the trash at once and the toast offers "Undo"
   const trash = async () => {
     if (deleting) return
     setDeleting(true)
     try {
       await deleteImage(img.id)
       const id = img.id
-      const sheet = img.sheet ?? 'Bild'
-      toast(`${sheet} liegt im Papierkorb${undoHint()}`, 'neutral', {
-        label: 'Rückgängig',
+      const sheet = img.sheet ?? t('image.viewer.image')
+      toast(t('image.viewer.inTrash', { sheet, hint: undoHint() }), 'neutral', {
+        label: t('common.action.undo'),
         undo: true,
         onClick: async () => {
           try {
             await restoreImage(id)
-            toast(`${sheet} ist wieder da`)
+            toast(t('image.viewer.isBack', { sheet }))
           } catch (err) {
-            toast(`Zurückholen ging nicht: ${errorText(err)}`, 'error')
+            toast(t('image.viewer.restoreFailed', { error: errorText(err) }), 'error')
           }
         },
       })
     } catch (err) {
-      toast(`Papierkorb ging nicht: ${errorText(err)}`, 'error')
+      toast(t('image.viewer.trashFailed', { error: errorText(err) }), 'error')
     } finally {
       setDeleting(false)
     }
@@ -651,9 +656,9 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     setVariantsBusy(true)
     try {
       const made = await variantsFromImage(img)
-      toast(`${made[0]?.sheet ?? ''}–${made[made.length - 1]?.sheet ?? ''} · 4 Varianten in der Warteschlange`)
+      toast(t('image.viewer.variantsQueued', { first: made[0]?.sheet ?? '', last: made[made.length - 1]?.sheet ?? '' }))
     } catch (err) {
-      toast(`Varianten gingen nicht: ${errorText(err)}`, 'error')
+      toast(t('image.viewer.variantsFailed', { error: errorText(err) }), 'error')
     } finally {
       setVariantsBusy(false)
     }
@@ -662,11 +667,11 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   canZoomRef.current = canZoom
   const finalByKey = async () => {
     if (img.preset !== 'entwurf') {
-      toast(img.preset === 'final' ? 'Das ist schon ein Final.' : 'Aus diesem Bild gibt es kein Final.')
+      toast(img.preset === 'final' ? t('image.viewer.alreadyFinal') : t('image.viewer.noFinal'))
       return
     }
     if (!canEdit) {
-      toast('Aus diesem Bild gibt es kein Final (Größe passt nicht).')
+      toast(t('image.viewer.noFinalSize'))
       return
     }
     if (finalId) {
@@ -674,7 +679,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       return
     }
     if (existingFinal) {
-      toast(`Final ${existingFinal} ist schon beauftragt.`)
+      toast(t('image.viewer.finalOrdered', { sheet: existingFinal }))
       return
     }
     // the button's own run (its strength, its busy state); on the phone the panel may be hidden
@@ -684,9 +689,9 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     }
     try {
       const job = await finalFromImage(img, { art: 'verfeinern', strength: REFINE.strength })
-      toast(job.spaeter ? `${job.sheet} · Final für später vorgemerkt` : `${job.sheet} · Final in der Warteschlange`)
+      toast(job.spaeter ? t('image.viewer.finalLater', { sheet: job.sheet }) : t('image.viewer.finalQueued', { sheet: job.sheet }))
     } catch (err) {
-      if (!(err instanceof FinalDeclined)) toast(`Final konnte nicht starten: ${errorText(err)}`, 'error')
+      if (!(err instanceof FinalDeclined)) toast(t('image.viewer.finalFailed', { error: errorText(err) }), 'error')
     }
   }
   keyActions.current = {
@@ -705,18 +710,18 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       setCompare(false)
       const s = (zoomRef.current?.s ?? 1) * 1.5
       zoomTo(s, undefined, undefined, true)
-      setZoomNote(`Zoom ${percent(Math.min(s, Math.max(2, naturalScale() * 4)))} %`)
+      setZoomNote(t('image.viewer.zoom', { percent: percent(Math.min(s, Math.max(2, naturalScale() * 4))) }))
     },
     zoomOut: () => {
       if (!zoomRef.current) return
       const s = zoomRef.current.s / 1.5
       zoomTo(s, undefined, undefined, true)
-      setZoomNote(s <= 1.001 ? 'Eingepasst' : `Zoom ${percent(s)} %`)
+      setZoomNote(s <= 1.001 ? t('image.viewer.fitted') : t('image.viewer.zoom', { percent: percent(s) }))
     },
     fit: () => {
       if (!zoomRef.current) return
       zoomTo(1, undefined, undefined, true)
-      setZoomNote('Eingepasst')
+      setZoomNote(t('image.viewer.fitted'))
     },
     pan: (dx, dy) => {
       const z = zoomRef.current
@@ -729,15 +734,15 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     <dialog
       ref={dialog}
       className={cx('viewer', closing && 'is-closing', closing && `is-closing--${closing}`)}
-      aria-label={`Bild ${index + 1} von ${ofText}`}
+      aria-label={t('image.viewer.dialog', { n: index + 1, total: ofText })}
       tabIndex={-1}
       onCancel={(e) => {
         e.preventDefault()
-        // Esc with "Ändern …" open (focus on the canvas or the dialog itself): close only the panel
+        // Esc with "Change …" open (focus on the canvas or the dialog itself): close only the panel
         if (editOpen) closeEdit()
         else if (zoomRef.current) {
           zoomTo(1, undefined, undefined, true)
-          setZoomNote('Eingepasst')
+          setZoomNote(t('image.viewer.fitted'))
         } else close()
       }}
     >
@@ -752,12 +757,12 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
         >
           <div className="viewer__bar">
             <span className="viewer__count">
-              {integer(index + 1)} von {ofText}
+              {t('image.viewer.count', { n: index + 1, total: ofText })}
             </span>
             <div className="viewer__bar-actions">
               {canZoom && (
                 <IconButton
-                  label={zoom ? 'Einpassen (Z)' : 'Originalgröße (Z)'}
+                  label={zoom ? t('image.viewer.fit') : t('image.viewer.actualSize')}
                   onClick={() => toggleZoom()}
                   className="viewer__btn"
                 >
@@ -770,7 +775,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               )}
               {mobile && (
                 <IconButton
-                  label={infoOpen ? 'Details ausblenden' : 'Details anzeigen'}
+                  label={infoOpen ? t('image.viewer.hideDetails') : t('image.viewer.showDetails')}
                   aria-pressed={infoOpen}
                   onClick={() => setInfoOpen((v) => !v)}
                   className="viewer__btn"
@@ -778,7 +783,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   <Info width={20} height={20} strokeWidth={1.75} aria-hidden />
                 </IconButton>
               )}
-              <IconButton label="Schließen (Esc)" onClick={close} className="viewer__btn">
+              <IconButton label={t('image.viewer.close')} onClick={close} className="viewer__btn">
                 <X width={20} height={20} strokeWidth={1.75} aria-hidden />
               </IconButton>
             </div>
@@ -828,42 +833,42 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                 />
               )}
               </div>
-              {!failed && compare && img.draft?.url && <CompareOverlay src={img.draft.url} label={`Entwurf ${img.draft.sheet ?? ''}`} />}
+              {!failed && compare && img.draft?.url && <CompareOverlay src={img.draft.url} label={t('image.viewer.draftCompare', { sheet: img.draft.sheet ?? '' })} />}
               {!failed && editOpen && masking && (
                 <MaskCanvas ref={maskRef} width={img.width} height={img.height} brush={brush} onChange={setPainted} />
               )}
               {failed ? (
                 <div className="viewer__missing" role="status">
                   <ImageOff width={22} height={22} strokeWidth={1.75} aria-hidden />
-                  <p className="viewer__missing-title">Bilddatei fehlt</p>
+                  <p className="viewer__missing-title">{t('image.viewer.fileMissing')}</p>
                   <p className="viewer__missing-file">{img.file ?? img.filename ?? img.id}</p>
                 </div>
               ) : (
-                !loaded && <Spinner size={18} label="Bild wird geladen" />
+                !loaded && <Spinner size={18} label={t('image.viewer.loading')} />
               )}
             </div>
           </div>
 
           {!mobile && index > 0 && !masking && (
-            <IconButton label="Vorheriges Bild (←)" onClick={() => go(-1)} className="viewer__nav viewer__nav--prev">
+            <IconButton label={t('image.viewer.previous')} onClick={() => go(-1)} className="viewer__nav viewer__nav--prev">
               <ChevronLeft width={22} height={22} strokeWidth={1.75} aria-hidden />
             </IconButton>
           )}
           {!mobile && index < list.length - 1 && !masking && (
-            <IconButton label="Nächstes Bild (→)" onClick={() => go(1)} className="viewer__nav viewer__nav--next">
+            <IconButton label={t('image.viewer.next')} onClick={() => go(1)} className="viewer__nav viewer__nav--next">
               <ChevronRight width={22} height={22} strokeWidth={1.75} aria-hidden />
             </IconButton>
           )}
           {zoom && (
             <div className="viewer__zoombar">
               <span className="viewer__zoompct" aria-hidden>
-                {percent(zoom.s)} %
+                {t('image.viewer.zoomPercent', { percent: percent(zoom.s) })}
               </span>
               <span className="viewer__zoomhint" aria-hidden>
-                Ziehen zum Verschieben
+                {t('image.viewer.dragToMove')}
               </span>
               <button type="button" className="viewer__zoomfit" onClick={() => toggleZoom()}>
-                Einpassen
+                {t('image.viewer.fitButton')}
               </button>
             </div>
           )}
@@ -873,7 +878,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
         </div>
 
         {infoOpen && (
-          <section className="viewer__info" aria-label="Bilddetails" ref={sheet}>
+          <section className="viewer__info" aria-label={t('image.viewer.details')} ref={sheet}>
             {mobile && (
               <div
                 className="viewer__handle"
@@ -885,12 +890,12 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               />
             )}
             <div className="viewer__info-head">
-              <h2 className="viewer__title">{img.sheet ?? 'Bild'}</h2>
+              <h2 className="viewer__title">{img.sheet ?? t('image.viewer.image')}</h2>
               <span className={cx('tag', img.preset === 'final' && 'tag--final')}>{PRESET_LABEL[img.preset] ?? img.preset}</span>
               {art && <span className="tag">{art}</span>}
-              {variant && <span className="tag">Variante {variant}</span>}
+              {variant && <span className="tag">{t('image.viewer.variant', { variant })}</span>}
               <IconButton
-                label={img.favorit ? 'Kein Favorit mehr (F)' : 'Als Favorit markieren (F)'}
+                label={img.favorit ? t('image.viewer.unfavorite') : t('image.viewer.favorite')}
                 aria-pressed={!!img.favorit}
                 className={cx('viewer__fav', img.favorit && 'is-on')}
                 onClick={fav}
@@ -903,11 +908,13 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                 {img.draft ? (
                   <>
                     <span className="viewer__pair-text">
-                      Aus Entwurf{' '}
+                      {t('image.viewer.fromDraft')}{' '}
                       <button type="button" className="link-btn" onClick={() => onOpenId(img.draft!.id)}>
-                        {img.draft.sheet ?? 'öffnen'}
+                        {img.draft.sheet ?? t('image.viewer.open')}
                       </button>
-                      {img.art === 'verfeinern' && img.strength != null ? ` verfeinert (Stärke ${strengthText(img.strength)})` : ''}
+                      {img.art === 'verfeinern' && img.strength != null
+                        ? t('image.viewer.refined', { strength: strengthText(img.strength) })
+                        : ''}
                     </span>
                     <button
                       type="button"
@@ -917,17 +924,17 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                         setCompare((c) => !c)
                         setZoom(null)
                       }}
-                      title="Entwurf und Final mit einem Schieber vergleichen (V)"
+                      title={t('image.viewer.compareTitle')}
                     >
                       <Columns2 width={13} height={13} aria-hidden />
-                      Vergleichen
+                      {t('image.viewer.compare')}
                     </button>
                   </>
                 ) : img.source ? (
                   <span className="viewer__pair-text">
-                    {img.art === 'hochskalieren' ? 'Hochskaliert aus ' : 'Geändert aus '}
+                    {img.art === 'hochskalieren' ? t('image.viewer.upscaledFrom') : t('image.viewer.changedFrom')}
                     <button type="button" className="link-btn" onClick={() => onOpenId(img.source!.id)}>
-                      {img.source.sheet ?? 'Original'}
+                      {img.source.sheet ?? t('image.viewer.original')}
                     </button>
                   </span>
                 ) : null}
@@ -936,14 +943,14 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
 
             <div className="viewer__block">
               <div className="viewer__label-row">
-                <span className="viewer__label">Prompt</span>
+                <span className="viewer__label">{t('image.viewer.prompt')}</span>
                 <button type="button" className="link-btn" onClick={() => doCopy('prompt', img.prompt)}>
                   {copied === 'prompt' ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
-                  <span className="sr-only">Prompt </span>
-                  {copied === 'prompt' ? 'Kopiert' : 'Kopieren'}
+                  <span className="sr-only">{t('image.viewer.promptSr')}</span>
+                  {copied === 'prompt' ? t('image.viewer.copied') : t('image.viewer.copy')}
                 </button>
               </div>
-              {img.anweisung && <p className="viewer__instruction">Anweisung: {img.anweisung}</p>}
+              {img.anweisung && <p className="viewer__instruction">{t('image.viewer.instruction', { text: img.anweisung })}</p>}
               <p className={cx('viewer__prompt', longPrompt && !promptOpen && 'is-clamped')} lang={promptLang(img.prompt) ?? undefined}>
                 {img.prompt}
               </p>
@@ -954,17 +961,17 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   aria-expanded={promptOpen}
                   onClick={() => setPromptOpen((o) => !o)}
                 >
-                  {promptOpen ? 'Weniger anzeigen' : 'Mehr anzeigen'}
+                  {promptOpen ? t('image.viewer.showLess') : t('image.viewer.showMore')}
                 </button>
               )}
               {img.negative_prompt && (
                 <>
                   <div className="viewer__label-row viewer__label-row--neg">
-                    <span className="viewer__label">Negativ-Prompt</span>
+                    <span className="viewer__label">{t('image.viewer.negative')}</span>
                     <button type="button" className="link-btn" onClick={() => doCopy('negative', img.negative_prompt ?? '')}>
                       {copied === 'negative' ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
-                      <span className="sr-only">Negativ-Prompt </span>
-                      {copied === 'negative' ? 'Kopiert' : 'Kopieren'}
+                      <span className="sr-only">{t('image.viewer.negativeSr')}</span>
+                      {copied === 'negative' ? t('image.viewer.copied') : t('image.viewer.copy')}
                     </button>
                   </div>
                   <p className="viewer__prompt viewer__prompt--neg is-clamped" lang={promptLang(img.negative_prompt) ?? undefined}>
@@ -978,29 +985,28 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
 
             <dl className="specs">
               <div>
-                <dt>Seed</dt>
+                <dt>{t('image.viewer.seed')}</dt>
                 <dd>
                   <button
                     type="button"
                     className="specs__copy"
                     onClick={() => doCopy('seed', String(img.seed))}
-                    title="Seed kopieren"
+                    title={t('image.viewer.copySeed')}
+                    aria-label={t('image.viewer.copySeedValue', { seed: String(img.seed) })}
                   >
-                    <span className="sr-only">Seed </span>
                     {img.seed}
-                    <span className="sr-only"> kopieren</span>
                     {copied === 'seed' ? <Check width={12} height={12} aria-hidden /> : <Copy width={12} height={12} aria-hidden />}
                   </button>
                 </dd>
               </div>
               <div>
-                <dt>Größe</dt>
+                <dt>{t('image.viewer.size')}</dt>
                 <dd>
                   {img.width} × {img.height}
                 </dd>
               </div>
               <div>
-                <dt>Qualität</dt>
+                <dt>{t('image.viewer.quality')}</dt>
                 <dd>
                   {PRESET_LABEL[img.preset] ?? img.preset}
                   {img.steps ? (
@@ -1008,46 +1014,46 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                       {' '}
                       ·{' '}
                       {img.steps_sampled && img.steps_sampled !== img.steps
-                        ? `${img.steps_sampled} von ${img.steps} Schritten`
-                        : `${img.steps} Schritte`}
+                        ? t('image.viewer.stepsOf', { sampled: img.steps_sampled, steps: img.steps })
+                        : t('common.unit.steps', { count: img.steps })}
                     </span>
                   ) : null}
                 </dd>
               </div>
               <div>
-                <dt>Dauer</dt>
+                <dt>{t('image.viewer.duration')}</dt>
                 <dd>{duration(secs)}</dd>
               </div>
               <div className="specs__wide">
-                <dt>Modell</dt>
+                <dt>{t('image.viewer.model')}</dt>
                 <dd>{img.model_name || MODEL_LABEL[img.preset] || '–'}</dd>
               </div>
               {engine && (
                 <div className="specs__wide">
-                  <dt>Engine</dt>
+                  <dt>{t('image.viewer.engine')}</dt>
                   <dd>{engine}</dd>
                 </div>
               )}
               {img.strength != null && img.art !== 'hochskalieren' && (
                 <div>
-                  <dt>Stärke</dt>
+                  <dt>{t('image.viewer.strength')}</dt>
                   <dd>
-                    {strengthText(img.strength)} <span className="specs__sub">(0 = wie der Entwurf, 1 = ganz neu)</span>
+                    {strengthText(img.strength)} <span className="specs__sub">{t('image.viewer.strengthHint')}</span>
                   </dd>
                 </div>
               )}
               {img.figuren && img.figuren.length > 0 && (
                 <div>
-                  <dt>Figuren</dt>
+                  <dt>{t('image.viewer.characters')}</dt>
                   <dd>{img.figuren.map((f) => `@${f}`).join(', ')}</dd>
                 </div>
               )}
               <div className="specs__wide">
-                <dt>Erstellt</dt>
+                <dt>{t('image.viewer.created')}</dt>
                 <dd>{fullDate(img.created_at)}</dd>
               </div>
               <div className="specs__wide">
-                <dt>Bewertung</dt>
+                <dt>{t('image.viewer.rating')}</dt>
                 <dd>
                   <StarRating img={img} />
                 </dd>
@@ -1076,25 +1082,25 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   (finalId ? (
                     <button type="button" className="btn btn--primary btn--block" onClick={() => onOpenId(finalId)}>
                       <Maximize2 width={16} height={16} strokeWidth={1.75} aria-hidden />
-                      Final {finalImage?.sheet ?? ''} ansehen
+                      {t('image.viewer.viewFinal', { sheet: finalImage?.sheet ?? '' })}
                     </button>
                   ) : (
                     <FinalAction
                       img={img}
                       handle={finalRef}
-                      disabledLabel={existingFinal ? `Final ${existingFinal} ist beauftragt` : null}
+                      disabledLabel={existingFinal ? t('image.viewer.finalOrderedLabel', { sheet: existingFinal }) : null}
                     />
                   ))}
                 <div className="viewer__actions-row">
                   <button type="button" className="btn btn--secondary" onClick={() => onUsePrompt(img)}>
                     <PencilLine width={15} height={15} strokeWidth={1.75} aria-hidden />
-                    Prompt übernehmen
+                    {t('image.viewer.usePrompt')}
                   </button>
                   <DownloadMenu img={img} />
                   {canEdit && (
                     <button ref={editButton} type="button" className="btn btn--secondary" onClick={() => setEditOpen(true)}>
                       <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
-                      Ändern …
+                      {t('image.viewer.change')}
                     </button>
                   )}
                   {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
@@ -1105,21 +1111,21 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                         className="btn btn--secondary"
                         disabled={discussing != null}
                         onClick={() => void discuss(false)}
-                        aria-label="Im Chat besprechen"
-                        title="Neuer Chat mit diesem Bild im Eingabefeld: frag Qwen3.6 etwas dazu"
+                        aria-label={t('image.viewer.discussLabel')}
+                        title={t('image.viewer.discussTitle')}
                       >
                         {discussing === 'chat' ? <Spinner size={14} /> : <MessageSquare width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                        Besprechen
+                        {t('image.viewer.discuss')}
                       </button>
                       <button
                         type="button"
                         className="btn btn--secondary"
                         disabled={discussing != null}
                         onClick={() => void discuss(true)}
-                        title="Qwen3.6 prüft Schrift und Prompt-Treue und schlägt einen besseren Prompt vor"
+                        title={t('image.viewer.critiqueTitle')}
                       >
                         {discussing === 'kritik' ? <Spinner size={14} /> : <ScanSearch width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                        Prüfen lassen
+                        {t('image.viewer.critique')}
                       </button>
                     </>
                   )}
@@ -1129,16 +1135,16 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                       className="btn btn--secondary"
                       disabled={variantsBusy}
                       onClick={variants}
-                      title="Vier neue Entwürfe mit diesem Prompt und Seed s+1 bis s+4"
+                      title={t('image.viewer.variantsTitle')}
                     >
                       {variantsBusy ? <Spinner size={14} /> : <Grid2x2 width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                      Varianten ×4
+                      {t('image.viewer.variants')}
                     </button>
                   )}
                 </div>
                 <button type="button" className="btn btn--ghost-danger btn--block" disabled={deleting} onClick={trash}>
                   {deleting ? <Spinner size={14} /> : <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                  In den Papierkorb
+                  {t('image.viewer.toTrash')}
                 </button>
               </div>
             )}

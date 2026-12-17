@@ -6,6 +6,7 @@ import { resolveLang } from './highlight'
 import { previewDocument } from '../components/Markdown'
 import { docCut, docMeta } from '../components/ChatDocuments'
 import type { ChatDocument } from '../api/types'
+import { setLang } from '../i18n'
 
 describe('chat search helpers', () => {
   it('folds like the server: case, accents, ß', () => {
@@ -51,6 +52,10 @@ describe('page links', () => {
     expect(parts.map((p) => (p.type === 'link' ? `[${p.children![0].value}]` : p.value)).join('')).toBe(
       'Siehe [S. 3] und [Seite 12], nicht S. 99.',
     )
+  })
+  it('links English page references too', () => {
+    const parts = splitPages('See (p. 3) and page 12, not p. 99 or step 3.', 20)
+    expect(parts.filter((p) => p.type === 'link').map((p) => p.url)).toEqual(['#seite-3', '#seite-12'])
   })
   it('does not touch code or links in the tree', () => {
     const tree = {
@@ -100,9 +105,21 @@ describe('documents', () => {
     tokens: 9400,
   }
   it('describes pages and tokens', () => {
-    expect(docMeta(base)).toBe('12 Seiten · ≈ 9,2k Token')
+    expect(docMeta(base)).toBe('12 pages · ≈ 9.2k tokens')
+    expect(docMeta({ ...base, pages_total: 1 })).toBe('1 page · ≈ 9.2k tokens')
     expect(docCut(base)).toBeNull()
-    expect(docCut({ ...base, truncated: true, page_count: 23, pages_total: 80 })).toBe('Nur S. 1–23 von 80')
-    expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('≈ 300 Token')
+    expect(docCut({ ...base, truncated: true, page_count: 23, pages_total: 80 })).toBe('Only p. 1–23 of 80')
+    expect(docCut({ ...base, kind: 'md', truncated: true })).toBe('Only the beginning')
+    expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('≈ 300 tokens')
+  })
+  it('describes pages and tokens in German', () => {
+    setLang('de', { persist: false })
+    try {
+      expect(docMeta(base)).toBe('12 Seiten · ≈ 9,2k Token')
+      expect(docCut({ ...base, truncated: true, page_count: 23, pages_total: 80 })).toBe('Nur S. 1–23 von 80')
+      expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('≈ 300 Token')
+    } finally {
+      setLang('en', { persist: false })
+    }
   })
 })

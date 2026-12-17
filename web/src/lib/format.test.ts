@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { StudioImage } from '../api/types'
+import { setLang } from '../i18n'
 import { SIZES, artAction, artLabel, basePrompt, expectedKind, foldSearch, matchesView, shownPrompt, sizeName, strengthText } from './format'
 
 const img = (patch: Partial<StudioImage> = {}): StudioImage => ({
@@ -41,19 +42,31 @@ describe('gallery views on the client (mirror of the server filters)', () => {
 })
 
 describe('image kinds', () => {
-  it('labels and running lines', () => {
-    expect(artLabel('verfeinern')).toBe('Verfeinert')
+  afterEach(() => setLang('en', { persist: false }))
+  it('labels and running lines (English default)', () => {
+    expect(artLabel('verfeinern')).toBe('Refined')
     expect(artLabel('hochskalieren', 4)).toBe('4×')
     expect(artLabel('text')).toBeNull()
+    expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Upscaling B-0012 2×')
+    expect(artAction({ art: 'retusche', source_sheet: null })).toBe('Retouching')
+  })
+  it('labels and running lines in German', () => {
+    setLang('de', { persist: false })
+    expect(artLabel('verfeinern')).toBe('Verfeinert')
     expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Skaliert B-0012 2× hoch')
     expect(artAction({ art: 'retusche', source_sheet: null })).toBe('Retuschiert')
   })
   it('strength keeps two decimals and sizes have names', () => {
-    expect(strengthText(0.55)).toBe('0,55')
-    expect(strengthText(1)).toBe('1,0')
+    expect(strengthText(0.55)).toBe('0.55')
+    expect(strengthText(1)).toBe('1.0')
+    expect(sizeName(1216, 896)).toBe('Landscape')
     expect(sizeName(1664, 704)).toBe('21:9')
     expect(sizeName(2432, 1792)).toBe('2432 × 1792')
     for (const s of SIZES) expect(s.w % 64 + (s.h % 64)).toBe(0)
+    setLang('de', { persist: false })
+    expect(strengthText(0.55)).toBe('0,55')
+    expect(strengthText(1)).toBe('1,0')
+    expect(sizeName(1216, 896)).toBe('Quer')
   })
   it('estimates for runs with an input picture scale with the size', () => {
     expect(Math.round(expectedKind('final-verfeinern', 1216, 896))).toBe(71)

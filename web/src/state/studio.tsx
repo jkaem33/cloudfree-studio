@@ -5,7 +5,8 @@ import { createTextBatcher } from './chatStream'
 import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Settings, SettingsPatch, Status, StudioImage, TrashItem } from '../api/types'
 import { basePrompt, matchesView, sizeByKey, type GalleryFilter } from '../lib/format'
 import { inChunks } from '../lib/palette'
-import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/projekt'
+import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/project'
+import { t } from '../i18n'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -13,7 +14,7 @@ export interface TrackedJob {
   job: Job
   /** Date.now() when this version of the job arrived; anchors the progress estimate. */
   at: number
-  /** Shown before the server answered (Generieren is optimistic). */
+  /** Shown before the server answered (Generate is optimistic). */
   optimistic?: boolean
 }
 
@@ -74,17 +75,17 @@ export interface HelperState {
   parallel?: boolean
 }
 
-/** The owner closed the "Final auf Akku?" question without starting anything. */
+/** The owner closed the "Render the final on battery?" question without starting anything. */
 export class FinalDeclined extends Error {
   constructor() {
-    super('Final nicht gestartet.')
+    super(t('shell.error.finalDeclined'))
   }
 }
 
-/** Answer to "Final auf Akku?": start now, collect for later (on power), or nothing. */
+/** Answer to "Render the final on battery?": start now, collect for later (on power), or nothing. */
 export type AkkuChoice = 'jetzt' | 'spaeter' | null
 
-/** A pending "Final auf Akku?" question; the dialog calls `answer`. */
+/** A pending "Render the final on battery?" question; the dialog calls `answer`. */
 export interface AkkuAsk {
   percent: number | null
   /** Battery pause is active (below 20 %): nothing starts now, whatever the answer. */
@@ -92,7 +93,7 @@ export interface AkkuAsk {
   answer: (choice: AkkuChoice) => void
 }
 
-/** A job left an active state (fertig, fehler). Shell turns this into a notice. */
+/** A job left an active state (fertig = done, fehler = failed). Shell turns this into a notice. */
 export interface JobTransition {
   job: Job
   from: JobState
@@ -136,7 +137,7 @@ interface StudioValue {
   helper: HelperState
   /**
    * The chat's prompt card: the live helper state while a chat run is current, or a finished
-   * chat card kept aside while the Bild composer uses the helper (null = no card).
+   * chat card kept aside while the Image composer uses the helper (null = no card).
    */
   chatHelper: HelperState | null
   runPromptHelper: (idea: string, target?: HelperTarget) => Promise<void>
@@ -150,7 +151,7 @@ interface StudioValue {
   cancelJob: (id: string) => Promise<Job | null>
   finalFromJob: (id: string, opts?: FinalOptions) => Promise<Job>
   finalFromImage: (img: StudioImage, opts?: FinalOptions) => Promise<Job>
-  /** Moves the image to medien/papierkorb (no confirm; the caller offers "Rückgängig"). */
+  /** Moves the image to the image trash (media/trash, legacy medien/papierkorb; no confirm; the caller offers "Undo"). */
   deleteImage: (id: string) => Promise<void>
   /** Back from the trash (trash entry id or the old image id). */
   restoreImage: (id: string) => Promise<StudioImage>
@@ -159,7 +160,7 @@ interface StudioValue {
   bulkImages: (ids: string[], aktion: BulkAction) => Promise<{ ok: string[]; images: StudioImage[] }>
   setStars: (img: StudioImage, sterne: number) => Promise<StudioImage>
   upscaleImage: (img: StudioImage, faktor: 2 | 4) => Promise<Job>
-  /** "Ändern …": instruction on the picture; with a painted mask only there. */
+  /** "Change …": instruction on the picture; with a painted mask only there. */
   editImage: (img: StudioImage, anweisung: string, mask?: Blob | null) => Promise<Job>
   /** Four drafts with seeds s+1…s+4 from an image's prompt and size. */
   variantsFromImage: (img: StudioImage) => Promise<Job[]>
@@ -180,16 +181,16 @@ interface StudioValue {
   retryConnection: () => void
   /** Unload Qwen now. Rejects with ApiError 409 while Qwen is busy. */
   unloadLlm: () => Promise<LlmStatus>
-  /** Focus request counter for the image prompt (sidebar "Bilder", "Prompt übernehmen"). */
+  /** Focus request counter for the image prompt (sidebar "Images", "Use prompt"). */
   promptFocus: number
   requestPromptFocus: () => void
-  /** Open "Final auf Akku?" question (null when none). */
+  /** Open "Render the final on battery?" question (null when none). */
   akkuAsk: AkkuAsk | null
-  /** Später rechnen on or off for a waiting job. */
+  /** "Render later" on or off for a waiting job. */
   setJobLater: (id: string, spaeter: LaterMode | null) => Promise<Job>
   /** Waiting jobs in this order (drag in the queue); shown at once, undone when the server refuses. */
   reorderJobs: (ids: string[]) => Promise<void>
-  /** "Als Nächstes": to the front of the queue. */
+  /** "Next": to the front of the queue. */
   moveJobNext: (id: string) => Promise<Job>
   /** Pause or resume the queue by hand (a running job finishes). */
   setQueuePaused: (paused: boolean) => Promise<void>
@@ -206,6 +207,8 @@ export const NACHTSCHICHT_EVENT = 'studio:nachtschicht'
 
 /** Server events about chats (e.g. a new AI title: { id, title }), re-sent as a window event for useChats. */
 export const CHAT_EVENT = 'studio:chat'
+/** A model download or check moved on (SSE "models": {id, state, install, verified, job}). */
+export const MODELS_EVENT = 'studio:models'
 
 const StudioContext = createContext<StudioValue | null>(null)
 
@@ -218,7 +221,7 @@ export function useStudio(): StudioValue {
 function errorText(err: unknown): string {
   if (err instanceof ApiError || err instanceof OfflineError) return err.message
   if (err instanceof Error && err.message) return err.message
-  return 'Etwas ist schiefgegangen. Versuch es noch einmal oder schau unter Betrieb › Letzte Fehler.'
+  return t('shell.error.generic')
 }
 
 export { errorText }
@@ -227,7 +230,7 @@ function isActiveState(state: JobState) {
   return state === 'wartet' || state === 'laedt_modell' || state === 'druckt'
 }
 
-// v2: a clean start after the switch to separate Chat and Bild modes (no leftover test prompts)
+// v2: a clean start after the switch to separate Chat and Image modes (no leftover test prompts)
 const DRAFT_KEY = 'studio.draft.v2'
 
 function loadDraft(): Draft {
@@ -314,7 +317,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   useEffect(() => {
     helperRef.current = helper
   }, [helper])
-  // a finished chat card survives a later "Mit Qwen verbessern" run in the Bild composer
+  // a finished chat card survives a later "Improve with Qwen" run in the Image composer
   const [parkedCard, setParkedCard] = useState<Pick<HelperState, 'idea' | 'result' | 'error'> | null>(null)
   const [missingImages, setMissingImages] = useState<ReadonlySet<string>>(() => new Set())
   const jobMapRef = useRef<Record<string, TrackedJob>>({})
@@ -718,6 +721,11 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       const d = parse(e as MessageEvent)
       window.dispatchEvent(new CustomEvent('studio:storyboard', { detail: d }))
     })
+    es.addEventListener('models', (e) => {
+      // model manager progress: the Models page and the onboarding listen
+      const d = parse(e as MessageEvent)
+      if (d) window.dispatchEvent(new CustomEvent(MODELS_EVENT, { detail: d }))
+    })
     es.addEventListener('chat', (e) => {
       const d = parse(e as MessageEvent)
       if (d) window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: d }))
@@ -795,7 +803,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const jobs = useMemo(
     () =>
       Object.values(jobMap).sort((a, b) => {
-        // waiting jobs in queue order (drag, "Als Nächstes"); everything else by age
+        // waiting jobs in queue order (drag, "Next"); everything else by age
         if (a.job.state === 'wartet' && b.job.state === 'wartet') {
           const d = (a.job.order ?? Number.POSITIVE_INFINITY) - (b.job.order ?? Number.POSITIVE_INFINITY)
           if (d !== 0 && !Number.isNaN(d)) return d
@@ -805,7 +813,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [jobMap],
   )
 
-  // --- "Final auf Akku?" ---
+  // --- "Render the final on battery?" ---
   const [akkuAsk, setAkkuAsk] = useState<AkkuAsk | null>(null)
   const statusRef = useRef<Status | null>(null)
   statusRef.current = status
@@ -844,7 +852,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const submitDraft = useCallback(async () => {
     const seedNum = draft.seed.trim() === '' ? undefined : Number(draft.seed)
     if (seedNum !== undefined && (!Number.isInteger(seedNum) || seedNum < 0 || seedNum > 4294967295)) {
-      throw new Error('Seed muss eine ganze Zahl zwischen 0 und 4294967295 sein.')
+      throw new Error(t('shell.error.seed', { max: '4294967295' }))
     }
     const extra = draft.preset === 'final' ? await guardFinal() : {}
     const payload: NewJob = {
@@ -1166,7 +1174,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       if (!text) return
       const cur = helperRef.current
       if (target === 'draft') {
-        // never cut off the chat's run from the Bild composer (the UI disables this too)
+        // never cut off the chat's run from the Image composer (the UI disables this too)
         if (cur.target === 'chat' && cur.running) return
         if (cur.target === 'chat' && (cur.result || cur.error))
           setParkedCard({ idea: cur.idea ?? null, result: cur.result ?? null, error: cur.error ?? null })
@@ -1214,7 +1222,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
                   setHelper((h) => ({
                     ...h,
                     phase: 'waiting',
-                    note: detailText(ev.data, 'Wartet, bis der Bildauftrag fertig ist …'),
+                    note: detailText(ev.data, t('shell.error.helperWaiting')),
                     waitSeconds: secs,
                     waitAt: Date.now(),
                   }))
@@ -1254,7 +1262,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
                 break
               }
               case 'error':
-                throw new Error(detailText(ev.data, 'Der Prompt-Helfer ist fehlgeschlagen.'))
+                throw new Error(detailText(ev.data, t('shell.error.helperFailed')))
             }
           },
           ctrl.signal,

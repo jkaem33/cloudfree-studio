@@ -4,8 +4,12 @@ import { api, ApiError } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import type { StreamState } from '../state/chats'
 import type { LlmStatus, MemoryView } from '../api/types'
-import { bytes } from './Betrieb'
+import { bytes } from './Operations'
 import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
+import { formatList, t, useT } from '../i18n'
+import { openModelsPage } from '../state/models'
+import { formatPercent } from '../lib/models'
+import '../styles/models.css'
 
 type Holder = 'none' | 'text' | 'text-loading' | 'image' | 'unknown'
 
@@ -14,7 +18,7 @@ interface PillState {
   tone: 'ok' | 'busy' | 'wait' | 'idle' | 'err'
   label: string
   short: string
-  /** Quiet addition after the label (not animated): "· entlädt in 12 min". */
+  /** Quiet addition after the label (not animated): "· unloads in 12 min". */
   sub?: string | null
 }
 
@@ -25,50 +29,64 @@ function derive(
   mode: 'chat' | 'bild',
   now: number,
 ): PillState {
-  if (connection === 'offline') return { holder: 'unknown', tone: 'err', label: 'Server nicht erreichbar', short: 'Offline' }
-  if (!status) return { holder: 'unknown', tone: 'idle', label: 'Verbinde …', short: 'Verbinde' }
-  const name = 'Qwen3.6'
+  if (connection === 'offline') return { holder: 'unknown', tone: 'err', label: t('chat.pill.offline'), short: t('chat.pill.offlineShort') }
+  if (!status) return { holder: 'unknown', tone: 'idle', label: t('chat.pill.connecting'), short: t('chat.pill.connectingShort') }
+  // the active chat model's family name ("Qwen3.6", "Qwen3.5"): the Models page can switch it
+  const name = status.llm.model?.split(' ')[0] || 'Qwen3.6'
   if (status.workbench === 'bild') {
     const chatWaits = stream?.phase === 'waiting' || stream?.phase === 'sending'
     return {
       holder: 'image',
       // amber only when something actually waits; an image job alone is ordinary work
       tone: chatWaits ? 'wait' : 'busy',
-      label: chatWaits ? 'Bildmodell aktiv · Chat wartet' : 'Bildmodell aktiv · Qwen pausiert',
-      short: chatWaits ? 'Chat wartet' : 'Bild aktiv',
+      label: chatWaits ? t('chat.pill.imageChatWaits') : t('chat.pill.imageQwenPaused'),
+      short: chatWaits ? t('chat.pill.chatWaitsShort') : t('chat.pill.imageShort'),
     }
   }
   // one grammar in both modes: the bar and the label name whatever holds the memory.
   // Engine readiness lives in the sidebar footer only.
   switch (status.llm.state) {
     case 'loading':
-      return { holder: 'text-loading', tone: 'wait', label: `${name} wird geladen`, short: 'Lädt' }
+      return { holder: 'text-loading', tone: 'wait', label: t('chat.pill.loading', { name }), short: t('chat.pill.loadingShort') }
     case 'generating':
-      return { holder: 'text', tone: 'busy', label: `${name} antwortet`, short: 'Antwortet' }
+      return { holder: 'text', tone: 'busy', label: t('chat.pill.generating', { name }), short: t('chat.pill.generatingShort') }
     case 'ready': {
-      // "Qwen bereit · entlädt in 12 min": the label says which model, the sub when it goes
+      // "Qwen ready · unloads in 12 min": the label says which model, the sub when it goes
       const until = status.llm.unload_at ? minutesUntil(status.llm.unload_at, now) : null
       return {
         holder: 'text',
         tone: 'ok',
-        label: 'Qwen bereit',
-        short: 'Qwen bereit',
-        sub: until == null ? null : until < 1 ? 'entlädt gleich' : `entlädt in ${until} min`,
+        label: t('chat.pill.ready'),
+        // the chat header on a phone has little room; in Image mode the model name stays
+        short: mode === 'bild' ? t('chat.pill.ready') : t('chat.pill.readyShort'),
+        sub: until == null ? null : until < 1 ? t('chat.pill.unloadsSoon') : t('chat.pill.unloadsIn', { n: until }),
       }
     }
     default:
-      // nothing loaded: in Chat the next message loads Qwen, in Bild the memory is simply free
+      // a fresh install without any chat model: say so (the popover links to the Models page)
+      if (mode === 'chat' && status.models?.needs_setup && !status.models.active_chat)
+        return { holder: 'none', tone: 'wait', label: t('models.pill.missing'), short: t('models.pill.missingShort') }
+      // nothing loaded: in Chat the next message loads Qwen, in Image mode the memory is simply free
       return mode === 'bild'
-        ? { holder: 'none', tone: 'idle', label: 'Speicher frei', short: 'Frei' }
-        : { holder: 'none', tone: 'idle', label: `${name} · ruht`, short: 'Ruht' }
+        ? { holder: 'none', tone: 'idle', label: t('chat.pill.memoryFree'), short: t('chat.pill.memoryFreeShort') }
+        : { holder: 'none', tone: 'idle', label: t('chat.pill.resting', { name }), short: t('chat.pill.restingShort') }
   }
 }
 
-const LLM_STATE: Record<string, string> = {
-  unloaded: 'nicht geladen',
-  loading: 'wird geladen',
-  ready: 'geladen, bereit',
-  generating: 'schreibt gerade',
+/** Qwen's state in the memory legend; unknown states show as they come from the server. */
+function llmStateText(state: string): string {
+  switch (state) {
+    case 'unloaded':
+      return t('chat.llmState.unloaded')
+    case 'loading':
+      return t('chat.llmState.loading')
+    case 'ready':
+      return t('chat.llmState.ready')
+    case 'generating':
+      return t('chat.llmState.generating')
+    default:
+      return state
+  }
 }
 
 /** Whole minutes until the planned auto-unload (0 = under a minute); null when unknown. */
@@ -78,39 +96,41 @@ function minutesUntil(unloadAt: string, now: number): number | null {
   return Math.max(0, Math.round((at - now) / 60_000))
 }
 
-/** "in ~12 min" / "in unter 1 min" until the planned auto-unload (minute steps, rounded). */
+/** "Unloads automatically in ~12 min." / "… in under a minute." (minute steps, rounded). */
 function untilText(unloadAt: string, now: number): string | null {
   const at = Date.parse(unloadAt)
   if (Number.isNaN(at)) return null
   const ms = at - now
-  if (ms < 60_000) return 'in unter 1 min'
-  return `in ~${Math.max(1, Math.round(ms / 60_000))} min`
+  if (ms < 60_000) return t('chat.llmHint.unloadsUnderMinute')
+  return t('chat.llmHint.unloadsIn', { n: Math.max(1, Math.round(ms / 60_000)) })
 }
 
 /** The muted line under Qwen's state: when it unloads, why it cannot, or why it did. */
 function llmHint(llm: LlmStatus, now: number): string | null {
   const minutes = llm.idle_unload_minutes
-  // STUDIO_LLM_IDLE_MINUTES may be fractional (e.g. 2.5): German decimal comma
-  const n = minutes != null ? minutes.toLocaleString('de-DE', { maximumFractionDigits: 1 }) : null
+  // STUDIO_LLM_IDLE_MINUTES may be fractional (e.g. 2.5): decimal mark of the UI language
+  const n = minutes != null ? Math.round(minutes * 10) / 10 : null
+  // "absturz" (the llama.cpp child died) and "wechsel" (model switched) are newer reasons
+  const reason = llm.last_unload_reason as string | null | undefined
   switch (llm.state) {
     case 'generating':
-      return 'Qwen antwortet gerade.'
+      return t('chat.llmHint.generating')
     case 'loading':
-      return 'Qwen lädt gerade.'
+      return t('chat.llmHint.loading')
     case 'ready': {
-      if (minutes === 0) return 'Bleibt geladen, bis du entlädst oder ein Bild startest.'
+      if (minutes === 0) return t('chat.llmHint.staysLoaded')
       const until = llm.unload_at ? untilText(llm.unload_at, now) : null
-      if (until) return `Entlädt sich automatisch ${until}`
+      if (until) return until
       // held for work (e.g. a chat title) or an older server: no countdown to show
-      return minutes ? `Entlädt sich nach ${n} min ohne Nutzung.` : null
+      return minutes ? t('chat.llmHint.unloadsAfter', { n }) : null
     }
     default:
-      if (llm.last_unload_reason === 'leerlauf') {
-        return minutes
-          ? `Nach ${n} min ohne Nutzung entladen. Lädt bei der nächsten Nachricht neu.`
-          : 'Ohne Nutzung entladen. Lädt bei der nächsten Nachricht neu.'
+      if (reason === 'leerlauf') {
+        return minutes ? t('chat.llmHint.idleUnloadedAfter', { n }) : t('chat.llmHint.idleUnloaded')
       }
-      if (llm.last_unload_reason === 'manuell') return 'Entladen. Lädt bei der nächsten Nachricht neu.'
+      if (reason === 'manuell') return t('chat.llmHint.manual')
+      if (reason === 'absturz') return t('chat.llmHint.crashed')
+      if (reason === 'wechsel') return t('chat.llmHint.switched')
       return null
   }
 }
@@ -146,8 +166,8 @@ function PillLabel({ text }: { text: string }) {
   // width would clip the new label ("Qwen3.6 · r"). Whatever happens, let go after the ease.
   useEffect(() => {
     if (width == null) return
-    const t = window.setTimeout(() => setWidth(null), 600)
-    return () => window.clearTimeout(t)
+    const timer = window.setTimeout(() => setWidth(null), 600)
+    return () => window.clearTimeout(timer)
   }, [width])
 
   // after the new text renders in the sizer, ease to its width
@@ -202,6 +222,7 @@ export function ModelPill({
 }) {
   const { connection, status, unloadLlm } = useStudio()
   const toast = useToast()
+  const t = useT()
   const [open, setOpen] = useState(false)
   // the countdown in the pill: once a minute is enough
   const pillNow = useNow(status?.llm.state === 'ready' && !!status?.llm.unload_at, 30_000)
@@ -256,7 +277,7 @@ export function ModelPill({
     setUnloadError(null)
     try {
       await unloadLlm()
-      toast('Qwen entladen. Der Speicher ist wieder frei.')
+      toast(t('chat.pill.unloaded'))
       // the button is gone now: keep keyboard focus inside the popover
       pop.current?.focus()
     } catch (err) {
@@ -299,7 +320,7 @@ export function ModelPill({
         className={cx('pill', `pill--${s.tone}`)}
         aria-expanded={open}
         aria-controls={popId}
-        aria-label={`Modellstatus: ${s.label}${s.sub ? `, ${s.sub}` : ''}. Details anzeigen`}
+        aria-label={s.sub ? t('chat.pill.ariaSub', { label: s.label, sub: s.sub }) : t('chat.pill.aria', { label: s.label })}
         onClick={() => setOpen((o) => !o)}
       >
         <span className={cx('mem', `mem--${s.holder}`, `mem--${s.tone}`)} aria-hidden>
@@ -309,7 +330,7 @@ export function ModelPill({
         {s.sub && !compact && <span className="pill__sub">· {s.sub}</span>}
         <ChevronDown className="pill__chev" width={14} height={14} aria-hidden />
       </button>
-      {/* the chat says its own phases ("Qwen schreibt"); here only what the chat does not say */}
+      {/* the chat says its own phases ("Qwen is writing"); here only what the chat does not say */}
       <span className="sr-only" aria-live="polite">
         {s.holder === 'image' || s.tone === 'err' ? s.label : ''}
       </span>
@@ -319,7 +340,7 @@ export function ModelPill({
           className="pop pill-pop"
           id={popId}
           role="dialog"
-          aria-label="Arbeitsspeicher und Modelle"
+          aria-label={t('chat.pill.dialog')}
           tabIndex={-1}
           data-closing={closing || undefined}
         >
@@ -337,11 +358,11 @@ export function ModelPill({
                   aria-disabled={unloadBlocked || undefined}
                   aria-describedby={hint ? hintId : undefined}
                   aria-busy={unloading || undefined}
-                  title={llmState === 'ready' ? 'Gibt den Speicher von Qwen frei' : undefined}
+                  title={llmState === 'ready' ? t('chat.pill.unloadTitle') : undefined}
                   onClick={unload}
                 >
                   {unloading && <Spinner size={12} />}
-                  Jetzt entladen
+                  {t('chat.pill.unloadNow')}
                 </button>
               ) : null
             }
@@ -355,10 +376,8 @@ export function ModelPill({
             ) : (
               <ErrorNote>{unloadError.text}</ErrorNote>
             ))}
-          <p className="pop__note">
-            Qwen und das Bildmodell rechnen nie gleichzeitig. Vor jedem Bildauftrag entlädt Cloudfree Studio Qwen und lädt es bei der
-            nächsten Nachricht wieder. Gemessen wie in der Aktivitätsanzeige.
-          </p>
+          <ModelsHint status={status} onOpen={() => setOpen(false)} />
+          <p className="pop__note">{t('chat.pill.note')}</p>
         </div>
       )}
     </div>
@@ -386,6 +405,7 @@ function MemoryPanel({
   hintId: string
   unloadButton: ReactNode
 }) {
+  const t = useT()
   const llmState = status?.llm.state ?? 'unloaded'
   const qwenLoaded = llmState === 'ready' || llmState === 'generating' || llmState === 'loading'
   const helperThere = !!status?.helper && status.helper.state !== 'fehlt'
@@ -406,25 +426,30 @@ function MemoryPanel({
       label: 'Qwen3.6',
       bytes: qwenBytes,
       tone: 'text',
-      state: status ? `${LLM_STATE[llmState] ?? llmState}${vision ? ' · mit Bildverständnis' : ''}` : '–',
+      state: status ? (vision ? t('chat.llmState.withVision', { state: llmStateText(llmState) }) : llmStateText(llmState)) : '–',
       holder: qwenLoaded,
     },
     {
       key: 'bild',
-      label: 'Bildmodell',
+      label: t('chat.memory.imageModel'),
       bytes: engineBytes,
       tone: 'image',
-      state: status?.workbench === 'bild' ? (engineBytes != null ? 'rechnet' : 'wird geladen') : 'nicht geladen',
+      state:
+        status?.workbench === 'bild'
+          ? engineBytes != null
+            ? t('chat.memory.computing')
+            : t('chat.memory.loading')
+          : t('chat.memory.notLoaded'),
       holder: status?.workbench === 'bild',
     },
     ...(helperThere
       ? [
           {
             key: 'helfer',
-            label: 'Helfer · Qwen3.5 4B',
+            label: t('chat.memory.helper'),
             bytes: helperBytes,
             tone: 'helper',
-            state: status?.helper?.state === 'unloaded' || !mem?.helper ? 'nicht geladen' : 'geladen',
+            state: status?.helper?.state === 'unloaded' || !mem?.helper ? t('chat.memory.notLoaded') : t('chat.memory.loaded'),
             holder: !!mem?.helper,
           },
         ]
@@ -433,10 +458,10 @@ function MemoryPanel({
       ? [
           {
             key: 'diktat',
-            label: 'Diktat · Whisper',
+            label: t('chat.memory.dictation'),
             bytes: diktatBytes,
             tone: 'helper',
-            state: status?.diktat?.state === 'busy' ? 'schreibt ab' : 'geladen',
+            state: status?.diktat?.state === 'busy' ? t('chat.memory.transcribing') : t('chat.memory.loaded'),
             holder: true,
           },
         ]
@@ -446,33 +471,48 @@ function MemoryPanel({
           {
             // idle-time work: image descriptions and/or the embedding model for your folders
             key: 'leerlauf',
-            label: `Leerlauf · ${mem.leerlauf.models.join(' und ')}`,
+            label: t('chat.memory.idle', { models: formatList(mem.leerlauf.models) }),
             bytes: mem.leerlauf.bytes,
             tone: 'helper',
             state:
-              status?.leerlauf?.beschreiben.state === 'arbeitet' || status?.leerlauf?.wissen.state === 'arbeitet' ? 'arbeitet' : 'geladen',
+              status?.leerlauf?.beschreiben.state === 'arbeitet' || status?.leerlauf?.wissen.state === 'arbeitet'
+                ? t('chat.memory.working')
+                : t('chat.memory.loaded'),
             holder: true,
           },
         ]
       : []),
-    { key: 'andere', label: 'Andere Apps und macOS', bytes: others, tone: 'others' },
+    { key: 'andere', label: t('chat.memory.others'), bytes: others, tone: 'others' },
   ]
   const pct = (b: number | null) => (b != null && total ? Math.max(0, Math.min(100, (b / total) * 100)) : 0)
-  const pressure = mem?.pressure === 'kritisch' ? 'kritisch' : mem?.pressure === 'erhoeht' ? 'erhöht' : mem?.pressure ? 'normal' : null
+  // the stable server values stay German ids; only their labels are translated
+  const pressure = mem?.pressure === 'kritisch' ? 'critical' : mem?.pressure === 'erhoeht' ? 'elevated' : mem?.pressure ? 'normal' : null
+  const pressureText =
+    pressure === 'critical'
+      ? t('chat.memory.pressureCritical')
+      : pressure === 'elevated'
+        ? t('chat.memory.pressureElevated')
+        : t('chat.memory.pressureNormal')
   const swap = mem?.swap_used && mem.swap_used > 64 * 1024 * 1024 ? mem.swap_used : null
   return (
     <>
       <div className="mem-track__head">
-        <p className="pop__title">Arbeitsspeicher</p>
-        <span className="mem-track__total">{total ? `${Math.round(total / 1024 ** 3)} GB` : '32 GB'}</span>
+        <p className="pop__title">{t('chat.memory.title')}</p>
+        <span className="mem-track__total">{t('common.unit.gigabytes', { n: total ? Math.round(total / 1024 ** 3) : 32 })}</span>
       </div>
       <div
         className={cx('mem-bar', !mem && 'is-loading')}
         role="img"
         aria-label={
           mem && total
-            ? `${bytes(free)} von ${bytes(total)} frei${qwenBytes ? `, Qwen belegt ${bytes(qwenBytes)}` : ''}${engineBytes ? `, Bildmodell ${bytes(engineBytes)}` : ''}`
-            : 'Speicher wird gemessen'
+            ? [
+                t('chat.memory.barFree', { free: bytes(free), total: bytes(total) }),
+                qwenBytes ? t('chat.memory.barQwen', { size: bytes(qwenBytes) }) : null,
+                engineBytes ? t('chat.memory.barImage', { size: bytes(engineBytes) }) : null,
+              ]
+                .filter(Boolean)
+                .join(', ')
+            : t('chat.memory.measuring')
         }
       >
         {segments.map((seg) =>
@@ -508,19 +548,43 @@ function MemoryPanel({
         <div className="mem-legend__free">
           <dt>
             <span className="mem-legend__swatch mem-legend__swatch--free" aria-hidden />
-            Frei
+            {t('chat.memory.free')}
             <span className="mem-legend__bytes">{free != null ? bytes(free) : mem ? '–' : '…'}</span>
           </dt>
           {(pressure || swap) && (
             <dd className={cx(pressure && pressure !== 'normal' && 'is-warn')}>
-              {pressure ? `Speicherdruck ${pressure}` : null}
+              {pressure ? t('chat.memory.pressure', { level: pressureText }) : null}
               {pressure && swap ? ' · ' : null}
-              {swap ? `Auslagerung ${bytes(swap)}` : null}
+              {swap ? t('chat.memory.swap', { size: bytes(swap) }) : null}
             </dd>
           )}
         </div>
       </dl>
-      {failed && !mem && <p className="mem-legend__fail">Speicher gerade nicht messbar.</p>}
+      {failed && !mem && <p className="mem-legend__fail">{t('chat.memory.failed')}</p>}
     </>
+  )
+}
+
+/** Model manager in the popover: a missing chat model or a running download, and the way there. */
+function ModelsHint({ status, onOpen }: { status: ReturnType<typeof useStudio>['status']; onOpen: () => void }) {
+  const t = useT()
+  const models = status?.models
+  if (!models) return null
+  const missing = models.needs_setup && !models.active_chat
+  const running = models.downloads.find((d) => d.state === 'running') ?? null
+  const open = () => {
+    onOpen()
+    openModelsPage()
+  }
+  return (
+    <div className={cx('pill-pop__models', missing && 'is-missing')}>
+      {missing && <p className="pill-pop__models-text">{t('models.pill.missing')}</p>}
+      {!missing && running && (
+        <p className="pill-pop__models-text">{t('models.pill.downloading', { name: running.name, percent: formatPercent(running.progress) })}</p>
+      )}
+      <button type="button" className="link-btn" onClick={open}>
+        {t('models.pill.manage')}
+      </button>
+    </div>
   )
 }

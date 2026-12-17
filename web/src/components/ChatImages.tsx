@@ -3,6 +3,7 @@ import { CircleAlert, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { ChatImage } from '../api/types'
 import { errorText } from '../state/studio'
+import { t as translate, useT } from '../i18n'
 import { IconButton, Spinner, cx, useToastHost } from './ui'
 
 /** What the file picker offers for Qwen's eyes; the server checks the content again. */
@@ -57,13 +58,13 @@ export function useImageDrafts() {
     const next: ImageDraft[] = []
     list.forEach((file, i) => {
       const key = `i${++seq}`
-      const name = file.name || 'Bild aus der Zwischenablage.png'
+      const name = file.name || translate('chat.images.clipboardName')
       if (i >= room) {
-        next.push({ key, name, state: 'error', error: `Höchstens ${IMAGE_MAX_COUNT} Bilder pro Nachricht.` })
+        next.push({ key, name, state: 'error', error: translate('chat.images.tooMany', { count: IMAGE_MAX_COUNT }) })
         return
       }
       if (file.size > IMAGE_MAX_BYTES) {
-        next.push({ key, name, state: 'error', error: 'Größer als 40 MB.' })
+        next.push({ key, name, state: 'error', error: translate('chat.images.tooLarge', { n: IMAGE_MAX_BYTES / 1024 / 1024 }) })
         return
       }
       const ctrl = new AbortController()
@@ -106,7 +107,7 @@ export function useImageDrafts() {
     }
   }, [])
 
-  /** An image the server already holds (e.g. "Im Chat besprechen" from the gallery). */
+  /** An image the server already holds (e.g. "Discuss in chat" from the gallery). */
   const adopt = useCallback((image: ChatImage) => {
     if (ref.current.some((d) => d.image?.id === image.id)) return
     setDrafts((all) => [...all, { key: `i${++seq}`, name: image.name, state: 'ready', image }])
@@ -126,9 +127,10 @@ export function useImageDrafts() {
 
 /** Attached images above the composer input: square thumbnails with ×. */
 export function ComposerImages({ drafts, onRemove }: { drafts: ImageDraft[]; onRemove: (key: string) => void }) {
+  const t = useT()
   if (drafts.length === 0) return null
   return (
-    <ul className="composer__images" aria-label="Angehängte Bilder">
+    <ul className="composer__images" aria-label={t('chat.images.attached')}>
       {drafts.map((d) => {
         const src = d.image ? chatImageUrl(d.image.id) : d.preview
         return (
@@ -146,12 +148,12 @@ export function ComposerImages({ drafts, onRemove }: { drafts: ImageDraft[]; onR
                 {src ? <img src={src} alt={d.name} decoding="async" draggable={false} /> : null}
                 {d.state === 'uploading' && (
                   <span className="img-chip__veil">
-                    <Spinner size={16} label={`${d.name} wird vorbereitet`} />
+                    <Spinner size={16} label={t('chat.images.preparing', { name: d.name })} />
                   </span>
                 )}
               </span>
             )}
-            <IconButton label={`${d.name} entfernen`} size="sm" className="img-chip__remove" onClick={() => onRemove(d.key)}>
+            <IconButton label={t('chat.images.remove', { name: d.name })} size="sm" className="img-chip__remove" onClick={() => onRemove(d.key)}>
               <X width={12} height={12} aria-hidden />
             </IconButton>
           </li>
@@ -163,6 +165,7 @@ export function ComposerImages({ drafts, onRemove }: { drafts: ImageDraft[]; onR
 
 /** Images of an own message: thumbnails above the bubble; a click shows the image larger. */
 export function MessageImages({ images, onOpen }: { images: ChatImage[]; onOpen: (image: ChatImage) => void }) {
+  const t = useT()
   return (
     <div className="msg-images">
       {images.map((im) => (
@@ -171,7 +174,7 @@ export function MessageImages({ images, onOpen }: { images: ChatImage[]; onOpen:
           type="button"
           className="msg-image"
           onClick={() => onOpen(im)}
-          aria-label={`${im.name} größer ansehen`}
+          aria-label={t('chat.images.enlarge', { name: im.name })}
           title={im.name}
           style={{ aspectRatio: `${im.width} / ${im.height}` }}
         >
@@ -184,6 +187,7 @@ export function MessageImages({ images, onOpen }: { images: ChatImage[]; onOpen:
 
 /** The image as Qwen saw it (the cleaned copy), in a dialog. */
 export function ChatImageViewer({ image, onClose }: { image: ChatImage | null; onClose: () => void }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useToastHost(ref, !!image)
@@ -216,17 +220,14 @@ export function ChatImageViewer({ image, onClose }: { image: ChatImage | null; o
             <h2 id={titleId} className="ci-dialog__title" title={image.name}>
               {image.name}
             </h2>
-            <IconButton label="Schließen" onClick={onClose} autoFocus>
+            <IconButton label={t('common.action.close')} onClick={onClose} autoFocus>
               <X width={18} height={18} aria-hidden />
             </IconButton>
           </header>
           <div className="ci-dialog__stage">
             <img src={chatImageUrl(image.id)} alt={image.name} width={image.width} height={image.height} />
           </div>
-          <p className="ci-dialog__note">
-            So hat Qwen das Bild gesehen: verkleinert auf {Math.max(image.width, image.height)} px, ohne Ortsdaten und andere
-            Metadaten.
-          </p>
+          <p className="ci-dialog__note">{t('chat.images.note', { px: String(Math.max(image.width, image.height)) })}</p>
         </div>
       )}
     </dialog>

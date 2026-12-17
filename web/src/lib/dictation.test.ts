@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DIKTAT_RATE, encodeWav, insertDictation, micErrorText, recordClock } from './diktat'
+import { DIKTAT_RATE, encodeWav, insertDictation, micErrorText, recordClock } from './dictation'
+import { setLang } from '../i18n'
 
 async function bytesOf(blob: Blob): Promise<DataView> {
   return new DataView(await blob.arrayBuffer())
@@ -46,9 +47,21 @@ describe('small helpers', () => {
     expect(recordClock(120)).toBe('2:00')
   })
 
+  it('names microphone problems in English', () => {
+    expect(micErrorText(new DOMException('x', 'NotAllowedError'))).toMatch(/blocked/)
+    expect(micErrorText(new DOMException('x', 'NotFoundError'))).toBe('No microphone found.')
+    expect(micErrorText(new DOMException('x', 'NotReadableError'))).toMatch(/Another app/)
+    expect(micErrorText(new Error('?'))).toMatch(/did not work/)
+  })
+
   it('names microphone problems in German', () => {
-    expect(micErrorText(new DOMException('x', 'NotAllowedError'))).toMatch(/gesperrt/)
-    expect(micErrorText(new DOMException('x', 'NotFoundError'))).toBe('Kein Mikrofon gefunden.')
-    expect(micErrorText(new Error('?'))).toMatch(/nicht geklappt/)
+    setLang('de', { persist: false })
+    try {
+      expect(micErrorText(new DOMException('x', 'NotAllowedError'))).toMatch(/gesperrt/)
+      expect(micErrorText(new DOMException('x', 'NotFoundError'))).toBe('Kein Mikrofon gefunden.')
+      expect(micErrorText(new Error('?'))).toMatch(/nicht geklappt/)
+    } finally {
+      setLang('en', { persist: false })
+    }
   })
 })

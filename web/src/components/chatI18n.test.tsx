@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { ContextMeter, ContinuedIn, LongChatNote, NoteSuggest } from './ChatExtras'
+import { MessageSources } from './Knowledge'
+import { setLang } from '../i18n'
+import type { ChatContextInfo, KnowledgePassage } from '../api/types'
+
+/* Chat texts in both languages: English by default, German when chosen, and a switch re-renders. */
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  setLang('en', { persist: false })
+})
+
+const ctx = (tokens: number): ChatContextInfo => ({ tokens, limit: 65536, warn_at: 49152 }) as ChatContextInfo
+const passage = (n: number): KnowledgePassage =>
+  ({ n, name: 'lease.pdf', rel: 'docs/lease.pdf', pfad: '/Users/x/docs/lease.pdf', text: 'Deposit: three months.' }) as KnowledgePassage
+
+describe('chat texts', () => {
+  it('render in English by default', () => {
+    act(() =>
+      root.render(
+        <>
+          <ContextMeter ctx={ctx(50000)} />
+          <LongChatNote ctx={ctx(50000)} onSummarize={() => {}} disabled={false} />
+          <ContinuedIn title="" onOpen={() => {}} />
+          <MessageSources passages={[passage(1), passage(2)]} onOpen={() => {}} />
+        </>,
+      ),
+    )
+    const text = host.textContent ?? ''
+    expect(text).toContain('Context: 50,000 of 65,536 tokens')
+    expect(text).toContain('The chat is long: 49k of 64k tokens.')
+    expect(text).toContain('Summarize and continue in a new chat')
+    expect(text).toContain('Continued in “Continuation”')
+    expect(text).toContain('2 sources from your folders')
+  })
+
+  it('render in German and follow a language switch', () => {
+    setLang('de', { persist: false })
+    act(() =>
+      root.render(
+        <>
+          <ContextMeter ctx={ctx(50000)} />
+          <NoteSuggest initial="Ich fahre Rad" onSave={async () => {}} onDismiss={() => {}} />
+          <MessageSources passages={[passage(1)]} onOpen={() => {}} />
+        </>,
+      ),
+    )
+    let text = host.textContent ?? ''
+    expect(text).toContain('Kontext: 50.000 von 65.536 Token')
+    expect(text).toContain('Als Notiz merken?')
+    expect(text).toContain('1 Fundstelle aus deinen Ordnern')
+    // what the person wrote is never translated
+    expect((host.querySelector('input') as HTMLInputElement).value).toBe('Ich fahre Rad')
+
+    act(() => setLang('en', { persist: false }))
+    text = host.textContent ?? ''
+    expect(text).toContain('Remember as a note?')
+    expect(text).toContain('1 source from your folders')
+    expect(host.querySelector('input')?.getAttribute('aria-label')).toBe('Note text')
+  })
+})
