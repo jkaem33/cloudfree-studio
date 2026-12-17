@@ -2,12 +2,12 @@ import AppKit
 @preconcurrency import UserNotifications
 import WebKit
 
-/// Web-Mitteilungen → macOS-Mitteilungen.
+/// Web notifications → macOS notifications.
 ///
-/// Eine WKWebView kennt die Web-API `Notification` nicht. Studio nutzt sie für „B-0042 ist fertig“, wenn das
-/// Fenster nicht vorne ist. Ein kleines Skript ersetzt `window.Notification` und reicht Erlaubnis-Anfragen
-/// und Mitteilungen an UNUserNotificationCenter weiter; ein Klick auf die Mitteilung landet wieder beim
-/// `onclick` der Seite.
+/// A WKWebView does not know the web API `Notification`. Studio uses it for "B-0042 is done" when the window
+/// is not in front. A small script replaces `window.Notification` and passes permission requests and
+/// notifications on to UNUserNotificationCenter; a click on the notification ends up at the page's `onclick`.
+/// The page writes the title and text in its own language; only the fallback title is the brand name.
 @MainActor
 final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUserNotificationCenterDelegate {
     weak var webView: WKWebView?
@@ -24,7 +24,7 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return (nil, "ungültig") }
+        guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return (nil, "invalid") }
         let center = UNUserNotificationCenter.current()
         switch action {
         case "permission":
@@ -39,7 +39,7 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
             if body["silent"] as? Bool != true { content.sound = .default }
             let id = body["id"] as? String ?? UUID().uuidString
             content.userInfo = ["id": id]
-            // gleicher Tag ersetzt die ältere Mitteilung, wie im Browser
+            // the same tag replaces the older notification, as in a browser
             let identifier = (body["tag"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
             try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
             return (true, nil)
@@ -49,7 +49,7 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
             }
             return (true, nil)
         default:
-            return (nil, "unbekannt")
+            return (nil, "unknown")
         }
     }
 
@@ -80,7 +80,7 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
         await MainActor.run { self.onClick?(id) }
     }
 
-    /// Ersetzt `window.Notification` durch eine Brücke zur App. Gleiche Form wie die Web-API:
+    /// Replaces `window.Notification` with a bridge to the app. Same shape as the web API:
     /// `Notification.permission`, `Notification.requestPermission()`, `new Notification(title, {body, tag})`,
     /// `onclick`, `close()`.
     private static let shim = #"""

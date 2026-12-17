@@ -1,17 +1,20 @@
 import AppKit
 import WebKit
 
-/// Das Hauptfenster: erst „startet …“, dann Studio in einer WKWebView, bei Fehlern eine klare Meldung.
+/// The main window: first "starting …", then Studio in a WKWebView, and a clear message on errors.
 ///
-/// Was ein Browser von selbst kann, muss die WebView ausdrücklich bekommen: Datei-Auswahl (Anhänge, Fotos),
-/// Downloads (Bilder, Export), Mikrofon (Diktat), Bestätigungsdialoge und Links nach außen (öffnen im Browser).
+/// What a browser does on its own, the web view has to be given explicitly: file pickers (attachments, photos),
+/// downloads (images, export), microphone (dictation), confirmation dialogs and outside links (opened in the browser).
 @MainActor
 final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     var onRetry: (() -> Void)?
     var onOpenLog: (() -> Void)?
+    /// The page reported its UI language (on load if the person chose one, and on every change).
+    var onPageLanguage: ((AppLanguage) -> Void)?
 
     private let config: AppConfig
     private let notifications: NotificationBridge
+    private let languageBridge = LanguageBridge()
     private var webView: WKWebView?
     private let placeholder = PlaceholderView()
     private static let zoomKey = "CloudfreePageZoom"
@@ -21,7 +24,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         self.notifications = notifications
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860),
-            // ohne .fullSizeContentView: der Inhalt beginnt unter den Fensterknöpfen, nichts liegt darunter
+            // without .fullSizeContentView: the content starts below the window buttons, nothing lies beneath them
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         window.title = "Cloudfree Studio"
@@ -37,18 +40,19 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window.delegate = self
         placeholder.onRetry = { [weak self] in self?.onRetry?() }
         placeholder.onOpenLog = { [weak self] in self?.onOpenLog?() }
+        languageBridge.onLanguage = { [weak self] lang in self?.onPageLanguage?(lang) }
         window.contentView = placeholder
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) nicht unterstützt") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // ⌘W versteckt das Fenster nur; Studio läuft weiter, ein Klick aufs Dock-Symbol holt es zurück.
+    // ⌘W only hides the window; Studio keeps running, a click on the Dock icon brings it back.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
         return false
     }
 
-    // MARK: Zustände
+    // MARK: States
 
     func showStarting() {
         placeholder.show(.starting)
@@ -60,10 +64,18 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window?.contentView = placeholder
     }
 
-    func showError(_ message: String) {
-        placeholder.show(.failed(message))
+    func showError(_ failure: StartFailure) {
+        placeholder.show(.failed(failure))
         window?.contentView = placeholder
     }
+
+    /// Redraws the start or error screen in the current language (the web page translates itself).
+    func applyLanguage() {
+        placeholder.applyLanguage()
+    }
+
+    /// Title and text of the start or error screen, for the test dump.
+    var placeholderText: String { placeholder.text }
 
     func showStudio() {
         let web = webView ?? makeWebView()
@@ -96,10 +108,11 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     private func makeWebView() -> WKWebView {
         let conf = WKWebViewConfiguration()
-        conf.websiteDataStore = .default() // localStorage (Einstellungen, Entwürfe) bleibt erhalten
+        conf.websiteDataStore = .default() // localStorage (settings, drafts, language) is kept
         conf.applicationNameForUserAgent = "CloudfreeApp/1.0"
         conf.preferences.isElementFullscreenEnabled = true
         notifications.install(into: conf.userContentController)
+        languageBridge.install(into: conf.userContentController)
         let web = WKWebView(frame: .zero, configuration: conf)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -126,7 +139,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             decisionHandler(.allow)
             return
         }
-        // alles außerhalb von Studio gehört in den richtigen Browser
+        // everything outside Studio belongs in the real browser
         if ["http", "https", "mailto"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
         decisionHandler(.cancel)
     }
@@ -149,7 +162,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         download.delegate = self
     }
 
-    // Nur für Tests: CLOUDFREE_SNAPSHOT=/pfad.png speichert 4 s nach dem Laden ein Bild des Fensterinhalts.
+    // Tests only: CLOUDFREE_SNAPSHOT=/path.png saves an image of the window content 4 s after loading.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let path = ProcessInfo.processInfo.environment["CLOUDFREE_SNAPSHOT"], !path.isEmpty else { return }
         Task { @MainActor in
@@ -167,8 +180,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     private func loadFailed(_ error: Error) {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
-        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return } // Download übernimmt
-        onRetry?() // Server weg? Neu verbinden bzw. starten.
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return } // a download takes over
+        onRetry?() // server gone? Reconnect or start it again.
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
@@ -184,7 +197,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         guard let window else { return completionHandler(nil) }
         panel.beginSheetModal(for: window) { result in
             guard result == .OK, let url = panel.url else { return completionHandler(nil) }
-            // WKDownload schreibt nicht über eine bestehende Datei: die alte darf in den Papierkorb
+            // WKDownload does not overwrite an existing file: the old one goes to the Trash
             if FileManager.default.fileExists(atPath: url.path) {
                 try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
             }
@@ -196,12 +209,12 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         let alert = NSAlert()
-        alert.messageText = "Speichern hat nicht geklappt"
+        alert.messageText = Text.saveFailed
         alert.informativeText = error.localizedDescription
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
-    // MARK: UI-Delegate
+    // MARK: UI delegate
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -223,7 +236,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         }
     }
 
-    // Mikrofon fürs Diktat: nur für Studio selbst. macOS fragt beim ersten Mal zusätzlich nach.
+    // Microphone for dictation: only for Studio itself. macOS also asks the first time.
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
                  type: WKMediaCaptureType, decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
         let local = ["localhost", "127.0.0.1", "::1"].contains(origin.host) && origin.port == config.port
@@ -234,7 +247,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                  completionHandler: @escaping @MainActor @Sendable () -> Void) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: Text.ok)
         guard let window else { alert.runModal(); return completionHandler() }
         alert.beginSheetModal(for: window) { _ in completionHandler() }
     }
@@ -243,8 +256,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                  completionHandler: @escaping @MainActor @Sendable (Bool) -> Void) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Abbrechen")
+        alert.addButton(withTitle: Text.ok)
+        alert.addButton(withTitle: Text.cancel)
         guard let window else { return completionHandler(alert.runModal() == .alertFirstButtonReturn) }
         alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
     }
@@ -255,10 +268,10 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     }
 }
 
-/// Weiße Fläche mit Logo und einer Zeile Text: „startet …“, „wird beendet …“ oder ein Fehler mit zwei Knöpfen.
+/// White area with the logo and a line of text: "starting …", "quitting …" or an error with two buttons.
 @MainActor
 final class PlaceholderView: NSView {
-    enum State { case starting, stopping, failed(String) }
+    enum State { case starting, stopping, failed(StartFailure) }
 
     var onRetry: (() -> Void)?
     var onOpenLog: (() -> Void)?
@@ -267,8 +280,9 @@ final class PlaceholderView: NSView {
     private let title = NSTextField(labelWithString: "")
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
-    private let retry = NSButton(title: "Erneut versuchen", target: nil, action: nil)
-    private let logButton = NSButton(title: "Protokoll öffnen", target: nil, action: nil)
+    private let retry = NSButton(title: "", target: nil, action: nil)
+    private let logButton = NSButton(title: "", target: nil, action: nil)
+    private var state: State = .starting
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -315,27 +329,30 @@ final class PlaceholderView: NSView {
         show(.starting)
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) nicht unterstützt") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func show(_ state: State) {
+        self.state = state
+        retry.title = Text.tryAgain
+        logButton.title = Text.openLog
         switch state {
         case .starting:
-            title.stringValue = "Cloudfree Studio startet …"
-            detail.stringValue = "Beim ersten Start nach einem Update kann das bis zu einer Minute dauern."
+            title.stringValue = Text.starting
+            detail.stringValue = Text.startingDetail
             spinner.isHidden = false
             spinner.startAnimation(nil)
             retry.isHidden = true
             logButton.isHidden = true
         case .stopping:
-            title.stringValue = "Cloudfree Studio wird beendet …"
-            detail.stringValue = "Der Server fährt herunter und gibt den Arbeitsspeicher frei."
+            title.stringValue = Text.stopping
+            detail.stringValue = Text.stoppingDetail
             spinner.isHidden = false
             spinner.startAnimation(nil)
             retry.isHidden = true
             logButton.isHidden = true
-        case .failed(let message):
-            title.stringValue = "Cloudfree Studio ist nicht erreichbar"
-            detail.stringValue = message
+        case .failed(let failure):
+            title.stringValue = Text.unreachable
+            detail.stringValue = failure.message
             spinner.stopAnimation(nil)
             spinner.isHidden = true
             retry.isHidden = false
@@ -344,6 +361,46 @@ final class PlaceholderView: NSView {
         setAccessibilityLabel(title.stringValue)
     }
 
+    /// Shows the current state again in the current language.
+    func applyLanguage() { show(state) }
+
+    var text: String { title.stringValue + "\n" + detail.stringValue }
+
     @objc private func retryTapped() { onRetry?() }
     @objc private func logTapped() { onOpenLog?() }
+}
+
+/// Tells the app which language the Studio page shows, so menus and alerts can match it.
+///
+/// The page fires the window event `studio:lang` (detail: "en" | "de") on every language change (settings page,
+/// another tab, or the server setting adopted on first load). On load it also reports its language, but only if the
+/// person chose one in this web view (localStorage `studio.lang`); otherwise the Studio setting from /api/status decides.
+@MainActor
+final class LanguageBridge: NSObject, WKScriptMessageHandler {
+    var onLanguage: ((AppLanguage) -> Void)?
+
+    func install(into controller: WKUserContentController) {
+        controller.add(self, contentWorld: .page, name: "cloudfreeLang")
+        controller.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let lang = AppLanguage.parse(message.body as? String) else { return }
+        onLanguage?(lang)
+    }
+
+    private static let script = #"""
+    (() => {
+      const post = (lang) => {
+        if (lang !== 'en' && lang !== 'de') return;
+        try { window.webkit.messageHandlers.cloudfreeLang.postMessage(lang); } catch (_) {}
+      };
+      window.addEventListener('studio:lang', (e) => post(e.detail));
+      document.addEventListener('DOMContentLoaded', () => {
+        let stored = null;
+        try { stored = window.localStorage.getItem('studio.lang'); } catch (_) {}
+        if (stored) post(document.documentElement.lang);
+      });
+    })();
+    """#
 }

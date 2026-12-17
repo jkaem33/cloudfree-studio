@@ -24,6 +24,8 @@ swiftc -O -swift-version 6 \
 sed -e "s|@REPO@|$REPO|" -e "s|@BUILD@|$BUILD|" Info.plist.in > "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 cp Resources/AppIcon.icns Resources/CloudfreeMenuTemplate*.png "$OUT/Contents/Resources/"
+# InfoPlist.strings per language (microphone prompt, copyright); macOS picks one by its own language
+cp -R Resources/en.lproj Resources/de.lproj "$OUT/Contents/Resources/"
 
 # Ad-hoc signed: runs on this Mac without a warning, but is not meant for redistribution.
 codesign --force --sign - --timestamp=none "$OUT"

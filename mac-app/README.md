@@ -1,19 +1,37 @@
 # Cloudfree – Mac app
 
-A small native shell (AppKit + WKWebView) for Cloudfree Studio. It runs on this Mac only.
+A small native shell (AppKit + WKWebView) for Cloudfree Studio. It needs macOS and only talks to the Studio server on the same Mac (`localhost`). On Linux, use Studio in the browser instead.
 
 ## What it does
 - **Open:** starts the server with `../start.sh` (just like the terminal) and shows `http://localhost:8790`
   as soon as `/api/status` answers. If a Studio is already running (from the terminal, say), the app only
   attaches to it.
-- **⌘Q:** stops the server cleanly (SIGINT, like Ctrl+C), which unloads Qwen. If an image is rendering or
-  jobs are waiting, it asks first. A Studio it did not start itself keeps running.
+- **⌘Q:** stops the server cleanly (SIGINT, like Ctrl+C), which unloads the chat model. If an image is rendering
+  or jobs are waiting, it asks first. A Studio it did not start itself keeps running. `kill <pid>` (SIGTERM) quits
+  the same way.
 - **⌘W:** only hides the window; clicking the Dock icon brings it back.
-- **Menu bar:** an icon with the current state (ready, Qwen loaded, rendering), "unload Qwen" and Quit.
+- **Menu bar:** an icon with the current state (ready, chat model loaded, rendering), "Unload Chat Model" and Quit.
 - Provides what a browser does on its own: file pickers, downloads (save dialog), microphone access for
   dictation, JavaScript dialogs, external links (opened in the default browser) and web notifications
   (turned into macOS notifications; clicking one opens the image).
-- No autostart. Data stays in `~/Projekte/studio/`. Log: `~/Projekte/studio/daten/logs/app.log`.
+- No autostart. Data stays in `~/Projekte/studio/` (or `STUDIO_HOME`). The app never downloads anything itself; models are managed on Studio's Models page. Log: `app.log` in the server's log folder,
+  `daten/logs/` in existing installs (German folder layout) and `data/logs/` in new ones.
+
+## Language
+The app's own texts (menus, menu bar item, start and error screen, quit and save alerts) are English by default
+and German when Studio is set to German. They follow, strongest first:
+1. the language the Studio page in the window shows: the page reports it on load (if a language was chosen in
+   the app) and on every change (window event `studio:lang`), so switching in Studio's settings switches the menus
+   at once;
+2. the Studio setting `language` from `GET /api/status`, read after the server answers and whenever the menu bar
+   item opens;
+3. the last language seen (app defaults key `CloudfreeLanguage`), so the start screen is right before the server
+   answers;
+4. otherwise the first preferred language of macOS (German if it is German, else English).
+
+All texts live in `Sources/L10n.swift` (`Text`). Items macOS adds itself (Writing Tools, AutoFill, Start Dictation,
+Emoji & Symbols, the window list, file panels) and the microphone prompt (`Resources/*.lproj/InfoPlist.strings`)
+follow the macOS language, not the Studio setting.
 
 ## Build and install
 ```bash
@@ -27,6 +45,13 @@ The app is ad-hoc signed: it runs on this Mac without a warning, but redistribut
 Developer ID. The icon and the menu bar symbol come from the logo kit.
 
 ## Testing without the real Studio
-Set `STUDIO_HOME=<test home>` at launch (start the binary directly from `Contents/MacOS/Cloudfree`) and change
-`CloudfreePort` in the Info.plist of a copy of the app. `CLOUDFREE_SNAPSHOT=/path.png` saves an image of the
-window content 4 s after the page has loaded.
+Set `STUDIO_HOME=<test home>` at launch (start the binary directly from `Contents/MacOS/Cloudfree`) and, in the
+Info.plist of a copy of the app, change `CloudfreePort` and `CFBundleIdentifier` (e.g. `local.cloudfree.studio.test`,
+so the copy has its own defaults and web storage); re-sign the copy with `codesign --force --sign - <copy>.app`.
+`CloudfreeRepoPath` may point to a folder whose `start.sh` starts a test server. Test-only switches:
+- `CLOUDFREE_SNAPSHOT=/path.png` saves an image of the window content 4 s after the page has loaded.
+- `CLOUDFREE_MENU_DUMP=/path.txt` writes the language, all menu titles and the start screen text at launch, after a
+  start failure and after each language change.
+- `CLOUDFREE_LANG=en|de` sets the language the app starts with (Studio's setting still wins once it answers).
+
+Quit the copy with `kill <pid>` (SIGTERM): it then behaves like ⌘Q.

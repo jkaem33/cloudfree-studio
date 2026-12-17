@@ -1,18 +1,24 @@
 import AppKit
 
-/// Symbol in der Menüleiste: zeigt beim Aufklappen den Zustand („Bereit · Qwen geladen“, „Bild wird
-/// gerechnet“) und bietet Öffnen, Qwen entladen und Beenden.
+/// Menu bar item: when opened it shows the state ("Ready · Qwen3.6 loaded", "Rendering an image") and offers
+/// Open, Unload Chat Model and Quit.
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let config: AppConfig
     private let onOpen: () -> Void
+    /// Called with the Studio language setting each time the menu reads the status.
+    private let onStatus: (StudioStatus) -> Void
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let statusLine = NSMenuItem(title: "Status wird geladen …", action: nil, keyEquivalent: "")
-    private let unloadItem = NSMenuItem(title: "Qwen entladen", action: nil, keyEquivalent: "")
+    private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let openItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let unloadItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let quitItem = NSMenuItem(title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+    private var lastStatus: StudioStatus?
 
-    init(config: AppConfig, onOpen: @escaping () -> Void) {
+    init(config: AppConfig, onOpen: @escaping () -> Void, onStatus: @escaping (StudioStatus) -> Void) {
         self.config = config
         self.onOpen = onOpen
+        self.onStatus = onStatus
         super.init()
         if let button = item.button {
             let image = NSImage(named: "CloudfreeMenuTemplate")
@@ -27,22 +33,35 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         statusLine.isEnabled = false
         menu.addItem(statusLine)
         menu.addItem(.separator())
-        let open = NSMenuItem(title: "Cloudfree Studio öffnen", action: #selector(openTapped), keyEquivalent: "")
-        open.target = self
-        menu.addItem(open)
+        openItem.target = self
+        openItem.action = #selector(openTapped)
+        menu.addItem(openItem)
         unloadItem.target = self
         unloadItem.action = #selector(unloadTapped)
         menu.addItem(unloadItem)
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Cloudfree beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
-        menu.addItem(quit)
+        menu.addItem(quitItem)
         item.menu = menu
+        applyLanguage()
     }
+
+    /// Sets every title in the current language (also called after a language change).
+    func applyLanguage() {
+        statusLine.title = lastStatus?.summary ?? Text.statusLoading
+        openItem.title = Text.openStudio
+        unloadItem.title = Text.unloadChatModel
+        quitItem.title = Text.quitApp
+    }
+
+    /// For the test dump (`CLOUDFREE_MENU_DUMP`).
+    var menu: NSMenu? { item.menu }
 
     func menuWillOpen(_ menu: NSMenu) {
         Task { @MainActor in
             let status = await StudioStatus.fetch(config: config)
-            statusLine.title = status?.summary ?? "Server nicht erreichbar"
+            lastStatus = status
+            if let status { onStatus(status) }
+            statusLine.title = status?.summary ?? Text.statusUnreachable
             unloadItem.isHidden = status?.llmState != "ready"
         }
     }

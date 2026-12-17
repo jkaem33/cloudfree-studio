@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDevelopmentRegion</key><string>de</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
 	<key>CFBundleExecutable</key><string>Cloudfree</string>
 	<key>CFBundleIdentifier</key><string>local.cloudfree.studio</string>
 	<key>CFBundleName</key><string>Cloudfree</string>
@@ -17,8 +18,8 @@
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSSupportsAutomaticTermination</key><false/>
 	<key>NSSupportsSuddenTermination</key><false/>
-	<key>NSHumanReadableCopyright</key><string>Cloudfree Studio · läuft nur auf diesem Mac</string>
-	<key>NSMicrophoneUsageDescription</key><string>Cloudfree Studio nutzt das Mikrofon nur fürs Diktat. Die Aufnahme bleibt auf diesem Mac.</string>
+	<key>NSHumanReadableCopyright</key><string>Cloudfree Studio · runs only on this Mac</string>
+	<key>NSMicrophoneUsageDescription</key><string>Cloudfree Studio uses the microphone only for dictation. The recording stays on this Mac.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>CloudfreeRepoPath</key><string>@REPO@</string>
