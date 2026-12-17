@@ -1,0 +1,780 @@
+"""platform_support: every OS branch, tested on any OS by simulating the system.
+
+Windows branches run against a fake `_winapi()` (no ctypes calls), Linux branches
+against file trees in tmp_path. Real POSIX/Windows behaviour is tested where the test
+runs (skipif for the other systems).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from studio_server import platform_support as ps
+
+POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups and flock")
+WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="real Windows API")
+
+
+class FakeWinApi:
+    """Records the calls the Windows branch makes; answers like a small Windows."""
+
+    def __init__(self) -> None:
+        self.alive: set[int] = set()
+        self.starts: dict[int, str] = {}
+        self.images: dict[int, str] = {}
+        self.console = 0
+        self.states: list[int] = []
+        self.jobs: list[int] = []
+        self.terminated: list[int] = []
+        self.power: tuple[int, int, int] | None = (1, 128, 255)
+        self.memory: tuple[int, int, int, int, int] | None = (40, 8 * ps.GiB, 16 * ps.GiB, 20 * ps.GiB, 11 * ps.GiB)
+        self.drive = ps.DRIVE_FIXED
+        self.nuke = False
+        self.capacity: int | None = None
+        self.recycled: list[str] = []
+        self.recycle_ok = True
+        self.private: dict[int, int] = {}
+
+    def pid_alive(self, pid):
+        return pid in self.alive
+
+    def process_start(self, pid):
+        return self.starts.get(pid, "")
+
+    def process_image(self, pid):
+        return self.images.get(pid, "")
+
+    def terminate(self, pid):
+        self.terminated.append(pid)
+        self.alive.discard(pid)
+        return True
+
+    def console_window(self):
+        return self.console
+
+    def set_execution_state(self, flags):
+        self.states.append(flags)
+        return 1
+
+    def assign_to_kill_job(self, pid):
+        self.jobs.append(pid)
+        return True
+
+    def power_status(self):
+        return self.power
+
+    def memory_status(self):
+        return self.memory
+
+    def private_bytes(self, pid):
+        return self.private.get(pid)
+
+    def drive_type(self, path):
+        return self.drive
+
+    def recycle_bin_disabled(self, path):
+        return self.nuke
+
+    def recycle_capacity(self, path):
+        return self.capacity
+
+    def recycle(self, path):
+        self.recycled.append(path)
+        if not self.recycle_ok:
+            return False
+        p = Path(path)
+        # The bin "takes" the item: move it out of sight
+        p.rename(p.parent.parent / f"recycled-{p.name}")
+        return True
+
+
+@pytest.fixture
+def win(monkeypatch):
+    api = FakeWinApi()
+    monkeypatch.setattr(ps, "_winapi", lambda: api)
+    with ps.simulate_os("windows"):
+        yield api
+
+
+# ---- OS, names, home ---------------------------------------------------------------
+def test_os_flags_match_this_system():
+    assert ps.OS == ps._detect_os()
+    assert ps._detect_os("darwin") == "macos" and ps._detect_os("linux") == "linux"
+    assert ps._detect_os("win32") == "windows" and ps._detect_os("freebsd14") == "other"
+    with ps.simulate_os("linux"):
+        assert ps.os_name() == "linux" and ps.IS_LINUX and not ps.IS_MACOS and not ps.IS_WINDOWS
+        assert ps.apple_silicon() is False and ps.mlx_supported() is False
+    assert ps.os_name() == ps._detect_os()
+
+
+def test_apple_silicon_is_the_old_rule(monkeypatch):
+    import platform
+
+    with ps.simulate_os("macos"):
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(platform, "machine", lambda: "arm64")
+        assert ps.apple_silicon() and ps.mlx_supported()
+        monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+        assert not ps.apple_silicon()
+
+
+def test_exe_adds_suffix_only_on_windows():
+    with ps.simulate_os("windows"):
+        assert ps.exe("sd-cli") == "sd-cli.exe" and ps.exe("llama-server.EXE") == "llama-server.EXE"
+    for name in ("macos", "linux"):
+        with ps.simulate_os(name):
+            assert ps.exe("sd-cli") == "sd-cli"
+
+
+def test_default_home_per_os(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("STUDIO_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    with ps.simulate_os("macos"):
+        assert ps.default_home() == Path(ps.LEGACY_HOME).expanduser()
+    with ps.simulate_os("windows"):
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+        assert ps.default_home() == tmp_path / "Local" / "CloudfreeStudio"
+        monkeypatch.delenv("LOCALAPPDATA")
+        assert ps.default_home() == Path.home() / "AppData" / "Local" / "CloudfreeStudio"
+    with ps.simulate_os("linux"):
+        assert ps.default_home() == Path.home() / ".local" / "share" / "cloudfree-studio"
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+        assert ps.default_home() == tmp_path / "xdg" / "cloudfree-studio"
+        monkeypatch.setenv("XDG_DATA_HOME", "relative/ignored")
+        assert ps.default_home() == Path.home() / ".local" / "share" / "cloudfree-studio"
+        # A 1.0 install under ~/Projekte/studio keeps its place
+        legacy = Path(ps.LEGACY_HOME).expanduser()
+        (legacy / "daten").mkdir(parents=True)
+        assert ps.default_home() == legacy
+    monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "own"))
+    for name in ("macos", "linux", "windows"):
+        with ps.simulate_os(name):
+            assert ps.default_home() == tmp_path / "own"
+    monkeypatch.setenv("STUDIO_HOME", "")
+    with ps.simulate_os("macos"):
+        assert ps.default_home() == Path(ps.LEGACY_HOME).expanduser()
+
+
+def test_config_default_home_delegates(monkeypatch, tmp_path):
+    from studio_server import config
+
+    monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "x"))
+    assert config.default_home() == tmp_path / "x"
+    assert config.DEFAULT_HOME == "~/Projekte/studio"
+
+
+def test_config_json_output(monkeypatch, tmp_path, capsys):
+    import json
+
+    from studio_server import config
+
+    monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "home"))
+    assert config.main(["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["STUDIO_HOME"] == str(tmp_path / "home") and data["STUDIO_LAYOUT"] == "en"
+    assert data["STUDIO_DATA_DIR"] == str(tmp_path / "home" / "data")
+    assert data["STUDIO_ENGINE_LINK"] == "current"
+    assert config.main(["--shell"]) == 0
+    shell = capsys.readouterr().out
+    assert f"STUDIO_HOME='{tmp_path / 'home'}'" in shell and len(shell.splitlines()) == len(data)
+
+
+# ---- Subprocess kwargs and identity ----------------------------------------------------
+def test_popen_kwargs_per_os():
+    with ps.simulate_os("windows"):
+        assert ps.popen_group_kwargs() == {"creationflags": 0x00000200 | 0x08000000}
+        assert ps.no_window_kwargs() == {"creationflags": 0x08000000}
+    for name in ("macos", "linux"):
+        with ps.simulate_os(name):
+            assert ps.popen_group_kwargs() == {"start_new_session": True}
+            assert ps.no_window_kwargs() == {}
+    if sys.platform == "win32":
+        assert ps.CREATE_NEW_PROCESS_GROUP == subprocess.CREATE_NEW_PROCESS_GROUP
+        assert ps.CREATE_NO_WINDOW == subprocess.CREATE_NO_WINDOW
+
+
+@POSIX_ONLY
+def test_pid_alive_and_identity_posix():
+    assert ps.pid_alive(os.getpid())
+    assert not ps.pid_alive(0) and not ps.pid_alive(-5) and not ps.pid_alive("x")  # type: ignore[arg-type]
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    assert not ps.pid_alive(proc.pid)
+    ident = ps.process_identity(os.getpid())
+    assert ident["lstart"] and ident["comm"]
+    assert ps.same_process(os.getpid(), {"lstart": ident["lstart"]})
+    assert not ps.same_process(os.getpid(), {"lstart": "Thu Jan  1 00:00:00 1970"})
+
+
+def test_pid_alive_windows_never_uses_os_kill(win, monkeypatch):
+    def forbidden(*_a):
+        raise AssertionError("os.kill(pid, 0) is CTRL_C_EVENT on Windows")
+
+    monkeypatch.setattr(os, "kill", forbidden)
+    win.alive.add(4242)
+    assert ps.pid_alive(4242) and not ps.pid_alive(4243)
+
+
+def test_same_process_rules(monkeypatch):
+    ident = {"lstart": "", "comm": ""}
+    monkeypatch.setattr(ps, "process_identity", lambda pid: dict(ident))
+    for name in ("macos", "linux"):
+        with ps.simulate_os(name):
+            ident.update(lstart="Mon 10:00", comm="/opt/x/llama-server")
+            assert ps.same_process(1, {"lstart": "Mon 10:00"})
+            assert not ps.same_process(1, {"lstart": "Mon 11:00"})
+            assert ps.same_process(1, {"comm": "/opt/x/llama-server"})
+            assert not ps.same_process(1, {"comm": "/opt/y/llama-server"})
+            assert ps.same_process(1, {"binary": "llama-server"})
+            assert ps.same_process(1, {}, binary_name="llama-server")
+            assert not ps.same_process(1, {}, binary_name="sd-cli")
+            assert not ps.same_process(1, {})
+            ident.update(lstart="", comm="")
+            assert not ps.same_process(1, {"lstart": "Mon 10:00"})
+            assert not ps.same_process(1, {"binary": "llama-server"})
+    with ps.simulate_os("windows"):
+        ident.update(lstart="133000000000000000", comm=r"C:\Studio\engine\llama.cpp\b1\LLAMA-SERVER.EXE")
+        assert ps.same_process(1, {"lstart": "133000000000000000"})
+        assert ps.same_process(1, {"binary": "llama-server.exe"})
+        assert ps.same_process(1, {"comm": r"D:\other\llama-server.exe"})
+        assert not ps.same_process(1, {"binary": "sd-cli.exe"})
+
+
+def test_process_identity_windows(win):
+    win.starts[7] = "133500000000000000"
+    win.images[7] = r"C:\x\sd-cli.exe"
+    assert ps.process_identity(7) == {"lstart": "133500000000000000", "comm": r"C:\x\sd-cli.exe"}
+    assert ps.process_identity(8) == {"lstart": "", "comm": ""}
+
+
+def test_kill_with_parent_and_console(win):
+    class P:
+        pid = 99
+
+    ps.kill_with_parent(P())
+    ps.kill_with_parent(object())  # no pid: ignored
+    assert win.jobs == [99]
+    assert ps.has_console() is False
+    win.console = 1234
+    assert ps.has_console() is True
+    with ps.simulate_os("linux"):
+        ps.kill_with_parent(P())
+        assert win.jobs == [99] and ps.has_console() is True
+
+
+# ---- terminate_tree ----------------------------------------------------------------
+@POSIX_ONLY
+def test_terminate_tree_posix_stops_the_group(tmp_path):
+    marker = tmp_path / "child.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(marker)!r}, 'w').write(str(c.pid))\n"
+        "time.sleep(60)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", code], **ps.popen_group_kwargs())
+    deadline = time.monotonic() + 10
+    while not marker.exists() or not marker.read_text():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    grandchild = int(marker.read_text())
+    assert ps.terminate_tree(proc, grace=5) is True
+    assert proc.poll() is not None
+    deadline = time.monotonic() + 5
+    while ps.pid_alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not ps.pid_alive(grandchild)
+    assert ps.terminate_tree(proc, grace=1) is True  # already gone
+
+
+@POSIX_ONLY
+def test_terminate_tree_posix_kills_after_grace():
+    code = "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('ok', flush=True)\ntime.sleep(60)\n"
+    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, **ps.popen_group_kwargs())
+    assert proc.stdout is not None and proc.stdout.readline().strip() == b"ok"
+    start = time.monotonic()
+    assert ps.terminate_tree(proc, grace=0.3, kill_wait=5) is True
+    assert proc.returncode == -signal.SIGKILL and time.monotonic() - start < 5
+    proc.stdout.close()
+
+
+@POSIX_ONLY
+def test_terminate_tree_by_pid_posix():
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **ps.popen_group_kwargs())
+    try:
+        # By PID the zombie stays until reaped: reap it in the background
+        import threading
+
+        threading.Thread(target=proc.wait, daemon=True).start()
+        assert ps.terminate_tree(proc.pid, grace=5) is True
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+@POSIX_ONLY
+def test_terminate_tree_async_posix():
+    async def main():
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "import time; time.sleep(60)", **ps.popen_group_kwargs()
+        )
+        await ps.terminate_tree_async(proc, grace=5)
+        assert proc.returncode is not None
+        await ps.terminate_tree_async(proc, grace=5)  # no-op afterwards
+
+    asyncio.run(main())
+
+
+def test_terminate_tree_windows_uses_taskkill(win, monkeypatch):
+    calls: list[list[str]] = []
+    killed: list[int] = []
+
+    class FakePopen(subprocess.Popen):
+        def __init__(self):  # noqa: D401 - no real process
+            self.pid = 321
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            if self.returncode is None:
+                raise subprocess.TimeoutExpired("x", timeout)
+            return self.returncode
+
+        def kill(self):
+            killed.append(self.pid)
+            self.returncode = 1
+
+        def send_signal(self, sig):  # pragma: no cover - must not be used
+            raise AssertionError("no signals on Windows")
+
+        def __del__(self):
+            pass
+
+    def fake_run(argv, **kw):
+        calls.append(argv)
+        assert kw.get("creationflags") == ps.CREATE_NO_WINDOW
+        return subprocess.CompletedProcess(argv, 0)
+
+    def forbidden(*_a):
+        raise AssertionError("never os.kill/SIGINT on Windows")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(os, "kill", forbidden)
+    proc = FakePopen()
+    assert ps.terminate_tree(proc, grace=0.05, kill_wait=0.05) is True
+    assert calls and calls[0][0].lower().endswith("taskkill.exe") and calls[0][1:] == ["/PID", "321", "/T", "/F"]
+    assert killed == [321]
+    # By PID: taskkill, then TerminateProcess through the API
+    win.alive.add(555)
+    calls.clear()
+    assert ps.terminate_tree(555, grace=0.05, kill_wait=0.1) is True
+    assert calls[0][1:3] == ["/PID", "555"] and win.terminated == [555]
+    assert ps.terminate_tree(556, grace=0.05) is True  # not alive at all
+
+
+def test_terminate_tree_async_windows(win, monkeypatch):
+    calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0))
+
+    class Proc:
+        pid = 77
+        returncode = None
+
+        async def wait(self):
+            while self.returncode is None:
+                await asyncio.sleep(0.01)
+            return self.returncode
+
+        def kill(self):
+            self.returncode = 1
+
+    async def main():
+        p = Proc()
+        await ps.terminate_tree_async(p, grace=0.05)  # type: ignore[arg-type]
+        return p
+
+    p = asyncio.run(main())
+    assert p.returncode == 1 and calls[0][1:] == ["/PID", "77", "/T", "/F"]
+
+
+# ---- Keep awake -------------------------------------------------------------------------
+def test_keep_awake_method_per_os(monkeypatch):
+    import shutil
+
+    with ps.simulate_os("windows"):
+        assert ps.keep_awake_method() == "windows"
+    with ps.simulate_os("linux"):
+        monkeypatch.setattr(shutil, "which", lambda name: None)
+        assert ps.keep_awake_method() is None
+        assert ps.keep_awake_for_pid(1, "bild") is None and ps.keep_awake_hold("chat") is None
+        monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+        assert ps.keep_awake_method() == "systemd-inhibit"
+    with ps.simulate_os("other"):
+        assert ps.keep_awake_method() is None
+
+
+def test_keep_awake_linux_argv(monkeypatch):
+    import shutil
+
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(ps, "_spawn_awake", lambda argv: spawned.append(argv) or "handle")
+    with ps.simulate_os("linux"):
+        assert ps.keep_awake_for_pid(1234, "bild") == "handle"
+        assert ps.keep_awake_hold("chat") == "handle"
+    assert spawned[0] == ["/usr/bin/systemd-inhibit", "--what=sleep:idle", "--who=Cloudfree Studio", "--why=bild",
+                          "--mode=block", "/usr/bin/tail", "--pid=1234", "-f", "/dev/null"]
+    # hold waits for the server itself: a crash ends it too
+    assert spawned[1][-3] == f"--pid={os.getpid()}" and "--why=chat" in spawned[1]
+
+
+def test_keep_awake_windows_thread(win):
+    handle = ps.keep_awake_for_pid(4000, "bild")
+    assert handle is not None and handle.active()
+    assert win.states[0] == ps.ES_CONTINUOUS | ps.ES_SYSTEM_REQUIRED
+    handle.release()
+    assert not handle.active() and win.states[-1] == ps.ES_CONTINUOUS
+    # for_pid ends by itself when the process ends
+    win.alive.add(4001)
+    h2 = ps._ThreadAwake(4001, "bild", poll=0.02)
+    assert h2.active()
+    win.alive.discard(4001)
+    deadline = time.monotonic() + 3
+    while h2.active() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not h2.active() and win.states[-1] == ps.ES_CONTINUOUS
+    hold = ps.keep_awake_hold("chat")
+    assert hold is not None and hold.active()
+    hold.release()
+
+
+@POSIX_ONLY
+def test_keep_awake_process_handle_posix(tmp_path):
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **ps.popen_group_kwargs())
+    handle = ps._ProcessAwake(proc)
+    assert handle.active() and handle.poll() is None and handle.pid == proc.pid
+    handle.release()
+    assert not handle.active()
+
+
+# ---- Power, memory, disk ---------------------------------------------------------------
+def _supply(root: Path, name: str, **files: str) -> None:
+    d = root / name
+    d.mkdir(parents=True)
+    for key, value in files.items():
+        (d / key).write_text(value + "\n")
+
+
+def test_parse_power_supply_laptop_on_battery(tmp_path):
+    _supply(tmp_path, "AC", type="Mains", online="0")
+    _supply(tmp_path, "BAT0", type="Battery", capacity="42", status="Discharging", present="1")
+    _supply(tmp_path, "hidpp_battery_0", type="Battery", scope="Device", capacity="5", status="Discharging")
+    assert ps.parse_power_supply(tmp_path) == {"source": "akku", "percent": 42, "charging": False, "has_battery": True}
+
+
+def test_parse_power_supply_charging_and_two_batteries(tmp_path):
+    _supply(tmp_path, "ADP1", type="Mains", online="1")
+    _supply(tmp_path, "BAT0", type="Battery", capacity="80", status="Charging")
+    _supply(tmp_path, "BAT1", type="Battery", capacity="60", status="Full")
+    info = ps.parse_power_supply(tmp_path)
+    assert info == {"source": "netzteil", "percent": 70, "charging": True, "has_battery": True}
+
+
+def test_parse_power_supply_desktop_and_no_supply_entry(tmp_path):
+    assert ps.parse_power_supply(tmp_path / "missing") == ps._empty_power()
+    _supply(tmp_path / "desk", "ucsi-source-psy-1", type="USB", online="0")
+    assert ps.parse_power_supply(tmp_path / "desk") == {"source": "netzteil", "percent": None, "charging": None,
+                                                        "has_battery": False}
+    _supply(tmp_path / "nb", "BAT0", type="Battery", capacity="101", status="Discharging")
+    assert ps.parse_power_supply(tmp_path / "nb")["source"] == "akku"
+    assert ps.parse_power_supply(tmp_path / "nb")["percent"] == 100
+    _supply(tmp_path / "nb2", "BAT0", type="Battery", capacity="50", status="Not charging")
+    assert ps.parse_power_supply(tmp_path / "nb2")["source"] == "netzteil"
+    _supply(tmp_path / "gone", "BAT0", type="Battery", present="0", capacity="50")
+    assert ps.parse_power_supply(tmp_path / "gone")["has_battery"] is False
+
+
+MEMINFO = """MemTotal:       32768000 kB
+MemFree:         1000000 kB
+MemAvailable:   20000000 kB
+Buffers:          100000 kB
+SwapTotal:       8000000 kB
+SwapFree:        7000000 kB
+"""
+
+
+def test_parse_meminfo_and_psi():
+    info = ps.parse_meminfo(MEMINFO)
+    assert info == {"available": 20000000 * 1024, "total": 32768000 * 1024, "pressure": None,
+                    "swap_used": 1000000 * 1024}
+    assert ps.parse_meminfo("") == ps._empty_memory()
+    calm = "some avg10=0.00 avg60=0.10 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+    raised = "some avg10=25.50 avg60=3.00 avg300=1.00 total=9\nfull avg10=2.00 avg60=0.00 avg300=0.00 total=0\n"
+    critical = "some avg10=60.00 avg60=3.00 avg300=1.00 total=9\nfull avg10=12.00 avg60=0.00 avg300=0.00 total=0\n"
+    assert ps.parse_psi(calm) == "normal"
+    assert ps.parse_psi(raised) == "erhoeht"
+    assert ps.parse_psi(critical) == "kritisch"
+    assert ps.parse_psi("") is None and ps.parse_psi("garbage") is None
+
+
+def test_windows_structs():
+    assert ps.windows_power(1, 128, 255) == {"source": "netzteil", "percent": None, "charging": None,
+                                             "has_battery": False}
+    assert ps.windows_power(255, 255, 255)["source"] == "netzteil"
+    assert ps.windows_power(0, 1, 64) == {"source": "akku", "percent": 64, "charging": False, "has_battery": True}
+    assert ps.windows_power(1, 8 | 2, 30) == {"source": "netzteil", "percent": 30, "charging": True,
+                                              "has_battery": True}
+    assert ps.windows_power(255, 1, 255)["source"] is None
+    gb = ps.GiB
+    m = ps.windows_memory(50, 8 * gb, 16 * gb, 24 * gb, 14 * gb)
+    assert m == {"available": 8 * gb, "total": 16 * gb, "pressure": "normal", "swap_used": 2 * gb}
+    assert ps.windows_memory(86, 1, 2, 2, 1)["pressure"] == "erhoeht"
+    assert ps.windows_memory(97, 1, 2, 2, 1)["pressure"] == "kritisch"
+    assert ps.windows_memory(10, 8, 16, 16, 8)["swap_used"] == 0
+
+
+def test_read_power_and_memory_dispatch(tmp_path, monkeypatch, win):
+    assert ps.read_power() == {"source": "netzteil", "percent": None, "charging": None, "has_battery": False}
+    assert ps.read_memory()["pressure"] == "normal"
+    win.power = None
+    win.memory = None
+    assert ps.read_power() == ps._empty_power() and ps.read_memory() == ps._empty_memory()
+    with ps.simulate_os("linux"):
+        _supply(tmp_path / "ps", "BAT0", type="Battery", capacity="10", status="Discharging")
+        (tmp_path / "meminfo").write_text(MEMINFO)
+        (tmp_path / "psi").write_text("some avg10=30.00 avg60=0 avg300=0 total=1\n")
+        monkeypatch.setattr(ps, "POWER_SUPPLY", tmp_path / "ps")
+        monkeypatch.setattr(ps, "PROC_MEMINFO", tmp_path / "meminfo")
+        monkeypatch.setattr(ps, "PROC_PSI_MEMORY", tmp_path / "psi")
+        assert ps.read_power()["percent"] == 10
+        mem = ps.read_memory()
+        assert mem["available"] == 20000000 * 1024 and mem["pressure"] == "erhoeht"
+        monkeypatch.setattr(ps, "PROC_PSI_MEMORY", tmp_path / "no-psi")
+        assert ps.read_memory()["pressure"] is None
+    with ps.simulate_os("other"):
+        assert ps.read_power() == ps._empty_power()
+
+
+def test_disk_free(tmp_path):
+    assert isinstance(ps.disk_free(tmp_path / "not" / "there"), int)
+
+
+def test_process_private_bytes(win):
+    win.private[5] = 123456
+    assert ps.process_private_bytes(5) == 123456
+    with ps.simulate_os("linux"):
+        assert ps.process_private_bytes(5) is None
+
+
+# ---- Trash -------------------------------------------------------------------------------
+def test_trash_linux_freedesktop(tmp_path, monkeypatch):
+    monkeypatch.delenv("STUDIO_TRASH_DIR", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    item = tmp_path / "models" / "Old Model"
+    item.mkdir(parents=True)
+    (item / "w.gguf").write_text("x")
+    with ps.simulate_os("linux"):
+        assert ps.trash_dir_for(item) == tmp_path / "share" / "Trash"
+        target = ps.move_to_trash(item)
+    assert target == tmp_path / "share" / "Trash" / "files" / "Old Model"
+    assert (target / "w.gguf").read_text() == "x" and not item.exists()
+    info = (tmp_path / "share" / "Trash" / "info" / "Old Model.trashinfo").read_text()
+    assert info.startswith("[Trash Info]\nPath=") and "Old%20Model" in info and "DeletionDate=" in info
+
+
+def test_trash_explicit_dir_on_every_os(tmp_path, monkeypatch):
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "bin"))
+    for name in ("macos", "linux", "windows"):
+        item = tmp_path / f"f-{name}.txt"
+        item.write_text(name)
+        with ps.simulate_os(name):
+            assert ps.trash_dir_for(item) == tmp_path / "bin"
+            target = ps.move_to_trash(item)
+        assert target == tmp_path / "bin" / f"f-{name}.txt" and target.read_text() == name
+    # Same name again: a unique name, never an overwrite
+    again = tmp_path / "f-macos.txt"
+    again.write_text("2")
+    with ps.simulate_os("macos"):
+        second = ps.move_to_trash(again)
+    assert second is not None and second != tmp_path / "bin" / "f-macos.txt" and second.read_text() == "2"
+    with pytest.raises(FileNotFoundError):
+        ps.move_to_trash(tmp_path / "missing")
+
+
+def test_trash_windows_recycle_bin_and_fallbacks(tmp_path, monkeypatch, win):
+    monkeypatch.delenv("STUDIO_TRASH_DIR", raising=False)
+    folder = tmp_path / "models"
+    folder.mkdir()
+    small = folder / "small.gguf"
+    small.write_bytes(b"x" * 10)
+    assert ps.trash_dir_for(small) is None
+    assert ps.move_to_trash(small) is None  # Recycle Bin: no stable path
+    assert win.recycled == [os.path.abspath(small)] and not small.exists()
+    # Too large for a safe Recycle Bin move: next to it in .trash, never deleted
+    monkeypatch.setattr(ps, "RECYCLE_MAX_BYTES", 5)
+    big = folder / "big.gguf"
+    big.write_bytes(b"x" * 10)
+    target = ps.move_to_trash(big)
+    assert target == folder / ".trash" / "big.gguf" and target.read_bytes() == b"x" * 10
+    monkeypatch.setattr(ps, "RECYCLE_MAX_BYTES", 1 << 30)
+    # Removable/network drive, "delete immediately" set, or the bin failed: .trash as well
+    # A bin set smaller than the item would delete it for good: .trash too
+    for setup in ({"drive": 2}, {"nuke": True}, {"recycle_ok": False}, {"capacity": 0}):
+        win.drive, win.nuke, win.recycle_ok, win.capacity = ps.DRIVE_FIXED, False, True, None
+        for key, value in setup.items():
+            setattr(win, key, value)
+        item = folder / f"item-{len(win.recycled)}-{sorted(setup)[0]}"
+        item.mkdir()
+        (item / "a").write_text("a")
+        moved = ps.move_to_trash(item)
+        assert moved is not None and moved.parent == folder / ".trash" and (moved / "a").read_text() == "a"
+
+
+# ---- Lock, socket, shutdown, console ------------------------------------------------------
+@POSIX_ONLY
+def test_lock_instance_posix(tmp_path):
+    lock = tmp_path / "data" / "studio.lock"
+    fd = ps.lock_instance(lock)
+    try:
+        assert lock.read_text().strip() == str(os.getpid())
+        with pytest.raises(ps.AlreadyRunning) as exc:
+            ps.lock_instance(lock)
+        assert str(exc.value) == str(os.getpid())
+    finally:
+        os.close(fd)
+    fd2 = ps.lock_instance(lock)  # free again after the holder ends
+    os.close(fd2)
+
+
+def test_studio_server_lock_api_is_unchanged(tmp_path):
+    import studio_server
+
+    assert studio_server.AlreadyRunning is ps.AlreadyRunning
+    assert callable(studio_server.acquire_instance_lock)
+
+
+@WINDOWS_ONLY
+def test_lock_instance_windows_real(tmp_path):
+    lock = tmp_path / "data" / "studio.lock"
+    fd = ps.lock_instance(lock)
+    try:
+        with pytest.raises(ps.AlreadyRunning) as exc:
+            ps.lock_instance(lock)
+        assert str(exc.value) == str(os.getpid())
+    finally:
+        os.close(fd)
+
+
+class FakeSocket:
+    def __init__(self):
+        self.options: list[tuple[int, int, int]] = []
+
+    def setsockopt(self, level, option, value):
+        self.options.append((level, option, value))
+
+
+def test_configure_listen_socket(monkeypatch):
+    sock = FakeSocket()
+    with ps.simulate_os("linux"):
+        ps.configure_listen_socket(sock)  # type: ignore[arg-type]
+    assert sock.options == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]
+    sock = FakeSocket()
+    monkeypatch.setattr(socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)
+    with ps.simulate_os("windows"):
+        ps.configure_listen_socket(sock)  # type: ignore[arg-type]
+    assert sock.options == [(socket.SOL_SOCKET, -5, 1)]  # never SO_REUSEADDR on Windows
+
+
+def test_loopback_sockets_still_bind():
+    import studio_server
+
+    socks = studio_server.loopback_sockets("127.0.0.1", 0)
+    try:
+        assert socks and socks[0].getsockname()[0] == "127.0.0.1"
+    finally:
+        for s in socks:
+            s.close()
+
+
+def test_shutdown_token_and_handler(monkeypatch):
+    monkeypatch.setenv(ps.SHUTDOWN_TOKEN_ENV, "short")
+    assert ps.take_shutdown_token() is None and ps.SHUTDOWN_TOKEN_ENV not in os.environ
+    token = "a" * 64
+    monkeypatch.setenv(ps.SHUTDOWN_TOKEN_ENV, token)
+    assert ps.take_shutdown_token() == token and ps.SHUTDOWN_TOKEN_ENV not in os.environ
+    assert ps.take_shutdown_token() is None
+    called: list[int] = []
+    ps.set_shutdown_handler(None)
+    assert ps.request_shutdown() is False
+    ps.set_shutdown_handler(lambda: called.append(1))
+    try:
+        assert ps.request_shutdown() is True and called == [1]
+        ps.set_shutdown_handler(lambda: 1 / 0)
+        assert ps.request_shutdown() is False
+    finally:
+        ps.set_shutdown_handler(None)
+
+
+def test_ensure_utf8_stdio(monkeypatch):
+    class Stream:
+        def __init__(self):
+            self.args = None
+
+        def reconfigure(self, **kw):
+            self.args = kw
+
+    out, err = Stream(), Stream()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    with ps.simulate_os("linux"):
+        ps.ensure_utf8_stdio()
+    assert out.args is None
+    with ps.simulate_os("windows"):
+        ps.ensure_utf8_stdio()
+    assert out.args == {"encoding": "utf-8", "errors": "replace"} and err.args == out.args
+
+
+# ---- Real Windows (CI only) --------------------------------------------------------------
+@WINDOWS_ONLY
+def test_windows_real_process_control(tmp_path):
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **ps.popen_group_kwargs())
+    ps.kill_with_parent(proc)
+    assert ps.pid_alive(proc.pid)
+    ident = ps.process_identity(proc.pid)
+    assert ident["lstart"] and ident["comm"].lower().endswith(".exe")
+    assert ps.same_process(proc.pid, ident)
+    assert ps.terminate_tree(proc, grace=1) is True
+    assert not ps.pid_alive(proc.pid)
+
+
+@WINDOWS_ONLY
+def test_windows_real_recycle_bin(tmp_path, monkeypatch):
+    monkeypatch.delenv("STUDIO_TRASH_DIR", raising=False)
+    item = tmp_path / "recycle-me.txt"
+    item.write_text("x")
+    result = ps.move_to_trash(item)
+    assert not item.exists()
+    assert result is None or result.exists()  # Recycle Bin, or .trash on a drive without one
+
+
+@WINDOWS_ONLY
+def test_windows_real_power_and_memory():
+    mem = ps.read_memory()
+    assert mem["total"] and mem["available"] and mem["pressure"] in ("normal", "erhoeht", "kritisch")
+    assert ps.read_power()["source"] in ("netzteil", "akku", None)
+    handle = ps.keep_awake_hold("test")
+    assert handle is not None
+    handle.release()

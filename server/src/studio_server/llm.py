@@ -50,7 +50,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterator, Protocol
 
-from . import i18n
+from . import i18n, platform_support
 from .config import clamp_idle_minutes
 from .i18n import msg
 from .workbench import Holder, Workbench
@@ -240,6 +240,9 @@ class MlxBackend:
             self.tokenizer = load_tokenizer(self.model_dir)
 
     def load(self, vision: bool = False) -> None:
+        if not platform_support.mlx_supported():
+            # An MLX model on Windows/Linux: say so instead of an ImportError
+            raise RuntimeError(msg("platform.mlx_mac_only"))
         if not self.model_dir.is_dir():
             raise FileNotFoundError(msg("llm.model_missing", path=self.model_dir))
         if vision:
@@ -269,6 +272,8 @@ class MlxBackend:
         self.mode = "text"
 
     def unload(self) -> None:
+        if self.model is None and not platform_support.mlx_supported():
+            return  # never loaded (no MLX on this platform): nothing to free
         import mlx.core as mx
 
         model = self.model

@@ -10,6 +10,10 @@ without special rights for its own processes via `proc_pid_rusage` from libproc:
 - the dictation model Whisper (separate process, only while loaded).
 
 Everything else ("Other apps and macOS") is total − free − Studio.
+
+Linux: proportional set size (Pss from /proc/<pid>/smaps_rollup, else VmRSS).
+Windows: private bytes (GetProcessMemoryInfo PrivateUsage). GPU memory of llama.cpp
+and stable-diffusion.cpp in VRAM is not part of either figure.
 """
 
 from __future__ import annotations
@@ -18,7 +22,11 @@ import ctypes
 import ctypes.util
 import logging
 import os
+import re
+from pathlib import Path
 from typing import Any, Callable
+
+from . import platform_support
 
 log = logging.getLogger("studio.memory_usage")
 
@@ -61,10 +69,36 @@ def _lib() -> Any:
     return _libproc
 
 
+_KB_FIELD = r"^{name}:\s+(\d+)\s*kB"
+
+
+def parse_proc_kb(text: str, name: str) -> int | None:
+    """A "<name>: <n> kB" field of /proc/<pid>/smaps_rollup or status, in bytes."""
+    m = re.search(_KB_FIELD.format(name=re.escape(name)), text or "", re.M)
+    return int(m.group(1)) * 1024 if m else None
+
+
+def _linux_bytes(pid: int, proc: Path = Path("/proc")) -> int | None:
+    for file, field in (("smaps_rollup", "Pss"), ("status", "VmRSS")):
+        try:
+            text = (proc / str(pid) / file).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        value = parse_proc_kb(text, field)
+        if value:
+            return value
+    return None
+
+
 def footprint(pid: int | None) -> int | None:
     """A process's footprint in bytes (as in Activity Monitor), else None."""
     if not isinstance(pid, int) or pid <= 0:
         return None
+    if platform_support.IS_LINUX:
+        return _linux_bytes(pid)
+    if platform_support.IS_WINDOWS:
+        value = platform_support.process_private_bytes(pid)
+        return value if value and value > 0 else None
     lib = _lib()
     if lib is None:
         return None

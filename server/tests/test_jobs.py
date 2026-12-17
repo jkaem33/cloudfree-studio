@@ -13,7 +13,7 @@ from studio_server.llm import LLMService
 from studio_server.timing import Timing
 from studio_server.workbench import Holder, Workbench
 
-from conftest import FakeEngine
+from conftest import FakeEngine, POSIX, posix_only, process_gone
 
 pytestmark = pytest.mark.anyio
 
@@ -127,10 +127,10 @@ async def test_engine_argv_is_offline_and_exact(settings, fake_llm, fake_engine)
     assert argv[argv.index("--negative-prompt") + 1] == ""
     assert "--prompt" not in argv and "--cloud-compute" not in argv and "--remote" not in argv
     # the prompt only through a private file
-    assert call["prompt"] == job["prompt"] and call["prompt_mode"] == "0o600"
+    assert call["prompt"] == job["prompt"] and (call["prompt_mode"] == "0o600" or not POSIX)
     assert not any(job["prompt"] in a for a in argv)
     # own process group, no foreign credentials in the environment
-    assert call["own_session"] is True
+    assert call["own_session"] is True or not POSIX  # Windows: CREATE_NEW_PROCESS_GROUP, no sessions
     assert not any(k.startswith("DRAWTHINGS") for k in call["env"])
     cfg = json.loads(argv[argv.index("--config-json") + 1])
     assert cfg["steps"] == 40 and cfg["guidanceScale"] == 1 and cfg["sampler"] == 16
@@ -218,8 +218,7 @@ async def test_cancel_running_job_kills_engine_and_frees_workbench(settings, fak
         result = await mgr.cancel_and_wait(job["id"])
         assert result["state"] == "abgebrochen"
         assert mgr.view(job)["phase"] is None
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        assert process_gone(pid)
         assert not leak.exists()
         # partial files gone, workbench free, the next job runs
         await wait_until(lambda: nxt["state"] == "fertig")
@@ -416,8 +415,7 @@ async def test_restart_requeues_interrupted_job_and_kills_engine(settings, fake_
     task.cancel()  # the server is shut down
     with pytest.raises(asyncio.CancelledError):
         await task
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert process_gone(pid)
     assert list(settings.arbeit_dir.iterdir()) == []
     assert job["state"] == "wartet"
     mgr2, *_ = make_manager(settings, fake_llm, fake_engine)
@@ -446,6 +444,7 @@ async def test_engine_pid_is_recorded_and_cleared(settings, fake_llm, fake_engin
             task.cancel()
 
 
+@posix_only
 async def test_orphaned_engine_is_killed_on_start(settings, fake_llm, fake_engine):
     """Server killed hard (SIGHUP/SIGKILL): the engine keeps running and must end at startup."""
     import subprocess

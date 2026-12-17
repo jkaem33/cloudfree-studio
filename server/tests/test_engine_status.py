@@ -1,7 +1,6 @@
 """The one image engine: status.engine (version, readiness, estimate), metadata and timing."""
 
 import json
-import stat
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +12,7 @@ from studio_server.llm import LLMService
 from studio_server.timing import Timing
 from studio_server.workbench import Workbench
 
-from conftest import wait_for
+from conftest import wait_for, mode_is
 
 
 def local_client(app) -> TestClient:
@@ -185,6 +184,6 @@ def test_timing_migrates_old_keys_and_drops_unknown_engines(settings):
     raw = json.loads(settings.timing_file.read_text())
     assert set(raw) == {"drawthings:entwurf@1.09", "drawthings:final@1.09"}
     assert raw["drawthings:entwurf@1.09"] == {"seconds": 52.0, "count": 1, "runs": [52.0], "last": 52.0}
-    assert stat.S_IMODE(settings.timing_file.stat().st_mode) == 0o600
+    assert mode_is(settings.timing_file, 0o600)
     # an unknown engine falls back to the Draw Things engine's reference values
     assert Timing(settings.timing_file).start_value("entwurf", 1216, 896, engine="gibtsnicht") == pytest.approx(45.0)

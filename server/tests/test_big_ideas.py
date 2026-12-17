@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from studio_server import chat_tool
 from studio_server.storyboard import drop_invented_mentions, parse_plan, shot_prompt
 
-from conftest import read_sse, wait_for
+from conftest import read_sse, wait_for, mode_is
 
 CALL = (
     "<tool_call>\n<function=bild_erzeugen>\n<parameter=prompt>\nA red fox in fresh snow, morning light\n"
@@ -206,8 +206,8 @@ def test_storyboard_plans_in_one_pass_then_renders_a_contact_sheet(client, fake_
     assert "Plane genau 3 Shots" in fake_llm.messages[-1][-1]["content"]
     assert "soft watercolor" in fake_llm.messages[-1][-1]["content"]
     path = settings.daten_dir / "storyboards" / f"{sb['id']}.json"
-    assert path.stat().st_mode & 0o777 == 0o600
-    assert (settings.daten_dir / "storyboards").stat().st_mode & 0o777 == 0o700
+    assert mode_is(path, 0o600)
+    assert mode_is(settings.daten_dir / "storyboards", 0o700)
     # edit: change one shot, append a new one, swap the order
     shots = sb["shots"]
     edited = [

@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import platform as _platform
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -20,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 from sse_starlette import EventSourceResponse
+from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .assistant import Assistant, AssistantError
@@ -100,6 +103,8 @@ from . import models as models_api
 from .model_download import REMOTES as DOWNLOAD_REMOTES
 from .image_engines import create_image_engine
 from . import hardware
+from . import knowledge as knowledge_module
+from . import platform_support
 from .netwatch import NetWatch
 from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware
 from . import memory_usage
@@ -139,6 +144,13 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 SSE_PING_SECONDS = 15
 # Health check of the background tasks (worker and others)
 HEALTH_SECONDS = 30.0
+# features.knowledge reads files (stat only): at most this often
+FEATURES_CACHE_SECONDS = 5.0
+# Desktop shell (Windows/Linux): graceful stop with a token only the shell knows
+SHUTDOWN_PATH = "/api/app/shutdown"
+SHUTDOWN_HEADER = "X-Studio-Shutdown-Token"
+# Stable reason codes of /api/status "features" (the web translates them)
+FEATURE_REASONS = (None, "platform", "engine_missing", "model_missing", "license", "not_ready", "hardware")
 RESTART_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
 # How long loading Qwen waits for an idle step to end after the stop
 IDLE_STOP_WAIT_SECONDS = 5.0
@@ -438,17 +450,20 @@ class Studio:
             notes_file=settings.data_path("notes"),
         )
         self.context.ensure_files()
+        # MLX runs only on a Mac with Apple silicon: helper, dictation and image descriptions
+        # do not exist elsewhere in 2.0 (their services report "fehlt", features say why)
+        mlx = platform_support.mlx_supported()
         # Helper model (Qwen3.5 4B, own process) for AI titles; without its folder there is none
         if helper_backend == "auto":
             helper_dir = settings.models_dir / HELPER_MODEL_FOLDER
-            helper_backend = SubprocessHelper(helper_dir) if helper_dir.is_dir() else None
+            helper_backend = SubprocessHelper(helper_dir) if mlx and helper_dir.is_dir() else None
         self.helper = HelperService(
             helper_backend if not isinstance(helper_backend, str) else None, on_change=self.publish_status
         )
         # Dictation (Whisper, own process); without its folder there is no microphone
         if diktat_backend == "auto":
             diktat_dir = settings.models_dir / DIKTAT_MODEL_FOLDER
-            diktat_backend = SubprocessWhisper(diktat_dir) if diktat_dir.is_dir() else None
+            diktat_backend = SubprocessWhisper(diktat_dir) if mlx and diktat_dir.is_dir() else None
         self.diktat = HelperService(
             diktat_backend if not isinstance(diktat_backend, str) else None,
             on_change=self.publish_status,
@@ -461,7 +476,7 @@ class Studio:
             helper_dir = settings.models_dir / HELPER_MODEL_FOLDER
             seher_backend = (
                 SubprocessHelper(helper_dir, argv=[sys.executable, "-m", "studio_server.helper_worker", str(helper_dir), "--sehen"])
-                if helper_dir.is_dir() and vision_capable(helper_dir)
+                if mlx and helper_dir.is_dir() and vision_capable(helper_dir)
                 else None
             )
         self.seher = HelperService(
@@ -470,8 +485,8 @@ class Studio:
             name=f"{HELPER_NAME} (vision)",
         )
         if embed_backend == "auto":
-            embed_dir = settings.models_dir / EMBED_MODEL_FOLDER
-            embed_backend = SubprocessEmbedder(embed_dir) if embed_dir.is_dir() else None
+            # Mac: MLX (SubprocessEmbedder, as before); Windows/Linux: llama.cpp (knowledge.py)
+            embed_backend = _auto_embed_backend(settings)
         self.einbettung = HelperService(
             embed_backend if not isinstance(embed_backend, str) else None,
             on_change=self.publish_status,
@@ -582,7 +597,9 @@ class Studio:
             gate=self.idle_gate,
             slot=idle_slot,
             enabled=lambda: bool(self.einstellungen.get("wissen_indizieren")),
-            memory_gate=lambda: self._small_model_gate(self.einbettung, EMBED_MEMORY_BYTES),
+            memory_gate=lambda: self._small_model_gate(
+                self.einbettung, getattr(self.einbettung.backend, "memory_bytes", EMBED_MEMORY_BYTES)
+            ),
             free_memory=self._free_idle_work_models,
             on_change=self.publish_status,
         )
@@ -594,8 +611,9 @@ class Studio:
         self.netwatch = netwatch or NetWatch(
             holder_kind=lambda: self.workbench.holder.kind if self.workbench.holder else None,
             engine_pid_file=lambda: getattr(self.engine, "pid_file", None),
-            # llama-server (llama.cpp backend) is a child process: sample it with the chat
-            extra_pids=lambda: self.llm.pids(),
+            # llama-server (llama.cpp backend) is a child process: sample it with the chat,
+            # and the embedding llama-server (knowledge on Windows/Linux) too
+            extra_pids=lambda: [*self.llm.pids(), *_backend_pids(self.einbettung.backend)],
             # connections of a model download the person started are not a finding
             download_hosts=DOWNLOAD_REMOTES.hosts,
         )
@@ -611,6 +629,7 @@ class Studio:
         )
         self.manifest.quick_check()
         self._tasks: list[asyncio.Task] = []
+        self._embedding_support: tuple[float, dict[str, Any]] | None = None
 
     def prune_documents(self, now: float | None = None) -> int:
         """Remove never-sent document uploads after 24 h (at start, hourly, on every upload)."""
@@ -1024,7 +1043,183 @@ class Studio:
             "language": self.einstellungen.language,
             # Model manager: active chat model, downloads, first-run onboarding (models.py)
             "models": self.models.status_view() if getattr(self, "models", None) is not None else None,
+            # What this computer can do (platform, engines, models): the UI hides or explains
+            "features": self.features_view(),
         }
+
+    # ---- Feature report (2.0: Windows and Linux) ------------------------------------
+    def _embedding_support_cached(self) -> dict[str, Any] | None:
+        support = getattr(knowledge_module, "embedding_support", None)
+        if support is None:
+            return None
+        now = time.monotonic()
+        cached = self._embedding_support
+        if cached is not None and now - cached[0] < FEATURES_CACHE_SECONDS:
+            return cached[1]
+        try:
+            value = support(self.settings)
+        except Exception:  # noqa: BLE001
+            log.exception("Embedding support could not be determined")
+            return None
+        if not isinstance(value, dict):
+            return None
+        self._embedding_support = (now, value)
+        return value
+
+    def features_view(self) -> dict[str, Any]:
+        """`features` in /api/status: what this computer can do, and why not.
+
+        `supported`: possible on this OS/processor in this version at all; `available`:
+        usable now. `reason` is a stable code (FEATURE_REASONS), `detail` an optional
+        text in the request language. Cheap: no subprocess, no hashing.
+        """
+        os_name = platform_support.os_name()
+        arch = hardware._arch(_platform.machine())
+        mlx = platform_support.mlx_supported()
+        known_os = os_name in ("macos", "linux", "windows")
+
+        def mac_only(service: HelperService, detail: str | None = None) -> dict[str, Any]:
+            if not mlx:
+                return {"supported": False, "available": False, "reason": "platform",
+                        "detail": detail or msg("platform.mac_only")}
+            available = bool(service.available)
+            return {"supported": True, "available": available,
+                    "reason": None if available else "model_missing", "detail": None}
+
+        return {
+            "platform": {"os": os_name, "arch": arch, "key": f"{os_name}-{arch}", "apple_silicon": mlx},
+            "chat": self._chat_feature(known_os),
+            **self._image_features(),
+            "knowledge": self._knowledge_feature(mlx),
+            "dictation": mac_only(self.diktat, msg("platform.dictation_mac_only")),
+            "helper": mac_only(self.helper),
+            "describe": mac_only(self.seher),
+        }
+
+    def _chat_feature(self, known_os: bool) -> dict[str, Any]:
+        backend = self.llm.backend_id
+        if not known_os:
+            return {"supported": False, "available": False, "backend": backend, "reason": "platform",
+                    "detail": msg("platform.not_supported")}
+        reason = None
+        detail = None
+        models = getattr(self, "models", None)
+        if models is not None:
+            try:
+                if models.needs_setup():
+                    reason, detail = "model_missing", msg("features.chat_model_missing")
+            except Exception:  # noqa: BLE001
+                log.exception("Model state not readable")
+        if reason is None and backend == "llamacpp":
+            server = getattr(getattr(self.llm, "backend", None), "server_bin", None)
+            if server is None or not Path(server).is_file():
+                reason, detail = "engine_missing", msg("features.engine_missing")
+        return {"supported": True, "available": reason is None, "backend": backend, "reason": reason,
+                "detail": detail}
+
+    def _image_features(self) -> dict[str, dict[str, Any]]:
+        status = self.jobs.engine_status
+        caps_fn = getattr(self.engine, "capabilities", None)
+        caps: dict[str, Any] | None = None
+        if callable(caps_fn):
+            try:
+                caps = caps_fn(status)
+            except TypeError:
+                try:
+                    caps = caps_fn()
+                except Exception:  # noqa: BLE001
+                    log.exception("Engine capabilities not readable")
+            except Exception:  # noqa: BLE001
+                log.exception("Engine capabilities not readable")
+        if not isinstance(caps, dict):
+            caps = {}
+        supported = bool(caps.get("supported", True))
+        ready = bool(status.ready)
+        available = supported and ready
+        reason = caps.get("reason") if caps.get("reason") in FEATURE_REASONS else None
+        if not supported:
+            reason = reason or "platform"
+        elif not ready and reason is None:
+            problems = getattr(status, "problems", None) or {}
+            if "_engine" in problems:
+                reason = "engine_missing"
+            elif status.models_missing or problems:
+                reason = "model_missing"
+            else:
+                reason = "not_ready"
+        elif ready:
+            reason = None
+        detail = None
+        if not available:
+            if reason == "platform":
+                detail = msg("features.images_platform")
+            else:
+                detail = status.detail or {
+                    "engine_missing": msg("features.engine_missing"),
+                    "model_missing": msg("features.model_missing"),
+                }.get(reason or "")
+        upscale_caps = caps.get("upscale")
+        if not isinstance(upscale_caps, dict):
+            problem = getattr(self.engine, "upscaler_problem", None)
+            upscale_caps = {}
+            for f in ("2", "4"):
+                try:
+                    upscale_caps[f] = bool(callable(problem) and problem(int(f)) is None)
+                except Exception:  # noqa: BLE001
+                    upscale_caps[f] = False
+        factors = {f: bool(available and upscale_caps.get(f)) for f in ("2", "4")}
+        if not available:
+            up_reason, up_detail = reason, detail
+        elif not any(factors.values()):
+            up_reason, up_detail = "model_missing", msg("features.model_missing")
+        else:
+            up_reason, up_detail = None, None
+        images = {
+            "supported": supported,
+            "available": available,
+            "engine": getattr(self.engine, "id", None),
+            "reason": reason,
+            "detail": detail,
+            "model": caps.get("model"),
+            "img2img": bool(caps.get("img2img", True)),
+            "edit": bool(caps.get("edit", True)),
+            "inpaint": bool(caps.get("inpaint", True)),
+            "references": bool(caps.get("references", True)),
+        }
+        upscale = {
+            "supported": supported,
+            "available": any(factors.values()),
+            "factors": factors,
+            "reason": up_reason,
+            "detail": up_detail,
+        }
+        return {"images": images, "upscale": upscale}
+
+    def _knowledge_feature(self, mlx: bool) -> dict[str, Any]:
+        service = self.einbettung
+        available = bool(service.available)
+        backend = getattr(service.backend, "backend_id", None) or ("mlx" if service.backend is not None else None)
+        support = self._embedding_support_cached()
+        if available and support is not None and support.get("reason") == "engine_missing":
+            # GGUF model installed, llama.cpp not yet: the backend exists but cannot start
+            available = False
+        if support is not None:
+            supported = bool(support.get("supported"))
+            backend = backend or support.get("backend")
+            reason = None if available else (support.get("reason") or ("model_missing" if supported else "platform"))
+        else:
+            # Before knowledge.embedding_support exists: MLX on the Mac only
+            supported = mlx or available
+            reason = None if available else ("model_missing" if supported else "platform")
+        if available:
+            reason = None
+        detail = {
+            "platform": msg("platform.not_supported"),
+            "model_missing": msg("features.model_missing"),
+            "engine_missing": msg("features.knowledge_engine_missing"),
+        }.get(reason or "")
+        return {"supported": supported, "available": available, "backend": backend, "reason": reason,
+                "detail": detail}
 
     def leerlauf_view(self) -> dict[str, Any]:
         """Image descriptions and folder index (idle work)."""
@@ -1219,6 +1414,32 @@ def _home_relative(home, path) -> str | None:
         return str(path)
 
 
+def _auto_embed_backend(settings: Settings) -> Any:
+    """Embedding backend for knowledge: knowledge.create_embed_backend (MLX on the Mac,
+    llama.cpp elsewhere); before that API exists, the MLX worker on Apple silicon only."""
+    create = getattr(knowledge_module, "create_embed_backend", None)
+    if create is not None:
+        try:
+            return create(settings)
+        except Exception:  # noqa: BLE001
+            log.exception("Embedding backend could not be created")
+            return None
+    if not platform_support.mlx_supported():
+        return None
+    embed_dir = settings.models_dir / EMBED_MODEL_FOLDER
+    return SubprocessEmbedder(embed_dir) if embed_dir.is_dir() else None
+
+
+def _backend_pids(backend: Any) -> list[int]:
+    pids = getattr(backend, "pids", None)
+    if not callable(pids):
+        return []
+    try:
+        return [int(p) for p in pids() if p]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 # ---- App -------------------------------------------------------------------
 def create_app(
     settings: Settings | None = None,
@@ -1226,8 +1447,11 @@ def create_app(
     llm_backend: LLMBackend | None = None,
     engine: ImageEngine | None = None,
     start_workers: bool = True,
+    shutdown_token: str | None = None,
     **studio_kwargs: Any,
 ) -> FastAPI:
+    """The app. `shutdown_token` (desktop shell, from STUDIO_SHUTDOWN_TOKEN) enables
+    POST /api/app/shutdown; without it that route answers 404."""
     settings = settings or load_settings()
     studio = Studio(settings, llm_backend=llm_backend, engine=engine, **studio_kwargs)
 
@@ -1311,6 +1535,28 @@ def create_app(
     @app.get("/api/status")
     async def get_status():
         return studio.status()
+
+    # ---- Desktop shell (Windows/Linux): graceful stop ------------------------------
+    @app.post(SHUTDOWN_PATH)
+    async def app_shutdown(request: Request):
+        """Stop the server like Ctrl+C (lifespan stop unloads models, stops children).
+
+        Only with the token the desktop shell gave the server at start (header
+        X-Studio-Shutdown-Token); without a configured token the route does not exist.
+        """
+        if not shutdown_token:
+            raise HTTPException(404)
+        given = request.headers.get(SHUTDOWN_HEADER) or ""
+        if not secrets.compare_digest(given.encode("utf-8"), shutdown_token.encode("utf-8")):
+            raise HTTPException(403, msg("shutdown.forbidden"))
+        log.info("Shutdown requested by the desktop app")
+
+        def stop() -> None:
+            print(msg("shutdown.requested"), flush=True)
+            platform_support.request_shutdown()
+
+        # After the response is sent: the shell gets its 202 before the server goes away
+        return JSONResponse({"stopping": True}, status_code=202, background=BackgroundTask(stop))
 
     @app.get("/api/speicher")
     async def get_memory():
@@ -1614,6 +1860,9 @@ def create_app(
         """WAV (16 kHz, mono, 16 bit) -> text. The recording is not stored.
 
         `sprache`: de, en or auto; without it, the UI language."""
+        if not platform_support.mlx_supported() and not studio.diktat.available:
+            # Whisper runs on MLX: no dictation on Windows/Linux in 2.0
+            raise HTTPException(409, msg("platform.dictation_mac_only"))
         if not studio.diktat.available:
             raise HTTPException(409, msg("app.dictation_no_model", folder=settings.models_dir.name))
         sprache = sprache or i18n.current_lang()

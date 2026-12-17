@@ -326,7 +326,14 @@ def _engine_choice(engine_root: Path) -> dict:
 
 
 def default_home() -> Path:
-    return Path(os.environ.get("STUDIO_HOME") or DEFAULT_HOME).expanduser()
+    """STUDIO_HOME, else the default of this OS (platform_support.default_home).
+
+    macOS: DEFAULT_HOME as always. Windows: %LOCALAPPDATA%\\CloudfreeStudio. Linux:
+    DEFAULT_HOME if a 1.0 install lives there, else ~/.local/share/cloudfree-studio.
+    """
+    from .platform_support import default_home as _platform_home
+
+    return _platform_home()
 
 
 def load_settings(**overrides) -> Settings:
@@ -361,11 +368,17 @@ def _shell_quote(value: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`python -m studio_server.config --shell`: resolved paths as shell variables (for scripts)."""
+    """`python -m studio_server.config --shell|--json`: resolved paths for scripts.
+
+    `--shell`: KEY='value' lines for eval in sh/bash (setup.sh, start.sh).
+    `--json`: the same keys as one JSON object (setup.ps1, start.ps1, desktop shell).
+    """
     import argparse
+    import json
 
     parser = argparse.ArgumentParser(prog="studio_server.config", description="Show the resolved Cloudfree Studio paths.")
     parser.add_argument("--shell", action="store_true", help="print KEY='value' lines for eval in a shell")
+    parser.add_argument("--json", action="store_true", help="print the values as one JSON object")
     args = parser.parse_args(argv)
     home = default_home()
     layout = detect_layout(home)
@@ -378,6 +391,9 @@ def main(argv: list[str] | None = None) -> int:
         "STUDIO_ENGINE_ROOT": str(top_dir(home, "engine", layout)),
         "STUDIO_ENGINE_LINK": engine_link_name(layout),
     }
+    if args.json:
+        print(json.dumps(values, ensure_ascii=True))
+        return 0
     for key, value in values.items():
         print(f"{key}={_shell_quote(value)}" if args.shell else f"{key}: {value}")
     return 0

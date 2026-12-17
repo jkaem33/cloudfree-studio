@@ -26,6 +26,8 @@ from studio_server.templates import VorlageError, VorlagenStore
 from studio_server.knowledge import Folders, WissenError, reason_text, render_passages, where
 from studio_server.knowledge_api import critique_question
 
+from conftest import helper_pipes
+
 
 @pytest.fixture
 def english():
@@ -202,6 +204,7 @@ def test_image_tool_texts_follow_the_language(english):
 
 
 # ---- Helper processes, dictation, templates ------------------------------------------------------
+@helper_pipes
 def test_helper_errors_follow_the_language(english, tmp_path):
     with pytest.raises(HelperError, match="Helper model missing: nope"):
         SubprocessHelper(tmp_path / "nope").load()

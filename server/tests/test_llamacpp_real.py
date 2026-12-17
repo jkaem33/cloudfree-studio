@@ -1,7 +1,7 @@
 """Integration test with the real llama.cpp `llama-server` and a tiny GGUF model.
 
-Skipped unless both are given (CI job "llama.cpp integration" in .github/workflows/ci.yml
-downloads the pinned official Linux build and Qwen3-0.6B Q2_K, both sha256-checked):
+Skipped unless both are given (CI jobs "llama.cpp integration" in .github/workflows/ci.yml
+download the pinned official Linux and Windows builds and Qwen3-0.6B Q2_K, all sha256-checked):
 
     STUDIO_TEST_LLAMA_SERVER=/path/to/llama-server
     STUDIO_TEST_GGUF=/path/to/model.gguf
@@ -21,6 +21,8 @@ import pytest
 from studio_server import i18n
 from studio_server.llm import LLMService
 from studio_server.llm_llamacpp import LlamaCppBackend
+
+from conftest import process_gone
 
 SERVER = os.environ.get("STUDIO_TEST_LLAMA_SERVER")
 GGUF = os.environ.get("STUDIO_TEST_GGUF")
@@ -121,8 +123,7 @@ async def test_real_server_end_to_end(backend):
         pid = backend.proc.pid
         assert await svc.unload_now() is True
         assert not backend.alive()
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        assert process_gone(pid)
     finally:
         svc.shutdown()
 

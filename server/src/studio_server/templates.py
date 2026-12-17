@@ -129,7 +129,7 @@ class VorlagenStore:
         self._ensure()
         vorlage_id = VORLAGE_PREFIX + secrets.token_hex(8)
         target = self.root / f"{vorlage_id}.png"
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(png)
             f.flush()

@@ -1,0 +1,1376 @@
+"""Platform layer: everything that differs between macOS, Linux and Windows.
+
+The rest of the server asks this module instead of checking `sys.platform` itself:
+which operating system runs, where the data folder lives by default, how child
+processes are started and stopped, how the computer is kept awake, how power,
+memory and disk are read, where the Trash is, how the single-instance lock works,
+and how the desktop shell asks the server to stop.
+
+Rules:
+
+- Pure standard library. `fcntl`, `msvcrt`, `winreg` and `ctypes.windll` are imported
+  lazily, only inside the branch of their operating system, so this module imports
+  on every platform. Nothing here imports `mlx`.
+- On macOS every function gives exactly the result the code had before 2.0 (the
+  macOS branches were moved here verbatim from `__init__.py`, `engine.py`,
+  `llm_llamacpp.py` and `model_download.py`).
+- Best-effort functions never raise: they log at debug level and return None/False.
+- Functions read the module globals `OS` / `IS_*` on every call, so tests can simulate
+  another operating system with `simulate_os("windows")` and run the Windows branch
+  against fake system calls (`_winapi()` is the single seam for ctypes calls).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import errno
+import logging
+import ntpath
+import os
+import platform
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterator, Mapping, Protocol
+from urllib.parse import quote
+
+log = logging.getLogger("studio.platform")
+
+GiB = 1024**3
+
+
+def _detect_os(plat: str | None = None) -> str:
+    p = sys.platform if plat is None else plat
+    if p == "darwin":
+        return "macos"
+    if p.startswith("linux"):
+        return "linux"
+    if p == "win32":
+        return "windows"
+    return "other"
+
+
+OS: str = _detect_os()
+IS_MACOS: bool = OS == "macos"
+IS_LINUX: bool = OS == "linux"
+IS_WINDOWS: bool = OS == "windows"
+
+
+def os_name() -> str:
+    """"macos" | "linux" | "windows" | "other" (reads the module global, see simulate_os)."""
+    return OS
+
+
+@contextlib.contextmanager
+def simulate_os(name: str) -> Iterator[None]:
+    """Test helper: run the branches of another operating system (`OS` and all `IS_*`).
+
+    Only the decisions of this module change; real system calls of the simulated
+    system must be faked by the test (`_winapi`, `subprocess.run`, file trees).
+    """
+    global OS, IS_MACOS, IS_LINUX, IS_WINDOWS
+    saved = (OS, IS_MACOS, IS_LINUX, IS_WINDOWS)
+    OS, IS_MACOS, IS_LINUX, IS_WINDOWS = name, name == "macos", name == "linux", name == "windows"
+    try:
+        yield
+    finally:
+        OS, IS_MACOS, IS_LINUX, IS_WINDOWS = saved
+
+
+def apple_silicon() -> bool:
+    """A Mac with Apple silicon (the only platform for MLX, Draw Things and Whisper)."""
+    return OS == "macos" and sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+
+
+def mlx_supported() -> bool:
+    """Gate for everything MLX: chat on MLX, helper model, image descriptions, dictation, MLX embeddings."""
+    return apple_silicon()
+
+
+def exe(name: str) -> str:
+    """Program name as found on disk: "sd-cli" -> "sd-cli.exe" on Windows, unchanged elsewhere."""
+    if IS_WINDOWS and not name.lower().endswith(".exe"):
+        return name + ".exe"
+    return name
+
+
+# ---- Home folder ---------------------------------------------------------------------
+LEGACY_HOME = "~/Projekte/studio"
+WINDOWS_HOME_NAME = "CloudfreeStudio"
+LINUX_HOME_NAME = "cloudfree-studio"
+# A Linux folder with one of these is a v1.0 install that keeps its place
+_LEGACY_MARKERS = ("data", "daten", "models", "modelle")
+
+
+def default_home() -> Path:
+    """STUDIO_HOME, else the default data folder of this operating system.
+
+    1. `STUDIO_HOME` set and not empty: that folder.
+    2. macOS: `~/Projekte/studio` (as since 1.0).
+    3. Windows: `%LOCALAPPDATA%\\CloudfreeStudio`.
+    4. Linux: `~/Projekte/studio` if it already holds `data/`, `daten/`, `models/` or
+       `modelle/` (installs of 1.0 keep working), else
+       `${XDG_DATA_HOME:-~/.local/share}/cloudfree-studio`.
+    `setup.sh`, `setup.ps1` and the desktop shell implement the same rule.
+    """
+    explicit = os.environ.get("STUDIO_HOME")
+    if explicit:
+        return Path(explicit).expanduser()
+    if IS_WINDOWS:
+        base = os.environ.get("LOCALAPPDATA")
+        root = Path(base) if base else Path.home() / "AppData" / "Local"
+        return root / WINDOWS_HOME_NAME
+    if IS_LINUX:
+        legacy = Path(LEGACY_HOME).expanduser()
+        if any((legacy / name).is_dir() for name in _LEGACY_MARKERS):
+            return legacy
+        xdg = os.environ.get("XDG_DATA_HOME") or ""
+        # The XDG spec ignores relative values
+        data = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local" / "share"
+        return data / LINUX_HOME_NAME
+    return Path(LEGACY_HOME).expanduser()
+
+
+# ---- Subprocesses ----------------------------------------------------------------------
+# Numeric values (not subprocess.*), so the Windows branch can be tested on other systems
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_NO_WINDOW = 0x08000000
+STILL_ACTIVE = 259
+_TASKKILL_TIMEOUT = 15.0
+
+
+def no_window_kwargs() -> dict[str, Any]:
+    """Popen/run kwargs for short probes: no console window flashes up on Windows."""
+    if IS_WINDOWS:
+        return {"creationflags": CREATE_NO_WINDOW}
+    return {}
+
+
+def popen_group_kwargs() -> dict[str, Any]:
+    """Popen kwargs for long-running children (llama-server, sd-cli, systemd-inhibit).
+
+    POSIX: an own session/process group, so stopping reaches the whole tree.
+    Windows: an own process group (Ctrl+C in the server's console does not hit the
+    child directly; the server stops it in order) and no console window.
+    """
+    if IS_WINDOWS:
+        return {"creationflags": CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW}
+    return {"start_new_session": True}
+
+
+def pid_alive(pid: int) -> bool:
+    """Does the process live? POSIX: `kill(pid, 0)` (PermissionError = alive, foreign user).
+
+    Windows: OpenProcess + GetExitCodeProcess == STILL_ACTIVE. Never `os.kill(pid, 0)`
+    there: signal 0 is CTRL_C_EVENT on Windows and would interrupt the process group.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if IS_WINDOWS:
+        try:
+            return bool(_winapi().pid_alive(pid))
+        except Exception:  # noqa: BLE001
+            log.debug("pid_alive(%s) failed", pid, exc_info=True)
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _ps_binary() -> str:
+    return "/bin/ps" if os.path.exists("/bin/ps") else "ps"
+
+
+def _ps_field(pid: int, field_name: str) -> str:
+    try:
+        out = subprocess.run(
+            [_ps_binary(), "-o", f"{field_name}=", "-p", str(pid)],
+            capture_output=True, text=True, timeout=3, check=False, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip()
+
+
+def process_identity(pid: int) -> dict[str, str]:
+    """{"lstart", "comm"} of a running process; "" when unknown.
+
+    Tells a process apart from a later one with the same PID (for orphan PID files).
+    POSIX: `ps -o lstart=` and `ps -o comm=`. Windows: the creation time (FILETIME as a
+    decimal string) and the full image path.
+    """
+    if IS_WINDOWS:
+        try:
+            api = _winapi()
+            return {"lstart": api.process_start(pid) or "", "comm": api.process_image(pid) or ""}
+        except Exception:  # noqa: BLE001
+            log.debug("process_identity(%s) failed", pid, exc_info=True)
+            return {"lstart": "", "comm": ""}
+    return {"lstart": _ps_field(pid, "lstart"), "comm": _ps_field(pid, "comm")}
+
+
+def _program_name(comm: str) -> str:
+    return ntpath.basename(comm) if IS_WINDOWS else Path(comm).name
+
+
+def same_process(pid: int, recorded: Mapping[str, Any], binary_name: str | None = None) -> bool:
+    """Is the living process `pid` the one a PID file recorded?
+
+    Recorded start time -> equal start time. Else recorded program (`comm`) -> equal
+    program. Else the program's file name equals `recorded["binary"]` (or `binary_name`).
+    Windows compares program names case-insensitively.
+    """
+    ident = process_identity(pid)
+    if recorded.get("lstart"):
+        return bool(ident["lstart"]) and ident["lstart"] == recorded.get("lstart")
+    comm = ident["comm"]
+    if not comm:
+        return False
+    if recorded.get("comm"):
+        want = str(recorded.get("comm"))
+        if IS_WINDOWS:
+            return _program_name(comm).casefold() == _program_name(want).casefold()
+        return comm == want
+    name = recorded.get("binary") or binary_name
+    if not name:
+        return False
+    if IS_WINDOWS:
+        return _program_name(comm).casefold() == str(name).casefold()
+    return _program_name(comm) == name
+
+
+def _wait_gone(proc: subprocess.Popen | None, pid: int, seconds: float) -> bool:
+    if proc is not None:
+        try:
+            proc.wait(max(0.0, seconds))
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+    end = time.monotonic() + max(0.0, seconds)
+    while True:
+        if not pid_alive(pid):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.05)
+
+
+def _signal_group(pid: int, sig: int, proc: subprocess.Popen | None) -> bool:
+    """POSIX: signal the process group; if that fails, the process itself. False = gone."""
+    try:
+        os.killpg(pid, sig)  # type: ignore[attr-defined]
+        return True
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        pass
+    except OSError:
+        pass
+    try:
+        if proc is not None:
+            if proc.poll() is not None:
+                return False
+            proc.send_signal(sig)
+        else:
+            os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+    return True
+
+
+def _taskkill(pid: int) -> None:
+    root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    taskkill = ntpath.join(root, "System32", "taskkill.exe")
+    try:
+        subprocess.run(
+            [taskkill, "/PID", str(pid), "/T", "/F"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=_TASKKILL_TIMEOUT, check=False, **no_window_kwargs(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        log.debug("taskkill for PID %s failed", pid, exc_info=True)
+
+
+def terminate_tree(
+    proc: subprocess.Popen | int, grace: float, kill_wait: float = 2.0, *, ctrl_break: bool = False
+) -> bool:
+    """Stop a child and everything it started. True if it is gone afterwards.
+
+    POSIX: SIGTERM to the process group (if that fails: to the process), wait `grace`
+    seconds, then SIGKILL to the group, wait `kill_wait`.
+    Windows: never SIGINT (os.kill(pid, SIGINT) is TerminateProcess there). With
+    `ctrl_break=True` and a console shared with the child, CTRL_BREAK_EVENT first
+    (only for children started with popen_group_kwargs() in the same console), wait
+    `grace`; then `taskkill /PID <pid> /T /F` (the whole tree), then Popen.kill().
+    """
+    popen = proc if isinstance(proc, subprocess.Popen) else None
+    pid = popen.pid if popen is not None else int(proc)  # type: ignore[arg-type]
+    if popen is not None and popen.poll() is not None:
+        return True
+    if popen is None and not pid_alive(pid):
+        return True
+    if IS_WINDOWS:
+        if ctrl_break and has_console():
+            try:
+                os.kill(pid, getattr(signal, "CTRL_BREAK_EVENT", 1))
+                if _wait_gone(popen, pid, grace):
+                    return True
+            except OSError:
+                log.debug("CTRL_BREAK to PID %s failed", pid, exc_info=True)
+        _taskkill(pid)
+        if _wait_gone(popen, pid, kill_wait):
+            return True
+        try:
+            if popen is not None:
+                popen.kill()
+            else:
+                _winapi().terminate(pid)
+        except Exception:  # noqa: BLE001
+            log.debug("kill of PID %s failed", pid, exc_info=True)
+        return _wait_gone(popen, pid, kill_wait)
+    for sig, wait in ((signal.SIGTERM, grace), (getattr(signal, "SIGKILL", signal.SIGTERM), kill_wait)):
+        if not _signal_group(pid, sig, popen):
+            return _wait_gone(popen, pid, 0.5)
+        if _wait_gone(popen, pid, wait):
+            return True
+    return False
+
+
+async def terminate_tree_async(proc: asyncio.subprocess.Process, grace: float) -> None:
+    """terminate_tree for asyncio processes (the image engine).
+
+    POSIX (as engine.ImageEngine._terminate before 2.0): SIGTERM to the group, wait
+    `grace` via proc.wait(), SIGKILL to the group, wait `grace`.
+    Windows: `taskkill /T /F` in a thread, wait `grace`, then proc.kill().
+    """
+    if IS_WINDOWS:
+        if proc.returncode is not None:
+            return
+        await asyncio.to_thread(_taskkill, proc.pid)
+        try:
+            await asyncio.wait_for(asyncio.shield(proc.wait()), grace)
+            return
+        except asyncio.TimeoutError:
+            pass
+        try:
+            proc.kill()
+        except (ProcessLookupError, OSError):
+            pass
+        try:
+            await asyncio.wait_for(asyncio.shield(proc.wait()), grace)
+        except asyncio.TimeoutError:
+            log.warning("Process %s survived taskkill and kill()", proc.pid)
+        return
+    for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+        if proc.returncode is not None:
+            return
+        try:
+            os.killpg(proc.pid, sig)  # type: ignore[attr-defined]
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            try:
+                proc.send_signal(sig)
+            except ProcessLookupError:
+                pass
+        try:
+            await asyncio.wait_for(asyncio.shield(proc.wait()), grace)
+            return
+        except asyncio.TimeoutError:
+            continue
+
+
+def has_console() -> bool:
+    """Windows: does this process have a console (CTRL_BREAK can reach children)? POSIX: True."""
+    if not IS_WINDOWS:
+        return True
+    try:
+        return bool(_winapi().console_window())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def kill_with_parent(proc: Any) -> None:
+    """Windows: put the child into one process-wide Job object with KILL_ON_JOB_CLOSE.
+
+    If the server dies (even hard), Windows closes the job handle and ends every child
+    in it: no orphaned llama-server or sd-cli. POSIX: nothing to do (PID files and
+    kill_orphan() stay the mechanism). Best effort, never raises.
+    """
+    if not IS_WINDOWS:
+        return
+    pid = getattr(proc, "pid", None)
+    if not isinstance(pid, int):
+        return
+    try:
+        _winapi().assign_to_kill_job(pid)
+    except Exception:  # noqa: BLE001
+        log.debug("Could not add PID %s to the job object", pid, exc_info=True)
+
+
+# ---- Keep awake ----------------------------------------------------------------------
+CAFFEINATE = Path("/usr/bin/caffeinate")
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+AWAKE_POLL_SECONDS = 2.0
+
+
+class AwakeHandle(Protocol):
+    def release(self) -> None: ...
+
+    def active(self) -> bool: ...
+
+
+class _ProcessAwake:
+    """Keep-awake helper process (caffeinate, systemd-inhibit): ends with release()."""
+
+    def __init__(self, proc: subprocess.Popen) -> None:
+        self.proc = proc
+
+    @property
+    def pid(self) -> int:
+        return self.proc.pid
+
+    def poll(self) -> int | None:
+        return self.proc.poll()
+
+    def release(self) -> None:
+        if self.proc.poll() is None:
+            terminate_tree(self.proc, grace=2.0, kill_wait=2.0)
+
+    def active(self) -> bool:
+        return self.proc.poll() is None
+
+
+class _ThreadAwake:
+    """Windows: a thread holds SetThreadExecutionState until released or until `pid` ends."""
+
+    def __init__(self, pid: int | None, reason: str, poll: float = AWAKE_POLL_SECONDS) -> None:
+        self.pid = pid
+        self.reason = reason
+        self.poll_seconds = poll
+        self._stop = threading.Event()
+        self._started = threading.Event()
+        self._ok = False
+        self._thread = threading.Thread(target=self._run, name=f"keep-awake-{reason}", daemon=True)
+        self._thread.start()
+        self._started.wait(2.0)
+
+    def _run(self) -> None:
+        api = _winapi()
+        try:
+            self._ok = bool(api.set_execution_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED))
+        except Exception:  # noqa: BLE001
+            self._ok = False
+        self._started.set()
+        if not self._ok:
+            return
+        try:
+            while not self._stop.wait(self.poll_seconds):
+                if self.pid is not None and not pid_alive(self.pid):
+                    break
+        finally:
+            try:
+                api.set_execution_state(ES_CONTINUOUS)
+            except Exception:  # noqa: BLE001
+                pass
+            self._ok = False
+
+    def poll(self) -> int | None:
+        return None if self.active() else 0
+
+    def release(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=self.poll_seconds + 1.0)
+
+    def active(self) -> bool:
+        return self._ok and self._thread.is_alive() and not self._stop.is_set()
+
+
+def keep_awake_method() -> str | None:
+    """"caffeinate" | "windows" | "systemd-inhibit" | None (no way to keep the computer awake)."""
+    if IS_MACOS:
+        return "caffeinate" if CAFFEINATE.is_file() else None
+    if IS_WINDOWS:
+        return "windows"
+    if IS_LINUX:
+        return "systemd-inhibit" if shutil.which("systemd-inhibit") else None
+    return None
+
+
+def _spawn_awake(argv: list[str]) -> _ProcessAwake | None:
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            **popen_group_kwargs(),
+        )
+    except OSError:
+        log.warning("Could not start %s", Path(argv[0]).name)
+        return None
+    return _ProcessAwake(proc)
+
+
+def _inhibit_argv(reason: str, waiter: list[str]) -> list[str] | None:
+    binary = shutil.which("systemd-inhibit")
+    if not binary:
+        return None
+    return [binary, "--what=sleep:idle", "--who=Cloudfree Studio", f"--why={reason}", "--mode=block", *waiter]
+
+
+def keep_awake_for_pid(pid: int, reason: str) -> AwakeHandle | None:
+    """Keep the computer awake while `pid` runs; ends by itself with the process."""
+    method = keep_awake_method()
+    if method == "caffeinate":
+        return _spawn_awake([str(CAFFEINATE), "-i", "-w", str(int(pid))])
+    if method == "windows":
+        return _ThreadAwake(int(pid), reason)
+    if method == "systemd-inhibit":
+        tail = shutil.which("tail") or "tail"
+        argv = _inhibit_argv(reason, [tail, f"--pid={int(pid)}", "-f", "/dev/null"])
+        return _spawn_awake(argv) if argv else None
+    return None
+
+
+def keep_awake_hold(reason: str) -> AwakeHandle | None:
+    """Keep the computer awake until release(); also ends if the server dies."""
+    method = keep_awake_method()
+    if method == "windows":
+        return _ThreadAwake(None, reason)
+    # caffeinate and systemd-inhibit wait for the server process: a crash ends them too
+    return keep_awake_for_pid(os.getpid(), reason)
+
+
+# ---- Power, memory, disk ---------------------------------------------------------------
+POWER_SUPPLY = Path("/sys/class/power_supply")
+PROC_MEMINFO = Path("/proc/meminfo")
+PROC_PSI_MEMORY = Path("/proc/pressure/memory")
+PSI_FULL_CRITICAL = 10.0
+PSI_SOME_RAISED = 20.0
+WINDOWS_LOAD_CRITICAL = 95
+WINDOWS_LOAD_RAISED = 85
+
+
+def _empty_power() -> dict[str, Any]:
+    return {"source": None, "percent": None, "charging": None, "has_battery": False}
+
+
+def _empty_memory() -> dict[str, Any]:
+    return {"available": None, "total": None, "pressure": None, "swap_used": None}
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+
+
+def parse_power_supply(root: Path) -> dict[str, Any]:
+    """Linux `/sys/class/power_supply/*` -> the dict of operations.read_power().
+
+    Batteries (type Battery, not of a device like a mouse: scope Device) give the charge
+    level (mean) and "charging" (status Charging). Mains/USB with online=1 -> on power
+    ("netzteil"). A battery and no online supply -> "akku"; without a supply entry the
+    battery status decides (Discharging -> "akku"). No battery: has_battery False, "netzteil".
+    """
+    info = _empty_power()
+    try:
+        entries = sorted(p for p in Path(root).iterdir() if p.is_dir())
+    except OSError:
+        return info
+    levels: list[int] = []
+    statuses: list[str] = []
+    supplies = 0
+    online = False
+    for entry in entries:
+        kind = (_read_text(entry / "type") or "").lower()
+        if kind == "battery":
+            if (_read_text(entry / "scope") or "").lower() == "device":
+                continue
+            if (_read_text(entry / "present") or "1") == "0":
+                continue
+            info["has_battery"] = True
+            cap = _read_text(entry / "capacity")
+            if cap and cap.lstrip("-").isdigit():
+                levels.append(max(0, min(100, int(cap))))
+            statuses.append((_read_text(entry / "status") or "").lower())
+        elif kind in ("mains", "usb", "usb_c", "usb_pd", "usb_type_c"):
+            supplies += 1
+            if (_read_text(entry / "online") or "0") == "1":
+                online = True
+    if not info["has_battery"]:
+        info["source"] = "netzteil"
+        return info
+    if levels:
+        info["percent"] = round(sum(levels) / len(levels))
+    info["charging"] = any(s == "charging" for s in statuses)
+    if supplies:
+        info["source"] = "netzteil" if online else "akku"
+    elif statuses:
+        info["source"] = "akku" if all(s == "discharging" for s in statuses) else "netzteil"
+    return info
+
+
+def parse_meminfo(text: str) -> dict[str, Any]:
+    """`/proc/meminfo` -> available, total, swap_used in bytes (pressure: see parse_psi)."""
+    values: dict[str, int] = {}
+    for line in (text or "").splitlines():
+        key, _, rest = line.partition(":")
+        parts = rest.split()
+        if not parts:
+            continue
+        try:
+            number = int(parts[0])
+        except ValueError:
+            continue
+        unit = parts[1].lower() if len(parts) > 1 else ""
+        values[key.strip()] = number * 1024 if unit == "kb" else number
+    out = _empty_memory()
+    out["available"] = values.get("MemAvailable")
+    out["total"] = values.get("MemTotal")
+    if "SwapTotal" in values and "SwapFree" in values:
+        out["swap_used"] = max(0, values["SwapTotal"] - values["SwapFree"])
+    return out
+
+
+def parse_psi(text: str) -> str | None:
+    """`/proc/pressure/memory` -> "normal" | "erhoeht" | "kritisch" (None if unreadable).
+
+    full avg10 >= 10 % -> critical (all tasks stalled on memory); some avg10 >= 20 % -> raised.
+    """
+    some = full = None
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        for field in parts[1:]:
+            name, _, value = field.partition("=")
+            if name != "avg10":
+                continue
+            try:
+                number = float(value)
+            except ValueError:
+                continue
+            if parts[0] == "some":
+                some = number
+            elif parts[0] == "full":
+                full = number
+    if some is None and full is None:
+        return None
+    if full is not None and full >= PSI_FULL_CRITICAL:
+        return "kritisch"
+    if some is not None and some >= PSI_SOME_RAISED:
+        return "erhoeht"
+    return "normal"
+
+
+def windows_power(ac_line: int, battery_flag: int, percent: int) -> dict[str, Any]:
+    """SYSTEM_POWER_STATUS -> the dict of operations.read_power().
+
+    BatteryFlag 128 = no battery, 255 = unknown; ACLineStatus 1 = on power, 0 = battery,
+    255 = unknown; flag & 8 = charging; BatteryLifePercent 255 = unknown.
+    """
+    info = _empty_power()
+    source = {1: "netzteil", 0: "akku"}.get(int(ac_line))
+    if battery_flag == 128 or battery_flag == 255:
+        # Desktop PC (or unknown): no battery rule
+        info["source"] = source or "netzteil"
+        return info
+    info["has_battery"] = True
+    info["source"] = source
+    info["charging"] = bool(battery_flag & 8)
+    info["percent"] = None if percent == 255 else max(0, min(100, int(percent)))
+    return info
+
+
+def windows_memory(load: int, avail: int, total: int, page_total: int, page_avail: int) -> dict[str, Any]:
+    """MEMORYSTATUSEX -> the dict of operations.read_memory().
+
+    Pressure from dwMemoryLoad (95 % -> critical, 85 % -> raised); swap used = commit
+    charge beyond physical memory (page file total/available include RAM on Windows).
+    """
+    if load >= WINDOWS_LOAD_CRITICAL:
+        pressure = "kritisch"
+    elif load >= WINDOWS_LOAD_RAISED:
+        pressure = "erhoeht"
+    else:
+        pressure = "normal"
+    return {
+        "available": int(avail),
+        "total": int(total),
+        "pressure": pressure,
+        "swap_used": max(0, (int(page_total) - int(page_avail)) - (int(total) - int(avail))),
+    }
+
+
+def read_power() -> dict[str, Any]:
+    """Power source and battery like operations.read_power() (macOS: pmset, as before)."""
+    try:
+        if IS_MACOS:
+            from .operations import parse_pmset, _run, PMSET
+
+            return parse_pmset(_run([str(PMSET), "-g", "batt"]))
+        if IS_LINUX:
+            return parse_power_supply(POWER_SUPPLY)
+        if IS_WINDOWS:
+            status = _winapi().power_status()
+            if status is None:
+                return _empty_power()
+            return windows_power(*status)
+    except Exception:  # noqa: BLE001
+        log.debug("Power state not readable", exc_info=True)
+    return _empty_power()
+
+
+def read_memory() -> dict[str, Any]:
+    """Free memory, total, pressure and swap like operations.read_memory()."""
+    try:
+        if IS_MACOS:
+            from .operations import read_memory as _mac_memory
+
+            return _mac_memory()
+        if IS_LINUX:
+            info = parse_meminfo(_read_text(PROC_MEMINFO) or "")
+            psi = _read_text(PROC_PSI_MEMORY)
+            info["pressure"] = parse_psi(psi) if psi else None
+            return info
+        if IS_WINDOWS:
+            status = _winapi().memory_status()
+            if status is None:
+                return _empty_memory()
+            return windows_memory(*status)
+    except Exception:  # noqa: BLE001
+        log.debug("Memory state not readable", exc_info=True)
+    return _empty_memory()
+
+
+def disk_free(path: Path) -> int | None:
+    """Free bytes on the volume of `path` (the nearest existing parent); None if unreadable."""
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return int(shutil.disk_usage(p).free)
+    except OSError:
+        return None
+
+
+# ---- Trash ---------------------------------------------------------------------------
+# Windows: only items up to this size go to the Recycle Bin. A larger item than the bin
+# holds (or a drive without a bin, or "delete immediately" in its settings) would be
+# deleted for good by SHFileOperation without asking; those go to "<parent>\.trash".
+RECYCLE_MAX_BYTES = 1 * GiB
+DRIVE_FIXED = 3
+
+
+def _unique(directory: Path, name: str) -> Path:
+    target = directory / name
+    if not target.exists() and not target.is_symlink():
+        return target
+    stamp = time.strftime("%Y-%m-%d %H.%M.%S")
+    stem, dot, ext = name.partition(".")
+    for i in range(1, 1000):
+        candidate = directory / (f"{stem} {stamp}" + (f" {i}" if i > 1 else "") + (dot + ext if dot else ""))
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+    raise FileExistsError(errno.EEXIST, "no free name in the Trash", str(directory / name))
+
+
+def trash_dir_for(path: Path) -> Path | None:
+    """The Trash folder for `path`: STUDIO_TRASH_DIR, else the system's (per volume on macOS).
+
+    Windows without STUDIO_TRASH_DIR: None = the system Recycle Bin (no folder path).
+    """
+    explicit = os.environ.get("STUDIO_TRASH_DIR")
+    if explicit:
+        return Path(explicit).expanduser()
+    if IS_WINDOWS:
+        return None
+    home = Path.home()
+    if IS_MACOS:
+        home_trash = home / ".Trash"
+        try:
+            if path.stat().st_dev == home.stat().st_dev:
+                return home_trash
+        except OSError:
+            return home_trash
+        # Another volume: its own .Trashes/<uid>
+        mount = path.resolve()
+        while mount.parent != mount and mount.parent.stat().st_dev == path.stat().st_dev:
+            mount = mount.parent
+        return mount / ".Trashes" / str(os.getuid())  # type: ignore[attr-defined]
+    if IS_LINUX:
+        data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+        return data / "Trash"
+    return path.parent / ".trash"
+
+
+def _tree_size(path: Path, limit: int) -> int:
+    """Size of a file or folder; stops counting above `limit`."""
+    try:
+        if path.is_file() or path.is_symlink():
+            return path.lstat().st_size
+    except OSError:
+        return limit + 1
+    total = 0
+    for root, _dirs, files in os.walk(path, followlinks=False):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                continue
+            if total > limit:
+                return total
+    return total
+
+
+def _rename_into(path: Path, folder: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    target = _unique(folder, path.name)
+    os.rename(path, target)
+    return target
+
+
+def _windows_trash(path: Path) -> Path | None:
+    absolute = Path(os.path.abspath(path))
+    size = _tree_size(absolute, RECYCLE_MAX_BYTES)
+    use_bin = len(str(absolute)) < 260 and size <= RECYCLE_MAX_BYTES
+    api = _winapi()
+    if use_bin:
+        try:
+            use_bin = api.drive_type(str(absolute)) == DRIVE_FIXED and not api.recycle_bin_disabled(str(absolute))
+        except Exception:  # noqa: BLE001
+            use_bin = False
+    if use_bin:
+        # An item bigger than the configured bin size is deleted for good by the shell
+        # without asking: such items go to the .trash folder instead.
+        try:
+            capacity = api.recycle_capacity(str(absolute)) if hasattr(api, "recycle_capacity") else None
+        except Exception:  # noqa: BLE001
+            capacity = None
+        if capacity is not None and size > capacity:
+            use_bin = False
+    if use_bin:
+        try:
+            ok = api.recycle(str(absolute))
+        except Exception:  # noqa: BLE001
+            log.debug("Recycle Bin failed for %s", absolute, exc_info=True)
+            ok = False
+        if ok and not absolute.exists():
+            log.info("Moved to the Recycle Bin: %s", absolute)
+            return None
+    target = _rename_into(absolute, absolute.parent / ".trash")
+    log.info("Moved to the Trash: %s -> %s", absolute, target)
+    return target
+
+
+def move_to_trash(path: Path) -> Path | None:
+    """Move a file or folder to the Trash (restorable). Never deletes.
+
+    Returns the new path, or None when the item went to the Windows Recycle Bin.
+    Raises FileNotFoundError if `path` is missing, OSError if it cannot be moved.
+    """
+    path = Path(path)
+    if not path.exists() and not path.is_symlink():
+        raise FileNotFoundError(path)
+    if IS_WINDOWS and not os.environ.get("STUDIO_TRASH_DIR"):
+        return _windows_trash(path)
+    trash = trash_dir_for(path)
+    assert trash is not None
+    freedesktop = not os.environ.get("STUDIO_TRASH_DIR") and IS_LINUX
+    files_dir = trash / "files" if freedesktop else trash
+    files_dir.mkdir(parents=True, exist_ok=True)
+    target = _unique(files_dir, path.name)
+    if freedesktop:
+        info = trash / "info"
+        info.mkdir(parents=True, exist_ok=True)
+        (info / f"{target.name}.trashinfo").write_text(
+            "[Trash Info]\n"
+            f"Path={quote(str(path.resolve()))}\n"
+            f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n",
+            encoding="utf-8",
+        )
+    try:
+        os.rename(path, target)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        # Different drive and no Trash there: a .trash folder next to it, never a copy
+        fallback = path.parent / ".trash"
+        fallback.mkdir(exist_ok=True)
+        target = _unique(fallback, path.name)
+        os.rename(path, target)
+    log.info("Moved to the Trash: %s -> %s", path, target)
+    return target
+
+
+# ---- Single instance, sockets, shutdown, console ----------------------------------------
+class AlreadyRunning(Exception):
+    """Another Studio holds the lock of this data folder. str(exc) = its PID ("" if unknown)."""
+
+
+WINDOWS_LOCK_OFFSET = 1 << 20
+
+
+def lock_instance(lock_file: Path) -> int:
+    """Exclusive lock per STUDIO_HOME, held for the process lifetime; returns the fd.
+
+    POSIX: flock on the file, our PID written at offset 0. Windows: msvcrt lock on one
+    byte at 1 MiB (so the PID at offset 0 stays readable for the second instance).
+    The lock goes away with the process (also on kill -9 / TerminateProcess).
+    """
+    path = Path(lock_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if IS_WINDOWS:
+        return _lock_windows(path)
+    import fcntl
+
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            other = os.pread(fd, 32, 0).decode("ascii", "replace").strip()
+        except OSError:
+            other = ""
+        os.close(fd)
+        raise AlreadyRunning(other) from None
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
+    return fd
+
+
+def _lock_windows(path: Path) -> int:
+    import msvcrt
+
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        os.lseek(fd, WINDOWS_LOCK_OFFSET, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+    except OSError:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            other = os.read(fd, 32).decode("ascii", "replace").strip()
+        except OSError:
+            other = ""
+        os.close(fd)
+        raise AlreadyRunning(other) from None
+    os.ftruncate(fd, 0)
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    return fd
+
+
+def configure_listen_socket(sock: socket.socket) -> None:
+    """POSIX: SO_REUSEADDR (restart right after a stop). Windows: SO_EXCLUSIVEADDRUSE.
+
+    On Windows SO_REUSEADDR would let a second server bind the very same port.
+    """
+    if IS_WINDOWS:
+        option = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if option is not None:
+            sock.setsockopt(socket.SOL_SOCKET, option, 1)
+        return
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+
+SHUTDOWN_TOKEN_ENV = "STUDIO_SHUTDOWN_TOKEN"
+SHUTDOWN_TOKEN_MIN = 32
+_shutdown_handler: Callable[[], None] | None = None
+
+
+def take_shutdown_token() -> str | None:
+    """The desktop shell's shutdown token, removed from the environment (children never see it).
+
+    None unless it has at least 32 characters.
+    """
+    token = os.environ.pop(SHUTDOWN_TOKEN_ENV, None)
+    if not token:
+        return None
+    token = token.strip()
+    return token if len(token) >= SHUTDOWN_TOKEN_MIN else None
+
+
+def set_shutdown_handler(fn: Callable[[], None] | None) -> None:
+    global _shutdown_handler
+    _shutdown_handler = fn
+
+
+def request_shutdown() -> bool:
+    """Ask the running server to stop gracefully (lifespan stop runs). False if no handler."""
+    handler = _shutdown_handler
+    if handler is None:
+        return False
+    try:
+        handler()
+    except Exception:  # noqa: BLE001
+        log.exception("Shutdown handler failed")
+        return False
+    return True
+
+
+def ensure_utf8_stdio() -> None:
+    """Windows: console output in UTF-8 (German texts, paths). Elsewhere nothing."""
+    if not IS_WINDOWS:
+        return
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
+
+# ---- Process memory (memory_usage.py) ------------------------------------------------------
+def process_private_bytes(pid: int) -> int | None:
+    """Windows: PrivateUsage of a process (GetProcessMemoryInfo). None elsewhere or unknown."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        return _winapi().private_bytes(pid)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# ---- Windows API (ctypes), the one seam for tests ------------------------------------------
+class _WinApi:
+    """Thin ctypes layer. Created only on Windows; tests replace `_winapi` with a fake."""
+
+    PROCESS_TERMINATE = 0x0001
+    PROCESS_SET_QUOTA = 0x0100
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    ERROR_ACCESS_DENIED = 5
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+    FO_DELETE = 3
+    FOF_SILENT = 0x0004
+    FOF_NOCONFIRMATION = 0x0010
+    FOF_ALLOWUNDO = 0x0040
+    FOF_NOERRORUI = 0x0400
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        self.ctypes = ctypes
+        self.wintypes = wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        self.k32 = k
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                 ctypes.POINTER(wintypes.DWORD)]
+        k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k.GetConsoleWindow.restype = wintypes.HWND
+        k.SetThreadExecutionState.restype = wintypes.DWORD
+        k.SetThreadExecutionState.argtypes = [wintypes.DWORD]
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+        k.GetDriveTypeW.restype = wintypes.UINT
+        self._job: Any = None
+        self._job_lock = threading.Lock()
+
+    # processes
+    def _open(self, pid: int, access: int) -> Any:
+        return self.k32.OpenProcess(access, False, int(pid))
+
+    def pid_alive(self, pid: int) -> bool:
+        h = self._open(pid, self.PROCESS_QUERY_LIMITED_INFORMATION)
+        if not h:
+            # Access denied = it exists (another user's process)
+            return self.ctypes.get_last_error() == self.ERROR_ACCESS_DENIED
+        try:
+            code = self.wintypes.DWORD()
+            if not self.k32.GetExitCodeProcess(h, self.ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            self.k32.CloseHandle(h)
+
+    def process_start(self, pid: int) -> str:
+        h = self._open(pid, self.PROCESS_QUERY_LIMITED_INFORMATION)
+        if not h:
+            return ""
+        try:
+            ft = [self.wintypes.FILETIME() for _ in range(4)]
+            if not self.k32.GetProcessTimes(h, *(self.ctypes.byref(f) for f in ft)):
+                return ""
+            return str((ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime)
+        finally:
+            self.k32.CloseHandle(h)
+
+    def process_image(self, pid: int) -> str:
+        h = self._open(pid, self.PROCESS_QUERY_LIMITED_INFORMATION)
+        if not h:
+            return ""
+        try:
+            size = self.wintypes.DWORD(32768)
+            buf = self.ctypes.create_unicode_buffer(size.value)
+            if not self.k32.QueryFullProcessImageNameW(h, 0, buf, self.ctypes.byref(size)):
+                return ""
+            return buf.value
+        finally:
+            self.k32.CloseHandle(h)
+
+    def terminate(self, pid: int) -> bool:
+        h = self._open(pid, self.PROCESS_TERMINATE)
+        if not h:
+            return False
+        try:
+            return bool(self.k32.TerminateProcess(h, 1))
+        finally:
+            self.k32.CloseHandle(h)
+
+    def console_window(self) -> int:
+        return int(self.k32.GetConsoleWindow() or 0)
+
+    def set_execution_state(self, flags: int) -> int:
+        return int(self.k32.SetThreadExecutionState(flags))
+
+    def _kill_job(self) -> Any:
+        with self._job_lock:
+            if self._job:
+                return self._job
+            ctypes, wt = self.ctypes, self.wintypes
+
+            class BASIC(ctypes.Structure):
+                _fields_ = [
+                    ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wt.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wt.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wt.DWORD), ("SchedulingClass", wt.DWORD),
+                ]
+
+            class IO(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_uint64) for n in (
+                    "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                    "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+            class EXTENDED(ctypes.Structure):
+                _fields_ = [
+                    ("BasicLimitInformation", BASIC), ("IoInfo", IO),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+                ]
+
+            job = self.k32.CreateJobObjectW(None, None)
+            if not job:
+                return None
+            info = EXTENDED()
+            info.BasicLimitInformation.LimitFlags = self.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not self.k32.SetInformationJobObject(
+                job, self.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
+            ):
+                self.k32.CloseHandle(job)
+                return None
+            # Never closed: the handle dies with the server, and with it every child in the job
+            self._job = job
+            return job
+
+    def assign_to_kill_job(self, pid: int) -> bool:
+        job = self._kill_job()
+        if not job:
+            return False
+        h = self._open(pid, self.PROCESS_SET_QUOTA | self.PROCESS_TERMINATE)
+        if not h:
+            return False
+        try:
+            return bool(self.k32.AssignProcessToJobObject(job, h))
+        finally:
+            self.k32.CloseHandle(h)
+
+    # power and memory
+    def power_status(self) -> tuple[int, int, int] | None:
+        ctypes, wt = self.ctypes, self.wintypes
+
+        class SYSTEM_POWER_STATUS(ctypes.Structure):
+            _fields_ = [("ACLineStatus", wt.BYTE), ("BatteryFlag", wt.BYTE), ("BatteryLifePercent", wt.BYTE),
+                        ("SystemStatusFlag", wt.BYTE), ("BatteryLifeTime", wt.DWORD),
+                        ("BatteryFullLifeTime", wt.DWORD)]
+
+        status = SYSTEM_POWER_STATUS()
+        if not self.k32.GetSystemPowerStatus(ctypes.byref(status)):
+            return None
+        return (status.ACLineStatus & 0xFF, status.BatteryFlag & 0xFF, status.BatteryLifePercent & 0xFF)
+
+    def memory_status(self) -> tuple[int, int, int, int, int] | None:
+        ctypes, wt = self.ctypes, self.wintypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", wt.DWORD), ("dwMemoryLoad", wt.DWORD), ("ullTotalPhys", ctypes.c_uint64),
+                        ("ullAvailPhys", ctypes.c_uint64), ("ullTotalPageFile", ctypes.c_uint64),
+                        ("ullAvailPageFile", ctypes.c_uint64), ("ullTotalVirtual", ctypes.c_uint64),
+                        ("ullAvailVirtual", ctypes.c_uint64), ("ullAvailExtendedVirtual", ctypes.c_uint64)]
+
+        status = MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if not self.k32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return (status.dwMemoryLoad, status.ullAvailPhys, status.ullTotalPhys,
+                status.ullTotalPageFile, status.ullAvailPageFile)
+
+    def private_bytes(self, pid: int) -> int | None:
+        ctypes, wt = self.ctypes, self.wintypes
+
+        class PMC_EX(ctypes.Structure):
+            _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD), ("PeakWorkingSetSize", ctypes.c_size_t),
+                        ("WorkingSetSize", ctypes.c_size_t), ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPagedPoolUsage", ctypes.c_size_t), ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                        ("PeakPagefileUsage", ctypes.c_size_t), ("PrivateUsage", ctypes.c_size_t)]
+
+        h = self._open(pid, self.PROCESS_QUERY_LIMITED_INFORMATION)
+        if not h:
+            return None
+        try:
+            counters = PMC_EX()
+            counters.cb = ctypes.sizeof(PMC_EX)
+            fn = self.k32.K32GetProcessMemoryInfo
+            fn.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD]
+            if not fn(h, ctypes.byref(counters), counters.cb):
+                return None
+            return int(counters.PrivateUsage)
+        finally:
+            self.k32.CloseHandle(h)
+
+    # trash
+    def drive_type(self, path: str) -> int:
+        drive, _ = ntpath.splitdrive(path)
+        if not drive:
+            return 0
+        return int(self.k32.GetDriveTypeW(drive + "\\"))
+
+    def recycle_bin_disabled(self, path: str) -> bool:
+        """True if the Recycle Bin is set to "delete immediately" (globally or for this volume)."""
+        import winreg
+
+        base = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket"
+        for key_path in (base, base + r"\Volume"):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:  # type: ignore[attr-defined]
+                    if key_path == base:
+                        try:
+                            if winreg.QueryValueEx(key, "NukeOnDelete")[0]:  # type: ignore[attr-defined]
+                                return True
+                        except OSError:
+                            pass
+                        continue
+                    i = 0
+                    while True:
+                        try:
+                            sub = winreg.EnumKey(key, i)  # type: ignore[attr-defined]
+                        except OSError:
+                            break
+                        i += 1
+                        try:
+                            with winreg.OpenKey(key, sub) as vol:  # type: ignore[attr-defined]
+                                if winreg.QueryValueEx(vol, "NukeOnDelete")[0]:  # type: ignore[attr-defined]
+                                    # Volume GUIDs cannot be mapped without more calls: be careful
+                                    return True
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return False
+
+    def recycle_capacity(self, path: str) -> int | None:
+        """Smallest configured Recycle Bin size in bytes (BitBucket\\Volume\\*\\MaxCapacity, MB).
+
+        Volume GUIDs are not mapped to drives, so the smallest value of all volumes is used.
+        None when nothing is readable.
+        """
+        import winreg
+
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"
+        values: list[int] = []
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:  # type: ignore[attr-defined]
+                i = 0
+                while True:
+                    try:
+                        sub = winreg.EnumKey(key, i)  # type: ignore[attr-defined]
+                    except OSError:
+                        break
+                    i += 1
+                    try:
+                        with winreg.OpenKey(key, sub) as vol:  # type: ignore[attr-defined]
+                            mb = winreg.QueryValueEx(vol, "MaxCapacity")[0]  # type: ignore[attr-defined]
+                    except OSError:
+                        continue
+                    if isinstance(mb, int) and mb >= 0:
+                        values.append(mb * 1024 * 1024)
+        except OSError:
+            return None
+        return min(values) if values else None
+
+    def recycle(self, path: str) -> bool:
+        ctypes, wt = self.ctypes, self.wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [("hwnd", wt.HWND), ("wFunc", wt.UINT), ("pFrom", wt.LPCWSTR), ("pTo", wt.LPCWSTR),
+                        ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wt.BOOL),
+                        ("hNameMappings", wt.LPVOID), ("lpszProgressTitle", wt.LPCWSTR)]
+
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)  # type: ignore[attr-defined]
+        shell32.SHFileOperationW.argtypes = [ctypes.POINTER(SHFILEOPSTRUCTW)]
+        op = SHFILEOPSTRUCTW()
+        op.wFunc = self.FO_DELETE
+        # Double-NUL-terminated list with one entry
+        op.pFrom = path + "\0"
+        op.fFlags = self.FOF_ALLOWUNDO | self.FOF_NOCONFIRMATION | self.FOF_NOERRORUI | self.FOF_SILENT
+        result = shell32.SHFileOperationW(ctypes.byref(op))
+        return result == 0 and not op.fAnyOperationsAborted
+
+
+_WINAPI: Any = None
+
+
+def _winapi() -> Any:
+    """The ctypes layer (created on first use; Windows only). Tests monkeypatch this function."""
+    global _WINAPI
+    if _WINAPI is None:
+        _WINAPI = _WinApi()
+    return _WINAPI
+
+
+__all__ = [
+    "OS", "IS_MACOS", "IS_LINUX", "IS_WINDOWS", "os_name", "simulate_os", "apple_silicon", "mlx_supported", "exe",
+    "LEGACY_HOME", "default_home",
+    "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "no_window_kwargs", "popen_group_kwargs", "pid_alive",
+    "process_identity", "same_process", "terminate_tree", "terminate_tree_async", "has_console", "kill_with_parent",
+    "AwakeHandle", "keep_awake_method", "keep_awake_for_pid", "keep_awake_hold",
+    "read_power", "read_memory", "disk_free", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
+    "windows_memory",
+    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES",
+    "AlreadyRunning", "lock_instance", "configure_listen_socket",
+    "SHUTDOWN_TOKEN_ENV", "take_shutdown_token", "set_shutdown_handler", "request_shutdown", "ensure_utf8_stdio",
+    "process_private_bytes",
+]

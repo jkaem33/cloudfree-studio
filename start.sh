@@ -2,21 +2,33 @@
 # Start Cloudfree Studio: build the interface if needed, then the server.
 # Cloudfree Studio runs only on this computer (http://localhost:8790, bound to
 # 127.0.0.1 and ::1), without a login. It prints the address and the state of
-# the image engine (Draw Things engine, Mac only). The Draw Things app is not needed.
+# the image engine (Mac: Draw Things engine, the Draw Things app is not needed;
+# Linux: stable-diffusion.cpp, reported by the server itself). Windows: start.ps1.
 set -euo pipefail
+
+# UTF-8 for Python everywhere (paths and German texts in the terminal)
+export PYTHONUTF8=1
 
 cd "$(dirname "$0")"
 REPO="$(pwd)"
 
 if ! command -v uv >/dev/null 2>&1; then
-  echo "Error: 'uv' is missing. Install it with: brew install uv (or run ./setup.sh)" >&2
+  if [ "$(uname -s)" = "Darwin" ]; then
+    echo "Error: 'uv' is missing. Install it with: brew install uv (or run ./setup.sh)" >&2
+  else
+    echo "Error: 'uv' is missing. Install it (see docs/INSTALL.md), then run ./setup.sh" >&2
+  fi
   exit 1
 fi
 
 # ---- Frontend (web/ -> server/static) ------------------------------------
 if [ -f "$REPO/web/package.json" ]; then
   if ! command -v npm >/dev/null 2>&1; then
-    echo "Error: 'npm' is missing (install Node.js: brew install node)." >&2
+    if [ "$(uname -s)" = "Darwin" ]; then
+      echo "Error: 'npm' is missing (install Node.js: brew install node)." >&2
+    else
+      echo "Error: 'npm' is missing (install Node.js 20 or newer, see docs/INSTALL.md)." >&2
+    fi
     exit 1
   fi
   if [ ! -d "$REPO/web/node_modules" ]; then
@@ -48,8 +60,8 @@ eval "$(uv run --quiet python -m studio_server.config --shell)"
 # ---- Image engine (draw-things-cli, Mac only, runs without the app and offline) ----
 # The symlink engine/current (legacy: engine/aktuell) decides which version is used (update
 # path: scripts/verify-engine.sh). The version number itself lives only in engine.py.
-# Checked only when the engine or the image model is installed: a chat-only install (or
-# Linux) starts without notes.
+# Checked only when the engine or the image model is installed: a chat-only install starts
+# without notes. Linux (stable-diffusion.cpp): the server prints the engine state below.
 if [ "$(uname -s)" = "Darwin" ]; then
   ENGINE_LINK_PATH="$STUDIO_ENGINE_ROOT/$STUDIO_ENGINE_LINK"
   ENGINE_BIN="${STUDIO_ENGINE_BIN:-$ENGINE_LINK_PATH/draw-things-cli}"
@@ -72,4 +84,6 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 
 # ---- Server ---------------------------------------------------------------
+# exec: the server replaces this shell, so SIGINT from the Mac app (or the desktop shell's
+# process group signal on Linux) reaches it directly.
 exec uv run --quiet studio-server

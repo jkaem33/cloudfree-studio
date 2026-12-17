@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import socket
-import stat
 import threading
 import time
 import zipfile
@@ -25,7 +24,7 @@ from studio_server.engine import ENGINE_SHA256, ENGINE_VERSION, release_sha256
 from studio_server.export import iter_export
 from studio_server.integrity import ModelManifest
 
-from conftest import quiet_betrieb, read_sse, wait_for
+from conftest import quiet_betrieb, read_sse, wait_for, mode_is
 
 JOB = {"prompt": "a lighthouse at dusk", "preset": "entwurf", "width": 1216, "height": 896}
 BATTERY = {"source": "akku", "percent": 50, "charging": False, "has_battery": True}
@@ -471,7 +470,7 @@ def test_rotated_log_files_stay_private(tmp_path):
         os.umask(old)
     assert (tmp_path / "logs" / "studio.log.1").exists()
     for p in (path, tmp_path / "logs" / "studio.log.1", tmp_path / "logs" / "studio.log.2"):
-        assert stat.S_IMODE(p.stat().st_mode) == 0o600, p.name
+        assert mode_is(p, 0o600), p.name
 
 
 def test_teardown_logging_removes_handlers(tmp_path):
@@ -488,4 +487,4 @@ def test_teardown_logging_removes_handlers(tmp_path):
         root.setLevel(level)
     assert root.handlers == before_root
     assert logging.getLogger("uvicorn").handlers == before_uv
-    assert stat.S_IMODE((tmp_path / "logs").stat().st_mode) == 0o700
+    assert mode_is(tmp_path / "logs", 0o700)

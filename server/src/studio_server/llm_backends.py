@@ -74,10 +74,10 @@ def detect_format(model_path: Path) -> str | None:
 
 
 def apple_silicon() -> bool:
-    import platform
-    import sys
+    """Same result as before 2.0; the check lives in platform_support now."""
+    from .platform_support import apple_silicon as _apple_silicon
 
-    return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+    return _apple_silicon()
 
 
 def choose_backend(model_path: Path, model_format: str | None = None, override: str | None = None) -> str:

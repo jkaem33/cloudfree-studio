@@ -49,6 +49,42 @@ def _chip() -> str | None:
     return out.stdout.strip() or None
 
 
+def os_release(text: str) -> str | None:
+    """PRETTY_NAME (else NAME VERSION_ID) from /etc/os-release."""
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    pretty = values.get("PRETTY_NAME")
+    if pretty:
+        return pretty
+    name = " ".join(v for v in (values.get("NAME"), values.get("VERSION_ID")) if v)
+    return name or None
+
+
+def _other_os() -> list[dict[str, str]]:
+    """Windows/Linux: operating system and CPU (no subprocess on Linux; cached probe)."""
+    from . import hardware, platform_support
+
+    items: list[dict[str, str]] = []
+    if platform_support.IS_WINDOWS:
+        items.append({"name": "Windows", "version": hardware.windows_version(platform.version())})
+    elif platform_support.IS_LINUX:
+        try:
+            pretty = os_release(Path("/etc/os-release").read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            pretty = None
+        items.append({"name": "Linux", "version": pretty or platform.release()})
+    try:
+        cpu = hardware.detect().cpu
+    except Exception:  # noqa: BLE001
+        cpu = None
+    if cpu:
+        items.append({"name": "CPU", "version": cpu})
+    return items
+
+
 _VERSIONS: list[dict[str, str]] | None = None
 
 
@@ -65,9 +101,11 @@ def versions() -> list[dict[str, str]]:
         mac = platform.mac_ver()[0]
         if mac:
             items.append({"name": "macOS", "version": mac})
-        chip = _chip()
-        if chip:
-            items.append({"name": "Chip", "version": chip})
+            chip = _chip()
+            if chip:
+                items.append({"name": "Chip", "version": chip})
+        else:
+            items.extend(_other_os())
         _VERSIONS = items
     return list(_VERSIONS)
 

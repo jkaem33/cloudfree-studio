@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import stat
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +12,7 @@ from studio_server.operations import KeepAwake
 from studio_server.night_shift import MIN_FINAL_SCORE, parse_rating, pick_finals
 from studio_server.projects import context_text, with_style
 
-from conftest import quiet_betrieb, read_sse, wait_for
+from conftest import quiet_betrieb, read_sse, wait_for, mode_is
 from test_knowledge import FakeVisionLLM
 
 JOB = {"prompt": "A lighthouse at dusk", "width": 1216, "height": 896}
@@ -48,7 +47,7 @@ def test_projects_crud_and_validation(client, settings):
     assert p["id"].startswith("p-") and p["chats"] == 0 and p["bilder"] == 0
     assert "\n" in p["kontext"]  # the lines stay
     path = settings.daten_dir / "projekte.json"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert mode_is(path, 0o600)
     assert client.post("/api/projekte", json={"name": "hochzeit lea"}).status_code == 409
     assert client.post("/api/projekte", json={"name": "   "}).status_code == 422
     assert client.post("/api/projekte", json={"name": "X", "stil": "s" * 320}).status_code == 422
@@ -241,7 +240,7 @@ def test_night_shift_drafts_rates_and_makes_the_best_finals(night_app, settings)
         # Qwen saw every draft in image mode
         assert "llm.load.vision" in app.llm.log
         assert sum(1 for c in app.llm.calls if c.get("images")) == 4
-        assert stat.S_IMODE((settings.daten_dir / "nachtschicht" / f"{ns['id']}.json").stat().st_mode) == 0o600
+        assert mode_is(settings.daten_dir / "nachtschicht" / f"{ns['id']}.json", 0o600)
         # saw the overview
         r = client.patch(f"/api/nachtschicht/{ns['id']}", json={"gesehen": True})
         assert r.json()["gesehen"] is True

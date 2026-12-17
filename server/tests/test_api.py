@@ -165,14 +165,9 @@ def test_cancel_running_job_via_api(client, fake_engine, settings):
     assert r.status_code == 200
     body = r.json()
     assert body["state"] == "abgebrochen" and body["phase"] is None and body["image_id"] is None
-    import os
+    from conftest import process_gone
 
-    try:
-        os.kill(pid, 0)
-        alive = True
-    except ProcessLookupError:
-        alive = False
-    assert not alive
+    assert process_gone(pid)
     status = client.get("/api/status").json()
     assert status["workbench"] == "frei" and status["queue"]["running"] is None
     assert list(settings.arbeit_dir.iterdir()) == []

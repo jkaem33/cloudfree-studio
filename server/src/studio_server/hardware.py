@@ -37,6 +37,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import platform_support
+
 log = logging.getLogger("studio.hardware")
 
 GiB = 1024**3
@@ -119,7 +121,9 @@ def _run(argv: list[str]) -> str | None:
     try:
         out = subprocess.run(
             argv, capture_output=True, text=True, timeout=PROBE_TIMEOUT, check=False,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+            # Windows: no console window flashes up for powershell/nvidia-smi
+            **platform_support.no_window_kwargs(),
         )
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -340,12 +344,69 @@ def parse_windows_gpus(text: str) -> list[Gpu]:
     return gpus
 
 
+# Display adapters in the registry: HardwareInformation.qwMemorySize is the real VRAM
+# (64-bit), where Win32_VideoController.AdapterRAM stops at 4 GB
+DISPLAY_CLASS_KEY = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+
+
+def _registry_vram() -> dict[str, int]:
+    """{DriverDesc: bytes} of the display adapters (Windows registry, read-only). Best effort."""
+    out: dict[str, int] = {}
+    try:
+        import winreg
+    except ImportError:
+        return out
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, DISPLAY_CLASS_KEY)  # type: ignore[attr-defined]
+    except OSError:
+        return out
+    with root:
+        for i in range(64):
+            try:
+                sub = winreg.EnumKey(root, i)  # type: ignore[attr-defined]
+            except OSError:
+                break
+            if not sub.isdigit():
+                continue
+            try:
+                with winreg.OpenKey(root, sub) as key:  # type: ignore[attr-defined]
+                    desc = winreg.QueryValueEx(key, "DriverDesc")[0]  # type: ignore[attr-defined]
+                    size = winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")[0]  # type: ignore[attr-defined]
+            except OSError:
+                continue
+            if isinstance(size, bytes):
+                size = int.from_bytes(size[:8], "little")
+            if isinstance(desc, str) and isinstance(size, int) and size > 0:
+                out[desc] = max(size, out.get(desc, 0))
+    return out
+
+
+def apply_registry_vram(gpus: list[Gpu], vram: dict[str, int]) -> list[Gpu]:
+    """Fill unknown VRAM (AdapterRAM capped at 4 GB) from the registry values, by adapter name."""
+    by_name = {k.strip().casefold(): v for k, v in vram.items()}
+    for g in gpus:
+        if g.vram_bytes is None:
+            g.vram_bytes = by_name.get(g.name.strip().casefold()) or None
+    return gpus
+
+
 def _windows_gpus(run: Runner) -> list[Gpu] | None:
     out = run([
         "powershell", "-NoProfile", "-NonInteractive", "-Command",
         "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion | ConvertTo-Json -Compress",
     ])
-    return parse_windows_gpus(out) if out else None
+    if not out:
+        return None
+    return apply_registry_vram(parse_windows_gpus(out), _registry_vram())
+
+
+def windows_version(version: str) -> str:
+    """platform.version() "10.0.22631" -> "11 (22631)"; builds from 22000 on are Windows 11."""
+    parts = version.split(".")
+    build = _int(parts[2]) if len(parts) >= 3 else None
+    if build is None:
+        return version
+    return f"{'11' if build >= 22000 else '10'} ({build})"
 
 
 def _vulkan_present(os_name: str) -> bool:
@@ -371,6 +432,8 @@ def probe(run: Runner = _run, system: str | None = None, machine: str | None = N
         # A Python under Rosetta reports x86_64: ask the kernel what the chip is
         if _int(run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"])) == 1:
             arch = "arm64"
+    elif os_name == "windows":
+        version = windows_version(platform.version() or "") if system is None else (platform.release() or "")
     else:
         version = platform.release() or ""
     ram = _ram_bytes(os_name, run)
@@ -505,10 +568,25 @@ def model_fit(size_bytes: int, hw: Hardware, fmt: str = "gguf") -> dict[str, Any
 
 
 def _driver_major(driver: str | None) -> int | None:
+    """NVIDIA driver major version (566 for "566.36").
+
+    Without nvidia-smi, Windows reports the driver as "32.0.15.6636" (Win32_VideoController):
+    the last five digits of the two last parts are the NVIDIA version 566.36.
+    """
     if not driver:
         return None
+    win = re.fullmatch(r"\s*\d+\.\d+\.(\d+)\.(\d+)\s*", driver)
+    if win:
+        digits = win.group(1) + win.group(2).zfill(4)
+        if len(digits) >= 5:
+            return int(digits[-5:-2])
     m = re.match(r"(\d+)", driver)
     return int(m.group(1)) if m else None
+
+
+def nvidia_driver_major(hw: Hardware) -> int:
+    """Highest NVIDIA driver major version from nvidia-smi (e.g. 572), 0 without NVIDIA."""
+    return max((_driver_major(g.driver) or 0 for g in hw.nvidia), default=0)
 
 
 def llama_build(hw: Hardware) -> dict[str, Any]:

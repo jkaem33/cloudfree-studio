@@ -84,8 +84,9 @@ def test_feature_errors_in_request_language(en_client):
 
 
 def test_queue_pause_reason_in_both_languages(en_client):
-    en_client.post("/api/jobs", json={"prompt": "a cat"})
+    # Pause first: otherwise a fast tick can start the job before the pause (flaky on slow runners)
     en_client.patch("/api/warteschlange", json={"pausiert": True})
+    en_client.post("/api/jobs", json={"prompt": "a cat"})
     holds = [j.get("hold") for j in en_client.get("/api/jobs").json() if j["state"] == "wartet"]
     assert holds and holds[0].startswith("Paused: you stopped the queue.")
     en_client.patch("/api/warteschlange", json={"pausiert": False})

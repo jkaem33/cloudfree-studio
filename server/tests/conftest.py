@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import threading
 import time
@@ -20,6 +21,42 @@ from studio_server.engine import REQUIRED_MODELS, SQLITE_MAGIC, Engine
 from studio_server.llm import Chunk
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-data"
+
+# ---- Portability (the suite runs on macOS, Linux and Windows in CI) -------------------------------
+POSIX = os.name == "posix"
+# Tests that need POSIX itself: signals, sessions, `#!` scripts started directly, chmod bits
+posix_only = pytest.mark.skipif(not POSIX, reason="POSIX only (signals, sessions, #! scripts or chmod bits)")
+# The MLX helper processes (helper, dictation, embeddings) talk over pipes with select(), which
+# Windows has only for sockets; they run only on a Mac (platform_support.mlx_supported)
+helper_pipes = pytest.mark.skipif(not POSIX, reason="MLX helper protocol: select() on pipes, POSIX only (Mac feature)")
+
+
+def process_gone(pid: int) -> bool:
+    """The process `pid` has ended.
+
+    POSIX: `os.kill(pid, 0)` as always. Windows: never `os.kill(pid, 0)`, there signal 0 is
+    CTRL_C_EVENT and would hit the whole console (pytest included).
+    """
+    if POSIX:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+    from studio_server import platform_support
+
+    return not platform_support.pid_alive(pid)
+
+
+def mode_is(path: Path | str, mode: int) -> bool:
+    """POSIX permission bits of `path` are exactly `mode`.
+
+    Windows has no POSIX permission bits (st_mode only knows read-only; the NTFS ACLs of the
+    profile folder protect the files), so there the check is True.
+    """
+    if not POSIX:
+        return True
+    return stat.S_IMODE(os.stat(path).st_mode) == mode
 
 
 @pytest.fixture
@@ -100,7 +137,7 @@ def arg(name, default=None):
 record = {{
     "argv": argv,
     "pid": os.getpid(),
-    "own_session": os.getsid(0) == os.getpid(),
+    "own_session": os.getsid(0) == os.getpid() if hasattr(os, "getsid") else None,
     "cwd": os.getcwd(),
     "env": sorted(os.environ),
 }}
@@ -251,10 +288,25 @@ class FakeEngine:
         )
 
 
+# Windows cannot start the `#!` script itself: Python runs it, with the Windows basics in the
+# environment that the Draw Things engine (macOS only) does not keep
+_WINDOWS_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA",
+                "PYTHONUTF8")
+
+
 class LoggingEngine(Engine):
     def __init__(self, log: list[str], **kw: Any) -> None:
         super().__init__(**kw)
         self.log = log
+
+    if sys.platform == "win32":
+        def build_command(self, **kw):
+            return [sys.executable, *super().build_command(**kw)]
+
+        def environment(self) -> dict[str, str]:
+            env = super().environment()
+            env.update({k: v for k, v in os.environ.items() if k.upper() in _WINDOWS_ENV})
+            return env
 
     async def _run(self, *args, **kwargs):
         self.log.append("engine.run")

@@ -5,9 +5,33 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from . import platform_support
+
+
+# Windows: a virus scanner or the search indexer can hold the target for a moment;
+# os.replace then fails with PermissionError. Retry a few times before giving up.
+REPLACE_RETRIES = 5
+REPLACE_RETRY_SECONDS = 0.05
+
+
+def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+    """os.replace; on Windows retried up to 5 times (50 ms apart) on PermissionError."""
+    if not platform_support.IS_WINDOWS:
+        os.replace(src, dst)
+        return
+    for attempt in range(REPLACE_RETRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == REPLACE_RETRIES - 1:
+                raise
+            time.sleep(REPLACE_RETRY_SECONDS)
 
 
 def now_iso() -> str:
@@ -36,7 +60,7 @@ def write_json(path: Path, data: Any, mode: int | None = None) -> None:
             os.fsync(f.fileno())
         if mode is not None:
             os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -55,7 +79,7 @@ def write_private_text(path: Path, text: str) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

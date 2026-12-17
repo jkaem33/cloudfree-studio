@@ -16,6 +16,11 @@ for the image queue (battery pause, space, memory guard, render later) live in
 - Render later: a final with `spaeter` runs only when nothing else waits, the Mac is
   on power (with "nacht" also between 22:00 and 7:00) and the cool-down pause since
   the last engine run is over.
+
+Windows and Linux (2.0): power, memory and keep-awake come from `platform_support`
+(`/sys/class/power_supply`, `/proc/meminfo` + PSI, `systemd-inhibit`;
+GetSystemPowerStatus, GlobalMemoryStatusEx, SetThreadExecutionState). The macOS
+code below is unchanged; the dicts have the same keys and German values.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import i18n
+from . import i18n, platform_support
 from .i18n import msg
 
 i18n.register({
@@ -136,6 +141,9 @@ def read_engine_check_lock(path: Path) -> int | None:
         return None
     if pid <= 0:
         return None
+    if platform_support.IS_WINDOWS:
+        # os.kill(pid, 0) would send CTRL_C_EVENT on Windows
+        return pid if platform_support.pid_alive(pid) else None
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -189,6 +197,8 @@ def parse_pmset(text: str | None) -> dict[str, Any]:
 
 
 def read_power() -> dict[str, Any]:
+    if not platform_support.IS_MACOS:
+        return platform_support.read_power()
     return parse_pmset(_run([str(PMSET), "-g", "batt"]))
 
 
@@ -226,6 +236,8 @@ def available_bytes(pages: dict[str, int]) -> int | None:
 
 
 def read_memory() -> dict[str, Any]:
+    if not platform_support.IS_MACOS:
+        return platform_support.read_memory()
     pages = parse_vm_stat(_run([str(VM_STAT)]))
     level_raw = _run([str(SYSCTL), "-n", "kern.memorystatus_vm_pressure_level"])
     try:
@@ -276,16 +288,36 @@ def folder_size(path: Path) -> int:
 
 # ---- Keep awake ----------------------------------------------------------------
 class KeepAwake:
-    """`caffeinate -i` for engine runs and chat answers (without sudo)."""
+    """`caffeinate -i` for engine runs and chat answers (without sudo).
+
+    Windows and Linux: the handles of `platform_support.keep_awake_for_pid`
+    (SetThreadExecutionState, systemd-inhibit). An explicitly given program other than
+    /usr/bin/caffeinate is started the caffeinate way on every system (tests).
+    """
 
     def __init__(self, binary: Path | None = CAFFEINATE, enabled: bool = True) -> None:
         self.binary = Path(binary) if binary else None
-        self.enabled = enabled and self.binary is not None and self.binary.is_file()
-        self._procs: list[tuple[subprocess.Popen, str]] = []
+        custom = self.binary is not None and self.binary != CAFFEINATE
+        # "caffeinate" | "windows" | "systemd-inhibit" | None
+        self.method = (
+            "caffeinate" if platform_support.IS_MACOS or custom else platform_support.keep_awake_method()
+        )
+        if self.method == "caffeinate":
+            self.enabled = enabled and self.binary is not None and self.binary.is_file()
+        else:
+            self.enabled = enabled and self.method is not None
+        self._procs: list[tuple[Any, str]] = []
 
-    def _spawn(self, pid: int, reason: str) -> subprocess.Popen | None:
+    def _spawn(self, pid: int, reason: str) -> Any:
         if not self.enabled:
             return None
+        if self.method != "caffeinate":
+            handle = platform_support.keep_awake_for_pid(pid, reason)
+            if handle is None:
+                log.warning("Could not keep the computer awake (%s)", self.method)
+                return None
+            self._procs.append((handle, reason))
+            return handle
         try:
             proc = subprocess.Popen(
                 [str(self.binary), "-i", "-w", str(int(pid))],
@@ -301,12 +333,20 @@ class KeepAwake:
         self._procs.append((proc, reason))
         return proc
 
-    def for_pid(self, pid: int, reason: str = "bild") -> subprocess.Popen | None:
+    def for_pid(self, pid: int, reason: str = "bild") -> Any:
         """Keep awake while the process `pid` runs (ends by itself)."""
         return self._spawn(pid, reason)
 
-    def release(self, proc: subprocess.Popen | None) -> None:
+    def release(self, proc: Any) -> None:
+        """End a keep-awake: a caffeinate Popen or a platform_support handle."""
         if proc is None:
+            return
+        if not isinstance(proc, subprocess.Popen):
+            try:
+                proc.release()
+            except Exception:  # noqa: BLE001
+                log.debug("Keep-awake handle could not be released", exc_info=True)
+            self._procs = [(p, r) for p, r in self._procs if p is not proc]
             return
         if proc.poll() is None:
             try:
@@ -333,7 +373,7 @@ class KeepAwake:
         return [r for _p, r in self._procs]
 
     def view(self) -> dict[str, Any]:
-        return {"available": self.enabled, "active": self.active()}
+        return {"available": self.enabled, "active": self.active(), "method": self.method}
 
     def stop_all(self) -> None:
         for proc, _r in list(self._procs):
@@ -509,14 +549,21 @@ class Betrieb:
         self.last_engine_end = self.clock()
 
     # ---- Memory guard ---------------------------------------------------------------
-    def memory_gate(self, preset: str) -> tuple[str, str] | None:
-        """Measure afresh: is enough memory free for the image engine?"""
+    def memory_gate(self, preset: str, needed: int | None = None) -> tuple[str, str] | None:
+        """Measure afresh: is enough memory free for the image engine?
+
+        `needed` (bytes) overrides the value of the preset (an engine that knows its
+        model's size, e.g. stable-diffusion.cpp).
+        """
         if self.memory_reader:
             try:
                 self.memory = self.memory_reader()
             except Exception:  # noqa: BLE001
                 return None
-        need = self.memory_needed.get(preset, max(self.memory_needed.values(), default=0))
+        if needed is not None:
+            need = needed
+        else:
+            need = self.memory_needed.get(preset, max(self.memory_needed.values(), default=0))
         free = self.memory.get("available")
         if self.memory.get("pressure") == "kritisch":
             return ("speicher", msg("betrieb.memory_critical"))

@@ -32,7 +32,7 @@ from studio_server.llm import (
     sampling_for,
 )
 
-from conftest import read_sse, wait_for
+from conftest import read_sse, wait_for, helper_pipes
 
 
 def open_client(app):
@@ -372,7 +372,8 @@ class _Tok:
 
 
 def test_mlx_backend_appends_raw_tokens_when_the_key_matches(monkeypatch):
-    import mlx_lm
+    # mlx-lm is installed only on a Mac with Apple silicon (pyproject markers)
+    mlx_lm = pytest.importorskip("mlx_lm", reason="mlx-lm exists only on macOS arm64")
     import mlx_lm.models.cache as cache_mod
 
     calls = []
@@ -552,6 +553,7 @@ FAKE_WORKER = textwrap.dedent(
 )
 
 
+@helper_pipes
 def test_subprocess_helper_speaks_json_lines(tmp_path):
     script = tmp_path / "worker.py"
     script.write_text(FAKE_WORKER)
@@ -566,6 +568,7 @@ def test_subprocess_helper_speaks_json_lines(tmp_path):
     assert helper.loaded is False and proc.poll() is not None
 
 
+@helper_pipes
 def test_real_worker_reports_missing_model_without_loading(tmp_path):
     helper = SubprocessHelper(tmp_path / "fehlt")
     with pytest.raises(HelperError, match="fehlt"):

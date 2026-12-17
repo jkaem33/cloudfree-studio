@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import socket
 
-from . import i18n
+from . import i18n, platform_support
 from .i18n import msg
 
 # Force offline mode before any module loads huggingface_hub/transformers: these
@@ -45,7 +45,8 @@ def loopback_sockets(host: str, port: int) -> list[socket.socket]:
     for i, (family, addr) in enumerate(targets):
         s = socket.socket(family, socket.SOCK_STREAM)
         try:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # POSIX: SO_REUSEADDR; Windows: SO_EXCLUSIVEADDRUSE (no second server on the same port)
+            platform_support.configure_listen_socket(s)
             if family == socket.AF_INET6:
                 s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
             s.bind((addr, port))
@@ -66,36 +67,19 @@ def loopback_sockets(host: str, port: int) -> list[socket.socket]:
 _INSTANCE_LOCK: int | None = None
 
 
-class AlreadyRunning(Exception):
-    pass
+# One class for both: `from studio_server import AlreadyRunning` keeps working
+AlreadyRunning = platform_support.AlreadyRunning
 
 
 def acquire_instance_lock(lock_file) -> int:
-    """Exclusive lock per STUDIO_HOME (flock on data/studio.lock).
+    """Exclusive lock per STUDIO_HOME (flock on data/studio.lock; Windows: msvcrt lock).
 
     A second Studio with the same data folder (even on another port) would, at
     start, stop the image engine of the first one, empty its work folder and mark
     its half-written answers as interrupted. The lock holds as long as the process
     lives and goes away with it (also on kill -9).
     """
-    import fcntl
-    from pathlib import Path
-
-    path = Path(lock_file)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        try:
-            other = os.pread(fd, 32, 0).decode("ascii", "replace").strip()
-        except OSError:
-            other = ""
-        os.close(fd)
-        raise AlreadyRunning(other) from None
-    os.ftruncate(fd, 0)
-    os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
-    return fd
+    return platform_support.lock_instance(lock_file)
 
 
 def port_answers(port: int, timeout: float = 0.5) -> bool:
@@ -172,6 +156,53 @@ i18n.register({
         "de": "                Chat funktioniert, Bildaufträge warten, bis die Engine bereit ist.",
     },
     "startup.stopped": {"en": "\n  Cloudfree Studio stopped.", "de": "\n  Cloudfree Studio beendet."},
+    # Platform support (2.0): features that need a Mac with Apple silicon
+    "platform.mlx_mac_only": {
+        "en": "This model is in MLX format and runs only on a Mac with Apple silicon. Choose a GGUF model in Settings › Models.",
+        "de": "Dieses Modell ist im MLX-Format und läuft nur auf einem Mac mit Apple silicon. Wähl unter Einstellungen › Modelle ein GGUF-Modell.",
+    },
+    "platform.dictation_mac_only": {
+        "en": "Dictation needs a Mac with Apple silicon in this version.",
+        "de": "Diktieren braucht in dieser Version einen Mac mit Apple silicon.",
+    },
+    "platform.mac_only": {
+        "en": "Needs a Mac with Apple silicon in this version.",
+        "de": "Braucht in dieser Version einen Mac mit Apple silicon.",
+    },
+    "platform.not_supported": {
+        "en": "Not available on this computer in this version.",
+        "de": "Auf diesem Computer in dieser Version nicht verfügbar.",
+    },
+    # Feature report in /api/status (features.*.detail)
+    "features.chat_model_missing": {
+        "en": "No chat model installed yet. Add one in Settings › Models.",
+        "de": "Noch kein Chat-Modell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+    },
+    "features.engine_missing": {
+        "en": "The image engine is not installed yet. Add it in Settings › Models.",
+        "de": "Die Bild-Engine ist noch nicht installiert. Füg sie unter Einstellungen › Modelle hinzu.",
+    },
+    "features.model_missing": {
+        "en": "No model installed for this yet. Add one in Settings › Models.",
+        "de": "Dafür ist noch kein Modell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+    },
+    "features.knowledge_engine_missing": {
+        "en": "Knowledge needs the llama.cpp engine. Add it in Settings › Models.",
+        "de": "Wissen braucht die llama.cpp-Engine. Füg sie unter Einstellungen › Modelle hinzu.",
+    },
+    "features.images_platform": {
+        "en": "Images are not available on this computer in this version (no image engine for this processor).",
+        "de": "Bilder gibt es auf diesem Computer in dieser Version nicht (keine Bild-Engine für diesen Prozessor).",
+    },
+    # Desktop shell (Windows/Linux): POST /api/app/shutdown
+    "shutdown.forbidden": {
+        "en": "Not allowed: only the Cloudfree Studio app may stop the server.",
+        "de": "Nicht erlaubt: Nur die Cloudfree-Studio-App darf den Server beenden.",
+    },
+    "shutdown.requested": {
+        "en": "\n  Stopping: the Cloudfree Studio app asked to quit.",
+        "de": "\n  Wird beendet: Die Cloudfree-Studio-App hat ums Beenden gebeten.",
+    },
 })
 
 
@@ -187,6 +218,11 @@ def main() -> None:
     from .logs import reattach_uvicorn, setup_logging
     from .security import BindError, check_bind_host
 
+    # Windows consoles: UTF-8 output (German texts, paths); a no-op elsewhere
+    platform_support.ensure_utf8_stdio()
+    # Desktop shell (Windows/Linux): token for POST /api/app/shutdown, removed from the
+    # environment before any child process starts
+    shutdown_token = platform_support.take_shutdown_token()
     settings = load_settings()
     # Terminal output follows the stored UI language (English until the person picks German)
     lang = read_language(settings.settings_file)
@@ -225,7 +261,7 @@ def main() -> None:
 
     # Rotating log file data/logs/studio.log (no secrets, no prompts)
     log_file = setup_logging(settings.logs_dir)
-    app = create_app(settings)
+    app = create_app(settings, shutdown_token=shutdown_token)
     studio = app.state.studio
 
     print(flush=True)
@@ -266,8 +302,13 @@ def main() -> None:
     logging.getLogger("studio").info(
         "Cloudfree Studio started (port %s, layout %s, image engine %s)", port, settings.layout, studio.engine.version
     )
+    # One process, no workers and no reload: on Windows the default Proactor event
+    # loop stays in place (asyncio subprocesses for the image engine need it).
+    server = uvicorn.Server(config)
+    # POST /api/app/shutdown (desktop shell) ends the server like Ctrl+C: graceful lifespan stop
+    platform_support.set_shutdown_handler(lambda: setattr(server, "should_exit", True))
     try:
-        uvicorn.Server(config).run(sockets=sockets)
+        server.run(sockets=sockets)
     except KeyboardInterrupt:
         # On Ctrl+C uvicorn first shuts down cleanly and then raises the signal again;
         # that is a normal end, not an error, so exit without a traceback.

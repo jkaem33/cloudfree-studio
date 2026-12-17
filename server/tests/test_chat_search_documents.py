@@ -21,7 +21,7 @@ from studio_server.documents import (
 from studio_server.export import chat_markdown
 from studio_server.security import body_limit
 
-from conftest import read_sse
+from conftest import read_sse, mode_is
 
 
 def make_pdf(pages: list[str], *, encrypt: bool = False) -> bytes:
@@ -256,7 +256,7 @@ def test_store_is_private_and_prunes_old_uploads(tmp_path):
     store = DocumentStore(tmp_path / "dokumente")
     doc = store.add("a.txt", b"Hallo")
     path = tmp_path / "dokumente" / f"{doc['id']}.json"
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert mode_is(path, 0o600)
     assert store.get(doc["id"])["pages"][0]["text"] == "Hallo"
     assert store.get("../../etc") is None
     old = time.time() - documents.STAGING_MAX_AGE - 10

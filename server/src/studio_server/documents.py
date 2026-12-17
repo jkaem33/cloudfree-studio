@@ -36,7 +36,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from . import i18n
+from . import i18n, platform_support
 from .i18n import msg
 from .storage import now_iso, write_json
 
@@ -316,6 +316,8 @@ async def extract_isolated(
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
+        "-X",
+        "utf8",
         "-m",
         "studio_server.documents",
         str(int(timeout) + 5),
@@ -324,6 +326,7 @@ async def extract_isolated(
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        **platform_support.no_window_kwargs(),
     )
     try:
         header = json.dumps({"name": name}).encode("utf-8") + b"\n"
@@ -380,8 +383,10 @@ def _child_main(argv: list[str]) -> int:
             payload = {"error": {"status": exc.status, "detail": exc.detail, "key": exc.key}}
         except Exception:  # noqa: BLE001
             payload = {"error": {"status": 422, "detail": msg("docs.broken_pdf"), "key": "docs.broken_pdf"}}
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False))
-    sys.stdout.flush()
+    # Bytes, not text: with -I the child ignores PYTHONUTF8, and on Windows a text stdout
+    # would use the ANSI code page while the parent decodes UTF-8.
+    sys.stdout.buffer.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    sys.stdout.buffer.flush()
     return 0
 
 

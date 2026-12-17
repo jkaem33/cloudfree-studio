@@ -55,7 +55,7 @@ from typing import Any, Callable, Iterator
 
 import httpx
 
-from . import i18n
+from . import i18n, platform_support
 from .i18n import msg
 from .llm import CONTEXT_LIMIT, DEFAULT_PROFILE, PRESENCE_CONTEXT, CacheUse, Chunk, sampling_for
 
@@ -221,12 +221,62 @@ def free_port(host: str = HOST) -> int:
         return int(s.getsockname()[1])
 
 
+# CUDA runtime libraries of the cudart-* archives (Linux tarballs unpack into a sibling folder)
+_CUDA_RUNTIME = {"linux": "libcudart.so*", "windows": "cudart64_*.dll"}
+
+
+def _cuda_runtime_dirs(binary: Path) -> list[Path]:
+    """Folders with the CUDA runtime next to the llama.cpp build of `binary`.
+
+    The version folder (`<engine>/llama.cpp/<build>/`) holds the unpacked release
+    archive and, for CUDA builds, the cudart archive; their folders are siblings
+    (`llama-b13368/` and `cudart-llama-b13368-bin-ubuntu-cuda-12.8-x64/`). Searched at
+    most two levels below the version folder; stat only.
+    """
+    pattern = _CUDA_RUNTIME.get(platform_support.os_name())
+    if pattern is None:
+        return []
+    folder = binary.parent
+    root = folder
+    for _ in range(3):  # up to the version folder (child of .../llama.cpp)
+        if root.parent.name == ENGINE_SUBDIR or root.parent == root:
+            break
+        root = root.parent
+    if root.parent.name != ENGINE_SUBDIR:
+        root = folder.parent  # explicit binary outside the engine folder: its neighbors only
+    found: list[Path] = []
+    try:
+        candidates = [root, *(c for c in sorted(root.iterdir()) if c.is_dir())]
+        for c in list(candidates[1:]):
+            candidates.extend(g for g in sorted(c.iterdir()) if g.is_dir())
+    except OSError:
+        return []
+    for c in candidates:
+        if c == folder:
+            continue
+        try:
+            if any(True for _ in c.glob(pattern)):
+                found.append(c)
+        except OSError:
+            continue
+    return found
+
+
 def child_env(binary: Path, api_key: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}
     if sys.platform.startswith("linux"):
         # Release archives ship libllama.so / libggml*.so next to the binary
         libdir = str(binary.parent)
+        extra = [str(d) for d in _cuda_runtime_dirs(binary)]
+        libdir = os.pathsep.join([libdir, *extra])
         env["LD_LIBRARY_PATH"] = libdir + (os.pathsep + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    elif platform_support.IS_WINDOWS:
+        # ggml backend DLLs and the CUDA runtime (cudart-*.zip) sit next to llama-server.exe;
+        # the application folder is searched anyway, PATH also covers DLLs loaded later
+        first = [str(binary.parent), *(str(d) for d in _cuda_runtime_dirs(binary))]
+        path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+        rest = env.get(path_key, "")
+        env[path_key] = os.pathsep.join([*first, *([rest] if rest else [])])
     env["LLAMA_API_KEY"] = api_key
     # Belt and braces next to --offline: no Hugging Face downloads, no telemetry
     env["HF_HUB_OFFLINE"] = "1"
@@ -237,13 +287,8 @@ def child_env(binary: Path, api_key: str) -> dict[str, str]:
 def _alive_pid(pid: int) -> bool:
     if pid <= 1:
         return False
-    if sys.platform == "win32":
-        try:
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
-                                 timeout=5, check=False)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return str(pid) in out.stdout
+    if platform_support.IS_WINDOWS:
+        return platform_support.pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -254,8 +299,9 @@ def _alive_pid(pid: int) -> bool:
 
 
 def _ps(pid: int, field_name: str) -> str:
-    if sys.platform == "win32":
-        return ""
+    if platform_support.IS_WINDOWS:
+        # lstart = creation time, comm = full image path (no ps on Windows)
+        return platform_support.process_identity(pid).get(field_name, "")
     try:
         out = subprocess.run(["ps", "-o", f"{field_name}=", "-p", str(pid)], capture_output=True, text=True,
                              timeout=3, check=False)
@@ -274,26 +320,25 @@ def _terminate(proc: subprocess.Popen, grace: float = STOP_GRACE_SECONDS) -> Non
     """SIGTERM to the process group, SIGKILL after `grace` seconds; waits for the end."""
     if proc.poll() is not None:
         return
-    if sys.platform == "win32":
+    if platform_support.IS_WINDOWS:
+        # taskkill /T /F (the whole tree), then kill(); never SIGINT/CTRL_C on Windows
+        if not platform_support.terminate_tree(proc, grace, kill_wait=5.0):
+            log.error("llama-server (PID %s) survived taskkill", proc.pid)
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
         proc.terminate()
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            proc.terminate()
     try:
         proc.wait(grace)
         return
     except subprocess.TimeoutExpired:
         pass
     log.warning("llama-server (PID %s) did not stop within %.0f s, killing it", proc.pid, grace)
-    if sys.platform == "win32":
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
         proc.kill()
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            proc.kill()
     try:
         proc.wait(5)
     except subprocess.TimeoutExpired:
@@ -444,13 +489,8 @@ class LlamaCppBackend:
         self._api_key = secrets.token_urlsafe(32)
         self._tail.clear()
         argv = self.command(model, port, mmproj)
-        kwargs: dict[str, Any] = {}
-        if sys.platform == "win32":
-            kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
-                subprocess, "CREATE_NO_WINDOW", 0
-            )
-        else:
-            kwargs["start_new_session"] = True
+        # POSIX: own session; Windows: own process group, no console window
+        kwargs: dict[str, Any] = platform_support.popen_group_kwargs()
         log.info("Starting llama-server on %s:%s with %s", HOST, port, model.name)
         self.proc = subprocess.Popen(
             argv,
@@ -462,6 +502,8 @@ class LlamaCppBackend:
             **kwargs,
         )
         self.port = port
+        # Windows: dies with the server even after a hard crash (job object); POSIX: no-op
+        platform_support.kill_with_parent(self.proc)
         with _OWN_PIDS_LOCK:
             _OWN_PIDS.add(self.proc.pid)
         self._record_pid(self.proc.pid)
@@ -635,6 +677,12 @@ class LlamaCppBackend:
         if own:
             return False  # a live server of this Studio (another backend), not an orphan
         killed = False
+        if platform_support.IS_WINDOWS:
+            if isinstance(pid, int) and _alive_pid(pid) and platform_support.same_process(pid, data, SERVER_NAME):
+                log.warning("Stopping an orphaned llama-server (PID %s)", pid)
+                killed = platform_support.terminate_tree(pid, self.stop_grace)
+            path.unlink(missing_ok=True)
+            return killed
         if isinstance(pid, int) and _alive_pid(pid):
             lstart = _ps(pid, "lstart")
             comm = _ps(pid, "comm")

@@ -17,7 +17,7 @@ from studio_server.chat_context import SystemPromptStore
 from studio_server.documents import DocumentError, DocumentStore, extract_isolated
 from studio_server.helper import HELPER_MEMORY_BYTES, TITLE_MEMORY_BYTES
 
-from conftest import quiet_betrieb, read_sse, wait_for
+from conftest import quiet_betrieb, read_sse, wait_for, mode_is
 from test_chat_basics import FakeHelper
 from test_chat_search_documents import make_pdf
 
@@ -162,14 +162,14 @@ def test_system_prompt_file_is_private(tmp_path):
     path = tmp_path / "daten" / "grundanweisung.md"
     store = SystemPromptStore(path)
     store.ensure()
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert mode_is(path, 0o600)
     store.write("Ich heiße Test und wohne in Hamburg.")
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert mode_is(path, 0o600)
     assert "Hamburg" in path.read_text()
     # an older file with 0644 becomes private at startup
     path.chmod(0o644)
     store.ensure()
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert mode_is(path, 0o600)
     assert not list(path.parent.glob(".*tmp"))
 
 
@@ -228,6 +228,30 @@ def test_pdf_errors_from_the_child_keep_their_german_reason():
     assert "Passwort" in err.value.detail
 
 
+def test_pdf_child_writes_utf8_whatever_the_locale():
+    """The child runs with -I (PYTHONUTF8 ignored); on Windows stdout would be cp1252.
+
+    A Latin-1 locale stands in for that: the JSON must still be UTF-8 bytes.
+    """
+    import json
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LC_") and k not in ("LANG", "PYTHONUTF8", "PYTHONIOENCODING")}
+    env.update({"LC_ALL": "de_DE.ISO8859-1", "LANG": "de_DE.ISO8859-1"})
+    pdf = make_pdf(["Kaution: 1.500 € fällig"])
+    for data in (b'{"name": "x.pdf"}\n%PDF-1.4 kaputt', b'{"name": "m.pdf"}\n' + pdf):
+        out = subprocess.run(
+            [sys.executable, "-I", "-m", "studio_server.documents", "20", "1000", "de"],
+            input=data, capture_output=True, env=env, timeout=60, check=True,
+        ).stdout
+        payload = json.loads(out.decode("utf-8"))
+        if "error" in payload:
+            assert "ließ" in payload["error"]["detail"]
+        else:
+            assert "fällig" in payload["doc"]["pages"][0]["text"]
+
+
 def test_upload_timeout_leaves_nothing_in_the_staging(make_app, settings, monkeypatch):
     from studio_server import app as app_module
 
@@ -244,4 +268,4 @@ def test_document_store_save_writes_private_file(tmp_path):
     store = DocumentStore(tmp_path / "d")
     doc = store.save(documents.extract("a.md", b"# Titel"))
     path = tmp_path / "d" / f"{doc['id']}.json"
-    assert path.stat().st_mode & 0o777 == 0o600 and store.get(doc["id"])["name"] == "a.md"
+    assert mode_is(path, 0o600) and store.get(doc["id"])["name"] == "a.md"

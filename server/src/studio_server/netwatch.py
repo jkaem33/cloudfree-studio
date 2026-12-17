@@ -17,6 +17,9 @@ The result per kind (last render, last chat answer) shows in the UI as the check
 "no network traffic"; `downloads` counts the samples that saw a started download.
 It is a sample, not a packet filter: a very short connection between two samples
 would go unnoticed.
+
+Linux: `lsof` if installed (else the check reports "not available"). Windows:
+`netstat -ano` (no process groups there: the engine's PID itself is sampled).
 """
 
 from __future__ import annotations
@@ -32,6 +35,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+
+from . import platform_support
 
 log = logging.getLogger("studio.netwatch")
 
@@ -135,6 +140,8 @@ def classify(sockets: list[Socket]) -> list[Finding]:
 
 
 def _group_members(pgid: int) -> list[int]:
+    if platform_support.IS_WINDOWS:
+        return [pgid]  # no process groups; sd-cli/llama-server are single processes
     try:
         out = subprocess.run(
             [PS, "-A", "-o", "pid=,pgid="], capture_output=True, text=True, timeout=5, check=False
@@ -152,12 +159,19 @@ def _group_members(pgid: int) -> list[int]:
     return members or [pgid]
 
 
+def _lsof_binary() -> str:
+    """/usr/sbin/lsof on macOS; on Linux wherever it is installed (/usr/bin/lsof)."""
+    if os.access(LSOF, os.X_OK):
+        return LSOF
+    return shutil.which("lsof") or LSOF
+
+
 def lsof_sampler(pids: list[int]) -> list[Socket]:
     """Network sockets of these processes (empty if none has one)."""
     if not pids:
         return []
     proc = subprocess.run(
-        [LSOF, "-nP", "-a", "-i", "-p", ",".join(str(p) for p in sorted(set(pids))), "-F", "pcPnT"],
+        [_lsof_binary(), "-nP", "-a", "-i", "-p", ",".join(str(p) for p in sorted(set(pids))), "-F", "pcPnT"],
         capture_output=True,
         text=True,
         timeout=10,
@@ -169,6 +183,67 @@ def lsof_sampler(pids: list[int]) -> list[Socket]:
 
 def lsof_available() -> bool:
     return os.access(LSOF, os.X_OK) or shutil.which("lsof") is not None
+
+
+# ---- Windows: netstat -ano ------------------------------------------------------------
+_NO_PEER = {"0.0.0.0:0", "[::]:0", "*:*", "[::]:*", "0.0.0.0:*"}
+
+
+def parse_netstat(text: str, pids: set[int] | None = None) -> list[Socket]:
+    """Read `netstat -ano` (Windows). State names are localized, so only addresses count.
+
+    TCP/UDP lines: proto, local, foreign, [state], PID. A foreign address of 0.0.0.0:0,
+    [::]:0 or *:* means no peer (listening or bound); then the name is the local
+    address, else "local->foreign" like lsof.
+    """
+    sockets: list[Socket] = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or parts[0].upper() not in ("TCP", "UDP"):
+            continue
+        try:
+            pid = int(parts[-1])
+        except ValueError:
+            continue
+        if pids is not None and pid not in pids:
+            continue
+        proto, local, foreign = parts[0].upper(), parts[1], parts[2]
+        state = parts[3] if len(parts) >= 5 else None
+        name = local if foreign in _NO_PEER else f"{local}->{foreign}"
+        sockets.append(Socket(pid=pid, command=str(pid), protocol=proto, name=name, state=state))
+    return sockets
+
+
+def _netstat_binary() -> str:
+    root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    return str(Path(root) / "System32" / "NETSTAT.EXE")
+
+
+def netstat_sampler(pids: list[int]) -> list[Socket]:
+    """Network sockets of these processes via `netstat -ano` (Windows)."""
+    if not pids:
+        return []
+    proc = subprocess.run(
+        [_netstat_binary(), "-ano"],
+        capture_output=True,
+        timeout=15,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        **platform_support.no_window_kwargs(),
+    )
+    # Addresses and numbers are ASCII; localized words do not matter
+    return parse_netstat(proc.stdout.decode("ascii", "replace"), {int(p) for p in pids})
+
+
+def netstat_available() -> bool:
+    return Path(_netstat_binary()).is_file() or shutil.which("netstat") is not None
+
+
+def default_method() -> str | None:
+    """"lsof" | "netstat" | None: how this system samples sockets."""
+    if platform_support.IS_WINDOWS:
+        return "netstat" if netstat_available() else None
+    return "lsof" if lsof_available() else None
 
 
 def _now_iso() -> str:
@@ -202,8 +277,10 @@ class NetWatch:
         self.holder_kind = holder_kind
         self.engine_pid_file = engine_pid_file
         self.own_pid = own_pid if own_pid is not None else os.getpid()
-        self.sampler = sampler or lsof_sampler
-        self.available = lsof_available() if available is None else available
+        method = default_method() if sampler is None else "custom"
+        self.method = method
+        self.sampler = sampler or (netstat_sampler if method == "netstat" else lsof_sampler)
+        self.available = (method is not None) if available is None else available
         self.interval = interval
         self.group_members = group_members
         self.clock = clock
@@ -323,4 +400,6 @@ class NetWatch:
             "download_active": bool(self._download_active()),
             "render": self.results.get("render"),
             "chat": self.results.get("chat"),
+            # "lsof" | "netstat" | None (custom sampler in tests: "custom")
+            "method": self.method if self.available else None,
         }

@@ -20,7 +20,7 @@ from studio_server import image_tools
 from studio_server.engine import SIZES, UPSCALERS, RunOptions, build_argv, offline_violation
 from studio_server.images import ImageStore
 
-from conftest import wait_for
+from conftest import wait_for, mode_is
 
 
 # ---- Helpers -------------------------------------------------------------------
@@ -301,8 +301,8 @@ def test_photo_upload_strips_exif_and_gps_and_rotates(client, settings):
     meta = r.json()
     assert (meta["width"], meta["height"]) == (200, 300)  # rotated according to EXIF
     stored = settings.daten_dir / "vorlagen" / f"{meta['id']}.png"
-    assert oct(stored.stat().st_mode & 0o777) == "0o600"
-    assert oct((settings.daten_dir / "vorlagen").stat().st_mode & 0o777) == "0o700"
+    assert mode_is(stored, 0o600)
+    assert mode_is(settings.daten_dir / "vorlagen", 0o700)
     data = stored.read_bytes()
     with Image.open(io.BytesIO(data)) as im:
         assert not im.getexif() and "exif" not in im.info

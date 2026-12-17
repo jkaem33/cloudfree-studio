@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import socket
-import stat
 import sys
 import time
 import zipfile
@@ -37,7 +36,7 @@ from studio_server.engine import (
 )
 from studio_server.logs import ErrorRing, RedactFilter, redact, setup_logging
 
-from conftest import AC_POWER, FAKE_ENGINE, quiet_betrieb, read_sse, wait_for
+from conftest import AC_POWER, FAKE_ENGINE, quiet_betrieb, read_sse, wait_for, mode_is, posix_only
 
 JOB = {"prompt": "a lighthouse at dusk", "preset": "entwurf", "width": 1216, "height": 896}
 BATTERY = {"source": "akku", "percent": 50, "charging": False, "has_battery": True}
@@ -173,6 +172,7 @@ def fake_caffeinate(tmp_path):
     return script, log
 
 
+@posix_only
 def test_keep_awake_for_pid_and_hold(fake_caffeinate):
     script, log = fake_caffeinate
     ka = KeepAwake(binary=script)
@@ -195,6 +195,7 @@ class RecordingKeepAwake(KeepAwake):
         return super()._spawn(pid, reason)
 
 
+@posix_only
 def test_engine_run_and_chat_keep_mac_awake(make_app, fake_caffeinate, fake_engine):
     script, log = fake_caffeinate
     fake_engine.configure(step_delay=0.02)
@@ -561,8 +562,8 @@ def test_setup_logging_writes_private_file_without_secrets(tmp_path):
             h.flush()
         text = path.read_text()
         assert "token=***" in text and "supergeheim99" not in text
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
-        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+        assert mode_is(path, 0o600)
+        assert mode_is(path.parent, 0o700)
         assert any(isinstance(f, RedactFilter) for h in root.handlers for f in h.filters)
     finally:
         for h in list(root.handlers):
@@ -654,6 +655,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+@posix_only
 def test_engine_check_reference_compare_and_release(tmp_path, fake_engine):
     home = make_engine_home(tmp_path, versions=("v1", "v2"))
     ref = home / "engine" / "referenz"

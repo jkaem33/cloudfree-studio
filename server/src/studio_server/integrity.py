@@ -73,7 +73,8 @@ def sha256_file(
     on_bytes: Callable[[int], None] | None = None,
 ) -> str:
     h = hashlib.sha256()
-    fd = os.open(path, os.O_RDONLY)
+    # O_BINARY (Windows): without it the C runtime reads in text mode (CRLF, ^Z = end) and the hash is wrong
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         if fcntl is not None and _F_NOCACHE is not None:
             try:

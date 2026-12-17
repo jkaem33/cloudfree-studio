@@ -101,7 +101,7 @@ class ChatImageStore:
         self._ensure()
         image_id = "cb-" + secrets.token_hex(8)
         target = self.root / f"{image_id}.jpg"
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(jpeg)
             f.flush()

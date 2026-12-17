@@ -184,7 +184,7 @@ def clean_work_dir(work_dir: Path) -> int:
 def _prepare_image(source: Path, target: Path) -> None:
     """Reduced JPEG copy without metadata (0600) for the model."""
     jpeg, _w, _h = image_tools.normalize_photo(source.read_bytes(), max_side=DESCRIBE_SIDE, out_format="JPEG")
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(jpeg)
 

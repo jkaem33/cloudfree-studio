@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
@@ -16,7 +15,7 @@ from studio_server import memory_usage
 from studio_server.engine import PHASE_SAMPLING, THERMAL_FACTOR, EngineProgress
 from studio_server.timing import Waerme
 
-from conftest import quiet_betrieb, wait_for
+from conftest import quiet_betrieb, wait_for, mode_is
 
 JOB = {"prompt": "a lighthouse at dawn", "preset": "entwurf", "width": 1216, "height": 896, "seed": 7}
 
@@ -76,7 +75,7 @@ def test_waerme_learns_only_from_long_runs(tmp_path):
     # final: long enough
     assert w.learn(first_rate=4.0, last_rate=7.2, sampling_seconds=230, steps=40)
     assert abs(w.factor - 1.8) < 1e-9 and w.runs == 1
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert mode_is(path, 0o600)
     assert w.learn(first_rate=4.0, last_rate=8.0, sampling_seconds=240, steps=40)
     assert 1.8 < w.factor < 2.0
     again = Waerme(path, THERMAL_FACTOR)
@@ -247,7 +246,7 @@ def test_settings_defaults_and_changes(make_app, settings):
         studio = app.state.studio
         assert studio.betrieb.night_start_hour == 0 and studio.betrieb.cooldown_seconds == 0
         path = settings.daten_dir / "einstellungen.json"
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert mode_is(path, 0o600)
         assert json.loads(path.read_text())["standardformat"] == "hoch"
         # back to the default
         client.patch("/api/einstellungen", json={"leerlauf_minuten": None, "nacht_ab": None})

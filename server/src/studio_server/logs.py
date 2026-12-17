@@ -128,7 +128,8 @@ class PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
     """
 
     def _open(self):  # type: ignore[override]
-        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        # O_BINARY (Windows): the text layer of open() writes the line endings, not the C runtime as well
+        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0), 0o600)
         try:
             os.fchmod(fd, 0o600)  # an existing file too
         except OSError:
