@@ -6,7 +6,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [1.0.0] – 2026-12-17
 
-First release, for Macs with Apple silicon.
+First release, for Macs with Apple silicon. Cloudfree Studio is now licensed under the Apache License 2.0.
 
 ### Added
 - **Two languages:** the interface, server messages and the Mac app are English by default; German can be chosen in Settings › Language / Sprache and applies at once. Texts Studio writes for you (chat titles, image descriptions, storyboard plans, night-shift ratings, export file names) follow the language; your own chats and prompts are never translated.

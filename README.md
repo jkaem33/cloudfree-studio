@@ -92,4 +92,4 @@ Data lives outside the repo in `STUDIO_HOME` (default `~/Projekte/studio`). New 
 
 ## License
 
-Not decided yet; until then all rights are reserved. The models, llama.cpp and the Draw Things engine have their own licenses, see [docs/LICENSES.md](docs/LICENSES.md). Qwen Image 2.1 is released under the *Qwen Research License*: Studio and `setup.sh` ask you to read and accept it before downloading it.
+Cloudfree Studio is licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). The names "Cloudfree" and "Cloudfree Studio" are not covered by the license. The models, llama.cpp and the Draw Things engine have their own licenses, see [docs/LICENSES.md](docs/LICENSES.md). Qwen Image 2.1 is released under the *Qwen Research License*: Studio and `setup.sh` ask you to read and accept it before downloading it.

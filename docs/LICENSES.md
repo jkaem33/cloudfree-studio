@@ -1,6 +1,6 @@
 # Licenses of the components
 
-Cloudfree Studio itself does not have a license yet (see the [README](../README.md#license)). The models and tools that `setup.sh` and the in-app model manager download are not part of the repo and come with their own licenses. Anyone using or redistributing Studio must respect them. Each entry in the model catalog (`server/src/studio_server/catalog.json`) names its license, and the Models page links to it. As of 17 Dec 2026; the linked originals are authoritative.
+Cloudfree Studio itself is licensed under the [Apache License 2.0](../LICENSE). The models and tools that `setup.sh` and the in-app model manager download are not part of the repo and come with their own licenses. Anyone using or redistributing Studio must respect them. Each entry in the model catalog (`server/src/studio_server/catalog.json`) names its license, and the Models page links to it. As of 17 Dec 2026; the linked originals are authoritative.
 
 | Component | Used for | License | Note |
 |---|---|---|---|

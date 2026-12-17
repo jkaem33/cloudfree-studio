@@ -51,3 +51,7 @@ The same checks run in GitHub Actions for pull requests, plus the Mac app build 
 - Do not rename internal identifiers (`studio_server`, `studio-server`, `STUDIO_*`, API routes, localStorage keys, JSON keys on disk, the legacy folder names): existing installations would lose data. English aliases for routes may be added, never replace the old ones.
 - Use `config.Settings` for every data path; never join folder names yourself.
 - New models, engines or downloads only as an entry in `server/src/studio_server/catalog.json`, with a pinned revision or release, size, sha256 and license. `setup.sh` and the app pick them up from there.
+
+## License of contributions
+
+By contributing, you agree that your contribution is licensed under the [Apache License 2.0](LICENSE), like the rest of the project (section 5 of the license).

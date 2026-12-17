@@ -5,6 +5,7 @@ description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
 ]
+license = "Apache-2.0"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.168.1",
