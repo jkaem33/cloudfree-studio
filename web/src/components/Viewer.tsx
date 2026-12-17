@@ -10,6 +10,7 @@ import { ImageDescription } from './Knowledge'
 import { CompareOverlay, DownloadMenu, EditPanel, FinalAction, MaskCanvas, UpscaleMenu, type FinalHandle, type MaskHandle } from './ViewerTools'
 import { IconButton, PHONE_QUERY, Spinner, copyText, cx, undoHint, useAnnounce, useMediaQuery, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
+import { editMode } from '../lib/platform'
 
 interface Props {
   list: StudioImage[]
@@ -1097,7 +1098,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                     {t('image.viewer.usePrompt')}
                   </button>
                   <DownloadMenu img={img} />
-                  {canEdit && (
+                  {canEdit && editMode(status?.features) !== 'none' && (
                     <button ref={editButton} type="button" className="btn btn--secondary" onClick={() => setEditOpen(true)}>
                       <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
                       {t('image.viewer.change')}

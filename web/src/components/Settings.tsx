@@ -7,6 +7,8 @@ import { MODEL_LABEL, PRESET_STEPS, REFINE, SIZES, decimal, engineName, parseDat
 import { askNotifyPermission, notifyPermission, useNotifyPrefs, type Permission } from '../lib/notify'
 import { ChatSettings, type SettingsTab } from './ChatSettings'
 import { KnowledgeSection } from './Knowledge'
+import { PlatformSection, SdCppEngineSection } from './PlatformInfo'
+import { isMacUI } from '../lib/platform'
 import { openModelsPage } from '../state/models'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useAnnounce, useToast } from './ui'
 import { adoptServerLang, dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
@@ -130,6 +132,8 @@ export function SettingsPage({
               onClick={openModelsPage}
             />
           </Section>
+          {/* Windows/Linux: what runs here and why the rest does not (never on the Mac) */}
+          {!isMacUI(status) && <PlatformSection status={status} active={active} />}
           {!s && !loadFailed && (
             <p className="settings__loading">
               <Spinner size={16} /> {tr('shell.settings.loading')}
@@ -235,7 +239,17 @@ export function SettingsPage({
                 />
               </Section>
 
-              <EngineSection settings={s} engineLabel={engineName(status?.engine)} version={status?.engine?.version ?? null} ready={status?.engine?.ready ?? null} />
+              {status?.engine?.id === 'sdcpp' ? (
+                <SdCppEngineSection
+                  status={status}
+                  engineLabel={engineName(status.engine)}
+                  version={status.engine.version ?? null}
+                  ready={status.engine.ready ?? null}
+                  active={active}
+                />
+              ) : (
+                <EngineSection settings={s} engineLabel={engineName(status?.engine)} version={status?.engine?.version ?? null} ready={status?.engine?.ready ?? null} />
+              )}
             </>
           )}
         </div>

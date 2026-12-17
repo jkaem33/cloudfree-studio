@@ -101,6 +101,20 @@
   margin-top: var(--s-3);
 }
 
+/* engines on Windows/Linux: one sub-list per program (llama.cpp, stable-diffusion.cpp) */
+.mm-sub + .mm-sub {
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.mm-sub__title {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 /* model rows */
 .mm-list {
   margin: 0;

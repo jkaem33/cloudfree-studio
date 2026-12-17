@@ -140,7 +140,7 @@ export interface BetriebStatus {
   memory: { available: number | null; total: number | null; pressure: 'normal' | 'erhoeht' | 'kritisch' | null; swap_used: number | null }
   disk: { free: number | null; total: number | null; min_free: number }
   /** caffeinate: available on this Mac, and what keeps the Mac awake right now ("bild", "chat"). */
-  awake: { available: boolean; active: string[] }
+  awake: { available: boolean; active: string[]; method?: 'caffeinate' | 'windows' | 'systemd-inhibit' | null }
   night: boolean
   worker: { state: 'idle' | 'sleeping' | 'working' | 'stopped'; restarts: number; last_restart: string | null }
   /** Chat files that could not be read; a copy lies in data/broken/chats/ (legacy: daten/defekt/chats/). */
@@ -286,6 +286,46 @@ export interface Status {
   images_total?: number
   /** Model manager: active chat model, downloads, first-run setup. Optional for older servers. */
   models?: ModelsStatus
+  /** What this computer can do, and why not (2.0). Absent on older servers: then it is a Mac. */
+  features?: Features
+}
+
+/**
+ * Why a feature is not usable: platform = not in this version on this OS/processor;
+ * engine_missing / model_missing = install it on the Models page; license = needs acceptance;
+ * not_ready = installed but its check failed; hardware = this computer is too small.
+ */
+export type FeatureReason = 'platform' | 'engine_missing' | 'model_missing' | 'license' | 'not_ready' | 'hardware'
+
+export interface FeatureState {
+  /** Possible on this OS and processor in this version at all. */
+  supported: boolean
+  /** Usable right now. */
+  available: boolean
+  reason: FeatureReason | null
+  /** The server's own text for it (request language), or null. */
+  detail: string | null
+}
+
+/** `features` of /api/status (server: Studio.features_view). */
+export interface Features {
+  platform: { os: 'macos' | 'linux' | 'windows' | 'other' | string; arch: string; key: string; apple_silicon: boolean }
+  chat: FeatureState & { backend: string | null }
+  images: FeatureState & {
+    /** Image engine id: "drawthings" (Mac) or "sdcpp" (stable-diffusion.cpp). */
+    engine: string | null
+    /** Catalog id of the image model sd.cpp renders with; null for Draw Things. */
+    model: string | null
+    img2img: boolean
+    edit: boolean
+    inpaint: boolean
+    references: boolean
+  }
+  upscale: FeatureState & { factors: { '2': boolean; '4': boolean } }
+  knowledge: FeatureState & { backend: string | null }
+  dictation: FeatureState
+  helper: FeatureState
+  describe: FeatureState
 }
 
 export interface ChatSummary {

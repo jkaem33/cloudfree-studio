@@ -8,6 +8,7 @@ import { MenuButton } from './ChatExtras'
 import { ErrorNote, IconButton, Spinner, cx, modKey, useToast } from './ui'
 import { useT } from '../i18n'
 import { englishFieldProps } from '../lib/promptTools'
+import { editMode, upscaleProblem } from '../lib/platform'
 
 /* ---------- Final from a draft: refine (default) or free ---------- */
 
@@ -133,7 +134,9 @@ export function FinalAction({
           </p>
           <button type="button" className="link-btn final-act__free" disabled={!!busy} onClick={() => start('text')}>
             {busy === 'text' && <Spinner size={13} />}
-            {t('image.tools.final.fresh', { steps: t('common.unit.steps', { count: PRESET_STEPS.final }), time: approx(estFree) })}
+            {status?.engine?.id === 'sdcpp'
+              ? t('platform.tools.fresh', { time: approx(estFree) })
+              : t('image.tools.final.fresh', { steps: t('common.unit.steps', { count: PRESET_STEPS.final }), time: approx(estFree) })}
           </button>
         </div>
       )}
@@ -202,6 +205,8 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
   }
   const est = (f: 2 | 4) => approx(expectedKind(f === 2 ? 'hochskalieren-x2' : 'hochskalieren-x4', img.width, img.height, status))
   const tooBig = (f: number) => Math.max(img.width, img.height) * f > 6144
+  // the upscaling model or engine is not there (Windows/Linux before the download): say why
+  const missing = (f: 2 | 4) => upscaleProblem(status?.features, f)
   return (
     <MenuButton
       label={t('image.tools.upscale.label')}
@@ -213,17 +218,17 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
         {
           key: '2',
           label: `2× · ${img.width * 2} × ${img.height * 2}`,
-          hint: tooBig(2) ? t('image.tools.upscale.tooBig') : `~${est(2)}`,
+          hint: missing(2) ?? (tooBig(2) ? t('image.tools.upscale.tooBig') : `~${est(2)}`),
           icon: <Maximize width={15} height={15} strokeWidth={1.75} aria-hidden />,
-          disabled: tooBig(2),
+          disabled: tooBig(2) || !!missing(2),
           onSelect: () => run(2),
         },
         {
           key: '4',
           label: `4× · ${img.width * 4} × ${img.height * 4}`,
-          hint: tooBig(4) ? t('image.tools.upscale.tooBig') : `~${est(4)}`,
+          hint: missing(4) ?? (tooBig(4) ? t('image.tools.upscale.tooBig') : `~${est(4)}`),
           icon: <Maximize width={15} height={15} strokeWidth={1.75} aria-hidden />,
-          disabled: tooBig(4),
+          disabled: tooBig(4) || !!missing(4),
           onSelect: () => run(4),
         },
       ]}
@@ -394,9 +399,15 @@ export function EditPanel({
   const fieldId = useId()
   const brushId = useId()
   const area = useRef<HTMLTextAreaElement>(null)
+  const maskNoteId = useId()
+  // a model that can only change a marked area (Z-Image Turbo on Windows/Linux): painting is on
+  const maskOnly = editMode(status?.features) === 'mask'
   useLayoutEffect(() => {
     area.current?.focus()
   }, [])
+  useEffect(() => {
+    if (maskOnly && !masking) onMasking(true)
+  }, [maskOnly, masking, onMasking])
   const est = approx(expectedKind('entwurf-bild', img.width, img.height, status))
   const submit = async () => {
     if (!text.trim()) return
@@ -456,13 +467,20 @@ export function EditPanel({
         maxLength={4000}
         value={text}
         {...englishFieldProps(text)}
+        aria-describedby={maskOnly ? maskNoteId : undefined}
         placeholder={masking ? t('image.tools.edit.placeholderMask') : t('image.tools.edit.placeholder')}
         onChange={(e) => setText(e.target.value)}
       />
-      <label className="edit-panel__check">
-        <input type="checkbox" checked={masking} onChange={(e) => onMasking(e.target.checked)} />
-        {t('image.tools.edit.onlyArea')}
-      </label>
+      {maskOnly ? (
+        <p className="edit-panel__note" id={maskNoteId}>
+          {t('platform.tools.maskOnly')}
+        </p>
+      ) : (
+        <label className="edit-panel__check">
+          <input type="checkbox" checked={masking} onChange={(e) => onMasking(e.target.checked)} />
+          {t('image.tools.edit.onlyArea')}
+        </label>
+      )}
       {masking && (
         <div className="edit-panel__brush">
           <Brush width={15} height={15} strokeWidth={1.75} aria-hidden />

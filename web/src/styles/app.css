@@ -907,6 +907,42 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* Windows/Linux: what runs on this computer (PlatformInfo.tsx) */
+.pf-facts dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink);
+  font-weight: 500;
+}
+.pf-state.is-off {
+  color: var(--ink-2);
+}
+.pf-state .dot {
+  flex: none;
+}
+.pf-detail {
+  color: var(--ink-3);
+}
+.pf-actions {
+  margin: var(--s-3) 0 0;
+}
+/* narrow windows: the feature name above its state, so the reason gets the whole width */
+@media (max-width: 560px) {
+  .pf-facts {
+    grid-template-columns: 1fr;
+    row-gap: 2px;
+  }
+  .pf-facts dd {
+    margin-bottom: var(--s-2);
+  }
+}
+
 /* on/off switch (role="switch"): the thumb slides, the track takes the accent */
 .switch {
   position: relative;
@@ -2564,6 +2600,14 @@ textarea {
 }
 .chip:disabled {
   opacity: 0.5;
+}
+/* a feature this computer does not have (dictation on Windows/Linux): focusable, says why */
+.chip.is-unavailable {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.chip.is-unavailable:active {
+  background: none;
 }
 .chip--icon {
   width: 34px;

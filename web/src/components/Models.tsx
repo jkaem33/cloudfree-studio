@@ -26,6 +26,7 @@ import {
   type ActionId,
   type GroupId,
 } from '../lib/models'
+import { engineGroupTitle, engineGroups } from '../lib/platform'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useAnnounce, useToast } from './ui'
 import { formatList, t as translate, useT } from '../i18n'
 import '../styles/models.css'
@@ -297,6 +298,13 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
       case 'verify':
         await run(m, a, () => modelsApi.verify(m.id))
         return
+      case 'useForImages':
+        if (await run(m, a, () => modelsApi.setActiveImage(m.id))) {
+          toast(translate('platform.models.switchedImage', { name: m.name }))
+          void reload()
+          focusRow(m.id)
+        }
+        return
       case 'remove':
       case 'useForChat':
         setAskError(null)
@@ -314,7 +322,8 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
       if (ask.kind === 'remove') {
         const res = await modelsApi.remove(m.id)
         replace(res.model)
-        toast(translate('models.done.removed', { name: m.name }))
+        // notice: the files went to a Studio .trash folder (Windows), which frees no space by itself
+        toast(res.notice || translate('models.done.removed', { name: m.name }))
         setAsk(null)
         void reload()
         focusRow(m.id)
@@ -343,6 +352,21 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
   }
 
   const lowDisk = free != null && free < LOW_DISK_BYTES
+  // stable-diffusion.cpp (Windows/Linux) has several image models; Draw Things (Mac) has one
+  const sdImages = list.models.filter((m) => m.role === 'image' && m.backend === 'sdcpp')
+  const activeImage = list.active.image ? byId.get(list.active.image) ?? null : null
+  const row = (m: Model, level: 3 | 4 = 3) => (
+    <ModelRow
+      key={m.id}
+      model={m}
+      byId={byId}
+      free={free}
+      pending={pending[m.id] ?? null}
+      error={rowError[m.id] ?? null}
+      onAction={(a) => void onAction(m, a)}
+      level={level}
+    />
+  )
 
   return (
     <>
@@ -373,23 +397,40 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         )}
       </section>
 
-      {groups.map((g) =>
-        g.models.length === 0 ? null : (
-          <Group key={g.id} id={g.id}>
-            {g.models.map((m) => (
-              <ModelRow
-                key={m.id}
-                model={m}
-                byId={byId}
-                free={free}
-                pending={pending[m.id] ?? null}
-                error={rowError[m.id] ?? null}
-                onAction={(a) => void onAction(m, a)}
-              />
-            ))}
-          </Group>
-        ),
+      {sdImages.length > 0 && (
+        <section className="set-sec" aria-labelledby="mm-image-title">
+          <h2 className="set-sec__title" id="mm-image-title">
+            {tr('platform.models.imageTitle')}
+          </h2>
+          {activeImage ? (
+            <p className="mm-active">
+              <span className="dot dot--ok" aria-hidden />
+              <span>
+                {tr('platform.models.activeImage', { name: fullName(activeImage) })}{' '}
+                {tr('models.active.via', { backend: backendText(activeImage.backend) })}
+              </span>
+            </p>
+          ) : (
+            <p className="mm-active mm-active--none">
+              <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
+              <span>{tr('platform.models.activeImageNone')}</span>
+            </p>
+          )}
+        </section>
       )}
+
+      {groups.map((g) => {
+        if (g.models.length === 0) return null
+        // engines with several builds per program (Windows, Linux): one sub-list per program
+        const sub = g.id === 'engines' ? engineGroups(g.models) : null
+        return (
+          <Group key={g.id} id={g.id} hint={sub ? tr('platform.models.engineGroupHint') : undefined} plain={!!sub}>
+            {sub
+              ? sub.map((eg) => <EngineSubgroup key={eg.backend} backend={eg.backend}>{eg.models.map((m) => row(m, 4))}</EngineSubgroup>)
+              : g.models.map((m) => row(m))}
+          </Group>
+        )
+      })}
 
       <ConfirmDialog
         open={!!ask && ask.kind !== 'license'}
@@ -417,7 +458,13 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         }}
         onConfirm={() => void confirmAsk()}
       >
-        {ask?.kind === 'remove' && <p>{tr('models.confirm.removeBody', { size: formatBytes(ask.model.size_bytes - ask.model.missing_bytes) })}</p>}
+        {ask?.kind === 'remove' && (
+          <p>
+            {tr(list.platform.startsWith('windows') ? 'platform.models.removeBodyWindows' : 'models.confirm.removeBody', {
+              size: formatBytes(ask.model.size_bytes - ask.model.missing_bytes),
+            })}
+          </p>
+        )}
         {ask?.kind === 'switch' && (
           <p>
             {activeModel
@@ -449,27 +496,41 @@ function fullName(m: Pick<Model, 'name' | 'variant'>): string {
   return m.variant ? `${m.name} (${m.variant})` : m.name
 }
 
-function Group({ id, children }: { id: GroupId; children: ReactNode }) {
+function Group({ id, children, hint: ownHint, plain = false }: { id: GroupId; children: ReactNode; hint?: string; plain?: boolean }) {
   const tr = useT()
   const headingId = useId()
   const title =
     id === 'chat' ? tr('models.group.chat') : id === 'image' ? tr('models.group.image') : id === 'extras' ? tr('models.group.extras') : tr('models.group.engines')
   const hint =
-    id === 'chat'
+    ownHint ??
+    (id === 'chat'
       ? tr('models.group.chatHint')
       : id === 'image'
         ? tr('models.group.imageHint')
         : id === 'extras'
           ? tr('models.group.extrasHint')
-          : tr('models.group.enginesHint')
+          : tr('models.group.enginesHint'))
   return (
     <section className="set-sec mm-group" aria-labelledby={headingId}>
       <h2 className="set-sec__title" id={headingId}>
         {title}
       </h2>
       <p className="set-sec__intro">{hint}</p>
-      <ul className="mm-list">{children}</ul>
+      {plain ? children : <ul className="mm-list">{children}</ul>}
     </section>
+  )
+}
+
+/** One engine program with its builds (llama.cpp: CPU, Vulkan, CUDA …). */
+function EngineSubgroup({ backend, children }: { backend: string; children: ReactNode }) {
+  const headingId = useId()
+  return (
+    <div className="mm-sub" role="group" aria-labelledby={headingId}>
+      <h3 className="mm-sub__title" id={headingId}>
+        {engineGroupTitle(backend)}
+      </h3>
+      <ul className="mm-list">{children}</ul>
+    </div>
   )
 }
 
@@ -480,6 +541,7 @@ function ModelRow({
   pending,
   error,
   onAction,
+  level = 3,
 }: {
   model: Model
   byId: Map<string, Model>
@@ -487,7 +549,10 @@ function ModelRow({
   pending: ActionId | 'license' | null
   error: string | null
   onAction: (a: ActionId) => void
+  /** Heading level of the name: 4 inside an engine program's sub-list. */
+  level?: 3 | 4
 }) {
+  const Name = level === 4 ? 'h4' : 'h3'
   const tr = useT()
   const nameId = useId()
   const stateId = useId()
@@ -508,10 +573,10 @@ function ModelRow({
     <li className={cx('mm-row', m.active && 'is-active')} data-model-id={m.id}>
       <div className="mm-row__main">
         <div className="mm-row__head">
-          <h3 className="mm-row__name" id={nameId}>
+          <Name className="mm-row__name" id={nameId}>
             {m.name}
             <span className="mm-row__variant"> · {m.variant}</span>
-          </h3>
+          </Name>
           <span className="mm-row__badges">
             {m.active && <span className="mm-badge mm-badge--active">{tr('models.badge.active')}</span>}
             {m.recommended && !m.active && <span className="mm-badge">{tr('models.badge.recommended')}</span>}
@@ -589,7 +654,9 @@ function ModelRow({
               key={a}
               action={a}
               model={m}
-              primary={i === 0 && (a === 'download' || a === 'resume' || a === 'retry' || a === 'downloadRest' || a === 'downloadAgain' || a === 'useForChat')}
+              primary={
+                i === 0 && (a === 'download' || a === 'resume' || a === 'retry' || a === 'downloadRest' || a === 'downloadAgain' || a === 'useForChat' || a === 'useForImages')
+              }
               pending={pending === a || (pending === 'download' && a === 'downloadAgain')}
               blocked={!!pending || ((a === 'download' || a === 'downloadRest' || a === 'resume' || a === 'retry' || a === 'downloadAgain') && needsSpace)}
               describedBy={`${nameId}${needsSpace ? ` ${spaceId}` : ''}`}
@@ -641,7 +708,9 @@ function ActionButton({
                       : tr('models.action.verify')
                     : action === 'remove'
                       ? tr('models.action.remove')
-                      : tr('models.action.useForChat')
+                      : action === 'useForImages'
+                        ? tr('platform.models.useForImages')
+                        : tr('models.action.useForChat')
   const kind = action === 'remove' ? 'btn--ghost-danger' : primary ? 'btn--secondary mm-btn--main' : action === 'cancel' ? 'btn--ghost' : 'btn--secondary'
   return (
     <button

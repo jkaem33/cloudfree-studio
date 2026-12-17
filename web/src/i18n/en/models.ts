@@ -60,6 +60,7 @@ export const models = {
     mlx: 'MLX',
     llamacpp: 'llama.cpp',
     drawthings: 'Draw Things engine',
+    sdcpp: 'stable-diffusion.cpp',
   },
   badge: {
     recommended: 'Recommended',

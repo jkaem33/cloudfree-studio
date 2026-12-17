@@ -4,6 +4,7 @@
 import type { FitLevel, Model, ModelEvent, ModelJob, ModelJobError, ModelRole, PresetName, Recommendations } from '../api/models'
 import { formatList, numberFormat, t, tDynamic } from '../i18n'
 import { models as enModels } from '../i18n/en/models'
+import { canUseForImages } from './platform'
 
 /** Free space the server keeps on top of a download (model_download.DISK_MARGIN_BYTES). */
 export const DISK_MARGIN_BYTES = 512 * 1024 * 1024
@@ -142,7 +143,18 @@ export function fitReason(m: Pick<Model, 'fit'>): string | null {
   return tDynamic(`models.reason.${f.reason}`, { need: f.needed_bytes ? formatBytes(f.needed_bytes) : '–' }, '')
 }
 
-export type ActionId = 'download' | 'downloadRest' | 'pause' | 'resume' | 'cancel' | 'retry' | 'downloadAgain' | 'verify' | 'remove' | 'useForChat'
+export type ActionId =
+  | 'download'
+  | 'downloadRest'
+  | 'pause'
+  | 'resume'
+  | 'cancel'
+  | 'retry'
+  | 'downloadAgain'
+  | 'verify'
+  | 'remove'
+  | 'useForChat'
+  | 'useForImages'
 
 /**
  * Buttons for a row, most important first. The first one is the row's main action;
@@ -179,6 +191,8 @@ export function actionsFor(m: Model): ActionId[] {
       break
     case 'installed':
       if (canUseForChat(m)) out.push('useForChat')
+      // stable-diffusion.cpp (Windows/Linux): several image models, one renders
+      if (canUseForImages(m)) out.push('useForImages')
       out.push('verify')
       break
   }

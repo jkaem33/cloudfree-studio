@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { modelsApi, type Model, type ModelEvent, type ModelList } from '../api/models'
+import type { Status } from '../api/types'
 import { MODELS_EVENT, errorText, useStudio } from './studio'
 import { applyEvent, isBusy } from '../lib/models'
 import { useLang } from '../i18n'
@@ -95,4 +96,27 @@ export function useModelList(enabled: boolean) {
   }, [])
 
   return { list, error, loading, reload, reloadSoon, replace }
+}
+
+/**
+ * Name of the image model stable-diffusion.cpp renders with (Windows/Linux), for the composer's
+ * "Z-Image Turbo" line; null with Draw Things (the Mac names its fixed models itself) and until
+ * the catalog entry has been read once.
+ */
+export function useImageModelName(status: Pick<Status, 'features'> | null | undefined): string | null {
+  const images = status?.features?.images
+  const id = images?.engine === 'sdcpp' ? (images.model ?? null) : null
+  const [known, setKnown] = useState<{ id: string; name: string } | null>(null)
+  useEffect(() => {
+    if (!id || known?.id === id) return
+    let cancelled = false
+    modelsApi
+      .get(id)
+      .then((m) => !cancelled && setKnown({ id, name: m.name }))
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [id, known?.id])
+  return id && known?.id === id ? known.name : null
 }

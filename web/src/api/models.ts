@@ -5,7 +5,7 @@
 import { request } from './client'
 
 export type ModelRole = 'chat' | 'image' | 'helper' | 'dictation' | 'embedding' | 'upscale' | 'engine'
-export type ModelBackend = 'mlx' | 'llamacpp' | 'drawthings'
+export type ModelBackend = 'mlx' | 'llamacpp' | 'drawthings' | 'sdcpp'
 export type ModelState =
   | 'not_installed'
   | 'partial'
@@ -125,6 +125,8 @@ export interface ActiveModels {
   chat: string | null
   source: 'setting' | 'default' | 'env' | 'auto' | 'none' | string
   backend: string | null
+  /** Image model sd.cpp renders with (Windows/Linux); null with Draw Things. */
+  image?: string | null
 }
 
 export interface ModelList {
@@ -257,7 +259,10 @@ export const modelsApi = {
   cancel: (id: string) => json<Model>(path(id, 'cancel'), post()),
   verify: (id: string) => json<Model>(path(id, 'verify'), post()),
   /** Moves the files to the Trash. 409 active_model | job_running | in_use | not_installed. */
-  remove: (id: string) => json<{ id: string; trashed: string[]; model: Model }>(path(id), { method: 'DELETE' }),
+  remove: (id: string) =>
+    json<{ id: string; trashed: string[]; notice?: string | null; model: Model }>(path(id), { method: 'DELETE' }),
   setActiveChat: (id: string) => json<{ active: ActiveModels; model: Model }>('/api/models/active', post({ role: 'chat', id })),
+  /** sd.cpp image model (Windows/Linux). 422 not_image, 409 not_installed. */
+  setActiveImage: (id: string) => json<{ active: ActiveModels; model: Model }>('/api/models/active', post({ role: 'image', id })),
   finishOnboarding: (done = true) => json<{ onboarding_done: boolean }>('/api/models/onboarding', post({ done })),
 }

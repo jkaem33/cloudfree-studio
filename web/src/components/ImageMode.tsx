@@ -53,6 +53,8 @@ import { nextSelection } from '../lib/palette'
 import { orphanBreak } from '../lib/gridRows'
 import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Segmented, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
 import { t, tDynamic, useLang, useT } from '../i18n'
+import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
+import { openModelsPage, useImageModelName } from '../state/models'
 
 /** Example ideas on the first run, in the UI language (read at render time). */
 function ideas() {
@@ -1222,6 +1224,10 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const engine = status?.engine
   const engineDown = !!status && !!engine && !engine.ready
   const engineName = engine ? engineNameOf(engine) : null
+  // Windows/Linux: the engine or an image model is not downloaded yet: say so, offer the Models page
+  const imagesFix = !isMacUI(status) && fixableOnModelsPage(status?.features?.images)
+  const engineDetail = imagesFix ? featureReason(status?.features, 'images') : engineProblem(engine)
+  const sdModelName = useImageModelName(status)
 
   // Qwen and the image model never run at once: while an image job holds the memory, the
   // helper queues right behind it ("Danach verbessern") and says so, visibly, not in a tooltip
@@ -1325,6 +1331,10 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
 
   const optionsSummary = draft.seed ? t('image.mode.composer.seedSummary', { seed: draft.seed }) : ''
   const stepsShown = fromPhoto && draft.preset === 'final' ? REFINE.steps : PRESET_STEPS[draft.preset]
+  // stable-diffusion.cpp (Windows/Linux): the chosen model and its own steps, not the Mac's fixed pair
+  const sdcpp = engine?.id === 'sdcpp'
+  const modelLine = (p: 'entwurf' | 'final') =>
+    sdcpp ? (sdModelName ?? engineName ?? '') : t('image.mode.composer.presetTitle', { model: MODEL_LABEL[p], steps: t('common.unit.steps', { count: PRESET_STEPS[p] }) })
 
   const hint: ReactNode = compact ? (
     <>
@@ -1333,7 +1343,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     </>
   ) : (
     <>
-      {MODEL_LABEL[draft.preset]} · {t('common.unit.steps', { count: stepsShown })}
+      {sdcpp ? (sdModelName ?? engineName) : <>{MODEL_LABEL[draft.preset]} · {t('common.unit.steps', { count: stepsShown })}</>}
       {fromPhoto && draft.vorlage && t('image.mode.composer.fromPhoto', { strength: strengthText(draft.vorlage.staerke) })}
       {draft.vorlage?.rolle === 'referenz' && t('image.mode.composer.photoAsReference')}
       {variants === 4 && t('image.mode.composer.fourVariants', { time: approx(estEntwurf * 4) })}
@@ -1344,11 +1354,16 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     <div className="composer-wrap composer-wrap--image" ref={wrapRef}>
       {engineDown && (
         <div className="composer-warn" role="status">
-          <p className="composer-warn__text" title={engineProblem(engine) ?? undefined}>
+          <p className="composer-warn__text" title={engineDetail ?? undefined}>
             <strong>{t('image.mode.composer.engineNotReady', { engine: engineName ?? t('image.mode.composer.imageEngine') })}</strong>{' '}
             {t('image.mode.composer.jobsWait')}{' '}
-            <span className="composer-warn__detail">{engineProblem(engine)}</span>
+            <span className="composer-warn__detail">{engineDetail}</span>
           </p>
+          {imagesFix && (
+            <button type="button" className="link-btn composer-warn__more" onClick={openModelsPage}>
+              {t('platform.section.openModels')}
+            </button>
+          )}
           <button type="button" className="link-btn composer-warn__more" aria-label={t('image.mode.composer.engineDetails')} onClick={openEngineSettings}>
             {t('image.mode.composer.details')}
           </button>
@@ -1539,12 +1554,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               {
                 value: 'entwurf',
                 label: (
-                  <span
-                    title={t('image.mode.composer.presetTitle', {
-                      model: MODEL_LABEL.entwurf,
-                      steps: t('common.unit.steps', { count: PRESET_STEPS.entwurf }),
-                    })}
-                  >
+                  <span title={modelLine('entwurf')}>
                     {t('image.mode.composer.draft')} <span className="seg__inline">~{approx(estEntwurf)}</span>
                   </span>
                 ),
@@ -1552,12 +1562,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               {
                 value: 'final',
                 label: (
-                  <span
-                    title={t('image.mode.composer.presetTitle', {
-                      model: MODEL_LABEL.final,
-                      steps: t('common.unit.steps', { count: PRESET_STEPS.final }),
-                    })}
-                  >
+                  <span title={modelLine('final')}>
                     {t('image.mode.composer.final')} <span className="seg__inline">~{approx(estFinal)}</span>
                   </span>
                 ),

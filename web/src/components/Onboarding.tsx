@@ -23,6 +23,7 @@ import {
 import { BrandMark, ErrorNote, Segmented, Spinner, cx, useAnnounce } from './ui'
 import { LicenseLink } from './Models'
 import { getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
+import { featureList, isMacUI, osName, platformOff } from '../lib/platform'
 import '../styles/models.css'
 
 /** "Later" holds for this browser session; the next start asks again while no chat model exists. */
@@ -95,8 +96,10 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
 function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendations; onLater: () => void; onDone: () => void }) {
   const tr = useT()
   const lang = useLang()
-  const { patchSettings, connection } = useStudio()
+  const { patchSettings, connection, status } = useStudio()
   const announce = useAnnounce()
+  // Windows/Linux: name once what this version does not have here (dictation, helper, descriptions)
+  const notHere = isMacUI(status) ? [] : platformOff(status?.features)
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const leadId = useId()
@@ -209,8 +212,10 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
   const chatName = (rec.presets[preset].chat && byId.get(rec.presets[preset].chat!)?.name) || null
   const hw = rec.hardware
   const gpu = hw.gpus.find((g) => g.vendor !== 'apple' && g.vram_bytes)
+  // on a PC the graphics card has its own part with its memory: do not name it twice
+  const first = hw.gpus[0]?.name || hw.arch
   const hwLine = [
-    hw.gpus[0]?.name || hw.arch,
+    gpu && !hw.apple_silicon && first === gpu.name ? hw.arch : first,
     hw.budget.unified ? tr('models.hardware.unified', { size: formatRam(hw.ram_bytes) }) : tr('models.hardware.memory', { size: formatRam(hw.ram_bytes) }),
     gpu ? tr('models.hardware.gpu', { name: gpu.name, size: formatRam(gpu.vram_bytes) }) : null,
     free != null ? tr('models.hardware.free', { size: formatBytes(free) }) : null,
@@ -276,6 +281,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
           </h2>
           <p className="ob__total">{hwLine}</p>
           <p className="ob__note">{tr('models.hardware.backend', { backend: backendText(rec.backend) })}</p>
+          {notHere.length > 0 && <p className="ob__note">{tr('platform.onboarding.notHere', { os: osName(status?.features), features: featureList(notHere) })}</p>}
         </section>
 
         {phase === 'choose' && (

@@ -7,6 +7,7 @@ import { PRESET_LABEL, VORLAGE, chatDate, strengthText, integer, randomSeed, sho
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast } from './ui'
 import { useT } from '../i18n'
+import { imageAbilities } from '../lib/platform'
 
 /* ---------- search over the whole gallery (header of the Image pane) ---------- */
 
@@ -305,7 +306,7 @@ export function VorlageCard({
   onDismissError: () => void
 }) {
   const t = useT()
-  const { setDraft } = useStudio()
+  const { setDraft, status } = useStudio()
   const sliderId = useId()
   if (busyName)
     return (
@@ -389,7 +390,9 @@ export function VorlageCard({
             </span>
           </div>
         ) : (
-          <p className="vorlage__hint">{t('image.extras.photo.referenceHint')}</p>
+          <p className="vorlage__hint">
+            {imageAbilities(status?.features).references ? t('image.extras.photo.referenceHint') : t('platform.tools.referenceIgnored')}
+          </p>
         )}
       </div>
     </div>

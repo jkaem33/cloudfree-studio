@@ -5,6 +5,8 @@ import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview,
 import { errorText, useStudio } from '../state/studio'
 import { integer } from '../lib/format'
 import { passagePlace } from '../lib/knowledgeLinks'
+import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
+import { openModelsPage } from '../state/models'
 import { t as translate, useT } from '../i18n'
 import { RowState, Section, Switch } from './Settings'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, copyText, cx, useToast, useToastHost } from './ui'
@@ -267,6 +269,13 @@ export function KnowledgeSection({
   const folders = data?.ordner ?? []
   const errors = data?.fehler ?? []
   const wissen = idle?.wissen ?? data?.status
+  // Windows/Linux: say why a part is off (Mac-only, or a download missing) instead of the Mac's lines
+  const mac = isMacUI(status)
+  const features = status?.features
+  const describeOff = !mac ? featureReason(features, 'describe') : null
+  const knowledgeDown = !mac && (wissen?.state === 'fehlt' || features?.knowledge.available === false)
+  const knowledgeOff = knowledgeDown ? featureReason(features, 'knowledge') : null
+  const knowledgeFix = knowledgeDown && fixableOnModelsPage(features?.knowledge)
 
   return (
     <Section title={t('chat.knowledge.title')}>
@@ -278,7 +287,7 @@ export function KnowledgeSection({
           <p className="set-row__hint" id={`${describeId}-h`}>
             {t('chat.knowledge.describeHint')}
           </p>
-          <p className={cx('set-row__status', idle?.beschreiben.state === 'arbeitet' && 'is-busy')}>{describeLine(idle?.beschreiben)}</p>
+          <p className={cx('set-row__status', idle?.beschreiben.state === 'arbeitet' && 'is-busy')}>{describeOff ?? describeLine(idle?.beschreiben)}</p>
         </div>
         <div className="set-row__control">
           <RowState {...row('beschreiben')} />
@@ -299,9 +308,16 @@ export function KnowledgeSection({
             {t('chat.knowledge.indexLabel')}
           </span>
           <p className="set-row__hint" id={`${indexId}-h`}>
-            {t('chat.knowledge.indexHint')}
+            {mac ? t('chat.knowledge.indexHint') : t('platform.knowledge.indexHint')}
           </p>
-          <p className={cx('set-row__status', wissen?.state === 'arbeitet' && 'is-busy')}>{knowledgeLine(wissen)}</p>
+          <p className={cx('set-row__status', wissen?.state === 'arbeitet' && 'is-busy')}>{knowledgeOff ?? knowledgeLine(wissen)}</p>
+          {knowledgeFix && (
+            <p className="set-row__status">
+              <button type="button" className="link-btn" onClick={openModelsPage}>
+                {t('platform.section.openModels')}
+              </button>
+            </p>
+          )}
         </div>
         <div className="set-row__control">
           <RowState {...row('wissen')} />

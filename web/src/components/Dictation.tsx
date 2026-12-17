@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Mic, Square } from 'lucide-react'
+import { Mic, MicOff, Square } from 'lucide-react'
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import {
@@ -10,6 +10,7 @@ import {
   recordClock,
   recordingToWav,
 } from '../lib/dictation'
+import { dictationMode, featureReason } from '../lib/platform'
 import { getLang, t as translate, useT } from '../i18n'
 import { Spinner, cx, useToast } from './ui'
 
@@ -40,7 +41,8 @@ function micError(err: unknown): string {
 /**
  * Mic chip for a composer: click to record (the Mac's microphone), click again to stop; local
  * Whisper writes the text in, at the caret. Esc while recording discards the recording.
- * Hidden when Whisper is not installed or the browser cannot record.
+ * Hidden when Whisper is not installed or the browser cannot record. On Windows and Linux
+ * (dictation is Mac-only in this version) a dimmed chip says why instead of a dead button.
  */
 export function DictateChip({ inputRef, onInsert, sprache, disabled, label }: Props) {
   const { status, connection } = useStudio()
@@ -65,7 +67,8 @@ export function DictateChip({ inputRef, onInsert, sprache, disabled, label }: Pr
   const dotRef = useRef<HTMLSpanElement | null>(null)
   // false after unmount: a pending microphone prompt must not start a recording then
   const mounted = useRef(true)
-  const available = !!status?.diktat?.available && canDictate()
+  const mode = dictationMode(status, canDictate())
+  const available = mode === 'ready'
   const offline = connection === 'offline'
 
   const release = useCallback(() => {
@@ -252,6 +255,7 @@ export function DictateChip({ inputRef, onInsert, sprache, disabled, label }: Pr
     if (nearEnd) setAnnounce(translate('chat.dictation.nearEnd'))
   }, [nearEnd])
 
+  if (mode === 'platform') return <DictationUnavailable reason={featureReason(status?.features, 'dictation') ?? t('platform.reason.dictation.platform')} />
   if (!available) return null
 
   const recording = phase === 'recording'
@@ -304,6 +308,34 @@ export function DictateChip({ inputRef, onInsert, sprache, disabled, label }: Pr
       )}
       <span className="sr-only" role="status">
         {announce}
+      </span>
+    </>
+  )
+}
+
+/**
+ * The microphone where dictation does not exist in this version (Windows, Linux): focusable and
+ * aria-disabled, so its reason is reachable by keyboard and screen reader; a click says it again.
+ */
+function DictationUnavailable({ reason }: { reason: string }) {
+  const t = useT()
+  const toast = useToast()
+  const descId = useId()
+  return (
+    <>
+      <button
+        type="button"
+        className="chip chip--icon is-unavailable"
+        aria-label={t('platform.dictation.chipLabel')}
+        aria-describedby={descId}
+        aria-disabled="true"
+        title={reason}
+        onClick={() => toast(reason)}
+      >
+        <MicOff width={15} height={15} strokeWidth={1.75} aria-hidden />
+      </button>
+      <span id={descId} className="sr-only">
+        {reason}
       </span>
     </>
   )

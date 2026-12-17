@@ -24,6 +24,8 @@ Namespaces, one file each, so several people can work in parallel:
 - `image`: image mode (composer, gallery, viewer, jobs, night shift, storyboards, projects)
 - `shell`: app shell (sidebar, palette, settings page, operations, security)
 - `models`: model manager page and first-run onboarding
+- `platform`: what runs on which computer (Windows/Linux in 2.0): reasons for features that are off,
+  stable-diffusion.cpp, engine builds per graphics card (`src/lib/platform.ts`)
 - `format`: texts built by `src/lib/format.ts` (presets, sizes, job progress)
 
 A new namespace: add `en/<ns>.ts` and `de/<ns>.ts` and list it in both `index.ts` files.
