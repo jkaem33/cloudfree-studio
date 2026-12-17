@@ -1,9 +1,9 @@
 name: Desktop app
 
 # Windows and Linux installers for the Tauri shell in desktop/. They are built only here, never on a
-# developer machine. Pull requests that touch desktop/ (or start.ps1/start.sh) get a full build; a version tag (v*) also
-# attaches the installers and SHA256SUMS.txt to the GitHub release of that tag. This workflow never
-# creates or publishes a release: the release must exist (draft or published) before the job runs.
+# developer machine. Pull requests that touch desktop/ (or start.ps1/start.sh) get a full build. For a version tag,
+# release.yml calls this workflow and attaches the installers (artifacts installers-*) to the release only after
+# every check has passed. This workflow itself never creates, changes or publishes a release.
 on:
   pull_request:
     paths:
@@ -11,13 +11,12 @@ on:
       - ".github/workflows/desktop.yml"
       - "start.ps1"   # the app starts the server with it on Windows
       - "start.sh"    # ... and with this on Linux
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow != 'Release' }}
 
 permissions:
   contents: read
@@ -172,35 +171,3 @@ jobs:
           name: cargo-lock-${{ matrix.label }}
           path: desktop/src-tauri/Cargo.lock
           if-no-files-found: warn
-
-  release:
-    name: Attach installers to the release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: installers-*
-          path: dist
-          merge-multiple: true
-
-      - name: Checksums
-        working-directory: dist
-        run: |
-          sha256sum -- * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Upload to the release of this tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::There is no GitHub release for $TAG yet. Create it (draft or published), then re-run this job."
-            exit 1
-          fi
-          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

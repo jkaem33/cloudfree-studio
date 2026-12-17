@@ -33,6 +33,20 @@ The interface is English by default, with German as an option (Settings › Lang
 
 ## Quick start
 
+**One line** (installs uv if missing, gets the latest release into the data folder and installs the runtime; you then pick the models in the app):
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1 | iex
+```
+
+The first is for Mac and Linux, the second for Windows PowerShell. Read a script before you pipe it into a shell: [install.sh](install.sh), [install.ps1](install.ps1). Node.js 20 or later must be installed first (and on a Mac the Xcode Command Line Tools).
+
+**Or step by step**, after cloning:
+
 One command after cloning. It checks the computer, installs the dependencies, picks the engines and models that fit this hardware, downloads them and verifies every file by sha256.
 
 Mac and Linux:
@@ -104,6 +118,7 @@ Data lives outside the repo in `STUDIO_HOME` (default: `~/Projekte/studio` on a 
 - [mac-app/README.md](mac-app/README.md) – the Mac app
 - [desktop/README.md](desktop/README.md) – the desktop app for Windows and Linux
 - [docs/LICENSES.md](docs/LICENSES.md) – licenses of the models and components
+- [docs/RELEASING.md](docs/RELEASING.md) – how a release is checked, built and published
 - [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md)
 
 ## License

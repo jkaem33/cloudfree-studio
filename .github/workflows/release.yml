@@ -1,0 +1,152 @@
+name: Release
+
+# Pushing a version tag (vX.Y.Z) is the only way to publish a release:
+#   1. "versions" checks that the tag matches every version in the repo and that the changelog and the
+#      release notes for it exist.
+#   2. All checks of ci.yml and the desktop builds of desktop.yml run on exactly the tagged commit
+#      (workflow_call). A green result from another commit never counts.
+#   3. "mac-app" builds the Mac app zip (without any machine path inside).
+#   4. "gate" passes only if every one of these jobs succeeded. Failed, cancelled (for example when GitHub
+#      found no macOS runner) and skipped jobs all stop the release.
+#   5. "publish" collects the Mac zip and the Windows/Linux installers, writes SHA256SUMS.txt, creates the
+#      release as a draft, uploads everything, checks the uploaded files against the checksums and only
+#      then publishes it.
+# If a job fails because of the runner (not the code), use "Re-run failed jobs" on the same run.
+# Never publish by hand while this workflow is red. See docs/RELEASING.md.
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: Versions and notes match the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 scripts/release_check.py "$TAG" --github-output "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    needs: versions
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  desktop:
+    name: Desktop installers
+    needs: versions
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      contents: read
+
+  mac-app:
+    name: Mac app zip
+    needs: versions
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Build (release mode: no machine path in the bundle)"
+        run: ./mac-app/build.sh --release
+      - name: Check the bundle and zip it
+        env:
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          APP=mac-app/build/Cloudfree.app
+          PLIST="$APP/Contents/Info.plist"
+          if /usr/libexec/PlistBuddy -c "Print :CloudfreeRepoPath" "$PLIST" >/dev/null 2>&1; then
+            echo "::error::the release bundle must not contain CloudfreeRepoPath"; exit 1
+          fi
+          got="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")"
+          if [ "$got" != "$VERSION" ]; then echo "::error::app version $got != $VERSION"; exit 1; fi
+          if grep -rl "/Users/runner" "$APP" >/dev/null; then echo "::error::runner path inside the bundle"; exit 1; fi
+          codesign --verify --strict "$APP"
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" "dist/Cloudfree-$VERSION-macOS-arm64.zip"
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: dist/*
+          if-no-files-found: error
+
+  gate:
+    name: All checks passed
+    needs: [versions, checks, desktop, mac-app]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every required job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          needs = json.loads(os.environ["RESULTS"])
+          bad = {name: job["result"] for name, job in needs.items() if job["result"] != "success"}
+          for name, job in sorted(needs.items()):
+              print(f"{name}: {job['result']}")
+          if bad:
+              print(f"::error::release stopped, not every job succeeded: {bad}")
+              sys.exit(1)
+          EOF
+
+  publish:
+    name: Publish the release
+    needs: [versions, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.versions.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+          path: dist
+      - name: Expected files and checksums
+        working-directory: dist
+        run: |
+          shopt -s nullglob
+          mac=(Cloudfree-*-macOS-arm64.zip); msi=(*.msi); exe=(*.exe); img=(*.AppImage); deb=(*.deb)
+          for kind in mac msi exe img deb; do
+            declare -n arr="$kind"
+            if [ "${#arr[@]}" -ne 1 ]; then echo "::error::expected exactly one $kind file, found ${#arr[@]}"; exit 1; fi
+          done
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Release notes
+        run: python3 scripts/release_check.py "$TAG" --notes > notes.md && cat notes.md
+      - name: Create as draft, upload, verify, publish
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::a release for $TAG already exists; this workflow never overwrites one"; exit 1
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "Cloudfree Studio $VERSION" --notes-file notes.md dist/*
+          mkdir -p check && gh release download "$TAG" --dir check
+          (cd check && sha256sum -c SHA256SUMS.txt)
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json url --jq .url

@@ -1,6 +1,24 @@
 # Installation
 
-This guide sets up Cloudfree Studio on a Mac, on Windows or on Linux. The short version is one command:
+This guide sets up Cloudfree Studio on a Mac, on Windows or on Linux.
+
+**One line** (installs uv if missing, gets the latest release into the data folder and installs the runtime; you then pick the models in the app):
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1 | iex
+```
+
+The first is for Mac and Linux, the second for Windows PowerShell. Read a script before you pipe it into a shell: [install.sh](../install.sh), [install.ps1](../install.ps1). Node.js 20 or later must be installed first (and on a Mac the Xcode Command Line Tools).
+
+**Or step by step**, after cloning:
+
+It installs into `STUDIO_HOME/website` (Mac `~/Projekte/studio/website`, Windows `%LOCALAPPDATA%\CloudfreeStudio\website`, Linux `~/.local/share/cloudfree-studio/website`), where the Mac app and the desktop app look for it. Options for setup go after `sh -s --` (for example `| sh -s -- --models recommended`) or, on Windows, `& ([scriptblock]::Create((irm …/install.ps1))) -Models recommended`. Running it again updates a git install to the latest release.
+
+The same with a clone of your own:
 
 **Mac and Linux** (Terminal):
 

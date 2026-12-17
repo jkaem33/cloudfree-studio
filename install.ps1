@@ -1,0 +1,104 @@
+# Cloudfree Studio - one-line install for Windows 10/11 (x64), Windows PowerShell 5.1 or PowerShell 7:
+#
+#   irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1 | iex
+#
+# With setup options (they are passed on to setup.ps1):
+#
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1))) -Models minimal
+#
+# What it does, and nothing else:
+#   1. checks Windows x64;
+#   2. installs uv (https://docs.astral.sh/uv/) for this user if it is missing - no admin rights;
+#   3. gets the latest release of Cloudfree Studio into STUDIO_HOME\website
+#      (git clone if git is there, else the release archive from GitHub);
+#   4. runs setup.ps1 with every argument you give it. Without -Models it installs only the runtime:
+#      the app's welcome screen then recommends models for this computer and downloads them when you click.
+# Node.js 20+ must already be installed (winget install OpenJS.NodeJS.LTS); setup.ps1 says how if not.
+#
+# STUDIO_HOME picks the data folder (default %LOCALAPPDATA%\CloudfreeStudio). CLOUDFREE_REF picks a tag or
+# branch instead of the latest release (CLOUDFREE_REPO_URL another git source, for CI). Run it again to update an install that came from git.
+# ASCII only on purpose: Windows PowerShell 5.1 reads scripts without a BOM as the system code page.
+
+$ErrorActionPreference = 'Stop'
+$RepoSlug = 'jkaem33/cloudfree-studio'
+$SetupArgs = @($args)
+
+function Stop-Install([string]$Message) {
+    Write-Host "error: $Message" -ForegroundColor Red
+    throw $Message
+}
+
+if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
+    Stop-Install 'Cloudfree Studio needs Windows on x64. See docs/HARDWARE.md.'
+}
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with the progress bar in 5.1
+
+$StudioHome = $env:STUDIO_HOME
+if (-not $StudioHome) { $StudioHome = Join-Path $env:LOCALAPPDATA 'CloudfreeStudio' }
+$Target = Join-Path $StudioHome 'website'
+
+# 1. uv
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+    Write-Host 'Installing uv (manages Cloudfree Studio''s Python) for this user ...'
+    $env:UV_NO_MODIFY_PATH = '1'
+    Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+    Remove-Item Env:UV_NO_MODIFY_PATH -ErrorAction SilentlyContinue
+    $env:Path = (Join-Path $HOME '.local\bin') + ';' + $env:Path
+    if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+        Stop-Install 'uv was installed but is not on PATH; open a new PowerShell window and run this again.'
+    }
+}
+
+# 2. which release
+$Ref = $env:CLOUDFREE_REF
+if (-not $Ref) {
+    try {
+        $Ref = (Invoke-RestMethod "https://api.github.com/repos/$RepoSlug/releases/latest" -Headers @{ 'User-Agent' = 'cloudfree-install' }).tag_name
+    } catch { $Ref = $null }
+    if (-not $Ref) { Stop-Install 'Could not find the latest release on GitHub (offline?). Set $env:CLOUDFREE_REF = ''main'' to use the main branch.' }
+}
+Write-Host "Cloudfree Studio $Ref -> $Target"
+
+# 3. get it
+New-Item -ItemType Directory -Force -Path $StudioHome | Out-Null
+$git = Get-Command git -ErrorAction SilentlyContinue
+if ((Test-Path (Join-Path $Target '.git')) -and $git) {
+    if (& git -C $Target status --porcelain) { Stop-Install "$Target has local changes; commit or stash them first." }
+    & git -C $Target fetch --quiet --tags origin
+    & git -C $Target checkout --quiet $Ref
+    if ($LASTEXITCODE -ne 0) { Stop-Install "git checkout $Ref failed." }
+    if (-not $Ref.StartsWith('v')) { & git -C $Target pull --quiet --ff-only origin $Ref }
+} elseif (Test-Path $Target) {
+    if (-not (Test-Path (Join-Path $Target 'setup.ps1'))) { Stop-Install "$Target exists and is not Cloudfree Studio; move it away or set STUDIO_HOME." }
+    Write-Host "Keeping the existing copy in $Target (not a git checkout; it is not updated)."
+} elseif ($git) {
+    $url = $env:CLOUDFREE_REPO_URL
+    if (-not $url) { $url = "https://github.com/$RepoSlug.git" }
+    & git clone --quiet --depth 1 --branch $Ref $url $Target
+    if ($LASTEXITCODE -ne 0) { Stop-Install 'git clone failed.' }
+} else {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('cloudfree-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try {
+        $zip = Join-Path $tmp 'src.zip'
+        Invoke-WebRequest "https://github.com/$RepoSlug/archive/$Ref.zip" -OutFile $zip -UseBasicParsing
+        Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'src')
+        $inner = Get-ChildItem (Join-Path $tmp 'src') -Directory | Select-Object -First 1
+        Move-Item $inner.FullName $Target
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+# 4. setup
+$env:STUDIO_HOME = $StudioHome
+$hasModels = $false
+foreach ($a in $SetupArgs) { if ("$a" -match '^-{1,2}(Models|models|Verify|verify|List|list|Help|help)') { $hasModels = $true } }
+if (-not $hasModels) { $SetupArgs = @('-Models', 'none') + $SetupArgs }
+$setup = Join-Path $Target 'setup.ps1'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup @SetupArgs
+if ($LASTEXITCODE -ne 0) { Stop-Install "setup.ps1 ended with exit code $LASTEXITCODE." }
+Write-Host ''
+Write-Host "Start Cloudfree Studio:  powershell -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'start.ps1')`""
+Write-Host '                         (then open http://localhost:8790), or install the desktop app from the GitHub release.'

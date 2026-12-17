@@ -11,13 +11,15 @@ name: CI
 # here (pinned, sha256-checked downloads), never on a developer Mac.
 on:
   pull_request:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+  # Version tags run these checks through release.yml (workflow_call), on exactly the tagged commit.
+  workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # github.workflow is "Release" when release.yml calls this file, so a release never cancels or is
+  # cancelled by an ordinary run on the same ref.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow != 'Release' }}
 
 permissions:
   contents: read
@@ -46,7 +48,7 @@ jobs:
           files="$(git diff --name-only "$BASE" HEAD)"
           echo "$files"
           if grep -qE '^(server/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "server=true" >> "$GITHUB_OUTPUT"; else echo "server=false" >> "$GITHUB_OUTPUT"; fi
-          if grep -qE '^(server/|web/|setup\.ps1$|start\.ps1$|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^(server/|web/|setup\.ps1$|start\.ps1$|install\.ps1$|install\.sh$|setup\.sh$|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
 
   server:
     # The Mac as it is today: MLX, Draw Things, Whisper (the name stays for required checks)
@@ -492,6 +494,44 @@ jobs:
       - name: sd.cpp engine tests (real sd-cli.exe and the fake via sd-cli.cmd)
         run: uv run pytest -q -rs tests/test_sdcpp_real.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_catalog_platforms.py
 
+  install-linux:
+    # The one-line install (install.sh) from this checkout into a fresh STUDIO_HOME on Linux:
+    # uv present, git clone, setup.sh --models none (runtime only), then a real server start.
+    name: install.sh (Linux)
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install.sh
+        env:
+          STUDIO_HOME: ${{ runner.temp }}/install-home
+          CLOUDFREE_REF: ci-install
+        run: |
+          git branch ci-install HEAD
+          CLOUDFREE_REPO_URL="$PWD" sh install.sh </dev/null
+          test -d "$STUDIO_HOME/website/server/.venv"
+          test -f "$STUDIO_HOME/website/server/static/index.html"
+      - name: The installed copy starts and answers /api/status
+        env:
+          STUDIO_HOME: ${{ runner.temp }}/install-home
+          STUDIO_PORT: "8898"
+        run: |
+          cd "$STUDIO_HOME/website/server"
+          uv run studio-server > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do curl -fs "http://127.0.0.1:$STUDIO_PORT/api/status" >/dev/null && break; sleep 1; done
+          curl -fs "http://127.0.0.1:$STUDIO_PORT/api/status" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['features']['chat'])"
+          kill -INT "$pid"; wait "$pid" || true
+          cat "$RUNNER_TEMP/server.log"
+
   powershell-scripts:
     # setup.ps1 / start.ps1 were written on a Mac without PowerShell: this job is their first real
     # parse and run. Windows PowerShell 5.1 (what the desktop app uses) and PowerShell 7 parse both
@@ -513,7 +553,7 @@ jobs:
       - name: Parse (Windows PowerShell 5.1), ASCII only
         shell: powershell
         run: |
-          foreach ($f in 'setup.ps1', 'start.ps1') {
+          foreach ($f in 'setup.ps1', 'start.ps1', 'install.ps1') {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$tokens, [ref]$errors)
             if ($errors) { $errors | Format-List; throw "$f does not parse" }
@@ -522,11 +562,25 @@ jobs:
       - name: Parse (PowerShell 7)
         shell: pwsh
         run: |
-          foreach ($f in 'setup.ps1', 'start.ps1') {
+          foreach ($f in 'setup.ps1', 'start.ps1', 'install.ps1') {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$tokens, [ref]$errors)
             if ($errors) { $errors | Format-List; throw "$f does not parse" }
           }
+      - name: install.ps1 (one-line install) from this checkout into a fresh STUDIO_HOME
+        shell: powershell
+        env:
+          STUDIO_HOME: ${{ runner.temp }}\install-home
+          CLOUDFREE_REF: ci-install
+        run: |
+          git branch ci-install HEAD
+          $env:CLOUDFREE_REPO_URL = (Resolve-Path .).Path
+          & .\install.ps1 *> install.log
+          $ok = $?
+          Get-Content install.log
+          if (-not $ok) { throw 'install.ps1 failed' }
+          if (-not (Test-Path "$env:STUDIO_HOME\website\server\.venv")) { throw 'no server environment after install.ps1' }
+          if (-not (Test-Path "$env:STUDIO_HOME\desktop.json")) { throw 'desktop.json missing after install.ps1' }
       - name: setup.ps1 -Help, -Models none (output redirected), -List, -Verify
         shell: powershell
         env:

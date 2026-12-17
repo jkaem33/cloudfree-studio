@@ -1,0 +1,101 @@
+#!/bin/sh
+# Cloudfree Studio – one-line install for macOS (Apple silicon) and Linux (x64):
+#
+#   curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh -s -- --models minimal
+#
+# What it does, and nothing else:
+#   1. checks the system (macOS arm64 or Linux x64);
+#   2. installs uv (https://docs.astral.sh/uv/) into ~/.local/bin if it is missing – no admin rights;
+#   3. gets the latest release of Cloudfree Studio into STUDIO_HOME/website
+#      (git clone if git is there, else the release archive from GitHub);
+#   4. runs ./setup.sh with every argument you give it (--models, --no-extras, --accept-licenses, ...);
+#      without --models it installs only the runtime and the app's welcome screen recommends the models.
+# Node.js 20+ (and on macOS the Command Line Tools) must already be installed; setup.sh says how if not.
+#
+# STUDIO_HOME picks the data folder (default: macOS ~/Projekte/studio, Linux ~/.local/share/cloudfree-studio).
+# CLOUDFREE_REF picks a tag or branch instead of the latest release (CLOUDFREE_REPO_URL another git source, for CI). Run it again to update an install that
+# came from git (it fetches and checks out the new release, and stops if you changed files there).
+set -eu
+
+REPO_SLUG="jkaem33/cloudfree-studio"
+say() { printf '%s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+os="$(uname -s)"; arch="$(uname -m)"
+case "$os/$arch" in
+    Darwin/arm64) default_home="$HOME/Projekte/studio" ;;
+    Linux/x86_64|Linux/amd64)
+        if [ -d "$HOME/Projekte/studio/website" ]; then default_home="$HOME/Projekte/studio"   # a 1.0 install
+        else default_home="${XDG_DATA_HOME:-$HOME/.local/share}/cloudfree-studio"; fi ;;
+    Darwin/*) die "Cloudfree Studio needs a Mac with Apple silicon (this one is $arch). See docs/HARDWARE.md." ;;
+    Linux/*) die "Linux on $arch is not supported by this installer yet (x64 only). See docs/HARDWARE.md." ;;
+    *) die "This installer is for macOS and Linux. On Windows run: irm https://raw.githubusercontent.com/$REPO_SLUG/main/install.ps1 | iex" ;;
+esac
+home="${STUDIO_HOME:-$default_home}"
+target="$home/website"
+
+fetch() {   # fetch URL FILE
+    if command -v curl >/dev/null 2>&1; then curl -fLsS --retry 3 -o "$2" "$1"
+    elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+    else die "neither curl nor wget is available"; fi
+}
+
+# 1. uv
+if ! command -v uv >/dev/null 2>&1; then
+    say "Installing uv (manages Cloudfree Studio's Python) into ~/.local/bin ..."
+    tmp="$(mktemp)"; fetch https://astral.sh/uv/install.sh "$tmp"
+    UV_NO_MODIFY_PATH=1 sh "$tmp"; rm -f "$tmp"
+    PATH="${XDG_BIN_HOME:-$HOME/.local/bin}:$HOME/.cargo/bin:$PATH"; export PATH
+    command -v uv >/dev/null 2>&1 || die "uv was installed but is not on PATH; open a new terminal and run this again"
+fi
+
+# 2. which release
+ref="${CLOUDFREE_REF:-}"
+if [ -z "$ref" ]; then
+    tmp="$(mktemp)"
+    if fetch "https://api.github.com/repos/$REPO_SLUG/releases/latest" "$tmp" 2>/dev/null; then
+        ref="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp" | head -n 1)"
+    fi
+    rm -f "$tmp"
+    [ -n "$ref" ] || die "could not find the latest release on GitHub (offline?). Set CLOUDFREE_REF=main to use the main branch."
+fi
+say "Cloudfree Studio $ref -> $target"
+
+# 3. get it
+mkdir -p "$home"
+if [ -d "$target/.git" ] && command -v git >/dev/null 2>&1; then
+    [ -z "$(git -C "$target" status --porcelain)" ] || die "$target has local changes; commit or stash them first"
+    git -C "$target" fetch --quiet --tags origin
+    git -C "$target" checkout --quiet "$ref"
+    case "$ref" in v*) ;; *) git -C "$target" pull --quiet --ff-only origin "$ref" ;; esac
+elif [ -e "$target" ]; then
+    [ -f "$target/setup.sh" ] || die "$target exists and is not Cloudfree Studio; move it away or set STUDIO_HOME"
+    say "Keeping the existing copy in $target (not a git checkout; it is not updated)."
+elif command -v git >/dev/null 2>&1; then
+    git clone --quiet --depth 1 --branch "$ref" "${CLOUDFREE_REPO_URL:-https://github.com/$REPO_SLUG.git}" "$target"
+else
+    tmp="$(mktemp -d)"
+    fetch "https://github.com/$REPO_SLUG/archive/$ref.tar.gz" "$tmp/src.tar.gz"
+    mkdir -p "$tmp/src" && tar -xzf "$tmp/src.tar.gz" -C "$tmp/src"
+    mv "$tmp"/src/* "$target"
+    rm -rf "$tmp"
+fi
+
+# 4. setup. Without --models only the runtime is installed: the app's welcome screen then recommends models
+#    for this computer and downloads them when you click (no surprise download of tens of GB).
+cd "$target"
+STUDIO_HOME="$home"; export STUDIO_HOME
+case " $* " in
+    *" --models"*|*" --verify "*|*" --list "*|*" --help "*) ;;
+    *) set -- --models none "$@" ;;
+esac
+# Questions (license consent) need a terminal; with `curl | sh` stdin is the script itself.
+if [ -r /dev/tty ] && ( : </dev/tty ) 2>/dev/null; then
+    ./setup.sh "$@" </dev/tty
+else
+    ./setup.sh "$@"
+fi
+say ""
+say "Start Cloudfree Studio:  cd \"$target\" && ./start.sh   (then open http://localhost:8790)"
+case "$os" in Darwin) say "Mac app (optional):      ./mac-app/build.sh --install" ;; esac

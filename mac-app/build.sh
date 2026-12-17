@@ -2,6 +2,7 @@
 # Builds Cloudfree.app (the Mac shell for Cloudfree Studio) from Sources/ – no Xcode project needed.
 #   ./mac-app/build.sh            builds into mac-app/build/Cloudfree.app
 #   ./mac-app/build.sh --install  builds and puts the app into /Applications (the old one goes to the Trash)
+#   ./mac-app/build.sh --release  builds without this machine's repo path (for the release zip; used by CI)
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -21,7 +22,12 @@ swiftc -O -swift-version 6 \
   -framework AppKit -framework WebKit -framework UserNotifications \
   Sources/*.swift -o "$OUT/Contents/MacOS/Cloudfree"
 
-sed -e "s|@REPO@|$REPO|" -e "s|@BUILD@|$BUILD|" Info.plist.in > "$OUT/Contents/Info.plist"
+if [ "${1:-}" = "--release" ]; then
+  # Release build: no path of this machine in the bundle; the app then uses ~/Projekte/studio/website.
+  sed -e "/CloudfreeRepoPath/d" -e "s|@BUILD@|$BUILD|" Info.plist.in > "$OUT/Contents/Info.plist"
+else
+  sed -e "s|@REPO@|$REPO|" -e "s|@BUILD@|$BUILD|" Info.plist.in > "$OUT/Contents/Info.plist"
+fi
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 cp Resources/AppIcon.icns Resources/CloudfreeMenuTemplate*.png "$OUT/Contents/Resources/"
 # InfoPlist.strings per language (microphone prompt, copyright); macOS picks one by its own language
