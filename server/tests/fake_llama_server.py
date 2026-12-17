@@ -23,6 +23,7 @@ Implements: GET /health, GET /props, POST /apply-template (ChatML like Qwen, hon
 import json
 import os
 import signal
+import socketserver
 import sys
 import threading
 import time
@@ -194,6 +195,16 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+class Server(ThreadingHTTPServer):
+    """No reverse DNS on bind: HTTPServer.server_bind calls socket.getfqdn(), which can block for
+    a long time on CI runners (macOS) and kept the fake from ever answering."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name, self.server_port = host, port
+
+
 def main():
     log({"event": "start", "argv": sys.argv[1:], "has_key": bool(os.environ.get("LLAMA_API_KEY")),
          "env_keys": sorted(os.environ)})
@@ -204,7 +215,7 @@ def main():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     host, port = arg("--host", "127.0.0.1"), int(arg("--port", "8080"))
     try:
-        server = ThreadingHTTPServer((host, port), Handler)
+        server = Server((host, port), Handler)
     except OSError as exc:
         print(f"error: couldn't bind HTTP server socket, hostname: {host}, port: {port}: {exc}", flush=True)
         sys.exit(1)
