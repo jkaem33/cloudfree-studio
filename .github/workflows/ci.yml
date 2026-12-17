@@ -31,6 +31,12 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check
       - run: uv run pytest -q
+      - name: Show the fake llama-server logs
+        if: failure()
+        run: |
+          find "${TMPDIR:-/tmp}" -path '*pytest-of-*' -name fake-log.jsonl 2>/dev/null | head -n 3 | while read -r f; do
+            echo "== $f"; head -c 2000 "$f"; echo
+          done
 
   web:
     name: Web (tsc, ESLint, Vitest, Build)

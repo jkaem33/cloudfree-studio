@@ -511,7 +511,11 @@ class LlamaCppBackend:
             except httpx.TransportError:
                 pass
             if time.monotonic() > deadline:
-                raise RuntimeError(msg("llm.llama.start_timeout", seconds=int(self.start_timeout)))
+                detail = " ".join(self.tail(6))
+                log.warning("llama-server not ready after %.0f s; last output: %s", self.start_timeout, detail or "(none)")
+                raise RuntimeError(
+                    (msg("llm.llama.start_timeout", seconds=int(self.start_timeout)) + " " + detail[-600:]).strip()
+                )
             time.sleep(delay)
             delay = min(delay * 1.5, 0.5)
 
