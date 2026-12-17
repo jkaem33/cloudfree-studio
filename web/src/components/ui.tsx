@@ -72,8 +72,9 @@ export function usePresence(open: boolean, ms = 120): { mounted: boolean; closin
 }
 
 /**
- * Brand mark "C with pixel" (logo kit 2026-12-16): a graphite C holds a signal-blue pixel.
- * Below 48 px the small version (pixel = stroke width), else the master. Decorative: the name stands next to it.
+ * Brand mark "Two windows" (logo kit 2026-12-17): two graphite windows, one for chat and one for images;
+ * their signal-blue overlap is the studio. Below 48 px the small cut (on the 16 px grid), else the master.
+ * Decorative: the name stands next to it.
  */
 export function BrandMark({ size = 24, className }: { size?: number; className?: string }) {
   const small = size < 48
@@ -81,13 +82,21 @@ export function BrandMark({ size = 24, className }: { size?: number; className?:
     <svg className={cx('brand__mark', className)} width={size} height={size} viewBox="0 0 256 256" aria-hidden focusable="false">
       {small ? (
         <>
-          <path fill="var(--primary)" d="M223.2 48.8A112 112 0 1 0 223.2 207.2L189.25 173.25A64 64 0 1 1 189.25 82.75Z" />
-          <path fill="var(--accent)" d="M128 96H176V144H128Z" />
+          <path
+            fill="var(--primary)"
+            fillRule="evenodd"
+            d="M48 16H128A32 32 0 0 1 160 48V128A32 32 0 0 1 128 160H48A32 32 0 0 1 16 128V48A32 32 0 0 1 48 16ZM128 96H208A32 32 0 0 1 240 128V208A32 32 0 0 1 208 240H128A32 32 0 0 1 96 208V128A32 32 0 0 1 128 96Z"
+          />
+          <path fill="var(--accent)" d="M128 96H160V128A32 32 0 0 1 128 160H96V128A32 32 0 0 1 128 96Z" />
         </>
       ) : (
         <>
-          <path fill="var(--primary)" d="M215.41 53.59A102.4 102.4 0 1 0 215.41 198.41L181.47 164.47A54.4 54.4 0 1 1 181.47 87.53Z" />
-          <path fill="var(--accent)" d="M121 100H169V148H121Z" />
+          <path
+            fill="var(--primary)"
+            fillRule="evenodd"
+            d="M56 22H136A32 32 0 0 1 168 54V134A32 32 0 0 1 136 166H56A32 32 0 0 1 24 134V54A32 32 0 0 1 56 22ZM120 86H200A32 32 0 0 1 232 118V198A32 32 0 0 1 200 230H120A32 32 0 0 1 88 198V118A32 32 0 0 1 120 86Z"
+          />
+          <path fill="var(--accent)" d="M120 86H168V134A32 32 0 0 1 136 166H88V118A32 32 0 0 1 120 86Z" />
         </>
       )}
     </svg>

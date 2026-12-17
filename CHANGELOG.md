@@ -18,7 +18,7 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 - **One-step setup:** `./setup.sh` installs the runtime and the recommended models for the detected hardware; new options `--models recommended|minimal|none|all|<ids>`, `--accept-licenses`, `--list`. [AGENTS.md](AGENTS.md) lets an AI agent do the whole install after one round of questions.
 - **CI:** an integration test of the llama.cpp backend against the real `llama-server` with a small GGUF model on Linux.
 - **Mac app "Cloudfree"** (`mac-app/`): its own window, starts and stops the server, menu bar status with "Unload Chat Model", macOS notifications, downloads, file pickers and microphone access for dictation.
-- **Name and brand:** Cloudfree Studio with the "C with pixel" logo; colors graphite, white and signal blue.
+- **Name and brand:** Cloudfree Studio with the "Two windows" logo (one window for chat, one for images, their blue overlap is the studio); colors graphite, white and signal blue.
 - **Accessibility:** menus show full names and stay inside the window, focus stays usable in menus and dialogs, toasts with "undo" are visible and announced; axe-core reports no violations.
 - **Knowledge:** a helper model writes prompts in parallel to rendering, images in chat, dictation with Whisper, image descriptions while idle, answers from your own folders with sources, image critique.
 - **Bigger features:** order images straight from the chat, storyboards, fixed character seeds, projects, night shift.

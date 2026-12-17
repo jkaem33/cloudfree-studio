@@ -115,14 +115,14 @@ The mflux code and the engine switch are gone from Cloudfree Studio. The mflux v
 - The owner chose the category standard (2026-12-15): a familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear. No novelty skin.
 - Name: "Cloudfree Studio" (owner's decision, 2026-12-16; short "Cloudfree" where space is tight, e.g. the Dock name). Internal identifiers (package `studio_server`, command `studio-server`, `STUDIO_*`, folders, routes, storage keys) keep their names so the owner's data stays where it is.
 - Palette (owner's decision, 2026-12-16): primary Graphite #1c1c1e (main buttons, ink, the mark), secondary Paper #f4f3ef (every ground; since then bright white #ffffff), accent Signal Blue #2f6bff used sparingly (focus, selection, progress, links). Details and contrast values in DESIGN.md.
-- Logo: the "C with pixel" from the logo kit (since 16.12.2026), see DESIGN.md.
+- Logo: the "Two windows" mark from the logo kit (since 17.12.2026; it replaced the "C with pixel", which was too close to Coinbase), see DESIGN.md.
 
 ## Evidence on Hand
 
 - Measured timings and test images from 2026-12-15 (see Positioning).
 - Engine comparison from 2026-12-16: two runs per engine and preset, extra seeds and mflux variants, images and raw logs in `~/Projekte/studio/medien/vergleich-2026-12-16/`.
 - Real smoke test from 2026-12-16 with all real models in the browser (1440 and 1024): draft 41–46 s, Final as refinement 82 s, 2× upscale 17 s, Qwen3.6 52–54 tok/s with 2.4–3.2 s to the first token, Whisper 5 s including load, image description, folder knowledge and the chat tool all working. Report in `~/Projekte/studio/material/umsetzung-2026-12-16.md`, screenshots `real-*.png` in `.impeccable/review/`.
-- No users besides the owner yet. The logo is the "C with pixel"; do not invent another.
+- No users besides the owner yet. The logo is the "Two windows" mark; do not invent another.
 
 ## Product Principles
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/favicon.svg" width="96" height="96" alt="Cloudfree Studio logo: a C holding a blue pixel">
+  <img src="web/public/favicon.svg" width="96" height="96" alt="Cloudfree Studio logo: two overlapping windows with a blue overlap">
 </p>
 
 <h1 align="center">Cloudfree Studio</h1>

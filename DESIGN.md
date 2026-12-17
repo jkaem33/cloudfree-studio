@@ -522,7 +522,7 @@ Rules that hold everywhere since the audit of 16.12.2026. Checked with axe-core 
 - **Don't** skin Cloudfree Studio with a novelty theme, gradients or a second accent hue; the owner chose the category standard, played straight.
 - **Don't** put popover-scale shadows on resting cards or panes (The Float-Only Rule).
 - **Don't** use status colors as decoration or brand color.
-- **Don't** redraw or recolour the brand mark. It is the "C with pixel" from the logo kit (in the owner's data folder, `~/Projekte/studio/medien/logo-2026-12-16/kit`, with its own usage rules; not part of the repo): a graphite C holding a signal-blue pixel, rendered by `BrandMark` in `ui.tsx` (small cut under 48px). Never white on signal blue, never a blue tile behind it. Favicons and web icons come from the kit's `web/` folder.
+- **Don't** redraw or recolour the brand mark. It is the "Two windows" mark from the logo kit (in the owner's data folder, `~/Projekte/studio/medien/logo-2026-12-17/kit`, with its own usage rules; not part of the repo): two overlapping graphite windows with a signal-blue overlap, rendered by `BrandMark` in `ui.tsx` (small cut under 48px). Never white on signal blue, never a blue tile behind it. Favicons and web icons come from the kit's `web/` folder.
 - **Don't** add uppercase tracked labels above headings or sections, and never an eyebrow above the chat date groups.
 - **Don't** hardcode hex or rgba values in components; go through `tokens.css`.
 - **Don't** add a dark theme, dark token values or `prefers-color-scheme` rules; Cloudfree Studio is light only (`color-scheme: only light`, theme-color #f4f3ef).
