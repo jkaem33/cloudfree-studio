@@ -88,7 +88,8 @@ def install_fake(folder: Path, name: str = "sd-cli") -> Path:
     if sys.platform == "win32":
         shutil.copy(FAKE, folder / "fake_sd.py")
         cmd = folder / f"{name}.cmd"
-        cmd.write_text(f'@"{sys.executable}" "%~dp0fake_sd.py" %*\r\n', encoding="utf-8")
+        # exit /b keeps the fake's exit code (for example 0xC0000005 for a crash) for the caller
+        cmd.write_text(f'@"{sys.executable}" "%~dp0fake_sd.py" %*\r\n@exit /b %errorlevel%\r\n', encoding="utf-8")
         return cmd
     target = folder / name
     target.write_text(f"#!{sys.executable}\n" + FAKE.read_text(encoding="utf-8"), encoding="utf-8")
@@ -426,6 +427,8 @@ def test_version_of_an_explicit_program(sd):
     assert sd.make(binary=sd.fake.parent / "missing").version is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="discovery needs a real sd-cli.exe (the fake is a .cmd); "
+                    "the sdcpp-windows CI job installs the real build and finds it")
 def test_check_finds_installed_build_without_restart(tmp_path, settings, cat, monkeypatch):
     monkeypatch.delenv("STUDIO_SDCPP_BIN", raising=False)
     install_model(settings, cat, "tiny-z")

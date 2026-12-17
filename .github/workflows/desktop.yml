@@ -126,10 +126,10 @@ jobs:
         # NO_STRIP: linuxdeploy's bundled strip fails on some newer system libraries (AppImage only).
         env:
           NO_STRIP: "true"
-        run: cargo tauri build --ci --bundles ${{ matrix.bundles }}
+        run: cargo tauri build --ci --bundles ${{ matrix.bundles }} -- --locked
 
       - name: Unit tests
-        run: cargo test
+        run: cargo test --locked
 
       # Starts the built app under Xvfb with a fake Studio (desktop/tests/fake_studio.py) and checks
       # repo discovery, the server environment, app.log and the language. Not blocking yet: it has
@@ -165,9 +165,3 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      # No Cargo.lock can be made on a developer Mac (no Rust there): this one can be committed later.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cargo-lock-${{ matrix.label }}
-          path: desktop/src-tauri/Cargo.lock
-          if-no-files-found: warn

@@ -63,18 +63,17 @@ them from the app (`get_view`), it has no dictionary of its own.
 
 ## Build (GitHub Actions only)
 `.github/workflows/desktop.yml` builds on `windows-latest` (MSI and NSIS installer) and
-`ubuntu-22.04` (AppImage and .deb) with a pinned Rust toolchain and a pinned Tauri CLI
-(`cargo install tauri-cli --locked`), runs the unit tests on Linux and uploads the installers and the
-generated `Cargo.lock` as artifacts. On a version tag (`v*`) it attaches the installers and
-`SHA256SUMS.txt` to the GitHub release of that tag; it never creates or publishes a release, so
-create the release (a draft is fine) first or re-run the job afterwards.
+`ubuntu-22.04` (AppImage and .deb) with a pinned Rust toolchain, a pinned Tauri CLI and the committed
+`Cargo.lock` (`--locked`), runs the unit tests and uploads the installers as artifacts. It never
+creates or publishes a release: for a version tag, `.github/workflows/release.yml` calls it and
+attaches the installers only after every check has passed (see [docs/RELEASING.md](../docs/RELEASING.md)).
 
 Nothing here is built on a developer Mac (no Rust, no Tauri CLI there). To build locally on Windows
 or Linux anyway: install Rust and the Tauri prerequisites, then `cd desktop/src-tauri && cargo
-install tauri-cli --version 2.13.1 --locked && cargo tauri build`.
+install tauri-cli --version 2.13.1 --locked && cargo tauri build -- --locked`.
 
-`Cargo.lock` is not in the repository yet: the first CI run produces it (artifact `cargo-lock-*`);
-committing it makes later builds reproducible.
+`Cargo.lock` comes from the first CI build (identical on Windows and Linux). After changing a
+dependency in `Cargo.toml`, let CI produce a new one (drop `--locked` for one run) and commit it.
 
 ## Unsigned installers
 The installers are not code-signed.

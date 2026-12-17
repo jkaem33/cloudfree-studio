@@ -45,7 +45,7 @@ def install_fake(root: Path, version: str = "b9999", **config) -> Path:
         script = folder / "llama-server.py"
         script.write_text(FAKE.read_text(encoding="utf-8"), encoding="utf-8")
         exe = folder / "llama-server.cmd"
-        exe.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        exe.write_text(f'@"{sys.executable}" "{script}" %*\r\n@exit /b %errorlevel%\r\n', encoding="utf-8")
     else:
         exe = folder / "llama-server"
         exe.write_text(f"#!{sys.executable}\n" + FAKE.read_text(encoding="utf-8"), encoding="utf-8")

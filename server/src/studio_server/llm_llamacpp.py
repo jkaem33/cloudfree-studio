@@ -264,7 +264,7 @@ def _cuda_runtime_dirs(binary: Path) -> list[Path]:
 
 def child_env(binary: Path, api_key: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}
-    if sys.platform.startswith("linux"):
+    if platform_support.IS_LINUX:
         # Release archives ship libllama.so / libggml*.so next to the binary
         libdir = str(binary.parent)
         extra = [str(d) for d in _cuda_runtime_dirs(binary)]

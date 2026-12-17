@@ -23,6 +23,22 @@ $ErrorActionPreference = 'Stop'
 $RepoSlug = 'jkaem33/cloudfree-studio'
 $SetupArgs = @($args)
 
+function Invoke-Git([string[]]$GitArgs, [switch]$Capture) {
+    # Windows PowerShell 5.1 turns every stderr line of a native program into a terminating error while
+    # $ErrorActionPreference is 'Stop' (git writes warnings and progress there): judge by the exit code only.
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & git @GitArgs 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $saved
+    }
+    if ($Capture) { return @{ Code = $code; Output = @($out) } }
+    foreach ($line in $out) { if ($line) { Write-Host $line } }
+    return $code
+}
+
 function Stop-Install([string]$Message) {
     Write-Host "error: $Message" -ForegroundColor Red
     throw $Message
@@ -64,19 +80,21 @@ Write-Host "Cloudfree Studio $Ref -> $Target"
 New-Item -ItemType Directory -Force -Path $StudioHome | Out-Null
 $git = Get-Command git -ErrorAction SilentlyContinue
 if ((Test-Path (Join-Path $Target '.git')) -and $git) {
-    if (& git -C $Target status --porcelain) { Stop-Install "$Target has local changes; commit or stash them first." }
-    & git -C $Target fetch --quiet --tags origin
-    & git -C $Target checkout --quiet $Ref
-    if ($LASTEXITCODE -ne 0) { Stop-Install "git checkout $Ref failed." }
-    if (-not $Ref.StartsWith('v')) { & git -C $Target pull --quiet --ff-only origin $Ref }
+    $st = Invoke-Git @('-C', $Target, 'status', '--porcelain') -Capture
+    if ($st.Code -ne 0) { Stop-Install "git status failed in $Target." }
+    if (($st.Output -join '').Trim()) { Stop-Install "$Target has local changes; commit or stash them first." }
+    if ((Invoke-Git @('-C', $Target, 'fetch', '--quiet', '--tags', 'origin')) -ne 0) { Stop-Install 'git fetch failed.' }
+    if ((Invoke-Git @('-C', $Target, 'checkout', '--quiet', $Ref)) -ne 0) { Stop-Install "git checkout $Ref failed." }
+    if (-not $Ref.StartsWith('v')) {
+        if ((Invoke-Git @('-C', $Target, 'pull', '--quiet', '--ff-only', 'origin', $Ref)) -ne 0) { Stop-Install 'git pull failed.' }
+    }
 } elseif (Test-Path $Target) {
     if (-not (Test-Path (Join-Path $Target 'setup.ps1'))) { Stop-Install "$Target exists and is not Cloudfree Studio; move it away or set STUDIO_HOME." }
     Write-Host "Keeping the existing copy in $Target (not a git checkout; it is not updated)."
 } elseif ($git) {
     $url = $env:CLOUDFREE_REPO_URL
     if (-not $url) { $url = "https://github.com/$RepoSlug.git" }
-    & git clone --quiet --depth 1 --branch $Ref $url $Target
-    if ($LASTEXITCODE -ne 0) { Stop-Install 'git clone failed.' }
+    if ((Invoke-Git @('clone', '--quiet', '--depth', '1', '--branch', $Ref, $url, $Target)) -ne 0) { Stop-Install 'git clone failed.' }
 } else {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('cloudfree-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -97,8 +115,11 @@ $hasModels = $false
 foreach ($a in $SetupArgs) { if ("$a" -match '^-{1,2}(Models|models|Verify|verify|List|list|Help|help)') { $hasModels = $true } }
 if (-not $hasModels) { $SetupArgs = @('-Models', 'none') + $SetupArgs }
 $setup = Join-Path $Target 'setup.ps1'
+$ErrorActionPreference = 'Continue'   # setup.ps1 is a native child here: judge it by its exit code
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup @SetupArgs
-if ($LASTEXITCODE -ne 0) { Stop-Install "setup.ps1 ended with exit code $LASTEXITCODE." }
+$setupCode = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($setupCode -ne 0) { Stop-Install "setup.ps1 ended with exit code $setupCode." }
 Write-Host ''
 Write-Host "Start Cloudfree Studio:  powershell -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'start.ps1')`""
 Write-Host '                         (then open http://localhost:8790), or install the desktop app from the GitHub release.'

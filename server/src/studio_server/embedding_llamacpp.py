@@ -411,6 +411,15 @@ class LlamaCppEmbedder:
         return client
 
     def _transport_error(self, exc: Exception) -> HelperError:
+        if not isinstance(exc, httpx.TimeoutException):
+            # A dying server resets the connection a moment before its exit is visible (seen on
+            # Windows: WinError 10054). Give the process a short moment before deciding.
+            proc = self.proc
+            if proc is not None:
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:  # noqa: BLE001 - still running: a real error, reported below
+                    pass
         if not self.alive():
             log.warning("Embedding llama-server ended: %s; last output: %s", exc, " ".join(self.tail(4)))
             self._ready = False
