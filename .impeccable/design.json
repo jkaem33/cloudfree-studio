@@ -533,7 +533,7 @@
       {
         "name": "mode-switch-thumb",
         "value": "transform 280ms cubic-bezier(0.16, 1, 0.3, 1)",
-        "purpose": "White thumb sliding between Chat and Bild; none under reduced motion."
+        "purpose": "White thumb sliding between Chat and Image; none under reduced motion."
       },
       {
         "name": "mode-in",
@@ -550,7 +550,7 @@
       {
         "name": "phone",
         "value": "max-width: 820px",
-        "purpose": "One column, bottom tab bar Chat | Bild as the mode switch, sidebar as a drawer per mode (min(300px, 86vw))."
+        "purpose": "One column, bottom tab bar Chat | Image as the mode switch, sidebar as a drawer per mode (min(300px, 86vw))."
       },
       {
         "name": "touch",
@@ -570,7 +570,7 @@
       "tileAspect": "1216 / 896",
       "tabbarHeight": "56px",
       "drawerWidth": "min(300px, 86vw)",
-      "routes": "/chat, /chat/:id, /bild, /bild/:imageId; ⌘1 Chat, ⌘2 Bild"
+      "routes": "/chat, /chat/:id, /bild, /bild/:imageId (bild is the internal id of Image mode); ⌘1 Chat, ⌘2 Image"
     },
     "colorScheme": "light only: color-scheme: only light (tokens.css and meta tag), theme-color #ffffff, no prefers-color-scheme rules"
   },
@@ -579,16 +579,16 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Generieren, Senden and other single primary actions.",
-      "html": "<button class=\"ds-btn ds-btn-primary\">Generieren</button>",
+      "description": "Generate, Send and other single primary actions.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Generate</button>",
       "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--r-md,10px);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;line-height:1;border:0;cursor:pointer;transition:background-color 120ms ease,transform 120ms ease} .ds-btn-primary{background:var(--accent,#4f46e5);color:var(--on-accent,#fff);font-weight:600;box-shadow:0 1px 2px rgba(79,70,229,.3),inset 0 1px 0 rgba(255,255,255,.12)} .ds-btn-primary:hover{background:var(--accent-hover,#4338ca)} .ds-btn-primary:active{background:var(--accent-press,#3730a3);transform:translateY(.5px)} .ds-btn:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
     },
     {
       "name": "Secondary Button",
       "kind": "button",
       "refersTo": "button-secondary",
-      "description": "Second actions beside a primary, e.g. Galerie öffnen.",
-      "html": "<button class=\"ds-btn-secondary\">Galerie öffnen</button>",
+      "description": "Second actions beside a primary, e.g. Open gallery.",
+      "html": "<button class=\"ds-btn-secondary\">Open gallery</button>",
       "css": ".ds-btn-secondary{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:10px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;background:var(--bg-raised,#fff);color:var(--ink-2,#334155);border:1px solid var(--line,#e2e8f0);box-shadow:0 1px 2px rgba(15,23,42,.05);cursor:pointer;transition:background-color 120ms ease,color 120ms ease} .ds-btn-secondary:hover{background:var(--bg-hover,#f1f5f9);color:var(--ink,#0f172a)} .ds-btn-secondary:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
     },
     {
@@ -596,7 +596,7 @@
       "kind": "button",
       "refersTo": "button-ghost",
       "description": "Low-emphasis actions in rows and dialogs.",
-      "html": "<button class=\"ds-btn-ghost\">Abbrechen</button>",
+      "html": "<button class=\"ds-btn-ghost\">Cancel</button>",
       "css": ".ds-btn-ghost{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:10px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;background:transparent;color:var(--ink-2,#334155);border:0;cursor:pointer;transition:background-color 120ms ease} .ds-btn-ghost:hover{background:var(--bg-hover,#f1f5f9)} .ds-btn-ghost:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
     },
     {
@@ -611,8 +611,8 @@
       "name": "Quality Segmented Control",
       "kind": "custom",
       "refersTo": "segmented-option-active",
-      "description": "Entwurf vs Final with honest duration hints.",
-      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-opt is-on\">Entwurf<span>~45 s</span></button><button class=\"ds-seg-opt\">Final<span>~4 min</span></button></div>",
+      "description": "Draft vs Final with honest duration hints.",
+      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-opt is-on\">Draft<span>~45 s</span></button><button class=\"ds-seg-opt\">Final<span>~4 min</span></button></div>",
       "css": ".ds-seg{display:flex;width:300px;padding:3px;border-radius:9px;background:var(--bg-muted,#f1f5f9)} .ds-seg-opt{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:38px;padding:3px 8px;border:0;border-radius:7px;background:transparent;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;line-height:1.2;color:var(--ink-3,#64748b);cursor:pointer;transition:background-color 120ms ease,color 120ms ease} .ds-seg-opt span{font-size:11px;font-weight:400;font-variant-numeric:tabular-nums} .ds-seg-opt:hover:not(.is-on){color:var(--ink-2,#334155)} .ds-seg-opt.is-on{background:var(--bg-raised,#fff);color:var(--ink,#0f172a);box-shadow:0 1px 3px rgba(15,23,42,.1)} .ds-seg-opt:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
     },
     {
@@ -627,31 +627,31 @@
       "name": "Mode Switch",
       "kind": "nav",
       "refersTo": "mode-switch",
-      "description": "Segmented Chat | Bild switch at the top of the sidebar; the two modes replace each other like Chat/Code in the Claude desktop app.",
-      "html": "<div class=\"ds-mode\"><span class=\"ds-mode-thumb\"></span><a class=\"ds-mode-opt is-on\" href=\"#\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/></svg>Chat</a><a class=\"ds-mode-opt\" href=\"#\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21\"/></svg>Bild<span class=\"ds-mode-badge\">2</span></a></div>",
+      "description": "Segmented Chat | Image switch at the top of the sidebar; the two modes replace each other like Chat/Code in the Claude desktop app.",
+      "html": "<div class=\"ds-mode\"><span class=\"ds-mode-thumb\"></span><a class=\"ds-mode-opt is-on\" href=\"#\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/></svg>Chat</a><a class=\"ds-mode-opt\" href=\"#\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21\"/></svg>Image<span class=\"ds-mode-badge\">2</span></a></div>",
       "css": ".ds-mode{position:relative;display:grid;grid-template-columns:1fr 1fr;width:236px;padding:3px;border-radius:var(--r-md,10px);background:var(--bg-muted,#f1f5f9);box-shadow:inset 0 0 0 1px var(--line,#e2e8f0)} .ds-mode-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:7px;background:var(--bg-raised,#fff);box-shadow:0 0 0 1px var(--line,#e2e8f0),0 1px 2px rgba(15,23,42,0.05);transition:transform 280ms cubic-bezier(0.16,1,0.3,1)} .ds-mode:hover .ds-mode-thumb{transform:translateX(100%)} .ds-mode-opt{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;height:32px;border-radius:7px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-3,#64748b);text-decoration:none;transition:color 120ms ease} .ds-mode-opt:hover,.ds-mode-opt.is-on{color:var(--ink,#0f172a)} .ds-mode-opt.is-on svg{color:var(--accent,#4f46e5)} .ds-mode-opt:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:-2px} .ds-mode-badge{min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:var(--accent,#4f46e5);color:#fff;font-size:11px;font-weight:600;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Sidebar Navigation",
       "kind": "nav",
       "refersTo": "nav-item-active",
-      "description": "Bild-mode sidebar gallery views (Alle Bilder, Entwürfe, Finals) with tabular counts; chat rows in Chat mode use the same item.",
-      "html": "<nav class=\"ds-nav\"><h2 class=\"ds-nav-label\">Galerie</h2><a class=\"ds-nav-item is-on\" href=\"#\">Alle Bilder <span class=\"ds-count\">48</span></a><a class=\"ds-nav-item\" href=\"#\">Entwürfe <span class=\"ds-count\">41</span></a><a class=\"ds-nav-item\" href=\"#\">Finals <span class=\"ds-count\">7</span></a></nav>",
+      "description": "Image mode sidebar gallery views (All images, Drafts, Finals) with tabular counts; chat rows in Chat mode use the same item.",
+      "html": "<nav class=\"ds-nav\"><h2 class=\"ds-nav-label\">Gallery</h2><a class=\"ds-nav-item is-on\" href=\"#\">All images <span class=\"ds-count\">48</span></a><a class=\"ds-nav-item\" href=\"#\">Drafts <span class=\"ds-count\">41</span></a><a class=\"ds-nav-item\" href=\"#\">Finals <span class=\"ds-count\">7</span></a></nav>",
       "css": ".ds-nav{width:236px;padding:12px;background:var(--bg-side,#f8fafc);display:flex;flex-direction:column;gap:2px} .ds-nav-item{display:flex;align-items:center;height:38px;padding:0 10px;border-radius:8px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;color:var(--ink-2,#334155);text-decoration:none;transition:background-color 120ms ease} .ds-nav-item:hover{background:var(--bg-hover,#f1f5f9)} .ds-nav-item.is-on{background:var(--bg-raised,#fff);color:var(--ink,#0f172a);box-shadow:0 0 0 1px var(--line,#e2e8f0),0 1px 2px rgba(15,23,42,.05)} .ds-nav-item:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-badge{margin-left:auto;height:20px;padding:0 8px;border-radius:999px;background:var(--accent-soft,#eef2ff);color:var(--accent-ink,#4338ca);font-size:12px;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums} .ds-count{margin-left:auto;font-size:12px;color:var(--ink-3,#64748b);font-variant-numeric:tabular-nums} .ds-nav-label{margin:0;padding:22px 10px 8px;font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-3,#64748b)}"
     },
     {
       "name": "Sidebar Job",
       "kind": "card",
       "refersTo": "side-job",
-      "description": "The running job under \"In Arbeit\" in the Bild sidebar: real engine step, indigo progress, remaining time, cancel.",
-      "html": "<div class=\"ds-job\"><div class=\"ds-job-top\"><span class=\"ds-job-name\">B-0042 · Entwurf</span><button class=\"ds-job-x\" aria-label=\"Abbrechen\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></div><div class=\"ds-job-step\">Schritt 5 von 8</div><div class=\"ds-job-bar\"><span style=\"width:50%\"></span></div><div class=\"ds-job-foot\">noch ~18 s</div></div>",
+      "description": "The running job under \"In Arbeit\" in the Image sidebar: real engine step, indigo progress, remaining time, cancel.",
+      "html": "<div class=\"ds-job\"><div class=\"ds-job-top\"><span class=\"ds-job-name\">B-0042 · Draft</span><button class=\"ds-job-x\" aria-label=\"Cancel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></div><div class=\"ds-job-step\">Step 5 of 8</div><div class=\"ds-job-bar\"><span style=\"width:50%\"></span></div><div class=\"ds-job-foot\">~18 s left</div></div>",
       "css": ".ds-job{width:236px;padding:10px 10px 9px 12px;border-radius:var(--r-lg,12px);background:var(--bg-raised,#fff);box-shadow:0 0 0 1px var(--line,#e2e8f0),0 1px 2px rgba(15,23,42,0.05);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif} .ds-job-top{display:flex;align-items:flex-start;justify-content:space-between} .ds-job-name{font-size:13px;font-weight:600;color:var(--ink,#0f172a)} .ds-job-x{width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--ink-3,#64748b);cursor:pointer} .ds-job-x:hover{background:var(--bg-hover,#f1f5f9);color:var(--ink,#0f172a)} .ds-job-x:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-job-step{margin-top:2px;font-size:12px;color:var(--ink-2,#334155);font-variant-numeric:tabular-nums} .ds-job-bar{height:6px;margin:8px 0 6px;border-radius:999px;background:var(--bg-muted,#f1f5f9);overflow:hidden} .ds-job-bar span{display:block;height:100%;border-radius:inherit;background:var(--accent,#4f46e5);transition:width 600ms cubic-bezier(0.16,1,0.3,1)} .ds-job-foot{font-size:12px;color:var(--ink-3,#64748b);font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Feed Tile",
       "kind": "card",
       "refersTo": "feed-tile",
-      "description": "Bild-mode feed tiles at the measured 1216:896 ratio: a finished image with its tag, and a waiting job as a dashed slate tile.",
+      "description": "Image mode feed tiles at the measured 1216:896 ratio: a finished image with its tag, and a waiting job as a dashed slate tile.",
       "html": "<div class=\"ds-tiles\"><a class=\"ds-tile ds-tile-img\" href=\"#\"><span class=\"ds-tile-ph\"></span><span class=\"ds-tag\">Final</span></a><div class=\"ds-tile ds-tile-wait\">B-0043 · wartet</div></div>",
       "css": ".ds-tiles{display:grid;grid-template-columns:repeat(2,220px);gap:12px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif} .ds-tile{position:relative;display:block;aspect-ratio:1216/896;border-radius:var(--r-lg,12px);overflow:hidden;background:var(--bg-muted,#f1f5f9)} .ds-tile-img::after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(15,23,42,0.06)} .ds-tile-ph{position:absolute;inset:0;background:linear-gradient(135deg,#cbd5e1,#94a3b8);transition:transform 420ms cubic-bezier(0.16,1,0.3,1)} .ds-tile-img:hover .ds-tile-ph{transform:scale(1.025)} .ds-tile-img:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-tag{position:absolute;left:8px;top:8px;height:20px;padding:0 7px;display:inline-flex;align-items:center;border-radius:6px;font-size:11px;font-weight:600;background:rgba(15,23,42,0.62);color:#fff;backdrop-filter:blur(8px)} .ds-tile-wait{display:flex;align-items:center;justify-content:center;background:var(--bg-side,#f8fafc);border:1px dashed var(--line-strong,#cbd5e1);font-size:12px;color:var(--ink-3,#64748b);font-variant-numeric:tabular-nums}"
     },
@@ -660,7 +660,7 @@
       "kind": "custom",
       "refersTo": "model-pill",
       "description": "Signature: memory meter shows which model holds the Mac's memory.",
-      "html": "<button class=\"ds-pill\"><span class=\"ds-mem\"><i></i></span><span>Bildmodell aktiv · Chat wartet</span></button>",
+      "html": "<button class=\"ds-pill\"><span class=\"ds-mem\"><i></i></span><span>Image model active · chat waits</span></button>",
       "css": ".ds-pill{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--wait-line,#fde68a);background:var(--bg-raised,#fff);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-2,#334155);cursor:pointer;transition:background-color 120ms ease} .ds-pill:hover{background:var(--bg-hover,#f1f5f9)} .ds-pill:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-mem{position:relative;width:26px;height:10px;border-radius:3px;background:var(--bg-muted,#f1f5f9);box-shadow:inset 0 0 0 1px var(--line-strong,#cbd5e1);overflow:hidden} .ds-mem i{position:absolute;inset:2px;border-radius:1.5px;background:var(--accent,#4f46e5);transform-origin:left center;transform:translateX(50%) scaleX(.5);animation:ds-breathe 1.6s ease-in-out infinite} @keyframes ds-breathe{50%{opacity:.6}}"
     },
     {
@@ -668,13 +668,13 @@
       "kind": "custom",
       "refersTo": "composer",
       "description": "Floating chat input card pinned at the bottom of the conversation.",
-      "html": "<div class=\"ds-composer\"><textarea placeholder=\"Nachricht an Qwen3.6 …\"></textarea><div class=\"ds-composer-bar\"><span class=\"ds-composer-chip\">Prompt-Helfer</span><button class=\"ds-send\" aria-label=\"Senden\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/></svg></button></div></div>",
+      "html": "<div class=\"ds-composer\"><textarea placeholder=\"Message Qwen …\"></textarea><div class=\"ds-composer-bar\"><span class=\"ds-composer-chip\">Prompt-Helfer</span><button class=\"ds-send\" aria-label=\"Send\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/></svg></button></div></div>",
       "css": ".ds-composer{display:flex;flex-direction:column;gap:8px;width:480px;padding:12px 12px 10px 16px;border-radius:16px;border:1px solid var(--line,#e2e8f0);background:var(--bg-raised,#fff);box-shadow:0 4px 16px rgba(15,23,42,.06),0 1px 2px rgba(15,23,42,.04);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;transition:border-color 200ms ease} .ds-composer:focus-within{border-color:var(--line-strong,#cbd5e1)} .ds-composer textarea{border:0;outline:none;resize:none;background:transparent;font:inherit;font-size:15px;line-height:1.55;color:var(--ink,#0f172a);min-height:28px} .ds-composer-bar{display:flex;align-items:center;gap:6px} .ds-composer-chip{display:inline-flex;align-items:center;height:30px;padding:0 11px;border-radius:999px;border:1px solid var(--line,#e2e8f0);font-size:13px;font-weight:500;color:var(--ink-2,#334155)} .ds-send{margin-left:auto;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:10px;background:var(--accent,#4f46e5);color:#fff;cursor:pointer;box-shadow:0 1px 2px rgba(79,70,229,.3),inset 0 1px 0 rgba(255,255,255,.12);transition:background-color 120ms ease,transform 120ms ease} .ds-send:hover{background:var(--accent-hover,#4338ca)} .ds-send:active{transform:scale(.96)} .ds-send:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
     }
   ],
   "narrative": {
     "northStar": "The Straight Workbench",
-    "overview": "Studio is the familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear: a white ground, a pale slate sidebar, slate ink, hairline dividers and one indigo accent. Nothing about the surface is novel on purpose. The specificity lives in exact details: which model holds the memory, honest time estimates, and draft to final in one step.\n\nDensity is calm-operational. Two columns hold the work: the sidebar and the active mode, Chat or Bild, switched like Chat/Code in the Claude desktop app. Every surface is flat and separated by 1px slate hairlines. Only things that float (composer, popovers, dialogs, toasts, the open drawer) carry soft shadow. Color is almost entirely neutral. Indigo marks action, focus and progress. Emerald, amber and red speak only for status. Studio is always light, whatever the system appearance (owner's decision, 2026-12-15).\n\nThe one signature is the model status pill. A tiny memory meter inside it shows which model holds the Mac's unified memory, and the label slides between states (\"Qwen3.6 bereit\", \"Bildmodell aktiv · Chat wartet\"). The one-model-at-a-time rule becomes visible instead of mysterious.",
+    "overview": "Studio is the familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear: a white ground, a pale slate sidebar, slate ink, hairline dividers and one indigo accent. Nothing about the surface is novel on purpose. The specificity lives in exact details: which model holds the memory, honest time estimates, and draft to final in one step.\n\nDensity is calm-operational. Two columns hold the work: the sidebar and the active mode, Chat or Image, switched like Chat/Code in the Claude desktop app. Every surface is flat and separated by 1px slate hairlines. Only things that float (composer, popovers, dialogs, toasts, the open drawer) carry soft shadow. Color is almost entirely neutral. Indigo marks action, focus and progress. Emerald, amber and red speak only for status. Studio is always light, whatever the system appearance (owner's decision, 2026-12-15).\n\nThe one signature is the model status pill. A tiny memory meter inside it shows which model holds the Mac's unified memory, and the label slides between states (\"Qwen ready\", \"Image model active · chat waits\"). The one-model-at-a-time rule becomes visible instead of mysterious.",
     "keyCharacteristics": [
       "White ground, slate-50 sidebar, slate-900 ink, slate-200 hairlines.",
       "One indigo accent; emerald, amber and red reserved for status.",
@@ -706,7 +706,7 @@
       },
       {
         "name": "The One Mode Rule",
-        "body": "The main area shows exactly one mode, Chat or Bild, and the sidebar content follows it. Two columns at most on desktop, one on the phone; never a third panel beside the work. Moving a prompt from chat to image goes through \"Im Bild-Modus verwenden\", not a side panel.",
+        "body": "The main area shows exactly one mode, Chat or Image, and the sidebar content follows it. Two columns at most on desktop, one on the phone; never a third panel beside the work. Moving a prompt from chat to image goes through \"Im Image-Modus verwenden\", not a side panel.",
         "section": "layout"
       },
       {
@@ -720,7 +720,7 @@
       "**Do** keep indigo to primary actions, focus, progress and selected states (The One Indigo Rule).",
       "**Do** report status only with the emerald / amber / red trio, each with its ink and soft pair.",
       "**Do** set tabular numerals on every number that can change.",
-      "**Do** show long work honestly: real engine steps (\"Schritt 5 von 8\") with a determinate bar, the indeterminate bar while the model loads (\"Modell wird geladen …\"), remaining time beside it; mark estimates with \"~\".",
+      "**Do** show long work honestly: real engine steps (\"Step 5 of 8\") with a determinate bar, the indeterminate bar while the model loads (\"Loading model …\"), remaining time beside it; mark estimates with \"~\".",
       "**Do** define every new color as a token in `tokens.css`.",
       "**Do** use the system font stack and the eight-step type scale."
     ],
@@ -729,10 +729,10 @@
       "**Don't** put popover-scale shadows on resting cards or panes (The Float-Only Rule).",
       "**Don't** use status colors as decoration or brand color.",
       "**Don't** invent a logo or brand mark beyond the plain indigo square; there is no logo yet.",
-      "**Don't** add uppercase tracked labels above headings or sections; sidebar group labels (\"Chats\", \"In Arbeit\", \"Warteschlange\", \"Galerie\") are the only uppercase labels.",
+      "**Don't** add uppercase tracked labels above headings or sections; sidebar group labels (\"Chats\", \"In Arbeit\", \"Queue\", \"Gallery\") are the only uppercase labels.",
       "**Don't** hardcode hex or rgba values in components; go through `tokens.css`.",
       "**Don't** add a dark theme, dark token values or `prefers-color-scheme` rules; Studio is light only (`color-scheme: only light`, theme-color #ffffff).",
-      "**Don't** put Chat and Bild side by side or add a third column (The One Mode Rule)."
+      "**Don't** put Chat and Image side by side or add a third column (The One Mode Rule)."
     ]
   }
 }
