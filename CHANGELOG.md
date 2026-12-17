@@ -4,6 +4,35 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+Planned as 2.0.0, "compatibility for all devices": Cloudfree Studio runs on Windows 10/11 and Linux PCs (x64 with NVIDIA, AMD or Intel graphics, or only the processor) with chat, images, upscaling and knowledge. The Mac keeps working exactly as before. The PC path is tested with fakes and in GitHub Actions (without a graphics card), not yet on real PC hardware.
+
+### Added
+- **Windows support:** `setup.ps1` and `start.ps1` (Windows PowerShell 5.1 or later, no admin rights) with the same options as `setup.sh` (`-Models recommended|minimal|none|all|<ids>`, `-NoExtras`, `-AcceptLicenses`, `-List`, `-Verify`, `-Help`; the `setup.sh` spelling works too). They check Windows, memory, graphics card and tools (and print the `winget` commands for missing ones instead of installing them), install the runtime and download through the same catalog code as `setup.sh` and the app.
+- **Images on Windows and Linux** through [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (official release builds, `sd-cli`, MIT), behind the existing image-engine interface: drafts, finals as a refinement, variants, edit and retouch where the model can do it, references, upscaling with Real-ESRGAN ×4 (×2 by scaling down). One process per job, offline (network options are refused), prompts in private files, results checked like on the Mac. Models in the catalog: Z-Image Turbo (Apache-2.0, the PC default), FLUX.2 klein 4B (Apache-2.0, can edit) and Qwen Image 2.1 in 4-bit and 8-bit (Qwen Research License, needs consent). The Models page can choose the active image model.
+- **Knowledge on Windows and Linux:** embeddings through llama.cpp (`llama-server --embedding`) with Qwen3-Embedding 0.6B GGUF; an index built with another backend is embedded again automatically.
+- **Engine builds per graphics card:** setup and the app pick the official llama.cpp and stable-diffusion.cpp build for the GPU (CUDA with a recent NVIDIA driver, Vulkan for AMD, Intel and older NVIDIA drivers, CPU otherwise); the CUDA runtime comes along on Windows. See [docs/HARDWARE.md](docs/HARDWARE.md).
+- **Desktop app for Windows and Linux** (`desktop/`, Tauri 2): starts the server, shows Studio in its own window, tray with status, "Unload Chat Model", "Open in Browser" and "Show Logs", stops the server cleanly on quit, follows the Studio language. Built only in GitHub Actions; installers (`.exe`, `.msi`, `.AppImage`, `.deb`) and `SHA256SUMS.txt` are attached to the GitHub release. Not code-signed yet.
+- **`/api/status` → `features`:** what runs on this computer (chat, images, upscaling, knowledge, dictation, helper, image descriptions) and, if not, why (`platform`, `engine_missing`, `model_missing`, …); the interface explains missing features instead of hiding them.
+- **`POST /api/app/shutdown`** for the desktop app, protected by a token only the app knows (`STUDIO_SHUTDOWN_TOKEN`); without a token the route does not exist.
+- **Platform layer** (`platform_support.py`): process groups and stopping on Windows (Job objects, `taskkill`), keep-awake (Windows, `systemd-inhibit`), power and memory readings, Trash on Linux and the Recycle Bin on Windows (only where it cannot delete for good), single-instance lock, exclusive listen sockets on Windows.
+- **New environment variables:** `STUDIO_IMAGE_ENGINE`, `STUDIO_SDCPP_BIN`, `STUDIO_SDCPP_ARGS`, `STUDIO_EMBED_BACKEND`, `STUDIO_EMBED_GPU_LAYERS`.
+- **Docs:** [docs/HARDWARE.md](docs/HARDWARE.md) (what runs where, memory tables, builds per graphics card, what is tested), install guide per system, [AGENTS.md](AGENTS.md) for an AI agent install on macOS, Windows and Linux.
+- **CI:** the server on Linux and Windows, the real llama.cpp and stable-diffusion.cpp builds with small pinned models, knowledge embeddings against a real `llama-server`, and the desktop installers.
+
+### Changed
+- **Default data folder per system:** Windows `%LOCALAPPDATA%\CloudfreeStudio`; Linux `~/.local/share/cloudfree-studio` (or `$XDG_DATA_HOME/cloudfree-studio`) for new installs, while an existing 1.0 install in `~/Projekte/studio` keeps being used. macOS is unchanged (`~/Projekte/studio`).
+- Setup on Windows and Linux writes `STUDIO_HOME/desktop.json`, so the desktop app finds the repo.
+- MLX packages are installed only on Macs with Apple silicon; numpy is a direct dependency of the server.
+- The Linux llama.cpp builds get the CUDA runtime folders on their library path when they are next to the build.
+- The server version is 2.0.0.
+- Engine builds of one release (CPU, Vulkan, CUDA) share a folder; a `.variant` file in it names the installed one, so installing another build (for example CUDA after a driver update) really replaces it. The old build goes to the Trash.
+- On Windows, a model moved into a `.trash` folder (too big for the Recycle Bin) is named on the Models page: delete that folder to free the space. Studio never deletes it.
+
+### Not in 2.0
+- Dictation (Whisper) and the helper model (prompt helper, image descriptions while idle) still need a Mac with Apple silicon; the interface says so on other computers.
+- No stable-diffusion.cpp build for arm64 PCs: Windows and Linux on arm64 get chat and knowledge only.
+- The Linux stable-diffusion.cpp builds need glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 40); the Linux llama.cpp CUDA builds need the CUDA runtime from the system.
+
 ## [1.0.0] – 2026-12-17
 
 First release, for Macs with Apple silicon. Cloudfree Studio is now licensed under the Apache License 2.0.

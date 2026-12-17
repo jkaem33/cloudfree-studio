@@ -13,15 +13,33 @@
 #   ./setup.sh --verify              download nothing, verify what is installed (sha256 of every file)
 #   ./setup.sh --help                this help
 #
-# Where: STUDIO_HOME (default ~/Projekte/studio). New installs get data/, media/, models/, engine/;
-# an existing install keeps its folders (daten/, medien/, modelle/). The catalog with every file,
-# size and sha256 is server/src/studio_server/catalog.json.
+# Where: STUDIO_HOME (default: macOS ~/Projekte/studio; Linux ~/Projekte/studio if an install is
+# already there, else ${XDG_DATA_HOME:-~/.local/share}/cloudfree-studio). New installs get data/,
+# media/, models/, engine/; an existing install keeps its folders (daten/, medien/, modelle/).
+# The catalog with every file, size and sha256 is server/src/studio_server/catalog.json.
 # Only setup and downloads started in the app use the network. Studio itself runs offline.
+# Windows: setup.ps1.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 REPO="$(pwd)"
-STUDIO_HOME="${STUDIO_HOME:-$HOME/Projekte/studio}"
+# Default STUDIO_HOME: the same rule as platform_support.default_home(), setup.ps1 and the
+# desktop app. Linux keeps ~/Projekte/studio when a 1.0 install lives there.
+HOME_FROM_ENV=0
+if [ -n "${STUDIO_HOME:-}" ]; then
+  HOME_FROM_ENV=1
+elif [ "$(uname -s)" = "Linux" ]; then
+  LEGACY_HOME="$HOME/Projekte/studio"
+  if [ -d "$LEGACY_HOME/data" ] || [ -d "$LEGACY_HOME/daten" ] || [ -d "$LEGACY_HOME/models" ] || [ -d "$LEGACY_HOME/modelle" ]; then
+    STUDIO_HOME="$LEGACY_HOME"
+  else
+    XDG_BASE="${XDG_DATA_HOME:-}"
+    case "$XDG_BASE" in /*) ;; *) XDG_BASE="$HOME/.local/share" ;; esac  # the XDG spec ignores relative values
+    STUDIO_HOME="$XDG_BASE/cloudfree-studio"
+  fi
+else
+  STUDIO_HOME="$HOME/Projekte/studio"
+fi
 STUDIO_HOME="${STUDIO_HOME/#\~/$HOME}"
 export STUDIO_HOME
 
@@ -38,7 +56,7 @@ while [ $# -gt 0 ]; do
     --models=*) MODELS="${1#--models=}" ;;
     --accept-licenses) ACCEPT=1 ;;
     --list) LIST=1 ;;
-    -h|--help|--hilfe) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help|--hilfe) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see ./setup.sh --help)" >&2; exit 2 ;;
   esac
   shift
@@ -68,10 +86,19 @@ case "$OS" in
   Linux)
     ok "Linux ($ARCH)"
     RAM_GB=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1048576 ))
-    note "On Linux, chat runs with llama.cpp (GGUF models). Images, dictation and knowledge need a Mac for now."
+    case "$ARCH" in
+      x86_64|amd64)
+        note "On Linux, chat and knowledge run on llama.cpp and images on stable-diffusion.cpp. Dictation needs a Mac in this version."
+        note "Graphics cards use the Vulkan builds (they need libvulkan1 and a GPU driver). The stable-diffusion.cpp builds probably need glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+); check with: ldd --version"
+        ;;
+      *) note "On Linux $ARCH, chat and knowledge run on llama.cpp (processor). Images need an x64 PC, dictation a Mac in this version." ;;
+    esac
+    ;;
+  MINGW*|MSYS*|CYGWIN*)
+    die_with "On Windows run setup.ps1 in PowerShell: powershell -ExecutionPolicy Bypass -File .\\setup.ps1 (see docs/INSTALL.md)."
     ;;
   *)
-    die_with "This script runs on macOS and Linux. On Windows use WSL2 (see docs/INSTALL.md)."
+    die_with "This script runs on macOS and Linux. On Windows use setup.ps1 (see docs/INSTALL.md)."
     ;;
 esac
 if [ "$RAM_GB" -ge 32 ]; then ok "$RAM_GB GB of memory"
@@ -86,7 +113,8 @@ missing=0
 if [ "$OS" = "Darwin" ]; then
   if xcode-select -p >/dev/null 2>&1; then ok "Xcode Command Line Tools"; else fail "Xcode Command Line Tools missing: xcode-select --install"; missing=1; fi
 fi
-if command -v uv >/dev/null 2>&1; then ok "uv $(uv --version | cut -d' ' -f2)"; else fail "uv missing: brew install uv (or https://docs.astral.sh/uv/)"; missing=1; fi
+if [ "$OS" = "Darwin" ]; then UV_HINT="brew install uv (or https://docs.astral.sh/uv/)"; else UV_HINT="see https://docs.astral.sh/uv/getting-started/installation/"; fi
+if command -v uv >/dev/null 2>&1; then ok "uv $(uv --version | cut -d' ' -f2)"; else fail "uv missing: $UV_HINT"; missing=1; fi
 if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   NODE_MAJOR="$(node --version | sed 's/^v//; s/\..*//')"
   if [ "$NODE_MAJOR" -ge 20 ]; then ok "Node.js $(node --version)"; else fail "Node.js 20 or later required (found $(node --version)): brew install node"; missing=1; fi
@@ -102,6 +130,25 @@ if [ "$VERIFY_ONLY" = 0 ] && [ "$LIST" = 0 ]; then
   (cd "$REPO/web" && npm run build --silent) >/dev/null && ok "Interface built (server/static)"
   if [ -d "$REPO/.git" ] && [ -x "$REPO/scripts/install-hooks.sh" ]; then
     "$REPO/scripts/install-hooks.sh" >/dev/null && ok "Git hook: checks before every commit"
+  fi
+  if [ "$OS" = "Linux" ]; then
+    # Pointer for the desktop app: which repo, which port (other keys of the file are kept)
+    (cd "$REPO/server" && uv run --no-sync --quiet python - "$STUDIO_HOME/desktop.json" "$REPO" "${STUDIO_PORT:-}" <<'PY'
+import json, sys
+from pathlib import Path
+
+target, repo, env_port = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+try:
+    data = json.loads(target.read_text(encoding="utf-8-sig"))
+    data = data if isinstance(data, dict) else {}
+except (OSError, ValueError):
+    data = {}
+port = int(env_port) if env_port.isdigit() and int(env_port) > 0 else data.get("port")
+data["repo"] = repo
+data["port"] = port if isinstance(port, int) and port > 0 else 8790
+target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+    ) && ok "Desktop app pointer: $STUDIO_HOME/desktop.json"
   fi
 elif [ ! -d "$REPO/server/.venv" ]; then
   die_with "The Python environment is missing. Run ./setup.sh first."
@@ -135,12 +182,14 @@ if [ "$VERIFY_ONLY" = 0 ]; then
   echo "  ./start.sh                     → http://localhost:8790 in your browser"
   if [ "$OS" = "Darwin" ]; then
     echo "  ./mac-app/build.sh --install   → Mac app \"Cloudfree\" in /Applications (optional)"
+  else
+    echo "  or the desktop app (AppImage or .deb from the GitHub release, see docs/INSTALL.md)"
   fi
   if [ "$MODELS" = "none" ]; then
     echo
     echo "No models yet: the app suggests models for this computer on first start (Models)."
   fi
-  if [ "$STUDIO_HOME" != "$HOME/Projekte/studio" ]; then
+  if [ "$HOME_FROM_ENV" = 1 ] && [ "$STUDIO_HOME" != "$HOME/Projekte/studio" ]; then
     echo
     echo "Important: set STUDIO_HOME=$STUDIO_HOME when starting too (e.g. export it in ~/.zprofile)."
   fi
