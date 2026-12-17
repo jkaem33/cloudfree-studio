@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import i18n
+from . import i18n, platform_support
 from .i18n import msg
 
 log = logging.getLogger("studio.engine")
@@ -436,6 +436,11 @@ class RunOptions:
       only part of it; progress reads N from "Sampling... k / N").
     - `model`: a different model than the preset's.
     - `upscaler`/`upscale_factor`: ESRGAN; the output is then `upscale_factor` times as large.
+    - `kind`: the job's kind (`art`: text, verfeinern, bearbeiten, retusche, hochskalieren,
+      vorlage). Engines that map kinds to their own options read it (stable-diffusion.cpp);
+      Draw Things ignores it (it reads everything from the images and the strength).
+    - `mask`: the retouch mask (white = change) next to the canvas; Draw Things ignores it
+      (it reads the transparent spots of the canvas).
     """
 
     images: list[Path] = field(default_factory=list)
@@ -444,6 +449,8 @@ class RunOptions:
     model: str | None = None
     upscaler: str | None = None
     upscale_factor: int = 1
+    kind: str | None = None
+    mask: Path | None = None
 
     def output_size(self, width: int, height: int) -> tuple[int, int]:
         f = self.upscale_factor if self.upscaler else 1
@@ -755,8 +762,8 @@ class EngineStatus:
     def as_dict(self) -> dict[str, Any]:
         return {"ready": self.ready, "detail": self.detail, "models_missing": list(self.models_missing)}
 
-    def blocking(self, preset: str) -> str | None:
-        """Note if this preset cannot run right now."""
+    def blocking(self, preset: str, kind: str | None = None) -> str | None:
+        """Note if this preset cannot run right now (`kind`: the job kind; unused here)."""
         if self.problems.get("_engine"):
             return self.problems["_engine"]
         needed = (PRESETS[preset]["model"], TEXT_ENCODER, AUTOENCODER)
@@ -779,7 +786,7 @@ def _model_problem(path: Path, expected_size: int | None) -> str | None:
     if expected_size and st.st_size < expected_size:
         return msg("engine.file_incomplete", name=name)
     try:
-        fd = os.open(path, os.O_RDONLY)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
             head = os.read(fd, len(SQLITE_MAGIC))
         finally:
@@ -850,6 +857,8 @@ class ImageEngine:
     # Keep the Mac awake while the process runs: (pid) -> handle; release(handle) at the end
     keep_awake: Callable[[int], Any] | None = None
     keep_awake_release: Callable[[Any], None] | None = None
+    # Last result of check() that the job queue saw (jobs.set_engine_status): for capabilities()
+    last_status: EngineStatus | None = None
 
     def __init__(
         self,
@@ -910,6 +919,50 @@ class ImageEngine:
     def upscaler_problem(self, factor: int) -> str | None:
         """Reason why upscaling with this factor does not work (file missing), else None."""
         return msg("engine.cannot_upscale")
+
+    def offline_problem(self, argv: list[str]) -> str | None:
+        """Reason why this command is not offline (the run is refused), else None."""
+        return offline_violation(argv) if self.offline_args_required else None
+
+    def capabilities(self, status: EngineStatus | None = None) -> dict[str, Any]:
+        """What this engine can do right now (for /api/status "features").
+
+        Base (Draw Things): every kind of job works; upscaling per factor when its file is
+        there. `reason` comes from the last check (`status`, else `last_status`): program
+        missing -> "engine_missing", model files -> "model_missing", anything else that
+        blocks -> "not_ready"; None when ready or not checked yet. No subprocess, no hashing.
+        """
+        st = status if status is not None else self.last_status
+        reason = None
+        if st is not None and not st.ready:
+            problems = st.problems or {}
+            if "_engine" in problems:
+                reason = "engine_missing" if not self.binary.is_file() else "not_ready"
+            elif st.models_missing or any(not k.startswith("_") for k in problems):
+                reason = "model_missing"
+            else:
+                reason = "not_ready"
+        return {
+            "supported": True,
+            "available": bool(st.ready) if st is not None else None,
+            "reason": reason,
+            "model": None,
+            "model_name": None,
+            "img2img": True,
+            "edit": True,
+            "inpaint": True,
+            "references": True,
+            "upscale": {str(f): self.upscaler_problem(f) is None for f in (2, 4)},
+        }
+
+    def art_problem(self, art: str, references: int = 0) -> str | None:
+        """Reason why a job of this kind cannot run on this engine (job -> 409), else None."""
+        return None
+
+    def memory_needed(self, preset: str, kind: str | None = None, references: int = 0,
+                      probe: bool = False) -> int | None:
+        """RAM a run of this preset (and job kind) needs (memory gate); None = the gate's own table."""
+        return None
 
     def message_label(self) -> str:
         """Short name for messages: a subclass's own name, else "Image engine" in the UI language."""
@@ -977,6 +1030,13 @@ class ImageEngine:
             return False
         killed = False
         pid = data.get("pid") if isinstance(data, dict) else None
+        if platform_support.IS_WINDOWS:
+            if isinstance(pid, int) and pid > 1 and platform_support.pid_alive(pid) \
+                    and platform_support.same_process(pid, data, self.binary.name):
+                log.warning("Stopping orphaned image engine (PID %s)", pid)
+                killed = platform_support.terminate_tree(pid, grace_seconds)
+            self.pid_file.unlink(missing_ok=True)
+            return killed
         if isinstance(pid, int) and pid > 1 and _alive(pid):
             lstart = _process_lstart(pid)
             same = bool(data.get("lstart")) and lstart == data.get("lstart")
@@ -1087,7 +1147,7 @@ class ImageEngine:
         on_progress: Callable[[EngineProgress], None] | None,
         cancel: asyncio.Event | None,
     ) -> tuple[float, Path]:
-        violation = offline_violation(argv) if self.offline_args_required else None
+        violation = self.offline_problem(argv)
         if violation:
             # Never to the network: rather let the job fail
             raise EngineError(msg("engine.not_offline", violation=violation))
@@ -1101,7 +1161,8 @@ class ImageEngine:
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(workdir),
                 env=self.environment(),
-                start_new_session=True,  # own process group: cancelling hits everything
+                # own process group: cancelling hits everything (POSIX: start_new_session=True)
+                **platform_support.popen_group_kwargs(),
             )
         except FileNotFoundError as exc:
             self._after_run(hook_state, False)
@@ -1115,6 +1176,8 @@ class ImageEngine:
             self._after_run(hook_state, False)
             raise EngineUnavailable(msg("engine.start_failed", label=self.message_label(), error=exc)) from exc
 
+        # Windows: the child dies with the server (job object); POSIX: nothing to do
+        platform_support.kill_with_parent(proc)
         tail: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
         readers = [
             asyncio.create_task(self._read_stream(
@@ -1197,7 +1260,10 @@ class ImageEngine:
                 return
 
     async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
-        """SIGTERM to the process group, SIGKILL after a grace period."""
+        """SIGTERM to the process group, SIGKILL after a grace period (Windows: taskkill /T /F)."""
+        if platform_support.IS_WINDOWS:
+            await platform_support.terminate_tree_async(proc, TERMINATE_GRACE_SECONDS)
+            return
         for sig in (signal.SIGTERM, signal.SIGKILL):
             if proc.returncode is not None:
                 return
@@ -1560,6 +1626,8 @@ def _short(value: str | None) -> str | None:
 
 
 def _alive(pid: int) -> bool:
+    if platform_support.IS_WINDOWS:
+        return platform_support.pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -1582,16 +1650,21 @@ def _ps_field(pid: int, field_name: str) -> str:
 
 def _process_lstart(pid: int) -> str:
     """Start time according to ps: tells the process apart from a later one with the same PID."""
+    if platform_support.IS_WINDOWS:
+        return platform_support.process_identity(pid)["lstart"]
     return _ps_field(pid, "lstart")
 
 
 def _process_comm(pid: int) -> str:
+    if platform_support.IS_WINDOWS:
+        return platform_support.process_identity(pid)["comm"]
     return _ps_field(pid, "comm")
 
 
 def _private_file(path: Path, text: str) -> Path:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    # O_BINARY and newline="" keep the bytes exact on Windows (no CRLF translation)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     return path
 

@@ -1,0 +1,240 @@
+"""The catalog across platforms: the Mac stays exactly as before 2.0, Windows/Linux get sd.cpp.
+
+The Mac selections below were frozen from the code at commit 3d193d3 (before any 2.0
+change). They must never change: a Mac user gets the same recommendation as in 1.0.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from studio_server import catalog as catalog_mod
+from studio_server import hardware
+from studio_server.catalog import CatalogError, engine_for, parse, recommend, sdcpp_build, select
+
+GiB = 1024**3
+SDCPP_PLATFORMS = {"windows-x64", "linux-x64"}
+
+# recommend(cat, mac(gb), preset, extras).ids at commit 3d193d3
+FROZEN_MAC = {
+    (8, "recommended", True): ["qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx"],
+    (8, "recommended", False): ["qwen3.5-4b-mlx"],
+    (8, "minimal", True): ["qwen3.5-4b-mlx"],
+    (8, "minimal", False): ["qwen3.5-4b-mlx"],
+    (16, "recommended", True): ["qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx"],
+    (16, "recommended", False): ["qwen3.5-4b-mlx"],
+    (16, "minimal", True): ["qwen3.5-4b-mlx"],
+    (16, "minimal", False): ["qwen3.5-4b-mlx"],
+    (24, "recommended", True): ["drawthings-engine", "qwen3.5-4b-mlx", "qwen-image-2.1", "whisper-large-v3-turbo-mlx",
+                                "qwen3-embedding-0.6b-mlx", "realesrgan"],
+    (24, "recommended", False): ["drawthings-engine", "qwen3.5-4b-mlx", "qwen-image-2.1"],
+    (24, "minimal", True): ["qwen3.5-4b-mlx"],
+    (24, "minimal", False): ["qwen3.5-4b-mlx"],
+    (32, "recommended", True): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1", "qwen3.5-4b-mlx",
+                                "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx", "realesrgan"],
+    (32, "recommended", False): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1"],
+    (32, "minimal", True): ["qwen3.5-4b-mlx"],
+    (32, "minimal", False): ["qwen3.5-4b-mlx"],
+    (64, "recommended", True): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1", "qwen3.5-4b-mlx",
+                                "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx", "realesrgan"],
+    (64, "recommended", False): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1"],
+    (64, "minimal", True): ["qwen3.5-4b-mlx"],
+    (64, "minimal", False): ["qwen3.5-4b-mlx"],
+}
+FROZEN_MAC_ALL = ["drawthings-engine", "llama.cpp-macos-arm64", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1",
+                  "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx", "realesrgan",
+                  "qwen3.5-2b-gguf", "qwen3.5-4b-gguf", "qwen3.5-9b-gguf", "qwen3.6-35b-a3b-gguf"]
+
+
+def mac(gb: int) -> hardware.Hardware:
+    return hardware.Hardware(os="macos", os_version="26", arch="arm64", cpu="Apple M4", cpu_cores=10,
+                             ram_bytes=gb * GiB, apple_silicon=True, unified_memory=True,
+                             gpus=[hardware.Gpu(name="Apple M4", vendor="apple", metal="metal4")])
+
+
+def pc(os_name: str = "windows", ram_gb: int = 32, vram_gb: float = 0, vendor: str = "nvidia",
+       driver: str | None = "580.88", vulkan: bool = True, arch: str = "x64") -> hardware.Hardware:
+    gpus = [hardware.Gpu(name=f"{vendor} GPU", vendor=vendor, vram_bytes=int(vram_gb * GiB),
+                         driver=driver if vendor == "nvidia" else None)] if vram_gb else []
+    return hardware.Hardware(os=os_name, os_version="x", arch=arch, cpu="CPU", cpu_cores=8, ram_bytes=ram_gb * GiB,
+                             gpus=gpus, nvidia_smi=vendor == "nvidia" and bool(vram_gb), vulkan=vulkan)
+
+
+@pytest.fixture(scope="module")
+def cat():
+    return catalog_mod.load()
+
+
+# ---- the Mac stays as it was ------------------------------------------------------------------
+@pytest.mark.parametrize("key", sorted(FROZEN_MAC))
+def test_mac_recommendations_unchanged(cat, key):
+    gb, preset, extras = key
+    assert recommend(cat, mac(gb), preset, extras=extras).ids == FROZEN_MAC[key]
+
+
+def test_mac_all_and_platform_entries_unchanged(cat):
+    assert select(cat, mac(32), "all").ids == FROZEN_MAC_ALL
+    for e in cat.entries:
+        if e.backend == "sdcpp":
+            assert "macos-arm64" not in e.platforms and set(e.platforms) <= SDCPP_PLATFORMS, e.id
+    assert engine_for(cat, "engine:sdcpp", mac(32)) is None
+    assert sdcpp_build(mac(32)) == {"platform": None, "variant": None, "asset_suffix": None, "reason": "platform"}
+
+
+# ---- the sd.cpp entries ------------------------------------------------------------------------------
+def test_sdcpp_entries_are_complete(cat):
+    engines = [e for e in cat.entries if e.backend == "sdcpp" and e.is_engine]
+    assert {e.id for e in engines} == {"sd.cpp-windows-x64-cpu", "sd.cpp-windows-x64-vulkan", "sd.cpp-windows-x64-cuda12",
+                                       "sd.cpp-linux-x64-cpu", "sd.cpp-linux-x64-vulkan"}
+    for e in engines:
+        assert e.provides == "engine:sdcpp" and e.root == "engine" and e.path.startswith("sd.cpp/master-")
+        assert e.engine["kind"] == "sdcpp" and e.engine["build"] == e.path.split("/", 1)[1]
+        assert all(f.unpack == "zip" and f.url.startswith("https://github.com/leejet/stable-diffusion.cpp/releases/download/")
+                   for f in e.files)
+        assert all(f.path.endswith(e.engine["asset_suffix"]) for f in e.files if not f.path.startswith("cudart"))
+        assert e.license["id"] == "mit" and not e.license["requires_acceptance"]
+    cuda = cat.get("sd.cpp-windows-x64-cuda12")
+    assert [f.path for f in cuda.files][1] == "cudart-sd-bin-win-cu12-x64.zip"
+    models = [e for e in cat.entries if e.backend == "sdcpp" and not e.is_engine]
+    assert {e.id for e in models} >= {"z-image-turbo-sdcpp", "qwen-image-2.1-sdcpp", "flux.2-klein-4b-sdcpp",
+                                      "realesrgan-sdcpp"}
+    for e in models:
+        assert e.requires == ("engine:sdcpp",) and e.format == "sdcpp" and e.path.startswith("sdcpp/")
+        assert all(f.url.startswith("https://huggingface.co/") and "/resolve/" in f.url for f in e.files)
+        # A pinned revision (40 hex), never "main"
+        assert all(len(f.url.split("/resolve/")[1].split("/")[0]) == 40 for f in e.files)
+        block = e.sdcpp
+        assert block, e.id
+        names = {f.path for f in e.files}
+        if e.role == "image":
+            assert set(block["presets"]) == {"entwurf", "final"}
+            for p in block["presets"].values():
+                assert p["diffusion_model"] in names
+                assert p["guide_seconds"]["gpu"] > 0 and p["guide_seconds"]["cpu"] > 0
+            assert {k for k, v in block["components"].items() if v} <= {"llm", "vae", "llm_vision"}
+            assert all(v in names for v in block["components"].values() if v)
+            assert set(block["capabilities"]) == {"img2img", "edit", "inpaint", "references"}
+            assert e.vram_bytes and e.memory_bytes
+        else:
+            assert e.role == "upscale" and set(block["upscalers"]) <= {"2", "4"}
+    qwen = cat.get("qwen-image-2.1-sdcpp")
+    assert qwen.license["requires_acceptance"] and qwen.license["id"] == "qwen-research"
+    assert qwen.sdcpp["components"]["llm_vision"] and qwen.sdcpp["capabilities"]["edit"]
+    z = cat.get("z-image-turbo-sdcpp")
+    assert z.license["id"] == "apache-2.0" and not z.sdcpp["capabilities"]["edit"]
+
+
+def test_sdcpp_block_validation():
+    def entry(sdcpp):
+        return {"schema": 1, "hosts": ["huggingface.co"], "models": [{
+            "id": "m", "name": "M", "role": "image", "format": "sdcpp", "backend": "sdcpp", "root": "models",
+            "path": "sdcpp/m", "bundle": "extra", "platforms": ["linux-x64"], "description": {"en": "", "de": ""},
+            "license": {"id": "x", "name": "x", "url": "https://x", "requires_acceptance": False},
+            "files": [{"path": "a.gguf", "url": "https://huggingface.co/a", "size": 1, "sha256": "0" * 64}],
+            "sdcpp": sdcpp}]}
+
+    ok = {"components": {"llm": None, "vae": None}, "presets": {"entwurf": {"model": "a.gguf", "steps": 1,
+                                                                             "cfg_scale": 1}}}
+    assert parse(entry(ok)).get("m").sdcpp["presets"]["entwurf"]["model"] == "a.gguf"
+    bad = [
+        {"presets": {"entwurf": {"diffusion_model": "missing.gguf", "steps": 4, "cfg_scale": 1}}},
+        {"presets": {"schnell": {"diffusion_model": "a.gguf", "steps": 4, "cfg_scale": 1}}},
+        {"presets": {"entwurf": {"diffusion_model": "a.gguf", "steps": 0, "cfg_scale": 1}}},
+        {"presets": {"entwurf": {"diffusion_model": "a.gguf", "steps": 4, "cfg_scale": 1, "sigmas": "1;rm -rf"}}},
+        {"components": {"vae": "nope.safetensors"}},
+        {"capabilities": {"edit": "yes"}},
+        {"upscalers": {"3": "a.gguf"}},
+        "not an object",
+    ]
+    for block in bad:
+        with pytest.raises(CatalogError):
+            parse(entry(block))
+
+
+# ---- which build for which computer -------------------------------------------------------------
+@pytest.mark.parametrize("hw,variant,engine_id", [
+    (pc("windows", vram_gb=12, driver="580.88"), "cuda12", "sd.cpp-windows-x64-cuda12"),
+    (pc("windows", vram_gb=12, driver="572.16"), "cuda12", "sd.cpp-windows-x64-cuda12"),
+    (pc("windows", vram_gb=12, driver="566.36"), "vulkan", "sd.cpp-windows-x64-vulkan"),
+    (pc("windows", vram_gb=12, driver=None), "vulkan", "sd.cpp-windows-x64-vulkan"),
+    (pc("windows", vram_gb=8, vendor="amd"), "vulkan", "sd.cpp-windows-x64-vulkan"),
+    (pc("windows", vram_gb=2, vendor="intel"), "vulkan", "sd.cpp-windows-x64-vulkan"),
+    (pc("windows"), "cpu", "sd.cpp-windows-x64-cpu"),
+    (pc("linux", vram_gb=12), "vulkan", "sd.cpp-linux-x64-vulkan"),
+    (pc("linux", vram_gb=16, vendor="amd"), "vulkan", "sd.cpp-linux-x64-vulkan"),
+    (pc("linux", vram_gb=12, vulkan=False), "cpu", "sd.cpp-linux-x64-cpu"),
+    (pc("linux"), "cpu", "sd.cpp-linux-x64-cpu"),
+])
+def test_sdcpp_build_per_hardware(cat, hw, variant, engine_id):
+    assert sdcpp_build(hw)["variant"] == variant
+    assert engine_for(cat, "engine:sdcpp", hw).id == engine_id
+
+
+@pytest.mark.parametrize("hw", [pc("linux", arch="arm64"), pc("windows", arch="arm64")])
+def test_no_sdcpp_on_arm64(cat, hw):
+    assert sdcpp_build(hw)["variant"] is None
+    assert engine_for(cat, "engine:sdcpp", hw) is None
+    assert recommend(cat, hw).image is None
+
+
+def test_llama_engine_choice_unchanged(cat):
+    assert engine_for(cat, "engine:llamacpp", pc("windows", vram_gb=12, driver="580.88")).id == \
+        "llama.cpp-windows-x64-cuda-13.5"
+    assert engine_for(cat, "engine:llamacpp", pc("linux", vram_gb=8, vendor="amd")).id == "llama.cpp-linux-x64-vulkan"
+    assert engine_for(cat, "engine:llamacpp", mac(16)).id == "llama.cpp-macos-arm64"
+
+
+# ---- recommendations on a PC ----------------------------------------------------------------------
+def test_windows_nvidia_gets_z_image_and_cuda(cat):
+    sel = recommend(cat, pc("windows", ram_gb=32, vram_gb=12))
+    assert sel.image == "z-image-turbo-sdcpp"
+    assert "sd.cpp-windows-x64-cuda12" in sel.engines and "realesrgan-sdcpp" in sel.extras
+    # Never on its own: licenses that need acceptance, optional models
+    assert "qwen-image-2.1-sdcpp" not in sel.ids and "flux.2-klein-4b-sdcpp" not in sel.ids
+    assert len([i for i in sel.ids if (cat.get(i).role == "image")]) == 1
+    # Without extras the image model stays (it is not an extra), the upscaler goes
+    sel = recommend(cat, pc("windows", ram_gb=32, vram_gb=12), extras=False)
+    assert sel.image == "z-image-turbo-sdcpp" and "realesrgan-sdcpp" not in sel.ids
+
+
+def test_linux_amd_8gb_vulkan(cat):
+    sel = recommend(cat, pc("linux", ram_gb=16, vram_gb=8, vendor="amd"))
+    assert sel.image == "z-image-turbo-sdcpp" and "sd.cpp-linux-x64-vulkan" in sel.engines
+
+
+def test_cpu_only_pc_gets_no_image_model(cat):
+    sel = recommend(cat, pc("linux", ram_gb=32))
+    assert sel.image is None and not any(i.startswith("sd.cpp") for i in sel.ids)
+    assert "realesrgan-sdcpp" not in sel.ids
+    # But the model runs (slowly) when chosen by hand: fit "cpu", the CPU build comes along
+    assert catalog_mod.entry_fit(cat.get("z-image-turbo-sdcpp"), pc("linux", ram_gb=32))["fit"] == "cpu"
+    sel = select(cat, pc("linux", ram_gb=32), "z-image-turbo-sdcpp")
+    assert sel.engines == ["sd.cpp-linux-x64-cpu"]
+
+
+def test_sdcpp_fit_uses_vram_bytes(cat):
+    z = cat.get("z-image-turbo-sdcpp")
+    # 8 GB card: weights do not fit at once, but with --offload-to-cpu the largest part does
+    assert catalog_mod.entry_fit(z, pc("windows", ram_gb=16, vram_gb=8))["fit"] == "good"
+    # 4 GB card: offload partly
+    assert catalog_mod.entry_fit(z, pc("windows", ram_gb=32, vram_gb=4))["fit"] == "partial"
+    # Little RAM for the offloaded weights
+    assert catalog_mod.entry_fit(z, pc("windows", ram_gb=8, vram_gb=8))["fit"] in ("tight", "partial", "too_large")
+    q8 = cat.get("qwen-image-2.1-sdcpp-q8")
+    assert catalog_mod.entry_fit(q8, pc("linux", ram_gb=64, vram_gb=24))["fit"] == "good"
+    assert catalog_mod.entry_fit(q8, mac(64))["fit"] == "unsupported"
+
+
+def test_one_image_model_per_backend(cat):
+    data = {"schema": 1, "hosts": list(cat.hosts), "redirect_hosts": list(cat.redirect_hosts),
+            "models": [dict(e.raw) for e in cat.entries]}
+    # A second permissive sd.cpp model that is larger: the larger one that fits wins, still only one
+    big = dict(cat.get("z-image-turbo-sdcpp").raw)
+    big.update(id="z-image-big", path="sdcpp/z-big", memory_bytes=9 * GiB, vram_bytes=12 * GiB, bundle="core")
+    data["models"].append(big)
+    cat2 = parse(data)
+    sel = recommend(cat2, pc("windows", ram_gb=64, vram_gb=24))
+    images = [i for i in sel.ids if cat2.get(i).role == "image"]
+    assert images == ["z-image-big"]
+    sel = recommend(cat2, pc("windows", ram_gb=64, vram_gb=10))
+    assert [i for i in sel.ids if cat2.get(i).role == "image"] == ["z-image-turbo-sdcpp"]

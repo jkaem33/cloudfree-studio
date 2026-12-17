@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import secrets
@@ -51,6 +52,9 @@ from .llm import LLMService
 from .storage import now_iso, write_json
 from .timing import Timing, Waerme
 from .workbench import Holder, Workbench
+
+# Engine id of stable-diffusion.cpp (image_sdcpp.SDCPP_ID): no heat model for it
+SDCPP_ENGINE_ID = "sdcpp"
 
 WAITING = "wartet"
 UNLOADING = "laedt_modell"
@@ -199,6 +203,21 @@ WARM_START_SECONDS = 300.0
 USER_PAUSE_KIND = "nutzer"
 
 log = logging.getLogger("studio.jobs")
+
+
+def _blocking(status: Any, job: dict[str, Any]) -> str | None:
+    """`status.blocking` for this job: preset plus job kind (an upscale needs no image model).
+
+    Test fakes and older statuses take only the preset.
+    """
+    preset = job.get("run_preset") or job["preset"]
+    try:
+        params = inspect.signature(status.blocking).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "kind" in params:
+        return status.blocking(preset, kind=job.get("art"))
+    return status.blocking(preset)
 
 
 def user_pause_gate() -> tuple[str, str]:
@@ -402,7 +421,7 @@ class JobManager:
                 out["step"] = prog.step if prog.phase != PHASE_LOADING else None
                 out["steps"] = prog.steps
                 out["progress"] = prog.progress()
-                out["remaining_seconds"] = round(prog.remaining(now, expected, self.waerme.factor))
+                out["remaining_seconds"] = round(prog.remaining(now, expected, self._thermal_factor()))
                 out["estimated"] = not prog.sampling_seen
                 rate = prog.step_rate() if prog.phase == PHASE_SAMPLING else None
                 out["seconds_per_step"] = round(rate, 1) if rate else None
@@ -497,6 +516,10 @@ class JobManager:
     def set_engine_status(self, status: EngineStatus) -> None:
         changed = status.as_dict() != self.engine_status.as_dict()
         self.engine_status = status
+        try:
+            self.engine.last_status = status  # for engine.capabilities() (features in /api/status)
+        except AttributeError:
+            pass
         if changed:
             self.on_status()
 
@@ -654,7 +677,7 @@ class JobManager:
         if art not in ARTS:
             raise JobError(422, msg("jobs.unknown_kind", allowed=", ".join(ARTS)))
         spec: dict[str, Any] = {"art": art, "prompt": prompt, "preset": preset, "width": width, "height": height,
-                                "steps": int(PRESETS[preset]["steps"]), "strength": None, "source_image_id": None}
+                                "steps": self._preset_steps(preset), "strength": None, "source_image_id": None}
         source = None
         if art in ("verfeinern", "bearbeiten", "retusche", "hochskalieren"):
             if not source_image_id:
@@ -676,7 +699,7 @@ class JobManager:
             spec.update(preset="final", strength=round(s, 2), steps=REFINE_STEPS,
                         seed=source.get("seed") if source else None)
         elif art in ("bearbeiten", "retusche"):
-            spec.update(preset="entwurf", strength=EDIT_STRENGTH, steps=int(PRESETS["entwurf"]["steps"]),
+            spec.update(preset="entwurf", strength=EDIT_STRENGTH, steps=self._preset_steps("entwurf"),
                         model=TURBO_MODEL, seed=source.get("seed") if source else None)
             if art == "retusche":
                 meta = self.vorlagen.get(mask_id) if (self.vorlagen is not None and mask_id) else None
@@ -723,7 +746,40 @@ class JobManager:
                     spec["seed"] = fixed
         if len(spec.get("references") or []) > 3:
             raise JobError(422, msg("jobs.too_many_references"))
+        # Engines that cannot do this kind (stable-diffusion.cpp without an edit model): 409
+        problem = self._art_problem(spec["art"], spec.get("references"))
+        if problem:
+            raise JobError(409, problem)
         return spec
+
+    def _preset_steps(self, preset: str) -> int:
+        """Steps of a preset on this engine (Draw Things: PRESETS; sd.cpp: the model's preset)."""
+        describe = getattr(self.engine, "describe", None)
+        try:
+            steps = describe(preset).get("steps") if describe is not None else None
+        except Exception:  # noqa: BLE001 - fakes, a broken catalog: the Draw Things value
+            steps = None
+        return int(steps) if isinstance(steps, int) and not isinstance(steps, bool) and steps > 0 \
+            else int(PRESETS[preset]["steps"])
+
+    def _memory_needed(self, job: dict[str, Any]) -> int | None:
+        """RAM the engine says this job needs (None: the gate's table). Runs in a thread:
+        the engine may detect the hardware the first time."""
+        fn = getattr(self.engine, "memory_needed", None)  # test fakes may not have it
+        if fn is None:
+            return None
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "kind" in params:
+            return fn(job["preset"], kind=job.get("art"), references=len(job.get("references") or []),
+                      probe=True)
+        return fn(job["preset"])
+
+    def _art_problem(self, art: str, references: Any) -> str | None:
+        check = getattr(self.engine, "art_problem", None)  # test fakes may not have it
+        return check(art, len(references or [])) if check is not None else None
 
     def _resolve_vorlage(self, vorlage: dict[str, Any] | None, preset: str) -> dict[str, Any]:
         if not vorlage or not vorlage.get("id"):
@@ -763,6 +819,9 @@ class JobManager:
             problem = self.engine.upscaler_problem(int(spec.get("upscale") or 2))
             if problem:
                 raise JobError(409, problem)
+        problem = self._art_problem(art, spec.get("references"))
+        if problem:
+            raise JobError(409, problem)
         raw = spec.get("prompt_raw")
         if raw and art in ("text", "vorlage", "verfeinern") and self.figuren is not None:
             from .templates import VorlageError
@@ -1019,7 +1078,7 @@ class JobManager:
             self._set_hold(job, gate)
             if gate or chosen is not None or job["id"] in skip:
                 continue
-            hint = status.blocking(job.get("run_preset") or job["preset"])
+            hint = _blocking(status, job)
             if hint is None:
                 chosen = job
             else:
@@ -1033,7 +1092,7 @@ class JobManager:
             self._set_hold(job, reason)
             if reason or chosen is not None or job["id"] in skip:
                 continue
-            hint = status.blocking(job.get("run_preset") or job["preset"])
+            hint = _blocking(status, job)
             if hint is None:
                 chosen = job
             else:
@@ -1146,7 +1205,7 @@ class JobManager:
     async def process(self, job: dict[str, Any]) -> bool:
         """Process one job. True = try again later (engine not ready)."""
         status = await self.refresh_engine()
-        hint = status.blocking(job.get("run_preset") or job["preset"])
+        hint = _blocking(status, job)
         if hint:
             self._set_note(job, hint)
             return True
@@ -1367,7 +1426,11 @@ class JobManager:
         assert ops is not None
         started = self.clock()
         while True:
-            gate = await asyncio.to_thread(ops.memory_gate, job["preset"])
+            needed = await asyncio.to_thread(self._memory_needed, job)
+            if needed is None:
+                gate = await asyncio.to_thread(ops.memory_gate, job["preset"])
+            else:  # the engine knows what its model needs (stable-diffusion.cpp)
+                gate = await asyncio.to_thread(ops.memory_gate, job["preset"], needed)
             if self._cancelled_now(job, run):
                 return False
             if gate is None:
@@ -1415,9 +1478,14 @@ class JobManager:
             return False
         return ops.clock() - end < WARM_START_SECONDS
 
+    def _thermal_factor(self) -> float | None:
+        """Throttle factor for the remaining time: the heat model is measured on the fanless Air
+        with the Draw Things Engine; other engines (stable-diffusion.cpp on a PC) use none."""
+        return self.waerme.factor if getattr(self.engine, "id", None) != SDCPP_ENGINE_ID else None
+
     def _learn_heat(self, job: dict[str, Any], progress: EngineProgress | None, warm_start: bool = False) -> None:
         """Learn the throttle factor from a long run (only runs with ≥ 2 min sampling from a cool chip)."""
-        if progress is None:
+        if progress is None or self._thermal_factor() is None:
             return
         if warm_start:
             log.info("%s: chip was already warm at the start, throttle factor unchanged", job.get("sheet"))
@@ -1491,6 +1559,8 @@ class JobManager:
                 model=job.get("model"),
                 upscaler=UPSCALERS.get(int(upscale)) if upscale else None,
                 upscale_factor=int(upscale or 1),
+                kind=art,
+                mask=prep / "maske.png" if art == "retusche" else None,
             )
             return prep, options
         except BaseException:

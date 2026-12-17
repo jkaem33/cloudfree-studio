@@ -11,7 +11,8 @@ Entry fields (schema 1):
   same in every language, else {en, de}), `description` {en, de}
 - `role`: chat | image | helper | dictation | embedding | upscale | engine;
   `roles`: every use (e.g. ["helper", "chat"] for the small MLX model)
-- `format`: mlx | gguf | drawthings | binary; `backend`: mlx | llamacpp | drawthings
+- `format`: mlx | gguf | drawthings | sdcpp | binary; `backend`: mlx | llamacpp | drawthings | sdcpp.
+  `sdcpp` = a set of stable-diffusion.cpp components (GGUF and safetensors mixed) in one folder.
 - `root`: "models" or "engine"; `path`: folder below it. `models` + `drawthings` means
   the image engine's model folder (`Settings.engine_models_dir`).
 - `files`: [{path, url, size, sha256, executable?, unpack?: "tar.gz" | "zip"}]. Files
@@ -23,8 +24,17 @@ Entry fields (schema 1):
   once while it runs; default: the sum of the file sizes)
 - `platforms`: e.g. ["macos-arm64", "linux-x64"] (`platform_key`)
 - `bundle`: core | extra | optional (`required` = bundle is core)
-- `requires`: ["engine:drawthings"] / ["engine:llamacpp"]; engine entries `provides` it
-  and carry `engine`: {kind, version | build, variant, asset_suffix}
+- `requires`: ["engine:drawthings"] / ["engine:llamacpp"] / ["engine:sdcpp"]; engine entries
+  `provides` it and carry `engine`: {kind, version | build, variant, asset_suffix}
+- `sdcpp` (stable-diffusion.cpp image and upscale entries only, optional): which file plays
+  which part and how the two quality presets run:
+  {components: {llm, vae, llm_vision}, presets: {entwurf | final: {diffusion_model | model, steps,
+  cfg_scale, sampling_method, scheduler, sigmas, guide_seconds: {gpu, cpu}}},
+  capabilities: {img2img, edit, inpaint, references}, upscalers: {"2" | "4": file}, note}.
+  Every file named there must be one of the entry's `files`. Accessor: `Entry.sdcpp`.
+- `vram_bytes` (optional, sdcpp models): graphics memory one run needs with
+  `--offload-to-cpu` (the largest component plus compute buffers); `entry_fit` uses it for
+  the GPU and `memory_bytes` for RAM
 - `vision`: can look at images; `source`: {repo, revision} for Hugging Face models
 
 This module is pure (no FastAPI, no network) so `setup.sh` can use it before the
@@ -47,8 +57,8 @@ CATALOG_FILE = Path(__file__).with_name("catalog.json")
 SCHEMA = 1
 
 ROLES = ("chat", "image", "helper", "dictation", "embedding", "upscale", "engine")
-FORMATS = ("mlx", "gguf", "drawthings", "binary")
-BACKENDS = ("mlx", "llamacpp", "drawthings")
+FORMATS = ("mlx", "gguf", "drawthings", "sdcpp", "binary")
+BACKENDS = ("mlx", "llamacpp", "drawthings", "sdcpp")
 BUNDLES = ("core", "extra", "optional")
 ROOTS = ("models", "engine")
 UNPACK = ("tar.gz", "zip")
@@ -158,6 +168,17 @@ class Entry:
 
     def supports(self, platform: str) -> bool:
         return platform in self.platforms
+
+    @property
+    def sdcpp(self) -> dict[str, Any] | None:
+        """The `sdcpp` block (stable-diffusion.cpp components, presets, capabilities), if any."""
+        value = self.raw.get("sdcpp")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def vram_bytes(self) -> int | None:
+        value = self.raw.get("vram_bytes")
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
     def describe(self, lang: str) -> str:
         return self.description.get(lang) or self.description.get("en") or ""
@@ -286,6 +307,11 @@ def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
     memory = raw.get("memory_bytes")
     if memory is not None and (not isinstance(memory, int) or memory <= 0):
         raise CatalogError(f"{eid}: bad memory_bytes")
+    vram = raw.get("vram_bytes")
+    if vram is not None and (not isinstance(vram, int) or isinstance(vram, bool) or vram <= 0):
+        raise CatalogError(f"{eid}: bad vram_bytes")
+    if raw.get("sdcpp") is not None:
+        _check_sdcpp(eid, raw["sdcpp"], seen)
     return Entry(
         id=eid,
         name=need("name", str),
@@ -312,6 +338,61 @@ def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
         source=dict(raw["source"]) if isinstance(raw.get("source"), dict) else None,
         raw=raw,
     )
+
+
+SDCPP_PRESETS = ("entwurf", "final")
+SDCPP_CAPABILITIES = ("img2img", "edit", "inpaint", "references")
+
+
+def _check_sdcpp(eid: str, block: Any, files: set[str]) -> None:
+    """Validate an entry's `sdcpp` block: every file it names belongs to the entry."""
+    if not isinstance(block, dict):
+        raise CatalogError(f"{eid}: sdcpp is not an object")
+
+    def known(value: Any, what: str, optional: bool = False) -> None:
+        if value is None and optional:
+            return
+        if not isinstance(value, str) or value not in files:
+            raise CatalogError(f"{eid}: sdcpp {what} names no file of the entry: {value!r}")
+
+    comps = block.get("components") or {}
+    if not isinstance(comps, dict):
+        raise CatalogError(f"{eid}: sdcpp components is not an object")
+    for key in ("llm", "vae", "llm_vision"):
+        known(comps.get(key), f"components.{key}", optional=True)
+    presets = block.get("presets") or {}
+    if not isinstance(presets, dict) or any(k not in SDCPP_PRESETS for k in presets):
+        raise CatalogError(f"{eid}: sdcpp presets must be entwurf/final")
+    for name, p in presets.items():
+        if not isinstance(p, dict):
+            raise CatalogError(f"{eid}: sdcpp preset {name} is not an object")
+        # A diffusion model with separate parts (--diffusion-model) or one checkpoint (-m)
+        if p.get("model") is not None and p.get("diffusion_model") is None:
+            known(p.get("model"), f"presets.{name}.model")
+        else:
+            known(p.get("diffusion_model"), f"presets.{name}.diffusion_model")
+        steps = p.get("steps")
+        if not isinstance(steps, int) or isinstance(steps, bool) or not 1 <= steps <= 200:
+            raise CatalogError(f"{eid}: sdcpp preset {name}: bad steps")
+        cfg = p.get("cfg_scale")
+        if isinstance(cfg, bool) or not isinstance(cfg, (int, float)) or not 0 < cfg <= 30:
+            raise CatalogError(f"{eid}: sdcpp preset {name}: bad cfg_scale")
+        for key in ("sampling_method", "scheduler", "sigmas"):
+            value = p.get(key)
+            if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.,+-]{1,200}", value)):
+                raise CatalogError(f"{eid}: sdcpp preset {name}: bad {key}")
+        guide = p.get("guide_seconds") or {}
+        if not isinstance(guide, dict) or any(
+                isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 for v in guide.values()):
+            raise CatalogError(f"{eid}: sdcpp preset {name}: bad guide_seconds")
+    caps = block.get("capabilities") or {}
+    if not isinstance(caps, dict) or any(k not in SDCPP_CAPABILITIES or not isinstance(v, bool) for k, v in caps.items()):
+        raise CatalogError(f"{eid}: sdcpp capabilities must be booleans")
+    ups = block.get("upscalers") or {}
+    if not isinstance(ups, dict) or any(k not in ("2", "4") for k in ups):
+        raise CatalogError(f"{eid}: sdcpp upscalers must be keyed by 2 or 4")
+    for factor, name in ups.items():
+        known(name, f"upscalers.{factor}")
 
 
 def parse(data: Any) -> Catalog:
@@ -378,7 +459,72 @@ def entry_fit(entry: Entry, hw: hardware.Hardware) -> dict[str, Any] | None:
     if not entry.supports(platform_key(hw)):
         reason = "mlx_needs_apple_silicon" if entry.format == "mlx" else "platform"
         return {"fit": "unsupported", "reason": reason, "needed_bytes": hardware.needed_bytes(entry.runtime_bytes)}
+    if entry.backend == "sdcpp":
+        return sdcpp_fit(entry, hw)
     return hardware.model_fit(entry.runtime_bytes, hw, "mlx" if entry.format == "mlx" else "gguf")
+
+
+def sdcpp_fit(entry: Entry, hw: hardware.Hardware) -> dict[str, Any]:
+    """Fit of a stable-diffusion.cpp model.
+
+    sd-cli runs with `--offload-to-cpu` when the weights do not fit the graphics memory:
+    then they wait in RAM and only the running component moves to the GPU. So the GPU
+    needs `vram_bytes` (largest component + compute buffers) and the RAM `memory_bytes`.
+    Without a fitting GPU (or a CPU build) the plain RAM rule applies ("cpu": slow).
+    Reason codes are the ones of hardware.model_fit (the UI translates them).
+    """
+    total = hardware.needed_bytes(entry.runtime_bytes)
+    out: dict[str, Any] = {"needed_bytes": total}
+    if hw.ram_bytes <= 0:
+        return {**out, "fit": "unknown", "reason": "ram_unknown"}
+    budget = hardware.memory_budget(hw)
+    gpu_build = sdcpp_build(hw).get("variant") not in (None, "cpu")
+    if budget.unified or not budget.gpu_bytes or not gpu_build:
+        # CPU build (or no graphics memory to plan with): everything in RAM, slow
+        if total <= hw.ram_bytes * hardware.RAM_SHARE_CPU:
+            return {**out, "fit": "cpu", "reason": "cpu_only"}
+        return {**out, "fit": "too_large", "reason": "not_enough_memory"}
+    vram_need = hardware.needed_bytes(entry.vram_bytes) if entry.vram_bytes else total
+    if total <= budget.gpu_bytes:
+        return {**out, "fit": "good", "reason": "fits_vram"}
+    if vram_need <= budget.gpu_bytes:
+        if total <= hw.ram_bytes * hardware.RAM_SHARE_CPU:
+            return {**out, "fit": "good", "reason": "fits_vram"}
+        if total <= hw.ram_bytes * hardware.TIGHT_SHARE:
+            return {**out, "fit": "tight", "reason": "close_other_apps"}
+    return hardware.model_fit(entry.runtime_bytes, hw, "gguf")
+
+
+# ---- stable-diffusion.cpp builds -----------------------------------------------------------
+# The Windows CUDA build of sd.cpp is made with CUDA 12.8 (needs an NVIDIA driver >= 572).
+SDCPP_CUDA_MIN_DRIVER = 572
+
+
+def _nvidia_driver_major(hw: hardware.Hardware) -> int:
+    return max((hardware._driver_major(g.driver) or 0 for g in hw.nvidia), default=0)
+
+
+def sdcpp_build(hw: hardware.Hardware) -> dict[str, Any]:
+    """The official stable-diffusion.cpp release build for this machine (like hardware.llama_build).
+
+    Windows x64: NVIDIA with driver >= 572 -> "cuda12" (CUDA 12.8); any NVIDIA/AMD/Intel GPU ->
+    "vulkan"; else "cpu". Linux x64: a GPU and a Vulkan loader -> "vulkan" (sd.cpp publishes
+    no Linux CUDA build, so NVIDIA uses Vulkan too); else "cpu". Everything else (macOS: Draw
+    Things; arm64: no sd.cpp build) -> {"platform": None, "reason": "platform"}.
+    """
+    plat = platform_key(hw)
+    gpu = bool(hw.nvidia) or any(g.vendor in ("nvidia", "amd", "intel") for g in hw.gpus)
+    if plat == "windows-x64":
+        if hw.nvidia and _nvidia_driver_major(hw) >= SDCPP_CUDA_MIN_DRIVER:
+            return {"platform": plat, "variant": "cuda12", "asset_suffix": "bin-win-cuda12-x64.zip"}
+        if gpu:
+            return {"platform": plat, "variant": "vulkan", "asset_suffix": "bin-win-vulkan-x64.zip"}
+        return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-win-cpu-x64.zip"}
+    if plat == "linux-x64":
+        if gpu and hw.vulkan:
+            return {"platform": plat, "variant": "vulkan", "asset_suffix": "bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"}
+        return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-Linux-Ubuntu-24.04-x86_64.zip"}
+    return {"platform": None, "variant": None, "asset_suffix": None, "reason": "platform"}
 
 
 def engine_for(cat: Catalog, capability: str, hw: hardware.Hardware) -> Entry | None:
@@ -386,8 +532,8 @@ def engine_for(cat: Catalog, capability: str, hw: hardware.Hardware) -> Entry | 
     candidates = cat.providers(capability, platform_key(hw))
     if not candidates:
         return None
-    if capability == "engine:llamacpp":
-        build = hardware.llama_build(hw)
+    if capability in ("engine:llamacpp", "engine:sdcpp"):
+        build = hardware.llama_build(hw) if capability == "engine:llamacpp" else sdcpp_build(hw)
         for e in candidates:
             if (e.engine or {}).get("asset_suffix") == build.get("asset_suffix"):
                 return e
@@ -418,6 +564,33 @@ def _pick_chat(cat: Catalog, hw: hardware.Hardware, minimal: bool) -> Entry | No
         return min(runs, key=lambda e: e.runtime_bytes)  # CPU only: the smallest is the least slow
 
     return choose([e for e in options if e.backend == preferred]) or choose(options)
+
+
+def _pick_images(cat: Catalog, hw: hardware.Hardware) -> list[Entry]:
+    """At most one image model per image backend, in catalog order.
+
+    Per backend the largest one that fits "good", else the largest "tight". Outside Draw
+    Things, models whose license needs acceptance and `optional` ones are never picked on
+    their own (the person adds them in the model manager).
+    """
+    plat = platform_key(hw)
+    by_backend: dict[str, list[tuple[Entry, str]]] = {}
+    for e in cat.entries:
+        if e.role != "image" or not e.supports(plat) or not all(engine_for(cat, r, hw) for r in e.requires):
+            continue
+        if e.backend != "drawthings" and (e.license.get("requires_acceptance") or e.bundle == "optional"):
+            continue
+        fit = (entry_fit(e, hw) or {}).get("fit")
+        if fit in ("good", "tight"):
+            by_backend.setdefault(e.backend, []).append((e, fit))
+    picked: list[Entry] = []
+    for options in by_backend.values():
+        for level in ("good", "tight"):
+            pool = [e for e, fit in options if fit == level]
+            if pool:
+                picked.append(max(pool, key=lambda e: e.runtime_bytes))
+                break
+    return [e for e in cat.entries if e in picked]
 
 
 @dataclass
@@ -472,11 +645,9 @@ def recommend(cat: Catalog, hw: hardware.Hardware, preset: str = "recommended", 
     image_id = None
     extra_ids: list[str] = []
     if preset == "recommended":
-        for e in cat.entries:
-            if e.role == "image" and e.supports(plat) and all(engine_for(cat, r, hw) for r in e.requires):
-                if (entry_fit(e, hw) or {}).get("fit") in ("good", "tight"):
-                    chosen.append(e)
-                    image_id = image_id or e.id
+        for e in _pick_images(cat, hw):
+            chosen.append(e)
+            image_id = image_id or e.id
         if extras:
             for e in cat.entries:
                 if e.role not in EXTRA_ROLES or e in chosen or not e.supports(plat):

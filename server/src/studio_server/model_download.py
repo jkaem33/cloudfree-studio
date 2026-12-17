@@ -14,7 +14,8 @@ Rules:
   it is renamed to its final name in one step. A mismatch is never installed.
 - Archives (llama.cpp) are verified first and then unpacked into a temporary folder
   next to the target; members with absolute paths, `..` or links outside are refused.
-- Deleting moves to the Trash (`move_to_trash`), never removes model files directly.
+- Deleting moves to the Trash (`move_to_trash`, see platform_support: the system Trash on
+  macOS/Linux, the Recycle Bin on Windows), never removes model files directly.
   Only own temporary files (`.part`, unpacked leftovers, the verified archive after
   unpacking) are removed.
 """
@@ -27,7 +28,6 @@ import logging
 import os
 import shutil
 import stat
-import sys
 import tarfile
 import threading
 import time
@@ -36,10 +36,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from . import platform_support
 from .catalog import Catalog, CatalogFile, Entry
 from .integrity import sha256_file, Stopped
 
@@ -483,8 +484,31 @@ def set_current(root: Path, name: str) -> None:
         link.write_text(name + "\n", encoding="utf-8")
 
 
+# Program that proves an unpacked engine build is complete, per engine kind
+ENGINE_BINARIES: dict[str, tuple[str, ...]] = {"llamacpp": ("llama-server",), "sdcpp": ("sd-cli", "sd")}
+# All builds (cpu, vulkan, cuda) of one release share the folder <engine>/<program>/<build>.
+# The installed one is named in this file inside it; without the file (installs before 2.0)
+# any variant counts as installed, as before.
+VARIANT_MARKER = ".variant"
+
+
+def installed_variant(folder: Path) -> str | None:
+    """The engine variant written at unpack time, None if unknown."""
+    try:
+        text = (folder / VARIANT_MARKER).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text or None
+
+
 def current_llama_build(root: Path) -> str | None:
     """The build `<engine>/llama.cpp/current` points to, if that folder has llama-server."""
+    return current_build(root, "llama-server")
+
+
+def current_build(root: Path, binary_name: str | tuple[str, ...]) -> str | None:
+    """The build `<root>/current` points to (symlink or text file), if that folder has the program."""
+    names = (binary_name,) if isinstance(binary_name, str) else tuple(binary_name)
     current = root / "current"
     name = None
     try:
@@ -496,7 +520,7 @@ def current_llama_build(root: Path) -> str | None:
         return None
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         return None
-    return name if find_binary(root / name, "llama-server") else None
+    return name if any(find_binary(root / name, n) for n in names) else None
 
 
 def find_binary(folder: Path, name: str) -> Path | None:
@@ -521,74 +545,23 @@ def find_binary(folder: Path, name: str) -> Path | None:
 
 
 # ---- Trash ----------------------------------------------------------------------------
-def _unique(directory: Path, name: str) -> Path:
-    target = directory / name
-    if not target.exists() and not target.is_symlink():
-        return target
-    stamp = time.strftime("%Y-%m-%d %H.%M.%S")
-    stem, dot, ext = name.partition(".")
-    for i in range(1, 1000):
-        candidate = directory / (f"{stem} {stamp}" + (f" {i}" if i > 1 else "") + (dot + ext if dot else ""))
-        if not candidate.exists() and not candidate.is_symlink():
-            return candidate
-    raise DownloadError("trash_failed", path=name)
+def trash_dir_for(path: Path) -> Path | None:
+    """The Trash folder for `path`: STUDIO_TRASH_DIR, else the system's (per volume on macOS).
+
+    None on Windows without STUDIO_TRASH_DIR: the system Recycle Bin (platform_support).
+    """
+    return platform_support.trash_dir_for(Path(path))
 
 
-def trash_dir_for(path: Path) -> Path:
-    """The Trash folder for `path`: STUDIO_TRASH_DIR, else the system's (per volume on macOS)."""
-    explicit = os.environ.get("STUDIO_TRASH_DIR")
-    if explicit:
-        return Path(explicit).expanduser()
-    home = Path.home()
-    if sys.platform == "darwin":
-        home_trash = home / ".Trash"
-        try:
-            if path.stat().st_dev == home.stat().st_dev:
-                return home_trash
-        except OSError:
-            return home_trash
-        # Another volume: its own .Trashes/<uid>
-        mount = path.resolve()
-        while mount.parent != mount and mount.parent.stat().st_dev == path.stat().st_dev:
-            mount = mount.parent
-        return mount / ".Trashes" / str(os.getuid())
-    if sys.platform.startswith("linux"):
-        data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
-        return data / "Trash"
-    return path.parent / ".trash"
+def move_to_trash(path: Path) -> Path | None:
+    """Move a file or folder to the Trash (restorable). Never deletes.
 
-
-def move_to_trash(path: Path) -> Path:
-    """Move a file or folder to the Trash (restorable). Never deletes. Returns the new path."""
-    path = Path(path)
-    if not path.exists() and not path.is_symlink():
-        raise FileNotFoundError(path)
-    trash = trash_dir_for(path)
-    freedesktop = not os.environ.get("STUDIO_TRASH_DIR") and sys.platform.startswith("linux")
-    files_dir = trash / "files" if freedesktop else trash
-    files_dir.mkdir(parents=True, exist_ok=True)
-    target = _unique(files_dir, path.name)
-    if freedesktop:
-        info = trash / "info"
-        info.mkdir(parents=True, exist_ok=True)
-        (info / f"{target.name}.trashinfo").write_text(
-            "[Trash Info]\n"
-            f"Path={quote(str(path.resolve()))}\n"
-            f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n",
-            encoding="utf-8",
-        )
+    Returns the new path, or None when it went to the Windows Recycle Bin.
+    """
     try:
-        os.rename(path, target)
-    except OSError as exc:
-        if exc.errno != errno.EXDEV:
-            raise
-        # Different drive and no Trash there: a .trash folder next to it, never a copy
-        fallback = path.parent / ".trash"
-        fallback.mkdir(exist_ok=True)
-        target = _unique(fallback, path.name)
-        os.rename(path, target)
-    log.info("Moved to the Trash: %s -> %s", path, target)
-    return target
+        return platform_support.move_to_trash(Path(path))
+    except FileExistsError as exc:  # no free name in the Trash (as before 2.0)
+        raise DownloadError("trash_failed", path=Path(path).name) from exc
 
 
 # ---- installing an entry ------------------------------------------------------------
@@ -627,8 +600,13 @@ def file_state(e: Entry, f: CatalogFile, dirs: Dirs) -> dict[str, Any]:
 def archive_installed(e: Entry, dirs: Dirs) -> bool:
     folder = dirs.install_dir(e)
     kind = (e.engine or {}).get("kind")
-    if kind == "llamacpp":
-        return find_binary(folder, "llama-server") is not None
+    if kind in ENGINE_BINARIES:
+        if not any(find_binary(folder, name) is not None for name in ENGINE_BINARIES[kind]):
+            return False
+        wanted = (e.engine or {}).get("variant")
+        have = installed_variant(folder)
+        # Another build of the same release in the folder: this entry is not installed
+        return wanted is None or have is None or have == wanted
     try:
         return folder.is_dir() and any(folder.iterdir())
     except OSError:
@@ -765,7 +743,11 @@ class Installer:
         try:
             for f, path in archives:
                 unpack(path, f.unpack or "", tmp)
+            variant = (e.engine or {}).get("variant")
+            if variant and (e.engine or {}).get("kind") in ENGINE_BINARIES:
+                (tmp / VARIANT_MARKER).write_text(str(variant) + "\n", encoding="utf-8")
             if final.exists() or final.is_symlink():
+                # e.g. the CPU build replaced by the CUDA build: the old one goes to the Trash
                 move_to_trash(final)
             os.replace(tmp, final)
         except BaseException:
@@ -779,10 +761,12 @@ class Installer:
 
     def _link(self, e: Entry) -> None:
         eng = e.engine or {}
-        if eng.get("kind") == "llamacpp":
+        if eng.get("kind") in ENGINE_BINARIES:
+            # llama.cpp: <engine>/llama.cpp/current; stable-diffusion.cpp: <engine>/sd.cpp/current.
+            # Only set when there is no valid pointer yet (never override a chosen build).
             build = eng.get("build")
             root = self.dirs.install_dir(e).parent
-            if build and current_llama_build(root) is None:
+            if build and current_build(root, ENGINE_BINARIES[eng["kind"]]) is None:
                 set_current(root, build)
         elif eng.get("kind") == "drawthings" and self.engine_link:
             root = self.dirs.engine_root

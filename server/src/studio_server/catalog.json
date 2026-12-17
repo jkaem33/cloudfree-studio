@@ -514,6 +514,55 @@
       "required": false
     },
     {
+      "id": "qwen3-embedding-0.6b-gguf",
+      "name": "Qwen3 Embedding 0.6B",
+      "variant": "GGUF Q8_0",
+      "role": "embedding",
+      "format": "gguf",
+      "backend": "llamacpp",
+      "root": "models",
+      "path": "Qwen3-Embedding-0.6B-GGUF",
+      "bundle": "extra",
+      "source": {
+        "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+        "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728"
+      },
+      "files": [
+        {
+          "path": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf",
+          "size": 639150592,
+          "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 4,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "linux-x64",
+        "linux-arm64",
+        "windows-x64",
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "Knowledge: searches your folders and documents by meaning. Runs on llama.cpp.",
+        "de": "Wissen: durchsucht deine Ordner und Dokumente nach Bedeutung. Läuft mit llama.cpp."
+      },
+      "roles": [
+        "embedding"
+      ],
+      "requires": [
+        "engine:llamacpp"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
       "id": "realesrgan",
       "name": "Real-ESRGAN",
       "variant": {"en": "2x and 4x", "de": "2x und 4x"},
@@ -865,8 +914,8 @@
         "linux-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -913,8 +962,8 @@
         "linux-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -961,8 +1010,8 @@
         "linux-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -1009,8 +1058,8 @@
         "linux-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -1057,8 +1106,8 @@
         "linux-arm64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -1105,8 +1154,8 @@
         "windows-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -1153,8 +1202,8 @@
         "windows-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -1208,8 +1257,8 @@
         "windows-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -1263,8 +1312,8 @@
         "windows-x64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
@@ -1311,14 +1360,751 @@
         "windows-arm64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs GGUF models for chat and knowledge search (llama-server).",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server)."
       },
       "roles": [
         "engine"
       ],
       "requires": [],
       "vision": false,
+      "required": false
+    },
+    {
+      "id": "sd.cpp-windows-x64-cpu",
+      "name": "stable-diffusion.cpp",
+      "variant": "master-1257-9496c7b, Windows x64, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "sdcpp",
+      "root": "engine",
+      "path": "sd.cpp/master-1257-9496c7b",
+      "bundle": "optional",
+      "provides": "engine:sdcpp",
+      "engine": {
+        "kind": "sdcpp",
+        "build": "master-1257-9496c7b",
+        "variant": "cpu",
+        "asset_suffix": "bin-win-cpu-x64.zip"
+      },
+      "requires": [],
+      "files": [
+        {
+          "path": "sd-master-9496c7b-bin-win-cpu-x64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-win-cpu-x64.zip",
+          "size": 20688572,
+          "sha256": "292fa93e581235eae5ec506794f45e4537480259bea5e2e6e8317827a7e1f9e0",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-x64"
+      ],
+      "description": {
+        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used.",
+        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "sd.cpp-windows-x64-vulkan",
+      "name": "stable-diffusion.cpp",
+      "variant": "master-1257-9496c7b, Windows x64, Vulkan (AMD, Intel, NVIDIA)",
+      "role": "engine",
+      "format": "binary",
+      "backend": "sdcpp",
+      "root": "engine",
+      "path": "sd.cpp/master-1257-9496c7b",
+      "bundle": "optional",
+      "provides": "engine:sdcpp",
+      "engine": {
+        "kind": "sdcpp",
+        "build": "master-1257-9496c7b",
+        "variant": "vulkan",
+        "asset_suffix": "bin-win-vulkan-x64.zip"
+      },
+      "requires": [],
+      "files": [
+        {
+          "path": "sd-master-9496c7b-bin-win-vulkan-x64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-win-vulkan-x64.zip",
+          "size": 32715141,
+          "sha256": "11626a67420f4b0d2683363d158d31d1cb5a5e5da4e59f8ae0f4cfadb3046ac8",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-x64"
+      ],
+      "description": {
+        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used.",
+        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "sd.cpp-windows-x64-cuda12",
+      "name": "stable-diffusion.cpp",
+      "variant": "master-1257-9496c7b, Windows x64, NVIDIA CUDA 12",
+      "role": "engine",
+      "format": "binary",
+      "backend": "sdcpp",
+      "root": "engine",
+      "path": "sd.cpp/master-1257-9496c7b",
+      "bundle": "optional",
+      "provides": "engine:sdcpp",
+      "engine": {
+        "kind": "sdcpp",
+        "build": "master-1257-9496c7b",
+        "variant": "cuda12",
+        "asset_suffix": "bin-win-cuda12-x64.zip"
+      },
+      "requires": [],
+      "files": [
+        {
+          "path": "sd-master-9496c7b-bin-win-cuda12-x64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-win-cuda12-x64.zip",
+          "size": 443941565,
+          "sha256": "5485716e4a4189011aa25c5b42eb9ff7c9793da511be2305a66292a1935b31cc",
+          "unpack": "zip"
+        },
+        {
+          "path": "cudart-sd-bin-win-cu12-x64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/cudart-sd-bin-win-cu12-x64.zip",
+          "size": 563452046,
+          "sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-x64"
+      ],
+      "description": {
+        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used.",
+        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "sd.cpp-linux-x64-cpu",
+      "name": "stable-diffusion.cpp",
+      "variant": "master-1257-9496c7b, Linux x64, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "sdcpp",
+      "root": "engine",
+      "path": "sd.cpp/master-1257-9496c7b",
+      "bundle": "optional",
+      "provides": "engine:sdcpp",
+      "engine": {
+        "kind": "sdcpp",
+        "build": "master-1257-9496c7b",
+        "variant": "cpu",
+        "asset_suffix": "bin-Linux-Ubuntu-24.04-x86_64.zip"
+      },
+      "requires": [],
+      "files": [
+        {
+          "path": "sd-master-9496c7b-bin-Linux-Ubuntu-24.04-x86_64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-Linux-Ubuntu-24.04-x86_64.zip",
+          "size": 35424344,
+          "sha256": "d9ed5fb891226cceaad2bdcd28e9010fa211b2fced246bc283d4a3053dc4ca67",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used.",
+        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "sd.cpp-linux-x64-vulkan",
+      "name": "stable-diffusion.cpp",
+      "variant": "master-1257-9496c7b, Linux x64, Vulkan (AMD, Intel, NVIDIA)",
+      "role": "engine",
+      "format": "binary",
+      "backend": "sdcpp",
+      "root": "engine",
+      "path": "sd.cpp/master-1257-9496c7b",
+      "bundle": "optional",
+      "provides": "engine:sdcpp",
+      "engine": {
+        "kind": "sdcpp",
+        "build": "master-1257-9496c7b",
+        "variant": "vulkan",
+        "asset_suffix": "bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"
+      },
+      "requires": [],
+      "files": [
+        {
+          "path": "sd-master-9496c7b-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
+          "size": 46035795,
+          "sha256": "7530cc427e7e65862d0681a57bdaa75b56bb89ed7ad11ac8eb53495ddea42f59",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used.",
+        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "z-image-turbo-sdcpp",
+      "name": "Z-Image Turbo",
+      "variant": "GGUF 4-bit",
+      "role": "image",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/z-image-turbo-q4",
+      "bundle": "core",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "z_image_turbo-Q4_K.gguf",
+          "url": "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q4_K.gguf",
+          "size": 3864250304,
+          "sha256": "14b375ab4f226bc5378f68f37e899ef3c2242b8541e61e2bc1aff40976086fbd"
+        },
+        {
+          "path": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+          "size": 2497281120,
+          "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+        },
+        {
+          "path": "ae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors",
+          "size": 335304388,
+          "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+        }
+      ],
+      "memory_bytes": 6696835812,
+      "vram_bytes": 6000000000,
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Fast image generation (6B, 8 steps) with good text rendering, under a permissive license. Text encoder Qwen3 4B and FLUX VAE included.",
+        "de": "Schnelle Bilderzeugung (6B, 8 Schritte) mit guter Schrift im Bild, unter freier Lizenz. Mit Text-Encoder Qwen3 4B und FLUX-VAE."
+      },
+      "roles": [
+        "image"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "leejet/Z-Image-Turbo-GGUF",
+        "revision": "c61c0e422dc8b541b7548cf33a4ef8302b0f8085"
+      },
+      "sdcpp": {
+        "components": {
+          "llm": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+          "vae": "ae.safetensors",
+          "llm_vision": null
+        },
+        "presets": {
+          "entwurf": {
+            "diffusion_model": "z_image_turbo-Q4_K.gguf",
+            "steps": 6,
+            "cfg_scale": 1.0,
+            "sampling_method": null,
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 20,
+              "cpu": 360
+            }
+          },
+          "final": {
+            "diffusion_model": "z_image_turbo-Q4_K.gguf",
+            "steps": 9,
+            "cfg_scale": 1.0,
+            "sampling_method": null,
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 30,
+              "cpu": 540
+            }
+          }
+        },
+        "capabilities": {
+          "img2img": true,
+          "edit": false,
+          "inpaint": true,
+          "references": false
+        },
+        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Turbo is distilled for about 8 steps: draft 6, final 9 (the 8-NFE setting of the model card)."
+      },
+      "required": true
+    },
+    {
+      "id": "qwen-image-2.1-sdcpp",
+      "name": "Qwen Image 2.1",
+      "variant": {
+        "en": "draft + final, GGUF 4-bit",
+        "de": "Entwurf + Final, GGUF 4-bit"
+      },
+      "role": "image",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/qwen-image-2.1-q4",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q4_K_M.gguf",
+          "size": 4199565120,
+          "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20"
+        },
+        {
+          "path": "qwen_image_2.1-Q4_K.gguf",
+          "url": "https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/0bca76da6edd8a18211e9717454615c1bbaaf6ed/qwen_image_2.1-Q4_K.gguf",
+          "size": 4197494816,
+          "sha256": "29f9c83c249ff0292fb2943fceddfa2319b446601866c82a4f8be062abea72c2"
+        },
+        {
+          "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+          "size": 5027784800,
+          "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2"
+        },
+        {
+          "path": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+          "size": 1159029824,
+          "sha256": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38"
+        },
+        {
+          "path": "qwen_image_2.1_vae_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors",
+          "size": 675509688,
+          "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9"
+        }
+      ],
+      "memory_bytes": 11061889432,
+      "vram_bytes": 7500000000,
+      "license": {
+        "id": "qwen-research",
+        "name": "Qwen Research License",
+        "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
+        "requires_acceptance": true
+      },
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 32,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Image generation and editing: a fast draft model (Turbo) and a detailed final model, with its text encoder (Qwen3-VL 8B, Apache-2.0) and VAE.",
+        "de": "Bilder erzeugen und bearbeiten: ein schnelles Entwurfsmodell (Turbo) und ein detailliertes Endmodell, mit Text-Encoder (Qwen3-VL 8B, Apache-2.0) und VAE."
+      },
+      "roles": [
+        "image"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "leejet/Qwen-Image-2.1-GGUF",
+        "revision": "0bca76da6edd8a18211e9717454615c1bbaaf6ed"
+      },
+      "sdcpp": {
+        "components": {
+          "llm": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+          "vae": "qwen_image_2.1_vae_bf16.safetensors",
+          "llm_vision": "mmproj-Qwen3VL-8B-Instruct-F16.gguf"
+        },
+        "presets": {
+          "entwurf": {
+            "diffusion_model": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+            "steps": 8,
+            "cfg_scale": 1.0,
+            "sampling_method": "euler",
+            "scheduler": null,
+            "sigmas": "qwen-image-2.1-turbo",
+            "guide_seconds": {
+              "gpu": 60,
+              "cpu": 1500
+            }
+          },
+          "final": {
+            "diffusion_model": "qwen_image_2.1-Q4_K.gguf",
+            "steps": 30,
+            "cfg_scale": 6.0,
+            "sampling_method": "euler",
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 300,
+              "cpu": 7000
+            }
+          }
+        },
+        "capabilities": {
+          "img2img": true,
+          "edit": true,
+          "inpaint": true,
+          "references": true
+        },
+        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Draft = Turbo with its fixed 8-step sigma schedule; final = base model with CFG 6."
+      },
+      "required": false
+    },
+    {
+      "id": "qwen-image-2.1-sdcpp-q8",
+      "name": "Qwen Image 2.1",
+      "variant": {
+        "en": "draft + final, GGUF 8-bit",
+        "de": "Entwurf + Final, GGUF 8-bit"
+      },
+      "role": "image",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/qwen-image-2.1-q8",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "qwen-image-2.1-turbo-Q8_0.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q8_0.gguf",
+          "size": 7640860480,
+          "sha256": "399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712"
+        },
+        {
+          "path": "qwen_image_2.1-Q8_0.gguf",
+          "url": "https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/0bca76da6edd8a18211e9717454615c1bbaaf6ed/qwen_image_2.1-Q8_0.gguf",
+          "size": 7687155744,
+          "sha256": "f8b244b00937f0e444a40dbf7866460871b89b30142594973b6012d1b471dc0a"
+        },
+        {
+          "path": "Qwen3VL-8B-Instruct-Q8_0.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/Qwen3VL-8B-Instruct-Q8_0.gguf",
+          "size": 8709519456,
+          "sha256": "0d264b3941185d00a74f75c4245521dae088ff1efc90ab8d1754e83f5844adb0"
+        },
+        {
+          "path": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+          "size": 1159029824,
+          "sha256": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38"
+        },
+        {
+          "path": "qwen_image_2.1_vae_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors",
+          "size": 675509688,
+          "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9"
+        }
+      ],
+      "memory_bytes": 18231214712,
+      "vram_bytes": 11000000000,
+      "license": {
+        "id": "qwen-research",
+        "name": "Qwen Research License",
+        "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
+        "requires_acceptance": true
+      },
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 48,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Image generation and editing: a fast draft model (Turbo) and a detailed final model, with its text encoder (Qwen3-VL 8B, Apache-2.0) and VAE.",
+        "de": "Bilder erzeugen und bearbeiten: ein schnelles Entwurfsmodell (Turbo) und ein detailliertes Endmodell, mit Text-Encoder (Qwen3-VL 8B, Apache-2.0) und VAE."
+      },
+      "roles": [
+        "image"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "leejet/Qwen-Image-2.1-GGUF",
+        "revision": "0bca76da6edd8a18211e9717454615c1bbaaf6ed"
+      },
+      "sdcpp": {
+        "components": {
+          "llm": "Qwen3VL-8B-Instruct-Q8_0.gguf",
+          "vae": "qwen_image_2.1_vae_bf16.safetensors",
+          "llm_vision": "mmproj-Qwen3VL-8B-Instruct-F16.gguf"
+        },
+        "presets": {
+          "entwurf": {
+            "diffusion_model": "qwen-image-2.1-turbo-Q8_0.gguf",
+            "steps": 8,
+            "cfg_scale": 1.0,
+            "sampling_method": "euler",
+            "scheduler": null,
+            "sigmas": "qwen-image-2.1-turbo",
+            "guide_seconds": {
+              "gpu": 50,
+              "cpu": 1500
+            }
+          },
+          "final": {
+            "diffusion_model": "qwen_image_2.1-Q8_0.gguf",
+            "steps": 30,
+            "cfg_scale": 6.0,
+            "sampling_method": "euler",
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 280,
+              "cpu": 7000
+            }
+          }
+        },
+        "capabilities": {
+          "img2img": true,
+          "edit": true,
+          "inpaint": true,
+          "references": true
+        },
+        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Draft = Turbo with its fixed 8-step sigma schedule; final = base model with CFG 6."
+      },
+      "required": false
+    },
+    {
+      "id": "flux.2-klein-4b-sdcpp",
+      "name": "FLUX.2 klein 4B",
+      "variant": "GGUF 8-bit",
+      "role": "image",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/flux.2-klein-4b-q8",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q8_0.gguf",
+          "url": "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q8_0.gguf",
+          "size": 4300629440,
+          "sha256": "0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28"
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf",
+          "size": 2497281312,
+          "sha256": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a"
+        },
+        {
+          "path": "flux2-vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/vae/flux2-vae.safetensors",
+          "size": 336211292,
+          "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+        }
+      ],
+      "memory_bytes": 7134122044,
+      "vram_bytes": 6500000000,
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Small, fast image model (4B, 4 steps) that can also edit images, under a permissive license. For 6 to 8 GB of graphics memory or the processor.",
+        "de": "Kleines, schnelles Bildmodell (4B, 4 Schritte), das auch Bilder bearbeiten kann, unter freier Lizenz. Für 6 bis 8 GB Grafikspeicher oder den Prozessor."
+      },
+      "roles": [
+        "image"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "leejet/FLUX.2-klein-4B-GGUF",
+        "revision": "3b1f5a9dc3abb32238b053aeb3d823c30afdacbd"
+      },
+      "sdcpp": {
+        "components": {
+          "llm": "Qwen3-4B-Q4_K_M.gguf",
+          "vae": "flux2-vae.safetensors",
+          "llm_vision": null
+        },
+        "presets": {
+          "entwurf": {
+            "diffusion_model": "flux-2-klein-4b-Q8_0.gguf",
+            "steps": 4,
+            "cfg_scale": 1.0,
+            "sampling_method": null,
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 15,
+              "cpu": 240
+            }
+          },
+          "final": {
+            "diffusion_model": "flux-2-klein-4b-Q8_0.gguf",
+            "steps": 6,
+            "cfg_scale": 1.0,
+            "sampling_method": null,
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 20,
+              "cpu": 360
+            }
+          }
+        },
+        "capabilities": {
+          "img2img": true,
+          "edit": true,
+          "inpaint": true,
+          "references": true
+        },
+        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Editing and references go through -r (FLUX.2 Kontext-style)."
+      },
+      "required": false
+    },
+    {
+      "id": "realesrgan-sdcpp",
+      "name": "Real-ESRGAN",
+      "variant": {
+        "en": "4x (2x by downscaling)",
+        "de": "4x (2x durch Verkleinern)"
+      },
+      "role": "upscale",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/upscale",
+      "bundle": "extra",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "RealESRGAN_x4plus.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Real-ESRGAN/resolve/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors",
+          "size": 66857836,
+          "sha256": "37f9a931c215f040aa6d50f711f2cb115f713c46df1d0d6469a8bd7bfe9a60bb"
+        }
+      ],
+      "license": {
+        "id": "bsd-3-clause",
+        "name": "BSD 3-Clause License",
+        "url": "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Upscaling: enlarges images 2x or 4x.",
+        "de": "Hochskalieren: vergrößert Bilder auf das 2- oder 4-Fache."
+      },
+      "roles": [
+        "upscale"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "Comfy-Org/Real-ESRGAN",
+        "revision": "5fd49b7b278836f48af63ecd314d0f98ab336105"
+      },
+      "sdcpp": {
+        "upscalers": {
+          "4": "RealESRGAN_x4plus.safetensors"
+        },
+        "note": "sd.cpp's ESRGAN loader takes the x4plus architecture; 2x = 4x followed by a Lanczos downscale."
+      },
       "required": false
     }
   ]

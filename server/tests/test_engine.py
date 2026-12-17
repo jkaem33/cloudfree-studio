@@ -19,6 +19,8 @@ from studio_server.engine import (
     preset_config,
 )
 
+from conftest import POSIX, posix_only
+
 REAL_OUTPUT = (
     b"Backend: local\n"
     b"Models directory: /x/modelle\n"
@@ -153,6 +155,7 @@ def test_custom_json_is_merged_not_replaced(tmp_path):
     assert [e["file"] for e in entries] == ["eigen.ckpt", CUSTOM_MODELS[0]["file"], CUSTOM_MODELS[1]["file"]]
 
 
+@posix_only  # chmod(0) does not make a file unreadable on Windows
 def test_check_reports_incomplete_unreadable_and_invalid_files(tmp_path):
     engine = make_engine(tmp_path, sizes={"qwen_image_2.1_i8x.ckpt": 10_000})
     models = tmp_path / "modelle"
@@ -226,8 +229,9 @@ def test_blank_images_of_any_brightness_are_detected(tmp_path):
 
 
 def test_error_messages():
-    assert "abgestürzt (SIGTRAP)" in _error_message(133, [])
-    assert "abgestürzt (SIGKILL)" in _error_message(-9, [])
+    if POSIX:  # signal names exist only for POSIX signals (Windows has no SIGTRAP/SIGKILL)
+        assert "abgestürzt (SIGTRAP)" in _error_message(133, [])
+        assert "abgestürzt (SIGKILL)" in _error_message(-9, [])
     assert "findet das Modell nicht" in _error_message(64, ["Error: Could not resolve --model 'x'."])
     assert _error_message(1, ["Error: Image dimensions must be multiples of 64"]) == (
         "Bildgröße muss ein Vielfaches von 64 sein.")
@@ -242,3 +246,12 @@ def test_clean_work_dir_removes_only_runs(tmp_path):
     (work / "anderes").mkdir()
     engine.clean_work_dir()
     assert sorted(os.listdir(work)) == ["anderes"]
+
+
+def test_private_prompt_file_keeps_exact_bytes(tmp_path):
+    """Prompt files reach the engine byte for byte (no CRLF translation on Windows)."""
+    from studio_server.engine import _private_file
+
+    text = "Zeile eins\nZeile zwei – Größe\n"
+    path = _private_file(tmp_path / "prompt.txt", text)
+    assert path.read_bytes() == text.encode("utf-8")

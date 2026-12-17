@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 from . import catalog as catalog_mod
-from . import hardware
+from . import hardware, platform_support
 from .catalog import Entry
 from .config import engine_link_name, load_settings, top_dir
 from . import model_download
@@ -122,6 +122,8 @@ def _ask_license(e: Entry) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows consoles (setup.ps1): UTF-8 output, so the check marks and names do not break
+    platform_support.ensure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="studio_server.model_setup", description=__doc__.split("\n\n")[0])
     # default: "recommended" for a download; for --verify only what is installed
     parser.add_argument("--models", default=None)

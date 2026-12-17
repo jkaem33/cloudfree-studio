@@ -1,9 +1,10 @@
 """Measured duration per (engine, preset, megapixels) for estimates and display.
 
 Keys in the timing file (`timing.json` in the data folder): "<engine>:<preset>@<megapixels>",
-e.g. "drawthings:entwurf@1.09". Older keys without an engine ("entwurf@1.09") also
-count for the Draw Things Engine. Keys of unknown engines (from the time with a
-second engine) are ignored when reading and dropped at the next write.
+e.g. "drawthings:entwurf@1.09" or "sdcpp:entwurf@1.09". Older keys without an engine
+("entwurf@1.09") also count for the Draw Things Engine. Keys of unknown engines (not in
+`START_SECONDS`) are ignored when reading and dropped at the next write; every engine
+Studio knows is therefore listed there at import time.
 
 An entry holds ONLY real runs (Studio wall clock from process start to the end):
 
@@ -32,7 +33,29 @@ ALPHA = 0.3  # Weight of the newest measurement in the exponential average
 # Plus the runs with an input image (final as refinement, editing, upscaling)
 START_SECONDS: dict[str, dict[str, float]] = {
     DRAWTHINGS_ID: {**{key: float(p["measured_seconds"]) for key, p in PRESETS.items()}, **RUN_KIND_SECONDS},
+    # stable-diffusion.cpp (Windows, Linux): rough values for a mid-range GPU and the default
+    # model (Z-Image Turbo), not measured. SdCppEngine replaces them with the guide values of
+    # the installed model and build (register_guides) when it is created.
+    "sdcpp": {
+        "entwurf": 20.0,
+        "final": 30.0,
+        "final-verfeinern": 25.0,
+        "entwurf-bild": 25.0,
+        "hochskalieren-x2": 10.0,
+        "hochskalieren-x4": 15.0,
+    },
 }
+
+
+def register_guides(engine_id: str, table: dict[str, float]) -> None:
+    """Set the guide values of an engine (before `Timing` reads the file, so its keys stay).
+
+    Only positive numbers are taken; keys that are missing keep their current value.
+    """
+    current = START_SECONDS.setdefault(engine_id, {})
+    for key, value in table.items():
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            current[key] = float(value)
 
 
 def megapixels(width: int, height: int) -> float:

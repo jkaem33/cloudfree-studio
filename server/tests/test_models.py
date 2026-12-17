@@ -161,7 +161,9 @@ def test_recommendations_for_small_and_other_computers():
     assert "realesrgan" not in small.ids and "qwen-image-2.1" not in small.ids
     gpu = catalog_mod.recommend(cat, linux_nvidia())
     assert gpu.chat == "qwen3.5-9b-gguf" and gpu.ids[0] == "llama.cpp-linux-x64-cuda-13.5"
-    assert gpu.image is None and not any(e.format == "mlx" for e in gpu.entries)
+    # 2.0: stable-diffusion.cpp images on Linux (Vulkan, there is no Linux CUDA build of sd.cpp)
+    assert gpu.image == "z-image-turbo-sdcpp" and "sd.cpp-linux-x64-vulkan" in gpu.engines
+    assert not any(e.format == "mlx" for e in gpu.entries)
     cpu = catalog_mod.recommend(cat, linux_cpu(8), "minimal")
     assert cpu.ids == ["llama.cpp-linux-x64-cpu", "qwen3.5-2b-gguf"]
     win = catalog_mod.recommend(cat, windows_amd(16))
@@ -750,6 +752,8 @@ def test_api_models_flow(make_app, server):
         assert set(rec["presets"]) == {"recommended", "without_extras", "minimal"}
         assert c.post("/api/models/onboarding", json={"done": True}).json() == {"onboarding_done": True}
         r = c.post("/api/models/active", json={"role": "image", "id": "tiny-gguf"})
+        assert r.status_code == 422 and r.json()["code"] == "not_image"
+        r = c.post("/api/models/active", json={"role": "helper", "id": "tiny-gguf"})
         assert r.status_code == 422 and r.json()["code"] == "role_unknown"
         # Foreign origins cannot start downloads (LocalOnlyMiddleware)
         r = c.post("/api/models/tiny-mlx/download", headers={"Origin": "https://evil.example"})

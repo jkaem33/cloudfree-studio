@@ -93,6 +93,18 @@ i18n.register({
     "models.not_installed": {"en": "{name} is not installed yet.", "de": "{name} ist noch nicht installiert."},
     "models.not_chat": {"en": "{name} cannot be the chat model.", "de": "{name} kann nicht das Chatmodell sein."},
     "models.role_unknown": {"en": "Only the chat model can be chosen here.", "de": "Hier lässt sich nur das Chatmodell wählen."},
+    "models.not_image": {
+        "en": "{name} cannot be chosen as the image model.",
+        "de": "{name} lässt sich nicht als Bildmodell wählen.",
+    },
+    "models.in_studio_trash": {
+        "en": "{name} was moved to {path}. Studio never deletes files: delete that folder yourself to free the space.",
+        "de": "{name} wurde nach {path} verschoben. Studio löscht nie Dateien: lösche diesen Ordner selbst, um den Platz freizugeben.",
+    },
+    "models.in_recycle_bin": {
+        "en": "{name} was moved to the Recycle Bin.",
+        "de": "{name} wurde in den Papierkorb verschoben.",
+    },
     "models.engine_missing": {
         "en": "{name} needs the llama.cpp engine. Install it first.",
         "de": "{name} braucht die llama.cpp-Engine. Bitte zuerst installieren.",
@@ -526,7 +538,8 @@ class ModelManager:
             "verified": verified,
             "state": self._state_name(install, verified, job),
             "job": job_view,
-            "active": e.id == self.active_chat,
+            "active": e.id == self.active_chat or (e.role == "image" and e.backend == "sdcpp"
+                                                   and e.id == self.active_image()),
             "files": files,
             "path": self.key(self.dirs.install_dir(e)),
             "source": e.source,
@@ -575,6 +588,7 @@ class ModelManager:
             "chat": self.active_chat,
             "source": self.active_source,
             "backend": getattr(llm, "backend_id", None),
+            "image": self.active_image(),
         }
 
     def status_view(self) -> dict[str, Any]:
@@ -839,7 +853,8 @@ class ModelManager:
             return "in_use"
         if e.role == "embedding" and getattr(getattr(s, "einbettung", None), "loaded", False):
             return "in_use"
-        if e.backend == "drawthings":
+        if e.backend in ("drawthings", "sdcpp"):
+            # Image models, upscalers and the image engines: busy while a render runs
             holder = getattr(getattr(s, "workbench", None), "holder", None)
             jobs = getattr(s, "jobs", None)
             if (holder is not None and getattr(holder, "kind", None) == "bild") or (jobs is not None and jobs.running()):
@@ -847,6 +862,11 @@ class ModelManager:
         if e.is_engine and e.backend == "llamacpp":
             llm = getattr(s, "llm", None)
             if llm is not None and getattr(llm, "backend_id", None) == "llamacpp" and (llm.loaded or llm.busy):
+                return "in_use"
+            # The knowledge model on llama.cpp (Windows, Linux) runs its own llama-server
+            einbettung = getattr(s, "einbettung", None)
+            if getattr(getattr(einbettung, "backend", None), "backend_id", None) == "llamacpp" \
+                    and getattr(einbettung, "loaded", False):
                 return "in_use"
         return None
 
@@ -883,9 +903,16 @@ class ModelManager:
             raise ModelError(409, "not_installed", msg("models.nothing_installed", name=e.name))
         self._detach(e)
         trashed = []
+        studio_trash: set[Path] = set()
         for p in targets:
             try:
-                trashed.append(str(move_to_trash(p)))
+                moved = move_to_trash(p)
+                # Windows Recycle Bin: no path to show, a sentence instead
+                trashed.append(str(moved) if moved is not None else msg("models.in_recycle_bin", name=p.name))
+                if moved is not None and moved.parent.name == ".trash":
+                    # A ".trash" folder next to the item (Windows for big files, or another
+                    # volume): nobody empties it, so the space is not freed by itself
+                    studio_trash.add(moved.parent)
             except OSError as exc:
                 raise ModelError(500, "trash_failed", msg("models.trash_failed", name=e.name, error=str(exc))) from exc
         # Forget checksums and the manifest entries of the removed files
@@ -903,10 +930,15 @@ class ModelManager:
             manifest.forget(targets)
         self._needs_setup = None
         self._emit(e, status=True)
-        return {"id": e.id, "trashed": trashed, "model": self.entry_view(e)}
+        notice = None
+        if studio_trash:
+            notice = msg("models.in_studio_trash", name=e.name, path=", ".join(sorted(str(d) for d in studio_trash)))
+        return {"id": e.id, "trashed": trashed, "notice": notice, "model": self.entry_view(e)}
 
     # ---- active chat model ---------------------------------------------------------------
     async def set_active(self, role: str, eid: str) -> dict[str, Any]:
+        if role == "image":
+            return await asyncio.to_thread(self._set_active_image, eid)
         if role != "chat":
             raise ModelError(422, "role_unknown", msg("models.role_unknown"))
         e = self.entry(eid)
@@ -942,6 +974,31 @@ class ModelManager:
         self._needs_setup = None
         self.on_status()
         return {"active": self.active_view(), "model": self.entry_view(e, hw)}
+
+    def _set_active_image(self, eid: str) -> dict[str, Any]:
+        """The image model stable-diffusion.cpp renders with (Draw Things has exactly one)."""
+        e = self.entry(eid)
+        if e.role != "image" or e.backend != "sdcpp":
+            raise ModelError(422, "not_image", msg("models.not_image", name=e.name))
+        self._check_supported(e, self.detect())
+        if self.install(e)[0] != "complete":
+            raise ModelError(409, "not_installed", msg("models.not_installed", name=e.name))
+        self.state.active["image"] = e.id
+        self.state.save()
+        self.on_status()
+        return {"active": self.active_view(), "model": self.entry_view(e)}
+
+    def active_image(self) -> str | None:
+        """Id of the image model the image engine renders with (sd.cpp: chosen or first installed)."""
+        engine = getattr(self.studio, "engine", None)
+        active_model = getattr(engine, "active_model", None)
+        if active_model is not None:
+            try:
+                entry = active_model()
+            except Exception:  # noqa: BLE001 - a view must not fail over this
+                return None
+            return getattr(entry, "id", None)
+        return None
 
     # ---- after install / delete ------------------------------------------------------------
     def _detach(self, e: Entry) -> None:
@@ -983,12 +1040,21 @@ class ModelManager:
                 s.diktat.backend = SubprocessWhisper(folder)
                 s.diktat._set("unloaded")
             elif e.role == "embedding" and getattr(s, "einbettung", None) is not None and s.einbettung.backend is None:
-                from .knowledge import SubprocessEmbedder
-
-                s.einbettung.backend = SubprocessEmbedder(folder)
-                s.einbettung._set("unloaded")
+                backend = self._embed_backend(folder)
+                if backend is not None:
+                    s.einbettung.backend = backend
+                    s.einbettung._set("unloaded")
         except Exception:  # noqa: BLE001 - a restart makes it available anyway
             log.exception("Could not attach %s without a restart", e.id)
+
+    def _embed_backend(self, folder: Path):
+        """The knowledge backend for this folder: MLX on a Mac, llama.cpp elsewhere (knowledge.py)."""
+        from . import knowledge
+
+        create = getattr(knowledge, "create_embed_backend", None)
+        if create is not None:
+            return create(self.settings, folder)
+        return knowledge.SubprocessEmbedder(folder)
 
     async def _after_install(self, e: Entry) -> None:
         self._needs_setup = None
