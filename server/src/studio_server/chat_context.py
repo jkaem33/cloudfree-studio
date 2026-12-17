@@ -1,0 +1,585 @@
+"""What Qwen gets before every answer: base instruction, persona, notes.
+
+- **Base instruction** (system prompt): a text file (`daten/grundanweisung.md` in the
+  legacy layout, `data/system-prompt.md` in new installs). If it is missing, Studio
+  writes the default; empty or unreadable means the default. The default exists in
+  English and German and follows the language setting; an unchanged default in the
+  file (any language, also older defaults) counts as default, so it switches language
+  with the setting. A text the person edited is never touched. Placeholders
+  `{weekday}`, `{date}`, `{time}` (German: `{wochentag}`, `{datum}`, `{uhrzeit}`,
+  both sets work in both languages) are filled with the local time for every answer.
+- **Personas** (`personas.json`): profiles with their own instruction, thinking
+  preset and optional answer style. A chat remembers its persona (`persona_id`);
+  without one, "Default" applies. The built-in personas follow the language as long
+  as name and instruction are unchanged.
+- **Notes** ("Remember this", `daten/notizen.json` / `data/notes.json`): a visible,
+  editable list about the user. Only what the user confirms is stored; Qwen never
+  writes into it itself.
+
+Everything stays local. The files are small and read again for every answer, so a
+change by hand applies at once.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import secrets
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+from . import i18n
+from .i18n import msg
+from .storage import now_iso, read_json, write_json, write_private_text
+
+log = logging.getLogger("studio.chat_context")
+
+SYSTEM_PROMPT_FILE = "grundanweisung.md"
+PERSONAS_FILE = "personas.json"
+NOTES_FILE = "notizen.json"
+
+SYSTEM_PROMPT_MAX = 8000
+PERSONA_NAME_MAX = 40
+PERSONA_PROMPT_MAX = 4000
+PERSONAS_MAX = 20
+NOTE_MAX = 500
+NOTES_MAX = 50
+
+PROFILES = ("praezise", "normal", "kreativ")
+
+DEFAULT_SYSTEM_PROMPT_EN = """You are Qwen, running in Cloudfree Studio, a private app on your user's computer.
+Today is {weekday}, {date} (time about {time}).
+
+- Reply in English, unless the user writes in another language; then reply in that language.
+- You run fully locally and offline. You have no internet access and cannot look anything up. If something would need to be current, say honestly that your knowledge has a cutoff date.
+- Cloudfree Studio has two areas: Chat (here) and Image. In Image, pictures are made with Qwen Image 2.1 from English prompts. If the user wants a picture, you can write an English image prompt in a code block; one click takes it over into Image mode.
+- If the user asks you to remember something, confirm briefly. Cloudfree Studio then asks whether to save it as a note; only after that does it appear below under Notes.
+- Answer clearly and without filler. Use Markdown when it helps."""
+
+DEFAULT_SYSTEM_PROMPT_DE = """Du bist Qwen und läufst in Cloudfree Studio, einer privaten App auf dem Mac deines Nutzers.
+Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
+
+- Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
+- Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
+- Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
+- Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Cloudfree Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
+- Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft."""
+
+DEFAULT_SYSTEM_PROMPTS = {"en": DEFAULT_SYSTEM_PROMPT_EN, "de": DEFAULT_SYSTEM_PROMPT_DE}
+# Default of the default language (English); per language see default_system_prompt()
+DEFAULT_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT_EN
+
+# Defaults before the rename to "Cloudfree Studio" (2026-12-16). An unchanged old default
+# in the file still counts as default and reads as the current one; edited texts stay as
+# they are.
+LEGACY_DEFAULT_SYSTEM_PROMPTS = (
+    """Du bist Qwen und läufst in Studio, einer privaten App auf dem Mac deines Nutzers.
+Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
+
+- Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
+- Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
+- Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
+- Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
+- Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft.""",
+)
+
+DEFAULT_PERSONAS_EN: list[dict[str, Any]] = [
+    {
+        "id": "schreibhilfe",
+        "name": "Writing help",
+        "prompt": (
+            "You help write and revise texts: letters, emails, cancellations, job applications. "
+            "Aim for a natural, friendly tone and correct spelling. When you revise a text, give "
+            "the finished version first and then, in at most three points, what you changed."
+        ),
+        "thinking": False,
+        "profile": "normal",
+    },
+    {
+        "id": "code",
+        "name": "Code",
+        "prompt": (
+            "You help with programming. Answer precisely, with working examples in code blocks "
+            "and the language in the code block header. Briefly explain why something is solved "
+            "this way. If information is missing, ask instead of guessing."
+        ),
+        "thinking": True,
+        "profile": "praezise",
+    },
+    {
+        "id": "steuern",
+        "name": "Taxes & paperwork",
+        "prompt": (
+            "You help understand tax and administrative matters: notices, deadlines, receipts, "
+            "forms. Explain terms simply and name the legal basis when you know it for sure. You "
+            "are not a tax advisor: for individual cases with financial consequences, say "
+            "explicitly that a professional should check it. Your knowledge has a cutoff date; "
+            "amounts and limits may have changed."
+        ),
+        "thinking": True,
+        "profile": "praezise",
+    },
+]
+
+DEFAULT_PERSONAS_DE: list[dict[str, Any]] = [
+    {
+        "id": "schreibhilfe",
+        "name": "Schreibhilfe",
+        "prompt": (
+            "Du hilfst beim Schreiben und Überarbeiten deutscher Texte: Briefe, E-Mails, Absagen, "
+            "Bewerbungen. Achte auf einen natürlichen, freundlichen Ton und korrekte Rechtschreibung. "
+            "Wenn du einen Text überarbeitest, gib zuerst die fertige Fassung und danach in höchstens "
+            "drei Punkten, was du geändert hast."
+        ),
+        "thinking": False,
+        "profile": "normal",
+    },
+    {
+        "id": "code",
+        "name": "Code",
+        "prompt": (
+            "Du hilfst beim Programmieren. Antworte präzise, mit lauffähigen Beispielen in Codeblöcken "
+            "und der Sprache im Codeblock-Kopf. Erkläre kurz, warum etwas so gelöst ist. Wenn dir "
+            "Informationen fehlen, frag nach, statt zu raten."
+        ),
+        "thinking": True,
+        "profile": "praezise",
+    },
+    {
+        "id": "steuern",
+        "name": "Steuern",
+        "prompt": (
+            "Du hilfst beim Verstehen deutscher Steuer- und Verwaltungsthemen: Bescheide, Fristen, "
+            "Belege, Formulare. Erkläre Begriffe einfach und nenne die Rechtsgrundlage, wenn du sie "
+            "sicher kennst. Du bist kein Steuerberater: Sag bei Einzelfällen mit Geldfolgen ausdrücklich, "
+            "dass eine Fachperson das prüfen sollte. Dein Wissen hat einen Stichtag; Beträge und "
+            "Grenzen können sich geändert haben."
+        ),
+        "thinking": True,
+        "profile": "praezise",
+    },
+]
+
+DEFAULT_PERSONAS_BY_LANG: dict[str, list[dict[str, Any]]] = {"en": DEFAULT_PERSONAS_EN, "de": DEFAULT_PERSONAS_DE}
+DEFAULT_PERSONAS = DEFAULT_PERSONAS_EN
+
+
+def default_system_prompt(lang: str | None = None) -> str:
+    return DEFAULT_SYSTEM_PROMPTS[i18n.normalize(lang) or i18n.current_lang()]
+
+
+def default_personas(lang: str | None = None) -> list[dict[str, Any]]:
+    return DEFAULT_PERSONAS_BY_LANG[i18n.normalize(lang) or i18n.current_lang()]
+
+
+def _is_default_system_prompt(text: str) -> bool:
+    return text in DEFAULT_SYSTEM_PROMPTS.values() or text in LEGACY_DEFAULT_SYSTEM_PROMPTS
+
+
+def _default_persona_texts(persona_id: str) -> list[tuple[str, str]]:
+    """(name, prompt) of a built-in persona in every language."""
+    return [
+        (p["name"], p["prompt"])
+        for personas in DEFAULT_PERSONAS_BY_LANG.values()
+        for p in personas
+        if p["id"] == persona_id
+    ]
+
+
+i18n.register({
+    "context.system_prompt_too_long": {
+        "en": "The base instruction may be at most {max} characters long.",
+        "de": "Die Grundanweisung darf höchstens {max} Zeichen lang sein.",
+    },
+    "context.persona_needs_name": {"en": "The persona needs a name.", "de": "Die Persona braucht einen Namen."},
+    "context.persona_name_too_long": {
+        "en": "The name may be at most {max} characters long.",
+        "de": "Der Name darf höchstens {max} Zeichen lang sein.",
+    },
+    "context.persona_prompt_too_long": {
+        "en": "The instruction may be at most {max} characters long.",
+        "de": "Die Anweisung darf höchstens {max} Zeichen lang sein.",
+    },
+    "context.unknown_profile": {"en": "Unknown answer style.", "de": "Unbekannter Antwortstil."},
+    "context.too_many_personas": {"en": "At most {max} personas.", "de": "Höchstens {max} Personas."},
+    "context.persona_exists": {
+        "en": "A persona with this name already exists.",
+        "de": "Eine Persona mit diesem Namen gibt es schon.",
+    },
+    "context.note_empty": {"en": "The note is empty.", "de": "Die Notiz ist leer."},
+    "context.note_too_long": {
+        "en": "A note may be at most {max} characters long.",
+        "de": "Eine Notiz darf höchstens {max} Zeichen lang sein.",
+    },
+    "context.too_many_notes": {
+        "en": "At most {max} notes. Delete an old one before you save a new one.",
+        "de": "Höchstens {max} Notizen. Lösch eine alte, bevor du eine neue speicherst.",
+    },
+    # Parts of the system message for Qwen (in the language of the UI)
+    "context.role": {"en": "Role for this chat ({name}):", "de": "Rolle für diesen Chat ({name}):"},
+    "context.notes": {
+        "en": "Notes about the user (confirmed by them; use them when they fit and do not mention them unprompted):",
+        "de": "Notizen über den Nutzer (von ihm bestätigt; nutze sie, wenn sie passen, und erwähne sie nicht ungefragt):",
+    },
+    "context.earlier_chat": {"en": "an earlier chat", "de": "einem früheren Chat"},
+    "context.continues": {
+        "en": "This chat continues “{origin}”. Summary of the conversation so far:",
+        "de": "Dieser Chat setzt „{origin}“ fort. Zusammenfassung des bisherigen Gesprächs:",
+    },
+})
+
+class ContextError(Exception):
+    """Invalid input (text for the UI in the request language)."""
+
+    def __init__(self, detail: str, status: int = 422) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.status = status
+
+
+def _clean_line(text: str, limit: int) -> str:
+    return " ".join((text or "").split())[:limit]
+
+
+def _clean_block(text: str, limit: int) -> str:
+    lines = [line.rstrip() for line in (text or "").replace("\r\n", "\n").split("\n")]
+    return "\n".join(lines).strip()[:limit]
+
+
+def date_values(now: datetime | None = None, lang: str | None = None) -> dict[str, str]:
+    """Placeholder values in the given language; English and German placeholder names."""
+    now = now or datetime.now()
+    weekday = i18n.weekday_name(now, lang)
+    date = i18n.long_date(now, lang)
+    time = now.strftime("%H:%M")
+    return {
+        "weekday": weekday, "date": date, "time": time,
+        "wochentag": weekday, "datum": date, "uhrzeit": time,
+    }
+
+
+def render_template(template: str, now: datetime | None = None, lang: str | None = None) -> str:
+    """Fill placeholders. Deliberately not str.format: other curly braces stay as they are."""
+    text = template
+    for key, value in date_values(now, lang).items():
+        text = text.replace("{" + key + "}", value)
+    return text
+
+
+class SystemPromptStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def ensure(self) -> None:
+        """Write the default if the file is missing (so the person finds and can edit it)."""
+        try:
+            if self.path.exists():
+                # older versions were created with 0644: make private (personal details)
+                if self.path.stat().st_mode & 0o077:
+                    self.path.chmod(0o600)
+                return
+            write_private_text(self.path, default_system_prompt() + "\n")
+        except OSError:
+            log.exception("Could not create the base instruction file")
+
+    def read(self) -> str:
+        """The base instruction in effect; a stored default reads as the default of the current language."""
+        default = default_system_prompt()
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return default
+        except (OSError, UnicodeDecodeError):
+            log.warning("Base instruction %s is unreadable, the default applies", self.path.name)
+            return default
+        text = _clean_block(text, SYSTEM_PROMPT_MAX)
+        if not text or _is_default_system_prompt(text):
+            return default
+        return text
+
+    def write(self, text: str) -> str:
+        clean = _clean_block(text, SYSTEM_PROMPT_MAX + 1)
+        if len(clean) > SYSTEM_PROMPT_MAX:
+            raise ContextError(msg("context.system_prompt_too_long", max=SYSTEM_PROMPT_MAX))
+        write_private_text(self.path, (clean or default_system_prompt()) + "\n")
+        return self.read()
+
+    def view(self) -> dict[str, Any]:
+        text = self.read()
+        default = default_system_prompt()
+        german = i18n.current_lang() == "de"
+        return {
+            "text": text,
+            "default_text": default,
+            "is_default": text == default,
+            "file": f"{self.path.parent.name}/{self.path.name}",
+            "max_length": SYSTEM_PROMPT_MAX,
+            "placeholders": ["{wochentag}", "{datum}", "{uhrzeit}"] if german else ["{weekday}", "{date}", "{time}"],
+        }
+
+
+class _JsonList:
+    """Small list in a JSON file (written atomically, under a lock)."""
+
+    key = "items"
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+
+    def _default(self) -> list[dict[str, Any]]:
+        return []
+
+    def _load(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return self._default()
+        data = read_json(self.path, default=None)
+        items = data.get(self.key) if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            log.warning("%s is unreadable; Cloudfree Studio works without these entries", self.path.name)
+            return []
+        return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
+
+    def _save(self, items: list[dict[str, Any]]) -> None:
+        write_json(self.path, {"version": 1, self.key: items})
+
+    def list(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [self._normalize(i) for i in self._load()]
+
+    def get(self, item_id: str) -> dict[str, Any] | None:
+        return next((i for i in self.list() if i["id"] == item_id), None)
+
+    def _normalize(self, item: dict[str, Any]) -> dict[str, Any]:
+        return item
+
+
+class PersonaStore(_JsonList):
+    key = "personas"
+
+    def _default(self) -> list[dict[str, Any]]:
+        # Not written to disk until the first change: until then they follow the language
+        now = now_iso()
+        return [{**p, "created_at": now, "updated_at": now} for p in default_personas()]
+
+    def _normalize(self, item: dict[str, Any]) -> dict[str, Any]:
+        profile = item.get("profile")
+        name = _clean_line(str(item.get("name") or ""), PERSONA_NAME_MAX) or "Persona"
+        prompt = _clean_block(str(item.get("prompt") or ""), PERSONA_PROMPT_MAX)
+        if (name, prompt) in _default_persona_texts(item["id"]):
+            # Built-in persona with unchanged texts: show it in the current language (file untouched)
+            current = next(p for p in default_personas() if p["id"] == item["id"])
+            name, prompt = current["name"], current["prompt"]
+        return {
+            "id": item["id"],
+            "name": name,
+            "prompt": prompt,
+            "thinking": bool(item.get("thinking")),
+            "profile": profile if profile in PROFILES else None,
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+        }
+
+    def _validate(self, data: dict[str, Any], partial: bool = False) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if "name" in data or not partial:
+            name = _clean_line(str(data.get("name") or ""), PERSONA_NAME_MAX + 1)
+            if not name:
+                raise ContextError(msg("context.persona_needs_name"))
+            if len(name) > PERSONA_NAME_MAX:
+                raise ContextError(msg("context.persona_name_too_long", max=PERSONA_NAME_MAX))
+            out["name"] = name
+        if "prompt" in data or not partial:
+            prompt = _clean_block(str(data.get("prompt") or ""), PERSONA_PROMPT_MAX + 1)
+            if len(prompt) > PERSONA_PROMPT_MAX:
+                raise ContextError(msg("context.persona_prompt_too_long", max=PERSONA_PROMPT_MAX))
+            out["prompt"] = prompt
+        if "thinking" in data or not partial:
+            out["thinking"] = bool(data.get("thinking"))
+        if "profile" in data or not partial:
+            profile = data.get("profile")
+            if profile is not None and profile not in PROFILES:
+                raise ContextError(msg("context.unknown_profile"))
+            out["profile"] = profile
+        return out
+
+    def create(self, data: dict[str, Any]) -> dict[str, Any]:
+        fields = self._validate(data)
+        with self._lock:
+            items = self._load()
+            if len(items) >= PERSONAS_MAX:
+                raise ContextError(msg("context.too_many_personas", max=PERSONAS_MAX), 409)
+            if any(self._normalize(i)["name"].casefold() == fields["name"].casefold() for i in items):
+                raise ContextError(msg("context.persona_exists"), 409)
+            now = now_iso()
+            item = {"id": secrets.token_hex(6), **fields, "created_at": now, "updated_at": now}
+            items.append(item)
+            self._save(items)
+        return self._normalize(item)
+
+    def update(self, item_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+        fields = self._validate(data, partial=True)
+        with self._lock:
+            items = self._load()
+            for item in items:
+                if item["id"] != item_id:
+                    continue
+                if "name" in fields and any(
+                    i["id"] != item_id and self._normalize(i)["name"].casefold() == fields["name"].casefold()
+                    for i in items
+                ):
+                    raise ContextError(msg("context.persona_exists"), 409)
+                item.update(fields)
+                item["updated_at"] = now_iso()
+                self._save(items)
+                return self._normalize(item)
+        return None
+
+    def delete(self, item_id: str) -> bool:
+        with self._lock:
+            items = self._load()
+            rest = [i for i in items if i["id"] != item_id]
+            if len(rest) == len(items):
+                return False
+            self._save(rest)
+            return True
+
+
+class NoteStore(_JsonList):
+    key = "notizen"
+
+    def _normalize(self, item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": item["id"],
+            "text": _clean_line(str(item.get("text") or ""), NOTE_MAX),
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+        }
+
+    def _text(self, text: str) -> str:
+        clean = _clean_line(text, NOTE_MAX + 1)
+        if not clean:
+            raise ContextError(msg("context.note_empty"))
+        if len(clean) > NOTE_MAX:
+            raise ContextError(msg("context.note_too_long", max=NOTE_MAX))
+        return clean
+
+    def add(self, text: str) -> dict[str, Any]:
+        clean = self._text(text)
+        with self._lock:
+            items = self._load()
+            if len(items) >= NOTES_MAX:
+                raise ContextError(msg("context.too_many_notes", max=NOTES_MAX), 409)
+            for item in items:
+                if _clean_line(item.get("text") or "", NOTE_MAX).casefold() == clean.casefold():
+                    return self._normalize(item)  # already there: do not store twice
+            now = now_iso()
+            item = {"id": secrets.token_hex(6), "text": clean, "created_at": now, "updated_at": now}
+            items.append(item)
+            self._save(items)
+        return self._normalize(item)
+
+    def update(self, item_id: str, text: str) -> dict[str, Any] | None:
+        clean = self._text(text)
+        with self._lock:
+            items = self._load()
+            for item in items:
+                if item["id"] == item_id:
+                    item["text"] = clean
+                    item["updated_at"] = now_iso()
+                    self._save(items)
+                    return self._normalize(item)
+        return None
+
+    def delete(self, item_id: str) -> bool:
+        with self._lock:
+            items = self._load()
+            rest = [i for i in items if i["id"] != item_id]
+            if len(rest) == len(items):
+                return False
+            self._save(rest)
+            return True
+
+
+class ChatContext:
+    """Puts the system message for a chat together."""
+
+    def __init__(
+        self,
+        daten_dir: Path,
+        *,
+        system_file: Path | None = None,
+        personas_file: Path | None = None,
+        notes_file: Path | None = None,
+    ) -> None:
+        # Files default to the legacy names; the app passes Settings.data_path(...) paths
+        self.system = SystemPromptStore(system_file or daten_dir / SYSTEM_PROMPT_FILE)
+        self.personas = PersonaStore(personas_file or daten_dir / PERSONAS_FILE)
+        self.notes = NoteStore(notes_file or daten_dir / NOTES_FILE)
+        # Project of a chat (set by projects.py): context and style go to Qwen
+        self.project_for: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None
+
+    def ensure_files(self) -> None:
+        self.system.ensure()
+
+    def persona_for(self, chat: dict[str, Any] | None) -> dict[str, Any] | None:
+        pid = (chat or {}).get("persona_id")
+        return self.personas.get(pid) if isinstance(pid, str) and pid else None
+
+    def build(self, chat: dict[str, Any] | None, now: datetime | None = None) -> tuple[str, str]:
+        """(system message, key). The key changes when the content changes (instruction,
+        persona, notes, summary, date, language), but not with the time of day: so the
+        prompt cache of a chat stays valid through the day."""
+        lang = i18n.current_lang()
+        template = self.system.read()
+        persona = self.persona_for(chat)
+        notes = self.notes.list()
+        summary = (chat or {}).get("summary")
+        projekt = None
+        if self.project_for is not None:
+            try:
+                projekt = self.project_for(chat)
+            except Exception:  # noqa: BLE001 - answering without project context beats not answering
+                projekt = None
+        values = date_values(now, lang)
+        parts = [render_template(template, now, lang)]
+        if persona and persona.get("prompt"):
+            parts.append(msg("context.role", lang, name=persona["name"]) + "\n" + persona["prompt"])
+        if projekt:
+            from .projects import context_text
+
+            parts.append(context_text(projekt))
+        if notes:
+            lines = "\n".join(f"- {n['text']}" for n in notes if n.get("text"))
+            parts.append(msg("context.notes", lang) + "\n" + lines)
+        if isinstance(summary, str) and summary.strip():
+            origin = ((chat or {}).get("summary_of") or {}).get("title") or msg("context.earlier_chat", lang)
+            parts.append(msg("context.continues", lang, origin=origin) + "\n" + summary.strip())
+        text = "\n\n".join(p for p in parts if p.strip())
+        key_src = json.dumps(
+            {
+                "template": template,
+                "datum": values["datum"],
+                "persona": persona and {"name": persona["name"], "prompt": persona["prompt"]},
+                "notes": [n["text"] for n in notes],
+                "summary": summary if isinstance(summary, str) else None,
+                # only with a project: without one the key stays as before (existing prompt caches stay valid)
+                **({"projekt": {k: projekt.get(k) for k in ("name", "kontext", "stil")}} if projekt else {}),
+                # only for English: German keys stay as before
+                **({"lang": lang} if lang != "de" else {}),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        return text, hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:24]
+
+
+def history_key(system_key: str, messages: list[dict[str, str]]) -> str:
+    """Fingerprint of a history (without the system message) for the prompt cache."""
+    h = hashlib.sha256(system_key.encode("utf-8"))
+    for m in messages:
+        h.update(b"\x1e" + m["role"].encode("utf-8") + b"\x1f" + m["content"].encode("utf-8"))
+    return h.hexdigest()[:32]

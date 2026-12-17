@@ -1,8 +1,9 @@
-"""Fakes: kein echtes Modell, keine echte Bild-Engine."""
+"""Fakes: no real model, no real image engine."""
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -13,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from studio_server.app import create_app
-from studio_server.betrieb import Betrieb, KeepAwake
+from studio_server.operations import Betrieb, KeepAwake
 from studio_server.config import load_settings
 from studio_server.engine import REQUIRED_MODELS, SQLITE_MAGIC, Engine
 from studio_server.llm import Chunk
@@ -27,7 +28,7 @@ def anyio_backend():
 
 
 class FakeLLM:
-    """Generator-Fake für das Textmodell. Protokolliert Aufrufe in `log`."""
+    """Generator fake for the text model. Records calls in `log`."""
 
     def __init__(self, log: list[str] | None = None) -> None:
         self.log = log if log is not None else []
@@ -39,11 +40,11 @@ class FakeLLM:
         self.messages: list[list[dict[str, str]]] = []
         self.fail_load: Exception | None = None
         self.yielded = 0
-        # Optionen je Aufruf von stream() (Antwortstil, Prompt-Cache, max_tokens)
+        # Options per stream() call (answer style, prompt cache, max_tokens)
         self.calls: list[dict[str, Any]] = []
         self.commits: list[tuple[str, str]] = []
         self.finish_reason = "stop"
-        # Werkzeuge je render_prompt (Bilder im Chat), None = ohne
+        # Tools per render_prompt (images in the chat), None = without
         self.tools: list[Any] = []
 
     def load(self) -> None:
@@ -85,7 +86,7 @@ class FakeLLM:
 
 
 FAKE_ENGINE = r'''#!{python}
-"""Unechte Bild-Engine für Tests: druckt Fortschritt wie draw-things-cli v26.1128.0."""
+"""Fake image engine for tests: prints progress like draw-things-cli v26.1128.0."""
 import json, os, sys, time
 from pathlib import Path
 
@@ -146,7 +147,7 @@ cfg = json.loads(arg("--config-json"))
 steps = cfg["steps"]
 strength = record["strength"]
 if record["images"] and strength is not None and strength < 1:
-    # wie draw-things-cli: bei Stärke < 1 nur ein Teil der Schritte, bei 0 gar keiner
+    # like draw-things-cli: with strength < 1 only part of the steps, with 0 none at all
     steps = 0 if strength == 0 else max(1, int(steps * strength) - 3)
 factor = int(cfg.get("upscalerScaleFactor") or 1) if cfg.get("upscaler") else 1
 delay = ctl.get("step_delay", 0.0)
@@ -195,7 +196,7 @@ if steps:
 
 
 class FakeEngine:
-    """Unechtes draw-things-cli als Skript, steuerbar über eine JSON-Datei."""
+    """Fake draw-things-cli as a script, controlled through a JSON file."""
 
     def __init__(self, root: Path, log: list[str]) -> None:
         self.root = root
@@ -275,7 +276,13 @@ def fake_engine(tmp_path, log) -> FakeEngine:
     fe = FakeEngine(tmp_path / "fake", log)
     fe.configure(step_delay=0.0)
     yield fe
-    fe.release()  # hängende Fake-Prozesse freigeben
+    fe.release()  # release hanging fake processes
+
+
+# Most tests were written against the legacy (German) data layout and German texts.
+# STUDIO_TEST_LAYOUT=en runs them with the English layout; test_i18n.py covers English.
+TEST_LAYOUT = os.environ.get("STUDIO_TEST_LAYOUT", "legacy")
+TEST_LANG = os.environ.get("STUDIO_TEST_LANG", "de")
 
 
 @pytest.fixture
@@ -283,6 +290,7 @@ def settings(tmp_path: Path):
     static = tmp_path / "static"
     return load_settings(
         home=tmp_path / "studio",
+        layout=TEST_LAYOUT,
         model_dir=tmp_path / "modell",
         engine_bin=tmp_path / "fake" / "engine" / "draw-things-cli",
         engine_models_dir=tmp_path / "fake" / "modelle",
@@ -297,7 +305,7 @@ AC_POWER = {"source": "netzteil", "percent": 100, "charging": False, "has_batter
 
 
 def quiet_betrieb(home: Path, **kw: Any) -> Betrieb:
-    """Betrieb ohne echte Systemabfragen: Netzteil, Speicher und Platz unbekannt (= kein Halt)."""
+    """Betrieb without real system queries: power supply, memory and disk unknown (= no stop)."""
     kw.setdefault("power_reader", lambda: dict(AC_POWER))
     kw.setdefault("memory_reader", None)
     kw.setdefault("disk_reader", None)
@@ -320,10 +328,22 @@ def make_app(settings, fake_llm, fake_engine):
 
 @pytest.fixture
 def client(make_app):
-    """Client wie der Browser auf dem Mac (127.0.0.1 + Host localhost:8790)."""
+    """Client like the browser on the Mac (127.0.0.1 + host localhost:8790)."""
     app = make_app()
-    with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+    with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 50000),
+                    headers={"X-Cloudfree-Lang": TEST_LANG}) as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def _stored_language(monkeypatch):
+    """Texts outside a request follow the stored setting: TEST_LANG (German) for the legacy tests."""
+    from studio_server import preferences, i18n
+
+    monkeypatch.setattr(preferences, "DEFAULTS", {**preferences.DEFAULTS, "language": TEST_LANG})
+    i18n.set_fallback(lambda: TEST_LANG)
+    yield
+    i18n.set_fallback(None)
 
 
 def read_sse(response) -> list[tuple[str, Any]]:

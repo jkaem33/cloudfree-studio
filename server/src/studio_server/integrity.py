@@ -1,17 +1,17 @@
-"""Integritätsprüfung: Engine-Prüfsumme und ein Manifest der Modelldateien.
+"""Integrity check: engine checksum and a manifest of the model files.
 
-- Die Bild-Engine (`draw-things-cli`) wird beim Start gegen die geprüfte
-  sha256 verglichen (siehe `engine.ENGINE_SHA256`). Weicht sie ab, nimmt Studio
-  keine Bildaufträge an (siehe `DrawThingsEngine.check`).
-- Für die Modelldateien (Gewichte unter `modelle/`) führt Studio ein Manifest
-  `daten/modell-manifest.json` mit Größe, Änderungszeit und sha256. Beim Start
-  vergleicht es Größe und Änderungszeit (schnell). Neue oder veränderte Dateien
-  werden im Hintergrund gehasht, aber nur, solange die Werkbank frei ist, und
-  ohne den Seiten-Cache zu füllen (F_NOCACHE). „Jetzt prüfen“ rechnet alle
-  Prüfsummen neu.
-- Erstaufnahme gilt als vertrauenswürdig (die Downloads wurden im Labor gegen
-  die Prüfsummen der Quelle geprüft). Danach ist jede Abweichung ein Befund,
-  bis der Besitzer den aktuellen Stand ausdrücklich übernimmt.
+- The image engine (`draw-things-cli`) is compared with the checked sha256 at
+  start (see `engine.ENGINE_SHA256`). If it differs, Studio accepts no image
+  jobs (see `DrawThingsEngine.check`).
+- For the model files (weights in the models folder) Studio keeps a manifest
+  (`modell-manifest.json` / `model-manifest.json` in the data folder) with size,
+  modification time and sha256. At start it compares size and modification time
+  (fast). New or changed files are hashed in the background, but only while the
+  workbench is free and without filling the page cache (F_NOCACHE). "Check now"
+  recomputes all checksums.
+- The first capture is trusted (the downloads were checked against the source's
+  checksums in the lab). After that every difference is a finding until the
+  owner explicitly accepts the current state.
 """
 
 from __future__ import annotations
@@ -28,18 +28,35 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from . import i18n
+from .i18n import msg
+
 log = logging.getLogger("studio.integrity")
+
+i18n.register({
+    # Findings per model file (security view)
+    "integrity.problem.missing": {"en": "missing", "de": "fehlt"},
+    "integrity.problem.unreadable": {"en": "not readable", "de": "nicht lesbar"},
+    "integrity.problem.size": {"en": "size differs", "de": "Größe weicht ab"},
+    "integrity.problem.checksum": {"en": "checksum differs", "de": "Prüfsumme weicht ab"},
+})
+
+# Stable codes of a finding; `view()` translates them
+PROBLEM_MISSING = "missing"
+PROBLEM_UNREADABLE = "unreadable"
+PROBLEM_SIZE = "size"
+PROBLEM_CHECKSUM = "checksum"
 
 CHUNK = 8 * 1024 * 1024
 WEIGHT_SUFFIXES = {".ckpt", ".safetensors", ".npz", ".gguf", ".bin", ".mlpackage"}
 MAX_DEPTH = 3
 MANIFEST_VERSION = 1
 
-try:  # macOS: Lesen ohne Seiten-Cache, damit das Hashen keine Modelle verdrängt
+try:  # macOS: read without the page cache, so hashing does not push models out
     import fcntl
 
     _F_NOCACHE = getattr(fcntl, "F_NOCACHE", 48)
-except ImportError:  # pragma: no cover - nur macOS/Linux
+except ImportError:  # pragma: no cover - macOS/Linux only
     fcntl = None  # type: ignore[assignment]
     _F_NOCACHE = None
 
@@ -96,11 +113,11 @@ class _Pending:
     path: Path
     size: int
     mtime_ns: int
-    reason: str  # "neu" | "geaendert" | "pruefen"
+    reason: str  # "neu" (new) | "geaendert" (changed) | "pruefen" (check)
 
 
 class ModelManifest:
-    """Manifest der Modelldateien mit Hintergrund-Prüfung."""
+    """Manifest of the model files with a background check."""
 
     def __init__(
         self,
@@ -129,7 +146,7 @@ class ModelManifest:
         self._wake: asyncio.Event | None = None
         self._load()
 
-    # ---- Datei ---------------------------------------------------------------
+    # ---- File ----------------------------------------------------------------
     def _load(self) -> None:
         try:
             data = json.loads(self.manifest_file.read_text(encoding="utf-8"))
@@ -154,7 +171,7 @@ class ModelManifest:
             self.manifest_file.replace(self.manifest_file.with_name(f"{self.manifest_file.name}.defekt-{stamp}"))
         except OSError:
             pass
-        log.warning("Modell-Manifest war unlesbar und wurde beiseitegelegt")
+        log.warning("Model manifest was unreadable and was set aside")
 
     def _save(self) -> None:
         data = {"version": MANIFEST_VERSION, "last_full_check": self.last_full_check, "files": self.entries}
@@ -164,9 +181,9 @@ class ModelManifest:
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
             os.replace(tmp, self.manifest_file)
         except OSError:
-            log.exception("Modell-Manifest konnte nicht gespeichert werden")
+            log.exception("Could not save the model manifest")
 
-    # ---- Dateien finden ----------------------------------------------------------
+    # ---- Find files --------------------------------------------------------------
     def _key(self, path: Path) -> str:
         try:
             return str(path.relative_to(self.base))
@@ -196,32 +213,32 @@ class ModelManifest:
                     found[self._key(p)] = p
         return found
 
-    # ---- Prüfen --------------------------------------------------------------------
+    # ---- Check ----------------------------------------------------------------------
     def quick_check(self) -> None:
-        """Größe und Änderungszeit vergleichen; Neues und Verändertes vormerken."""
+        """Compare size and modification time; mark new and changed files for hashing."""
         found = self.scan()
         problems: dict[str, str] = {}
         pending: list[_Pending] = []
         for key, entry in self.entries.items():
             if key not in found:
-                problems[key] = "fehlt"
+                problems[key] = PROBLEM_MISSING
         for key, path in found.items():
             try:
                 st = path.stat()
             except OSError:
-                problems[key] = "nicht lesbar"
+                problems[key] = PROBLEM_UNREADABLE
                 continue
             entry = self.entries.get(key)
             mismatch = entry.get("mismatch") if entry is not None else None
             if entry is None:
                 pending.append(_Pending(key, path, st.st_size, st.st_mtime_ns, "neu"))
             elif st.st_size != entry["size"]:
-                problems[key] = "Größe weicht ab"
+                problems[key] = PROBLEM_SIZE
             elif isinstance(mismatch, dict):
-                # Befund aus einer früheren Prüfung bleibt stehen, bis „Stand übernehmen“
-                # oder eine passende Prüfsumme ihn aufhebt. Wurde die Datei seitdem
-                # angefasst (z. B. zurückgelegt), wird sie neu gehasht.
-                problems[key] = "Prüfsumme weicht ab"
+                # A finding from an earlier check stays until "Accept current state" or a
+                # matching checksum clears it. If the file was touched since (e.g. put
+                # back), it is hashed again.
+                problems[key] = PROBLEM_CHECKSUM
                 if st.st_mtime_ns != mismatch.get("mtime_ns"):
                     pending.append(_Pending(key, path, st.st_size, st.st_mtime_ns, "geaendert"))
             elif st.st_mtime_ns != entry.get("mtime_ns"):
@@ -232,24 +249,24 @@ class ModelManifest:
         self._kick()
 
     def request_full_check(self) -> bool:
-        """Alle Prüfsummen neu rechnen. False, falls schon eine Prüfung läuft."""
+        """Recompute all checksums. False if a check is already running."""
         if self.running:
             return False
         found = self.scan()
         pending: list[_Pending] = []
-        problems: dict[str, str] = {k: "fehlt" for k in self.entries if k not in found}
+        problems: dict[str, str] = {k: PROBLEM_MISSING for k in self.entries if k not in found}
         for key, path in found.items():
             try:
                 st = path.stat()
             except OSError:
-                problems[key] = "nicht lesbar"
+                problems[key] = PROBLEM_UNREADABLE
                 continue
             entry = self.entries.get(key)
             if entry is not None and st.st_size != entry["size"]:
-                problems[key] = "Größe weicht ab"
+                problems[key] = PROBLEM_SIZE
                 continue
             if entry is not None and isinstance(entry.get("mismatch"), dict):
-                problems[key] = "Prüfsumme weicht ab"  # bleibt, bis der neue Hash passt
+                problems[key] = PROBLEM_CHECKSUM  # stays until the new hash matches
             pending.append(_Pending(key, path, st.st_size, st.st_mtime_ns, "pruefen" if entry else "neu"))
         with self._lock:
             self.problems = problems
@@ -259,12 +276,45 @@ class ModelManifest:
         return True
 
     def accept_current(self) -> None:
-        """Aktuellen Stand übernehmen: Befunde verwerfen und alles neu erfassen."""
+        """Accept the current state: drop the findings and capture everything anew."""
         with self._lock:
             self.entries = {}
             self.problems = {}
         self._save()
         self.request_full_check()
+
+    def record(self, path: Path, sha256: str) -> None:
+        """A file the model manager just downloaded and verified against the catalog.
+
+        The catalog checksum is at least as trustworthy as a first capture, so the entry
+        is replaced (also after a mismatch: the bad file went to the Trash first).
+        """
+        key = self._key(path)
+        st = path.stat()
+        with self._lock:
+            self.entries[key] = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "sha256": sha256,
+                "recorded": _now_iso(),
+                "verified": _now_iso(),
+            }
+            self.problems.pop(key, None)
+            self.pending = [p for p in self.pending if p.key != key]
+        self._save()
+
+    def forget(self, paths: list[Path]) -> None:
+        """Files (or folders) the model manager moved to the Trash: no longer expected."""
+        keys = [self._key(Path(p)) for p in paths]
+        with self._lock:
+            for name in list(self.entries):
+                if any(name == k or name.startswith(k + "/") for k in keys):
+                    self.entries.pop(name, None)
+                    self.problems.pop(name, None)
+            self.pending = [p for p in self.pending if not any(p.key == k or p.key.startswith(k + "/") for k in keys)]
+        self._save()
+        if self.on_change:
+            self.on_change()
 
     def _kick(self) -> None:
         if self.on_change:
@@ -289,7 +339,7 @@ class ModelManifest:
                 return
             except OSError:
                 with self._lock:
-                    self.problems[item.key] = "nicht lesbar"
+                    self.problems[item.key] = PROBLEM_UNREADABLE
                 continue
             with self._lock:
                 entry = self.entries.get(item.key)
@@ -302,16 +352,16 @@ class ModelManifest:
                         "verified": _now_iso(),
                     }
                 elif entry["sha256"] != digest:
-                    self.problems[item.key] = "Prüfsumme weicht ab"
-                    # Befund dauerhaft festhalten: sonst sähe der nächste Start nur
-                    # gleiche Größe und Zeit und meldete wieder „ok“.
+                    self.problems[item.key] = PROBLEM_CHECKSUM
+                    # Keep the finding for good: otherwise the next start would only see the
+                    # same size and time and report "ok" again.
                     entry["mismatch"] = {
                         "sha256": digest,
                         "size": item.size,
                         "mtime_ns": item.mtime_ns,
                         "at": _now_iso(),
                     }
-                    log.warning("Modelldatei weicht vom Manifest ab: %s", item.key)
+                    log.warning("Model file differs from the manifest: %s", item.key)
                 else:
                     entry["mtime_ns"] = item.mtime_ns
                     entry["verified"] = _now_iso()
@@ -327,7 +377,7 @@ class ModelManifest:
         self._save()
 
     async def run(self) -> None:
-        """Hintergrund-Aufgabe: vorgemerkte Dateien hashen, sobald welche da sind."""
+        """Background task: hash the marked files as soon as there are any."""
         self._wake = asyncio.Event()
         self._stop.clear()
         if self.pending:
@@ -353,10 +403,10 @@ class ModelManifest:
     def stop(self) -> None:
         self._stop.set()
 
-    # ---- Anzeige ------------------------------------------------------------------
+    # ---- View ---------------------------------------------------------------------
     def view(self) -> dict[str, Any]:
         with self._lock:
-            problems = [{"file": k, "problem": v} for k, v in sorted(self.problems.items())]
+            problems = [{"file": k, "problem": msg("integrity.problem." + v)} for k, v in sorted(self.problems.items())]
             pending = len(self.pending)
             files = len(self.entries)
         if problems:

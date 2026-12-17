@@ -1,37 +1,38 @@
-"""Die Bild-Engine: eine kleine Schnittstelle und die Draw Things Engine.
+"""The image engine: a small interface and the Draw Things Engine.
 
-Studio hat genau eine Bild-Engine, `DrawThingsEngine` (id `drawthings`): das
-quelloffene `draw-things-cli` mit den konvertierten .ckpt-Dateien. Sie läuft pro
-Bildauftrag als eigener Prozess; ist er beendet, gibt das Betriebssystem den
-gesamten Speicher des Bildmodells frei (Speicherregel: nie gleichzeitig mit dem
-Textmodell).
+Studio has exactly one image engine, `DrawThingsEngine` (id `drawthings`): the
+open-source `draw-things-cli` with the converted .ckpt files. It runs as its own
+process per image job; when that ends, the operating system frees all the memory
+of the image model (memory rule: never at the same time as the text model).
+Further engines plug in through `image_engines.py`.
 
-Die Schnittstelle (`ImageEngine`) besteht aus: Bereitschaft prüfen (`check`),
-Befehl bauen (`build_command`), Fortschritt lesen (`new_progress` -> `update`),
-Lauf mit Abbruch (`generate`, SIGTERM an die Prozessgruppe, nach 5 s SIGKILL)
-und Ergebnisprüfung (`output_path`, `_finalize_png`). Gemeinsam sind außerdem
-private Prompt-Dateien (0600), der Arbeitsordner je Lauf (0700, wird gelöscht),
-die PID-Datei für verwaiste Prozesse und die Ablehnung von grauem Rauschen
-und einfarbigen Flächen (z. B. Schwarz aus NaN, `is_blank`).
+The interface (`ImageEngine`) consists of: checking readiness (`check`), building
+the command (`build_command`), reading progress (`new_progress` -> `update`), a run
+with cancelling (`generate`, SIGTERM to the process group, SIGKILL after 5 s) and
+checking the result (`output_path`, `_finalize_png`). Also shared: private prompt
+files (0600), the work folder per run (0700, deleted afterwards), the PID file for
+orphaned processes and rejecting gray noise and single-color areas (e.g. black from
+NaN, `is_blank`).
 
-Regeln der Draw Things Engine (Datenschutz und Gleichheit mit den gemessenen
-Referenzbildern):
+Rules of the Draw Things Engine (privacy and sameness with the measured reference
+images):
 
-- Immer `--local --offline --no-download-missing` und `--models-dir`: kein
-  Cloud-Rechnen, kein Netz, keine Downloads.
-- Prompt und Negativ-Prompt gehen über private Dateien (0600), nie über die
-  Kommandozeile (ein Prompt, der mit "-" beginnt, ließe sich sonst nicht parsen).
-- Die Voreinstellungen werden vollständig per `--config-json` gesetzt. Sampler
-  und Seed-Modus sind dort Zahlen (Enum-Index aus config.fbs): DDIM Trailing = 16,
-  Scale Alike = 2. Ein String würde mit "Failed to parse configuration" enden.
-- Das Programm schreibt die PNG erst ganz am Ende. Abbrechen (SIGTERM an die
-  Prozessgruppe) hinterlässt also keine halbe Datei.
-- Kann das Programm die Gewichte nicht lesen, rechnet es trotzdem und liefert
-  mit Exit 0 graues Rauschen. Darum werden die Modelldateien vor jedem Lauf
-  geprüft und das Ergebnis danach auf ein solches Rauschbild untersucht.
+- Always `--local --offline --no-download-missing` and `--models-dir`: no cloud
+  rendering, no network, no downloads.
+- Prompt and negative prompt go through private files (0600), never through the
+  command line (a prompt starting with "-" could not be parsed otherwise).
+- The presets are set completely via `--config-json`. Sampler and seed mode are
+  numbers there (enum index from config.fbs): DDIM Trailing = 16, Scale Alike = 2.
+  A string would end with "Failed to parse configuration".
+- The program writes the PNG only at the very end. Cancelling (SIGTERM to the
+  process group) therefore leaves no half-written file.
+- If the program cannot read the weights, it renders anyway and returns gray noise
+  with exit 0. So the model files are checked before every run and the result is
+  checked for such a noise image afterwards.
 
-Geprüft gegen die Fassung in `ENGINE_VERSION`/`ENGINE_SHA256`; neue Versionen
-prüft `enginepruefung` (Seed 42 gegen Referenzbilder), bevor `engine/aktuell` umzieht.
+Checked against the version in `ENGINE_VERSION`/`ENGINE_SHA256`; `engine_check`
+checks new versions (seed 42 against reference images) before `engine/current`
+(legacy: `engine/aktuell`) moves.
 """
 
 from __future__ import annotations
@@ -51,21 +52,138 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import i18n
+from .i18n import msg
+
 log = logging.getLogger("studio.engine")
 
-# Allgemeiner Name in Meldungen der Oberfläche ("Bild-Engine nicht bereit – …")
+i18n.register({
+    # Generic name in UI messages ("Image engine not ready – …")
+    "engine.label": {"en": "Image engine", "de": "Bild-Engine"},
+    "engine.not_ready_prefix": {"en": "Image engine not ready – ", "de": "Bild-Engine nicht bereit – "},
+    "engine.checking": {"en": "Image engine is being checked.", "de": "Bild-Engine wird geprüft."},
+    # Model files (check)
+    "engine.file_missing": {"en": "{name} is missing.", "de": "{name} fehlt."},
+    "engine.file_unreadable": {
+        "en": "{name} cannot be read (check the access permissions).",
+        "de": "{name} ist nicht lesbar (Zugriffsrechte prüfen).",
+    },
+    "engine.not_a_file": {"en": "{name} is not a file.", "de": "{name} ist keine Datei."},
+    "engine.file_incomplete": {
+        "en": "{name} is incomplete (is the file still being copied?).",
+        "de": "{name} ist unvollständig (wird die Datei noch kopiert?).",
+    },
+    "engine.file_invalid": {"en": "{name} is not a valid model file.", "de": "{name} ist keine gültige Modelldatei."},
+    "engine.binary_missing": {"en": "{label} is missing: {binary} not found.", "de": "{label} fehlt: {binary} nicht gefunden."},
+    "engine.binary_not_executable": {"en": "{label} is not executable: {binary}", "de": "{label} ist nicht ausführbar: {binary}"},
+    "engine.start_failed": {"en": "{label} could not be started: {error}", "de": "{label} ließ sich nicht starten: {error}"},
+    "engine.not_released": {
+        "en": "Image engine {version} is not released yet. Check it first: "
+              "scripts/verify-engine.sh {version} --release",
+        "de": "Die Bild-Engine {version} ist noch nicht freigegeben. Erst prüfen: "
+              "scripts/verify-engine.sh {version} --release",
+    },
+    "engine.checksum_mismatch": {
+        "en": "The image engine differs from the checked version {version} (checksum does not match). "
+              "Image jobs are blocked.",
+        "de": "Die Bild-Engine weicht von der geprüften Fassung {version} ab (Prüfsumme stimmt nicht). "
+              "Bildaufträge sind gesperrt.",
+    },
+    "engine.models_dir_protected": {
+        "en": "The model folder is inside another app's protected container, so the image engine cannot "
+              "read it. Set STUDIO_ENGINE_MODELS to a folder of your own.",
+        "de": "Der Modellordner liegt im geschützten Container einer anderen App und ist für die Bild-Engine "
+              "nicht lesbar. STUDIO_ENGINE_MODELS auf einen eigenen Ordner setzen.",
+    },
+    "engine.models_dir_missing": {"en": "Model folder is missing: {path}", "de": "Modellordner fehlt: {path}"},
+    "engine.custom_json_failed": {
+        "en": "custom.json in the model folder is missing and could not be created ({path}).",
+        "de": "custom.json im Modellordner fehlt und ließ sich nicht anlegen ({path}).",
+    },
+    # Running
+    "engine.unknown_quality": {"en": "Unknown quality.", "de": "Unbekannte Qualität."},
+    "engine.size_multiple_64": {"en": "Image size must be a multiple of 64.", "de": "Bildgröße muss ein Vielfaches von 64 sein."},
+    "engine.input_missing": {
+        "en": "The input image is missing (was it deleted?).",
+        "de": "Das Eingabebild fehlt (wurde es gelöscht?).",
+    },
+    "engine.no_image_written": {"en": "The image engine did not write an image.", "de": "Die Bild-Engine hat kein Bild geschrieben."},
+    "engine.not_offline": {
+        "en": "The image engine would not run offline ({violation}).",
+        "de": "Die Bild-Engine würde nicht offline laufen ({violation}).",
+    },
+    "engine.cancelled": {"en": "Cancelled.", "de": "Abgebrochen."},
+    "engine.timeout": {
+        "en": "The image engine did not finish within {minutes} minutes.",
+        "de": "Die Bild-Engine hat nach {minutes} Minuten nicht fertig gerechnet.",
+    },
+    "engine.crashed": {"en": "The image engine crashed ({signal}).", "de": "Die Bild-Engine ist abgestürzt ({signal})."},
+    "engine.model_not_found": {
+        "en": "The image engine cannot find the model. Check custom.json in the model folder.",
+        "de": "Die Bild-Engine findet das Modell nicht. custom.json im Modellordner prüfen.",
+    },
+    "engine.model_files_missing": {"en": "Model files are missing: {files}.", "de": "Modelldateien fehlen: {files}."},
+    "engine.see_models_dir": {"en": "see the model folder", "de": "siehe Modellordner"},
+    "engine.config_rejected": {
+        "en": "The image engine did not accept the settings.",
+        "de": "Die Bild-Engine hat die Einstellungen nicht angenommen.",
+    },
+    "engine.error_code": {
+        "en": "The image engine reports an error (code {code}).",
+        "de": "Die Bild-Engine meldet einen Fehler (Code {code}).",
+    },
+    "engine.error_code_detail": {
+        "en": "The image engine reports an error (code {code}): {detail}",
+        "de": "Die Bild-Engine meldet einen Fehler (Code {code}): {detail}",
+    },
+    "engine.degenerate_noise": {
+        "en": "The image engine returned only gray noise. The model files are probably not readable "
+              "(check the access permissions of the model folder).",
+        "de": "Die Bild-Engine hat nur graues Rauschen geliefert. Die Modelldateien sind vermutlich nicht "
+              "lesbar (Zugriffsrechte des Modellordners prüfen).",
+    },
+    "engine.degenerate_blank": {
+        "en": "The image engine returned an empty, single-color image. The model files are probably not "
+              "readable (check the access permissions of the model folder).",
+        "de": "Die Bild-Engine hat ein leeres, einfarbiges Bild geliefert. Die Modelldateien sind vermutlich "
+              "nicht lesbar (Zugriffsrechte des Modellordners prüfen).",
+    },
+    "engine.result_unreadable": {
+        "en": "The image from the image engine cannot be read.",
+        "de": "Das Bild der Bild-Engine ist nicht lesbar.",
+    },
+    "engine.wrong_size": {
+        "en": "The image engine returned an image of the wrong size ({width}×{height}).",
+        "de": "Die Bild-Engine hat ein Bild in falscher Größe geliefert ({width}×{height}).",
+    },
+    # Upscaling
+    "engine.cannot_upscale": {"en": "This image engine cannot upscale.", "de": "Diese Bild-Engine kann nicht hochskalieren."},
+    "engine.upscale_factor": {"en": "Upscaling works only with 2× or 4×.", "de": "Hochskalieren geht nur mit 2× oder 4×."},
+    "engine.upscaler_missing": {
+        "en": "The upscaler is missing: {name} is not in the model folder.",
+        "de": "Der Hochskalierer fehlt: {name} liegt nicht im Modellordner.",
+    },
+    "engine.upscaler_incomplete": {
+        "en": "The upscaler {name} is incomplete.",
+        "de": "Der Hochskalierer {name} ist unvollständig.",
+    },
+})
+
+# Generic name of the base engine (German, kept for old imports); UI texts use msg("engine.label")
 ENGINE_LABEL = "Bild-Engine"
-# Die eingebaute, geprüfte Fassung: Version und Prüfsumme stehen nur hier.
-# Neue Versionen kommen als Ordner engine/<version>/ dazu; welche gilt, sagt der
-# Symlink engine/aktuell (siehe `resolve_engine` und `enginepruefung`).
+# The built-in, checked version: version and checksum are only here.
+# New versions are added as folders engine/<version>/; which one applies is set by
+# the symlink engine/current or engine/aktuell (see `resolve_engine` and `engine_check`).
 ENGINE_VERSION = "v26.1128.0"
 ENGINE_SHA256 = "6e29cdde08ccd07d29b429caf09d5178a5b3d4db30253a680c74ba95f76cc2b3"
 ENGINE_BINARY_NAME = "draw-things-cli"
 ENGINE_CURRENT_LINK = "aktuell"
+# Name of that symlink in new installs (English data layout, see config.py)
+ENGINE_CURRENT_LINK_EN = "current"
 ENGINE_RELEASES_FILE = "freigaben.json"
 
-# Diese Optionen schicken Rechenarbeit oder Daten ins Netz. Sie dürfen nie im
-# Befehl landen (geprüft vor jedem Start, egal welcher Befehl gebaut wurde).
+# These options send computation or data to the network. They must never end up
+# in the command (checked before every start, whatever command was built).
 FORBIDDEN_ARG_PREFIXES = ("--remote", "--cloud", "--api-key", "--download-missing", "--estimate")
 REQUIRED_OFFLINE_ARGS = ("--local", "--offline", "--no-download-missing")
 
@@ -77,7 +195,7 @@ AUTOENCODER = "qwen_image_2.1_vae_f16.ckpt"
 TURBO_MODEL = "qwen_image_2.1_turbo_i8x.ckpt"
 BASE_MODEL = "qwen_image_2.1_i8x.ckpt"
 
-# Erwartete Dateigrößen (Bytes). Kleiner = unvollständig (z. B. noch beim Kopieren).
+# Expected file sizes (bytes). Smaller = incomplete (e.g. still being copied).
 MODEL_SIZES: dict[str, int] = {
     TURBO_MODEL: 7_174_447_104,
     BASE_MODEL: 7_174_447_104,
@@ -87,7 +205,7 @@ MODEL_SIZES: dict[str, int] = {
 REQUIRED_MODELS = [TURBO_MODEL, BASE_MODEL, TEXT_ENCODER, AUTOENCODER]
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
-# Voreinstellungen der Draw Things Engine.
+# Presets of the Draw Things Engine.
 PRESETS: dict[str, dict[str, Any]] = {
     "entwurf": {
         "label": "Entwurf",
@@ -96,7 +214,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "steps": 8,
         "shift": 6.5,
         "resolution_dependent_shift": False,
-        # gemessen 16.12.2026, 1216x896: 40,9–47,2 s warm, 54,3 s nach Last
+        # measured 2026-12-16, 1216x896: 40.9–47.2 s warm, 54.3 s after load
         "measured_seconds": 45.0,
     },
     "final": {
@@ -106,12 +224,12 @@ PRESETS: dict[str, dict[str, Any]] = {
         "steps": 40,
         "shift": 1.0,
         "resolution_dependent_shift": True,
-        # gemessen 16.12.2026, 1216x896: 256,9–257,7 s (Dauerleistung, lüfterloses Air)
+        # measured 2026-12-16, 1216x896: 256.9–257.7 s (sustained, fanless Air)
         "measured_seconds": 257.0,
     },
 }
 
-# Messgröße der Startwerte
+# Size the start values were measured at
 REFERENCE_PIXELS = 1216 * 896
 
 SIZES: dict[str, tuple[int, int]] = {
@@ -120,38 +238,38 @@ SIZES: dict[str, tuple[int, int]] = {
     "quadrat": (1024, 1024),
     "breit": (1344, 768),
     "story": (768, 1344),
-    # Weitere Formate (16.12.2026): alle Vielfache von 64, rund 1–1,2 Megapixel
-    "vier-fuenf": (960, 1216),  # 4:5 (0,79)
+    # More formats (2026-12-16): all multiples of 64, about 1–1.2 megapixels
+    "vier-fuenf": (960, 1216),  # 4:5 (0.79)
     "drei-zwei": (1344, 896),  # 3:2
     "zwei-drei": (896, 1344),  # 2:3
-    "kino": (1664, 704),  # 21:9 (2,36)
-    "iphone": (704, 1536),  # iPhone-Hintergrund (19,5:9)
+    "kino": (1664, 704),  # 21:9 (2.36)
+    "iphone": (704, 1536),  # iPhone wallpaper (19.5:9)
 }
 ALLOWED_SIZES = set(SIZES.values())
 
-# ---- Bild zu Bild (Labor 16.12.2026, LABOR.md b, e, f, g) ---------------------------
-# Final als Verfeinerung des Entwurfs: Basismodell, Entwurf als --image in gleicher
-# Größe. Stärke 0,55 mit 24 Schritten (die CLI rechnet davon nur ~10) dauert ~70 s
-# statt ~257 s; Komposition und Schrift bleiben. Der Regler reicht von 0,35 bis 0,75.
+# ---- Image to image (lab 2026-12-16, LABOR.md b, e, f, g) ---------------------------
+# Final as a refinement of the draft: base model, draft as --image at the same
+# size. Strength 0.55 with 24 steps (the CLI renders only ~10 of them) takes ~70 s
+# instead of ~257 s; composition and lettering stay. The slider goes from 0.35 to 0.75.
 REFINE_STRENGTH = 0.55
 REFINE_STRENGTH_MIN = 0.35
 REFINE_STRENGTH_MAX = 0.75
 REFINE_STEPS = 24
-# Bearbeiten per Anweisung und Retusche: Turbo, Stärke 1,0, gleiche Größe (~70 s)
+# Editing by instruction and retouching: Turbo, strength 1.0, same size (~70 s)
 EDIT_STRENGTH = 1.0
-# Eigenes Foto als Ausgangsbild: Stärke-Regler (1,0 = Qwen nimmt das Foto als Vorlage
-# und folgt dem Prompt; darunter bleibt mehr vom Foto, mit Turbo ab ~0,7 kaum Wirkung)
+# Own photo as the source image: strength slider (1.0 = Qwen takes the photo as a template
+# and follows the prompt; below that more of the photo stays, with Turbo hardly any effect from ~0.7)
 VORLAGE_STRENGTH = 0.8
 VORLAGE_STRENGTH_MIN = 0.3
 VORLAGE_STRENGTH_MAX = 1.0
-# Hochskalieren eines fertigen Bildes: --image mit Stärke 0 plus Upscaler, ohne Sampling
+# Upscaling a finished image: --image with strength 0 plus an upscaler, without sampling
 UPSCALERS: dict[int, str] = {2: "realesrgan_x2plus_f16.ckpt", 4: "realesrgan_x4plus_f16.ckpt"}
-# Richtwerte bei 1216x896 für Läufe mit Eingabebild (gemessen im Labor, siehe LABOR.md)
+# Guide values at 1216x896 for runs with an input image (measured in the lab, see LABOR.md)
 RUN_KIND_SECONDS: dict[str, float] = {
-    "final-verfeinern": 71.0,  # Stärke 0,55, 24 Schritte (gemessen 69,5 s)
-    "entwurf-bild": 70.0,  # Turbo mit Eingabebild, Stärke 1,0 (gemessen 68,5–70,9 s)
-    "hochskalieren-x2": 15.0,  # ESRGAN x2 eines fertigen Bildes (gemessen 15,0 s)
-    "hochskalieren-x4": 25.0,  # x4: nicht gemessen, geschätzt
+    "final-verfeinern": 71.0,  # strength 0.55, 24 steps (measured 69.5 s)
+    "entwurf-bild": 70.0,  # Turbo with an input image, strength 1.0 (measured 68.5–70.9 s)
+    "hochskalieren-x2": 15.0,  # ESRGAN x2 of a finished image (measured 15.0 s)
+    "hochskalieren-x4": 25.0,  # x4: not measured, estimated
 }
 
 GUIDANCE_SCALE = 1.0
@@ -160,11 +278,11 @@ SAMPLER_DDIM_TRAILING = 16
 SEED_MODE_NAME = "Scale Alike"
 SEED_MODE_SCALE_ALIKE = 2
 
-# VAE-Dekodierung nach dem letzten Schritt (gemessen ~7 s bei 1216x896)
+# VAE decoding after the last step (measured ~7 s at 1216x896)
 DECODE_SECONDS = 7.0
 
-# Für die Auflösung der Modelle ohne Netz: Einträge für custom.json im Modellordner.
-# Ohne sie findet die Engine Qwen Image 2.1 offline nur über einen Katalog-Cache.
+# To resolve the models without the network: entries for custom.json in the model folder.
+# Without them the engine finds Qwen Image 2.1 offline only through a catalog cache.
 CUSTOM_MODELS: list[dict[str, Any]] = [
     {
         "name": "Qwen Image 2.1 Turbo (8-bit S)",
@@ -202,7 +320,7 @@ CUSTOM_MODELS: list[dict[str, Any]] = [
     },
 ]
 
-# Diesen Ordner kann die (ad hoc signierte) Engine nicht lesen; sie liefert dann Rauschen.
+# The (ad hoc signed) engine cannot read this folder; it then returns noise.
 FORBIDDEN_MODELS_DIR_PART = "Library/Containers/com.liuliu.draw-things"
 
 ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
@@ -216,22 +334,22 @@ STDERR_TAIL_LINES = 40
 TERMINATE_GRACE_SECONDS = 5.0
 DEFAULT_TIMEOUT_SECONDS = 30 * 60
 
-# Restzeit: mittlere Dauer der letzten Schritte. Das lüfterlose Air wird unter
-# Last langsamer (gemessen 4 -> 7 s pro Schritt), der Anfang wäre zu optimistisch.
+# Remaining time: mean duration of the last steps. The fanless Air gets slower under
+# load (measured 4 -> 7 s per step), so the start would be too optimistic.
 RATE_WINDOW_STEPS = 5
 
-# Wärmemodell für die Restzeit (LABOR.md l): Das Air drosselt nach ~60 s Volllast.
-# r(t) = r0 · (1 + (F − 1) · clamp((t − 30 s) / 90 s, 0, 1)); r0 = Mittel der ersten
-# 3 Schritte, t = Zeit seit Schritt 1. F (Dauerleistung / kühler Start) lernt Studio aus
-# langen Läufen (timing.Waerme), Startwert 1,8 aus dem Labor.
+# Heat model for the remaining time (LABOR.md l): the Air throttles after ~60 s of full load.
+# r(t) = r0 · (1 + (F − 1) · clamp((t − 30 s) / 90 s, 0, 1)); r0 = mean of the first
+# 3 steps, t = time since step 1. Studio learns F (sustained / cool start) from long
+# runs (timing.Waerme), start value 1.8 from the lab.
 THERMAL_RAMP_START = 30.0
 THERMAL_RAMP_SECONDS = 90.0
 THERMAL_FACTOR = 1.8
 THERMAL_FIRST_STEPS = 3
-# Ab diesem Verhältnis (letzte Schritte / erste Schritte) heißt der Chip „warm“
+# From this ratio (last steps / first steps) the chip counts as "warm"
 WARM_RATIO = 1.25
 
-# Nur diese Umgebungsvariablen erbt der Engine-Prozess (kein DRAWTHINGS_API_KEY o. Ä.).
+# Only these environment variables reach the engine process (no DRAWTHINGS_API_KEY or the like).
 ENV_KEEP = ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "__CF_USER_TEXT_ENCODING")
 SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -240,23 +358,24 @@ PHASE_LOADING = "laedt_modell"
 PHASE_SAMPLING = "rechnet"
 PHASE_SAVING = "speichert"
 
+# German prefix, kept for old imports; messages use msg("engine.not_ready_prefix")
 NOT_READY = f"{ENGINE_LABEL} nicht bereit – "
 
 
-# ---- Fehler -----------------------------------------------------------------
+# ---- Errors -----------------------------------------------------------------
 class EngineError(Exception):
-    """Der Lauf ist fehlgeschlagen (Auftrag -> fehler)."""
+    """The run failed (job -> fehler)."""
 
 
 class EngineUnavailable(EngineError):
-    """Engine oder Modelle fehlen (Auftrag wartet und wird später erneut versucht)."""
+    """Engine or models are missing (the job waits and is tried again later)."""
 
 
 class EngineCancelled(EngineError):
-    """Der Lauf wurde auf Wunsch abgebrochen."""
+    """The run was cancelled on request."""
 
 
-# ---- Voreinstellungen und Aufruf (Draw Things) --------------------------------
+# ---- Presets and invocation (Draw Things) -------------------------------------
 def preset_config(
     preset: str,
     *,
@@ -264,10 +383,10 @@ def preset_config(
     upscaler: str | None = None,
     upscale_factor: int | None = None,
 ) -> dict[str, Any]:
-    """Vollständige Überschreibung für `--config-json` (JSGenerationConfiguration).
+    """Complete override for `--config-json` (JSGenerationConfiguration).
 
-    `steps` überschreibt die Schrittzahl (Final als Verfeinerung: 24). `upscaler`
-    mit `upscale_factor` hängt einen ESRGAN-Hochskalierer an (Datei im Modellordner).
+    `steps` overrides the step count (final as a refinement: 24). `upscaler` with
+    `upscale_factor` adds an ESRGAN upscaler (file in the model folder).
     """
     p = PRESETS[preset]
     config = {
@@ -307,17 +426,16 @@ def preset_config(
 
 @dataclass
 class RunOptions:
-    """Zusätze für einen Lauf mit Eingabebildern (alles optional).
+    """Extras for a run with input images (all optional).
 
-    - `images`: Pfade für `--image`. Das erste ist die Arbeitsfläche, wenn es genau
-      die Ausgabegröße hat; weitere (oder eines in anderem Seitenverhältnis) wirken
-      als Referenz.
-    - `strength`: `--strength` (nur mit Eingabebild). 1,0 = Bearbeiten/Füllen,
-      0,55 = Verfeinern, 0 = nur Hochskalieren.
-    - `steps`: Schrittzahl statt der Voreinstellung (die CLI rechnet bei Stärke < 1
-      nur einen Teil davon; der Fortschritt liest N aus „Sampling... k / N“).
-    - `model`: anderes Modell als die Voreinstellung.
-    - `upscaler`/`upscale_factor`: ESRGAN; die Ausgabe ist dann `upscale_factor`-mal so groß.
+    - `images`: paths for `--image`. The first one is the canvas if it has exactly
+      the output size; more (or one in a different aspect ratio) act as references.
+    - `strength`: `--strength` (only with an input image). 1.0 = edit/fill,
+      0.55 = refine, 0 = upscale only.
+    - `steps`: step count instead of the preset's (with strength < 1 the CLI renders
+      only part of it; progress reads N from "Sampling... k / N").
+    - `model`: a different model than the preset's.
+    - `upscaler`/`upscale_factor`: ESRGAN; the output is then `upscale_factor` times as large.
     """
 
     images: list[Path] = field(default_factory=list)
@@ -360,7 +478,7 @@ def build_argv(
         "--prompt-file",
         str(prompt_file),
     ]
-    # Immer setzen (auch leer), damit kein empfohlener Negativ-Prompt greift.
+    # Always set it (even empty), so that no recommended negative prompt applies.
     if negative_prompt_file is not None:
         argv += ["--negative-prompt-file", str(negative_prompt_file)]
     else:
@@ -386,7 +504,7 @@ def build_argv(
 
 
 def offline_violation(argv: list[str]) -> str | None:
-    """Grund, warum dieser Befehl nicht offline ist, sonst None."""
+    """Reason why this command is not offline, else None."""
     for arg in argv[1:]:
         flag = arg.split("=", 1)[0]
         if flag.startswith(FORBIDDEN_ARG_PREFIXES):
@@ -401,12 +519,12 @@ def decode_seconds(width: int, height: int, reference: float = DECODE_SECONDS) -
     return reference * (width * height) / REFERENCE_PIXELS
 
 
-# ---- Ausgabe lesen -------------------------------------------------------------
+# ---- Read the output -----------------------------------------------------------
 class LineSplitter:
-    """Zerlegt den Ausgabestrom in Zeilen (\\n oder \\r), ohne ANSI-Steuercodes.
+    """Splits the output stream into lines (\\n or \\r), without ANSI control codes.
 
-    Unvollständige Zeilen bleiben bis zum nächsten Stück im Puffer, damit auch
-    ein geteiltes UTF-8-Zeichen oder eine geteilte Escape-Sequenz heil bleibt.
+    Incomplete lines stay in the buffer until the next piece, so a split UTF-8
+    character or a split escape sequence stays intact.
     """
 
     def __init__(self) -> None:
@@ -432,11 +550,10 @@ class LineSplitter:
 
 @dataclass
 class EngineProgress:
-    """Echter Fortschritt eines Laufs, aus den Zeilen der Engine gelesen.
+    """Real progress of a run, read from the engine's lines.
 
-    `step` ist der Schritt, der gerade gerechnet wird; `step - 1` Schritte sind
-    fertig. Die Draw Things Engine meldet "Sampling... k / N", wenn Schritt k
-    beginnt.
+    `step` is the step being rendered right now; `step - 1` steps are done. The
+    Draw Things Engine reports "Sampling... k / N" when step k begins.
     """
 
     steps: int
@@ -451,13 +568,13 @@ class EngineProgress:
     wrote: str | None = None
     total_seconds: float | None = None
     lines: int = 0
-    # Dauer der VAE-Dekodierung bei 1216x896 (je Engine gemessen)
+    # Duration of the VAE decoding at 1216x896 (measured per engine)
     decode_reference: float = DECODE_SECONDS
-    # Beginn je Schritt (Schritt -> Zeitpunkt), für die Restzeit aus den letzten Schritten
+    # Start per step (step -> time), for the remaining time from the last steps
     step_marks: dict[int, float] = field(default_factory=dict)
 
     def update(self, line: str, now: float) -> bool:
-        """Eine bereinigte Zeile verarbeiten. True, wenn sich etwas geändert hat."""
+        """Process one cleaned line. True if something changed."""
         self.lines += 1
         m = SAMPLING_RE.search(line)
         if m:
@@ -484,7 +601,7 @@ class EngineProgress:
         return False
 
     def _enter_step(self, k: int, now: float) -> bool:
-        """Schritt k beginnt (k-1 sind fertig)."""
+        """Step k begins (k-1 are done)."""
         k = max(1, min(k, self.steps))
         if self.phase == PHASE_SAMPLING and self.step == k:
             return False
@@ -527,10 +644,10 @@ class EngineProgress:
         return round(min(0.99, self.done_steps / self.steps), 4)
 
     def step_rate(self) -> float | None:
-        """Sekunden pro Schritt, sobald mindestens 2 Schritte fertig sind.
+        """Seconds per step as soon as at least 2 steps are done.
 
-        Mittel über die letzten RATE_WINDOW_STEPS fertigen Schritte: Wird der
-        Chip unter Last langsamer, zieht die Restzeit mit.
+        Mean over the last RATE_WINDOW_STEPS finished steps: if the chip gets slower
+        under load, the remaining time follows.
         """
         done = self.done_steps if self.phase == PHASE_SAMPLING else 0
         if done < 2 or self.step is None or self.step_started is None:
@@ -538,7 +655,7 @@ class EngineProgress:
         k = self.step
         j = max(1, k - RATE_WINDOW_STEPS)
         start = self.step_marks.get(j)
-        if start is None:  # Zwischenstand fehlt (Zeilen zusammengefasst): ab Beginn
+        if start is None:  # Intermediate state missing (lines merged): from the start
             j, start = 1, self.sampling_started
         if start is None or k <= j:
             return None
@@ -548,7 +665,7 @@ class EngineProgress:
         return elapsed / (k - j)
 
     def first_rate(self) -> float | None:
-        """r0: mittlere Dauer der ersten 3 Schritte (kühler Chip), sobald Schritt 4 begonnen hat."""
+        """r0: mean duration of the first 3 steps (cool chip), as soon as step 4 has begun."""
         if self.sampling_started is None:
             return None
         end = self.step_marks.get(THERMAL_FIRST_STEPS + 1)
@@ -558,7 +675,7 @@ class EngineProgress:
         return (end - start) / THERMAL_FIRST_STEPS
 
     def final_rate(self) -> float | None:
-        """Mittlere Dauer der letzten 5 Schritte eines fertigen Laufs (Dauerleistung)."""
+        """Mean duration of the last 5 steps of a finished run (sustained performance)."""
         end = self.finishing_started
         if end is None or self.steps <= RATE_WINDOW_STEPS:
             return None
@@ -574,17 +691,17 @@ class EngineProgress:
         return max(0.0, self.finishing_started - self.sampling_started)
 
     def chip_warm(self) -> bool:
-        """Werden die Schritte spürbar langsamer als am Anfang (Drosselung)?"""
+        """Do the steps get noticeably slower than at the start (throttling)?"""
         rate, r0 = self.step_rate(), self.first_rate()
         return rate is not None and r0 is not None and rate >= WARM_RATIO * r0
 
     def thermal_left(self, now: float, factor: float) -> float | None:
-        """Sekunden bis zum letzten Schritt nach dem Wärmemodell (ohne Dekodieren), sonst None."""
+        """Seconds until the last step by the heat model (without decoding), else None."""
         r0 = self.first_rate()
         if r0 is None or self.sampling_started is None or self.step_started is None:
             return None
         factor = max(1.0, factor)
-        t = self.step_started - self.sampling_started  # Beginn des laufenden Schritts
+        t = self.step_started - self.sampling_started  # Start of the running step
         total = 0.0
         for _ in range(max(0, self.steps - self.done_steps)):
             ramp = min(1.0, max(0.0, (t - THERMAL_RAMP_START) / THERMAL_RAMP_SECONDS))
@@ -603,16 +720,16 @@ class EngineProgress:
         if rate is not None and self.step_started is not None:
             left = max(0.0, (self.steps - self.done_steps) * rate - (now - self.step_started)) + decode
             if thermal_factor is not None:
-                # Wärmemodell (LABOR.md l): angezeigt wird max(Modell, letzte 5 Schritte).
-                # Lieber leicht zu pessimistisch als ein „Fertig gegen …“, das nicht hält.
+                # Heat model (LABOR.md l): shown is max(model, last 5 steps).
+                # Rather slightly too pessimistic than a "Done around …" that does not hold.
                 model = self.thermal_left(now, thermal_factor)
                 if model is not None:
                     return max(left, model + decode)
             if expected_total > 0 and self.steps:
-                # Die ersten Schritte laufen auf dem kühlen Chip schneller als der Rest
-                # (gemessen: Final 4 -> 7 s/Schritt). Die gelernte
-                # Gesamtdauer (Dauerleistung) zählt darum anfangs mit und verliert mit
-                # jedem fertigen Schritt an Gewicht. Nie unter der reinen Schritt-Rechnung.
+                # The first steps run faster on the cool chip than the rest
+                # (measured: final 4 -> 7 s/step). So the learned total
+                # duration (sustained) counts in at first and loses weight with every
+                # finished step. Never below the pure step calculation.
                 w = self.done_steps / self.steps
                 return left + (1 - w) * max(0.0, from_expected - left)
             return left
@@ -621,10 +738,10 @@ class EngineProgress:
 
 @dataclass
 class EngineResult:
-    path: Path  # RGB-PNG im Arbeitsordner, bereit zum Verschieben in die Galerie
-    seconds: float  # von der Engine gemeldete Gesamtzeit (sonst gemessene Zeit)
+    path: Path  # RGB PNG in the work folder, ready to be moved into the gallery
+    seconds: float  # total time reported by the engine (else the measured time)
     workdir: Path
-    engine: str = DRAWTHINGS_ID  # id der Engine, die das Bild gerechnet hat
+    engine: str = DRAWTHINGS_ID  # id of the engine that rendered the image
 
 
 @dataclass
@@ -632,21 +749,21 @@ class EngineStatus:
     ready: bool
     detail: str | None = None
     models_missing: list[str] = field(default_factory=list)
-    # Probleme je Datei/Ordner (intern, für die Auftragsprüfung); "_engine" = Programm
+    # Problems per file/folder (internal, for checking jobs); "_engine" = the program
     problems: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {"ready": self.ready, "detail": self.detail, "models_missing": list(self.models_missing)}
 
     def blocking(self, preset: str) -> str | None:
-        """Hinweis, falls diese Voreinstellung gerade nicht laufen kann."""
+        """Note if this preset cannot run right now."""
         if self.problems.get("_engine"):
             return self.problems["_engine"]
         needed = (PRESETS[preset]["model"], TEXT_ENCODER, AUTOENCODER)
         bad = [f for f in needed if f in self.problems]
         if not bad:
             return None
-        return NOT_READY + " ".join(self.problems[f] for f in bad)
+        return msg("engine.not_ready_prefix") + " ".join(self.problems[f] for f in bad)
 
 
 def _model_problem(path: Path, expected_size: int | None) -> str | None:
@@ -654,13 +771,13 @@ def _model_problem(path: Path, expected_size: int | None) -> str | None:
     try:
         st = path.stat()
     except FileNotFoundError:
-        return f"{name} fehlt."
+        return msg("engine.file_missing", name=name)
     except OSError:
-        return f"{name} ist nicht lesbar (Zugriffsrechte prüfen)."
+        return msg("engine.file_unreadable", name=name)
     if not path.is_file():
-        return f"{name} ist keine Datei."
+        return msg("engine.not_a_file", name=name)
     if expected_size and st.st_size < expected_size:
-        return f"{name} ist unvollständig (wird die Datei noch kopiert?)."
+        return msg("engine.file_incomplete", name=name)
     try:
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -668,18 +785,18 @@ def _model_problem(path: Path, expected_size: int | None) -> str | None:
         finally:
             os.close(fd)
     except OSError:
-        return f"{name} ist nicht lesbar (Zugriffsrechte prüfen)."
+        return msg("engine.file_unreadable", name=name)
     if head != SQLITE_MAGIC:
-        return f"{name} ist keine gültige Modelldatei."
+        return msg("engine.file_invalid", name=name)
     return None
 
 
 def is_degenerate(path: Path) -> bool:
-    """Graues Rauschen, das die Engine bei unlesbaren Gewichten liefert.
+    """Gray noise that the engine returns for unreadable weights.
 
-    Gemessen: Mittelwert aller Kanäle ~126-128, Streuung der groben Struktur
-    (32x32 verkleinert) unter 4. Echte Bilder liegen weit darüber; eine helle
-    Fläche (z. B. weißer Hintergrund) fällt wegen des Mittelwerts nicht darunter.
+    Measured: mean of all channels ~126-128, spread of the coarse structure (scaled
+    down to 32x32) below 4. Real images are far above that; a bright area (e.g. a
+    white background) does not fall below it because of the mean.
     """
     from PIL import Image, ImageStat
 
@@ -692,12 +809,12 @@ def is_degenerate(path: Path) -> bool:
 
 
 def is_blank(path: Path) -> bool:
-    """Fläche ohne Inhalt in beliebiger Helligkeit (schwarz, weiß, dunkelgrau …).
+    """An area without content at any brightness (black, white, dark gray …).
 
-    Z. B. Schwarz aus NaN-Latents: Die Engine endet dabei trotzdem mit Exit 0.
-    Die grobe Struktur (32x32 verkleinert) UND die volle Auflösung sind dann
-    praktisch konstant. Ein echtes Motiv, selbst auf weißem Grund, hat in beiden
-    Maßen deutlich mehr Streuung.
+    E.g. black from NaN latents: the engine still ends with exit 0. The coarse
+    structure (scaled down to 32x32) AND the full resolution are then practically
+    constant. A real motif, even on a white background, has clearly more spread in
+    both measures.
     """
     from PIL import Image, ImageStat
 
@@ -708,30 +825,29 @@ def is_blank(path: Path) -> bool:
     return coarse_flat and max(ImageStat.Stat(rgb).stddev) < 3.0
 
 
-# ---- Gemeinsame Schnittstelle -----------------------------------------------
+# ---- Shared interface -----------------------------------------------------
 class ImageEngine:
-    """Eine Bild-Engine als eigener Prozess pro Auftrag.
+    """An image engine as its own process per job.
 
-    Unterklassen setzen `id`, `label`, `version` und implementieren `check`,
-    `build_command` und bei Bedarf `new_progress`, `environment`,
-    `error_message`, `output_path`, `metadata` sowie die Hooks
-    `_before_run`/`_after_run`.
+    Subclasses set `id`, `label`, `version` and implement `check`, `build_command`
+    and as needed `new_progress`, `environment`, `error_message`, `output_path`,
+    `metadata` and the hooks `_before_run`/`_after_run`.
     """
 
     id: str = "engine"
     label: str = ENGINE_LABEL
-    # Kurzname in Meldungen ("Bild-Engine fehlt: …")
+    # Short name in messages ("Image engine is missing: …"); the default follows the UI language
     short_label: str = ENGINE_LABEL
     version: str | None = None
-    # Ausgabeströme, aus denen der Fortschritt gelesen wird
+    # Output streams progress is read from
     progress_streams: tuple[str, ...] = ("stdout",)
-    # Ausgabeströme, deren letzte Zeilen in Fehlermeldungen einfließen
+    # Output streams whose last lines go into error messages
     tail_streams: tuple[str, ...] = ("stderr",)
-    # Wird ein Negativ-Prompt an die Engine übergeben (als private Datei)?
+    # Is a negative prompt passed to the engine (as a private file)?
     uses_negative_prompt: bool = True
-    # Muss jeder Befehl --local --offline --no-download-missing enthalten?
+    # Must every command contain --local --offline --no-download-missing?
     offline_args_required: bool = True
-    # Mac wach halten, solange der Prozess läuft: (pid) -> Griff; release(Griff) am Ende
+    # Keep the Mac awake while the process runs: (pid) -> handle; release(handle) at the end
     keep_awake: Callable[[int], Any] | None = None
     keep_awake_release: Callable[[Any], None] | None = None
 
@@ -748,8 +864,8 @@ class ImageEngine:
         self.timeout_seconds = timeout_seconds
         self.clock = clock
 
-    # ---- von Unterklassen ------------------------------------------------
-    def check(self) -> EngineStatus:  # pragma: no cover - abstrakt
+    # ---- From subclasses ------------------------------------------------
+    def check(self) -> EngineStatus:  # pragma: no cover - abstract
         raise NotImplementedError
 
     def build_command(
@@ -763,7 +879,7 @@ class ImageEngine:
         negative_prompt_file: Path | None,
         output: Path,
         options: RunOptions | None = None,
-    ) -> list[str]:  # pragma: no cover - abstrakt
+    ) -> list[str]:  # pragma: no cover - abstract
         raise NotImplementedError
 
     def new_progress(self, preset: str, width: int, height: int, steps: int | None = None) -> EngineProgress:
@@ -777,23 +893,27 @@ class ImageEngine:
         return _error_message(code, tail)
 
     def output_path(self, progress: EngineProgress, workdir: Path, output: Path) -> Path:
-        """Nach Exit 0: Pfad der fertigen PNG (oder EngineError)."""
+        """After exit 0: path of the finished PNG (or EngineError)."""
         if progress.wrote is None:
-            raise EngineError(f"Die {ENGINE_LABEL} hat kein Bild geschrieben.")
+            raise EngineError(msg("engine.no_image_written"))
         return output
 
     def describe(self, preset: str) -> dict[str, Any]:
-        """Modell je Voreinstellung (für /api/presets)."""
+        """Model per preset (for /api/presets)."""
         p = PRESETS[preset]
         return {"model": p["model"], "model_name": p["model_name"], "steps": p["steps"]}
 
     def metadata(self, preset: str, options: RunOptions | None = None) -> dict[str, Any]:
-        """Einstellungen für die Metadaten eines Bildes."""
+        """Settings for an image's metadata."""
         return {"engine": self.id, "engine_label": self.label, "engine_version": self.version}
 
     def upscaler_problem(self, factor: int) -> str | None:
-        """Grund, warum Hochskalieren mit diesem Faktor nicht geht (Datei fehlt), sonst None."""
-        return "Diese Bild-Engine kann nicht hochskalieren."
+        """Reason why upscaling with this factor does not work (file missing), else None."""
+        return msg("engine.cannot_upscale")
+
+    def message_label(self) -> str:
+        """Short name for messages: a subclass's own name, else "Image engine" in the UI language."""
+        return msg("engine.label") if self.short_label == ENGINE_LABEL else self.short_label
 
     def _before_run(self) -> Any:
         return None
@@ -801,9 +921,9 @@ class ImageEngine:
     def _after_run(self, state: Any, normal_exit: bool) -> None:
         return None
 
-    # ---- Arbeitsordner ---------------------------------------------------
+    # ---- Work folder ----------------------------------------------------
     def clean_work_dir(self) -> None:
-        """Reste abgebrochener Läufe (Prompts, halbe Bilder) entfernen."""
+        """Remove leftovers of cancelled runs (prompts, half images)."""
         try:
             entries = list(self.work_dir.iterdir())
         except FileNotFoundError:
@@ -812,13 +932,13 @@ class ImageEngine:
             if entry.is_dir() and entry.name.startswith(("lauf-", "eingabe-")):
                 shutil.rmtree(entry, ignore_errors=True)
 
-    # ---- Verwaiste Engine (Server hart beendet) -------------------------------
+    # ---- Orphaned engine (server stopped hard) --------------------------------
     @property
     def pid_file(self) -> Path:
         return self.work_dir / "engine.pid"
 
     def _record_pid(self, pid: int) -> None:
-        """PID und Startzeit des laufenden Engine-Prozesses festhalten (für kill_orphan)."""
+        """Record PID and start time of the running engine process (for kill_orphan)."""
         try:
             self.work_dir.mkdir(parents=True, exist_ok=True)
             data = {
@@ -832,7 +952,7 @@ class ImageEngine:
             tmp.write_text(json.dumps(data), encoding="utf-8")
             os.replace(tmp, self.pid_file)
         except OSError:
-            log.exception("engine.pid konnte nicht geschrieben werden")
+            log.exception("Could not write engine.pid")
 
     def _clear_pid(self, pid: int) -> None:
         try:
@@ -843,10 +963,10 @@ class ImageEngine:
             self.pid_file.unlink(missing_ok=True)
 
     def kill_orphan(self, grace_seconds: float = TERMINATE_GRACE_SECONDS) -> bool:
-        """Eine Engine, die einen harten Serverabbruch überlebt hat, beenden.
+        """Stop an engine that survived a hard server stop.
 
-        Läuft beim Start, bevor der Arbeitsordner geleert wird. Sonst rechnet sie
-        unbemerkt weiter (~10-16 GB) und die Speicherregel bricht. True = beendet.
+        Runs at start, before the work folder is emptied. Otherwise it keeps rendering
+        unnoticed (~10-16 GB) and the memory rule breaks. True = stopped.
         """
         try:
             data = json.loads(self.pid_file.read_text(encoding="utf-8"))
@@ -860,14 +980,14 @@ class ImageEngine:
         if isinstance(pid, int) and pid > 1 and _alive(pid):
             lstart = _process_lstart(pid)
             same = bool(data.get("lstart")) and lstart == data.get("lstart")
-            if not data.get("lstart"):  # Startzeit unbekannt: am Programmnamen erkennen
+            if not data.get("lstart"):  # Start time unknown: recognize it by the program name
                 comm = _process_comm(pid)
                 if data.get("comm"):
                     same = bool(comm) and comm == data.get("comm")
                 else:
                     same = bool(comm) and Path(comm).name == (data.get("binary") or self.binary.name)
             if same:
-                log.warning("Verwaiste %s (PID %s) wird beendet", ENGINE_LABEL, pid)
+                log.warning("Stopping orphaned image engine (PID %s)", pid)
                 for sig, wait in ((signal.SIGTERM, grace_seconds), (signal.SIGKILL, 2.0)):
                     try:
                         os.killpg(pid, sig)
@@ -887,7 +1007,7 @@ class ImageEngine:
         self.pid_file.unlink(missing_ok=True)
         return killed
 
-    # ---- Lauf ----------------------------------------------------------------
+    # ---- Run ------------------------------------------------------------------
     async def generate(
         self,
         *,
@@ -901,11 +1021,11 @@ class ImageEngine:
         cancel: asyncio.Event | None = None,
         options: RunOptions | None = None,
     ) -> EngineResult:
-        """Ein Bild rechnen. Wirft EngineError, EngineUnavailable oder EngineCancelled."""
+        """Render one image. Raises EngineError, EngineUnavailable or EngineCancelled."""
         if preset not in PRESETS:
-            raise EngineError("Unbekannte Qualität.")
+            raise EngineError(msg("engine.unknown_quality"))
         if (width % 64) or (height % 64):
-            raise EngineError("Bildgröße muss ein Vielfaches von 64 sein.")
+            raise EngineError(msg("engine.size_multiple_64"))
         opts = options or RunOptions()
         status = await asyncio.to_thread(self.check)
         hint = status.blocking(preset)
@@ -917,7 +1037,7 @@ class ImageEngine:
                 raise EngineError(problem)
         for image in opts.images:
             if not Path(image).is_file():
-                raise EngineError("Das Eingabebild fehlt (wurde es gelöscht?).")
+                raise EngineError(msg("engine.input_missing"))
 
         self.work_dir.mkdir(parents=True, exist_ok=True)
         workdir = Path(tempfile.mkdtemp(prefix="lauf-", dir=self.work_dir))  # 0700
@@ -938,14 +1058,14 @@ class ImageEngine:
                 output=raw,
                 options=opts,
             )
-            # Hochskalieren ohne Sampling: kein Schritt (Fortschritt: Laden, dann Speichern)
+            # Upscaling without sampling: no step (progress: loading, then saving)
             steps = 0 if (opts.upscaler and opts.strength == 0) else opts.steps
             progress = self.new_progress(preset, width, height, steps)
             if on_progress:
                 on_progress(progress)
             seconds, produced = await self._run(argv, workdir, raw, progress, on_progress, cancel)
             if not produced.is_file():
-                raise EngineError(f"Die {ENGINE_LABEL} hat kein Bild geschrieben.")
+                raise EngineError(msg("engine.no_image_written"))
             final = workdir / "bild.png"
             out_w, out_h = opts.output_size(width, height)
             await asyncio.to_thread(_finalize_png, produced, final, out_w, out_h)
@@ -969,8 +1089,8 @@ class ImageEngine:
     ) -> tuple[float, Path]:
         violation = offline_violation(argv) if self.offline_args_required else None
         if violation:
-            # Nie ins Netz: lieber den Auftrag scheitern lassen
-            raise EngineError(f"Die {ENGINE_LABEL} würde nicht offline laufen ({violation}).")
+            # Never to the network: rather let the job fail
+            raise EngineError(msg("engine.not_offline", violation=violation))
         hook_state = self._before_run()
         started = self.clock()
         try:
@@ -981,17 +1101,19 @@ class ImageEngine:
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(workdir),
                 env=self.environment(),
-                start_new_session=True,  # eigene Prozessgruppe: Abbrechen trifft alles
+                start_new_session=True,  # own process group: cancelling hits everything
             )
         except FileNotFoundError as exc:
             self._after_run(hook_state, False)
-            raise EngineUnavailable(f"{self.short_label} fehlt: {self.binary} nicht gefunden.") from exc
+            raise EngineUnavailable(msg("engine.binary_missing", label=self.message_label(),
+                                        binary=self.binary)) from exc
         except PermissionError as exc:
             self._after_run(hook_state, False)
-            raise EngineUnavailable(f"{self.short_label} ist nicht ausführbar: {self.binary}") from exc
+            raise EngineUnavailable(msg("engine.binary_not_executable", label=self.message_label(),
+                                        binary=self.binary)) from exc
         except OSError as exc:
             self._after_run(hook_state, False)
-            raise EngineUnavailable(f"{self.short_label} ließ sich nicht starten: {exc}") from exc
+            raise EngineUnavailable(msg("engine.start_failed", label=self.message_label(), error=exc)) from exc
 
         tail: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
         readers = [
@@ -1008,8 +1130,8 @@ class ImageEngine:
         if self.keep_awake is not None:
             try:
                 awake = self.keep_awake(proc.pid)  # caffeinate -i -w <pid>
-            except Exception:  # noqa: BLE001 - Wachhalten ist Kür
-                log.exception("caffeinate für den Engine-Lauf fehlgeschlagen")
+            except Exception:  # noqa: BLE001 - keeping awake is optional
+                log.exception("caffeinate for the engine run failed")
         try:
             await asyncio.to_thread(self._record_pid, proc.pid)
             waiters = {wait_task} | ({cancel_task} if cancel_task else set())
@@ -1017,9 +1139,9 @@ class ImageEngine:
             if wait_task not in done:
                 await self._terminate(proc)
                 if cancel_task is not None and cancel_task in done:
-                    raise EngineCancelled("Abgebrochen.")
+                    raise EngineCancelled(msg("engine.cancelled"))
                 minutes = round(self.timeout_seconds / 60)
-                raise EngineError(f"Die {ENGINE_LABEL} hat nach {minutes} Minuten nicht fertig gerechnet.")
+                raise EngineError(msg("engine.timeout", minutes=str(minutes)))
             await _finish_readers(*readers)
             code = proc.returncode
             normal_exit = code == 0
@@ -1028,7 +1150,7 @@ class ImageEngine:
             produced = self.output_path(progress, workdir, output)
         finally:
             if proc.returncode is None:
-                # z. B. Server wird beendet (CancelledError): Prozessgruppe sauber beenden
+                # e.g. the server is stopping (CancelledError): stop the process group cleanly
                 await self._terminate(proc)
             if proc.returncode is not None:
                 self._clear_pid(proc.pid)
@@ -1041,10 +1163,10 @@ class ImageEngine:
                 except Exception:  # noqa: BLE001
                     pass
             self._after_run(hook_state, normal_exit)
-        # Dauer für timing.json und die Metadaten: Studio-Wanduhr vom Prozessstart
-        # bis zum Ende (Programmstart, Laden, Rechnen, Dekodieren, Speichern) = die
-        # Zeit, die man wartet. Die Selbstauskunft von draw-things-cli ("Total
-        # generation time") beginnt erst im Programm; sie bleibt in
+        # Duration for timing.json and the metadata: Studio wall clock from process start
+        # to the end (program start, loading, rendering, decoding, saving) = the
+        # time you wait. draw-things-cli's own report ("Total
+        # generation time") starts only inside the program; it stays in
         # progress.total_seconds.
         return self.clock() - started, produced
 
@@ -1069,13 +1191,13 @@ class ImageEngine:
             if changed and on_progress:
                 try:
                     on_progress(progress)
-                except Exception:  # noqa: BLE001 - Anzeige darf den Lauf nicht stören
-                    log.exception("Fortschritt konnte nicht gemeldet werden")
+                except Exception:  # noqa: BLE001 - the display must not disturb the run
+                    log.exception("Could not report progress")
             if not chunk:
                 return
 
     async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
-        """SIGTERM an die Prozessgruppe, nach einer Gnadenfrist SIGKILL."""
+        """SIGTERM to the process group, SIGKILL after a grace period."""
         for sig in (signal.SIGTERM, signal.SIGKILL):
             if proc.returncode is not None:
                 return
@@ -1095,10 +1217,10 @@ class ImageEngine:
                 continue
 
 
-# ---- Versionen: Ordner plus Symlink ----------------------------------------------
+# ---- Versions: folder plus symlink --------------------------------------------------
 @dataclass
 class EngineChoice:
-    """Welche Engine gilt: Programm, Version und erwartete Prüfsumme."""
+    """Which engine applies: program, version and expected checksum."""
 
     binary: Path
     version: str
@@ -1108,7 +1230,7 @@ class EngineChoice:
 
 
 def read_releases(engine_root: Path) -> dict[str, dict[str, Any]]:
-    """engine/freigaben.json: {version: {sha256, geprueft_am, ergebnis}} (von enginepruefung)."""
+    """engine/freigaben.json: {version: {sha256, geprueft_am, ergebnis}} (written by engine_check)."""
     try:
         data = json.loads((Path(engine_root) / ENGINE_RELEASES_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1119,31 +1241,46 @@ def read_releases(engine_root: Path) -> dict[str, dict[str, Any]]:
 
 
 def release_sha256(engine_root: Path, version: str) -> str | None:
-    """Freigegebene Prüfsumme einer Version (eingebaut oder aus freigaben.json).
+    """Released checksum of a version (built-in or from freigaben.json).
 
-    Für die eingebaute Version gilt immer ENGINE_SHA256: Wer das Programm im
-    engine-Ordner tauschen kann, kann auch freigaben.json ändern. Die Datei zählt
-    nur für Versionen ohne eingebaute Prüfsumme.
+    For the built-in version ENGINE_SHA256 always applies: whoever can swap the
+    program in the engine folder can also change freigaben.json. The file only
+    counts for versions without a built-in checksum.
     """
     entry = read_releases(engine_root).get(version)
     sha = entry.get("sha256") if entry else None
     listed = sha.strip().lower() if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha.strip().lower()) else None
     if version == ENGINE_VERSION:
         if listed is not None and listed != ENGINE_SHA256:
-            log.warning("engine/%s nennt für %s eine andere Prüfsumme als Cloudfree Studio; es gilt die eingebaute",
+            log.warning("engine/%s lists a different checksum for %s than Cloudfree Studio; the built-in one applies",
                         ENGINE_RELEASES_FILE, version)
         return ENGINE_SHA256
     return listed
 
 
-def resolve_engine(engine_root: Path) -> EngineChoice:
-    """engine/aktuell -> engine/<version>/draw-things-cli; ohne Symlink die eingebaute Version.
+def current_link(engine_root: Path) -> Path:
+    """Symlink to the active version: engine/current (new installs) or engine/aktuell (legacy).
 
-    Der Symlink wird beim Start aufgelöst: Ein Umschalten gilt erst nach einem
-    Neustart, und ein laufender Server rechnet nie mit einem halb getauschten Programm.
+    An existing link wins; without one, the layout of STUDIO_HOME decides (config.detect_layout).
     """
     root = Path(engine_root).expanduser()
-    link = root / ENGINE_CURRENT_LINK
+    for name in (ENGINE_CURRENT_LINK_EN, ENGINE_CURRENT_LINK):
+        if (root / name).is_symlink() or (root / name).exists():
+            return root / name
+    from .config import LAYOUT_LEGACY, detect_layout
+
+    legacy = detect_layout(root.parent) == LAYOUT_LEGACY
+    return root / (ENGINE_CURRENT_LINK if legacy else ENGINE_CURRENT_LINK_EN)
+
+
+def resolve_engine(engine_root: Path) -> EngineChoice:
+    """engine/current (legacy: engine/aktuell) -> engine/<version>/draw-things-cli; without a symlink the built-in version.
+
+    The symlink is resolved at start: a switch applies only after a restart, and a
+    running server never renders with a half-swapped program.
+    """
+    root = Path(engine_root).expanduser()
+    link = current_link(root)
     if link.exists():
         target = link.resolve()
         version = target.name
@@ -1158,7 +1295,7 @@ def resolve_engine(engine_root: Path) -> EngineChoice:
 
 
 def installed_versions(engine_root: Path) -> list[str]:
-    """Versionsordner unter engine/ (mit draw-things-cli darin)."""
+    """Version folders below engine/ (with draw-things-cli inside)."""
     root = Path(engine_root).expanduser()
     try:
         entries = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.is_symlink()
@@ -1170,14 +1307,14 @@ def installed_versions(engine_root: Path) -> list[str]:
 
 # ---- Draw Things Engine -------------------------------------------------------
 class DrawThingsEngine(ImageEngine):
-    """`draw-things-cli` mit den konvertierten .ckpt-Dateien (ohne App, offline)."""
+    """`draw-things-cli` with the converted .ckpt files (without the app, offline)."""
 
     id = DRAWTHINGS_ID
     label = DRAWTHINGS_LABEL
     version = ENGINE_VERSION
-    # Bei CFG 1,0 rechnet die Engine den negativen Zweig nicht (Labor a: gleicher Seed
-    # mit und ohne Negativ-Prompt weicht nur im Laufrauschen ab). Darum geht immer
-    # `--negative-prompt ""` mit, damit auch kein empfohlener Negativ-Prompt greift.
+    # At CFG 1.0 the engine does not compute the negative branch (lab a: the same seed
+    # with and without a negative prompt differs only by run noise). So
+    # `--negative-prompt ""` always goes along, so that no recommended negative prompt applies.
     uses_negative_prompt = False
 
     def __init__(
@@ -1196,52 +1333,44 @@ class DrawThingsEngine(ImageEngine):
         released: bool = True,
     ) -> None:
         super().__init__(binary=binary, work_dir=work_dir, timeout_seconds=timeout_seconds, clock=clock)
-        # Version aus dem Ordnernamen (engine/<version>/); ohne Angabe die eingebaute
+        # Version from the folder name (engine/<version>/); without one the built-in version
         self.version = version or ENGINE_VERSION
-        # Für eine neue Version ohne Freigabe (enginepruefung) sind Bildaufträge gesperrt
+        # For a new version without a release (engine_check) image jobs are blocked
         self.released = released
         self.models_dir = Path(models_dir).expanduser()
-        # Erwartete Prüfsumme des Programms (None = nicht prüfen, z. B. in Tests)
+        # Expected checksum of the program (None = do not check, e.g. in tests)
         self.expected_sha256 = (expected_sha256 or "").strip().lower() or None
         self._binary_key: tuple[int, int, int] | None = None
         self._binary_sha256: str | None = None
         self.model_sizes = MODEL_SIZES if model_sizes is None else model_sizes
-        # Ordner, in dem die Engine je Lauf <UUID>/config.sqlite3 anlegt (True = ermitteln)
+        # Folder where the engine creates <UUID>/config.sqlite3 per run (True = find it out)
         self._cli_temp_dir = cli_temp_dir
-        # Leerer Ordner, den die Engine nebenbei anlegt (~/Documents/Models)
+        # Empty folder the engine creates on the side (~/Documents/Models)
         self.side_effect_dir = side_effect_dir if side_effect_dir is not None else Path.home() / "Documents" / "Models"
 
-    # ---- Zustand -------------------------------------------------------------
+    # ---- State ---------------------------------------------------------------
     def check(self) -> EngineStatus:
-        """Programm und Modelldateien prüfen (schnell, liest nur wenige Bytes)."""
+        """Check the program and model files (fast, reads only a few bytes)."""
         problems: dict[str, str] = {}
+        label = msg("engine.label")
         if not self.binary.is_file():
-            problems["_engine"] = f"{ENGINE_LABEL} fehlt: {self.binary} nicht gefunden."
+            problems["_engine"] = msg("engine.binary_missing", label=label, binary=self.binary)
         elif not os.access(self.binary, os.X_OK):
-            problems["_engine"] = f"{ENGINE_LABEL} ist nicht ausführbar: {self.binary}"
+            problems["_engine"] = msg("engine.binary_not_executable", label=label, binary=self.binary)
         elif not self.released:
-            problems["_engine"] = (
-                f"Die {ENGINE_LABEL} {self.version} ist noch nicht freigegeben. Erst prüfen: "
-                f"scripts/engine-pruefen.sh {self.version} --freigeben"
-            )
+            problems["_engine"] = msg("engine.not_released", version=self.version)
         elif self.binary_integrity()["state"] == "abweichend":
-            problems["_engine"] = (
-                f"Die {ENGINE_LABEL} weicht von der geprüften Fassung {self.version} ab "
-                "(Prüfsumme stimmt nicht). Bildaufträge sind gesperrt."
-            )
+            problems["_engine"] = msg("engine.checksum_mismatch", version=self.version)
 
         models_dir = self.models_dir
         missing: list[str] = []
         if FORBIDDEN_MODELS_DIR_PART in str(models_dir.resolve()):
-            problems["_engine"] = (
-                "Der Modellordner liegt im geschützten Container einer anderen App und ist für "
-                f"die {ENGINE_LABEL} nicht lesbar. STUDIO_ENGINE_MODELS auf einen eigenen Ordner setzen."
-            )
+            problems["_engine"] = msg("engine.models_dir_protected")
         elif not models_dir.is_dir():
             missing = list(REQUIRED_MODELS)
             for name in REQUIRED_MODELS:
-                problems[name] = f"{name} fehlt."
-            problems.setdefault("_dir", f"Modellordner fehlt: {models_dir}")
+                problems[name] = msg("engine.file_missing", name=name)
+            problems.setdefault("_dir", msg("engine.models_dir_missing", path=models_dir))
         else:
             for name in REQUIRED_MODELS:
                 problem = _model_problem(models_dir / name, self.model_sizes.get(name))
@@ -1249,9 +1378,7 @@ class DrawThingsEngine(ImageEngine):
                     problems[name] = problem
                     missing.append(name)
             if not self._ensure_custom_json():
-                problems["_engine"] = (
-                    f"custom.json im Modellordner fehlt und ließ sich nicht anlegen ({models_dir})."
-                )
+                problems["_engine"] = msg("engine.custom_json_failed", path=models_dir)
 
         details: list[str] = []
         if "_engine" in problems:
@@ -1262,13 +1389,13 @@ class DrawThingsEngine(ImageEngine):
             details.extend(problems[m] for m in missing)
         problems.pop("_dir", None)
         ready = not problems
-        detail = None if ready else NOT_READY + " ".join(details)
+        detail = None if ready else msg("engine.not_ready_prefix") + " ".join(details)
         return EngineStatus(ready=ready, detail=detail, models_missing=missing, problems=problems)
 
     def binary_integrity(self, refresh: bool = True) -> dict[str, Any]:
-        """sha256 des Programms gegen die geprüfte Fassung (neu gerechnet, wenn sich die Datei ändert).
+        """sha256 of the program against the checked version (recomputed when the file changes).
 
-        refresh=False liefert nur das letzte Ergebnis (für /api/status, ohne zu hashen).
+        refresh=False returns only the last result (for /api/status, without hashing).
         """
         if not self.expected_sha256:
             return {"state": "ungeprueft", "sha256": None, "expected": None}
@@ -1292,20 +1419,20 @@ class DrawThingsEngine(ImageEngine):
                 self._binary_sha256 = None
             self._binary_key = key
             if self._binary_sha256 and self._binary_sha256 != self.expected_sha256:
-                log.warning("draw-things-cli weicht von der geprüften Prüfsumme ab")
+                log.warning("draw-things-cli does not match the checked checksum")
         actual = self._binary_sha256
         state = "ok" if actual == self.expected_sha256 else ("abweichend" if actual else "fehlt")
         return {"state": state, "sha256": _short(actual), "expected": _short(self.expected_sha256)}
 
     def _ensure_custom_json(self) -> bool:
-        """custom.json mit den beiden Qwen-Image-Einträgen anlegen bzw. ergänzen."""
+        """Create or complete custom.json with the two Qwen Image entries."""
         path = self.models_dir / "custom.json"
         try:
             existing = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             existing = []
         except (OSError, ValueError):
-            log.warning("custom.json im Modellordner ist nicht lesbar, bleibt unverändert")
+            log.warning("custom.json in the model folder is not readable; left unchanged")
             return False
         if not isinstance(existing, list):
             return False
@@ -1321,11 +1448,11 @@ class DrawThingsEngine(ImageEngine):
             os.chmod(tmp, 0o644)
             os.replace(tmp, path)
         except OSError:
-            log.exception("custom.json konnte nicht geschrieben werden")
+            log.exception("Could not write custom.json")
             return False
         return True
 
-    # ---- Aufruf ----------------------------------------------------------------
+    # ---- Invocation ------------------------------------------------------------
     def build_command(self, *, preset, width, height, seed, prompt_file, negative_prompt_file, output, options=None):
         return build_argv(
             binary=self.binary,
@@ -1343,14 +1470,14 @@ class DrawThingsEngine(ImageEngine):
     def upscaler_problem(self, factor: int) -> str | None:
         name = UPSCALERS.get(int(factor))
         if name is None:
-            return "Hochskalieren geht nur mit 2× oder 4×."
+            return msg("engine.upscale_factor")
         path = self.models_dir / name
         try:
             size = path.stat().st_size
         except OSError:
-            return f"Der Hochskalierer fehlt: {name} liegt nicht im Modellordner."
+            return msg("engine.upscaler_missing", name=name)
         if size < 1_000_000:
-            return f"Der Hochskalierer {name} ist unvollständig."
+            return msg("engine.upscaler_incomplete", name=name)
         return None
 
     def metadata(self, preset: str, options: RunOptions | None = None) -> dict[str, Any]:
@@ -1370,7 +1497,7 @@ class DrawThingsEngine(ImageEngine):
             "guidance_scale": GUIDANCE_SCALE,
         }
 
-    # ---- Aufräumen nach Abbruch --------------------------------------------
+    # ---- Clean up after cancelling -----------------------------------------
     def _before_run(self) -> tuple[set[str], bool]:
         return self._cli_temp_snapshot(), self.side_effect_dir.exists()
 
@@ -1395,7 +1522,7 @@ class DrawThingsEngine(ImageEngine):
             return set()
 
     def _cleanup_cli_temp(self, before: set[str]) -> None:
-        """Nach Abbruch bleibt <UUID>/config.sqlite3 liegen (TMPDIR wird ignoriert)."""
+        """After a cancel <UUID>/config.sqlite3 is left behind (TMPDIR is ignored)."""
         root = self._cli_temp_root()
         if root is None:
             return
@@ -1414,20 +1541,20 @@ class DrawThingsEngine(ImageEngine):
                 continue
 
     def _cleanup_side_effect(self, existed_before: bool) -> None:
-        """Die Engine legt einen leeren Ordner ~/Documents/Models an. Neu und leer: wieder weg."""
+        """The engine creates an empty folder ~/Documents/Models. New and empty: remove it again."""
         if existed_before:
             return
         try:
-            self.side_effect_dir.rmdir()  # nur wenn leer
+            self.side_effect_dir.rmdir()  # only if empty
         except OSError:
             pass
 
 
-# Älterer Name
+# Older name
 Engine = DrawThingsEngine
 
 
-# ---- Hilfen ------------------------------------------------------------------
+# ---- Helpers ------------------------------------------------------------------
 def _short(value: str | None) -> str | None:
     return f"{value[:8]}…{value[-5:]}" if value else None
 
@@ -1454,7 +1581,7 @@ def _ps_field(pid: int, field_name: str) -> str:
 
 
 def _process_lstart(pid: int) -> str:
-    """Startzeit laut ps: unterscheidet den Prozess von einem späteren mit gleicher PID."""
+    """Start time according to ps: tells the process apart from a later one with the same PID."""
     return _ps_field(pid, "lstart")
 
 
@@ -1487,15 +1614,15 @@ def _darwin_user_temp_dir() -> Path | None:
 
 
 async def _finish_readers(*tasks: asyncio.Task) -> None:
-    """Restliche Ausgabe lesen. Hält ein Enkelprozess die Pipe offen, nicht ewig warten."""
+    """Read the remaining output. If a grandchild keeps the pipe open, do not wait forever."""
     try:
         await asyncio.wait_for(asyncio.gather(*tasks), 5.0)
     except asyncio.TimeoutError:
-        log.warning("Ausgabe der Bild-Engine nicht vollständig gelesen")
+        log.warning("Output of the image engine was not read completely")
 
 
 def signal_name(code: int) -> str | None:
-    """Name des Signals bei Exit-Code < 0 oder 128+n (Absturz), sonst None."""
+    """Name of the signal for exit code < 0 or 128+n (crash), else None."""
     if code < 0 or code in (133, 134, 137, 139):
         sig = -code if code < 0 else code - 128
         try:
@@ -1510,31 +1637,29 @@ def _error_message(code: int, stderr: list[str]) -> str:
     first_error = next((line[len("Error:"):].strip() for line in stderr if line.startswith("Error:")), "")
     name = signal_name(code)
     if name:
-        return f"Die {ENGINE_LABEL} ist abgestürzt ({name})."
+        return msg("engine.crashed", signal=name)
     if code == 64 or "Could not resolve --model" in text:
-        return f"Die {ENGINE_LABEL} findet das Modell nicht. custom.json im Modellordner prüfen."
+        return msg("engine.model_not_found")
     if "Missing model files" in text:
         files = [line.lstrip("- ").strip() for line in stderr if line.lstrip().startswith("- ")]
-        return "Modelldateien fehlen: " + (", ".join(files) if files else "siehe Modellordner") + "."
+        return msg("engine.model_files_missing", files=", ".join(files) if files else msg("engine.see_models_dir"))
     if "multiples of 64" in text:
-        return "Bildgröße muss ein Vielfaches von 64 sein."
+        return msg("engine.size_multiple_64")
     if "configuration override JSON" in text:
-        return f"Die {ENGINE_LABEL} hat die Einstellungen nicht angenommen."
+        return msg("engine.config_rejected")
     detail = first_error or (stderr[-1] if stderr else "")
     detail = detail[:300]
-    return f"Die {ENGINE_LABEL} meldet einen Fehler (Code {code})" + (f": {detail}" if detail else ".")
+    if detail:
+        return msg("engine.error_code_detail", code=str(code), detail=detail)
+    return msg("engine.error_code", code=str(code))
 
 
 def _degenerate_message(kind: str) -> str:
-    """Fehlertext für ein unbrauchbares Ergebnis: "noise" (graues Rauschen) oder "blank" (einfarbig).
+    """Error text for an unusable result: "noise" (gray noise) or "blank" (single color).
 
-    Draw Things liefert beides, wenn es die Gewichte nicht lesen kann.
+    Draw Things returns both when it cannot read the weights.
     """
-    what = "nur graues Rauschen" if kind == "noise" else "ein leeres, einfarbiges Bild"
-    return (
-        f"Die {ENGINE_LABEL} hat {what} geliefert. Die Modelldateien sind "
-        "vermutlich nicht lesbar (Zugriffsrechte des Modellordners prüfen)."
-    )
+    return msg("engine.degenerate_noise" if kind == "noise" else "engine.degenerate_blank")
 
 
 def _finalize_png(
@@ -1543,12 +1668,11 @@ def _finalize_png(
     width: int,
     height: int,
 ) -> None:
-    """Ergebnis prüfen und als RGB-PNG ablegen (die Engine schreibt Alpha).
+    """Check the result and store it as an RGB PNG (the engine writes alpha).
 
-    Verworfen werden graues Rauschen (`is_degenerate`) und einfarbige Flächen
-    (`is_blank`, z. B. Schwarz aus NaN). Die Engine endet dabei mit Exit 0;
-    ohne diese Prüfung landete ein kaputtes Blatt als "fertig" in der Galerie
-    und in timing.json.
+    Rejected are gray noise (`is_degenerate`) and single-color areas (`is_blank`,
+    e.g. black from NaN). The engine ends with exit 0 then; without this check a
+    broken sheet would land in the gallery and in timing.json as "done".
     """
     from PIL import Image
 
@@ -1558,9 +1682,9 @@ def _finalize_png(
             size = im.size
             rgb = im.convert("RGB")
     except Exception as exc:  # noqa: BLE001
-        raise EngineError(f"Das Bild der {ENGINE_LABEL} ist nicht lesbar.") from exc
+        raise EngineError(msg("engine.result_unreadable")) from exc
     if size != (width, height):
-        raise EngineError(f"Die {ENGINE_LABEL} hat ein Bild in falscher Größe geliefert ({size[0]}×{size[1]}).")
+        raise EngineError(msg("engine.wrong_size", width=str(size[0]), height=str(size[1])))
     kind = "noise" if is_degenerate(raw) else "blank" if is_blank(raw) else None
     if kind:
         raise EngineError(_degenerate_message(kind))

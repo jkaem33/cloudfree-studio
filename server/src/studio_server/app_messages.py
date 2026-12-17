@@ -1,0 +1,214 @@
+"""Message catalog of app.py (keys `app.*`). Registered on import."""
+
+from __future__ import annotations
+
+from . import i18n
+
+i18n.register({
+    # Default questions when only documents or images are sent (visible as the question)
+    "app.default_question.doc": {
+        "en": "What is this about? Briefly summarize the most important points.",
+        "de": "Worum geht es? Fasse das Wichtigste kurz zusammen.",
+    },
+    "app.default_question.docs": {
+        "en": "What are these documents about? Briefly summarize the most important points.",
+        "de": "Worum geht es in diesen Dokumenten? Fasse das Wichtigste kurz zusammen.",
+    },
+    "app.default_question.image": {
+        "en": "What can be seen in the image? Describe it briefly.",
+        "de": "Was ist auf dem Bild zu sehen? Beschreib es kurz.",
+    },
+    "app.default_question.images": {
+        "en": "What can be seen in these images? Describe them briefly.",
+        "de": "Was ist auf diesen Bildern zu sehen? Beschreib sie kurz.",
+    },
+    # Reasons why something waits (shown in status and messages)
+    "app.idle.qwen_answering": {"en": "Qwen is answering", "de": "Qwen antwortet"},
+    "app.gate.engine_check_load": {
+        "en": "The image engine is being checked right now (verify-engine.sh). Qwen loads only "
+              "afterwards; try again in a moment.",
+        "de": "Die Bild-Engine wird gerade geprüft (verify-engine.sh). Qwen lädt erst danach; "
+              "versuch es gleich noch einmal.",
+    },
+    "app.gate.engine_check": {"en": "Engine check running", "de": "Engine-Prüfung läuft"},
+    "app.gate.image_job_waiting": {"en": "Image job waiting", "de": "Bildauftrag wartet"},
+    "app.gate.qwen_loading": {"en": "Qwen is loading", "de": "Qwen lädt"},
+    "app.gate.qwen_busy": {"en": "Qwen is working", "de": "Qwen arbeitet"},
+    "app.gate.memory_unmeasurable": {"en": "Memory cannot be measured", "de": "Arbeitsspeicher nicht messbar"},
+    "app.gate.pressure_critical": {"en": "Memory pressure critical", "de": "Speicherdruck kritisch"},
+    "app.gate.pressure_high": {"en": "Memory pressure high", "de": "Speicherdruck erhöht"},
+    "app.gate.low_memory": {"en": "Not enough memory free", "de": "Zu wenig Arbeitsspeicher frei"},
+    "app.gate.no_helper": {"en": "No helper model", "de": "Kein Helfer-Modell"},
+    "app.gate.qwen_ready": {"en": "Qwen is ready", "de": "Qwen ist bereit"},
+    # Knowledge (shared folders) next to a chat question
+    "app.knowledge.no_folders": {
+        "en": "You have not shared any folders for knowledge yet.",
+        "de": "Du hast noch keine Ordner für das Wissen freigegeben.",
+    },
+    "app.knowledge.no_model": {
+        "en": "The embedding model is missing, so the answer has no sources.",
+        "de": "Das Embedding-Modell fehlt, deshalb ohne Fundstellen.",
+    },
+    "app.knowledge.not_indexed": {
+        "en": "Your folders are not indexed yet. Cloudfree Studio does that when the computer is not "
+              "computing anything else.",
+        "de": "Deine Ordner sind noch nicht indiziert. Cloudfree Studio macht das, wenn der Computer "
+              "nichts anderes rechnet.",
+    },
+    "app.knowledge.nothing_found": {
+        "en": "Nothing relevant was found in your folders.",
+        "de": "In deinen Ordnern stand nichts Passendes.",
+    },
+    "app.task.ended": {"en": "Task ended", "de": "Aufgabe hat sich beendet"},
+    # HTTP errors
+    "app.not_found": {"en": "Not found.", "de": "Nicht gefunden."},
+    "app.method_not_allowed": {"en": "Method not allowed.", "de": "Methode nicht erlaubt."},
+    "app.models_check_running": {"en": "The check is already running.", "de": "Die Prüfung läuft schon."},
+    "app.models_check_busy": {
+        "en": "The check is running right now. Please wait until it is finished.",
+        "de": "Die Prüfung läuft gerade. Bitte warte, bis sie fertig ist.",
+    },
+    "app.export_pick": {"en": "Choose chats, images or both.", "de": "Wähl Chats, Bilder oder beides."},
+    "app.persona_missing": {
+        "en": "This persona does not exist (anymore).",
+        "de": "Diese Persona gibt es nicht (mehr).",
+    },
+    "app.chat_not_found": {"en": "Chat not found.", "de": "Chat nicht gefunden."},
+    "app.nothing_to_change": {"en": "Nothing to change.", "de": "Nichts zu ändern."},
+    "app.title_empty": {"en": "The title must not be empty.", "de": "Titel darf nicht leer sein."},
+    "app.pinned_bool": {"en": "Pinning needs true or false.", "de": "Anheften braucht true oder false."},
+    "app.no_vision_send": {
+        "en": "Qwen cannot look at images here. Send the question without an image.",
+        "de": "Qwen kann hier keine Bilder ansehen. Schick die Frage ohne Bild.",
+    },
+    "app.message_empty": {"en": "The message is empty.", "de": "Die Nachricht ist leer."},
+    "app.document_missing": {
+        "en": "This document does not exist (anymore).",
+        "de": "Dieses Dokument gibt es nicht (mehr).",
+    },
+    "app.no_vision": {
+        "en": "Qwen cannot look at images here: the image part of the model is missing.",
+        "de": "Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells fehlt.",
+    },
+    "app.image_not_found": {"en": "Image not found.", "de": "Bild nicht gefunden."},
+    "app.chat_image_missing": {"en": "This image does not exist (anymore).", "de": "Dieses Bild gibt es nicht (mehr)."},
+    "app.dictation_no_model": {
+        "en": "Dictation is not available: the Whisper model is missing in {folder}/.",
+        "de": "Diktieren geht nicht: Das Whisper-Modell fehlt in {folder}/.",
+    },
+    "app.dictation_language": {
+        "en": "Unknown language. Allowed: de, en, auto.",
+        "de": "Unbekannte Sprache. Erlaubt: de, en, auto.",
+    },
+    "app.dictation_blocked": {
+        "en": "Dictation is not possible right now: {reason}. Try again in a moment.",
+        "de": "Diktieren geht gerade nicht: {reason}. Versuch es gleich noch einmal.",
+    },
+    "app.dictation_failed": {
+        "en": "Dictation did not work. Try again.",
+        "de": "Diktieren hat nicht geklappt. Versuch es noch einmal.",
+    },
+    "app.chat_document_missing": {
+        "en": "This document does not exist in this chat.",
+        "de": "Dieses Dokument gibt es in diesem Chat nicht.",
+    },
+    "app.message_missing": {
+        "en": "This message does not exist (anymore).",
+        "de": "Diese Nachricht gibt es nicht (mehr).",
+    },
+    "app.no_running_answer": {
+        "en": "No answer is being written in this chat right now.",
+        "de": "In diesem Chat entsteht gerade keine Antwort.",
+    },
+    "app.idea_empty": {"en": "The idea is empty.", "de": "Die Idee ist leer."},
+    "app.note_missing": {"en": "This note does not exist (anymore).", "de": "Diese Notiz gibt es nicht (mehr)."},
+    "app.prompt_empty": {"en": "The prompt is empty.", "de": "Der Prompt ist leer."},
+    "app.bad_size": {
+        "en": "Invalid image size. Allowed: {allowed}.",
+        "de": "Ungültige Bildgröße. Erlaubt: {allowed}.",
+    },
+    "app.job_not_found": {"en": "Job not found.", "de": "Auftrag nicht gefunden."},
+    "app.not_a_sheet": {
+        "en": "That is not a sheet number. Write, for example, B-0012.",
+        "de": "Das ist keine Blattnummer. Schreib zum Beispiel B-0012.",
+    },
+    "app.sheet_in_trash": {"en": "{label} is in the trash.", "de": "{label} liegt im Papierkorb."},
+    "app.sheet_missing": {"en": "{label} does not exist.", "de": "{label} gibt es nicht."},
+    "app.bulk_none": {"en": "None of these images exist (anymore).", "de": "Keines der Bilder gibt es (noch)."},
+    "app.image_unreadable": {
+        "en": "The image file could not be read. Try again; the original stays unchanged.",
+        "de": "Die Bilddatei ließ sich nicht lesen. Versuch es noch einmal; das Original bleibt unverändert.",
+    },
+    "app.no_metadata_suffix": {"en": "_no-metadata", "de": "_ohne-metadaten"},
+    "app.upscale_prompt": {"en": "Upscale", "de": "Hochskalieren"},
+    "app.edit_instruction_empty": {
+        "en": "Write briefly what should change.",
+        "de": "Schreib kurz, was sich ändern soll.",
+    },
+    "app.trash_missing": {
+        "en": "This image is not in the trash (anymore).",
+        "de": "Dieses Bild liegt nicht (mehr) im Papierkorb.",
+    },
+    "app.file_not_found": {"en": "File not found.", "de": "Datei nicht gefunden."},
+    "app.vorlage_missing": {
+        "en": "This reference image does not exist (anymore).",
+        "de": "Diese Vorlage gibt es nicht (mehr).",
+    },
+    "app.vorlage_in_use": {
+        "en": "A job or a character still needs this reference image.",
+        "de": "Ein Auftrag oder eine Figur braucht diese Vorlage noch.",
+    },
+    "app.figur_missing": {
+        "en": "This character does not exist (anymore).",
+        "de": "Diese Figur gibt es nicht (mehr).",
+    },
+    "app.ui_not_built.title": {"en": "Cloudfree Studio", "de": "Cloudfree Studio"},
+    "app.ui_not_built.body": {
+        "en": "The interface has not been built yet. Please run <code>./start.sh</code>.",
+        "de": "Die Oberfläche ist noch nicht gebaut. Bitte <code>./start.sh</code> ausführen.",
+    },
+    "app.ui_not_built.api": {
+        "en": "The API runs at <code>/api/status</code>.",
+        "de": "Die API läuft unter <code>/api/status</code>.",
+    },
+    # Validation errors (FastAPI/pydantic, translated)
+    "app.validation.invalid": {"en": "Invalid request.", "de": "Ungültige Anfrage."},
+    "app.validation.missing_field": {"en": "Field “{field}” is missing.", "de": "Feld „{field}“ fehlt."},
+    "app.validation.incomplete": {"en": "Request incomplete.", "de": "Anfrage unvollständig."},
+    "app.validation.not_empty": {"en": "“{field}” must not be empty.", "de": "„{field}“ darf nicht leer sein."},
+    "app.validation.too_long": {"en": "“{field}” is too long.", "de": "„{field}“ ist zu lang."},
+    "app.validation.unknown_quality": {
+        "en": "Unknown quality. Allowed: entwurf (draft), final.",
+        "de": "Unbekannte Qualität. Erlaubt: entwurf, final.",
+    },
+    "app.validation.invalid_json": {"en": "Invalid JSON in the request.", "de": "Ungültiges JSON in der Anfrage."},
+    "app.validation.invalid_value": {"en": "Invalid value for “{field}”.", "de": "Ungültiger Wert für „{field}“."},
+    # Field names in validation errors
+    "app.field.content": {"en": "Message", "de": "Nachricht"},
+    "app.field.documents": {"en": "Documents", "de": "Dokumente"},
+    "app.field.pinned": {"en": "Pinned", "de": "Angeheftet"},
+    "app.field.thinking": {"en": "Thinking", "de": "Denken"},
+    "app.field.idea": {"en": "Idea", "de": "Idee"},
+    "app.field.prompt": {"en": "Prompt", "de": "Prompt"},
+    "app.field.negative_prompt": {"en": "Negative prompt", "de": "Negativ-Prompt"},
+    "app.field.preset": {"en": "Quality", "de": "Qualität"},
+    "app.field.width": {"en": "Width", "de": "Breite"},
+    "app.field.height": {"en": "Height", "de": "Höhe"},
+    "app.field.seed": {"en": "Seed", "de": "Seed"},
+    "app.field.parent_id": {"en": "Source job", "de": "Ausgangsauftrag"},
+    "app.field.spaeter": {"en": "Render later", "de": "Später rechnen"},
+    "app.field.strength": {"en": "Strength", "de": "Stärke"},
+    "app.field.staerke": {"en": "Strength", "de": "Stärke"},
+    "app.field.art": {"en": "Kind", "de": "Art"},
+    "app.field.anzahl": {"en": "Count", "de": "Anzahl"},
+    "app.field.faktor": {"en": "Factor", "de": "Faktor"},
+    "app.field.anweisung": {"en": "Instruction", "de": "Anweisung"},
+    "app.field.sterne": {"en": "Stars", "de": "Sterne"},
+    "app.field.favorit": {"en": "Favorite", "de": "Favorit"},
+    "app.field.name": {"en": "Name", "de": "Name"},
+    "app.field.beschreibung": {"en": "Description", "de": "Beschreibung"},
+    "app.field.title": {"en": "Title", "de": "Titel"},
+    "app.field.limit": {"en": "Count", "de": "Anzahl"},
+    "app.field.cursor": {"en": "Cursor", "de": "Cursor"},
+    "app.field.language": {"en": "Language", "de": "Sprache"},
+})

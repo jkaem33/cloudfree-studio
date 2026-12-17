@@ -1,4 +1,4 @@
-"""SSE-Verteiler für `/api/events` (status, job, image)."""
+"""SSE broadcaster for `/api/events` (status, job, image)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ QUEUE_SIZE = 256
 
 
 def sse(event: str, data: Any, id: str | None = None) -> dict[str, str]:
-    """Ereignis im Format von sse-starlette (mit `id`: nummeriert, für das Fortsetzen)."""
+    """Event in sse-starlette's format (with `id`: numbered, for resuming)."""
     message = {"event": event, "data": json.dumps(data, ensure_ascii=False)}
     if id is not None:
         message["id"] = id
@@ -32,7 +32,7 @@ class EventBus:
             try:
                 q.put_nowait(message)
             except asyncio.QueueFull:
-                # Langsamer Client: ältestes Ereignis verwerfen
+                # Slow client: drop the oldest event
                 try:
                     q.get_nowait()
                     q.put_nowait(message)

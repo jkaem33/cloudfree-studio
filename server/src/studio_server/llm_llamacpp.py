@@ -1,0 +1,863 @@
+"""Chat backend on llama.cpp: `llama-server` as a child process, GGUF models, any platform.
+
+How it works (one process per loaded model, like the image engine):
+
+- `load()` starts `llama-server` on 127.0.0.1 and a free port, with a random API key
+  (environment variable `LLAMA_API_KEY`, never on the command line), the context size
+  `llm.CONTEXT_LIMIT`, all layers on the GPU (`-ngl 999`; CPU builds ignore it), one
+  slot (`-np 1`, so the prompt cache keeps the last chat), `--jinja` (the model's own
+  chat template), `--no-webui` and `--offline` (it must never download anything).
+  Loading ends when `GET /health` answers 200 and `GET /props` names our model file
+  (so a foreign server that grabbed the port is never used). If the port was taken in
+  the meantime, it retries on another port.
+- `render_prompt()` asks the running server to apply the chat template:
+  `POST /apply-template` with `chat_template_kwargs.enable_thinking`. Studio keeps the
+  rendered text, exactly as with MLX, so `ThinkParser`, "Continue" (prefix) and tools
+  behave the same.
+- `stream()` posts the rendered prompt to `POST /completion` with `stream: true` and
+  `cache_prompt: true` (llama.cpp reuses the longest matching prefix on its own, so
+  `CacheUse` is not needed). Text arrives as server-sent events; the last event has
+  `stop: true` with `stop_type` ("limit" = cut off), token counts and timings.
+  Stop closes the HTTP stream; llama-server then cancels the generation.
+- `unload()` stops the process (SIGTERM to its process group, SIGKILL after 10 s).
+  The operating system frees all of its memory, so the workbench rule (never next to
+  the image model) holds exactly as with MLX.
+- A PID file (`llama-server.pid` in the work folder) lets `kill_orphan()` stop a server
+  that survived a hard crash of Studio.
+
+Images: only with a vision projector (`mmproj-*.gguf` next to the model, or
+`STUDIO_LLM_MMPROJ`). Then images go to `/completion` as `multimodal_data` (base64)
+with one media marker per image in the prompt. Without mmproj, `vision_available()`
+is False and the UI hides images for chat.
+
+Checked against llama.cpp b13368 (= stable release v1.2.0, 2026-12-16) in CI
+(`.github/workflows/ci.yml`, job "llama.cpp integration"); locally the tests use a
+fake server (`tests/fake_llama_server.py`).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+import httpx
+
+from . import i18n
+from .i18n import msg
+from .llm import CONTEXT_LIMIT, DEFAULT_PROFILE, PRESENCE_CONTEXT, CacheUse, Chunk, sampling_for
+
+log = logging.getLogger("studio.llamacpp")
+
+i18n.register({
+    "llm.llama.server_missing": {
+        "en": "llama.cpp is not installed (llama-server missing: {path}). Run setup again or install the engine in Models.",
+        "de": "llama.cpp ist nicht installiert (llama-server fehlt: {path}). Einrichtung erneut ausführen oder die Engine unter Modelle installieren.",
+    },
+    "llm.llama.model_missing": {
+        "en": "Model file missing: {path}",
+        "de": "Modelldatei fehlt: {path}",
+    },
+    "llm.llama.start_failed": {
+        "en": "llama-server stopped while loading the model (exit code {code}). {detail}",
+        "de": "llama-server hat sich beim Laden des Modells beendet (Exit-Code {code}). {detail}",
+    },
+    "llm.llama.start_timeout": {
+        "en": "llama-server did not get ready within {seconds} s.",
+        "de": "llama-server wurde nicht innerhalb von {seconds} s bereit.",
+    },
+    "llm.llama.port": {
+        "en": "llama-server found no free port on this computer.",
+        "de": "llama-server hat auf diesem Computer keinen freien Port gefunden.",
+    },
+    "llm.llama.crashed": {
+        "en": "llama-server stopped unexpectedly. Send the message again to reload the model.",
+        "de": "llama-server wurde unerwartet beendet. Schick die Nachricht noch einmal, dann lädt das Modell neu.",
+    },
+    "llm.llama.error": {
+        "en": "llama-server reported an error: {detail}",
+        "de": "llama-server meldet einen Fehler: {detail}",
+    },
+    "llm.llama.context_full": {
+        "en": "The chat is longer than the model's context. Summarize it and continue in a new chat.",
+        "de": "Der Chat ist länger als der Kontext des Modells. Fass ihn zusammen und mach in einem neuen Chat weiter.",
+    },
+})
+
+HOST = "127.0.0.1"
+SERVER_NAME = "llama-server.exe" if sys.platform == "win32" else "llama-server"
+ENGINE_SUBDIR = "llama.cpp"
+PID_FILE = "llama-server.pid"
+# llama.cpp's media marker (mtmd_default_marker): one per image in the prompt text
+MEDIA_MARKER = "<__media__>"
+START_TIMEOUT_SECONDS = 300.0
+STOP_GRACE_SECONDS = 10.0
+PORT_ATTEMPTS = 5
+TAIL_LINES = 200
+GPU_LAYERS_ALL = 999
+# Environment for the child: only what it needs. LLAMA_* from the person's shell would
+# change its behavior (LLAMA_ARG_HOST=0.0.0.0 would open it to the network), HF_* could
+# make it download; both stay out.
+ENV_KEEP = {
+    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "LANG", "TZ",
+    "SYSTEMROOT", "SystemRoot", "WINDIR", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+    "PROGRAMDATA", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+    "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES",
+    "VK_ICD_FILENAMES", "XDG_RUNTIME_DIR",
+}
+_BIND_ERROR = re.compile(r"bind|address already in use|couldn't start|could not start server", re.I)
+_BUILD_DIR = re.compile(r"^b?(\d+)$")
+
+
+# ---- Finding files ----------------------------------------------------------------
+def _server_in(folder: Path) -> Path | None:
+    rels = (SERVER_NAME, f"bin/{SERVER_NAME}", f"build/bin/{SERVER_NAME}")
+    for rel in rels:
+        p = folder / rel
+        if p.is_file():
+            return p
+    try:
+        children = [c for c in sorted(folder.iterdir()) if c.is_dir()]
+    except OSError:
+        return None
+    for child in children:  # one level down, with the same layouts (release archives differ)
+        for rel in rels:
+            p = child / rel
+            if p.is_file():
+                return p
+    return None
+
+
+def find_llama_server(engine_root: Path, explicit: str | os.PathLike[str] | None = None) -> Path | None:
+    """Path of `llama-server`, or None.
+
+    Order: `explicit` (STUDIO_LLAMA_SERVER), then `<engine>/llama.cpp/current` (a symlink,
+    or a text file holding the version folder name, for Windows), then the newest
+    `<engine>/llama.cpp/<version>/` (b13368 > b9000). In a version folder the binary may
+    sit at the top, in `bin/` or `build/bin/`, or the same one sub folder down (as the
+    release archives unpack). A `llama-server` on PATH is not used on its own: set STUDIO_LLAMA_SERVER.
+    """
+    if explicit:
+        p = Path(explicit).expanduser()
+        return p if p.is_file() else None
+    root = Path(engine_root) / ENGINE_SUBDIR
+    if not root.is_dir():
+        return None
+    current = root / "current"
+    if current.is_symlink() or current.is_dir():
+        found = _server_in(current)
+        if found:
+            return found
+    elif current.is_file():
+        try:
+            name = current.read_text(encoding="utf-8").strip()
+        except OSError:
+            name = ""
+        if name and "/" not in name and "\\" not in name and name not in (".", ".."):
+            found = _server_in(root / name)
+            if found:
+                return found
+    versions: list[tuple[int, str, Path]] = []
+    try:
+        for child in root.iterdir():
+            if child.is_dir() and not child.is_symlink():
+                m = _BUILD_DIR.match(child.name)
+                versions.append((int(m.group(1)) if m else -1, child.name, child))
+    except OSError:
+        return None
+    for _, _, folder in sorted(versions, reverse=True):
+        found = _server_in(folder)
+        if found:
+            return found
+    return None
+
+
+def find_gguf(model_path: Path) -> tuple[Path | None, Path | None]:
+    """(model file, mmproj file) for a .gguf file or a folder with one.
+
+    In a folder: the largest `*.gguf` that is not an `mmproj*` file is the model (split
+    models: the first part `*-00001-of-000NN.gguf`); `mmproj*.gguf` is the vision projector.
+    """
+    p = Path(model_path).expanduser()
+    if p.is_file():
+        mm = None
+        try:
+            mm = next((c for c in sorted(p.parent.glob("mmproj*.gguf")) if c.is_file()), None)
+        except OSError:
+            pass
+        return p, mm
+    if not p.is_dir():
+        return None, None
+    try:
+        files = [c for c in p.iterdir() if c.is_file() and c.suffix.lower() == ".gguf"]
+    except OSError:
+        return None, None
+    mmproj = sorted(c for c in files if c.name.lower().startswith("mmproj"))
+    models = [c for c in files if not c.name.lower().startswith("mmproj")]
+    split = sorted(c for c in models if re.search(r"-00001-of-\d{5}\.gguf$", c.name))
+    if split:
+        return split[0], (mmproj[0] if mmproj else None)
+    models.sort(key=lambda c: c.stat().st_size, reverse=True)
+    return (models[0] if models else None), (mmproj[0] if mmproj else None)
+
+
+def free_port(host: str = HOST) -> int:
+    """A port that is free right now (the OS picks it). Another process may still grab it."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((host, 0))
+        return int(s.getsockname()[1])
+
+
+def child_env(binary: Path, api_key: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}
+    if sys.platform.startswith("linux"):
+        # Release archives ship libllama.so / libggml*.so next to the binary
+        libdir = str(binary.parent)
+        env["LD_LIBRARY_PATH"] = libdir + (os.pathsep + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    env["LLAMA_API_KEY"] = api_key
+    # Belt and braces next to --offline: no Hugging Face downloads, no telemetry
+    env["HF_HUB_OFFLINE"] = "1"
+    return env
+
+
+# ---- Process helpers ------------------------------------------------------------------
+def _alive_pid(pid: int) -> bool:
+    if pid <= 1:
+        return False
+    if sys.platform == "win32":
+        try:
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                                 timeout=5, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return str(pid) in out.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _ps(pid: int, field_name: str) -> str:
+    if sys.platform == "win32":
+        return ""
+    try:
+        out = subprocess.run(["ps", "-o", f"{field_name}=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip()
+
+
+# llama-server processes this Studio process started and has not stopped yet. kill_orphan()
+# never touches them: a second backend (model switch) shares the PID file with the live one.
+_OWN_PIDS: set[int] = set()
+_OWN_PIDS_LOCK = threading.Lock()
+
+
+def _terminate(proc: subprocess.Popen, grace: float = STOP_GRACE_SECONDS) -> None:
+    """SIGTERM to the process group, SIGKILL after `grace` seconds; waits for the end."""
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        proc.terminate()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            proc.terminate()
+    try:
+        proc.wait(grace)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    log.warning("llama-server (PID %s) did not stop within %.0f s, killing it", proc.pid, grace)
+    if sys.platform == "win32":
+        proc.kill()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        log.error("llama-server (PID %s) survived SIGKILL", proc.pid)
+
+
+class _PortTaken(Exception):
+    pass
+
+
+class LlamaCppBackend:
+    """`llama-server` as a child process. All calls except `close` run in one worker thread."""
+
+    backend_id = "llamacpp"
+    accepts_stop = True
+
+    def __init__(
+        self,
+        model_path: Path,
+        *,
+        server_bin: Path | None,
+        mmproj: Path | None | bool = True,
+        display_name: str | None = None,
+        ctx_size: int = CONTEXT_LIMIT,
+        gpu_layers: int = GPU_LAYERS_ALL,
+        extra_args: list[str] | None = None,
+        run_dir: Path | None = None,
+        start_timeout: float = START_TIMEOUT_SECONDS,
+        port_picker: Callable[[], int] = free_port,
+        stop_grace: float = STOP_GRACE_SECONDS,
+    ) -> None:
+        self.model_path = Path(model_path).expanduser()
+        self.server_bin = Path(server_bin).expanduser() if server_bin else None
+        # True: look for mmproj*.gguf next to the model; None/False: no vision; Path: this file
+        self._mmproj_setting = mmproj
+        self.display_name = display_name
+        self.ctx_size = int(ctx_size)
+        self.gpu_layers = int(gpu_layers)
+        self.extra_args = list(extra_args or [])
+        self.run_dir = Path(run_dir) if run_dir else None
+        self.start_timeout = float(start_timeout)
+        self.port_picker = port_picker
+        self.stop_grace = float(stop_grace)
+        self.proc: subprocess.Popen | None = None
+        self.port: int | None = None
+        self.mode: str | None = None
+        self._api_key = ""
+        self._client: httpx.Client | None = None
+        self._tail: deque[str] = deque(maxlen=TAIL_LINES)
+        self._reader: threading.Thread | None = None
+        self._lock = threading.RLock()
+        self._response: httpx.Response | None = None
+        self._loaded_mmproj: Path | None = None
+        self._closing = False
+        # Filled from /props after loading (for the UI and diagnostics)
+        self.props: dict[str, Any] = {}
+
+    # ---- Files ---------------------------------------------------------------
+    def model_file(self) -> Path | None:
+        return find_gguf(self.model_path)[0]
+
+    def mmproj_file(self) -> Path | None:
+        setting = self._mmproj_setting
+        if setting is True:
+            return find_gguf(self.model_path)[1]
+        if setting:
+            p = Path(setting).expanduser()  # type: ignore[arg-type]
+            return p if p.is_file() else None
+        return None
+
+    def vision_available(self) -> bool:
+        """Images only with a vision projector (mmproj); never needs a reload."""
+        return self.mmproj_file() is not None
+
+    @property
+    def images_in_text_mode(self) -> bool:
+        return self.vision_available()
+
+    # ---- Process -------------------------------------------------------------
+    def alive(self) -> bool:
+        proc = self.proc
+        return proc is not None and proc.poll() is None
+
+    def pids(self) -> list[int]:
+        proc = self.proc
+        return [proc.pid] if proc is not None and proc.poll() is None else []
+
+    def tail(self, n: int = 20) -> list[str]:
+        return list(self._tail)[-n:]
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{HOST}:{self.port}"
+
+    def command(self, model: Path, port: int, mmproj: Path | None) -> list[str]:
+        assert self.server_bin is not None
+        argv = [
+            str(self.server_bin),
+            "-m", str(model),
+            "--host", HOST,
+            "--port", str(port),
+            "-c", str(self.ctx_size),
+            "-ngl", str(self.gpu_layers),
+            "-np", "1",
+            "--jinja",
+            "--no-webui",
+            "--offline",
+        ]
+        if mmproj is not None:
+            argv += ["--mmproj", str(mmproj)]
+        return argv + self.extra_args
+
+    def load(self, vision: bool = False) -> None:
+        with self._lock:
+            if self._closing:
+                raise RuntimeError(msg("llm.not_loaded"))
+            if self.alive() and self._client is not None:
+                if vision and self._loaded_mmproj is None:
+                    raise RuntimeError(msg("llm.no_vision"))
+                return
+            self._cleanup()
+            model = self.model_file()
+            if model is None:
+                raise FileNotFoundError(msg("llm.llama.model_missing", path=self.model_path))
+            if self.server_bin is None or not self.server_bin.is_file():
+                raise FileNotFoundError(msg("llm.llama.server_missing", path=self.server_bin or ENGINE_SUBDIR))
+            mmproj = self.mmproj_file()
+            if vision and mmproj is None:
+                raise RuntimeError(msg("llm.no_vision"))
+            for attempt in range(PORT_ATTEMPTS):
+                port = self.port_picker()
+                try:
+                    self._start(model, port, mmproj)
+                except _PortTaken:
+                    log.info("Port %s was taken, trying another one (attempt %s)", port, attempt + 1)
+                    self._cleanup()
+                    continue
+                except BaseException:
+                    self._cleanup()
+                    raise
+                self.mode = "text"
+                self._loaded_mmproj = mmproj
+                return
+            raise RuntimeError(msg("llm.llama.port"))
+
+    def _start(self, model: Path, port: int, mmproj: Path | None) -> None:
+        assert self.server_bin is not None
+        self._api_key = secrets.token_urlsafe(32)
+        self._tail.clear()
+        argv = self.command(model, port, mmproj)
+        kwargs: dict[str, Any] = {}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+                subprocess, "CREATE_NO_WINDOW", 0
+            )
+        else:
+            kwargs["start_new_session"] = True
+        log.info("Starting llama-server on %s:%s with %s", HOST, port, model.name)
+        self.proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=child_env(self.server_bin, self._api_key),
+            cwd=str(self.server_bin.parent),
+            **kwargs,
+        )
+        self.port = port
+        with _OWN_PIDS_LOCK:
+            _OWN_PIDS.add(self.proc.pid)
+        self._record_pid(self.proc.pid)
+        self._reader = threading.Thread(target=self._read_output, args=(self.proc,), name="llama-server-log", daemon=True)
+        self._reader.start()
+        self._client = httpx.Client(
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {self._api_key}"},
+            timeout=httpx.Timeout(connect=5.0, read=None, write=60.0, pool=5.0),
+            trust_env=False,  # never through a proxy: it is our own child on loopback
+        )
+        self._wait_ready(model)
+
+    def _read_output(self, proc: subprocess.Popen) -> None:
+        stream = proc.stdout
+        if stream is None:
+            return
+        for raw in iter(stream.readline, b""):
+            line = raw.decode("utf-8", errors="replace").rstrip()
+            if line:
+                self._tail.append(line)
+                log.debug("llama-server: %s", line)
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+    def _wait_ready(self, model: Path) -> None:
+        assert self.proc is not None and self._client is not None
+        deadline = time.monotonic() + self.start_timeout
+        delay = 0.05
+        while True:
+            code = self.proc.poll()
+            if code is not None:
+                if self._reader is not None:
+                    self._reader.join(2)
+                detail = " ".join(self.tail(6))
+                if _BIND_ERROR.search(detail):
+                    raise _PortTaken(detail)
+                raise RuntimeError(msg("llm.llama.start_failed", code=code, detail=detail[-600:]).strip())
+            try:
+                r = self._client.get("/health", timeout=2.0)
+                if r.status_code == 200:
+                    if self._is_ours(model):
+                        return
+                    raise _PortTaken("another server answers on this port")
+            except httpx.TransportError:
+                pass
+            if time.monotonic() > deadline:
+                raise RuntimeError(msg("llm.llama.start_timeout", seconds=int(self.start_timeout)))
+            time.sleep(delay)
+            delay = min(delay * 1.5, 0.5)
+
+    def _is_ours(self, model: Path) -> bool:
+        """Our key works and /props names our model (not a foreign server on the port)."""
+        assert self._client is not None and self.proc is not None
+        try:
+            r = self._client.get("/props", timeout=5.0)
+        except httpx.TransportError:
+            return False
+        if r.status_code in (401, 403):
+            return False
+        if r.status_code != 200:
+            # Very old servers without /props: rely on our process being alive
+            return self.proc.poll() is None
+        try:
+            props = r.json()
+        except ValueError:
+            props = {}
+        self.props = props if isinstance(props, dict) else {}
+        reported = self.props.get("model_path")
+        if reported:
+            try:
+                same = Path(str(reported)).resolve() == model.resolve()
+            except OSError:
+                same = str(reported) == str(model)
+            if not same:
+                return False
+        return self.proc.poll() is None
+
+    def unload(self) -> None:
+        with self._lock:
+            self._cleanup()
+            self.mode = None
+
+    def close(self) -> None:
+        """Server shutdown: stop the child. Called from any thread, also while loading."""
+        self._closing = True
+        resp = self._response
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:  # noqa: BLE001
+                pass
+        proc = self.proc
+        if proc is not None:
+            # Without the lock: a load in progress sees the exit and gives up
+            _terminate(proc, self.stop_grace)
+        with self._lock:
+            self._cleanup()
+            self.mode = None
+
+    def _cleanup(self) -> None:
+        proc, self.proc = self.proc, None
+        client, self._client = self._client, None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if proc is not None:
+            _terminate(proc, self.stop_grace)
+            if self._reader is not None:
+                self._reader.join(2)
+            self._clear_pid(proc.pid)
+            with _OWN_PIDS_LOCK:
+                _OWN_PIDS.discard(proc.pid)
+        self._reader = None
+        self.port = None
+        self._loaded_mmproj = None
+        self.props = {}
+
+    # ---- PID file (orphans after a hard crash) ------------------------------
+    @property
+    def pid_file(self) -> Path | None:
+        return self.run_dir / PID_FILE if self.run_dir else None
+
+    def _record_pid(self, pid: int) -> None:
+        path = self.pid_file
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = {"pid": pid, "lstart": _ps(pid, "lstart"), "binary": SERVER_NAME}
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            log.exception("llama-server.pid could not be written")
+
+    def _clear_pid(self, pid: int) -> None:
+        path = self.pid_file
+        if path is None:
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(data, dict) and data.get("pid") == pid:
+            path.unlink(missing_ok=True)
+
+    def kill_orphan(self) -> bool:
+        """Stop a llama-server that survived a hard crash of Studio. True = stopped."""
+        path = self.pid_file
+        if path is None:
+            return False
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return False
+        except (OSError, ValueError):
+            path.unlink(missing_ok=True)
+            return False
+        pid = data.get("pid") if isinstance(data, dict) else None
+        with _OWN_PIDS_LOCK:
+            own = pid in _OWN_PIDS
+        if own:
+            return False  # a live server of this Studio (another backend), not an orphan
+        killed = False
+        if isinstance(pid, int) and _alive_pid(pid):
+            lstart = _ps(pid, "lstart")
+            comm = _ps(pid, "comm")
+            same = bool(data.get("lstart")) and lstart == data.get("lstart")
+            if not data.get("lstart") and sys.platform != "win32":
+                same = Path(comm).name == data.get("binary") if comm else False
+            if same:
+                log.warning("Stopping an orphaned llama-server (PID %s)", pid)
+                for sig, wait in ((signal.SIGTERM, self.stop_grace), (getattr(signal, "SIGKILL", signal.SIGTERM), 2.0)):
+                    try:
+                        if sys.platform == "win32":
+                            os.kill(pid, sig)
+                        else:
+                            os.killpg(pid, sig)
+                    except (ProcessLookupError, PermissionError, OSError):
+                        try:
+                            os.kill(pid, sig)
+                        except (ProcessLookupError, PermissionError, OSError):
+                            break
+                    end = time.monotonic() + wait
+                    while time.monotonic() < end and _alive_pid(pid):
+                        time.sleep(0.05)
+                    if not _alive_pid(pid):
+                        break
+                killed = not _alive_pid(pid)
+        path.unlink(missing_ok=True)
+        return killed
+
+    # ---- Prompt ----------------------------------------------------------------
+    def _require(self) -> httpx.Client:
+        client = self._client
+        if client is None or not self.alive():
+            raise RuntimeError(msg("llm.llama.crashed") if client is not None else msg("llm.not_loaded"))
+        return client
+
+    def render_prompt(
+        self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None
+    ) -> str:
+        client = self._require()
+        body: dict[str, Any] = {
+            "messages": [_template_message(m, MEDIA_MARKER if self._loaded_mmproj else None) for m in messages],
+            "add_generation_prompt": True,
+            "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
+        }
+        if tools:
+            body["tools"] = tools
+        try:
+            r = client.post("/apply-template", json=body, timeout=60.0)
+        except httpx.TransportError as exc:
+            raise RuntimeError(msg("llm.llama.crashed")) from exc
+        _raise_for(r)
+        prompt = r.json().get("prompt")
+        if not isinstance(prompt, str):
+            raise RuntimeError(msg("llm.llama.error", detail="apply-template returned no prompt"))
+        return prompt
+
+    # ---- Generation ------------------------------------------------------------------
+    def stream(
+        self,
+        prompt: str,
+        max_tokens: int,
+        *,
+        sampling: dict[str, float] | None = None,
+        cache: CacheUse | None = None,  # noqa: ARG002 - llama.cpp keeps its own prefix cache
+        images: list[str] | None = None,
+        stop: threading.Event | None = None,
+    ) -> Iterator[Chunk]:
+        client = self._require()
+        cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
+        payload: Any = prompt
+        if images:
+            if self._loaded_mmproj is None:
+                raise RuntimeError(msg("llm.no_vision"))
+            payload = {"prompt_string": prompt, "multimodal_data": [_b64(p) for p in images]}
+        body = {
+            "prompt": payload,
+            "n_predict": int(max_tokens),
+            "stream": True,
+            "cache_prompt": True,
+            "temperature": cfg["temp"],
+            "top_p": cfg["top_p"],
+            "top_k": int(cfg["top_k"]),
+            "min_p": 0.0,
+            "presence_penalty": float(cfg.get("presence_penalty") or 0.0),
+            "repeat_last_n": PRESENCE_CONTEXT,
+            "repeat_penalty": 1.0,
+            "timings_per_token": True,
+        }
+        started = time.monotonic()
+        done = threading.Event()
+        watcher: threading.Thread | None = None
+        try:
+            with client.stream("POST", "/completion", json=body) as resp:
+                self._response = resp
+                if stop is not None:
+                    watcher = threading.Thread(target=self._watch_stop, args=(stop, done, resp), daemon=True,
+                                               name="llama-stop")
+                    watcher.start()
+                if resp.status_code != 200:
+                    resp.read()
+                    _raise_for(resp)
+                n = 0
+                finished = False
+                for data in _sse_events(resp.iter_lines()):
+                    if "error" in data and not data.get("content"):
+                        raise RuntimeError(_error_text(data["error"]))
+                    text = str(data.get("content") or "")
+                    final = bool(data.get("stop"))
+                    if text:
+                        n += 1
+                    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+                    tokens = int(data.get("tokens_predicted") or timings.get("predicted_n") or n)
+                    prompt_tokens = int(data.get("tokens_evaluated") or (timings.get("prompt_n", 0) + timings.get("cache_n", 0)) or 0)
+                    tps = float(timings.get("predicted_per_second") or 0.0)
+                    if not tps and tokens:
+                        tps = tokens / max(time.monotonic() - started, 1e-6)
+                    finish = None
+                    if final:
+                        finished = True
+                        finish = "length" if data.get("stop_type") == "limit" else "stop"
+                    if text or final:
+                        yield Chunk(
+                            text=text, tokens=tokens, tps=tps, prompt_tokens=prompt_tokens, finish_reason=finish,
+                            context_tokens=(prompt_tokens + tokens) or None,
+                        )
+                    if final:
+                        break
+                if not finished and not (stop is not None and stop.is_set()):
+                    raise RuntimeError(msg("llm.llama.crashed"))
+        except Exception as exc:
+            if stop is not None and stop.is_set():
+                return  # Stop closed the stream: a normal end
+            if isinstance(exc, (httpx.TransportError, httpx.StreamError)):
+                raise RuntimeError(msg("llm.llama.crashed")) from exc
+            raise
+        finally:
+            done.set()
+            self._response = None
+
+    @staticmethod
+    def _watch_stop(stop: threading.Event, done: threading.Event, resp: httpx.Response) -> None:
+        while not done.is_set():
+            if stop.wait(0.1):
+                if not done.is_set():
+                    try:
+                        resp.close()  # llama-server cancels the task when the client goes away
+                    except Exception:  # noqa: BLE001
+                        pass
+                return
+
+
+# ---- Helpers -----------------------------------------------------------------------------
+def _template_message(m: dict[str, Any], marker: str | None) -> dict[str, Any]:
+    """Message for llama.cpp's OpenAI-style template input.
+
+    Tool-call arguments must be a JSON string there (Studio keeps a dict). Images become
+    media markers in front of the text; the files go to /completion in the same order.
+    """
+    content = m.get("content")
+    if content is None:
+        content = ""
+    n = len(m.get("images") or []) if m.get("role") == "user" else 0
+    if n and marker:
+        content = (marker + "\n") * n + str(content)
+    out: dict[str, Any] = {"role": m["role"], "content": content}
+    if m.get("tool_calls") and m["role"] == "assistant":
+        calls = []
+        for call in m["tool_calls"]:
+            call = dict(call)
+            fn = dict(call.get("function") or {})
+            if not isinstance(fn.get("arguments"), str):
+                fn["arguments"] = json.dumps(fn.get("arguments") or {}, ensure_ascii=False)
+            call["function"] = fn
+            call.setdefault("type", "function")
+            calls.append(call)
+        out["tool_calls"] = calls
+    if m.get("role") == "tool" and m.get("tool_call_id"):
+        out["tool_call_id"] = m["tool_call_id"]
+    return out
+
+
+def _b64(path: str) -> str:
+    return base64.b64encode(Path(path).read_bytes()).decode("ascii")
+
+
+def _sse_events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
+    """Server-sent events from llama-server: `data: {...}` lines (and `error: {...}`)."""
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith(":"):
+            continue
+        if line.startswith("data:"):
+            raw = line[5:].strip()
+        elif line.startswith("error:"):
+            raw = line[6:].strip()
+            try:
+                yield {"error": json.loads(raw)}
+            except ValueError:
+                yield {"error": raw}
+            continue
+        else:
+            continue
+        if raw == "[DONE]":
+            return
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            yield data
+
+
+def _error_text(err: Any) -> str:
+    if isinstance(err, dict):
+        inner = err.get("error", err)
+        if isinstance(inner, dict):
+            if inner.get("type") == "exceed_context_size_error":
+                return msg("llm.llama.context_full")
+            return msg("llm.llama.error", detail=str(inner.get("message") or inner)[:400])
+    return msg("llm.llama.error", detail=str(err)[:400])
+
+
+def _raise_for(r: httpx.Response) -> None:
+    if r.status_code == 200:
+        return
+    try:
+        data = r.json()
+    except ValueError:
+        data = {"message": r.text[:400] or f"HTTP {r.status_code}"}
+    raise RuntimeError(_error_text(data if isinstance(data, dict) and "error" in data else {"error": data}))

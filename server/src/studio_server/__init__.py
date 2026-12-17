@@ -1,13 +1,17 @@
-"""Studio – lokaler KI-Server (Chat mit MLX, Bilder über die lokale Bild-Engine)."""
+"""Cloudfree Studio: local AI server (chat with a local LLM, images via the local image engine)."""
 
 from __future__ import annotations
 
 import os
 import socket
 
-# Offline erzwingen, bevor irgendein Modul huggingface_hub/transformers lädt:
-# Diese Bibliotheken lesen die Variablen beim Import. Studio lädt Modelle nur
-# aus lokalen Ordnern und darf zur Laufzeit nie ins Internet.
+from . import i18n
+from .i18n import msg
+
+# Force offline mode before any module loads huggingface_hub/transformers: these
+# libraries read the variables at import. Studio loads models only from local
+# folders and never goes online at runtime, except for model downloads the person
+# starts explicitly in the model manager (plain HTTPS to the catalog hosts).
 OFFLINE_ENV = {
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
@@ -26,10 +30,10 @@ enforce_offline_env()
 
 
 def loopback_sockets(host: str, port: int) -> list[socket.socket]:
-    """Lauschende Sockets nur auf Loopback.
+    """Listening sockets on loopback only.
 
-    `127.0.0.1` (bzw. `localhost`): IPv4 und, falls möglich, zusätzlich `::1`,
-    damit http://localhost auch über IPv6 antwortet. `::1`: nur IPv6.
+    `127.0.0.1` (or `localhost`): IPv4 and, if possible, also `::1`, so that
+    http://localhost answers over IPv6 too. `::1`: IPv6 only.
     """
     targets: list[tuple[int, str]] = []
     if host in ("127.0.0.1", "localhost"):
@@ -51,14 +55,14 @@ def loopback_sockets(host: str, port: int) -> list[socket.socket]:
             s.close()
             if i == 0:
                 raise
-            continue  # ::1 ist eine Zugabe (z. B. IPv6 aus)
+            continue  # ::1 is a bonus (e.g. IPv6 off)
         sockets.append(s)
         if port == 0:
             port = s.getsockname()[1]
     return sockets
 
 
-# Für die ganze Laufzeit gehaltene Sperre (daten/studio.lock); nie schließen
+# Lock held for the whole run time (data/studio.lock); never close it
 _INSTANCE_LOCK: int | None = None
 
 
@@ -67,12 +71,12 @@ class AlreadyRunning(Exception):
 
 
 def acquire_instance_lock(lock_file) -> int:
-    """Exklusive Sperre pro STUDIO_HOME (flock auf daten/studio.lock).
+    """Exclusive lock per STUDIO_HOME (flock on data/studio.lock).
 
-    Ein zweites Studio mit demselben Datenordner (auch auf einem anderen Port)
-    würde beim Start die Bild-Engine des ersten beenden, dessen Arbeitsordner
-    leeren und dessen halbe Antworten als abgebrochen markieren. Die Sperre hält,
-    solange der Prozess lebt, und fällt mit ihm (auch bei kill -9).
+    A second Studio with the same data folder (even on another port) would, at
+    start, stop the image engine of the first one, empty its work folder and mark
+    its half-written answers as interrupted. The lock holds as long as the process
+    lives and goes away with it (also on kill -9).
     """
     import fcntl
     from pathlib import Path
@@ -95,10 +99,10 @@ def acquire_instance_lock(lock_file) -> int:
 
 
 def port_answers(port: int, timeout: float = 0.5) -> bool:
-    """Nimmt schon jemand auf 127.0.0.1/::1:<port> Verbindungen an?
+    """Does someone already accept connections on 127.0.0.1/::1:<port>?
 
-    Nötig, weil macOS mit SO_REUSEADDR ein 127.0.0.1-Bind neben einem fremden
-    0.0.0.0-Bind erlaubt (z. B. ein altes Studio, das noch im Heimnetz lauscht).
+    Needed because macOS with SO_REUSEADDR allows a 127.0.0.1 bind next to a
+    foreign 0.0.0.0 bind (e.g. an old Studio still listening on the home network).
     """
     if port <= 0:
         return False
@@ -112,10 +116,10 @@ def port_answers(port: int, timeout: float = 0.5) -> bool:
 
 
 def _hangup_as_terminate() -> None:
-    """SIGHUP (Terminalfenster geschlossen) wie SIGTERM behandeln.
+    """Treat SIGHUP (terminal window closed) like SIGTERM.
 
-    uvicorn fängt nur SIGINT und SIGTERM. Ohne das endet Python bei SIGHUP sofort,
-    ohne Aufräumen, und eine laufende Bild-Engine rechnet verwaist weiter.
+    uvicorn only catches SIGINT and SIGTERM. Without this, Python ends at once on
+    SIGHUP without cleaning up, and a running image engine keeps computing orphaned.
     """
     import os
     import signal
@@ -129,6 +133,48 @@ def _hangup_as_terminate() -> None:
         pass
 
 
+i18n.register({
+    "startup.error": {"en": "Error: {detail}", "de": "Fehler: {detail}"},
+    "startup.already_running": {
+        "en": "Error: Cloudfree Studio is already running with this data folder{pid}. Quit the other one first.",
+        "de": "Fehler: Cloudfree Studio läuft schon mit diesem Datenordner{pid}. Erst das andere beenden.",
+    },
+    "startup.pid": {"en": " (PID {pid})", "de": " (PID {pid})"},
+    "startup.lock_failed": {
+        "en": "Error: Could not create the lock file in {folder} ({reason}).",
+        "de": "Fehler: Sperrdatei in {folder} ließ sich nicht anlegen ({reason}).",
+    },
+    "startup.port_answers": {
+        "en": "Error: A server already answers on port {port} (is Cloudfree Studio still running?). Quit it first.",
+        "de": "Fehler: Auf Port {port} antwortet schon ein Server (läuft Cloudfree Studio noch?). Erst beenden.",
+    },
+    "startup.port_busy": {
+        "en": "Error: Port {port} on {host} is not free ({reason}).",
+        "de": "Fehler: Port {port} auf {host} ist nicht frei ({reason}).",
+    },
+    "startup.running": {"en": "  Cloudfree Studio is running.", "de": "  Cloudfree Studio läuft."},
+    "startup.address": {
+        "en": "  Address:      http://localhost:{port}  (this computer only)",
+        "de": "  Adresse:      http://localhost:{port}  (nur auf diesem Computer)",
+    },
+    "startup.images": {"en": "  Images:       {path}", "de": "  Bilder:       {path}"},
+    "startup.log_file": {"en": "  Log file:     {path}", "de": "  Logdatei:     {path}"},
+    "startup.engine_ready": {
+        "en": "  Image engine: {label} {version}: ready, offline",
+        "de": "  Bild-Engine:  {label} {version}: bereit, offline",
+    },
+    "startup.engine_not_ready": {
+        "en": "  Image engine: {label}: NOT ready – {detail}",
+        "de": "  Bild-Engine:  {label}: NICHT bereit – {detail}",
+    },
+    "startup.engine_not_ready_hint": {
+        "en": "                Chat works; image jobs wait until the engine is ready.",
+        "de": "                Chat funktioniert, Bildaufträge warten, bis die Engine bereit ist.",
+    },
+    "startup.stopped": {"en": "\n  Cloudfree Studio stopped.", "de": "\n  Cloudfree Studio beendet."},
+})
+
+
 def main() -> None:
     import logging
     import sys
@@ -137,60 +183,70 @@ def main() -> None:
 
     from .app import create_app
     from .config import load_settings
-    from .protokoll import reattach_uvicorn, setup_logging
+    from .preferences import read_language
+    from .logs import reattach_uvicorn, setup_logging
     from .security import BindError, check_bind_host
 
     settings = load_settings()
+    # Terminal output follows the stored UI language (English until the person picks German)
+    lang = read_language(settings.settings_file)
+    i18n.set_fallback(lambda: lang)
     try:
         host = check_bind_host(settings.host)
     except BindError as exc:
-        print(f"Fehler: {exc}", file=sys.stderr)
+        print(msg("startup.error", detail=exc), file=sys.stderr)
         raise SystemExit(2) from None
     port = settings.port
-    # Nur ein Studio pro Datenordner: vor create_app, denn dessen Aufräumen
-    # (verwaiste Engine beenden, Arbeitsordner leeren) träfe sonst das laufende.
+    # Only one Studio per data folder: before create_app, whose cleanup (stop an
+    # orphaned engine, empty the work folder) would otherwise hit the running one.
     global _INSTANCE_LOCK
     try:
-        _INSTANCE_LOCK = acquire_instance_lock(settings.daten_dir / "studio.lock")
+        _INSTANCE_LOCK = acquire_instance_lock(settings.lock_file)
     except AlreadyRunning as exc:
-        pid = f" (PID {exc})" if str(exc).isdigit() else ""
-        print(f"Fehler: Cloudfree Studio läuft schon mit diesem Datenordner{pid}. Erst das andere beenden.", file=sys.stderr)
+        pid = msg("startup.pid", pid=exc) if str(exc).isdigit() else ""
+        print(msg("startup.already_running", pid=pid), file=sys.stderr)
         raise SystemExit(1) from None
     except OSError as exc:
-        print(f"Fehler: Sperrdatei in {settings.daten_dir} ließ sich nicht anlegen ({exc.strerror}).", file=sys.stderr)
+        print(msg("startup.lock_failed", folder=settings.data_dir, reason=exc.strerror), file=sys.stderr)
         raise SystemExit(1) from None
     if port_answers(port):
-        print(f"Fehler: Auf Port {port} antwortet schon ein Server (läuft Cloudfree Studio noch?). Erst beenden.",
-              file=sys.stderr)
+        print(msg("startup.port_answers", port=port), file=sys.stderr)
         raise SystemExit(1)
     try:
         sockets = loopback_sockets(host, port)
     except OSError as exc:
-        print(f"Fehler: Port {port} auf {host} ist nicht frei ({exc.strerror}).", file=sys.stderr)
+        print(msg("startup.port_busy", port=port, host=host, reason=exc.strerror), file=sys.stderr)
         raise SystemExit(1) from None
-    if port == 0:  # Tests: der tatsächlich vergebene Port gilt auch für die Host-Prüfung
+    if port == 0:  # tests: the port actually assigned also applies to the host check
         import dataclasses
 
         port = sockets[0].getsockname()[1]
         settings = dataclasses.replace(settings, port=port)
 
-    # Rotierende Logdatei daten/logs/studio.log (ohne Geheimnisse, ohne Prompts)
+    # Rotating log file data/logs/studio.log (no secrets, no prompts)
     log_file = setup_logging(settings.logs_dir)
     app = create_app(settings)
     studio = app.state.studio
 
     print(flush=True)
-    print("  Cloudfree Studio läuft.")
-    print(f"  Adresse:      http://localhost:{port}  (nur auf diesem Mac)")
-    print(f"  Bilder:       {settings.bilder_dir}")
+    print(msg("startup.running"))
+    print(msg("startup.address", port=port))
+    print(msg("startup.images", path=settings.images_dir))
     if log_file is not None:
-        print(f"  Logdatei:     {log_file}")
+        print(msg("startup.log_file", path=log_file))
     status = studio.jobs.engine_status
     if status.ready:
-        print(f"  Bild-Engine:  {studio.engine.label} {studio.engine.version}: bereit, offline")
+        print(msg("startup.engine_ready", label=studio.engine.label, version=studio.engine.version))
     else:
-        print(f"  Bild-Engine:  {studio.engine.label}: NICHT bereit – {status.detail}")
-        print("                Chat funktioniert, Bildaufträge warten, bis die Engine bereit ist.")
+        # status.detail starts with "Image engine not ready – "; the line already says NOT ready.
+        detail = status.detail or ""
+        for lang in ("en", "de"):
+            prefix = msg("engine.not_ready_prefix", lang)
+            if detail.startswith(prefix):
+                detail = detail[len(prefix):]
+                break
+        print(msg("startup.engine_not_ready", label=studio.engine.label, detail=detail))
+        print(msg("startup.engine_not_ready_hint"))
     print(flush=True)
 
     _hangup_as_terminate()
@@ -201,18 +257,20 @@ def main() -> None:
         log_level="warning",
         access_log=False,
         timeout_graceful_shutdown=3,
-        # Kein Reverse-Proxy davor: X-Forwarded-* nie übernehmen.
+        # No reverse proxy in front: never trust X-Forwarded-*.
         proxy_headers=False,
         forwarded_allow_ips="",
     )
-    # uvicorn setzt die Handler seiner Logger in Config neu: Datei und Fehlerliste danach anhängen
+    # uvicorn resets the handlers of its loggers in Config: attach file and error ring afterwards
     reattach_uvicorn()
-    logging.getLogger("studio").info("Cloudfree Studio gestartet (Port %s, Bild-Engine %s)", port, studio.engine.version)
+    logging.getLogger("studio").info(
+        "Cloudfree Studio started (port %s, layout %s, image engine %s)", port, settings.layout, studio.engine.version
+    )
     try:
         uvicorn.Server(config).run(sockets=sockets)
     except KeyboardInterrupt:
-        # uvicorn fährt bei Ctrl+C erst sauber herunter und löst das Signal danach erneut
-        # aus; das ist ein normales Ende, kein Fehler – also ohne Traceback beenden.
+        # On Ctrl+C uvicorn first shuts down cleanly and then raises the signal again;
+        # that is a normal end, not an error, so exit without a traceback.
         pass
-    logging.getLogger("studio").info("Cloudfree Studio beendet")
-    print("\n  Cloudfree Studio beendet.", flush=True)
+    logging.getLogger("studio").info("Cloudfree Studio stopped")
+    print(msg("startup.stopped"), flush=True)

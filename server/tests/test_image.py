@@ -1,0 +1,504 @@
+"""Image package (2026-12-16): final as refinement, variants, formats, upscaling,
+PNG metadata, favorites and search, Trash, templates, characters, editing and retouching.
+
+Everything with the fake engine (conftest.FAKE_ENGINE); no real model.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import ExifTags, Image
+
+from studio_server import image_tools
+from studio_server.engine import SIZES, UPSCALERS, RunOptions, build_argv, offline_violation
+from studio_server.images import ImageStore
+
+from conftest import wait_for
+
+
+# ---- Helpers -------------------------------------------------------------------
+def job_state(client, job_id):
+    return client.get(f"/api/jobs/{job_id}").json()["state"]
+
+
+def run_job(client, payload):
+    r = client.post("/api/jobs", json=payload)
+    assert r.status_code == 201, r.text
+    job = r.json()
+    wait_for(lambda: job_state(client, job["id"]) in ("fertig", "fehler"))
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    assert done["state"] == "fertig", done.get("error")
+    return done
+
+
+def draft(client, prompt="a watchmaker in his workshop", seed=42, **kw):
+    return run_job(client, {"prompt": prompt, "preset": "entwurf", "width": 1216, "height": 896, "seed": seed, **kw})
+
+
+def png_bytes(size=(64, 64), color=(10, 120, 200), mode="RGB") -> bytes:
+    buf = io.BytesIO()
+    Image.new(mode, size, color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def jpeg_with_gps(size=(300, 200)) -> bytes:
+    im = Image.new("RGB", size, (200, 10, 10))
+    exif = Image.Exif()
+    exif[0x0112] = 6  # taken rotated by 90°
+    exif[ExifTags.Base.GPSInfo] = {1: "N", 2: (52.0, 31.0, 12.0), 3: "E", 4: (13.0, 24.0, 0.0)}
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", exif=exif)
+    return buf.getvalue()
+
+
+def upload(client, data: bytes, name="foto.jpg", zweck="foto"):
+    return client.post(f"/api/vorlagen?name={name}&zweck={zweck}", content=data,
+                       headers={"Content-Type": "application/octet-stream"})
+
+
+def install_upscaler(fake_engine, factor=2):
+    (fake_engine.models_dir / UPSCALERS[factor]).write_bytes(b"\0" * 2_000_000)
+
+
+# ---- PNG metadata and file names ------------------------------------------------
+def test_png_text_roundtrip_keeps_pixels():
+    data = png_bytes((32, 16))
+    tagged = image_tools.add_png_text(data, {"Description": "Ein Café – ünïcode", "parameters": "x\nSeed: 4"})
+    texts = image_tools.read_png_text(tagged)
+    assert texts["Description"] == "Ein Café – ünïcode" and "Seed: 4" in texts["parameters"]
+    stripped = image_tools.strip_png_metadata(tagged)
+    assert image_tools.read_png_text(stripped) == {}
+    idat = lambda d: b"".join(b for k, b in image_tools.png_chunks(d) if k == b"IDAT")  # noqa: E731
+    assert idat(stripped) == idat(data)
+    with Image.open(io.BytesIO(tagged)) as im:
+        assert im.size == (32, 16)
+
+
+def test_download_name_is_speaking():
+    meta = {"sheet": "B-0012", "preset": "final", "prompt": "A watchmaker in his workshop, warm light"}
+    assert image_tools.download_name(meta) == "B-0012_final_watchmaker-his.png"
+    assert image_tools.download_name({"sheet": "B-1", "preset": "entwurf", "prompt": "Über die Brücke"}) == \
+        "B-1_entwurf_ueber-bruecke.png"
+    assert image_tools.download_name({"sheet": "B-2", "art": "hochskalieren", "upscale": 4, "prompt": ""}) == \
+        "B-2_x4_bild.png"
+
+
+# ---- Formate -----------------------------------------------------------------
+def test_new_formats_are_allowed_and_multiples_of_64(client):
+    for name in ("vier-fuenf", "drei-zwei", "zwei-drei", "kino", "iphone"):
+        w, h = SIZES[name]
+        assert w % 64 == 0 and h % 64 == 0 and 0.9e6 < w * h < 1.25e6
+        r = client.post("/api/jobs", json={"prompt": "x", "width": w, "height": h})
+        assert r.status_code == 201, (name, r.text)
+    bad = client.post("/api/jobs", json={"prompt": "x", "width": 1000, "height": 1000})
+    assert bad.status_code == 422 and "960×1216" in bad.json()["detail"]
+    sizes = {s["id"] for s in client.get("/api/presets").json()["sizes"]}
+    assert {"kino", "iphone", "vier-fuenf"} <= sizes
+
+
+# ---- Final as refinement ------------------------------------------------------
+def test_final_refines_the_draft_with_same_size_and_reads_real_steps(client, fake_engine):
+    d = draft(client)
+    final = client.post(f"/api/jobs/{d['id']}/final", json={"strength": 0.4}).json()
+    assert final["art"] == "verfeinern" and final["strength"] == 0.4 and final["steps"] == 24
+    assert final["source_thumb_url"] and final["source_sheet"] == d["sheet"]
+    wait_for(lambda: job_state(client, final["id"]) == "fertig")
+    call = fake_engine.calls[-1]
+    assert call["image_sizes"] == [[1216, 896]] and call["image_modes"] == ["RGB"]
+    assert call["strength"] == 0.4
+    done = client.get(f"/api/jobs/{final['id']}").json()
+    image = client.get(f"/api/images/{done['image_id']}").json()
+    assert image["art"] == "verfeinern" and image["steps"] == 24 and image["steps_sampled"] == 6
+    assert image["model_name"] == "Qwen Image 2.1" and image["source_image_id"] == d["image_id"]
+    # pair: the final knows its draft, the draft its final
+    assert image["draft"]["id"] == d["image_id"]
+    assert client.get(f"/api/images/{d['image_id']}").json()["final_id"] == image["id"]
+    stacked = client.get("/api/images?stapeln=true").json()
+    assert [i["id"] for i in stacked["items"]] == [image["id"]] and stacked["total_all"] == 2
+    assert len(client.get("/api/images").json()["items"]) == 2
+    counts = stacked["counts"]
+    assert counts["alle"] == 2 and counts["gestapelt"] == 1  # header and sidebar like the grid
+
+
+def test_refine_strength_range_and_frei_option(client):
+    d = draft(client)
+    r = client.post(f"/api/jobs/{d['id']}/final", json={"strength": 0.9})
+    assert r.status_code == 422 and "0,35" in r.json()["detail"]
+    frei = client.post(f"/api/jobs/{d['id']}/final", json={"art": "text"}).json()
+    assert frei["art"] == "text" and frei["steps"] == 40 and frei["expected_seconds"] == 257
+    # also directly through /api/jobs (like "As final" in the viewer)
+    direct = client.post("/api/jobs", json={"prompt": "x", "preset": "final", "art": "verfeinern",
+                                            "source_image_id": d["image_id"], "strength": 0.7}).json()
+    assert direct["width"] == 1216 and direct["seed"] == 42 and direct["parent_id"] == d["id"]
+
+
+def test_running_refine_progress_uses_cli_step_count(settings, make_app, fake_engine):
+    fake_engine.configure(hold_at=2)
+    with TestClient(make_app(), base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+        fake_engine.configure(hold_at=None)
+        d = draft(c)
+        fake_engine.reset_gate()
+        fake_engine.configure(hold_at=2)
+        final = c.post(f"/api/jobs/{d['id']}/final").json()
+        wait_for(lambda: fake_engine.holding)
+        view = wait_for(lambda: (v := c.get(f"/api/jobs/{final['id']}").json()) and v.get("step") == 2 and v)
+        # Config 24 steps, the CLI reports "Sampling... k / 10"
+        assert view["steps"] == 10 and view["source_thumb_url"]
+        fake_engine.configure(hold_at=None)
+        fake_engine.release()
+        wait_for(lambda: job_state(c, final["id"]) == "fertig")
+
+
+# ---- Variants -----------------------------------------------------------------
+def test_variants_are_four_single_jobs_with_consecutive_seeds(client, fake_engine):
+    r = client.post("/api/jobs/varianten", json={"prompt": "a lighthouse", "seed": 4294967294, "anzahl": 4})
+    assert r.status_code == 201
+    body = r.json()
+    jobs = body["jobs"]
+    assert [j["seed"] for j in jobs] == [4294967294, 4294967295, 0, 1]
+    assert {j["group"] for j in jobs} == {body["group"]} and [j["group_index"] for j in jobs] == [1, 2, 3, 4]
+    assert len({j["sheet"] for j in jobs}) == 4
+    for j in jobs:
+        wait_for(lambda j=j: job_state(client, j["id"]) == "fertig")
+    # every run on its own with batchCount 1 (the CLI ignores batchCount, lab d)
+    assert all(json.loads(c["argv"][c["argv"].index("--config-json") + 1])["batchCount"] == 1
+               for c in fake_engine.calls)
+    group = client.get(f"/api/images?gruppe={body['group']}").json()
+    assert group["total"] == 4 and {i["group_size"] for i in group["items"]} == {4}
+    assert client.post("/api/jobs/varianten", json={"prompt": "x", "anzahl": 5}).status_code == 422
+
+
+# ---- PNG metadata and download ------------------------------------------------------
+def test_saved_png_has_metadata_and_download_can_strip_it(client, settings):
+    d = draft(client, prompt="Uhrmacher in der Werkstatt")
+    image = client.get(f"/api/images/{d['image_id']}").json()
+    stored = (settings.bilder_dir / image["file"]).read_bytes()
+    texts = image_tools.read_png_text(stored)
+    assert texts["Description"] == "Uhrmacher in der Werkstatt"
+    assert "Seed: 42" in texts["parameters"] and "Steps: 8" in texts["parameters"]
+    assert "Qwen Image 2.1 Turbo" in texts["parameters"] and str(settings.home) not in stored.decode("latin-1")
+    with_meta = client.get(f"/api/images/{image['id']}/download")
+    assert with_meta.status_code == 200
+    assert 'filename="B-0001_entwurf_uhrmacher-werkstatt.png"' in with_meta.headers["content-disposition"]
+    assert image_tools.read_png_text(with_meta.content)["Description"] == "Uhrmacher in der Werkstatt"
+    plain = client.get(f"/api/images/{image['id']}/download?metadaten=false")
+    assert image_tools.read_png_text(plain.content) == {}
+    assert "_ohne-metadaten.png" in plain.headers["content-disposition"]
+    with Image.open(io.BytesIO(plain.content)) as a, Image.open(io.BytesIO(stored)) as b:
+        assert a.tobytes() == b.tobytes()
+
+
+def test_download_adds_metadata_to_older_images(tmp_path):
+    store = ImageStore(tmp_path / "bilder", tmp_path / "papierkorb", tmp_path / "vorschau")
+    rec = store.save(png_bytes(), {"prompt": "old", "preset": "entwurf", "width": 64, "height": 64, "seed": 3}, "B-0007")
+    data = (store.dir / rec["file"]).read_bytes()
+    assert image_tools.read_png_text(data) == {}
+    added = image_tools.add_png_text(data, image_tools.metadata_items(rec))
+    assert image_tools.read_png_text(added)["Title"] == "B-0007"
+
+
+# ---- Favorites, stars, search, filters ----------------------------------------------------
+def make_store(tmp_path, n=5):
+    store = ImageStore(tmp_path / "bilder", tmp_path / "papierkorb", tmp_path / "vorschau")
+    prompts = ["Brücke im Nebel", "a fox", "Café Luna sign", "a red fox at night", "Leuchtturm"]
+    out = []
+    for i in range(n):
+        out.append(store.save(png_bytes(), {"prompt": prompts[i % len(prompts)], "preset": "final" if i % 2 else "entwurf",
+                                             "width": 64, "height": 64, "seed": i}, f"B-{i + 1:04d}"))
+        time.sleep(0.002)
+    return store, out
+
+
+def test_filters_and_search_work_across_pages(tmp_path):
+    store, recs = make_store(tmp_path)
+    # force different IDs (same second)
+    ids = [r["id"] for r in recs]
+    assert len(set(ids)) == 5
+    store.update(ids[1], favorit=True)
+    store.update(ids[3], favorit=True, sterne=4)
+    page = store.list(limit=1, favorit=True)
+    assert page["total"] == 2 and len(page["items"]) == 1 and page["next_cursor"]
+    page2 = store.list(cursor=page["next_cursor"], limit=1, favorit=True)
+    assert {page["items"][0]["id"], page2["items"][0]["id"]} == {ids[1], ids[3]} and page2["next_cursor"] is None
+    assert store.list(q="FOX")["total"] == 2
+    assert store.list(q="brucke")["total"] == 1  # found without the umlaut
+    assert store.list(q="fox night")["total"] == 1
+    assert store.list(preset="final")["total"] == 2
+    assert store.list(sterne=3)["total"] == 1
+    assert store.counts() == {"alle": 5, "gestapelt": 5, "entwurf": 3, "final": 2, "favoriten": 2, "papierkorb": 0}
+    # the favorite is in the .json
+    raw = json.loads((store.dir / f"{ids[3]}.json").read_text())
+    assert raw["favorit"] is True and raw["sterne"] == 4 and "url" not in raw
+
+
+def test_patch_image_via_api(client):
+    d = draft(client)
+    r = client.patch(f"/api/images/{d['image_id']}", json={"favorit": True, "sterne": 5})
+    assert r.status_code == 200 and r.json()["favorit"] is True and r.json()["sterne"] == 5
+    assert client.patch(f"/api/images/{d['image_id']}", json={"sterne": 6}).status_code == 422
+    assert client.patch("/api/images/gibtsnicht", json={"favorit": True}).status_code == 404
+    listing = client.get("/api/images?favorit=true").json()
+    assert listing["total"] == 1 and listing["counts"]["favoriten"] == 1
+
+
+# ---- Trash -------------------------------------------------------------------
+def test_trash_lists_and_restores_under_the_same_id(client, settings):
+    d = draft(client)
+    image = client.get(f"/api/images/{d['image_id']}").json()
+    client.patch(f"/api/images/{image['id']}", json={"favorit": True})
+    assert client.delete(f"/api/images/{image['id']}").status_code == 204
+    trash = client.get("/api/papierkorb").json()["items"]
+    assert len(trash) == 1 and trash[0]["image_id"] == image["id"] and trash[0]["trashed_at"]
+    assert client.get(trash[0]["thumb_url"]).status_code == 200
+    assert client.get(trash[0]["url"]).status_code == 200
+    assert client.get("/api/images").json()["counts"]["papierkorb"] == 1
+    back = client.post(f"/api/papierkorb/{trash[0]['id']}/wiederherstellen")
+    assert back.status_code == 200
+    restored = back.json()
+    assert restored["id"] == image["id"] and restored["favorit"] is True
+    assert client.get("/api/papierkorb").json()["items"] == []
+    assert client.get(restored["url"]).status_code == 200
+    assert client.post(f"/api/papierkorb/{trash[0]['id']}/wiederherstellen").status_code == 404
+    assert "trashed_at" not in json.loads((settings.bilder_dir / f"{image['id']}.json").read_text())
+
+
+def test_restore_by_old_image_id_after_a_name_clash(tmp_path):
+    store, recs = make_store(tmp_path, 1)
+    rec = recs[0]
+    store.trash.mkdir(parents=True, exist_ok=True)
+    (store.trash / f"{rec['id']}.json").write_text("{}")  # name clash: the entry becomes <id>-2
+    (store.trash / rec["file"]).write_bytes(b"alt")
+    assert store.delete(rec["id"])
+    restored = store.restore(rec["id"])
+    assert restored is not None and restored["id"] == rec["id"]
+    with Image.open(store.dir / restored["file"]) as im:
+        assert im.size == (64, 64)
+
+
+def test_trash_restore_of_old_entries_without_trash_file(tmp_path):
+    store, recs = make_store(tmp_path, 1)
+    rec = recs[0]
+    store.trash.mkdir(parents=True, exist_ok=True)
+    # this is how the Trash looked before 12-16: file and .json simply moved
+    os.replace(store.dir / rec["file"], store.trash / rec["file"])
+    os.replace(store.dir / f"{rec['id']}.json", store.trash / f"{rec['id']}.json")
+    assert [e["id"] for e in store.trash_list()] == [rec["id"]]
+    assert store.restore(rec["id"])["id"] == rec["id"]
+    assert store.get(rec["id"]) is not None
+
+
+# ---- Templates (own photos) ---------------------------------------------------------
+def test_photo_upload_strips_exif_and_gps_and_rotates(client, settings):
+    r = upload(client, jpeg_with_gps())
+    assert r.status_code == 201, r.text
+    meta = r.json()
+    assert (meta["width"], meta["height"]) == (200, 300)  # rotated according to EXIF
+    stored = settings.daten_dir / "vorlagen" / f"{meta['id']}.png"
+    assert oct(stored.stat().st_mode & 0o777) == "0o600"
+    assert oct((settings.daten_dir / "vorlagen").stat().st_mode & 0o777) == "0o700"
+    data = stored.read_bytes()
+    with Image.open(io.BytesIO(data)) as im:
+        assert not im.getexif() and "exif" not in im.info
+    assert b"GPS" not in data and image_tools.read_png_text(data) == {}
+    assert client.get(meta["url"]).status_code == 200
+
+
+def test_heic_photo_is_accepted(client):
+    import pillow_heif
+
+    buf = io.BytesIO()
+    pillow_heif.from_pillow(Image.new("RGB", (320, 240), (0, 200, 0))).save(buf, quality=80)
+    r = upload(client, buf.getvalue(), name="IMG_0001.HEIC")
+    assert r.status_code == 201, r.text
+    assert (r.json()["width"], r.json()["height"]) == (320, 240)
+
+
+def test_bad_uploads_are_refused_in_german(client):
+    assert upload(client, b"not an image").status_code == 422
+    assert upload(client, png_bytes((16, 16))).json()["detail"].startswith("Das Bild ist zu klein")
+    assert upload(client, b"x", zweck="unsinn").status_code == 422
+
+
+def test_photo_as_canvas_and_as_reference(client, fake_engine):
+    v = upload(client, jpeg_with_gps((900, 600))).json()
+    run_job(client, {"prompt": "as an oil painting", "preset": "entwurf", "width": 1216, "height": 896,
+                     "vorlage": {"id": v["id"], "rolle": "ausgang", "staerke": 0.9}})
+    call = fake_engine.calls[-1]
+    assert call["image_sizes"] == [[1216, 896]] and call["strength"] == 0.9
+    # reference: a different aspect ratio than the output, otherwise it would become canvas
+    run_job(client, {"prompt": "a man in a café", "preset": "entwurf", "width": 1024, "height": 1024,
+                     "vorlage": {"id": v["id"], "rolle": "referenz"}})
+    call = fake_engine.calls[-1]
+    assert call["image_sizes"] == [[768, 1024]] and call["strength"] == 1.0
+    bad = client.post("/api/jobs", json={"prompt": "x", "vorlage": {"id": v["id"], "rolle": "ausgang", "staerke": 0.1}})
+    assert bad.status_code == 422
+    gone = client.post("/api/jobs", json={"prompt": "x", "vorlage": {"id": "v-0000000000000000"}})
+    assert gone.status_code == 422
+
+
+def test_unused_templates_are_pruned_after_a_day(client, settings):
+    studio = client.app.state.studio
+    a = upload(client, jpeg_with_gps()).json()
+    b = upload(client, jpeg_with_gps()).json()
+    studio.figuren.create({"name": "Mia", "vorlage_id": b["id"]})
+    removed = studio.prune_vorlagen(now=time.time() + 2 * 24 * 3600)
+    assert removed == 1
+    assert studio.vorlagen.get(a["id"]) is None and studio.vorlagen.get(b["id"]) is not None
+
+
+# ---- Characters ----------------------------------------------------------------------
+def test_figures_expand_in_prompt_and_add_their_reference(client, fake_engine):
+    v = upload(client, jpeg_with_gps((800, 800))).json()
+    r = client.post("/api/figuren", json={"name": "Mia", "beschreibung": "a woman with red curly hair", "vorlage_id": v["id"]})
+    assert r.status_code == 201
+    assert client.post("/api/figuren", json={"name": "mia"}).status_code == 409
+    assert client.post("/api/figuren", json={"name": "zwei Wörter"}).status_code == 422
+    done = run_job(client, {"prompt": "@Mia reads in a café, @Unbekannt waves", "preset": "entwurf",
+                            "width": 1216, "height": 896})
+    call = fake_engine.calls[-1]
+    assert call["prompt"] == "Mia (a woman with red curly hair) reads in a café, @Unbekannt waves"
+    assert call["image_sizes"] == [[1024, 1024]]
+    image = client.get(f"/api/images/{done['image_id']}").json()
+    assert image["figuren"] == ["Mia"]
+    client.post("/api/figuren", json={"name": "Tom"})
+    client.post("/api/figuren", json={"name": "Ole"})
+    three = client.post("/api/jobs", json={"prompt": "@Mia @Tom @Ole"})
+    assert three.status_code == 422
+    listing = client.get("/api/figuren").json()["figuren"]
+    assert [f["name"] for f in listing] == ["Mia", "Tom", "Ole"] and listing[0]["bild_url"]
+    assert client.delete(f"/api/vorlagen/{v['id']}").status_code == 409
+
+
+# ---- Editing and retouching ---------------------------------------------------------
+def test_edit_by_instruction_uses_turbo_strength_one(client, fake_engine):
+    d = draft(client)
+    r = client.post(f"/api/images/{d['image_id']}/aendern", json={"anweisung": "Schild sagt Café Luna"})
+    assert r.status_code == 201
+    job = r.json()
+    assert job["art"] == "bearbeiten" and job["seed"] == 42 and job["width"] == 1216
+    wait_for(lambda: job_state(client, job["id"]) == "fertig")
+    call = fake_engine.calls[-1]
+    argv = call["argv"]
+    assert argv[argv.index("--model") + 1] == "qwen_image_2.1_turbo_i8x.ckpt"
+    assert call["strength"] == 1.0 and call["image_sizes"] == [[1216, 896]]
+    assert call["prompt"] == "Schild sagt Café Luna. Keep everything else in the picture exactly the same."
+    image = client.get(f"/api/images/{client.get(f'/api/jobs/{job['id']}').json()['image_id']}").json()
+    assert image["art"] == "bearbeiten" and image["source"]["id"] == d["image_id"]
+    assert image["anweisung"] == "Schild sagt Café Luna"
+
+
+def test_masked_retouch_keeps_everything_outside_the_mask(client, fake_engine, settings):
+    d = draft(client)
+    source = client.get(f"/api/images/{d['image_id']}").json()
+    mask = Image.new("RGBA", (1216, 896), (0, 0, 0, 0))
+    for x in range(500, 700):
+        for y in range(300, 500):
+            mask.putpixel((x, y), (255, 0, 0, 255))
+    buf = io.BytesIO()
+    mask.save(buf, "PNG")
+    m = upload(client, buf.getvalue(), name="maske.png", zweck="maske").json()
+    assert m["zweck"] == "maske" and 0.03 < m["anteil"] < 0.04
+    # The engine returns a different image than the original (rotated gradient)
+    fake_engine.configure(mode="invert")
+    job = client.post(f"/api/images/{d['image_id']}/aendern", json={"anweisung": "a sign", "mask_id": m["id"]}).json()
+    assert job["art"] == "retusche"
+    wait_for(lambda: job_state(client, job["id"]) == "fertig")
+    fake_engine.configure(mode="ok")
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    call = fake_engine.calls[-1]
+    assert call["image_modes"] == ["RGBA"] and call["strength"] == 1.0
+    # Retouch: the instruction plus the original's scene
+    assert call["prompt"] == "a sign\n\na watchmaker in his workshop"
+    result = client.get(f"/api/images/{done['image_id']}").json()
+    with Image.open(settings.bilder_dir / source["file"]) as a, Image.open(settings.bilder_dir / result["file"]) as b:
+        orig, new = a.convert("RGB"), b.convert("RGB")
+        # far outside the mask: bit-identical with the original
+        for p in [(10, 10), (1200, 880), (400, 400), (800, 600)]:
+            assert orig.getpixel(p) == new.getpixel(p), p
+        # in the middle of the mask: the new result
+        assert orig.getpixel((600, 400)) != new.getpixel((600, 400))
+    empty = upload(client, png_bytes((1216, 896), (0, 0, 0, 0), "RGBA"), name="leer.png", zweck="maske").json()
+    r = client.post(f"/api/images/{d['image_id']}/aendern", json={"anweisung": "x", "mask_id": empty["id"]})
+    assert r.status_code == 422 and "leer" in r.json()["detail"]
+
+
+def test_blend_back_unit(tmp_path):
+    orig = Image.new("RGB", (128, 128), (10, 20, 30))
+    new = Image.new("RGB", (128, 128), (200, 100, 50))
+    mask = Image.new("L", (128, 128), 0)
+    for x in range(48, 80):
+        for y in range(48, 80):
+            mask.putpixel((x, y), 255)
+    for name, im in (("o.png", orig), ("n.png", new), ("m.png", mask)):
+        im.save(tmp_path / name)
+    image_tools.blend_back(tmp_path / "o.png", tmp_path / "n.png", tmp_path / "m.png", tmp_path / "out.png")
+    with Image.open(tmp_path / "out.png") as out:
+        assert out.getpixel((2, 2)) == (10, 20, 30) and out.getpixel((64, 64)) == (200, 100, 50)
+        assert out.getpixel((50, 30)) != (10, 20, 30)  # the soft edge reaches beyond the mask
+
+
+# ---- Upscaling --------------------------------------------------------------
+def test_upscale_needs_the_file_and_doubles_the_size(client, fake_engine):
+    d = draft(client)
+    missing = client.post(f"/api/images/{d['image_id']}/hochskalieren", json={"faktor": 2})
+    assert missing.status_code == 409 and "realesrgan_x2plus_f16.ckpt" in missing.json()["detail"]
+    install_upscaler(fake_engine)
+    assert client.get("/api/presets").json()["hochskalieren"] == [2]
+    job = client.post(f"/api/images/{d['image_id']}/hochskalieren", json={"faktor": 2}).json()
+    assert job["art"] == "hochskalieren" and job["steps"] == 0 and job["expected_seconds"] == 15
+    wait_for(lambda: job_state(client, job["id"]) == "fertig")
+    call = fake_engine.calls[-1]
+    cfg = json.loads(call["argv"][call["argv"].index("--config-json") + 1])
+    assert cfg["upscaler"] == "realesrgan_x2plus_f16.ckpt" and cfg["upscalerScaleFactor"] == 2
+    assert call["strength"] == 0.0 and call["image_sizes"] == [[1216, 896]]
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    image = client.get(f"/api/images/{done['image_id']}").json()
+    assert (image["width"], image["height"]) == (2432, 1792) and image["upscale"] == 2
+    assert image["model_name"] == "Qwen Image 2.1 Turbo" and image["steps"] == 8 and image["preset"] == "entwurf"
+    again = client.post(f"/api/images/{image['id']}/hochskalieren", json={"faktor": 2})
+    assert again.status_code == 422
+    edit = client.post(f"/api/images/{image['id']}/aendern", json={"anweisung": "x"})
+    assert edit.status_code == 422
+
+
+def test_engine_argv_with_images_stays_offline(tmp_path):
+    argv = build_argv(binary=tmp_path / "cli", models_dir=tmp_path, preset="final", width=1216, height=896, seed=1,
+                      prompt_file=tmp_path / "p", negative_prompt_file=None, output=tmp_path / "o.png",
+                      options=RunOptions(images=[tmp_path / "a.png", tmp_path / "b.png"], strength=0.55, steps=24))
+    assert offline_violation(argv) is None
+    assert argv.count("--image") == 2 and argv[argv.index("--strength") + 1] == "0.55"
+    assert argv[argv.index("--negative-prompt") + 1] == ""
+    assert argv.index("--image") < argv.index("-o")
+    plain = build_argv(binary=tmp_path / "cli", models_dir=tmp_path, preset="entwurf", width=1216, height=896, seed=1,
+                       prompt_file=tmp_path / "p", negative_prompt_file=None, output=tmp_path / "o.png")
+    assert "--image" not in plain and "--strength" not in plain
+
+
+def test_template_path_traversal_is_refused(client):
+    assert client.get("/api/vorlagen/..%2F..%2Fdaten/bild").status_code == 404
+    assert client.get("/media/papierkorb/..%2Fbilder%2Fx.png").status_code == 404
+    assert client.post("/api/papierkorb/..%2Fx/wiederherstellen").status_code in (404, 405)
+
+
+@pytest.mark.parametrize("bad", [{"prompt": "x", "art": "bearbeiten"}, {"prompt": "x", "art": "verfeinern"}])
+def test_job_art_validation(client, bad):
+    r = client.post("/api/jobs", json=bad)
+    assert r.status_code == 422
+
+
+def test_engine_upscaler_problem(fake_engine, settings, tmp_path):
+    engine = fake_engine.make(settings.arbeit_dir)
+    assert "fehlt" in engine.upscaler_problem(2)
+    install_upscaler(fake_engine, 4)
+    assert engine.upscaler_problem(4) is None
+    assert engine.upscaler_problem(3) == "Hochskalieren geht nur mit 2× oder 4×."
+    small = Path(fake_engine.models_dir / UPSCALERS[2])
+    small.write_bytes(b"0")
+    assert "unvollständig" in engine.upscaler_problem(2)

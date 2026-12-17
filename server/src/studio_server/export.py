@@ -1,15 +1,15 @@
-"""Export-Archiv: ein ZIP mit Chats und Bildern samt Metadaten, nur lokal.
+"""Export archive: a ZIP with chats and images plus metadata, local only.
 
-Das ZIP wird beim Herunterladen gestreamt (keine Zwischendatei, kein doppelter
-Platz auf der SSD). Hinein kommt nur, was auf einer Positivliste steht:
+The ZIP is streamed while it downloads (no temporary file, no double space on
+the SSD). Only what is on an allow list goes in:
 
-- `chats/<id>.json` (gespeicherter Chat) und `chats/<id>.md` (lesbar),
-- `bilder/<datei>` und `bilder/<id>.json` (Metadaten aus der Galerie),
-- `LIESMICH.txt`.
+- `chats/<id>.json` (stored chat) and `chats/<id>.md` (readable),
+- `images/<file>` and `images/<id>.json` (gallery metadata; German: `bilder/`),
+- `README.txt` (German: `LIESMICH.txt`).
 
-Nie dabei: Zugangscode, Sitzungsschlüssel, Logdateien, Manifeste, jobs.json,
-Papierkörbe oder sonst etwas aus `daten/`. Es wird kein Ordner pauschal
-durchlaufen, nur Chat-IDs und Galerie-Einträge.
+Never included: access code, session keys, log files, manifests, jobs.json,
+trash folders or anything else from the data folder. No folder is walked as a
+whole, only chat IDs and gallery entries.
 """
 
 from __future__ import annotations
@@ -20,15 +20,58 @@ import zipfile
 from datetime import datetime
 from typing import Any, Iterator
 
+from . import i18n
 from .chats import ChatStore
+from .i18n import msg
 from .images import ImageStore
-from .wissen import where as passage_place
+from .knowledge import where as passage_place
 
 CHUNK = 1024 * 1024
 
+i18n.register({
+    # Readable chat export (Markdown)
+    "export.document": {"en": "Document", "de": "Dokument"},
+    "export.pages.one": {"en": "{name} ({count} page)", "de": "{name} ({count} Seite)"},
+    "export.pages.other": {"en": "{name} ({count} pages)", "de": "{name} ({count} Seiten)"},
+    "export.earlier_chat": {"en": "an earlier chat", "de": "einem früheren Chat"},
+    "export.continues": {
+        "en": "> Continues “{origin}”. Summary:",
+        "de": "> Fortsetzung von „{origin}“. Zusammenfassung:",
+    },
+    "export.you": {"en": "You", "de": "Du"},
+    "export.attached": {"en": "_Attached: {names}_", "de": "_Angehängt: {names}_"},
+    "export.image": {"en": "Image", "de": "Bild"},
+    "export.images.one": {"en": "_Image: {names}_", "de": "_Bild: {names}_"},
+    "export.images.other": {"en": "_Images: {names}_", "de": "_Bilder: {names}_"},
+    "export.sources": {"en": "_Sources: {sources}_", "de": "_Fundstellen: {sources}_"},
+    "export.stopped": {"en": "_(Stopped)_", "de": "_(Abgebrochen)_"},
+    "export.truncated": {"en": "_(Answer cut short)_", "de": "_(Antwort gekürzt)_"},
+    "export.file": {"en": "File", "de": "Datei"},
+    # Archive
+    "export.readme_name": {"en": "README.txt", "de": "LIESMICH.txt"},
+    "export.images_dir": {"en": "images", "de": "bilder"},
+    "export.incomplete": {"en": "{name} (incomplete)", "de": "{name} (unvollständig)"},
+    "export.skipped": {
+        "en": "Skipped (not readable during the export):\n",
+        "de": "Übersprungen (beim Export nicht lesbar):\n",
+    },
+    "export.readme": {
+        "en": "Cloudfree Studio export from {stamp}\n\n"
+              "Chats: {chats} (chats/*.json to restore, chats/*.md to read)\n"
+              "Images: {images} ({dir}/*.png, metadata in {dir}/*.json)\n\n",
+        "de": "Cloudfree-Studio-Export vom {stamp}\n\n"
+              "Chats: {chats} (chats/*.json zum Wiederherstellen, chats/*.md zum Lesen)\n"
+              "Bilder: {images} ({dir}/*.png, Metadaten in {dir}/*.json)\n\n",
+    },
+    "export.not_included": {
+        "en": "Not included: trash folders, log files, models and no access data of any kind.\n",
+        "de": "Nicht enthalten: Papierkörbe, Logdateien, Modelle und keinerlei Zugangsdaten.\n",
+    },
+})
+
 
 class _Sink:
-    """Nimmt die ZIP-Bytes auf; der Generator gibt sie stückweise ab."""
+    """Takes the ZIP bytes; the generator hands them out piece by piece."""
 
     def __init__(self) -> None:
         self.buf = bytearray()
@@ -46,53 +89,55 @@ class _Sink:
         return out
 
 
-def document_label(doc: dict[str, Any]) -> str:
-    """„Mietvertrag.pdf (12 Seiten)“ für Markdown-Export und Kopie."""
-    name = str(doc.get("name") or "Dokument")
+def document_label(doc: dict[str, Any], lang: str | None = None) -> str:
+    """"Lease.pdf (12 pages)" for the Markdown export and copies."""
+    name = str(doc.get("name") or msg("export.document", lang))
     total = doc.get("pages_total")
     if doc.get("kind") == "pdf" and isinstance(total, int):
-        return f"{name} ({total} {'Seite' if total == 1 else 'Seiten'})"
+        return msg("export.pages.one" if total == 1 else "export.pages.other", lang, name=name, count=str(total))
     return name
 
 
-def chat_markdown(chat: dict[str, Any]) -> str:
+def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
+    """A chat as readable Markdown. Labels in `lang` (default: the current language);
+    what the person and Qwen wrote stays as it is."""
     lines = [f"# {chat.get('title') or 'Chat'}", ""]
     summary = chat.get("summary")
     if isinstance(summary, str) and summary.strip():
-        origin = (chat.get("summary_of") or {}).get("title") or "einem früheren Chat"
-        lines.append(f"> Fortsetzung von „{origin}“. Zusammenfassung:")
+        origin = (chat.get("summary_of") or {}).get("title") or msg("export.earlier_chat", lang)
+        lines.append(msg("export.continues", lang, origin=origin))
         lines.extend(f"> {ln}" if ln else ">" for ln in summary.strip().split("\n"))
         lines.append("")
     for m in chat.get("messages") or []:
         role = m.get("role")
         if role not in ("user", "assistant"):
             continue
-        who = "Du" if role == "user" else "Qwen"
+        who = msg("export.you", lang) if role == "user" else "Qwen"
         stamp = m.get("created_at") or ""
         lines.append(f"## {who}{' · ' + stamp if stamp else ''}")
         lines.append("")
         docs = [d for d in m.get("documents") or [] if isinstance(d, dict)]
         if docs:
-            lines.append("_Angehängt: " + ", ".join(document_label(d) for d in docs) + "_")
+            lines.append(msg("export.attached", lang, names=", ".join(document_label(d, lang) for d in docs)))
             lines.append("")
         images = [i for i in m.get("images") or [] if isinstance(i, dict)]
         if images:
-            # Nur die Namen: die Bilder selbst liegen in daten/chatbilder (nicht im Export)
-            word = "Bild" if len(images) == 1 else "Bilder"
-            lines.append(f"_{word}: " + ", ".join(str(i.get("name") or "Bild") for i in images) + "_")
+            # Names only: the images themselves live in the chat images folder (not in the export)
+            names = ", ".join(str(i.get("name") or msg("export.image", lang)) for i in images)
+            lines.append(msg("export.images.one" if len(images) == 1 else "export.images.other", lang, names=names))
             lines.append("")
         found = [p for p in m.get("wissen") or [] if isinstance(p, dict)]
         if found:
-            # Fundstellen aus deinen Ordnern: damit [W1] in der Antwort lesbar bleibt
-            lines.append("_Fundstellen: " + "; ".join(source_label(p) for p in found) + "_")
+            # Sources from your folders: so that [W1] in the answer stays readable
+            lines.append(msg("export.sources", lang, sources="; ".join(source_label(p, lang) for p in found)))
             lines.append("")
         lines.append((m.get("content") or "").rstrip())
         if m.get("interrupted"):
             lines.append("")
-            lines.append("_(Abgebrochen)_")
+            lines.append(msg("export.stopped", lang))
         elif (m.get("stats") or {}).get("finish_reason") == "length":
             lines.append("")
-            lines.append("_(Antwort gekürzt)_")
+            lines.append(msg("export.truncated", lang))
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -106,8 +151,24 @@ def iter_export(
     chats: ChatStore | None,
     images: ImageStore | None,
     now: datetime | None = None,
+    lang: str | None = None,
 ) -> Iterator[bytes]:
-    """ZIP-Bytes in Stücken. Läuft synchron (im Threadpool des Servers)."""
+    """ZIP bytes in pieces. Runs synchronously (in the server's thread pool).
+
+    The language (README, Markdown labels, image folder name) is fixed when this is
+    called, i.e. inside the request: the generator itself runs later in another thread.
+    """
+    return _iter_export(chats=chats, images=images, now=now, lang=i18n.normalize(lang) or i18n.current_lang())
+
+
+def _iter_export(
+    *,
+    chats: ChatStore | None,
+    images: ImageStore | None,
+    now: datetime | None,
+    lang: str,
+) -> Iterator[bytes]:
+    images_dir = msg("export.images_dir", lang)
     sink = _Sink()
     stamp = (now or datetime.now()).strftime("%d.%m.%Y %H:%M")
     n_chats = 0
@@ -119,7 +180,7 @@ def iter_export(
                 if chat is None:
                     continue
                 zf.writestr(f"chats/{chat['id']}.json", json.dumps(chat, ensure_ascii=False, indent=2))
-                zf.writestr(f"chats/{chat['id']}.md", chat_markdown(chat))
+                zf.writestr(f"chats/{chat['id']}.md", chat_markdown(chat, lang))
                 n_chats += 1
                 yield sink.take()
         skipped: list[str] = []
@@ -129,8 +190,8 @@ def iter_export(
                 path = images.media_path(name)
                 if path is None:
                     continue
-                # Erst öffnen: Ist das Bild inzwischen weg (Papierkorb, umbenannt) oder
-                # unlesbar, fehlt nur dieses eine, statt dass der ganze Download abreißt.
+                # Open first: if the image is gone by now (Trash, renamed) or unreadable,
+                # only this one is missing instead of the whole download breaking off.
                 try:
                     src = path.open("rb")
                 except OSError:
@@ -143,9 +204,9 @@ def iter_export(
                         skipped.append(path.name)
                         continue
                     record = {k: v for k, v in meta.items() if k not in ("url", "thumb_url")}
-                    zf.writestr(f"bilder/{meta['id']}.json", json.dumps(record, ensure_ascii=False, indent=2))
-                    info = zipfile.ZipInfo(f"bilder/{path.name}", date_time=_zip_time(st.st_mtime))
-                    info.compress_type = zipfile.ZIP_STORED  # PNG ist schon komprimiert
+                    zf.writestr(f"{images_dir}/{meta['id']}.json", json.dumps(record, ensure_ascii=False, indent=2))
+                    info = zipfile.ZipInfo(f"{images_dir}/{path.name}", date_time=_zip_time(st.st_mtime))
+                    info.compress_type = zipfile.ZIP_STORED  # PNG is already compressed
                     complete = True
                     with zf.open(info, "w", force_zip64=st.st_size > 2**31) as dst:
                         while True:
@@ -162,20 +223,16 @@ def iter_export(
                 if complete:
                     n_images += 1
                 else:
-                    skipped.append(f"{path.name} (unvollständig)")
+                    skipped.append(msg("export.incomplete", lang, name=path.name))
                 yield sink.take()
         note = ""
         if skipped:
-            note = "Übersprungen (beim Export nicht lesbar):\n" + "".join(f"- {n}\n" for n in skipped) + "\n"
+            note = msg("export.skipped", lang) + "".join(f"- {n}\n" for n in skipped) + "\n"
         zf.writestr(
-            "LIESMICH.txt",
-            (
-                f"Cloudfree-Studio-Export vom {stamp}\n\n"
-                f"Chats: {n_chats} (chats/*.json zum Wiederherstellen, chats/*.md zum Lesen)\n"
-                f"Bilder: {n_images} (bilder/*.png, Metadaten in bilder/*.json)\n\n"
-                + note
-                + "Nicht enthalten: Papierkörbe, Logdateien, Modelle und keinerlei Zugangsdaten.\n"
-            ),
+            msg("export.readme_name", lang),
+            msg("export.readme", lang, stamp=stamp, chats=str(n_chats), images=str(n_images), dir=images_dir)
+            + note
+            + msg("export.not_included", lang),
         )
     yield sink.take()
 
@@ -187,7 +244,7 @@ def _zip_time(mtime: float) -> tuple[int, int, int, int, int, int]:
     return (t.year, t.month, t.day, t.hour, t.minute, t.second)
 
 
-def source_label(p: dict) -> str:
-    """„W1 Verträge/miete.pdf, S. 3“ für den Markdown-Export."""
+def source_label(p: dict, lang: str | None = None) -> str:
+    """"W1 Contracts/lease.pdf, p. 3" for the Markdown export."""
     place = passage_place(p)
-    return f"W{p.get('n')} {p.get('rel') or p.get('name') or 'Datei'}{', ' + place if place else ''}"
+    return f"W{p.get('n')} {p.get('rel') or p.get('name') or msg('export.file', lang)}{', ' + place if place else ''}"

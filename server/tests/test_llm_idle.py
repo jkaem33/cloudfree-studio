@@ -1,4 +1,4 @@
-"""Textmodell entladen: nach Leerlauf, per Knopf, für Bildaufträge (Speicherregel)."""
+"""Unloading the text model: after idle time, by button, for image jobs (memory rule)."""
 
 import asyncio
 import threading
@@ -15,12 +15,12 @@ from studio_server.workbench import Holder, Workbench
 
 from conftest import FakeLLM, read_sse, wait_for
 
-# 0.002 min = 0,12 s: kurz genug für Tests, lang genug, um dazwischen zu prüfen
+# 0.002 min = 0.12 s: short enough for tests, long enough to check in between
 IDLE = 0.002
 
 
 class GatedLLM(FakeLLM):
-    """FakeLLM, dessen Entladen an einer Schranke hängen bleibt, bis `unload_gate` gesetzt ist."""
+    """FakeLLM whose unloading blocks at a barrier until `unload_gate` is set."""
 
     def __init__(self, log=None) -> None:
         super().__init__(log)
@@ -64,7 +64,7 @@ async def drain(run) -> list[tuple[str, dict]]:
         events.append(item)
 
 
-# ---- Konfiguration ---------------------------------------------------------
+# ---- Configuration ---------------------------------------------------------
 def test_idle_minutes_from_environment(monkeypatch, tmp_path):
     monkeypatch.delenv("STUDIO_LLM_IDLE_MINUTES", raising=False)
     assert load_settings(home=tmp_path).llm_idle_minutes == 15
@@ -73,7 +73,7 @@ def test_idle_minutes_from_environment(monkeypatch, tmp_path):
         assert load_settings(home=tmp_path).llm_idle_minutes == expected, raw
 
 
-# ---- Dienst-Ebene ----------------------------------------------------------
+# ---- Service level ----------------------------------------------------------
 @pytest.mark.anyio
 async def test_auto_unload_after_idle():
     svc, fake, wb, snapshots = make_service()
@@ -88,7 +88,7 @@ async def test_auto_unload_after_idle():
     assert fake.log == ["llm.load", "llm.unload"]
     assert svc.status() == {"state": "unloaded", "idle_unload_minutes": IDLE, "unload_at": None, "last_unload_reason": "leerlauf"}
     assert wb.state == "frei"
-    # Ereignisse: geplant (unload_at gesetzt) ... entladen mit Grund
+    # events: scheduled (unload_at set) ... unloaded with a reason
     assert any(s["state"] == "ready" and s["unload_at"] for s in snapshots)
     assert snapshots[-1]["state"] == "unloaded" and snapshots[-1]["last_unload_reason"] == "leerlauf"
     svc.shutdown()
@@ -102,12 +102,12 @@ async def test_use_cancels_and_restarts_the_clock():
     await asyncio.sleep(0.15)
     with svc.in_use():
         assert svc.status()["unload_at"] is None
-        await asyncio.sleep(0.3)  # über die ursprüngliche Frist hinaus
+        await asyncio.sleep(0.3)  # past the original deadline
         assert svc.state == "ready"
     second = parse_iso(svc.status()["unload_at"])
     assert second > first
     await asyncio.sleep(0.1)
-    assert svc.state == "ready"  # Uhr lief neu an
+    assert svc.state == "ready"  # the clock restarted
     await until(lambda: svc.state == "unloaded")
     assert svc.last_unload_reason == "leerlauf"
     svc.shutdown()
@@ -117,7 +117,7 @@ async def test_use_cancels_and_restarts_the_clock():
 async def test_no_unload_while_generating():
     svc, fake, wb, _ = make_service()
     fake.script = ["a", "b", "c", "d"]
-    fake.token_delay = 0.1  # 0,4 s Antwort bei 0,12 s Leerlauf-Frist
+    fake.token_delay = 0.1  # 0.4 s answer with a 0.12 s idle deadline
     await svc.ensure_loaded()
     tokens = []
     async for kind, data in svc.generate([{"role": "user", "content": "x"}], False, threading.Event()):
@@ -152,12 +152,12 @@ async def test_race_use_begins_in_the_same_tick_as_the_timer():
     svc, fake, wb, _ = make_service(idle=10)
     await svc.ensure_loaded()
     with svc.in_use():
-        svc._fire()  # Uhr-Rückruf war schon unterwegs
+        svc._fire()  # the clock callback was already on its way
         assert svc.state == "ready" and wb.state == "frei"
         assert svc.status()["unload_at"] is None
         await asyncio.sleep(0.05)
         assert "llm.unload" not in fake.log
-    assert svc.status()["unload_at"] is not None  # danach neu geplant
+    assert svc.status()["unload_at"] is not None  # rescheduled afterwards
     svc.shutdown()
 
 
@@ -166,13 +166,13 @@ async def test_race_chat_starts_right_after_timer_fired(tmp_path):
     svc, fake, wb, _ = make_service(idle=10)
     assistant = Assistant(llm=svc, workbench=wb, chats=ChatStore(tmp_path / "c", tmp_path / "t"))
     await svc.ensure_loaded()
-    svc._fire()  # Uhr läuft ab: Werkbank sofort genommen
+    svc._fire()  # the clock runs out: workbench taken at once
     assert wb.state == "text" and wb.holder.label == "Qwen wird entladen."
-    run = assistant.start_prompt_helper("Ein Fuchs")  # im selben Moment
+    run = assistant.start_prompt_helper("Ein Fuchs")  # at the same moment
     events = await drain(run)
     kinds = [e for e, _ in events]
     assert kinds[0] == "waiting" and "loading" in kinds and kinds[-1] == "done"
-    # entladen, dann für die neue Anfrage wieder geladen; nie gleichzeitig
+    # unloaded, then loaded again for the new request; never at the same time
     assert fake.log == ["llm.load", "llm.unload", "llm.load", "llm.generate"]
     assert svc.state == "ready" and svc.last_unload_reason == "leerlauf" and wb.state == "frei"
     svc.shutdown()
@@ -186,7 +186,7 @@ async def test_timer_skips_when_workbench_is_busy():
     assert wb.try_acquire(image)
     svc._fire()
     assert svc.state == "ready" and "llm.unload" not in fake.log
-    assert svc.status()["unload_at"] is not None  # neu geplant
+    assert svc.status()["unload_at"] is not None  # rescheduled
     wb.release()
     svc.shutdown()
 
@@ -196,7 +196,7 @@ async def test_manual_unload_states():
     fake = FakeLLM()
     fake.load_gate = threading.Event()
     svc, fake, wb, snapshots = make_service(fake=fake)
-    assert await svc.unload_now() is False  # schon entladen: nichts tun
+    assert await svc.unload_now() is False  # already unloaded: do nothing
     loader = asyncio.ensure_future(svc.ensure_loaded())
     await until(lambda: svc.state == "loading")
     with pytest.raises(LLMBusy) as err:
@@ -229,7 +229,7 @@ async def test_manual_unload_while_image_job_unloads_is_not_doubled():
     assert await asyncio.wait_for(manual, 3) is False
     assert fake.log.count("llm.unload") == 1
     assert svc.last_unload_reason == "bild"
-    assert wb.state == "bild"  # die Sperre des Bildauftrags bleibt unberührt
+    assert wb.state == "bild"  # the image job's lock stays untouched
     wb.release()
     svc.shutdown()
 
@@ -241,13 +241,13 @@ async def test_feature_off_keeps_model_loaded():
     assert svc.status() == {"state": "ready", "idle_unload_minutes": 0, "unload_at": None, "last_unload_reason": None}
     await asyncio.sleep(0.2)
     assert svc.state == "ready" and svc._timer is None
-    assert await svc.unload_now() is True  # Knopf geht trotzdem
+    assert await svc.unload_now() is True  # the button still works
     svc.shutdown()
 
 
 @pytest.mark.anyio
 async def test_huge_idle_minutes_are_clamped():
-    """Riesige Werte (als "nie" gemeint) dürfen die Zeitrechnung nicht sprengen."""
+    """Huge values (meant as "never") must not break the time arithmetic."""
     svc, fake, wb, _ = make_service(idle=1e10)
     assert svc.idle_minutes == 7 * 24 * 60
     assert await svc.ensure_loaded() is True
@@ -282,11 +282,11 @@ def test_mlx_unload_cleanup_errors_do_not_keep_weights_marked_loaded(monkeypatch
     monkeypatch.setitem(sys.modules, "mlx.core", mx)
     backend = llm_mod.MlxBackend(tmp_path)
     backend.model = object()
-    backend.unload()  # wirft nicht, obwohl das Aufräumen scheitert
+    backend.unload()  # does not raise although the cleanup fails
     assert backend.model is None
 
 
-# ---- API-Ebene -------------------------------------------------------------
+# ---- API level -------------------------------------------------------------
 def llm_status(client):
     return client.get("/api/status").json()["llm"]
 
@@ -308,7 +308,7 @@ def record_status_events(app) -> list[dict]:
         original(event, data)
 
     studio.bus.publish = publish
-    studio.bus._subscribers.add(asyncio.Queue())  # damit publish_status überhaupt sendet
+    studio.bus._subscribers.add(asyncio.Queue())  # so that publish_status sends at all
     return seen
 
 
@@ -323,7 +323,7 @@ def test_api_auto_unload_and_reload_on_next_message(make_app, fake_llm):
         assert first["state"] == "ready" and first["idle_unload_minutes"] == 0.01
         assert first["unload_at"] is not None and first["last_unload_reason"] is None
         time.sleep(0.1)
-        chat(client, "Noch eine")  # Nutzung startet die Uhr neu
+        chat(client, "Noch eine")  # use restarts the clock
         second = llm_status(client)
         assert parse_iso(second["unload_at"]) > parse_iso(first["unload_at"])
         wait_for(lambda: llm_status(client)["state"] == "unloaded")
@@ -348,6 +348,7 @@ def test_api_manual_unload(client, fake_llm):
         "last_unload_reason": None,
         "vision": False,
         "mode": None,
+        "backend": "custom",
     }
     chat(client)
     assert llm_status(client)["unload_at"] is not None
@@ -357,7 +358,7 @@ def test_api_manual_unload(client, fake_llm):
     assert body["state"] == "unloaded" and body["last_unload_reason"] == "manuell" and body["unload_at"] is None
     assert body == llm_status(client)
     assert fake_llm.log == ["llm.load", "llm.generate", "llm.unload"]
-    # nochmal: nichts zu tun, gleiche Form
+    # again: nothing to do, same shape
     r = client.post("/api/llm/unload")
     assert r.status_code == 200 and r.json() == body
     assert fake_llm.log.count("llm.unload") == 1
@@ -400,7 +401,7 @@ def test_api_image_job_waits_for_running_idle_unload(make_app, settings, fake_en
 
     from conftest import quiet_betrieb
     from studio_server.app import create_app
-    from studio_server.betrieb import KeepAwake
+    from studio_server.operations import KeepAwake
 
     gated = GatedLLM(log)
     app = create_app(
@@ -415,7 +416,7 @@ def test_api_image_job_waits_for_running_idle_unload(make_app, settings, fake_en
     )
     with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 1)) as client:
         chat(client)
-        wait_for(gated.unloading.is_set)  # Leerlauf-Entladen läuft und hält die Werkbank
+        wait_for(gated.unloading.is_set)  # idle unloading runs and holds the workbench
         assert client.get("/api/status").json()["workbench"] == "text"
         job = client.post("/api/jobs", json={"prompt": "a fox", "preset": "entwurf", "width": 1216, "height": 896}).json()
         time.sleep(0.2)
@@ -423,7 +424,7 @@ def test_api_image_job_waits_for_running_idle_unload(make_app, settings, fake_en
         assert "engine.run" not in log
         gated.unload_gate.set()
         wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["state"] == "fertig")
-        # genau einmal entladen, vor der Engine; keine Verklemmung
+        # unloaded exactly once, before the engine; no deadlock
         assert log == ["llm.load", "llm.generate", "llm.unload", "engine.run"]
         status = client.get("/api/status").json()
         assert status["workbench"] == "frei"

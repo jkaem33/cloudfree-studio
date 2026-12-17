@@ -1,0 +1,443 @@
+"""Image tools without a model: PNG metadata, file names, templates, masks, blending back.
+
+Everything here is plain Pillow or byte work and runs in a thread (never on the
+event loop for large images). Measured and explained in the lab notes
+(`labor-2026-12-16/LABOR.md` in the media folder):
+
+- **Source image** (img2img, final as refinement, editing): width and height must
+  match the output exactly, otherwise the image only becomes a reference.
+  `fit_cover` therefore crops to the center and scales to exactly that size.
+- **Reference image** (characters, photo as reference): it must have a *different*
+  aspect ratio than the output, otherwise it becomes the canvas.
+  `reference_crop` crops square, 3:4 for a square output.
+- **Retouch**: transparency (alpha 0) in the input image acts like a fill mask at
+  strength 1.0. Afterwards `blend_back` mixes the original back outside the mask
+  (dilated by 8 px, blurred by 8 px): bit-identical outside.
+- **PNG text**: prompt, seed, model and steps as iTXt chunks. Adding and removing
+  works on the PNG chunks without re-encoding the image.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import struct
+import unicodedata
+import zlib
+from pathlib import Path
+from typing import Any, Iterable
+
+from . import i18n
+from .i18n import msg
+
+i18n.register({
+    # Input images, masks and PNG data (texts for the UI)
+    "bildwerk.not_png": {"en": "Not a PNG file.", "de": "Keine PNG-Datei."},
+    "bildwerk.png_incomplete": {"en": "The PNG file is incomplete.", "de": "PNG-Datei ist unvollständig."},
+    "bildwerk.unreadable": {"en": "not readable", "de": "nicht lesbar"},
+    "bildwerk.file_empty": {"en": "The file is empty.", "de": "Die Datei ist leer."},
+    "bildwerk.too_large": {
+        "en": "The image is too large (at most 100 megapixels).",
+        "de": "Das Bild ist zu groß (höchstens 100 Megapixel).",
+    },
+    "bildwerk.cannot_read_formats": {
+        "en": "The image cannot be read. PNG, JPEG, WebP and HEIC are allowed.",
+        "de": "Das Bild lässt sich nicht lesen. Erlaubt sind PNG, JPEG, WebP und HEIC.",
+    },
+    "bildwerk.format_not_allowed": {
+        "en": "This image format does not work. PNG, JPEG, WebP and HEIC are allowed.",
+        "de": "Dieses Bildformat geht nicht. Erlaubt sind PNG, JPEG, WebP und HEIC.",
+    },
+    "bildwerk.too_small": {
+        "en": "The image is too small (at least 64 × 64 pixels).",
+        "de": "Das Bild ist zu klein (mindestens 64 × 64 Pixel).",
+    },
+    "bildwerk.cannot_read": {"en": "The image cannot be read.", "de": "Das Bild lässt sich nicht lesen."},
+    "bildwerk.mask_png": {"en": "The mask must be a PNG.", "de": "Die Maske muss ein PNG sein."},
+    "bildwerk.mask_too_large": {"en": "The mask is too large.", "de": "Die Maske ist zu groß."},
+    "bildwerk.mask_unreadable": {"en": "The mask cannot be read.", "de": "Die Maske lässt sich nicht lesen."},
+    "bildwerk.mask_empty": {
+        "en": "The mask is empty. First mark the area that should change.",
+        "de": "Die Maske ist leer. Markier zuerst die Stelle, die sich ändern soll.",
+    },
+    "bildwerk.size_changed": {
+        "en": "The result has a different size than the original.",
+        "de": "Das Ergebnis hat eine andere Größe als das Original.",
+    },
+})
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Chunks that carry text, time or EXIF: dropped for "without metadata"
+METADATA_CHUNKS = {b"tEXt", b"iTXt", b"zTXt", b"eXIf", b"tIME"}
+
+# Retouch: the mask is dilated and blurred by this much (lab f)
+MASK_DILATE_PX = 8
+MASK_BLUR_PX = 8
+
+# Photos as templates: largest side after reading, largest pixel count before decoding
+PHOTO_MAX_SIDE = 4096
+PHOTO_MAX_PIXELS = 100_000_000
+PHOTO_FORMATS = {"PNG", "JPEG", "MPO", "WEBP", "HEIF", "HEIC"}
+
+
+class BildwerkError(ValueError):
+    """Input not usable (text for the interface)."""
+
+
+# ---- PNG chunks --------------------------------------------------------------------
+def png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+    """Split a PNG into (type, content) chunks. Raises BildwerkError for broken data."""
+    if not data.startswith(PNG_SIGNATURE):
+        raise BildwerkError(msg("bildwerk.not_png"))
+    out: list[tuple[bytes, bytes]] = []
+    pos = len(PNG_SIGNATURE)
+    n = len(data)
+    while pos + 8 <= n:
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind = data[pos + 4 : pos + 8]
+        start = pos + 8
+        end = start + length
+        if end + 4 > n:
+            raise BildwerkError(msg("bildwerk.png_incomplete"))
+        out.append((kind, data[start:end]))
+        pos = end + 4  # skip the CRC (computed again when assembling)
+        if kind == b"IEND":
+            break
+    if not out or out[0][0] != b"IHDR" or out[-1][0] != b"IEND":
+        raise BildwerkError(msg("bildwerk.png_incomplete"))
+    return out
+
+
+def build_png(chunks: Iterable[tuple[bytes, bytes]]) -> bytes:
+    parts = [PNG_SIGNATURE]
+    for kind, body in chunks:
+        parts.append(struct.pack(">I", len(body)))
+        parts.append(kind)
+        parts.append(body)
+        parts.append(struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+    return b"".join(parts)
+
+
+def _itxt(keyword: str, text: str) -> bytes:
+    key = keyword.encode("latin-1", errors="replace")[:79]
+    return key + b"\x00" + b"\x00\x00" + b"\x00" + b"\x00" + text.encode("utf-8")
+
+
+def strip_png_metadata(data: bytes) -> bytes:
+    """Remove all text, time and EXIF chunks (image data stays byte-identical)."""
+    return build_png((k, b) for k, b in png_chunks(data) if k not in METADATA_CHUNKS)
+
+
+def clean_png_from_image(data: bytes) -> bytes:
+    """Any gallery image (JPEG, WebP) -> PNG without EXIF, XMP, ICC and text (rotated by EXIF)."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im.load()
+            out = ImageOps.exif_transpose(im) or im.copy()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise BildwerkError(str(exc) or msg("bildwerk.unreadable")) from exc
+    if out.mode not in ("RGB", "RGBA", "L", "LA"):
+        out = out.convert("RGBA" if "A" in out.getbands() or "transparency" in out.info else "RGB")
+    out.info = {}
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return strip_png_metadata(buf.getvalue())
+
+
+def add_png_text(data: bytes, items: dict[str, str]) -> bytes:
+    """Replace existing text chunks and insert `items` as iTXt right after IHDR."""
+    chunks = [(k, b) for k, b in png_chunks(data) if k not in METADATA_CHUNKS]
+    texts = [(b"iTXt", _itxt(key, value)) for key, value in items.items() if value is not None and str(value) != ""]
+    return build_png([chunks[0], *texts, *chunks[1:]])
+
+
+def read_png_text(data: bytes) -> dict[str, str]:
+    """Read tEXt and iTXt chunks (for tests and checks)."""
+    out: dict[str, str] = {}
+    for kind, body in png_chunks(data):
+        if kind == b"tEXt":
+            key, _, value = body.partition(b"\x00")
+            out[key.decode("latin-1")] = value.decode("latin-1")
+        elif kind == b"iTXt":
+            key, _, rest = body.partition(b"\x00")
+            flag = rest[0:1]
+            rest = rest[2:]
+            _lang, _, rest = rest.partition(b"\x00")
+            _tkey, _, value = rest.partition(b"\x00")
+            if flag == b"\x01":
+                value = zlib.decompress(value)
+            out[key.decode("latin-1")] = value.decode("utf-8", errors="replace")
+    return out
+
+
+def metadata_items(meta: dict[str, Any]) -> dict[str, str]:
+    """PNG text from an image's metadata: prompt, seed, model, steps (no paths)."""
+    import json
+
+    prompt = str(meta.get("prompt") or "")
+    model = str(meta.get("model_name") or meta.get("model") or "")
+    steps = meta.get("steps")
+    seed = meta.get("seed")
+    width, height = meta.get("width"), meta.get("height")
+    params = [
+        f"Steps: {steps}" if steps not in (None, "") else None,
+        f"Sampler: {meta.get('sampler')}" if meta.get("sampler") else None,
+        f"CFG scale: {meta.get('guidance_scale')}" if meta.get("guidance_scale") is not None else None,
+        f"Seed: {seed}" if seed is not None else None,
+        f"Size: {width}x{height}" if width and height else None,
+        f"Model: {model}" if model else None,
+        f"Strength: {meta.get('strength')}" if meta.get("strength") is not None else None,
+    ]
+    software = "Cloudfree Studio"
+    if meta.get("engine_label"):
+        software += f" · {meta['engine_label']}"
+        if meta.get("engine_version"):
+            software += f" {meta['engine_version']}"
+    summary = {
+        k: meta.get(k)
+        for k in ("sheet", "preset", "art", "seed", "width", "height", "model_name", "steps", "strength",
+                  "upscale", "created_at")
+        if meta.get(k) is not None
+    }
+    return {
+        "Title": str(meta.get("sheet") or ""),
+        "Description": prompt,
+        "Software": software,
+        "Source": model,
+        "Creation Time": str(meta.get("created_at") or ""),
+        "parameters": prompt + "\n" + ", ".join(p for p in params if p),
+        "studio": json.dumps(summary, ensure_ascii=False, separators=(",", ":")),
+    }
+
+
+# ---- Descriptive file names --------------------------------------------------------
+_STOPWORDS = {
+    # English
+    "a", "an", "the", "of", "in", "on", "at", "with", "and", "or", "to", "for", "from", "by", "is", "its",
+    "photo", "image", "picture", "portrait", "close", "up", "very", "highly", "detailed",
+    # German
+    "ein", "eine", "einer", "eines", "einem", "einen", "der", "die", "das", "dem", "den", "des", "mit", "im",
+    "und", "oder", "auf", "von", "vom", "zum", "zur", "am", "an", "bei", "fuer", "aus", "ist", "foto", "bild",
+}
+
+
+def fold(text: str) -> str:
+    """Lower case without accents; ß -> ss, ä -> ae and so on (for search and file names)."""
+    t = (text or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    t = unicodedata.normalize("NFKD", t)
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
+def search_text(text: str) -> str:
+    """Search text in two spellings: "brücke" is found as brücke, bruecke and brucke."""
+    plain = unicodedata.normalize("NFKD", (text or "").lower().replace("ß", "ss"))
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    return fold(text) + " \n " + plain
+
+
+def slug(text: str, words: int = 2, max_len: int = 32) -> str:
+    parts = [w for w in re.findall(r"[a-z0-9]+", fold(text)) if w not in _STOPWORDS and len(w) > 1]
+    out = "-".join(parts[:words])[:max_len].strip("-")
+    return out or "bild"
+
+
+def download_name(meta: dict[str, Any], suffix: str = ".png") -> str:
+    """"B-0012_final_watchmaker-workshop.png": sheet, quality (or kind), two words of the prompt."""
+    sheet = re.sub(r"[^A-Za-z0-9-]", "", str(meta.get("sheet") or "")) or "bild"
+    art = meta.get("art")
+    kind = {
+        "bearbeiten": "bearbeitet",
+        "retusche": "retusche",
+        "hochskalieren": f"x{meta.get('upscale') or 2}",
+    }.get(str(art), str(meta.get("preset") or "bild"))
+    kind = re.sub(r"[^a-z0-9-]", "", kind) or "bild"
+    return f"{sheet}_{kind}_{slug(str(meta.get('prompt') or ''))}{suffix}"
+
+
+# ---- Read photos and masks ----------------------------------------------------------
+_heif_registered = False
+
+
+def _register_heif() -> None:
+    global _heif_registered
+    if _heif_registered:
+        return
+    try:
+        from pillow_heif import register_heif_opener
+
+        register_heif_opener()
+    except Exception:  # noqa: BLE001 - without pillow-heif there are simply no HEIC photos
+        pass
+    _heif_registered = True
+
+
+def normalize_photo(data: bytes, max_side: int = PHOTO_MAX_SIDE, out_format: str = "PNG") -> tuple[bytes, int, int]:
+    """Photo (PNG, JPEG, WebP, HEIC) -> PNG (or JPEG) without metadata (no EXIF, no GPS), rotated by EXIF.
+
+    Largest side at most `max_side` (templates 4096, chat images for Qwen 1024). Transparency goes onto white.
+    """
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    _register_heif()
+    if not data:
+        raise BildwerkError(msg("bildwerk.file_empty"))
+    try:
+        im = Image.open(io.BytesIO(data))
+    except Image.DecompressionBombError as exc:  # above ~179 MP: Pillow refuses already when opening
+        raise BildwerkError(msg("bildwerk.too_large")) from exc
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise BildwerkError(msg("bildwerk.cannot_read_formats")) from exc
+    with im:
+        fmt = (im.format or "").upper()
+        if fmt not in PHOTO_FORMATS:
+            raise BildwerkError(msg("bildwerk.format_not_allowed"))
+        w, h = im.size
+        if w < 64 or h < 64:
+            raise BildwerkError(msg("bildwerk.too_small"))
+        if w * h > PHOTO_MAX_PIXELS:
+            raise BildwerkError(msg("bildwerk.too_large"))
+        try:
+            if fmt in ("JPEG", "MPO"):
+                # DCT scaling: decode large JPEGs already scaled down (saves memory)
+                im.draft("RGB", (max_side, max_side))
+            im.load()
+            ImageOps.exif_transpose(im, in_place=True)
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise BildwerkError(msg("bildwerk.cannot_read")) from exc
+        if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+            rgba = im.convert("RGBA")
+            rgb = Image.new("RGB", rgba.size, (255, 255, 255))
+            rgb.paste(rgba, mask=rgba.getchannel("A"))
+        else:
+            rgb = im.convert("RGB")
+    rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    rgb.info = {}  # no EXIF, no GPS, no ICC profile, no comments
+    buf = io.BytesIO()
+    if out_format == "JPEG":
+        rgb.save(buf, "JPEG", quality=90, optimize=True)
+    else:
+        rgb.save(buf, "PNG", optimize=False)
+    return buf.getvalue(), rgb.width, rgb.height
+
+
+def normalize_mask(data: bytes) -> tuple[bytes, int, int, float]:
+    """Painted mask (PNG) -> grayscale PNG, 255 = painted over. Also returns the share of the area.
+
+    If the PNG has transparency, the alpha channel counts (painted brush strokes), else the brightness.
+    """
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        im = Image.open(io.BytesIO(data))
+        with im:
+            if (im.format or "").upper() != "PNG":
+                raise BildwerkError(msg("bildwerk.mask_png"))
+            w, h = im.size
+            if w * h > PHOTO_MAX_PIXELS:
+                raise BildwerkError(msg("bildwerk.mask_too_large"))
+            im.load()
+            if "A" in im.getbands() or (im.mode == "P" and "transparency" in im.info):
+                mask = im.convert("RGBA").getchannel("A")
+            else:
+                mask = im.convert("L")
+    except Image.DecompressionBombError as exc:
+        raise BildwerkError(msg("bildwerk.mask_too_large")) from exc
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise BildwerkError(msg("bildwerk.mask_unreadable")) from exc
+    mask = mask.point(lambda v: 255 if v >= 128 else 0)
+    hist = mask.histogram()
+    share = hist[255] / max(1, w * h)
+    buf = io.BytesIO()
+    mask.save(buf, "PNG")
+    return buf.getvalue(), w, h, share
+
+
+# ---- Crop, mask, blend back ---------------------------------------------------------
+def fit_cover(src: Path, width: int, height: int, dest: Path) -> None:
+    """Crop to the center and scale to exactly width × height (source image, RGB PNG)."""
+    from PIL import Image, ImageOps
+
+    with Image.open(src) as im:
+        rgb = im.convert("RGB")
+    if rgb.size != (width, height):
+        rgb = ImageOps.fit(rgb, (width, height), Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    rgb.info = {}
+    _save_png(rgb, dest)
+
+
+def reference_size(width: int, height: int) -> tuple[int, int]:
+    """Size of a reference: a different aspect ratio than the output (square, else 3:4)."""
+    return (768, 1024) if width == height else (1024, 1024)
+
+
+def reference_crop(src: Path, width: int, height: int, dest: Path) -> tuple[int, int]:
+    """Crop a reference image: a section slightly above the center (faces), a different format than the output."""
+    from PIL import Image, ImageOps
+
+    size = reference_size(width, height)
+    with Image.open(src) as im:
+        rgb = im.convert("RGB")
+    rgb = ImageOps.fit(rgb, size, Image.Resampling.LANCZOS, centering=(0.5, 0.35))
+    rgb.info = {}
+    _save_png(rgb, dest)
+    return size
+
+
+def masked_canvas(src: Path, mask_png: Path, dest: Path) -> None:
+    """Source image with alpha 0 where it was painted over (for retouching at strength 1.0)."""
+    from PIL import Image
+
+    with Image.open(src) as im:
+        rgba = im.convert("RGBA")
+    mask = _load_mask(mask_png, rgba.size)
+    if mask.getbbox() is None:
+        raise BildwerkError(msg("bildwerk.mask_empty"))
+    alpha = mask.point(lambda v: 0 if v >= 128 else 255)
+    rgba.putalpha(alpha)
+    _save_png(rgba, dest)
+
+
+def blend_back(original: Path, result: Path, mask_png: Path, dest: Path,
+               dilate: int = MASK_DILATE_PX, blur: int = MASK_BLUR_PX) -> None:
+    """Mix the original back outside the mask: the result only inside the (soft) mask."""
+    from PIL import Image, ImageFilter
+
+    with Image.open(original) as a:
+        orig = a.convert("RGB")
+    with Image.open(result) as b:
+        new = b.convert("RGB")
+    if new.size != orig.size:
+        raise BildwerkError(msg("bildwerk.size_changed"))
+    mask = _load_mask(mask_png, orig.size)
+    if dilate > 0:
+        mask = mask.filter(ImageFilter.MaxFilter(2 * dilate + 1))
+    if blur > 0:
+        mask = mask.filter(ImageFilter.GaussianBlur(blur))
+    out = Image.composite(new, orig, mask)
+    out.info = {}
+    _save_png(out, dest)
+
+
+def _load_mask(path: Path, size: tuple[int, int]):
+    from PIL import Image
+
+    with Image.open(path) as m:
+        mask = m.convert("L")
+    if mask.size != size:
+        mask = mask.resize(size, Image.Resampling.BILINEAR)
+    return mask.point(lambda v: 255 if v >= 128 else 0)
+
+
+def _save_png(im, dest: Path) -> None:
+    import os
+
+    tmp = dest.with_name(f".{dest.name}.tmp")
+    with open(tmp, "wb") as f:
+        im.save(f, "PNG")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, dest)

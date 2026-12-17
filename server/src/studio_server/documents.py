@@ -1,0 +1,543 @@
+"""Documents in the chat: attach a PDF, TXT or MD file and extract its text locally.
+
+Flow: the interface uploads the file (`POST /api/dokumente?name=…`, raw body). Studio
+extracts the text right away (PDF via pypdf, page by page; TXT/MD as UTF-8 or
+Windows-1252) and stores only the text in `data/documents/<id>.json` (legacy:
+`daten/dokumente/`, 0600). The file itself is never stored. On sending, the text moves
+into the own message (`documents`) and the staged copy disappears. Staged documents that
+were never sent are removed after `STAGING_MAX_AGE`.
+
+Qwen sees each document before the question, PDFs with page markers ("=== Page 3 ===",
+German: "=== Seite 3 ===") and the request to cite pages as "(p. 3)" / "(S. 3)". The
+markers follow the UI language.
+
+Limits: long PDFs cost a lot of prefill time (on the M5 about 270–760 tokens/s) and
+memory. So Studio takes at most `MAX_DOC_CHARS` characters per document (whole pages from
+the start) and `MAX_MESSAGE_DOC_CHARS` per message and says visibly which pages are
+missing. Scanned PDFs without text are rejected (there is no OCR).
+
+Error texts come from the i18n catalog (`docs.*`); `DocumentError.key` keeps the key, so
+a stored reason (knowledge index) can be shown again in another language.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import json
+import logging
+import os
+import re
+import secrets
+import sys
+import time
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+from . import i18n
+from .i18n import msg
+from .storage import now_iso, write_json
+
+log = logging.getLogger("studio.documents")
+
+i18n.register({
+    "docs.default_name": {"en": "Document", "de": "Dokument"},
+    "docs.scan": {
+        "en": "This PDF contains no readable text; it is probably a scan. Cloudfree Studio cannot "
+              "recognize text in images; attach a PDF with text or copy the text into the message.",
+        "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Texterkennung kann "
+              "Cloudfree Studio nicht; hänge eine PDF mit Text an oder kopiere den Text in die Nachricht.",
+    },
+    "docs.not_pdf": {"en": "This file is called .pdf but is not a PDF.", "de": "Diese Datei heißt .pdf, ist aber kein PDF."},
+    "docs.unsupported": {
+        "en": "Cloudfree Studio can attach PDF, TXT and Markdown (.md). Other formats do not work.",
+        "de": "Cloudfree Studio kann PDF, TXT und Markdown (.md) anhängen. Andere Formate gehen nicht.",
+    },
+    "docs.not_text": {"en": "This does not look like a text file.", "de": "Das sieht nicht nach einer Textdatei aus."},
+    "docs.no_pypdf": {"en": "PDF support is missing (pypdf).", "de": "PDF-Unterstützung fehlt (pypdf)."},
+    "docs.password": {
+        "en": "The PDF is protected by a password. Save it without a password and attach it again.",
+        "de": "Das PDF ist mit einem Passwort geschützt. Speichere es ohne Passwort und hänge es neu an.",
+    },
+    "docs.broken_pdf": {"en": "The PDF could not be read. Is it damaged?", "de": "Das PDF ließ sich nicht lesen. Ist es beschädigt?"},
+    "docs.empty_file": {"en": "The file is empty.", "de": "Die Datei ist leer."},
+    "docs.too_big": {"en": "The file is too large (at most {mb} MB).", "de": "Die Datei ist zu groß (höchstens {mb} MB)."},
+    "docs.no_text": {"en": "The file contains no text.", "de": "In der Datei steht kein Text."},
+    "docs.timeout": {
+        "en": "Reading the document took too long. Is the PDF very large or damaged?",
+        "de": "Das Dokument zu lesen hat zu lange gedauert. Ist das PDF sehr groß oder beschädigt?",
+    },
+    "docs.gone": {
+        "en": "An attached document is no longer there. Please attach it again.",
+        "de": "Ein angehängtes Dokument ist nicht mehr da. Hänge es bitte neu an.",
+    },
+    "docs.too_many": {"en": "At most {max} documents per message.", "de": "Höchstens {max} Dokumente pro Nachricht."},
+    "docs.too_long_together": {
+        "en": "Together the documents are too long (≈ {need}k tokens, at most ≈ {max}k). Send them one by one.",
+        "de": "Zusammen sind die Dokumente zu lang (≈ {need}k Token, höchstens ≈ {max}k). Schicke sie einzeln.",
+    },
+    # How Qwen sees a document (model-facing; follows the UI language)
+    "docs.prompt.head_pdf_one": {"en": "[Document: {name} · 1 page]", "de": "[Dokument: {name} · 1 Seite]"},
+    "docs.prompt.head_pdf": {"en": "[Document: {name} · {total} pages]", "de": "[Dokument: {name} · {total} Seiten]"},
+    "docs.prompt.cite_pages": {
+        "en": "When you use information from this document, give the page in the form (p. 3).",
+        "de": "Nenne bei Angaben aus diesem Dokument die Seite in der Form (S. 3).",
+    },
+    "docs.prompt.truncated_pdf": {
+        "en": "Note: only pages 1–{last} of {total} are included here; the rest is missing because the "
+              "document is too long. Say so if the question concerns the rest.",
+        "de": "Hinweis: Hier stehen nur die Seiten 1–{last} von {total}; der Rest fehlt, weil das Dokument "
+              "zu lang ist. Sag das, wenn die Frage den Rest betrifft.",
+    },
+    "docs.prompt.page": {"en": "=== Page {n} ===", "de": "=== Seite {n} ==="},
+    "docs.prompt.empty_page": {"en": "(no text on this page)", "de": "(kein Text auf dieser Seite)"},
+    "docs.prompt.end": {"en": "[End of document: {name}]", "de": "[Ende des Dokuments: {name}]"},
+    "docs.prompt.head_text": {"en": "[Document: {name}]", "de": "[Dokument: {name}]"},
+    "docs.prompt.truncated_text": {
+        "en": "Note: the document is too long; only its beginning is included here. Say so if the "
+              "question concerns the rest.",
+        "de": "Hinweis: Das Dokument ist zu lang; hier steht nur der Anfang. Sag das, wenn die Frage den "
+              "Rest betrifft.",
+    },
+})
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+# Studio does not even read pages beyond this (time and memory while extracting)
+MAX_PDF_PAGES = 500
+# Text per document in the chat (≈ 19k tokens, on the M5 about 25–70 s of prefill)
+MAX_DOC_CHARS = 60_000
+# all documents of one message together
+MAX_MESSAGE_DOC_CHARS = 90_000
+MAX_DOCS_PER_MESSAGE = 5
+# rough estimate for German text with the Qwen tokenizer (rather cautious)
+CHARS_PER_TOKEN = 3.2
+STAGING_MAX_AGE = 24 * 3600.0
+# extraction may take at most this long (broken or malicious PDFs)
+EXTRACT_TIMEOUT = 60.0
+NAME_MAX = 120
+ID_RE = re.compile(r"^[a-f0-9]{16}$")
+TEXT_EXTENSIONS = {".txt": "txt", ".text": "txt", ".md": "md", ".markdown": "md"}
+_MB = MAX_UPLOAD_BYTES // (1024 * 1024)
+# German texts (kept for callers that import them); the errors use the catalog
+SCAN_HINT = msg("docs.scan", "de")
+
+
+class DocumentError(Exception):
+    """`detail`: text in the current language; `key`: its catalog key (None for foreign text)."""
+
+    def __init__(self, status: int, detail: str, key: str | None = None) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+        self.key = key
+
+
+def _error(status: int, key: str, **values: Any) -> DocumentError:
+    return DocumentError(status, msg(key, **values), key)
+
+
+def default_doc_name(lang: str | None = None) -> str:
+    return msg("docs.default_name", lang)
+
+
+def estimate_tokens(chars: int) -> int:
+    return int(chars / CHARS_PER_TOKEN) + 1 if chars > 0 else 0
+
+
+def clean_name(name: str | None) -> str:
+    """Only the file name, without path and control characters, at most NAME_MAX characters."""
+    raw = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    raw = "".join(ch for ch in raw if unicodedata.category(ch)[0] != "C")
+    raw = " ".join(raw.split()).strip(". ")
+    if len(raw) > NAME_MAX:
+        stem, dot, ext = raw.rpartition(".")
+        if dot and 0 < len(ext) <= 10:
+            raw = stem[: NAME_MAX - len(ext) - 2].rstrip() + "…." + ext
+        else:
+            raw = raw[: NAME_MAX - 1] + "…"
+    return raw or default_doc_name()
+
+
+def _kind(name: str, data: bytes) -> str:
+    if data[:1024].lstrip().startswith(b"%PDF-"):
+        return "pdf"
+    ext = os.path.splitext(name.lower())[1]
+    if ext == ".pdf":
+        raise _error(422, "docs.not_pdf")
+    if ext in TEXT_EXTENSIONS:
+        return TEXT_EXTENSIONS[ext]
+    raise _error(415, "docs.unsupported")
+
+
+def clean_text(text: str) -> str:
+    """Remove control characters, unify line ends, shorten runs of empty lines."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    text = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch) != "Cc")
+    lines = [ln.rstrip() for ln in text.split("\n")]
+    out = "\n".join(lines)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+def _decode_text(data: bytes) -> str:
+    if b"\x00" in data[:8192]:
+        raise _error(422, "docs.not_text")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def _pdf_pages(data: bytes) -> tuple[list[str], int]:
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError as exc:  # pragma: no cover - pypdf is a fixed dependency
+        raise _error(500, "docs.no_pypdf") from exc
+    try:
+        reader = PdfReader(io.BytesIO(data), strict=False)
+        if reader.is_encrypted:
+            try:
+                ok = reader.decrypt("")
+            except Exception:  # noqa: BLE001 - unknown encryption
+                ok = 0
+            if not ok:
+                raise _error(422, "docs.password")
+        total = len(reader.pages)
+        pages: list[str] = []
+        for i in range(min(total, MAX_PDF_PAGES)):
+            try:
+                pages.append(clean_text(reader.pages[i].extract_text() or ""))
+            except DocumentError:
+                raise
+            except Exception:  # noqa: BLE001 - one broken page must not cost the whole document
+                log.warning("PDF page %d could not be read", i + 1)
+                pages.append("")
+        return pages, total
+    except DocumentError:
+        raise
+    except (PdfReadError, ValueError, KeyError, TypeError, OSError) as exc:
+        raise _error(422, "docs.broken_pdf") from exc
+
+
+def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, Any]:
+    """Text from PDF/TXT/MD. Raises DocumentError with a message in the current language.
+
+    `max_chars`: this much text is taken (whole pages from the start). For the chat
+    `MAX_DOC_CHARS`; the index of your folders (knowledge.py) reads more.
+    """
+    if max_chars is None:
+        max_chars = MAX_DOC_CHARS
+    if not data:
+        raise _error(422, "docs.empty_file")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise _error(413, "docs.too_big", mb=_MB)
+    name = clean_name(name)
+    kind = _kind(name, data)
+    doc: dict[str, Any] = {
+        "name": name,
+        "kind": kind,
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    if kind == "pdf":
+        raw_pages, total = _pdf_pages(data)
+        all_chars = sum(len(p) for p in raw_pages)
+        if all_chars < 10:
+            raise _error(422, "docs.scan")
+        pages: list[dict[str, Any]] = []
+        used = 0
+        for i, text in enumerate(raw_pages):
+            if used + len(text) > max_chars:
+                if not pages:  # the first page alone is too long: cut it
+                    cut = text[:max_chars]
+                    pages.append({"n": i + 1, "text": cut})
+                    used += len(cut)
+                break
+            pages.append({"n": i + 1, "text": text})
+            used += len(text)
+        doc.update(
+            pages=pages,
+            page_count=len(pages),
+            pages_total=total,
+            chars=used,
+            chars_total=all_chars,
+            truncated=len(pages) < total or used < all_chars,
+        )
+    else:
+        text = clean_text(_decode_text(data))
+        if not text:
+            raise _error(422, "docs.no_text")
+        total_chars = len(text)
+        if total_chars > max_chars:
+            cut = text[:max_chars]
+            nl = cut.rfind("\n")
+            if nl > max_chars // 2:
+                cut = cut[:nl]
+            text = cut.rstrip()
+        doc.update(
+            pages=[{"n": 1, "text": text}],
+            page_count=None,
+            pages_total=None,
+            chars=len(text),
+            chars_total=total_chars,
+            truncated=len(text) < total_chars,
+        )
+    doc["tokens"] = estimate_tokens(doc["chars"])
+    return doc
+
+
+# German texts (kept for callers that import them)
+TIMEOUT_DETAIL = msg("docs.timeout", "de")
+BROKEN_DETAIL = msg("docs.broken_pdf", "de")
+
+
+async def extract_isolated(
+    name: str, data: bytes, timeout: float = EXTRACT_TIMEOUT, max_chars: int | None = None
+) -> dict[str, Any]:
+    """Like `extract`, but PDFs in a separate process that is killed after `timeout`.
+
+    pypdf can compute for a very long time on broken or huge PDFs. A thread could not be
+    cancelled (it would keep a core of the fanless Mac busy); a child process can. The
+    result only reaches the staging area after success (caller).
+    """
+    if not data:
+        raise _error(422, "docs.empty_file")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise _error(413, "docs.too_big", mb=_MB)
+    if _kind(clean_name(name), data) != "pdf":
+        # text is read quickly; a late result is simply discarded
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(extract, name, data, max_chars), timeout)
+        except asyncio.TimeoutError:
+            raise _error(422, "docs.timeout") from None
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        "-m",
+        "studio_server.documents",
+        str(int(timeout) + 5),
+        str(int(max_chars if max_chars is not None else MAX_DOC_CHARS)),
+        i18n.current_lang(),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        header = json.dumps({"name": name}).encode("utf-8") + b"\n"
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(header + data), timeout)
+        except asyncio.TimeoutError:
+            raise _error(422, "docs.timeout") from None
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+    try:
+        result = json.loads(out.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        tail = err.decode("utf-8", errors="replace")[-400:].strip()
+        log.warning("PDF reader ended without a result (code %s): %s", proc.returncode, tail)
+        raise _error(422, "docs.broken_pdf") from None
+    if isinstance(result, dict) and isinstance(result.get("error"), dict):
+        e = result["error"]
+        key = e.get("key") if isinstance(e.get("key"), str) and i18n.has(e["key"]) else None
+        if not e.get("detail"):
+            raise _error(int(e.get("status") or 422), "docs.broken_pdf")
+        raise DocumentError(int(e.get("status") or 422), str(e["detail"]), key)
+    doc = result.get("doc") if isinstance(result, dict) else None
+    if not isinstance(doc, dict) or not isinstance(doc.get("pages"), list):
+        raise _error(422, "docs.broken_pdf")
+    return doc
+
+
+def _child_main(argv: list[str]) -> int:
+    """Child process: one header line (JSON with the name), then the file on stdin; JSON on stdout.
+
+    argv: [prog, cpu_limit, max_chars, lang]. Messages use `lang` (the caller's language).
+    """
+    try:
+        import resource
+
+        limit = int(argv[1]) if len(argv) > 1 else int(EXTRACT_TIMEOUT) + 5
+        resource.setrlimit(resource.RLIMIT_CPU, (limit, limit + 5))
+    except (ImportError, ValueError, OSError):
+        pass
+    raw = sys.stdin.buffer.read()
+    head, _, data = raw.partition(b"\n")
+    with i18n.use_lang(argv[3] if len(argv) > 3 else None):
+        try:
+            name = str(json.loads(head.decode("utf-8")).get("name") or "")
+            max_chars = int(argv[2]) if len(argv) > 2 else MAX_DOC_CHARS
+            doc = extract(name, data, max(1, max_chars))
+            payload: dict[str, Any] = {"doc": doc}
+        except DocumentError as exc:
+            payload = {"error": {"status": exc.status, "detail": exc.detail, "key": exc.key}}
+        except Exception:  # noqa: BLE001
+            payload = {"error": {"status": 422, "detail": msg("docs.broken_pdf"), "key": "docs.broken_pdf"}}
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+    sys.stdout.flush()
+    return 0
+
+
+def public(doc: dict[str, Any]) -> dict[str, Any]:
+    """For the interface: everything except the page texts, plus a short beginning."""
+    out = {k: v for k, v in doc.items() if k not in ("pages", "sha256")}
+    first = next((p.get("text") or "" for p in doc.get("pages") or [] if p.get("text")), "")
+    out["preview"] = " ".join(first.split())[:200]
+    return out
+
+
+def render_for_prompt(doc: dict[str, Any]) -> str:
+    """How Qwen sees a document: with page markers and the request to cite pages (UI language)."""
+    name = doc.get("name") or default_doc_name()
+    pages = doc.get("pages") or []
+    if doc.get("kind") == "pdf":
+        total = doc.get("pages_total") or len(pages)
+        head_key = "docs.prompt.head_pdf_one" if total == 1 else "docs.prompt.head_pdf"
+        head = [msg(head_key, name=name, total=str(total)), msg("docs.prompt.cite_pages")]
+        if doc.get("truncated") and pages:
+            head.append(msg("docs.prompt.truncated_pdf", last=str(pages[-1]["n"]), total=str(total)))
+        body = []
+        for p in pages:
+            body.append(msg("docs.prompt.page", n=str(p["n"])))
+            body.append(p.get("text") or msg("docs.prompt.empty_page"))
+        return "\n".join([*head, *body, msg("docs.prompt.end", name=name)])
+    text = pages[0].get("text", "") if pages else ""
+    head = [msg("docs.prompt.head_text", name=name)]
+    if doc.get("truncated"):
+        head.append(msg("docs.prompt.truncated_text"))
+    return "\n".join([*head, text, msg("docs.prompt.end", name=name)])
+
+
+def message_text(message: dict[str, Any]) -> str:
+    """Content of a message for Qwen: attached documents before the question."""
+    content = message.get("content") or ""
+    docs = message.get("documents") or []
+    found = message.get("wissen") or []
+    if (not docs and not found) or message.get("role") != "user":
+        return content
+    parts = [render_for_prompt(d) for d in docs if isinstance(d, dict)]
+    if found:
+        # passages from your folders (knowledge.py), with sources [W1], [W2] …
+        from .knowledge import render_passages
+
+        block = render_passages(found)
+        if block:
+            parts.append(block)
+    return "\n\n".join([*parts, content]) if parts else content
+
+
+def prompt_chars(docs: list[dict[str, Any]]) -> int:
+    return sum(len(render_for_prompt(d)) for d in docs)
+
+
+class DocumentStore:
+    """Staging area for uploaded documents not sent yet (text only)."""
+
+    def __init__(self, directory: Path) -> None:
+        self.dir = directory
+
+    def _path(self, doc_id: str) -> Path | None:
+        if not ID_RE.match(doc_id or ""):
+            return None
+        return self.dir / f"{doc_id}.json"
+
+    def add(self, name: str, data: bytes) -> dict[str, Any]:
+        return self.save(extract(name, data))
+
+    def save(self, extracted: dict[str, Any]) -> dict[str, Any]:
+        """Store an extracted document (0600) and return it with its id."""
+        doc = {"id": secrets.token_hex(8), "created_at": now_iso(), **extracted}
+        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = self._path(doc["id"])
+        assert path is not None
+        write_json(path, doc, mode=0o600)
+        return doc
+
+    def get(self, doc_id: str) -> dict[str, Any] | None:
+        path = self._path(doc_id)
+        if path is None:
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("id") != doc_id or not isinstance(data.get("pages"), list):
+            return None
+        return data
+
+    def take(self, ids: list[str]) -> list[dict[str, Any]]:
+        """Take the documents for a message (order kept, duplicates dropped)."""
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for doc_id in ids:
+            if doc_id in seen:
+                continue
+            seen.add(doc_id)
+            doc = self.get(doc_id)
+            if doc is None:
+                raise _error(404, "docs.gone")
+            out.append(doc)
+        if len(out) > MAX_DOCS_PER_MESSAGE:
+            raise _error(422, "docs.too_many", max=MAX_DOCS_PER_MESSAGE)
+        total = sum(int(d.get("chars") or 0) for d in out)
+        if total > MAX_MESSAGE_DOC_CHARS:
+            raise _error(
+                422,
+                "docs.too_long_together",
+                need=estimate_tokens(total) // 1000,
+                max=estimate_tokens(MAX_MESSAGE_DOC_CHARS) // 1000,
+            )
+        return out
+
+    def discard(self, doc_id: str) -> bool:
+        path = self._path(doc_id)
+        if path is None:
+            return False
+        try:
+            path.unlink()
+            return True
+        except FileNotFoundError:
+            return False
+
+    def prune(self, max_age: float = STAGING_MAX_AGE, now: float | None = None) -> int:
+        """Remove staged documents never sent after a while (text only; the original stays with the person)."""
+        now = time.time() if now is None else now
+        removed = 0
+        if not self.dir.is_dir():
+            return 0
+        for path in self.dir.glob("*.json"):
+            if not ID_RE.match(path.stem):
+                continue
+            try:
+                if now - path.stat().st_mtime > max_age:
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                continue
+        return removed
+
+
+def find_in_chat(chat: dict[str, Any], doc_id: str) -> dict[str, Any] | None:
+    for m in chat.get("messages") or []:
+        for d in m.get("documents") or []:
+            if isinstance(d, dict) and d.get("id") == doc_id:
+                return d
+    return None
+
+
+def public_message(message: dict[str, Any]) -> dict[str, Any]:
+    docs = message.get("documents")
+    if not docs:
+        return message
+    return {**message, "documents": [public(d) for d in docs if isinstance(d, dict)]}
+
+
+if __name__ == "__main__":
+    raise SystemExit(_child_main(sys.argv))

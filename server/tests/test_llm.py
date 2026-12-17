@@ -1,4 +1,4 @@
-"""Textmodell-Dienst mit Generator-Fake und Denkblock-Zerlegung."""
+"""Text model service with a generator fake and thinking-block parsing."""
 
 import threading
 
@@ -30,7 +30,7 @@ def test_think_parser_tags_split_across_chunks():
 
 
 def test_think_parser_starts_inside_think_block():
-    # Qwen3.6-Template endet bei Denken an mit "<think>\n": Ausgabe beginnt im Denkblock
+    # The Qwen3.6 template ends with "<think>\n" when thinking is on: output starts inside the thinking block
     p = ThinkParser(thinking=True)
     assert collect(p, ["Hmm", ", also", "</think>", "\n\nJa."]) == [("thinking", "Hmm, also"), ("token", "Ja.")]
 
@@ -63,7 +63,7 @@ async def test_service_states_and_stats():
     assert kind == "stats"
     assert stats["tokens"] == 3 and stats["tokens_per_second"] == 50.0
     assert stats["finish_reason"] == "stop"
-    # Denkdauer wird gespeichert, damit "Gedankengang · n s" auch nach dem Neuladen stimmt
+    # The thinking time is stored so that "Thought process · n s" is still right after reloading
     assert isinstance(stats["thinking_seconds"], float) and stats["thinking_seconds"] >= 0
     fake.script = ["Nur Antwort"]
     events = [e async for e in svc.generate([{"role": "user", "content": "x"}], False, threading.Event())]

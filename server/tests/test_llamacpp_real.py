@@ -1,0 +1,142 @@
+"""Integration test with the real llama.cpp `llama-server` and a tiny GGUF model.
+
+Skipped unless both are given (CI job "llama.cpp integration" in .github/workflows/ci.yml
+downloads the pinned official Linux build and Qwen3-0.6B Q2_K, both sha256-checked):
+
+    STUDIO_TEST_LLAMA_SERVER=/path/to/llama-server
+    STUDIO_TEST_GGUF=/path/to/model.gguf
+
+Nothing is downloaded here. Runs on the CPU (`-ngl 0`), small context, short answers.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from studio_server import i18n
+from studio_server.llm import LLMService
+from studio_server.llm_llamacpp import LlamaCppBackend
+
+SERVER = os.environ.get("STUDIO_TEST_LLAMA_SERVER")
+GGUF = os.environ.get("STUDIO_TEST_GGUF")
+
+pytestmark = pytest.mark.skipif(
+    not (SERVER and GGUF and Path(SERVER).is_file() and Path(GGUF).is_file()),
+    reason="real llama.cpp test: set STUDIO_TEST_LLAMA_SERVER and STUDIO_TEST_GGUF",
+)
+
+MESSAGES = [
+    {"role": "system", "content": "You are a helpful assistant. Answer in one short sentence."},
+    {"role": "user", "content": "What is the capital of France?"},
+]
+
+
+@pytest.fixture
+def backend(tmp_path):
+    b = LlamaCppBackend(
+        Path(GGUF), server_bin=Path(SERVER), mmproj=False, ctx_size=4096, gpu_layers=0,
+        run_dir=tmp_path / "work", start_timeout=180,
+    )
+    yield b
+    b.close()
+
+
+async def run(svc: LLMService, messages, thinking: bool, max_tokens: int, stop: threading.Event | None = None):
+    stop = stop or threading.Event()
+    events = []
+    async for ev in svc.generate(messages, thinking, stop, max_tokens=max_tokens, profile="praezise"):
+        events.append(ev)
+    return events
+
+
+@pytest.mark.anyio
+async def test_real_server_end_to_end(backend):
+    svc = LLMService(backend, idle_minutes=0)
+    try:
+        await svc.ensure_loaded()
+        assert backend.alive() and svc.state == "ready"
+        assert backend.props.get("model_path")  # our server, identified by /props
+
+        # Template rendering by the server (Qwen3 jinja template)
+        off = await svc._run(backend.render_prompt, MESSAGES, False)
+        on = await svc._run(backend.render_prompt, MESSAGES, True)
+        assert "<|im_start|>assistant" in off and off.rstrip().endswith("</think>")
+        assert "<|im_start|>assistant" in on and not on.rstrip().endswith("</think>")
+
+        # Thinking off: an answer, no thinking events, no raw tags in the text
+        events = await run(svc, MESSAGES, False, 64)
+        answer = "".join(t for k, t in events if k == "token")
+        stats = events[-1][1]
+        print("answer (thinking off):", repr(answer), stats)
+        assert events[-1][0] == "stats" and stats["finish_reason"] in ("stop", "length")
+        assert answer.strip() and "<think>" not in answer and "</think>" not in answer
+        assert not [k for k, _ in events if k == "thinking"]
+        assert stats["tokens"] > 0 and stats["prompt_tokens"] > 0 and stats["tokens_per_second"] > 0
+
+        # Thinking on: ThinkParser separates the thinking block
+        events = await run(svc, MESSAGES, True, 384)
+        thinking = "".join(t for k, t in events if k == "thinking")
+        answer = "".join(t for k, t in events if k == "token")
+        print("thinking:", repr(thinking[:200]), "answer:", repr(answer[:200]), events[-1][1])
+        assert thinking.strip(), "no thinking events: <think> is not visible in /completion output"
+        assert "<think>" not in answer and "</think>" not in answer
+
+        # Cut off at the limit
+        events = await run(svc, MESSAGES, True, 4)
+        assert events[-1][1]["finish_reason"] == "length"
+
+        # Tools in the template (history with a tool call whose arguments are a dict)
+        tools = [{"type": "function", "function": {
+            "name": "make_image", "description": "Create an image.",
+            "parameters": {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]},
+        }}]
+        history = [
+            {"role": "user", "content": "Draw a cat."},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"type": "function", "function": {"name": "make_image", "arguments": {"prompt": "a cat"}}}]},
+            {"role": "tool", "content": "{\"ok\": true}"},
+            {"role": "user", "content": "Thanks!"},
+        ]
+        prompt = await svc._run(lambda: backend.render_prompt(history, False, tools=tools))
+        assert "make_image" in prompt and "a cat" in prompt
+
+        # Stop: closes the stream quickly, the server stays usable
+        stop = threading.Event()
+        events = []
+        started = time.monotonic()
+        async for ev in svc.generate(MESSAGES, True, stop, max_tokens=2048):
+            events.append(ev)
+            if ev[0] in ("thinking", "token"):
+                stop.set()
+        assert events[-1][1]["finish_reason"] == "stopped" and time.monotonic() - started < 60
+        events = await run(svc, MESSAGES, False, 16)
+        assert events[-1][0] == "stats"
+
+        # Unload stops the process
+        pid = backend.proc.pid
+        assert await svc.unload_now() is True
+        assert not backend.alive()
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        svc.shutdown()
+
+
+def test_real_server_context_overflow(backend):
+    backend.ctx_size = 256
+    backend.load()
+    with i18n.use_lang("en"):
+        try:
+            chunks = list(backend.stream("word " * 2000, 8))
+        except RuntimeError as exc:
+            print("overflow error:", exc)
+            assert "context" in str(exc).lower()
+            return
+    # Some builds shorten the prompt instead of rejecting it; Studio then still gets an answer
+    print("overflow: no error, chunks:", chunks[-1:] if chunks else None)
+    pytest.xfail("this llama.cpp build does not reject prompts longer than the context")

@@ -1,7 +1,7 @@
 [project]
 name = "studio-server"
 version = "0.1.0"
-description = "Cloudfree Studio – lokaler Server für Chat (MLX) und Bildgenerierung (Draw Things Engine) auf Apple Silicon"
+description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and image generation (Draw Things engine)"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
 ]
@@ -29,9 +29,9 @@ requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv]
-# torch kommt nur über mlx-whisper herein und wird nicht gebraucht (Labor 16.12.: Whisper,
-# Embedding, mlx-lm und mlx-vlm laufen ohne). Mit torch lädt schon `import mlx_lm` es über
-# transformers mit (~0,5 s und ~170 MB pro Prozessstart); die venv schrumpft von 1,6 auf ~1 GB.
+# torch only comes in through mlx-whisper and is not needed (lab 2026-12-16: Whisper,
+# embedding, mlx-lm and mlx-vlm run without it). With torch, even `import mlx_lm` loads it via
+# transformers (~0.5 s and ~170 MB per process start); the venv shrinks from 1.6 to ~1 GB.
 exclude-dependencies = ["torch"]
 
 [dependency-groups]
@@ -41,12 +41,12 @@ dev = [
 ]
 
 [tool.ruff]
-# Lokaler Pre-commit-Hook (scripts/pre-commit.sh). Bewusst nur die Fehlerregeln:
-# Syntax, undefinierte Namen, ungenutzte Importe/Variablen. Kein Formatierer.
+# Local pre-commit hook (scripts/pre-commit.sh). Deliberately only the error rules:
+# syntax, undefined names, unused imports/variables. No formatter.
 target-version = "py313"
 line-length = 130
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-# dazu: veränderliche Standardargumente (B006) und `pytest.raises(Exception)` (B017)
+# plus: mutable default arguments (B006) and `pytest.raises(Exception)` (B017)
 select = ["E4", "E7", "E9", "F", "B006", "B017"]

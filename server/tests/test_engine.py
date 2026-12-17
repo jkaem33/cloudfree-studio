@@ -1,4 +1,4 @@
-"""Bild-Engine: Ausgabe lesen, Fortschritt rechnen, Modelldateien prüfen."""
+"""Image engine: read output, compute progress, check model files."""
 
 import json
 import os
@@ -84,16 +84,16 @@ def test_total_time_in_milliseconds():
 def test_remaining_uses_step_rate_after_two_steps():
     p = EngineProgress(steps=40, width=1216, height=896, started=0.0)
     p.update("Processing... [ ] 8  %", 1.0)
-    # vor dem Rechnen: aus der gelernten Dauer
+    # before rendering: from the learned duration
     assert p.remaining(now=5.0, expected_total=180.0) == pytest.approx(175.0)
     p.update("Sampling... 1 / 40", 6.0)
     p.update("Sampling... 2 / 40", 10.0)
-    assert p.step_rate() is None  # erst 1 Schritt fertig
+    assert p.step_rate() is None  # only 1 step done
     p.update("Sampling... 3 / 40", 14.0)
     assert p.step_rate() == pytest.approx(4.0)
-    # 38 Schritte offen (3..40), 1 s im aktuellen Schritt, plus ~7 s Dekodieren
+    # 38 steps open (3..40), 1 s in the current step, plus ~7 s decoding
     assert p.remaining(now=15.0, expected_total=0.0) == pytest.approx(38 * 4.0 - 1.0 + 7.0)
-    # mit gelernter Gesamtdauer (Dauerleistung): anfangs gewichtet, nie darunter
+    # with a learned total duration (sustained performance): weighted at first, never below it
     rate_only = 38 * 4.0 - 1.0 + 7.0
     assert p.remaining(now=15.0, expected_total=300.0) == pytest.approx(
         rate_only + (1 - 2 / 40) * (300.0 - 15.0 - rate_only))
@@ -169,7 +169,7 @@ def test_check_reports_incomplete_unreadable_and_invalid_files(tmp_path):
     assert "unvollständig" in status.detail
     assert "nicht lesbar" in status.detail
     assert "keine gültige Modelldatei" in status.detail
-    assert status.blocking("entwurf") is not None  # VAE und Text-Encoder fehlen auch dem Entwurf
+    assert status.blocking("entwurf") is not None  # The draft lacks the VAE and the text encoder too
 
 
 def test_check_missing_binary_and_dir(tmp_path):
@@ -207,7 +207,7 @@ def test_degenerate_gray_noise_is_detected(tmp_path):
 
 
 def test_blank_images_of_any_brightness_are_detected(tmp_path):
-    """Schwarz aus NaN, aber auch Weiß und Dunkelgrau: is_degenerate sieht sie nicht."""
+    """Black from NaN, but also white and dark grey: is_degenerate does not catch them."""
     from PIL import Image, ImageDraw
 
     for name, color in (("schwarz", (0, 0, 0)), ("weiss", (255, 255, 255)), ("dunkel", (60, 60, 60))):
@@ -215,7 +215,7 @@ def test_blank_images_of_any_brightness_are_detected(tmp_path):
         Image.new("RGB", (1216, 896), color).save(path)
         assert is_degenerate(path) is False
         assert is_blank(path) is True, name
-    # echtes Motiv auf weißem Grund, feines Rauschen, Verlauf: kein leeres Bild
+    # a real subject on a white background, fine noise, gradient: not an empty image
     motif = Image.new("RGB", (1216, 896), (250, 250, 250))
     ImageDraw.Draw(motif).ellipse((500, 350, 700, 550), fill=(30, 60, 140))
     motif.save(tmp_path / "motiv.png")

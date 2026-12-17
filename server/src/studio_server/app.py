@@ -1,4 +1,8 @@
-"""FastAPI-App: alle Routen unter /api, Medien unter /media, sonst die SPA."""
+"""FastAPI app: all routes under /api, media under /media, everything else is the SPA.
+
+User-visible texts come from the i18n catalog (keys `app.*` in app_messages.py); the
+language of a request is the header `X-Cloudfree-Lang`, else the stored setting.
+"""
 
 from __future__ import annotations
 
@@ -19,10 +23,10 @@ from sse_starlette import EventSourceResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .assistant import Assistant, AssistantError
-from .betrieb import ENGINE_CHECK_LOCK, Betrieb, KeepAwake, folder_size
-from .chatbilder import MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, ChatImageError, ChatImageStore, message_image_ids
-from .chatbilder import public as public_chat_image
-from .diktat import (
+from .operations import ENGINE_CHECK_LOCK, Betrieb, KeepAwake, folder_size
+from .chat_images import MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, ChatImageError, ChatImageStore, message_image_ids
+from .chat_images import public as public_chat_image
+from .dictation import (
     DIKTAT_IDLE_SECONDS,
     DIKTAT_MEMORY_BYTES,
     DIKTAT_MODEL_FOLDER,
@@ -35,10 +39,10 @@ from .diktat import (
     is_silent,
     read_wav,
 )
-from .chatkontext import PROFILES, ChatContext, ContextError
+from .chat_context import PROFILES, ChatContext, ContextError
 from .chats import ChatStore
-from .chatsuche import QUERY_MAX, ChatSearch
-from .dokumente import (
+from .chat_search import QUERY_MAX, ChatSearch
+from .documents import (
     EXTRACT_TIMEOUT,
     MAX_DOCS_PER_MESSAGE,
     MAX_UPLOAD_BYTES,
@@ -49,13 +53,15 @@ from .dokumente import (
     public as public_document,
     public_message,
 )
-from .config import MODEL_NAME, Settings, load_settings
-from .diagnose import Metrics, versions
-from .einstellungen import Einstellungen, EinstellungenError
-from . import bildwerk
+from . import app_messages  # noqa: F401 - registers the app.* messages
+from . import i18n
+from .config import MODEL_NAME, TOP_DIRS, Settings, load_settings
+from .i18n import msg
+from .diagnostics import Metrics, versions
+from .preferences import Einstellungen, EinstellungenError
+from . import image_tools
 from .engine import (
     ALLOWED_SIZES,
-    ENGINE_CURRENT_LINK,
     PRESETS,
     REFINE_STEPS,
     REFINE_STRENGTH,
@@ -67,8 +73,8 @@ from .engine import (
     VORLAGE_STRENGTH,
     VORLAGE_STRENGTH_MAX,
     VORLAGE_STRENGTH_MIN,
-    DrawThingsEngine,
     ImageEngine,
+    current_link,
     installed_versions,
     read_releases,
 )
@@ -77,8 +83,8 @@ from .export import export_name, iter_export
 from .images import ImageStore, sheet_label, sheet_number
 from .integrity import ModelManifest
 from .jobs import FAILED, MAX_SEED, JobError, JobManager
-from .protokoll import ErrorRing, attach, detach
-from .helfer import (
+from .logs import ErrorRing, attach, detach
+from .helper import (
     HELPER_MEMORY_BYTES,
     TITLE_MEMORY_BYTES,
     HELPER_MODEL_FOLDER,
@@ -89,13 +95,17 @@ from .helfer import (
     SubprocessHelper,
     TitleWriter,
 )
-from .llm import CONTEXT_LIMIT, CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, MlxBackend, vision_capable
+from .llm import CONTEXT_LIMIT, CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, vision_capable
+from . import models as models_api
+from .model_download import REMOTES as DOWNLOAD_REMOTES
+from .image_engines import create_image_engine
+from . import hardware
 from .netwatch import NetWatch
 from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware
-from . import speicher
+from . import memory_usage
 from .storage import read_json
 from .timing import Timing
-from .vorlagen import (
+from .templates import (
     MAX_PHOTO_BYTES,
     FigurenStore,
     VorlageError,
@@ -104,17 +114,17 @@ from .vorlagen import (
     public_vorlage,
 )
 from .workbench import Workbench
-from .beschreiben import Describer
-from .beschreiben import clean_work_dir as clean_describe_dir
-from .wissen_api import register as register_wissen
-from .gross_api import Gross
-from .gross_api import register as register_gross
-from .nachtschicht import Nachtschicht
-from .nachtschicht import register as register_nachtschicht
-from .projekte import Projekte, helper_context
-from .projekte import register as register_projekte
-from .leerlauf import IdleGate
-from .wissen import (
+from .describe import Describer
+from .describe import clean_work_dir as clean_describe_dir
+from .knowledge_api import register as register_wissen
+from .big_ideas_api import Gross
+from .big_ideas_api import register as register_gross
+from .night_shift import Nachtschicht
+from .night_shift import register as register_nachtschicht
+from .projects import Projekte, helper_context
+from .projects import register as register_projekte
+from .idle import IdleGate
+from .knowledge import (
     EMBED_IDLE_SECONDS,
     EMBED_MEMORY_BYTES,
     EMBED_MODEL_FOLDER,
@@ -127,77 +137,73 @@ from .wissen import (
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 SSE_PING_SECONDS = 15
-# Gesundheitsprüfung der Hintergrundaufgaben (Worker & Co.)
+# Health check of the background tasks (worker and others)
 HEALTH_SECONDS = 30.0
 RESTART_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
-# So lange wartet das Laden von Qwen, bis ein Leerlauf-Schritt nach dem Stopp endet
+# How long loading Qwen waits for an idle step to end after the stop
 IDLE_STOP_WAIT_SECONDS = 5.0
-# So oft räumt Studio nie gesendete Dokument-Ablagen weg (älter als 24 h)
+# How often Studio removes never-sent document uploads (older than 24 h)
 DOC_PRUNE_SECONDS = 3600.0
-# Belegung der Ordner (für die Diagnose) höchstens so oft neu messen
+# Measure folder usage (for diagnostics) at most this often
 USAGE_CACHE_SECONDS = 60.0
 
 log = logging.getLogger("studio.app")
 
-# Dokumente im Chat: der Upload darf größer sein als normale Anfragen
+# Documents in the chat: the upload may be larger than normal requests
 DOC_UPLOAD_PATH = "/api/dokumente"
 if not any(prefix == DOC_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((DOC_UPLOAD_PATH, MAX_UPLOAD_BYTES + 64 * 1024))
-# Eigene Fotos (Vorlagen) und gemalte Masken: eigenes Größenlimit
+# Own photos (reference images) and painted masks: own size limit
 VORLAGE_UPLOAD_PATH = "/api/vorlagen"
 if not any(prefix == VORLAGE_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((VORLAGE_UPLOAD_PATH, MAX_PHOTO_BYTES + 64 * 1024))
-# Bilder im Chat (Qwen sieht sie über mlx-vlm): eigenes Größenlimit wie Fotos
+# Images in the chat (Qwen sees them via mlx-vlm): own size limit like photos
 CHAT_IMAGE_UPLOAD_PATH = "/api/chatbilder"
 if not any(prefix == CHAT_IMAGE_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((CHAT_IMAGE_UPLOAD_PATH, MAX_IMAGE_BYTES + 64 * 1024))
-# Diktat: ein WAV mit höchstens 2 min (16 kHz, mono, 16 bit)
+# Dictation: a WAV of at most 2 min (16 kHz, mono, 16 bit)
 DIKTAT_PATH = "/api/diktat"
 if not any(prefix == DIKTAT_PATH for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((DIKTAT_PATH, DIKTAT_MAX_BYTES + 64 * 1024))
-# Wenn nur ein Dokument ohne Text gesendet wird
-DOC_DEFAULT_QUESTION = "Worum geht es? Fasse das Wichtigste kurz zusammen."
-DOCS_DEFAULT_QUESTION = "Worum geht es in diesen Dokumenten? Fasse das Wichtigste kurz zusammen."
-# Wenn nur ein Bild ohne Text gesendet wird
-IMAGE_DEFAULT_QUESTION = "Was ist auf dem Bild zu sehen? Beschreib es kurz."
-IMAGES_DEFAULT_QUESTION = "Was ist auf diesen Bildern zu sehen? Beschreib sie kurz."
+# Questions used when only documents or images are sent without text: catalog keys
+# app.default_question.doc/.docs/.image/.images (in the request language)
 
 
-# ---- Anfrage-Modelle -------------------------------------------------------
+# ---- Request models -----------------------------------------------------------
 Profile = Literal["praezise", "normal", "kreativ"]
 
 
 class ChatCreateIn(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     persona_id: str | None = Field(default=None, max_length=40)
-    # Projekt (projekte.py): Kontext und Stil gehen an Qwen
+    # Project (projects.py): context and style go to Qwen
     projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class ChatPatchIn(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     pinned: bool | None = None
-    # None = Standard (keine Persona); Feld weglassen = unverändert
+    # None = default (no persona); field omitted = unchanged
     persona_id: str | None = Field(default=None, max_length=40)
-    # None = kein Projekt; Feld weglassen = unverändert
+    # None = no project; field omitted = unchanged
     projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class MessageIn(BaseModel):
-    # leer nur erlaubt, wenn Dokumente dabei sind (dann fragt Studio nach einer Zusammenfassung)
+    # empty only allowed with documents or images (then Studio asks for a summary)
     content: str = Field(max_length=100_000)
     thinking: bool = False
     profile: Profile | None = None
-    # Ids aus POST /api/dokumente
+    # Ids from POST /api/dokumente
     documents: list[str] = Field(default_factory=list, max_length=MAX_DOCS_PER_MESSAGE)
-    # Ids aus POST /api/chatbilder
+    # Ids from POST /api/chatbilder
     images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES_PER_MESSAGE)
-    # Fundstellen aus den freigegebenen Ordnern dazunehmen (Wissen)
+    # Add passages from the shared folders (knowledge)
     wissen: bool = False
 
 
 class RegenerateIn(BaseModel):
-    # None = wie bei der ursprünglichen Frage
+    # None = as for the original question
     thinking: bool | None = None
     profile: Profile | None = None
 
@@ -209,7 +215,7 @@ class EditIn(BaseModel):
 
 
 class SystemPromptIn(BaseModel):
-    # Leer = Standardfassung
+    # Empty = default version
     text: str = Field(default="", max_length=20_000)
 
 
@@ -233,40 +239,40 @@ class NoteIn(BaseModel):
 
 class PromptHelperIn(BaseModel):
     idea: str = Field(min_length=1, max_length=4000)
-    # Projekt, aus dem der Helfer gestartet wird: Kontext und Stil gehen mit
+    # Project the helper is started from: context and style come along
     projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class ChatImageFromGalleryIn(BaseModel):
-    """„Im Chat besprechen“: ein Bild aus der Galerie als Chat-Bild (bereinigte Kopie)."""
+    """"Discuss in chat": a gallery image as a chat image (cleaned copy)."""
     image_id: str = Field(min_length=1, max_length=128)
 
 
 class VorlageIn(BaseModel):
     id: str = Field(min_length=1, max_length=40)
-    # ausgang = Ausgangsbild mit Stärke; referenz = nur als Vorbild (anderes Seitenverhältnis)
+    # ausgang = source image with strength; referenz = only as a model (other aspect ratio)
     rolle: Literal["ausgang", "referenz"] = "ausgang"
     staerke: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class JobIn(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
-    # Bei CFG 1,0 wirkungslos (Labor a): wird angenommen, aber nicht mehr verwendet
+    # No effect at CFG 1.0 (lab a): accepted but no longer used
     negative_prompt: str | None = Field(default="", max_length=4000)
     preset: Literal["entwurf", "final"] = "entwurf"
     width: int = 1216
     height: int = 896
     seed: int | None = Field(default=None, ge=0, le=MAX_SEED)
     parent_id: str | None = Field(default=None, max_length=64)
-    # "netzteil" | "nacht": erst rechnen, wenn nichts anderes wartet (Später rechnen)
+    # "netzteil" (on power) | "nacht" (at night): render only when nothing else waits (render later)
     spaeter: Literal["netzteil", "nacht"] | None = None
-    # text (nur Prompt) | verfeinern (Final aus einem Entwurfsbild, img2img)
+    # text (prompt only) | verfeinern (refine: final from a draft image, img2img)
     art: Literal["text", "verfeinern"] = "text"
     source_image_id: str | None = Field(default=None, max_length=128)
-    # Verfeinern: 0,35 (nah am Entwurf) bis 0,75 (frei)
+    # Refine: 0.35 (close to the draft) to 0.75 (free)
     strength: float | None = Field(default=None, ge=0.0, le=1.0)
     vorlage: VorlageIn | None = None
-    # Projekt (projekte.py): Auftrag und Bild gehören dazu, der Bildstil kommt an den Prompt
+    # Project (projects.py): job and image belong to it, the image style is added to the prompt
     projekt_id: str | None = Field(default=None, max_length=20)
 
 
@@ -276,7 +282,7 @@ class VariantsIn(JobIn):
 
 class PromoteIn(BaseModel):
     spaeter: Literal["netzteil", "nacht"] | None = None
-    # verfeinern (Standard): Entwurfsbild als Ausgangsbild; text: frei neu rechnen (40 Schritte)
+    # verfeinern (default): draft image as source image; text: render anew freely (40 steps)
     art: Literal["verfeinern", "text"] = "verfeinern"
     strength: float | None = Field(default=None, ge=0.0, le=1.0)
 
@@ -287,7 +293,7 @@ class ImagePatchIn(BaseModel):
 
 
 class SammelIn(BaseModel):
-    """Mehrfachauswahl in der Galerie: eine Aktion für mehrere Bilder."""
+    """Multi-selection in the gallery: one action for several images."""
     ids: list[str] = Field(min_length=1, max_length=200)
     aktion: Literal["papierkorb", "favorit", "kein_favorit", "wiederherstellen"]
 
@@ -298,7 +304,7 @@ class UpscaleIn(BaseModel):
 
 
 class EditIn2(BaseModel):
-    # „Ändern …“: Anweisung als Prompt (Turbo, Stärke 1,0); mit Maske nur an der Stelle
+    # "Change …": instruction as prompt (Turbo, strength 1.0); with a mask only at that spot
     anweisung: str = Field(min_length=1, max_length=4000)
     mask_id: str | None = Field(default=None, max_length=40)
     seed: int | None = Field(default=None, ge=0, le=MAX_SEED)
@@ -308,7 +314,7 @@ class FigurIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     beschreibung: str = Field(default="", max_length=600)
     vorlage_id: str | None = Field(default=None, max_length=40)
-    # Konsistente Figuren: fester Seed (fehlt er, würfelt Studio einen) und ob er gilt
+    # Consistent characters: fixed seed (if missing, Studio rolls one) and whether it applies
     seed: StrictInt | None = None
     fester_seed: StrictBool = True
 
@@ -326,7 +332,7 @@ class JobPatchIn(BaseModel):
 
 
 class ReihenfolgeIn(BaseModel):
-    """Wartende Aufträge in dieser Reihenfolge (Ziehen in der Warteschlange)."""
+    """Waiting jobs in this order (dragging in the queue)."""
     ids: list[str] = Field(min_length=1, max_length=500)
 
 
@@ -335,7 +341,8 @@ class WarteschlangeIn(BaseModel):
 
 
 class EinstellungenIn(BaseModel):
-    """Nur die gesendeten Felder ändern sich; null heißt bei Leerlauf „Standard“, beim Papierkorb „nie“."""
+    """Only the sent fields change; null means "default" for idle and "never" for the trash."""
+    language: Literal["en", "de"] | None = None
     leerlauf_minuten: StrictInt | None = None
     standardformat: str | None = Field(default=None, max_length=40)
     papierkorb_tage: StrictInt | None = None
@@ -346,7 +353,7 @@ class EinstellungenIn(BaseModel):
     bilder_im_chat: StrictBool | None = None
 
 
-# ---- Zustand ---------------------------------------------------------------
+# ---- State ------------------------------------------------------------------
 class Studio:
     def __init__(
         self,
@@ -373,71 +380,74 @@ class Studio:
         settings.ensure_dirs()
         self.settings = settings
         self.bus = EventBus()
-        # Letzte Warnungen und Fehler für die Diagnose (hängt ab start() am Logging)
+        # Recent warnings and errors for diagnostics (attached to logging from start() on)
         self.errors = ErrorRing()
         self.metrics = Metrics(settings.metrics_file)
         self.health_seconds = health_seconds
-        # Hintergrundaufgaben: Name -> {"restarts", "last_error", "running"}
+        # Background tasks: name -> {"restarts", "last_error", "running"}
         self.health: dict[str, dict[str, Any]] = {}
         self._usage_cache: tuple[float, dict[str, Any]] | None = None
-        # Betrieb: caffeinate, Akku, Arbeitsspeicher, Platz, Später rechnen
+        # Operations: caffeinate, battery, memory, disk space, render later
         self.keep_awake = keep_awake or KeepAwake()
         self.betrieb = betrieb or Betrieb(home=settings.home)
         if self.betrieb.engine_check_lock is None:
-            # Läuft scripts/engine-pruefen.sh, startet kein Bildauftrag (zwei Engines auf der GPU)
+            # While scripts/verify-engine.sh runs, no image job starts (two engines on the GPU)
             self.betrieb.engine_check_lock = settings.engine_root / ENGINE_CHECK_LOCK
         self.betrieb.keep_awake = self.keep_awake
         self.workbench = Workbench(on_change=self.publish_status)
-        # Leerlaufzeit ohne eigene Einstellung (STUDIO_LLM_IDLE_MINUTES bzw. Testwert)
+        # Idle time without an own setting (STUDIO_LLM_IDLE_MINUTES or test value)
         self.idle_default = settings.llm_idle_minutes if llm_idle_minutes is None else llm_idle_minutes
         self.llm = LLMService(
-            llm_backend or MlxBackend(settings.model_dir),
+            # MLX or llama.cpp, by the model's format (llm_backends.choose_backend)
+            # The chosen model from the model manager, else the default folder (models.chat_choice)
+            llm_backend or models_api.initial_chat_backend(settings),
             on_change=self.publish_status,
             idle_minutes=self.idle_default,
             workbench=self.workbench,
         )
-        # Einstellungen aus der Oberfläche (daten/einstellungen.json)
-        self.einstellungen = Einstellungen(settings.daten_dir / "einstellungen.json", tuple(SIZES))
-        self.engine: ImageEngine = engine or DrawThingsEngine(
-            binary=settings.engine_bin,
-            models_dir=settings.engine_models_dir,
-            work_dir=settings.arbeit_dir,
-            expected_sha256=settings.engine_sha256 or None,
-            version=settings.engine_version or None,
-            released=settings.engine_released,
-        )
-        # Mac wach halten, solange die Engine rechnet (caffeinate -i -w <pid>)
+        # Settings from the UI (data/settings.json, legacy daten/einstellungen.json)
+        self.einstellungen = Einstellungen(settings.settings_file, tuple(SIZES))
+        # Messages outside a request (background work, status) follow the stored language
+        i18n.set_fallback(lambda: self.einstellungen.language)
+        # The Draw Things engine (image_engines.py is the seam for other engines)
+        self.engine: ImageEngine = engine or create_image_engine(settings)  # type: ignore[assignment]
+        # Keep the Mac awake while the engine renders (caffeinate -i -w <pid>)
         self.engine.keep_awake = lambda pid: self.keep_awake.for_pid(pid, "bild")
         self.engine.keep_awake_release = self.keep_awake.release
-        # Eine Engine, die einen harten Serverabbruch überlebt hat, zuerst beenden:
-        # sonst rechnet sie weiter, während ihr Arbeitsordner gelöscht wird.
+        # Stop an engine that survived a hard server crash first:
+        # otherwise it keeps rendering while its work folder is deleted.
         self.engine.kill_orphan()
-        # Reste eines abgebrochenen Laufs (Server beendet, Stromausfall) entfernen
+        # Remove leftovers of an interrupted run (server stopped, power failure)
         self.engine.clean_work_dir()
-        self.images = ImageStore(settings.bilder_dir, settings.bilder_trash_dir, settings.vorschau_dir)
-        self.chats = ChatStore(settings.chats_dir, settings.chats_trash_dir, settings.defekt_dir)
+        self.images = ImageStore(settings.images_dir, settings.images_trash_dir, settings.previews_dir)
+        self.chats = ChatStore(settings.chats_dir, settings.chats_trash_dir, settings.broken_dir)
         self.search = ChatSearch(self.chats)
-        # Dokumente im Chat: hochgeladen, aber noch nicht gesendet (nur der Text)
-        self.documents = DocumentStore(settings.daten_dir / "dokumente")
+        # Documents in the chat: uploaded but not sent yet (text only)
+        self.documents = DocumentStore(settings.data_path("documents"))
         self.prune_documents()
-        # Antworten, die ein Absturz unterbrochen hat: „Abgebrochen“ mit „Neu erzeugen“
+        # Answers a crash interrupted: "Interrupted" with "Regenerate"
         try:
             self.chats.recover_interrupted()
         except OSError:
-            log.exception("Abgebrochene Antworten ließen sich nicht markieren")
-        # Grundanweisung, Personas und Notizen für Qwen (Dateien in daten/)
-        self.context = ChatContext(settings.daten_dir)
+            log.exception("Could not mark interrupted answers")
+        # Base instruction, personas and notes for Qwen (files in the data folder)
+        self.context = ChatContext(
+            settings.data_dir,
+            system_file=settings.data_path("system_prompt"),
+            personas_file=settings.data_path("personas"),
+            notes_file=settings.data_path("notes"),
+        )
         self.context.ensure_files()
-        # Helfer-Modell (Qwen3.5 4B, eigener Prozess) für KI-Titel; fehlt der Ordner, gibt es keins
+        # Helper model (Qwen3.5 4B, own process) for AI titles; without its folder there is none
         if helper_backend == "auto":
-            helper_dir = settings.modelle_dir / HELPER_MODEL_FOLDER
+            helper_dir = settings.models_dir / HELPER_MODEL_FOLDER
             helper_backend = SubprocessHelper(helper_dir) if helper_dir.is_dir() else None
         self.helper = HelperService(
             helper_backend if not isinstance(helper_backend, str) else None, on_change=self.publish_status
         )
-        # Diktat (Whisper, eigener Prozess); fehlt der Ordner, gibt es kein Mikrofon
+        # Dictation (Whisper, own process); without its folder there is no microphone
         if diktat_backend == "auto":
-            diktat_dir = settings.modelle_dir / DIKTAT_MODEL_FOLDER
+            diktat_dir = settings.models_dir / DIKTAT_MODEL_FOLDER
             diktat_backend = SubprocessWhisper(diktat_dir) if diktat_dir.is_dir() else None
         self.diktat = HelperService(
             diktat_backend if not isinstance(diktat_backend, str) else None,
@@ -445,22 +455,22 @@ class Studio:
             name=DIKTAT_NAME,
             idle_seconds=DIKTAT_IDLE_SECONDS,
         )
-        # Leerlauf-Arbeit (Paket Wissen): Bildbeschreibungen über das Helfer-Modell mit
-        # Bild-Encoder (eigener Prozess, `helfer_worker --sehen`) und Embeddings für den Ordner-Index
+        # Idle work (knowledge package): image descriptions via the helper model with an
+        # image encoder (own process, `helper_worker --sehen`) and embeddings for the folder index
         if seher_backend == "auto":
-            helper_dir = settings.modelle_dir / HELPER_MODEL_FOLDER
+            helper_dir = settings.models_dir / HELPER_MODEL_FOLDER
             seher_backend = (
-                SubprocessHelper(helper_dir, argv=[sys.executable, "-m", "studio_server.helfer_worker", str(helper_dir), "--sehen"])
+                SubprocessHelper(helper_dir, argv=[sys.executable, "-m", "studio_server.helper_worker", str(helper_dir), "--sehen"])
                 if helper_dir.is_dir() and vision_capable(helper_dir)
                 else None
             )
         self.seher = HelperService(
             seher_backend if not isinstance(seher_backend, str) else None,
             on_change=self.publish_status,
-            name=f"{HELPER_NAME} mit Bildverständnis",
+            name=f"{HELPER_NAME} (vision)",
         )
         if embed_backend == "auto":
-            embed_dir = settings.modelle_dir / EMBED_MODEL_FOLDER
+            embed_dir = settings.models_dir / EMBED_MODEL_FOLDER
             embed_backend = SubprocessEmbedder(embed_dir) if embed_dir.is_dir() else None
         self.einbettung = HelperService(
             embed_backend if not isinstance(embed_backend, str) else None,
@@ -468,8 +478,8 @@ class Studio:
             name=EMBED_NAME,
             idle_seconds=EMBED_IDLE_SECONDS,
         )
-        # Bilder im Chat (bereinigte JPEG-Kopien, 1024 px)
-        self.chat_images = ChatImageStore(settings.daten_dir / "chatbilder")
+        # Images in the chat (cleaned JPEG copies, 1024 px)
+        self.chat_images = ChatImageStore(settings.data_path("chat_images"))
         self.titles = TitleWriter(
             self.helper,
             self.chats,
@@ -477,9 +487,9 @@ class Studio:
             on_title=lambda chat_id, title: self.bus.publish("chat", {"id": chat_id, "title": title}),
         )
         self.timing = Timing(settings.timing_file)
-        # Eigene Fotos und Masken (bereinigte Kopien) und Figuren („@Mia“)
-        self.vorlagen = VorlagenStore(settings.daten_dir / "vorlagen")
-        self.figuren = FigurenStore(settings.daten_dir / "figuren.json", self.vorlagen)
+        # Own photos and masks (cleaned copies) and characters ("@Mia")
+        self.vorlagen = VorlagenStore(settings.data_path("templates"))
+        self.figuren = FigurenStore(settings.data_path("characters"), self.vorlagen)
         self.jobs = JobManager(
             jobs_file=settings.jobs_file,
             engine=self.engine,
@@ -503,7 +513,7 @@ class Studio:
         self.purge_trash()
         self.betrieb.on_change = self.publish_status
         self.betrieb.on_resume = self.jobs.wake
-        # Erster Stand sofort, damit /api/status nicht erst nach 10 s stimmt
+        # First state right away, so /api/status is correct before the first 10 s pass
         self.jobs.set_engine_status(self.engine.check())
         self.assistant = Assistant(
             llm=self.llm,
@@ -520,18 +530,18 @@ class Studio:
             before_load=self._free_before_qwen,
             free_idle=self._free_idle_work_models,
         )
-        # KI-Titel: Ist Qwen3.6 geladen und frei, schreibt es den Titel selbst
+        # AI titles: if Qwen3.6 is loaded and free, it writes the title itself
         self.titles.use_qwen = self._qwen_free_for_title
         self.titles.qwen_writer = self.assistant.write_title
-        # Wartet ein Render auf Speicher, gehen untätige kleine Modelle (Helfer, Diktat) zuerst
+        # If a render waits for memory, idle small models (helper, dictation) go first
         self.jobs.free_small_models = self._free_small_models
-        # Große Ideen: Bilder direkt aus dem Chat (Werkzeug „bild_erzeugen“) und Storyboards
+        # Big ideas: images right from the chat (tool "bild_erzeugen") and storyboards
         self.gross = Gross(self)
-        # Projekte: Chats, Bilder und ein Stil gebündelt, Kontext an Qwen (projekte.py)
+        # Projects: chats, images and a style bundled, context to Qwen (projects.py)
         self.projekte = Projekte(self)
-        # Nachtschicht: viele Entwürfe über Nacht, Qwen bewertet, die besten werden Finals
+        # Night shift: many drafts overnight, Qwen rates them, the best become finals
         self.nachtschicht = Nachtschicht(self)
-        # Leerlauf: nur wenn Studio nichts anderes tut (leerlauf.py), nie über die Werkbank
+        # Idle work: only when Studio does nothing else (idle.py), never via the workbench
         self.idle_gate = IdleGate(
             workbench=self.workbench,
             jobs=self.jobs,
@@ -539,7 +549,7 @@ class Studio:
             betrieb=self.betrieb,
             helpers=(self.helper, self.diktat),
             extra=lambda: (
-                "Qwen antwortet"
+                msg("app.idle.qwen_answering")
                 if self.assistant.chat_runs or self.assistant.summary_runs or self.assistant.storyboard_runs
                 or self.assistant.rating_runs
                 else None
@@ -548,8 +558,8 @@ class Studio:
         )
         idle_slot = asyncio.Lock()
         self._idle_slot = idle_slot
-        # Reste eines abgebrochenen Laufs: verkleinerte Bildkopien fürs Beschreiben
-        clean_describe_dir(settings.daten_dir / "leerlauf")
+        # Leftovers of an interrupted run: downscaled image copies for describing
+        clean_describe_dir(settings.data_path("idle"))
         self.describer = Describer(
             self.seher,
             self.images,
@@ -557,16 +567,17 @@ class Studio:
             slot=idle_slot,
             enabled=lambda: bool(self.einstellungen.get("bilder_beschreiben")),
             memory_gate=lambda: self._small_model_gate(self.seher, HELPER_MEMORY_BYTES),
-            work_dir=settings.daten_dir / "leerlauf",
+            work_dir=settings.data_path("idle"),
             on_change=self.publish_status,
             on_image=lambda image: self.bus.publish("image_changed", image),
         )
         studio_home = settings.home.expanduser()
         self.wissen = Wissen(
-            settings.daten_dir / "wissen",
+            settings.data_path("knowledge"),
             home_root=Path(wissen_root or os.environ.get("STUDIO_WISSEN_ROOT") or Path.home()),
-            excluded=[settings.daten_dir, settings.medien_dir, settings.modelle_dir, settings.engine_root,
-                      studio_home / "daten", studio_home / "medien", studio_home / "modelle", studio_home / "engine"],
+            # Never index Studio's own folders (both layouts, in case both exist)
+            excluded=[settings.data_dir, settings.media_dir, settings.models_dir, settings.engine_root,
+                      *(studio_home / name for names in TOP_DIRS.values() for name in dict.fromkeys(names))],
             service=self.einbettung,
             gate=self.idle_gate,
             slot=idle_slot,
@@ -575,18 +586,22 @@ class Studio:
             free_memory=self._free_idle_work_models,
             on_change=self.publish_status,
         )
-        # … und halb geschriebene Vektordateien des Ordner-Index
+        # … and half-written vector files of the folder index
         self.wissen.index.clean_partial()
-        # Chat-Bilder: nie gesendete nach 24 h, gesendete ohne Chat (auch nicht im Papierkorb)
+        # Chat images: never sent ones after 24 h, sent ones without a chat (not in the trash either)
         self.prune_chat_images()
-        # Netzwerk-Selbsttest: Stichproben, solange die Werkbank belegt ist
+        # Network self-test: samples while the workbench is busy
         self.netwatch = netwatch or NetWatch(
             holder_kind=lambda: self.workbench.holder.kind if self.workbench.holder else None,
             engine_pid_file=lambda: getattr(self.engine, "pid_file", None),
+            # llama-server (llama.cpp backend) is a child process: sample it with the chat
+            extra_pids=lambda: self.llm.pids(),
+            # connections of a model download the person started are not a finding
+            download_hosts=DOWNLOAD_REMOTES.hosts,
         )
         self.netwatch.on_change = self.publish_status
-        # Manifest der Modelldateien: schnell beim Start, Prüfsummen im Hintergrund
-        roots = [settings.engine_models_dir, settings.model_dir, settings.modelle_dir]
+        # Manifest of the model files: fast at start, checksums in the background
+        roots = [settings.engine_models_dir, settings.model_dir, settings.models_dir]
         self.manifest = ModelManifest(
             settings.manifest_file,
             list(dict.fromkeys(r.expanduser() for r in roots)),
@@ -598,26 +613,26 @@ class Studio:
         self._tasks: list[asyncio.Task] = []
 
     def prune_documents(self, now: float | None = None) -> int:
-        """Nie gesendete Dokument-Ablagen nach 24 h entfernen (beim Start, stündlich, bei jedem Hochladen)."""
+        """Remove never-sent document uploads after 24 h (at start, hourly, on every upload)."""
         try:
             return self.documents.prune(now=now)
         except OSError:
-            log.exception("Alte Dokument-Ablagen ließen sich nicht aufräumen")
+            log.exception("Old document uploads could not be cleaned up")
             return 0
 
     def prune_chat_images(self, now: float | None = None) -> int:
-        """Chat-Bilder aufräumen (beim Start und stündlich): nie gesendete nach 24 h, gesendete,
-        sobald kein Chat sie mehr zeigt – weder ein Chat noch einer im Papierkorb der Chats."""
+        """Clean up chat images (at start and hourly): never-sent ones after 24 h, sent ones as
+        soon as no chat shows them anymore, neither a chat nor one in the chat trash."""
         try:
             removed = self.chat_images.prune(now=now)
             removed += self.chat_images.prune_orphans(self.chat_image_ids_in_use(), now=now)
             return removed
         except OSError:
-            log.exception("Alte Chat-Bilder ließen sich nicht aufräumen")
+            log.exception("Old chat images could not be cleaned up")
             return 0
 
     def chat_image_ids_in_use(self) -> set[str]:
-        """Ids aller Chat-Bilder, die ein Chat zeigt (auch Chats im Papierkorb)."""
+        """Ids of all chat images a chat shows (chats in the trash included)."""
         used: set[str] = set()
         for folder in (self.settings.chats_dir, self.settings.chats_trash_dir):
             try:
@@ -634,24 +649,24 @@ class Studio:
         return used
 
     def vorlagen_keep(self) -> set[str]:
-        """Vorlagen, die Aufträge oder Figuren noch brauchen (auf der Ereignisschleife berechnen)."""
+        """Reference images that jobs or characters still need (compute on the event loop)."""
         return self.jobs.vorlagen_in_use() | self.figuren.vorlage_ids()
 
     def prune_vorlagen(self, now: float | None = None, keep: set[str] | None = None) -> int:
-        """Fotos und Masken nach 24 h entfernen, wenn kein Auftrag und keine Figur sie braucht.
+        """Remove photos and masks after 24 h when no job and no character needs them.
 
-        Aufräumen darf nie ein Hochladen scheitern lassen: jeder Fehler wird nur protokolliert.
+        Cleaning up must never make an upload fail: every error is only logged.
         """
         try:
             if keep is None:
                 keep = self.vorlagen_keep()
             return self.vorlagen.prune(keep, now=now)
         except Exception:  # noqa: BLE001
-            log.exception("Alte Vorlagen ließen sich nicht aufräumen")
+            log.exception("Old reference images could not be cleaned up")
             return 0
 
     async def prune_vorlagen_async(self) -> int:
-        """Keep-Menge auf der Ereignisschleife (Auftragsliste ändert sich dort), Dateiarbeit im Thread."""
+        """Keep set on the event loop (the job list changes there), file work in a thread."""
         return await asyncio.to_thread(self.prune_vorlagen, None, self.vorlagen_keep())
 
     async def _document_prune_loop(self) -> None:
@@ -662,12 +677,12 @@ class Studio:
             await self.prune_vorlagen_async()
             await self.purge_trash_async()
 
-    # ---- Einstellungen ------------------------------------------------------
+    # ---- Settings ----------------------------------------------------------
     def apply_settings(self) -> None:
-        """Einstellungen auf Qwen (Leerlauf) und „Später rechnen“ (Nacht, Abkühlen) anwenden."""
+        """Apply settings to Qwen (idle) and "render later" (night, cool-down)."""
         e = self.einstellungen
         if not hasattr(self, "_ops_defaults"):
-            # Werte, die Betrieb von sich aus mitbringt (Konstanten oder Testwerte)
+            # Values operations bring along by themselves (constants or test values)
             self._ops_defaults = (self.betrieb.night_start_hour, self.betrieb.cooldown_seconds)
         idle = e.get("leerlauf_minuten")
         self.llm.set_idle_minutes(self.idle_default if idle is None else idle)
@@ -677,17 +692,17 @@ class Studio:
         self.betrieb.cooldown_seconds = self._ops_defaults[1] if cooldown is None else float(cooldown) * 60
 
     def purge_trash(self) -> int:
-        """Papierkorb-Frist (nur wenn eingestellt): ältere Bilder endgültig löschen."""
+        """Trash retention (only when set): permanently delete older images."""
         days = self.einstellungen.get("papierkorb_tage")
         if not days:
             return 0
         try:
             removed = self.images.purge_trash(int(days))
         except OSError:
-            log.exception("Papierkorb ließ sich nicht leeren")
+            log.exception("Could not empty the trash")
             return 0
         if removed:
-            log.info("Papierkorb: %d Bilder nach %d Tagen endgültig gelöscht", removed, days)
+            log.info("Trash: %d images permanently deleted after %d days", removed, days)
         return removed
 
     async def purge_trash_async(self) -> int:
@@ -698,7 +713,7 @@ class Studio:
 
     def settings_view(self) -> dict[str, Any]:
         view = self.einstellungen.view()
-        # Wirksame Werte (ohne eigene Einstellung gilt der Standard)
+        # Effective values (without an own setting the default applies)
         view["wirksam"] = {
             "leerlauf_minuten": self.llm.status()["idle_unload_minutes"],
             "nacht_ab": self.betrieb.night_start_hour,
@@ -712,9 +727,9 @@ class Studio:
             "waerme": self.jobs.waerme.view(),
         }
 
-    # ---- Speicher -------------------------------------------------------------
+    # ---- Memory ---------------------------------------------------------------
     def _engine_pid(self) -> int | None:
-        """PID der laufenden Bild-Engine (aus engine.pid), nur während ein Bildauftrag die Werkbank hält."""
+        """PID of the running image engine (from engine.pid), only while an image job holds the workbench."""
         holder = self.workbench.holder
         if holder is None or holder.kind != "bild":
             return None
@@ -742,7 +757,7 @@ class Studio:
             return None
 
     def memory_view(self) -> dict[str, Any]:
-        """Echte Speicherwerte (frisch gemessen, läuft im Thread)."""
+        """Real memory values (freshly measured, runs in a thread)."""
         reader = self.betrieb.memory_reader
         memory = dict(self.betrieb.memory)
         if reader is not None:
@@ -750,8 +765,8 @@ class Studio:
                 memory = reader()
                 self.betrieb.memory = memory
             except Exception:  # noqa: BLE001
-                log.exception("Arbeitsspeicher nicht messbar")
-        return speicher.view(
+                log.exception("Memory cannot be measured")
+        return memory_usage.view(
             memory=memory,
             llm_state=self.llm.state,
             engine_pid=self._engine_pid(),
@@ -769,59 +784,58 @@ class Studio:
 
     def _load_gate(self) -> str | None:
         if self.betrieb.engine_check_pid() is not None:
-            return ("Die Bild-Engine wird gerade geprüft (engine-pruefen.sh). Qwen lädt erst danach; "
-                    "versuch es gleich noch einmal.")
+            return msg("app.gate.engine_check_load")
         return None
 
     def _title_gate(self) -> str | None:
-        """Darf das Helfer-Modell jetzt einen Titel schreiben? Grund, falls nicht."""
+        """May the helper model write a title now? The reason if not."""
         if self.betrieb.engine_check_pid() is not None:
-            return "Engine-Prüfung läuft"
+            return msg("app.gate.engine_check")
         queue = self.jobs.queue_status()
         if int(queue.get("waiting") or 0) - int(queue.get("later") or 0) > 0:
-            return "Bildauftrag wartet"
+            return msg("app.gate.image_job_waiting")
         if self.llm.state == "loading":
-            return "Qwen lädt"
+            return msg("app.gate.qwen_loading")
         if self.llm.loaded:
-            # Qwen3.6 frei: es schreibt den Titel selbst. Arbeitet es, wartet der Titel; das
-            # Helfer-Modell lädt nie daneben (vm_stat zählt Qwens ruhende Seiten als frei).
+            # Qwen3.6 free: it writes the title itself. If it is working, the title waits; the
+            # helper model never loads next to it (vm_stat counts Qwen's resting pages as free).
             if self._qwen_free_for_title():
                 return None
             if not self.helper.loaded:
-                return "Qwen3.6 arbeitet"
+                return msg("app.gate.qwen_busy")
         if not self.helper.loaded:
-            # Frisch messen wie der Speicherwächter der Bild-Engine: Der Wert aus der
-            # 30-s-Abfrage kann veraltet sein (gerade eben hat ein Render oder Qwen geladen).
+            # Measure freshly like the image engine's memory guard: the value from the
+            # 30 s poll can be stale (a render or Qwen may have loaded just now).
             reader = self.betrieb.memory_reader
             if reader is not None:
                 try:
                     self.betrieb.memory = reader()
                 except Exception:  # noqa: BLE001
-                    return "Arbeitsspeicher nicht messbar"
+                    return msg("app.gate.memory_unmeasurable")
             memory = self.betrieb.memory or {}
             if memory.get("pressure") == "kritisch":
-                return "Speicherdruck kritisch"
+                return msg("app.gate.pressure_critical")
             if memory.get("pressure") == "erhoeht":
-                return "Speicherdruck erhöht"
+                return msg("app.gate.pressure_high")
             free = memory.get("available")
             if free is None and reader is not None:
-                return "Arbeitsspeicher nicht messbar"
+                return msg("app.gate.memory_unmeasurable")
             if isinstance(free, (int, float)) and free < TITLE_MEMORY_BYTES:
-                return "Zu wenig Arbeitsspeicher frei"
+                return msg("app.gate.low_memory")
         return None
 
     def _qwen_free_for_title(self) -> bool:
-        """Qwen3.6 ist geladen und die Werkbank frei: Qwen schreibt den KI-Titel."""
+        """Qwen3.6 is loaded and the workbench is free: Qwen writes the AI title."""
         return bool(self.llm.loaded and self.workbench.holder is None and not self.workbench.waiting)
 
     def _small_model_gate(self, service: HelperService, need: int) -> str | None:
-        """„Klein darf parallel“: darf ein kleines Modell (Helfer, Diktat) jetzt laufen?
+        """"Small may run in parallel": may a small model (helper, dictation) run now?
 
-        Nicht während der Engine-Prüfung; vor dem Laden frisch gemessen genug Speicher frei
-        und Speicherdruck nicht kritisch. Einen Render oder Qwen3.6 stört es nicht (Labor j).
+        Not during the engine check; before loading, enough memory freshly measured as free
+        and memory pressure not critical. It does not disturb a render or Qwen3.6 (lab j).
         """
         if self.betrieb.engine_check_pid() is not None:
-            return "Engine-Prüfung läuft"
+            return msg("app.gate.engine_check")
         if service.loaded:
             return None
         reader = self.betrieb.memory_reader
@@ -829,32 +843,32 @@ class Studio:
             try:
                 self.betrieb.memory = reader()
             except Exception:  # noqa: BLE001
-                return "Arbeitsspeicher nicht messbar"
+                return msg("app.gate.memory_unmeasurable")
         memory = self.betrieb.memory or {}
         if memory.get("pressure") == "kritisch":
-            return "Speicherdruck kritisch"
+            return msg("app.gate.pressure_critical")
         free = memory.get("available")
         if free is None and reader is not None:
-            return "Arbeitsspeicher nicht messbar"
+            return msg("app.gate.memory_unmeasurable")
         if isinstance(free, (int, float)) and free < need:
-            return "Zu wenig Arbeitsspeicher frei"
+            return msg("app.gate.low_memory")
         return None
 
     def _prompt_helper_gate(self) -> str | None:
-        """Schreibt das Helfer-Modell den Bild-Prompt (None) oder Qwen3.6 (Grund)?
+        """Does the helper model write the image prompt (None) or Qwen3.6 (reason)?
 
-        Ist Qwen3.6 schon geladen und die Werkbank frei, schreibt Qwen3.6 (kein Extra-Speicher,
-        bessere Prompts). Sonst der Helfer: Qwen ruht (nicht 20 GB für 100 Wörter laden) oder
-        ein Render bzw. eine Antwort hält die Werkbank (Helfer läuft parallel).
+        If Qwen3.6 is already loaded and the workbench is free, Qwen3.6 writes (no extra memory,
+        better prompts). Otherwise the helper: Qwen rests (do not load 20 GB for 100 words) or
+        a render or an answer holds the workbench (the helper runs in parallel).
         """
         if not self.helper.available:
-            return "Kein Helfer-Modell"
+            return msg("app.gate.no_helper")
         if self.llm.loaded and self.workbench.holder is None and not self.workbench.waiting:
-            return "Qwen3.6 ist bereit"
+            return msg("app.gate.qwen_ready")
         return self._small_model_gate(self.helper, HELPER_MEMORY_BYTES)
 
     def prompt_helper_view(self) -> dict[str, Any]:
-        """Wer schreibt den Prompt jetzt (für die Oberfläche, ohne frisch zu messen)?"""
+        """Who writes the prompt now (for the UI, without measuring freshly)?"""
         if not self.helper.available:
             return {"model": "qwen", "parallel": False}
         if self.llm.loaded and self.workbench.holder is None and not self.workbench.waiting:
@@ -878,47 +892,47 @@ class Studio:
             try:
                 if await service.unload_if_idle():
                     freed = True
-                    log.info("%s entladen (%s)", service.name, why)
+                    log.info("%s unloaded (%s)", service.name, why)
             except Exception:  # noqa: BLE001
-                log.exception("%s ließ sich nicht entladen", service.name)
+                log.exception("Could not unload %s", service.name)
         return freed
 
     async def _free_small_models(self) -> bool:
-        """Render wartet auf Speicher: untätige kleine Modelle entladen. True, wenn etwas frei wurde."""
-        return await self._unload_idle((self.helper, self.diktat, self.seher, self.einbettung), "für einen Render")
+        """A render waits for memory: unload idle small models. True if something was freed."""
+        return await self._unload_idle((self.helper, self.diktat, self.seher, self.einbettung), "for a render")
 
     async def _free_idle_work_models(self) -> bool:
-        """Leerlauf-Modelle (Bildbeschreibung, Embedding) entladen, wenn sie gerade nichts tun.
+        """Unload idle-work models (image description, embedding) when they are doing nothing.
 
-        Für Diktat, Prompt-Helfer und Wissen-Suche, wenn der Speicher knapp ist: Kür weicht dir.
+        For dictation, prompt helper and knowledge search when memory is short: extras yield to you.
         """
-        return await self._unload_idle((self.seher, self.einbettung), "Speicher für dich")
+        return await self._unload_idle((self.seher, self.einbettung), "memory for the person")
 
     async def _free_before_qwen(self) -> None:
-        """Bevor Qwen3.6 lädt (20 GB, im Bildmodus 23 GB): kleine Modelle aus dem Speicher.
+        """Before Qwen3.6 loads (20 GB, 23 GB in image mode): small models out of memory.
 
-        Die Leerlauf-Arbeit hat der Wächter schon gestoppt (eine Antwort läuft); kurz warten,
-        bis ihr Schritt endet, dann untätige Modelle entladen: Bildbeschreibung, Embedding,
-        Helfer und Whisper (ein beschäftigter Helfer, z. B. ein KI-Titel, bleibt).
+        The guard has already stopped the idle work (an answer is running); wait briefly
+        until its step ends, then unload idle models: image description, embedding,
+        helper and Whisper (a busy helper, e.g. writing an AI title, stays).
         """
         try:
             await asyncio.wait_for(self._idle_slot.acquire(), IDLE_STOP_WAIT_SECONDS)
         except asyncio.TimeoutError:
-            log.info("Leerlauf-Arbeit endete nicht rechtzeitig vor dem Laden von Qwen")
+            log.info("Idle work did not end in time before loading Qwen")
         else:
             self._idle_slot.release()
-        await self._unload_idle((self.seher, self.einbettung, self.helper, self.diktat), "vor dem Laden von Qwen")
+        await self._unload_idle((self.seher, self.einbettung, self.helper, self.diktat), "before loading Qwen")
 
     async def find_knowledge(self, question: str) -> tuple[list[dict[str, Any]], str | None]:
-        """Fundstellen aus den freigegebenen Ordnern für eine Chat-Frage: (Treffer, Hinweis).
+        """Passages from the shared folders for a chat question: (hits, note).
 
-        Klappt die Suche nicht (kein Ordner, kein Modell, zu wenig Speicher), geht die Frage
-        trotzdem an Qwen, nur ohne Fundstellen; der Hinweis steht dann unter der Frage.
+        If the search fails (no folder, no model, too little memory), the question still
+        goes to Qwen, just without passages; the note then shows below the question.
         """
         if not self.wissen.folders.items:
-            return [], "Du hast noch keine Ordner für das Wissen freigegeben."
+            return [], msg("app.knowledge.no_folders")
         if not self.wissen.available:
-            return [], "Das Embedding-Modell fehlt, deshalb ohne Fundstellen."
+            return [], msg("app.knowledge.no_model")
         try:
             hits = await self.wissen.search(question)
         except WissenError as exc:
@@ -927,20 +941,20 @@ class Studio:
         if hits:
             return [public_passage(h) for h in hits], None
         if self.wissen.index.stats()["chunks"] == 0:
-            return [], "Deine Ordner sind noch nicht indiziert. Cloudfree Studio macht das, wenn der Mac nichts anderes rechnet."
-        return [], "In deinen Ordnern stand nichts Passendes."
+            return [], msg("app.knowledge.not_indexed")
+        return [], msg("app.knowledge.nothing_found")
 
     def _answer_stats(self, kind: str, stats: dict[str, Any]) -> None:
         if kind == "chat":
             self.metrics.record_chat(stats)
 
     def estimates(self) -> dict[str, int]:
-        """Erwartete Dauer bei 1216x896: Entwurf, Final und die Läufe mit Eingabebild."""
+        """Expected duration at 1216x896: draft, final and the runs with an input image."""
         keys = [*PRESETS, *RUN_KIND_SECONDS]
         return {key: round(self.timing.expected(key, 1216, 896, engine=self.engine.id)) for key in keys}
 
     def detailed_estimates(self) -> dict[str, dict[str, Any]]:
-        """Je Preset bei 1216x896: {seconds, count, source: "gemessen"|"Richtwert"}."""
+        """Per preset at 1216x896: {seconds, count, source: "gemessen" (measured) | "Richtwert" (estimate)}."""
         return {key: self.timing.estimate(key, 1216, 896, engine=self.engine.id) for key in PRESETS}
 
     def engine_view(self) -> dict[str, Any]:
@@ -954,8 +968,14 @@ class Studio:
         }
 
     def llm_view(self) -> dict[str, Any]:
-        # vision: kann Qwen Bilder im Chat ansehen; mode: "text" | "vision" (Bildmodus), solange geladen
-        return {"model": MODEL_NAME, **self.llm.status(), "vision": self.llm.vision, "mode": self.llm.mode}
+        # vision: can Qwen look at images in the chat; mode: "text" | "vision" (image mode) while loaded
+        return {
+            "model": self.llm.model_name or MODEL_NAME,
+            **self.llm.status(),
+            "vision": self.llm.vision,
+            "mode": self.llm.mode,
+            "backend": self.llm.backend_id,
+        }
 
     def integrity_view(self) -> dict[str, Any]:
         engine_check = getattr(self.engine, "binary_integrity", None)
@@ -972,7 +992,7 @@ class Studio:
         }
 
     def betrieb_view(self) -> dict[str, Any]:
-        """Kurzer Betriebszustand für /api/status (aus zwischengespeicherten Messwerten)."""
+        """Short operating state for /api/status (from cached measurements)."""
         return {
             **self.betrieb.view(),
             "worker": self.worker_view(),
@@ -1000,10 +1020,14 @@ class Studio:
             "workbench": self.workbench.state,
             "estimates": self.estimates(),
             "images_total": self.images.count(),
+            # UI language (also for the Mac app: menus and alerts follow it)
+            "language": self.einstellungen.language,
+            # Model manager: active chat model, downloads, first-run onboarding (models.py)
+            "models": self.models.status_view() if getattr(self, "models", None) is not None else None,
         }
 
     def leerlauf_view(self) -> dict[str, Any]:
-        """Bildbeschreibungen und Ordner-Index (Leerlauf-Arbeit)."""
+        """Image descriptions and folder index (idle work)."""
         if not hasattr(self, "wissen"):
             return {}
         return {"beschreiben": self.describer.view(), "wissen": self.wissen.view()}
@@ -1011,30 +1035,30 @@ class Studio:
     def publish_status(self) -> None:
         gate = getattr(self, "idle_gate", None)
         if gate is not None and (self.workbench.holder is not None or self.llm.busy):
-            # gerade wird gearbeitet: die Ruhezeit der Leerlauf-Arbeit beginnt danach neu
+            # work is happening right now: the rest period of the idle work starts over afterwards
             gate.touch()
         if self.bus.subscriber_count:
             self.bus.publish("status", self.status())
 
-    # ---- Hintergrundaufgaben mit Neustart -----------------------------------------
+    # ---- Background tasks with restart --------------------------------------------
     def _spawn_supervised(self, name: str, factory: Callable[[], Awaitable[None]]) -> None:
         self.health[name] = {"restarts": 0, "last_restart": None, "last_error": None}
         self._tasks.append(asyncio.create_task(self._supervise(name, factory), name=name))
 
     async def _supervise(self, name: str, factory: Callable[[], Awaitable[None]]) -> None:
-        """Aufgabe laufen lassen; stirbt sie, nach kurzer Pause neu starten."""
+        """Run a task; if it dies, restart it after a short pause."""
         info = self.health[name]
         while True:
             try:
                 await factory()
-                problem = "Aufgabe hat sich beendet"
+                problem = msg("app.task.ended")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                log.exception("Hintergrundaufgabe %s ist abgestürzt und wird neu gestartet", name)
+                log.exception("Background task %s crashed and is restarted", name)
                 problem = f"{type(exc).__name__}: {str(exc)[:200]}"
             else:
-                log.error("Hintergrundaufgabe %s hat sich beendet und wird neu gestartet", name)
+                log.error("Background task %s ended and is restarted", name)
             delay = RESTART_DELAYS[min(info["restarts"], len(RESTART_DELAYS) - 1)]
             info["restarts"] += 1
             info["last_error"] = problem
@@ -1045,20 +1069,20 @@ class Studio:
                 try:
                     self.jobs.recover_after_crash()
                 except Exception:  # noqa: BLE001
-                    log.exception("Aufträge nach dem Worker-Absturz nicht wieder eingereiht")
+                    log.exception("Jobs not requeued after the worker crash")
             self.publish_status()
             await asyncio.sleep(delay)
 
     async def _health_loop(self) -> None:
-        """Hängt der Worker untätig, obwohl Aufträge warten (verlorenes Wecken)? Dann wecken."""
+        """Is the worker idle although jobs are waiting (lost wake-up)? Then wake it."""
         while True:
             await asyncio.sleep(self.health_seconds)
             try:
                 if self.jobs.worker_state == "idle" and self.jobs.waiting():
-                    log.warning("Bild-Worker war untätig, obwohl Aufträge warten: geweckt")
+                    log.warning("Image worker was idle although jobs are waiting: woken")
                     self.jobs.wake()
             except Exception:  # noqa: BLE001
-                log.exception("Gesundheitsprüfung fehlgeschlagen")
+                log.exception("Health check failed")
 
     async def start(self, workers: bool = True) -> None:
         attach(self.errors)
@@ -1074,10 +1098,15 @@ class Studio:
             self._spawn_supervised("studio-wissen", self.wissen.run)
             self.nachtschicht.recover()
             self._spawn_supervised("studio-nachtschicht", self.nachtschicht.run)
+            if getattr(self, "models", None) is not None:
+                self._spawn_supervised("studio-models", self.models.run)
             self._tasks.append(asyncio.create_task(self._health_loop(), name="studio-health"))
 
     async def stop(self) -> None:
         self.manifest.stop()
+        if getattr(self, "models", None) is not None:
+            # A running download pauses (resumable after the restart, never on its own)
+            self.models.close()
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:
@@ -1095,19 +1124,19 @@ class Studio:
         self.keep_awake.stop_all()
         detach(self.errors)
 
-    # ---- Diagnose -------------------------------------------------------------------
+    # ---- Diagnostics ----------------------------------------------------------------
     def usage(self) -> dict[str, Any]:
-        """Belegung der Studio-Ordner in Bytes (zwischengespeichert, läuft im Thread)."""
+        """Usage of the Studio folders in bytes (cached, runs in a thread)."""
         now = time.monotonic()
         if self._usage_cache and now - self._usage_cache[0] < USAGE_CACHE_SECONDS:
             return self._usage_cache[1]
         st = self.settings
         parts = {
-            "bilder": folder_size(st.bilder_dir),
-            "vorschau": folder_size(st.vorschau_dir),
-            "papierkorb": folder_size(st.bilder_trash_dir) + folder_size(st.chats_trash_dir),
+            "bilder": folder_size(st.images_dir),
+            "vorschau": folder_size(st.previews_dir),
+            "papierkorb": folder_size(st.images_trash_dir) + folder_size(st.chats_trash_dir),
             "chats": max(0, folder_size(st.chats_dir) - folder_size(st.chats_trash_dir)),
-            "modelle": folder_size(st.modelle_dir),
+            "modelle": folder_size(st.models_dir),
             "engine": folder_size(st.engine_root),
             "logs": folder_size(st.logs_dir),
         }
@@ -1116,12 +1145,12 @@ class Studio:
 
     def engine_update_view(self) -> dict[str, Any]:
         root = self.settings.engine_root
-        link = root / ENGINE_CURRENT_LINK
+        link = current_link(root)
         releases = read_releases(root)
         return {
             "version": self.engine.version,
             "binary": _home_relative(self.settings.home, getattr(self.engine, "binary", None)),
-            "link": ENGINE_CURRENT_LINK if link.is_symlink() else None,
+            "link": link.name if link.is_symlink() else None,
             "installed": [
                 {"version": v, "released": v in releases or v == self.engine.version and self.settings.engine_released}
                 for v in installed_versions(root)
@@ -1138,10 +1167,10 @@ class Studio:
         ]
 
     def diagnose_slow(self) -> dict[str, Any]:
-        """Teile der Diagnose, die Platte oder Unterprozesse brauchen (im Thread).
+        """Parts of the diagnostics that need the disk or subprocesses (in a thread).
 
-        Fasst nur Dateisystem und eigene Caches an, keine Zustände, die die
-        Ereignisschleife gleichzeitig ändert (Aufträge, Chats, caffeinate, Messwerte).
+        Touches only the file system and own caches, no state the event loop changes
+        at the same time (jobs, chats, caffeinate, measurements).
         """
         return {
             "versions": versions(),
@@ -1150,7 +1179,7 @@ class Studio:
         }
 
     def diagnose(self, slow: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Diagnose zusammensetzen; auf der Ereignisschleife aufrufen."""
+        """Assemble the diagnostics; call on the event loop."""
         slow = slow if slow is not None else self.diagnose_slow()
         return {
             "versions": slow["versions"],
@@ -1166,11 +1195,11 @@ class Studio:
 
 
 def edit_prompt(anweisung: str, source: dict[str, Any], masked: bool) -> str:
-    """Prompt für „Ändern …“ (wie im Labor, LABOR.md e und f).
+    """Prompt for "Change …" (as in the lab, LABOR.md e and f).
 
-    Bearbeiten: die Anweisung plus „der Rest bleibt gleich“. Retusche: Die Engine füllt
-    die markierte Fläche neu und sieht dabei das ganze Bild; darum Anweisung plus der
-    ursprüngliche Prompt als Beschreibung der Szene.
+    Edit: the instruction plus "the rest stays the same". Retouch: the engine refills the
+    marked area and sees the whole image while doing so; hence the instruction plus the
+    original prompt as a description of the scene.
     """
     text = anweisung.strip()
     if masked:
@@ -1181,7 +1210,7 @@ def edit_prompt(anweisung: str, source: dict[str, Any], masked: bool) -> str:
 
 
 def _home_relative(home, path) -> str | None:
-    """Pfad relativ zum Studio-Ordner (für die Anzeige, ohne Benutzernamen)."""
+    """Path relative to the Studio folder (for display, without the user name)."""
     if path is None:
         return None
     try:
@@ -1213,20 +1242,22 @@ def create_app(
     app = FastAPI(title="Studio", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.studio = studio
     app.add_middleware(LocalOnlyMiddleware, port=settings.port)
+    # Outermost: the request language also applies to LocalOnlyMiddleware rejections
+    app.add_middleware(i18n.LanguageMiddleware, fallback=lambda: studio.einstellungen.language)
 
-    # ---- Fehler auf Deutsch ----------------------------------------------
+    # ---- Errors in the request language ------------------------------------------
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_request: Request, exc: StarletteHTTPException):
         detail = exc.detail
         if exc.status_code == 404 and detail in (None, "Not Found"):
-            detail = "Nicht gefunden."
+            detail = msg("app.not_found")
         elif exc.status_code == 405 and detail in (None, "Method Not Allowed"):
-            detail = "Methode nicht erlaubt."
+            detail = msg("app.method_not_allowed")
         return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, exc: RequestValidationError):
-        return JSONResponse({"detail": _german_validation(exc)}, status_code=422)
+        return JSONResponse({"detail": _validation_message(exc)}, status_code=422)
 
     @app.exception_handler(JobError)
     async def job_error(_request: Request, exc: JobError):
@@ -1264,22 +1295,26 @@ def create_app(
     async def wissen_error(_request: Request, exc: WissenError):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
-    # ---- Wissen: Ordner, Leerlauf-Arbeit, Bilder besprechen (wissen_api.py) ----
+    # ---- Knowledge: folders, idle work, discussing images (knowledge_api.py) ----
     register_wissen(app, studio)
-    # ---- Bilder aus dem Chat, Storyboards (gross_api.py) ---------------------
+    # ---- Images from the chat, storyboards (big_ideas_api.py) ---------------------
     register_gross(app, studio)
-    # ---- Projekte (projekte.py) und Nachtschicht (nachtschicht.py) ------------
+    # ---- Projects (projects.py) and night shift (night_shift.py) ------------
     register_projekte(app, studio)
     register_nachtschicht(app, studio, get_project=studio.projekte.check_id)
+    # ---- Hardware (hardware.py): GET /api/hardware ------------------------
+    hardware.register(app, studio)
+    # ---- Model manager (models.py): /api/models ... --------------------------
+    models_api.register(app, studio)
 
-    # ---- Status & Ereignisse ---------------------------------------------
+    # ---- Status & events ------------------------------------------------
     @app.get("/api/status")
     async def get_status():
         return studio.status()
 
     @app.get("/api/speicher")
     async def get_memory():
-        """Echte Speicherwerte: frei, Studio mit Qwen, Bild-Engine, Helfer, andere Apps."""
+        """Real memory values: free, Studio with Qwen, image engine, helper, other apps."""
         return await asyncio.to_thread(studio.memory_view)
 
     @app.get("/api/einstellungen")
@@ -1304,7 +1339,7 @@ def create_app(
 
     @app.post("/api/llm/unload")
     async def unload_llm():
-        # bereit -> entladen; schon entladen -> nichts tun; lädt/antwortet -> 409
+        # ready -> unload; already unloaded -> do nothing; loading/answering -> 409
         await studio.llm.unload_now()
         return studio.llm_view()
 
@@ -1343,7 +1378,7 @@ def create_app(
 
         return EventSourceResponse(stream(), ping=SSE_PING_SECONDS, headers=SSE_HEADERS)
 
-    # ---- Sicherheit --------------------------------------------------------
+    # ---- Security --------------------------------------------------------
     @app.get("/api/sicherheit")
     async def get_security():
         return studio.security_view()
@@ -1351,29 +1386,29 @@ def create_app(
     @app.post("/api/sicherheit/modelle/pruefen", status_code=202)
     async def verify_models():
         if not studio.manifest.request_full_check():
-            raise HTTPException(409, "Die Prüfung läuft schon.")
+            raise HTTPException(409, msg("app.models_check_running"))
         return studio.security_view()
 
     @app.post("/api/sicherheit/modelle/uebernehmen")
     async def accept_models():
         if studio.manifest.running:
-            raise HTTPException(409, "Die Prüfung läuft gerade. Bitte warte, bis sie fertig ist.")
+            raise HTTPException(409, msg("app.models_check_busy"))
         studio.manifest.accept_current()
         return studio.security_view()
 
-    # ---- Betrieb & Diagnose -------------------------------------------------
+    # ---- Operations & diagnostics -------------------------------------------------
     @app.get("/api/diagnose")
     async def get_diagnose():
-        # Ordnergrößen und Versionen kosten einen Moment: im Thread. Der Rest
-        # (Aufträge, Chats, caffeinate) wird auf der Ereignisschleife gelesen,
-        # damit kein Dict während des Iterierens wächst.
+        # Folder sizes and versions take a moment: in a thread. The rest
+        # (jobs, chats, caffeinate) is read on the event loop,
+        # so that no dict grows while it is iterated.
         slow = await asyncio.to_thread(studio.diagnose_slow)
         return studio.diagnose(slow)
 
     @app.get("/api/export")
     async def get_export(chats: bool = True, bilder: bool = True):
         if not chats and not bilder:
-            raise HTTPException(422, "Wähl Chats, Bilder oder beides.")
+            raise HTTPException(422, msg("app.export_pick"))
         name = export_name()
         return StreamingResponse(
             iter_export(chats=studio.chats if chats else None, images=studio.images if bilder else None),
@@ -1386,11 +1421,11 @@ def create_app(
         generating = studio.assistant.is_generating(chat["id"])
         messages = chat.get("messages") or []
         if generating:
-            # Die mitlaufend gesicherte Teilantwort zeigt die Oberfläche selbst (live oder „antwortet …“)
+            # The UI shows the continuously saved partial answer itself (live or "answering …")
             messages = [m for m in messages if not m.get("partial")]
         return {
             **chat,
-            # Dokumente ohne ihren Text (der kommt über /api/chats/{id}/dokumente/{doc})
+            # Documents without their text (that comes via /api/chats/{id}/dokumente/{doc})
             "messages": [public_message(m) for m in messages],
             "pinned": bool(chat.get("pinned")),
             "generating": generating,
@@ -1407,7 +1442,7 @@ def create_app(
         if not persona_id:
             return None
         if studio.context.personas.get(persona_id) is None:
-            raise HTTPException(422, "Diese Persona gibt es nicht (mehr).")
+            raise HTTPException(422, msg("app.persona_missing"))
         return persona_id
 
     def chat_stream(run) -> EventSourceResponse:
@@ -1429,27 +1464,27 @@ def create_app(
 
     @app.get("/api/chats/suche")
     async def search_chats(q: str = Query(default="", max_length=QUERY_MAX)):
-        """Volltext über Titel, Nachrichten und angehängte Dokumente aller Chats."""
+        """Full text over titles, messages and attached documents of all chats."""
         return await asyncio.to_thread(studio.search.search, q)
 
     @app.get("/api/chats/{chat_id}")
     async def get_chat(chat_id: str):
         chat = studio.chats.get(chat_id)
         if chat is None:
-            raise HTTPException(404, "Chat nicht gefunden.")
+            raise HTTPException(404, msg("app.chat_not_found"))
         return chat_view(chat)
 
     @app.patch("/api/chats/{chat_id}")
     async def patch_chat(chat_id: str, body: ChatPatchIn):
         fields = body.model_fields_set
         if not fields:
-            raise HTTPException(422, "Nichts zu ändern.")
+            raise HTTPException(422, msg("app.nothing_to_change"))
         if studio.chats.get(chat_id) is None:
-            raise HTTPException(404, "Chat nicht gefunden.")
+            raise HTTPException(404, msg("app.chat_not_found"))
         chat = None
         if "title" in fields:
             if body.title is None or not body.title.strip():
-                raise HTTPException(422, "Titel darf nicht leer sein.")
+                raise HTTPException(422, msg("app.title_empty"))
             chat = studio.chats.rename(chat_id, body.title)
         if "persona_id" in fields:
             chat = studio.chats.patch(chat_id, {"persona_id": check_persona(body.persona_id)})
@@ -1458,26 +1493,26 @@ def create_app(
             studio.bus.publish("projekt", {"id": body.projekt_id or ""})
         if "pinned" in fields:
             if body.pinned is None:
-                raise HTTPException(422, "Anheften braucht true oder false.")
+                raise HTTPException(422, msg("app.pinned_bool"))
             chat = studio.chats.set_pinned(chat_id, body.pinned)
         if chat is None:
-            raise HTTPException(404, "Chat nicht gefunden.")
+            raise HTTPException(404, msg("app.chat_not_found"))
         return chat_view(chat)
 
     @app.delete("/api/chats/{chat_id}", status_code=204)
     async def delete_chat(chat_id: str):
         studio.assistant.stop_chat(chat_id)
         if not studio.chats.delete(chat_id):
-            raise HTTPException(404, "Chat nicht gefunden.")
+            raise HTTPException(404, msg("app.chat_not_found"))
         return Response(status_code=204)
 
     @app.post("/api/chats/{chat_id}/messages")
     async def post_message(chat_id: str, body: MessageIn):
         content = body.content.strip()
         if body.images and not studio.llm.vision:
-            raise HTTPException(409, "Qwen kann hier keine Bilder ansehen. Schick die Frage ohne Bild.")
-        # Erst prüfen, ob hier überhaupt eine Antwort starten darf (409 belegt, 404 Chat):
-        # sonst lädt die Wissen-Suche das Embedding-Modell umsonst
+            raise HTTPException(409, msg("app.no_vision_send"))
+        # First check whether an answer may start here at all (409 busy, 404 chat):
+        # otherwise the knowledge search loads the embedding model for nothing
         studio.assistant.check_can_start(chat_id)
         docs = studio.documents.take(body.documents) if body.documents else []
         newly_sent: list[str] = []
@@ -1485,11 +1520,11 @@ def create_app(
         try:
             if not content:
                 if images and not docs:
-                    content = IMAGE_DEFAULT_QUESTION if len(images) == 1 else IMAGES_DEFAULT_QUESTION
+                    content = msg("app.default_question.image" if len(images) == 1 else "app.default_question.images")
                 elif not docs:
-                    raise HTTPException(422, "Die Nachricht ist leer.")
+                    raise HTTPException(422, msg("app.message_empty"))
                 else:
-                    content = DOC_DEFAULT_QUESTION if len(docs) == 1 else DOCS_DEFAULT_QUESTION
+                    content = msg("app.default_question.doc" if len(docs) == 1 else "app.default_question.docs")
             found, note = await studio.find_knowledge(content) if body.wissen else (None, None)
             run = studio.assistant.start_chat(
                 chat_id,
@@ -1502,113 +1537,117 @@ def create_app(
                 wissen_hinweis=note,
             )
         except BaseException:
-            # Keine Nachricht entstanden (Chat belegt, Kontext voll …): Die Bilder sind wieder
-            # „nicht gesendet“, also mit × entfernbar und nach 24 h weg
+            # No message was created (chat busy, context full …): the images are
+            # "not sent" again, so removable with × and gone after 24 h
             if newly_sent:
                 await asyncio.to_thread(studio.chat_images.unsend, newly_sent)
             raise
         if body.wissen:
-            # die Oberfläche zeigt die Fundstellen gleich unter der Frage
+            # the UI shows the passages right below the question
             run.emit("wissen", {"wissen": found or [], "hinweis": note})
-        # erst jetzt gehören die Dokumente zur Nachricht; die Ablage wird frei
+        # only now do the documents belong to the message; the upload slot is freed
         for doc in docs:
             studio.documents.discard(doc["id"])
         return chat_stream(run)
 
-    # ---- Dokumente im Chat ---------------------------------------------------
+    # ---- Documents in the chat ---------------------------------------------------
     @app.post(DOC_UPLOAD_PATH, status_code=201)
     async def upload_document(request: Request, name: str = Query(min_length=1, max_length=255)):
-        """PDF, TXT oder MD als roher Body; Studio zieht den Text heraus und legt nur ihn ab."""
+        """PDF, TXT or MD as raw body; Studio extracts the text and stores only that."""
         studio.prune_documents()
         data = await request.body()
-        # PDFs liest ein eigener Prozess, der nach EXTRACT_TIMEOUT beendet wird; abgelegt
-        # wird erst danach, ein spätes Ergebnis landet also nie in daten/dokumente.
+        # PDFs are read by an own process that is stopped after EXTRACT_TIMEOUT; storing
+        # happens only afterwards, so a late result never lands in the documents folder.
         extracted = await extract_isolated(name, data, EXTRACT_TIMEOUT)
         doc = await asyncio.to_thread(studio.documents.save, extracted)
         return public_document(doc)
 
     @app.delete(DOC_UPLOAD_PATH + "/{doc_id}", status_code=204)
     async def discard_document(doc_id: str):
-        """Angehängt, aber nicht gesendet: wieder entfernen."""
+        """Attached but not sent: remove again."""
         if not studio.documents.discard(doc_id):
-            raise HTTPException(404, "Dieses Dokument gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.document_missing"))
         return Response(status_code=204)
 
-    # ---- Bilder im Chat ---------------------------------------------------------
+    # ---- Images in the chat ---------------------------------------------------------
     @app.post(CHAT_IMAGE_UPLOAD_PATH, status_code=201)
-    async def upload_chat_image(request: Request, name: str = Query(default="Bild", min_length=1, max_length=255)):
-        """Foto als roher Body; Studio legt nur eine bereinigte, verkleinerte JPEG-Kopie ab."""
+    async def upload_chat_image(request: Request, name: str | None = Query(default=None, min_length=1, max_length=255)):
+        """Photo as raw body; Studio stores only a cleaned, downscaled JPEG copy."""
         if not studio.llm.vision:
-            raise HTTPException(409, "Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells oder mlx-vlm fehlt.")
+            raise HTTPException(409, msg("app.no_vision"))
         await asyncio.to_thread(studio.chat_images.prune)
         data = await request.body()
-        meta = await asyncio.to_thread(studio.chat_images.save, data, name)
+        meta = await asyncio.to_thread(studio.chat_images.save, data, name or msg("chatimages.default_name"))
         return public_chat_image(meta)
 
     @app.post(CHAT_IMAGE_UPLOAD_PATH + "/aus-galerie", status_code=201)
     async def chat_image_from_gallery(body: ChatImageFromGalleryIn):
-        """„Im Chat besprechen“: Galerie-Bild als Chat-Bild (für eine Nachricht an Qwen)."""
+        """"Discuss in chat": gallery image as a chat image (for a message to Qwen)."""
         if not studio.llm.vision:
-            raise HTTPException(409, "Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells oder mlx-vlm fehlt.")
+            raise HTTPException(409, msg("app.no_vision"))
         image = studio.images.get(body.image_id)
         path = studio.images.media_path(image["file"]) if image is not None and image.get("file") else None
         if image is None or path is None or not path.is_file():
-            raise HTTPException(404, "Bild nicht gefunden.")
+            raise HTTPException(404, msg("app.image_not_found"))
         data = await asyncio.to_thread(path.read_bytes)
-        name = f"{image.get('sheet') or 'Bild'}.png"
+        name = f"{image.get('sheet') or msg('chatimages.default_name')}.png"
         meta = await asyncio.to_thread(studio.chat_images.save, data, name, "galerie")
         return public_chat_image(meta)
 
     @app.delete(CHAT_IMAGE_UPLOAD_PATH + "/{image_id}", status_code=204)
     async def discard_chat_image(image_id: str):
-        """Angehängt, aber nicht gesendet: wieder entfernen."""
+        """Attached but not sent: remove again."""
         if not studio.chat_images.discard(image_id):
-            raise HTTPException(404, "Dieses Bild gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.chat_image_missing"))
         return Response(status_code=204)
 
     @app.get(CHAT_IMAGE_UPLOAD_PATH + "/{image_id}")
     async def get_chat_image(image_id: str):
         path = studio.chat_images.path(image_id)
         if path is None:
-            raise HTTPException(404, "Dieses Bild gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.chat_image_missing"))
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
-    # ---- Diktat ------------------------------------------------------------------
+    # ---- Dictation ------------------------------------------------------------------
     @app.post(DIKTAT_PATH)
-    async def dictate(request: Request, sprache: str = Query(default="de", max_length=8)):
-        """WAV (16 kHz, mono, 16 bit) -> Text. Die Aufnahme wird nicht gespeichert."""
+    async def dictate(request: Request, sprache: str | None = Query(default=None, max_length=8)):
+        """WAV (16 kHz, mono, 16 bit) -> text. The recording is not stored.
+
+        `sprache`: de, en or auto; without it, the UI language."""
         if not studio.diktat.available:
-            raise HTTPException(409, "Diktieren geht nicht: Das Whisper-Modell fehlt in modelle/.")
+            raise HTTPException(409, msg("app.dictation_no_model", folder=settings.models_dir.name))
+        sprache = sprache or i18n.current_lang()
         if sprache not in (*SPRACHEN, "auto"):
-            raise HTTPException(422, "Unbekannte Sprache. Erlaubt: de, en, auto.")
+            raise HTTPException(422, msg("app.dictation_language"))
         data = await request.body()
         pcm, seconds = read_wav(data)
         if is_silent(pcm):
             return {"text": "", "leer": True, "sekunden": seconds}
         blocked = await asyncio.to_thread(studio._small_model_gate, studio.diktat, DIKTAT_MEMORY_BYTES)
-        if blocked in ("Zu wenig Arbeitsspeicher frei", "Speicherdruck kritisch") and await studio._free_idle_work_models():
-            # Leerlauf-Modelle hielten den Platz: entladen, neu messen
+        if blocked in (msg("app.gate.low_memory"), msg("app.gate.pressure_critical")) \
+                and await studio._free_idle_work_models():
+            # Idle models held the space: unload, measure again
             blocked = await asyncio.to_thread(studio._small_model_gate, studio.diktat, DIKTAT_MEMORY_BYTES)
         if blocked:
-            raise HTTPException(503, f"Diktieren geht gerade nicht: {blocked}. Versuch es gleich noch einmal.")
+            raise HTTPException(503, msg("app.dictation_blocked", reason=blocked))
         try:
             result = await studio.diktat.call("transcribe", pcm, None if sprache == "auto" else sprache)
         except HelperError as exc:
-            # die Ursache (oft englisch) gehört ins Log, nicht in die Oberfläche
-            log.warning("Diktat fehlgeschlagen", exc_info=exc)
-            raise HTTPException(503, "Diktieren hat nicht geklappt. Versuch es noch einmal.") from exc
+            # the cause belongs in the log, not in the UI
+            log.warning("Dictation failed", exc_info=exc)
+            raise HTTPException(503, msg("app.dictation_failed")) from exc
         text = clean_transcript(str(result.get("text") or ""))
         return {"text": text, "leer": not text, "sekunden": seconds, "dauer": result.get("seconds")}
 
     @app.get("/api/chats/{chat_id}/dokumente/{doc_id}")
     async def get_chat_document(chat_id: str, doc_id: str):
-        """Ein gesendetes Dokument mit dem Text aller übernommenen Seiten (für die Seitenansicht)."""
+        """A sent document with the text of all taken-over pages (for the page view)."""
         chat = studio.chats.get(chat_id)
         if chat is None:
-            raise HTTPException(404, "Chat nicht gefunden.")
+            raise HTTPException(404, msg("app.chat_not_found"))
         doc = find_in_chat(chat, doc_id)
         if doc is None:
-            raise HTTPException(404, "Dieses Dokument gibt es in diesem Chat nicht.")
+            raise HTTPException(404, msg("app.chat_document_missing"))
         return {k: v for k, v in doc.items() if k != "sha256"}
 
     @app.post("/api/chats/{chat_id}/regenerate")
@@ -1620,17 +1659,17 @@ def create_app(
 
     @app.post("/api/chats/{chat_id}/messages/{message_id}/edit")
     async def edit_message(chat_id: str, message_id: str, body: EditIn):
-        """Eigene Nachricht ändern; alles danach wird ersetzt (kein Verzweigen)."""
+        """Change an own message; everything after it is replaced (no branching)."""
         content = body.content.strip()
         if not content:
-            raise HTTPException(422, "Die Nachricht ist leer.")
+            raise HTTPException(422, msg("app.message_empty"))
         if len(message_id) > 64:
-            raise HTTPException(404, "Diese Nachricht gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.message_missing"))
         chat = studio.chats.get(chat_id)
         old = next((m for m in (chat or {}).get("messages") or [] if m.get("id") == message_id), None)
         found = note = None
         if old is not None and ("wissen" in old or "wissen_hinweis" in old) and old.get("content") != content:
-            # Die Frage ist neu: Fundstellen dazu neu suchen
+            # The question is new: search passages for it again
             found, note = await studio.find_knowledge(content)
         run = studio.assistant.start_edit(
             chat_id, message_id, content, body.thinking, body.profile, wissen=found, wissen_hinweis=note
@@ -1641,26 +1680,26 @@ def create_app(
 
     @app.post("/api/chats/{chat_id}/continue")
     async def continue_answer(chat_id: str):
-        """„Weiter“: die an der Längengrenze gekürzte letzte Antwort fortsetzen."""
+        """"Continue": continue the last answer cut at the length limit."""
         return chat_stream(studio.assistant.start_continue(chat_id))
 
     @app.post("/api/chats/{chat_id}/summarize")
     async def summarize_chat(chat_id: str):
-        """„Zusammenfassen und neu weiter“: SSE wie eine Antwort; `done` trägt den neuen Chat."""
+        """"Summarize and continue anew": SSE like an answer; `done` carries the new chat."""
         return chat_stream(studio.assistant.start_summary(chat_id))
 
     @app.get("/api/chats/{chat_id}/stream")
     async def resume_stream(
         chat_id: str,
         after: int = Query(0, ge=0, description="Letzte empfangene Ereignisnummer"),
-        run: str | None = Query(None, max_length=64, description="Lauf-ID aus der SSE-id"),
+        run: str | None = Query(None, max_length=64, description="Run ID from the SSE id"),
     ):
-        """Antwort-Stream fortsetzen: fehlende Ereignisse nach `after`, danach live."""
+        """Resume the answer stream: missing events after `after`, then live."""
         if studio.chats.get(chat_id) is None:
-            raise HTTPException(404, "Chat nicht gefunden.")
+            raise HTTPException(404, msg("app.chat_not_found"))
         found = studio.assistant.find_run(chat_id, run)
         if found is None:
-            raise HTTPException(404, "In diesem Chat entsteht gerade keine Antwort.")
+            raise HTTPException(404, msg("app.no_running_answer"))
         return EventSourceResponse(
             studio.assistant.stream(found, stop_on_disconnect=False, after=after),
             ping=SSE_PING_SECONDS,
@@ -1670,14 +1709,14 @@ def create_app(
     @app.post("/api/chats/{chat_id}/stop")
     async def stop_chat(chat_id: str):
         if studio.chats.get(chat_id) is None:
-            raise HTTPException(404, "Chat nicht gefunden.")
+            raise HTTPException(404, msg("app.chat_not_found"))
         return {"stopped": studio.assistant.stop_chat(chat_id)}
 
     @app.post("/api/prompt-helper")
     async def prompt_helper(body: PromptHelperIn):
         idea = body.idea.strip()
         if not idea:
-            raise HTTPException(422, "Die Idee ist leer.")
+            raise HTTPException(422, msg("app.idea_empty"))
         projekt = studio.projekte.store.get(studio.projekte.check_id(body.projekt_id))
         run = studio.assistant.start_prompt_helper(idea, context=helper_context(projekt))
         return EventSourceResponse(
@@ -1686,7 +1725,7 @@ def create_app(
             headers=SSE_HEADERS,
         )
 
-    # ---- Grundanweisung, Personas, Notizen ---------------------------------
+    # ---- Base instruction, personas, notes ---------------------------------
     @app.get("/api/grundanweisung")
     async def get_system_prompt():
         return studio.context.system.view()
@@ -1709,13 +1748,13 @@ def create_app(
         data = {k: getattr(body, k) for k in body.model_fields_set}
         persona = studio.context.personas.update(persona_id, data)
         if persona is None:
-            raise HTTPException(404, "Diese Persona gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.persona_missing"))
         return persona
 
     @app.delete("/api/personas/{persona_id}", status_code=204)
     async def delete_persona(persona_id: str):
         if not studio.context.personas.delete(persona_id):
-            raise HTTPException(404, "Diese Persona gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.persona_missing"))
         return Response(status_code=204)
 
     @app.get("/api/notizen")
@@ -1730,16 +1769,16 @@ def create_app(
     async def patch_note(note_id: str, body: NoteIn):
         note = studio.context.notes.update(note_id, body.text)
         if note is None:
-            raise HTTPException(404, "Diese Notiz gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.note_missing"))
         return note
 
     @app.delete("/api/notizen/{note_id}", status_code=204)
     async def delete_note(note_id: str):
         if not studio.context.notes.delete(note_id):
-            raise HTTPException(404, "Diese Notiz gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.note_missing"))
         return Response(status_code=204)
 
-    # ---- Aufträge ---------------------------------------------------------
+    # ---- Jobs ------------------------------------------------------------
     @app.get("/api/jobs")
     async def list_jobs():
         return studio.jobs.list()
@@ -1747,13 +1786,13 @@ def create_app(
     def job_args(body: JobIn) -> dict[str, Any]:
         prompt = body.prompt.strip()
         if not prompt:
-            raise HTTPException(422, "Der Prompt ist leer.")
+            raise HTTPException(422, msg("app.prompt_empty"))
         if body.art == "text" and (body.width, body.height) not in ALLOWED_SIZES:
             allowed = ", ".join(f"{w}×{h}" for w, h in SIZES.values())
-            raise HTTPException(422, f"Ungültige Bildgröße. Erlaubt: {allowed}.")
+            raise HTTPException(422, msg("app.bad_size", allowed=allowed))
         vorlage = body.vorlage.model_dump() if body.vorlage else None
-        # parent_id ist nur ein Verweis (z. B. Galerie-Bild -> Final). Der Ausgangsauftrag
-        # darf schon aus jobs.json herausgefallen sein, deshalb hier keine Prüfung.
+        # parent_id is only a reference (e.g. gallery image -> final). The source job
+        # may already have dropped out of jobs.json, so there is no check here.
         return dict(
             prompt=prompt,
             preset=body.preset,
@@ -1775,7 +1814,7 @@ def create_app(
 
     @app.post("/api/jobs/varianten", status_code=201)
     async def create_variants(body: VariantsIn):
-        """Varianten ×n: n Aufträge mit Seed s…s+n-1 als Gruppe (einzelne Läufe, siehe LABOR.md d)."""
+        """Variants ×n: n jobs with seeds s…s+n-1 as a group (single runs, see LABOR.md d)."""
         jobs = studio.jobs.create_variants(body.anzahl, seed=body.seed, **job_args(body))
         return {"group": jobs[0].get("group"), "jobs": [studio.jobs.view(j) for j in jobs]}
 
@@ -1783,25 +1822,25 @@ def create_app(
     async def get_job(job_id: str):
         job = studio.jobs.get(job_id)
         if job is None:
-            raise HTTPException(404, "Auftrag nicht gefunden.")
+            raise HTTPException(404, msg("app.job_not_found"))
         return studio.jobs.view(job)
 
     @app.delete("/api/jobs/{job_id}")
     async def cancel_job(job_id: str):
-        # wartend: sofort; laufend: Engine beenden, Teildateien löschen, Werkbank freigeben
+        # waiting: at once; running: stop the engine, delete partial files, free the workbench
         return studio.jobs.view(await studio.jobs.cancel_and_wait(job_id))
 
     @app.patch("/api/jobs/{job_id}")
     async def patch_job(job_id: str, body: JobPatchIn):
-        # Später rechnen an/aus für einen wartenden Auftrag
+        # "Render later" on/off for a waiting job
         return studio.jobs.view(studio.jobs.set_later(job_id, body.spaeter))
 
     @app.post("/api/jobs/reihenfolge")
     async def reorder_jobs(body: ReihenfolgeIn):
-        """Warteschlange umsortieren: die genannten wartenden Aufträge in dieser Reihenfolge.
+        """Reorder the queue: the named waiting jobs in this order.
 
-        Aufträge, die inzwischen laufen oder fertig sind, fallen heraus (`uebersprungen`);
-        404 nur, wenn keiner der Aufträge bekannt ist.
+        Jobs that are running or finished by now drop out (`uebersprungen`, skipped);
+        404 only if none of the jobs is known.
         """
         jobs = studio.jobs.reorder(body.ids)
         kept = {j["id"] for j in jobs}
@@ -1809,7 +1848,7 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/als-naechstes")
     async def job_next(job_id: str):
-        """„Als Nächstes“: an den Anfang der Warteschlange (der laufende Auftrag rechnet zu Ende)."""
+        """"Next": to the front of the queue (the running job finishes)."""
         return studio.jobs.view(studio.jobs.move_next(job_id))
 
     @app.get("/api/warteschlange")
@@ -1818,12 +1857,12 @@ def create_app(
 
     @app.patch("/api/warteschlange")
     async def patch_queue(body: WarteschlangeIn):
-        """Warteschlange pausieren oder fortsetzen; ein laufender Auftrag rechnet zu Ende."""
+        """Pause or resume the queue; a running job finishes."""
         return studio.jobs.set_paused(body.pausiert)
 
     @app.post("/api/jobs/{job_id}/erneut", status_code=201)
     async def retry_job(job_id: str):
-        """„Erneut“: fehlgeschlagenen/abgebrochenen Auftrag mit seiner Art, seinen Eingabebildern und Figuren neu anlegen."""
+        """"Again": recreate a failed/cancelled job with its kind, its input images and characters."""
         return studio.jobs.view(studio.jobs.retry(job_id))
 
     @app.post("/api/jobs/{job_id}/final", status_code=201)
@@ -1831,7 +1870,7 @@ def create_app(
         body = body or PromoteIn()
         return studio.jobs.view(studio.jobs.promote(job_id, spaeter=body.spaeter, art=body.art, strength=body.strength))
 
-    # ---- Galerie ----------------------------------------------------------
+    # ---- Gallery ----------------------------------------------------------
     @app.get("/api/images")
     async def list_images(
         cursor: str | None = Query(default=None, max_length=200),
@@ -1844,9 +1883,9 @@ def create_app(
         gruppe: str | None = Query(default=None, max_length=40),
         projekt: str | None = Query(default=None, max_length=20),
     ):
-        """Eine Seite der Galerie. Filter und Suche gelten über alle Bilder (nicht nur geladene Seiten).
+        """One page of the gallery. Filters and search apply to all images (not only loaded pages).
 
-        `projekt`: nur Bilder dieses Projekts; die Zahlen (`counts`) gelten dann auch nur dafür."""
+        `projekt`: only images of this project; the numbers (`counts`) then apply only to it too."""
         page = studio.images.list(cursor=cursor or None, limit=limit, preset=preset, favorit=favorit,
                                   sterne=sterne, q=q, stapeln=stapeln, gruppe=gruppe, projekt=projekt or None)
         page["counts"] = studio.images.counts(projekt=projekt or None)
@@ -1854,27 +1893,27 @@ def create_app(
 
     @app.get("/api/images/blatt/{blatt}")
     async def image_by_sheet(blatt: str):
-        """Sprung zu einer Blattnummer (Befehlspalette): „B-0012“, „b12“ oder „12“."""
+        """Jump to a sheet number (command palette): "B-0012", "b12" or "12"."""
         number = sheet_number(blatt) if len(blatt) <= 40 else None
         if number is None:
-            raise HTTPException(422, "Das ist keine Blattnummer. Schreib zum Beispiel B-0012.")
+            raise HTTPException(422, msg("app.not_a_sheet"))
         image, in_trash = studio.images.by_sheet(number)
         if image is None:
             label = sheet_label(number)
-            raise HTTPException(404, f"{label} liegt im Papierkorb." if in_trash else f"{label} gibt es nicht.")
+            raise HTTPException(404, msg("app.sheet_in_trash" if in_trash else "app.sheet_missing", label=label))
         return image
 
     @app.post("/api/images/sammel")
     async def images_bulk(body: SammelIn):
-        """Mehrfachauswahl: Papierkorb, Favorit an/aus oder Rückgängig (wiederherstellen) für mehrere Bilder.
+        """Multi-selection: trash, favorite on/off or undo (restore) for several images.
 
-        `ok` nennt die erledigten IDs, `fehlt` die unbekannten; `images` die geänderten oder
-        zurückgeholten Bilder (beim Wiederherstellen evtl. unter neuer ID).
+        `ok` lists the done IDs, `fehlt` the unknown ones; `images` the changed or
+        restored images (when restoring possibly under a new ID).
         """
         ids = list(dict.fromkeys(i for i in body.ids if isinstance(i, str)))
         images = studio.images
-        # Alle Dateien in einem Thread bewegen (bis zu 200 Bilder): der Server bleibt
-        # währenddessen ansprechbar (Fortschritt, Status, Chat-Stream).
+        # Move all files in one thread (up to 200 images): the server stays
+        # responsive meanwhile (progress, status, chat stream).
         changed: list[dict] = []
         if body.aktion == "papierkorb":
             ok = await asyncio.to_thread(images.delete_many, ids)
@@ -1907,68 +1946,66 @@ def create_app(
         if ok and body.aktion in ("papierkorb", "wiederherstellen"):
             studio.publish_status()
         if not ok:
-            raise HTTPException(404, "Keines der Bilder gibt es (noch).")
+            raise HTTPException(404, msg("app.bulk_none"))
         return {"aktion": body.aktion, "ok": ok, "fehlt": missing, "images": changed}
 
     @app.get("/api/images/{image_id}")
     async def get_image(image_id: str):
         image = studio.images.get(image_id)
         if image is None:
-            raise HTTPException(404, "Bild nicht gefunden.")
+            raise HTTPException(404, msg("app.image_not_found"))
         return studio.images.decorate(image)
 
     @app.patch("/api/images/{image_id}")
     async def patch_image(image_id: str, body: ImagePatchIn):
-        """Favorit und Sterne (schreibt in die .json des Bildes)."""
+        """Favorite and stars (writes into the image's .json)."""
         if not body.model_fields_set:
-            raise HTTPException(422, "Nichts zu ändern.")
+            raise HTTPException(422, msg("app.nothing_to_change"))
         image = studio.images.update(image_id, favorit=body.favorit, sterne=body.sterne)
         if image is None:
-            raise HTTPException(404, "Bild nicht gefunden.")
+            raise HTTPException(404, msg("app.image_not_found"))
         studio.bus.publish("image_changed", image)
         return image
 
     @app.delete("/api/images/{image_id}", status_code=204)
     async def delete_image(image_id: str):
-        """In den Papierkorb (wiederherstellbar über /api/papierkorb/{id}/wiederherstellen)."""
+        """To the trash (restorable via /api/papierkorb/{id}/wiederherstellen)."""
         if not studio.images.delete(image_id):
-            raise HTTPException(404, "Bild nicht gefunden.")
+            raise HTTPException(404, msg("app.image_not_found"))
         studio.bus.publish("image_deleted", {"id": image_id})
         studio.publish_status()
         return Response(status_code=204)
 
     @app.get("/api/images/{image_id}/download")
     async def download_image(image_id: str, metadaten: bool = True):
-        """PNG mit sprechendem Namen; `metadaten=false` entfernt Prompt, Seed und Modell aus der Datei."""
+        """PNG with a meaningful name; `metadaten=false` removes prompt, seed and model from the file."""
         image = studio.images.get(image_id)
         path = studio.images.media_path(image["file"]) if image else None
         if image is None or path is None:
-            raise HTTPException(404, "Bild nicht gefunden.")
+            raise HTTPException(404, msg("app.image_not_found"))
         suffix = os.path.splitext(image["file"])[1].lower() or ".png"
-        name = bildwerk.download_name(image, ".png" if suffix == ".png" else suffix)
+        name = image_tools.download_name(image, ".png" if suffix == ".png" else suffix)
         if suffix != ".png" and metadaten:
             return FileResponse(path, filename=name, headers={"Cache-Control": "no-store"})
 
         def build() -> bytes:
             data = path.read_bytes()
             if suffix != ".png":
-                # JPEG/WebP (ältere Importe): verlustfrei als PNG ohne EXIF, XMP und ICC
-                return bildwerk.clean_png_from_image(data)
+                # JPEG/WebP (older imports): lossless as PNG without EXIF, XMP and ICC
+                return image_tools.clean_png_from_image(data)
             if not metadaten:
-                return bildwerk.strip_png_metadata(data)
-            if "Description" in bildwerk.read_png_text(data):
+                return image_tools.strip_png_metadata(data)
+            if "Description" in image_tools.read_png_text(data):
                 return data
-            return bildwerk.add_png_text(data, bildwerk.metadata_items(image))
+            return image_tools.add_png_text(data, image_tools.metadata_items(image))
 
         try:
             data = await asyncio.to_thread(build)
-        except bildwerk.BildwerkError as exc:
-            log.warning("Bild %s ließ sich nicht als PNG aufbereiten", image_id, exc_info=exc)
-            raise HTTPException(
-                422, "Die Bilddatei ließ sich nicht lesen. Versuch es noch einmal; das Original bleibt unverändert."
-            ) from exc
+        except image_tools.BildwerkError as exc:
+            log.warning("Could not prepare image %s as PNG", image_id, exc_info=exc)
+            raise HTTPException(422, msg("app.image_unreadable")) from exc
         if not metadaten:
-            name = os.path.splitext(name)[0] + "_ohne-metadaten.png"
+            name = os.path.splitext(name)[0] + msg("app.no_metadata_suffix") + ".png"
         return Response(data, media_type="image/png", headers={
             "Content-Disposition": f'attachment; filename="{name}"',
             "Cache-Control": "no-store",
@@ -1976,25 +2013,25 @@ def create_app(
 
     @app.post("/api/images/{image_id}/hochskalieren", status_code=201)
     async def upscale_image(image_id: str, body: UpscaleIn | None = None):
-        """ESRGAN 2× (oder 4×) als eigener Auftrag: ~15 s, ohne Sampling (LABOR.md g)."""
+        """ESRGAN 2× (or 4×) as its own job: ~15 s, without sampling (LABOR.md g)."""
         body = body or UpscaleIn()
         image = studio.images.get(image_id)
         if image is None:
-            raise HTTPException(404, "Bild nicht gefunden.")
-        job = studio.jobs.create(prompt=image.get("prompt") or "Hochskalieren", preset="entwurf", width=0, height=0,
+            raise HTTPException(404, msg("app.image_not_found"))
+        job = studio.jobs.create(prompt=image.get("prompt") or msg("app.upscale_prompt"), preset="entwurf", width=0, height=0,
                                  art="hochskalieren", source_image_id=image_id, upscale=body.faktor,
                                  spaeter=body.spaeter)
         return studio.jobs.view(job)
 
     @app.post("/api/images/{image_id}/aendern", status_code=201)
     async def edit_image(image_id: str, body: EditIn2):
-        """„Ändern …“: Anweisung auf das Bild (Turbo, Stärke 1,0). Mit Maske nur an dieser Stelle (Retusche)."""
+        """"Change …": instruction on the image (Turbo, strength 1.0). With a mask only at that spot (retouch)."""
         anweisung = body.anweisung.strip()
         if not anweisung:
-            raise HTTPException(422, "Schreib kurz, was sich ändern soll.")
+            raise HTTPException(422, msg("app.edit_instruction_empty"))
         source = studio.images.get(image_id)
         if source is None:
-            raise HTTPException(404, "Bild nicht gefunden.")
+            raise HTTPException(404, msg("app.image_not_found"))
         job = studio.jobs.create(prompt=edit_prompt(anweisung, source, masked=bool(body.mask_id)), preset="entwurf",
                                  width=0, height=0, seed=body.seed, art="retusche" if body.mask_id else "bearbeiten",
                                  source_image_id=image_id, mask_id=body.mask_id, anweisung=anweisung,
@@ -2002,7 +2039,7 @@ def create_app(
                                  prompt_raw=source.get("prompt_raw"))
         return studio.jobs.view(job)
 
-    # ---- Papierkorb (Bilder) ---------------------------------------------------
+    # ---- Trash (images) ------------------------------------------------------
     @app.get("/api/papierkorb")
     async def list_trash():
         return {"items": await asyncio.to_thread(studio.images.trash_list)}
@@ -2011,7 +2048,7 @@ def create_app(
     async def restore_image(entry_id: str):
         image = await asyncio.to_thread(studio.images.restore, entry_id)
         if image is None:
-            raise HTTPException(404, "Dieses Bild liegt nicht (mehr) im Papierkorb.")
+            raise HTTPException(404, msg("app.trash_missing"))
         studio.bus.publish("image", image)
         studio.publish_status()
         return image
@@ -2020,24 +2057,24 @@ def create_app(
     async def trash_thumb(filename: str):
         path = await asyncio.to_thread(studio.images.thumb_path, filename, True)
         if path is None:
-            raise HTTPException(404, "Datei nicht gefunden.")
+            raise HTTPException(404, msg("app.file_not_found"))
         return FileResponse(path, headers={"Cache-Control": "private, no-cache"})
 
     @app.get("/media/papierkorb/{filename}")
     async def trash_media(filename: str):
         path = studio.images.trash_media_path(filename)
         if path is None:
-            raise HTTPException(404, "Datei nicht gefunden.")
+            raise HTTPException(404, msg("app.file_not_found"))
         return FileResponse(path, headers={"Cache-Control": "private, no-cache"})
 
-    # ---- Vorlagen (eigene Fotos, Masken) und Figuren ------------------------------
+    # ---- Reference images (own photos, masks) and characters ------------------------------
     @app.post(VORLAGE_UPLOAD_PATH, status_code=201)
     async def upload_vorlage(
         request: Request,
         name: str = Query(default="Foto", min_length=1, max_length=255),
         zweck: Literal["foto", "maske"] = "foto",
     ):
-        """Foto (PNG, JPEG, WebP, HEIC) oder Maske (PNG) als roher Body; gespeichert wird eine bereinigte PNG."""
+        """Photo (PNG, JPEG, WebP, HEIC) or mask (PNG) as raw body; a cleaned PNG is stored."""
         data = await request.body()
         await studio.prune_vorlagen_async()
         meta = await asyncio.to_thread(studio.vorlagen.save, data, name, zweck)
@@ -2047,15 +2084,15 @@ def create_app(
     async def vorlage_image(vorlage_id: str):
         path = studio.vorlagen.path(vorlage_id)
         if path is None:
-            raise HTTPException(404, "Diese Vorlage gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.vorlage_missing"))
         return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
     @app.delete(VORLAGE_UPLOAD_PATH + "/{vorlage_id}", status_code=204)
     async def delete_vorlage(vorlage_id: str):
         if vorlage_id in studio.jobs.vorlagen_in_use() or vorlage_id in studio.figuren.vorlage_ids():
-            raise HTTPException(409, "Ein Auftrag oder eine Figur braucht diese Vorlage noch.")
+            raise HTTPException(409, msg("app.vorlage_in_use"))
         if not studio.vorlagen.delete(vorlage_id):
-            raise HTTPException(404, "Diese Vorlage gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.vorlage_missing"))
         return Response(status_code=204)
 
     @app.get("/api/figuren")
@@ -2071,35 +2108,35 @@ def create_app(
         data = {k: getattr(body, k) for k in body.model_fields_set}
         figur = studio.figuren.update(figur_id, data)
         if figur is None:
-            raise HTTPException(404, "Diese Figur gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.figur_missing"))
         return public_figur(figur)
 
     @app.delete("/api/figuren/{figur_id}", status_code=204)
     async def delete_figur(figur_id: str):
         if not studio.figuren.delete(figur_id):
-            raise HTTPException(404, "Diese Figur gibt es nicht (mehr).")
+            raise HTTPException(404, msg("app.figur_missing"))
         return Response(status_code=204)
 
     @app.get("/media/vorschau/{filename}")
     async def media_thumb(filename: str):
-        # gleiche Prüfung wie /media: nur Dateinamen aus medien/bilder
+        # same check as /media: only file names from the images folder
         path = await asyncio.to_thread(studio.images.thumb_path, filename)
         if path is None:
-            raise HTTPException(404, "Datei nicht gefunden.")
+            raise HTTPException(404, msg("app.file_not_found"))
         return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
     @app.get("/media/{filename}")
     async def media(filename: str):
         path = studio.images.media_path(filename)
         if path is None:
-            raise HTTPException(404, "Datei nicht gefunden.")
+            raise HTTPException(404, msg("app.file_not_found"))
         return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
     # ---- SPA --------------------------------------------------------------
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(full_path: str):
         if full_path == "api" or full_path.startswith(("api/", "media/")):
-            raise HTTPException(404, "Nicht gefunden.")
+            raise HTTPException(404, msg("app.not_found"))
         static = settings.static_dir.resolve()
         index = static / "index.html"
         if full_path:
@@ -2113,65 +2150,40 @@ def create_app(
                 return FileResponse(candidate, headers={"Cache-Control": cache})
         if index.is_file():
             return FileResponse(index, headers={"Cache-Control": "no-cache"})
+        lang = i18n.current_lang()
         return HTMLResponse(
-            "<!doctype html><html lang='de'><meta charset='utf-8'><title>Cloudfree Studio</title>"
+            f"<!doctype html><html lang='{lang}'><meta charset='utf-8'><title>Cloudfree Studio</title>"
             "<body style='font-family:system-ui;padding:2rem'><h1>Cloudfree Studio</h1>"
-            "<p>Die Oberfläche ist noch nicht gebaut. Bitte <code>./start.sh</code> ausführen.</p>"
-            "<p>Die API läuft unter <code>/api/status</code>.</p></body></html>",
+            f"<p>{msg('app.ui_not_built.body', lang)}</p>"
+            f"<p>{msg('app.ui_not_built.api', lang)}</p></body></html>",
             status_code=503,
         )
 
     return app
 
 
-_FIELD_NAMES = {
-    "content": "Nachricht",
-    "documents": "Dokumente",
-    "pinned": "Angeheftet",
-    "thinking": "Denken",
-    "idea": "Idee",
-    "prompt": "Prompt",
-    "negative_prompt": "Negativ-Prompt",
-    "preset": "Qualität",
-    "width": "Breite",
-    "height": "Höhe",
-    "seed": "Seed",
-    "parent_id": "Ausgangsauftrag",
-    "spaeter": "Später rechnen",
-    "strength": "Stärke",
-    "staerke": "Stärke",
-    "art": "Art",
-    "anzahl": "Anzahl",
-    "faktor": "Faktor",
-    "anweisung": "Anweisung",
-    "sterne": "Sterne",
-    "favorit": "Favorit",
-    "name": "Name",
-    "beschreibung": "Beschreibung",
-    "title": "Titel",
-    "limit": "Anzahl",
-    "cursor": "Cursor",
-}
-
-
-def _german_validation(exc: RequestValidationError) -> str:
+def _validation_message(exc: RequestValidationError) -> str:
+    """First validation error as one sentence in the request language."""
     errors = exc.errors()
     if not errors:
-        return "Ungültige Anfrage."
+        return msg("app.validation.invalid")
     err = errors[0]
     loc = [str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path")]
-    field = _FIELD_NAMES.get(loc[-1], loc[-1]) if loc else None
+    key = loc[-1] if loc else None
+    field = (msg(f"app.field.{key}") if i18n.has(f"app.field.{key}") else key) if key else None
     kind = err.get("type", "")
     if kind == "missing":
-        return f"Feld „{field}“ fehlt." if field else "Anfrage unvollständig."
+        return msg("app.validation.missing_field", field=field) if field else msg("app.validation.incomplete")
     if kind in ("string_too_short",):
-        return f"„{field}“ darf nicht leer sein."
+        return msg("app.validation.not_empty", field=field)
     if kind in ("string_too_long",):
-        return f"„{field}“ ist zu lang."
-    if kind == "literal_error" and field == "Qualität":
-        return "Unbekannte Qualität. Erlaubt: entwurf, final."
-    if kind in ("json_invalid", "model_attributes_type", "dict_type"):
-        return "Ungültiges JSON in der Anfrage."
+        return msg("app.validation.too_long", field=field)
+    if kind == "literal_error" and key == "preset":
+        return msg("app.validation.unknown_quality")
+    # a body that is not JSON (or not an object) is "invalid JSON"; a field of the wrong type
+    # (e.g. an object where text belongs) is an invalid value for that field
+    if kind == "json_invalid" or (kind in ("model_attributes_type", "dict_type") and not field):
+        return msg("app.validation.invalid_json")
     if field:
-        return f"Ungültiger Wert für „{field}“."
-    return "Ungültige Anfrage."
+        return msg("app.validation.invalid_value", field=field)
+    return msg("app.validation.invalid")

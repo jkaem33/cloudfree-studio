@@ -1,23 +1,28 @@
-"""Schutz für eine App, die nur auf diesem Mac läuft (127.0.0.1/::1).
+"""Protection for an app that runs only on this computer (127.0.0.1/::1).
 
-Studio lauscht ausschließlich auf der Loopback-Schnittstelle. Es gibt keinen
-Login: Wer am Mac sitzt, darf alles. Die Gefahr kommt deshalb nicht aus dem
-Netz, sondern aus dem Browser: Eine fremde Webseite, die gerade offen ist, kann
-Anfragen an http://localhost:<port> auslösen. Dagegen hilft:
+Cloudfree Studio listens on the loopback interface only. There is no login:
+whoever sits at the computer may do everything. The danger therefore does not
+come from the network but from the browser: a foreign web page that is open can
+fire requests at http://localhost:<port>. What helps:
 
-- Host-Header streng prüfen: nur localhost, 127.0.0.1 oder [::1] mit dem
-  richtigen Port. Das verhindert DNS-Rebinding (eine fremde Domain, die
-  plötzlich auf 127.0.0.1 zeigt).
-- Client-Adresse muss Loopback sein (doppelte Absicherung zum Binden).
-- Zustandsändernde Anfragen (POST/PUT/PATCH/DELETE): `Origin` muss, falls
-  vorhanden, genau die eigene Adresse sein; `Origin: null` wird abgelehnt.
-- `Sec-Fetch-Site: cross-site` oder `same-site` (z. B. ein anderer Dienst auf
-  localhost:3000) wird abgelehnt. Ausnahme: eine normale Seitennavigation
-  (GET, Dokument) auf die Oberfläche, denn sie liest nichts aus.
-- Sicherheits-Header auf jeder Antwort: CSP mit `frame-ancestors 'none'`,
+- Check the Host header strictly: only localhost, 127.0.0.1 or [::1] with the
+  right port. That prevents DNS rebinding (a foreign domain that suddenly
+  points to 127.0.0.1).
+- The client address must be loopback (second line of defense besides binding).
+- State-changing requests (POST/PUT/PATCH/DELETE): `Origin`, if present, must be
+  exactly our own address; `Origin: null` is rejected.
+- `Sec-Fetch-Site: cross-site` or `same-site` (e.g. another service on
+  localhost:3000) is rejected. Exception: a normal page navigation (GET,
+  document) to the UI, because it reads nothing.
+- Security headers on every response: CSP with `frame-ancestors 'none'`,
   `nosniff`, `Cross-Origin-Resource-Policy: same-origin`,
-  `Referrer-Policy: no-referrer` und weitere.
-- Größe des Bodys begrenzen, bevor FastAPI ihn liest.
+  `Referrer-Policy: no-referrer` and more.
+- Limit the body size before FastAPI reads it.
+
+Network: Cloudfree Studio itself never connects anywhere, except for model
+downloads the person starts explicitly in the model manager (only to the catalog
+hosts). The CSP keeps `connect-src 'self'`: downloads run in the server, never in
+the browser.
 """
 
 from __future__ import annotations
@@ -26,9 +31,34 @@ import json
 from typing import Iterable
 from urllib.parse import urlsplit
 
-# Größte erlaubte Anfrage (Body) in Bytes. Gilt vor dem Parsen in FastAPI.
-BODY_LIMIT = 512 * 1024  # reicht für 100 000 Zeichen Chat-Nachricht
-# Größere Grenzen für einzelne Pfade (Präfix, Bytes), z. B. Uploads. Erster Treffer gilt.
+from . import i18n
+from .i18n import msg
+
+i18n.register({
+    "security.bind_not_allowed": {
+        "en": "STUDIO_HOST={host} is not allowed. Cloudfree Studio runs only on this computer (127.0.0.1 or ::1).",
+        "de": "STUDIO_HOST={host} ist nicht erlaubt. Cloudfree Studio läuft nur auf diesem Computer (127.0.0.1 oder ::1).",
+    },
+    "security.local_only": {
+        "en": "Cloudfree Studio can only be reached on this computer.",
+        "de": "Cloudfree Studio ist nur auf diesem Computer erreichbar.",
+    },
+    "security.wrong_host": {
+        "en": "Cloudfree Studio can only be reached at http://localhost:{port}.",
+        "de": "Cloudfree Studio ist nur unter http://localhost:{port} erreichbar.",
+    },
+    "security.foreign_site": {"en": "Request from a foreign site rejected.", "de": "Anfrage von fremder Seite abgelehnt."},
+    "security.foreign_origin": {
+        "en": "Request from a foreign origin rejected.",
+        "de": "Anfrage von fremder Herkunft abgelehnt.",
+    },
+    "security.bad_request": {"en": "Invalid request.", "de": "Ungültige Anfrage."},
+    "security.too_large": {"en": "Request is too large.", "de": "Anfrage ist zu groß."},
+})
+
+# Largest allowed request body in bytes. Applies before FastAPI parses it.
+BODY_LIMIT = 512 * 1024  # enough for a 100,000 character chat message
+# Larger limits for single paths (prefix, bytes), e.g. uploads. First match wins.
 PATH_BODY_LIMITS: list[tuple[str, int]] = []
 
 
@@ -40,7 +70,7 @@ def body_limit(path: str) -> int:
 
 LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
-# Erlaubte Werte für STUDIO_HOST: nur Loopback
+# Allowed values for STUDIO_HOST: loopback only
 LOOPBACK_BIND = {"127.0.0.1", "::1", "localhost"}
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -48,7 +78,7 @@ CONTENT_SECURITY_POLICY = "; ".join(
     [
         "default-src 'self'",
         "script-src 'self'",
-        # React setzt Inline-Styles über das DOM; ein paar Bibliotheken fügen <style> ein.
+        # React sets inline styles via the DOM; a few libraries insert <style>.
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:",
         "media-src 'self' blob:",
@@ -70,28 +100,25 @@ SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"cross-origin-opener-policy", b"same-origin"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-frame-options", b"DENY"),
-    # Mikrofon nur für Studio selbst (Diktat), alles andere aus
+    # Microphone only for Studio itself (dictation), everything else off
     (b"permissions-policy", b"camera=(), geolocation=(), payment=(), usb=(), microphone=(self)"),
 ]
 
 
 class BindError(ValueError):
-    """STUDIO_HOST zeigt nicht auf Loopback."""
+    """STUDIO_HOST does not point to loopback."""
 
 
 def check_bind_host(host: str) -> str:
-    """Nur Loopback erlaubt; alles andere (0.0.0.0, LAN-IP, ::) ist ein Fehler."""
+    """Loopback only; anything else (0.0.0.0, LAN IP, ::) is an error."""
     value = (host or "").strip().lower().strip("[]")
     if value not in LOOPBACK_BIND:
-        raise BindError(
-            f"STUDIO_HOST={host!r} ist nicht erlaubt. Cloudfree Studio läuft nur auf diesem Mac "
-            "(127.0.0.1 oder ::1)."
-        )
+        raise BindError(msg("security.bind_not_allowed", host=repr(host)))
     return value
 
 
 def allowed_hosts(port: int) -> set[str]:
-    """Erlaubte Host-Header (kleingeschrieben) für diesen Port."""
+    """Allowed Host headers (lower case) for this port."""
     hosts = {f"{name}:{port}" for name in LOCAL_HOSTS}
     if port == 80:
         hosts |= set(LOCAL_HOSTS)
@@ -105,7 +132,7 @@ def host_allowed(host_header: str | None, port: int) -> bool:
 
 
 def origin_allowed(origin: str, host_header: str | None, port: int) -> bool:
-    """Origin muss genau die eigene Adresse sein (Schema http, gleicher Host und Port)."""
+    """Origin must be exactly our own address (scheme http, same host and port)."""
     if not host_allowed(host_header, port):
         return False
     try:
@@ -163,7 +190,7 @@ def _is_navigation(method: str, headers: dict[str, str]) -> bool:
 
 
 class LocalOnlyMiddleware:
-    """Reine ASGI-Middleware (bricht SSE-Streams nicht)."""
+    """Pure ASGI middleware (does not break SSE streams)."""
 
     def __init__(self, app, port: int):
         self.app = app
@@ -179,41 +206,39 @@ class LocalOnlyMiddleware:
         port = self.port
 
         if not client or client[0] not in LOOPBACK_CLIENTS:
-            return await _reject(send, 403, "Cloudfree Studio ist nur auf diesem Mac erreichbar.", path)
+            return await _reject(send, 403, msg("security.local_only"), path)
 
         if not host_allowed(headers.get("host"), port):
-            return await _reject(
-                send, 421, f"Cloudfree Studio ist nur unter http://localhost:{port} erreichbar.", path
-            )
+            return await _reject(send, 421, msg("security.wrong_host", port=port), path)
 
         site = headers.get("sec-fetch-site")
         if site in ("cross-site", "same-site"):
             ui_page = not path.startswith(("/api", "/media"))
             if not (ui_page and _is_navigation(method, headers)):
-                return await _reject(send, 403, "Anfrage von fremder Seite abgelehnt.", path)
+                return await _reject(send, 403, msg("security.foreign_site"), path)
 
         if method in UNSAFE_METHODS:
             origin = headers.get("origin")
             if origin is not None and not origin_allowed(origin, headers.get("host"), port):
-                return await _reject(send, 403, "Anfrage von fremder Herkunft abgelehnt.", path)
+                return await _reject(send, 403, msg("security.foreign_origin"), path)
             if origin is None and site not in (None, "same-origin", "none"):
-                return await _reject(send, 403, "Anfrage von fremder Herkunft abgelehnt.", path)
+                return await _reject(send, 403, msg("security.foreign_origin"), path)
 
-            # Größe begrenzen, bevor FastAPI den Body liest.
+            # Limit the size before FastAPI reads the body.
             limit = body_limit(path)
             length = headers.get("content-length")
             if length is not None:
                 try:
                     declared = int(length)
                 except ValueError:
-                    return await _reject(send, 400, "Ungültige Anfrage.", path)
+                    return await _reject(send, 400, msg("security.bad_request"), path)
                 if declared > limit:
-                    return await _reject(send, 413, "Anfrage ist zu groß.", path)
+                    return await _reject(send, 413, msg("security.too_large"), path)
             else:
-                # ohne Content-Length (chunked): mitzählen und begrenzt puffern
+                # without Content-Length (chunked): count along and buffer within the limit
                 body = await _read_limited(receive, limit)
                 if body is None:
-                    return await _reject(send, 413, "Anfrage ist zu groß.", path)
+                    return await _reject(send, 413, msg("security.too_large"), path)
                 receive = _replay(body, receive)
 
         async def send_secure(message):
@@ -225,7 +250,7 @@ class LocalOnlyMiddleware:
 
 
 async def _read_limited(receive, limit: int) -> bytes | None:
-    """Ganzen Body lesen; None, sobald er `limit` Bytes überschreitet."""
+    """Read the whole body; None as soon as it exceeds `limit` bytes."""
     chunks: list[bytes] = []
     size = 0
     while True:

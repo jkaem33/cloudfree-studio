@@ -1,4 +1,4 @@
-"""Galerie und Pfad-Durchgriff bei /media."""
+"""Gallery and path traversal at /media."""
 
 import json
 import os
@@ -48,7 +48,7 @@ def test_media_serves_image(client, settings):
 def test_media_path_traversal_blocked(client, secret_files, settings, path):
     os.symlink(settings.home / "geheim.png", settings.bilder_dir / "link.png")
     r = client.get(path)
-    # "/media/../x" normalisiert der Client zu "/x" (SPA-Route) – entscheidend: nichts Geheimes
+    # The client normalizes "/media/../x" to "/x" (SPA route) - what matters: nothing secret
     assert r.status_code in (404, 503), path
     assert b"geheim" not in r.content
     assert PNG not in r.content

@@ -1,4 +1,4 @@
-"""Werkbank: FIFO-Sperre für Text- und Bildmodell."""
+"""Workbench: FIFO lock for the text and image models."""
 
 import asyncio
 
@@ -31,7 +31,7 @@ async def test_fifo_order():
     tasks = []
     for name, kind in [("a", "text"), ("b", "bild"), ("c", "text")]:
         tasks.append(asyncio.create_task(worker(name, kind)))
-        await asyncio.sleep(0)  # Reihenfolge des Anstellens festlegen
+        await asyncio.sleep(0)  # fix the order of queuing
     await asyncio.sleep(0.01)
     assert order == []
     assert wb.waiting == 3

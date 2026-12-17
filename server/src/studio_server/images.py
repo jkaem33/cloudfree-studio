@@ -1,9 +1,9 @@
-"""Galerie: Bilder in medien/bilder mit je einer .json-Metadatei.
+"""Gallery: images in the images folder of the media folder, each with a .json metadata file.
 
-Dazu (16.12.2026): Favorit und Sterne in der .json (`update`), Filter und Suche über
-die ganze Galerie (`list` mit preset, favorit, sterne, q), Entwurf und Final als
-Paar (`decorate`: draft/final_id, `stapeln` blendet Entwürfe mit Final aus) und ein
-Papierkorb mit Wiederherstellen (`trash_list`, `restore`).
+Also (2026-12-16): favorite and stars in the .json (`update`), filter and search over
+the whole gallery (`list` with preset, favorit, sterne, q), draft and final as a pair
+(`decorate`: draft/final_id; `stapeln` hides drafts that have a final) and a trash
+with restore (`trash_list`, `restore`).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .bildwerk import fold, search_text
+from .image_tools import fold, search_text
 from .storage import now_iso, read_json, unique_target, write_json
 
 SHEET_IN_NAME_RE = re.compile(r"B-(\d{1,9})(?![0-9])")
@@ -24,14 +24,14 @@ THUMB_SIZE = 512
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")
 MEDIA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.(png|jpg|jpeg|webp)$", re.IGNORECASE)
 MAX_STARS = 5
-# Felder, die nur die Ansicht braucht (nie in die .json schreiben)
+# Fields only the view needs (never written to the .json)
 VIEW_FIELDS = ("url", "thumb_url", "draft", "final_id", "source")
-# Blattnummer, wie man sie tippt: „B-0012“, „b12“, „B 12“, „0012“ oder „12“
+# Sheet number as people type it: "B-0012", "b12", "B 12", "0012" or "12"
 SHEET_QUERY_RE = re.compile(r"^\s*(?:b\s*-?\s*)?0*(\d{1,9})\s*$", re.IGNORECASE)
 
 
 def sheet_number(text: str | None) -> int | None:
-    """Nummer aus einer getippten Blattnummer, sonst None."""
+    """Number from a typed sheet number, else None."""
     m = SHEET_QUERY_RE.match(text or "")
     return int(m.group(1)) if m else None
 
@@ -88,11 +88,11 @@ class ImageStore:
         return sorted(self._index, reverse=True)
 
     def _pairs(self) -> tuple[dict[str, str], dict[str, str]]:
-        """(Entwurfsbild -> neuestes Final, Final -> Entwurfsbild) über parent_id bzw. source_image_id."""
+        """(draft image -> newest final, final -> draft image) via parent_id or source_image_id."""
         by_job = {m.get("job_id"): i for i, m in self._index.items() if m.get("job_id")}
         draft_of: dict[str, str] = {}
         final_of: dict[str, str] = {}
-        for image_id in sorted(self._index):  # älteste zuerst: das neueste Final gewinnt
+        for image_id in sorted(self._index):  # oldest first: the newest final wins
             meta = self._index[image_id]
             if meta.get("preset") != "final" or meta.get("art") in ("hochskalieren", "bearbeiten", "retusche"):
                 continue
@@ -105,7 +105,7 @@ class ImageStore:
         return final_of, draft_of
 
     def decorate(self, meta: dict[str, Any], pairs: tuple[dict[str, str], dict[str, str]] | None = None) -> dict[str, Any]:
-        """Eintrag für API und Ereignisse: Favorit/Sterne immer gesetzt, Paar und Ausgangsbild verlinkt."""
+        """Entry for the API and events: favorite/stars always set, pair and source image linked."""
         self._refresh()
         final_of, draft_of = pairs if pairs is not None else self._pairs()
         out = dict(meta)
@@ -146,7 +146,7 @@ class ImageStore:
                 return False
         return True
 
-    # ---- Lesen ------------------------------------------------------------
+    # ---- Read -------------------------------------------------------------
     def list(
         self,
         cursor: str | None = None,
@@ -160,10 +160,10 @@ class ImageStore:
         gruppe: str | None = None,
         projekt: str | None = None,
     ) -> dict[str, Any]:
-        """Eine Seite der Galerie, neueste zuerst. Filter gelten über alle Bilder, nicht nur die Seite.
+        """One page of the gallery, newest first. Filters apply to all images, not just the page.
 
-        `stapeln`: Entwürfe, zu denen es ein Final gibt, fehlen; das Final trägt `draft`.
-        `total` zählt die Treffer, `total_all` alle Bilder.
+        `stapeln`: drafts that have a final are left out; the final carries `draft`.
+        `total` counts the matches, `total_all` all images.
         """
         self._refresh()
         terms = [t for t in fold(q or "").split() if t][:8]
@@ -186,7 +186,7 @@ class ImageStore:
         }
 
     def counts(self, projekt: str | None = None) -> dict[str, int]:
-        """Zahlen für die Ansichten der Seitenleiste (mit `projekt` nur die Bilder dieses Projekts)."""
+        """Counts for the sidebar views (with `projekt` only the images of that project)."""
         self._refresh()
         items = [m for m in self._index.values() if not projekt or m.get("projekt_id") == projekt]
         final_of, _ = self._pairs()
@@ -195,7 +195,7 @@ class ImageStore:
                                            and self._index.get(f, {}).get("projekt_id") == projekt)))
         return {
             "alle": len(items),
-            # „Alle“ zeigt Entwürfe mit Final unter ihrem Final: so viele Kacheln hat die Ansicht
+            # "All" shows drafts with a final below their final: that is how many tiles the view has
             "gestapelt": len(items) - stacked,
             "entwurf": sum(1 for m in items if m.get("preset") == "entwurf"),
             "final": sum(1 for m in items if m.get("preset") == "final"),
@@ -204,7 +204,7 @@ class ImageStore:
         }
 
     def project_counts(self) -> dict[str, int]:
-        """Bilder je Projekt (Projekt-Id -> Zahl)."""
+        """Images per project (project id -> count)."""
         self._refresh()
         out: dict[str, int] = {}
         for meta in self._index.values():
@@ -214,7 +214,7 @@ class ImageStore:
         return out
 
     def set_project(self, image_ids: list[str], projekt_id: str | None) -> list[dict[str, Any]]:
-        """Bilder einem Projekt zuordnen (None: aus dem Projekt nehmen). Gibt die geänderten zurück."""
+        """Assign images to a project (None: take them out of the project). Returns the changed ones."""
         changed: list[dict[str, Any]] = []
         for image_id in image_ids:
             meta = self.get(image_id)
@@ -236,8 +236,8 @@ class ImageStore:
         return [self.decorate(r, pairs) for r in changed]
 
     def drop_group(self, image_ids: list[str]) -> int:
-        """Bilder aus ihrer Gruppe (Kontaktbogen) nehmen, z. B. wenn ein Storyboard-Shot neu
-        gerendert wird: sonst stünden im Kontaktbogen zwei Bilder mit derselben Nummer."""
+        """Take images out of their group (contact sheet), e.g. when a storyboard shot is rendered
+        again: otherwise the contact sheet would show two images with the same number."""
         n = 0
         for image_id in image_ids:
             meta = self.get(image_id)
@@ -258,7 +258,7 @@ class ImageStore:
         return len(self._index)
 
     def all(self) -> list[dict[str, Any]]:
-        """Alle Galerie-Einträge, neueste zuerst (für den Export)."""
+        """All gallery entries, newest first (for the export)."""
         self._refresh()
         return [self._index[i] for i in self._sorted_ids()]
 
@@ -269,7 +269,7 @@ class ImageStore:
         return self._index.get(image_id)
 
     def update(self, image_id: str, *, favorit: bool | None = None, sterne: int | None = None) -> dict[str, Any] | None:
-        """Favorit und Sterne in die bestehende .json schreiben."""
+        """Write favorite and stars into the existing .json."""
         meta = self.get(image_id)
         if meta is None:
             return None
@@ -283,11 +283,11 @@ class ImageStore:
         record["url"] = meta.get("url")
         record["thumb_url"] = meta.get("thumb_url")
         self._index[image_id] = record
-        # Nur diese Datei hat sich geändert: Index behalten statt alles neu zu lesen
+        # Only this file changed: keep the index instead of reading everything again
         self._remember_mtime()
         return self.decorate(record)
 
-    # ---- Bildbeschreibungen (Leerlauf, Paket Wissen) ---------------------------
+    # ---- Image descriptions (idle time, knowledge package) ---------------------
     def annotate(
         self,
         image_id: str,
@@ -296,11 +296,11 @@ class ImageStore:
         tags: list[str] | None = None,
         model: str | None = None,
     ) -> dict[str, Any] | None:
-        """Deutsche Kurzbeschreibung und Schlagwörter in die .json schreiben (None: entfernen).
+        """Write a short description and tags into the .json (None: remove them).
 
-        Die Galerie-Suche (`list` mit `q`) liest `beschreibung` und `tags` mit. Liegt das Bild
-        nicht mehr in der Galerie (gerade in den Papierkorb gewandert), passiert nichts: sonst
-        bliebe eine .json ohne Bild zurück.
+        The gallery search (`list` with `q`) also reads `beschreibung` and `tags`. If the image
+        is no longer in the gallery (just moved to the Trash), nothing happens: otherwise a
+        .json without an image would be left behind.
         """
         meta = self.get(image_id)
         if meta is None:
@@ -324,18 +324,18 @@ class ImageStore:
         return self.decorate(record)
 
     def undescribed(self, skip: set[str] | frozenset[str] = frozenset()) -> list[str]:
-        """Bilder ohne Beschreibung, neueste zuerst (die zuletzt gemachten sind schnell findbar)."""
+        """Images without a description, newest first (the latest ones become findable quickly)."""
         self._refresh()
         return [i for i in self._sorted_ids() if not self._index[i].get("beschreibung") and i not in skip]
 
     def description_counts(self) -> tuple[int, int]:
-        """(beschrieben, alle) für die Anzeige in den Einstellungen."""
+        """(described, all) for the display in the settings."""
         self._refresh()
         done = sum(1 for m in self._index.values() if m.get("beschreibung"))
         return done, len(self._index)
 
     def by_sheet(self, number: int) -> tuple[dict[str, Any] | None, bool]:
-        """Bild mit dieser Blattnummer (das neueste, falls es mehrere gibt) und ob sie im Papierkorb liegt."""
+        """Image with this sheet number (the newest if there are several) and whether it is in the Trash."""
         self._refresh()
         for image_id in self._sorted_ids():
             if sheet_number(self._index[image_id].get("sheet")) == number:
@@ -344,7 +344,7 @@ class ImageStore:
         return None, in_trash
 
     def media_path(self, filename: str) -> Path | None:
-        """Nur einfache Dateinamen direkt in medien/bilder (kein Pfad-Durchgriff)."""
+        """Only plain file names directly in the images folder (no path traversal)."""
         if not filename or not MEDIA_RE.match(filename):
             return None
         base = self.dir.resolve()
@@ -353,7 +353,7 @@ class ImageStore:
             return None
         return path
 
-    # ---- Schreiben --------------------------------------------------------
+    # ---- Write ------------------------------------------------------------
     def _new_id(self, sheet: str) -> str:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         base_id = re.sub(r"[^A-Za-z0-9_-]", "", f"{stamp}-{sheet}") or stamp
@@ -374,7 +374,7 @@ class ImageStore:
         return self._write_record(image_id, file, len(data), meta, sheet)
 
     def adopt(self, path: Path, meta: dict[str, Any], sheet: str) -> dict[str, Any]:
-        """Fertige Datei (gleiches Dateisystem) atomar in die Galerie verschieben."""
+        """Move a finished file (same file system) into the gallery atomically."""
         self.dir.mkdir(parents=True, exist_ok=True)
         image_id = self._new_id(sheet)
         with path.open("rb") as f:
@@ -385,7 +385,7 @@ class ImageStore:
         try:
             return self._write_record(image_id, file, size, meta, sheet)
         except BaseException:
-            # ohne Metadatei wäre das Bild unsichtbar: zurück in den Arbeitsordner
+            # without a metadata file the image would be invisible: back to the work folder
             try:
                 os.replace(self.dir / file, path)
             except OSError:
@@ -411,14 +411,14 @@ class ImageStore:
         return record
 
     def delete(self, image_id: str) -> bool:
-        """In den Papierkorb (medien/papierkorb) verschieben; wiederherstellbar mit `restore`."""
+        """Move to the Trash (the media trash folder); can be restored with `restore`."""
         return bool(self.delete_many([image_id]))
 
     def delete_many(self, image_ids: list[str]) -> list[str]:
-        """Mehrere Bilder in den Papierkorb; gibt die verschobenen IDs zurück.
+        """Move several images to the Trash; returns the moved IDs.
 
-        Liest die Galerie nur einmal ein und pflegt den Index danach selbst: sonst
-        hiesse jedes einzelne Löschen, alle .json der Galerie neu zu lesen.
+        Reads the gallery only once and keeps the index up to date itself: otherwise
+        every single delete would mean reading all .json files of the gallery again.
         """
         self._refresh()
         index = dict(self._index)
@@ -436,7 +436,7 @@ class ImageStore:
         return done
 
     def _remember_mtime(self) -> None:
-        """Nur eigene Änderungen im Ordner: Index behalten statt alles neu zu lesen."""
+        """Only our own changes in the folder: keep the index instead of reading everything again."""
         try:
             self._mtime = self.dir.stat().st_mtime_ns
         except OSError:
@@ -449,7 +449,7 @@ class ImageStore:
         src_image = self.dir / meta["file"]
         if src_image.exists():
             shutil.move(str(src_image), str(image_target))
-        # Die .json im Papierkorb merkt sich, wo die Datei liegt und wann sie kam
+        # The .json in the Trash remembers where the file was and when it came
         record = {k: v for k, v in meta.items() if k not in VIEW_FIELDS}
         record.update(trashed_at=now_iso(), trash_file=image_target.name)
         write_json(json_target, record)
@@ -457,15 +457,15 @@ class ImageStore:
             (self.dir / f"{image_id}.json").unlink()
         except FileNotFoundError:
             pass
-        # Vorschau ist nur ein Cache und kann weg
+        # The preview is only a cache and can go
         try:
             (self.thumbs / _thumb_name(meta["file"])).unlink(missing_ok=True)
         except OSError:
             pass
 
-    # ---- Papierkorb --------------------------------------------------------
+    # ---- Trash -------------------------------------------------------------
     def _trash_entries(self) -> list[tuple[str, dict[str, Any]]]:
-        """(Eintrags-ID = Name der .json im Papierkorb, Metadaten) mit vorhandener Bilddatei."""
+        """(entry ID = name of the .json in the Trash, metadata) with an existing image file."""
         try:
             mtime = self.trash.stat().st_mtime_ns
         except OSError:
@@ -496,7 +496,7 @@ class ImageStore:
         return len(self._trash_entries())
 
     def trash_list(self) -> list[dict[str, Any]]:
-        """Bilder im Papierkorb, zuletzt hineingelegte zuerst."""
+        """Images in the Trash, most recently trashed first."""
         items = []
         for entry_id, meta in self._trash_entries():
             file = meta.get("trash_file") or meta["file"]
@@ -511,15 +511,15 @@ class ImageStore:
         return items
 
     def restore(self, entry_id: str) -> dict[str, Any] | None:
-        """Aus dem Papierkorb zurück in die Galerie (unter der alten ID, sonst einer freien)."""
+        """From the Trash back into the gallery (under the old ID, else a free one)."""
         restored = self.restore_many([entry_id])
         return restored[0][1] if restored else None
 
     def restore_many(self, entry_ids: list[str]) -> list[tuple[str, dict[str, Any]]]:
-        """Mehrere Einträge zurückholen; gibt (angefragte ID, Bild) je zurückgeholtem Eintrag.
+        """Restore several entries; returns (requested ID, image) per restored entry.
 
-        Papierkorb und Galerie werden je nur einmal gelesen (Rückgängig nach einem
-        Sammel-Papierkorb mit bis zu 200 Bildern).
+        Trash and gallery are each read only once (undo after a bulk move to the
+        Trash with up to 200 images).
         """
         entries = dict(self._trash_entries())
         self._refresh()
@@ -530,7 +530,7 @@ class ImageStore:
                 continue
             entry_id = asked
             if entry_id not in entries:
-                # Rückgängig aus der Oberfläche kennt nur die alte Bild-ID: den neuesten Eintrag dazu nehmen
+                # Undo from the interface only knows the old image ID: take the newest entry for it
                 matches = sorted((m.get("trashed_at") or "", e) for e, m in entries.items() if m.get("id") == entry_id)
                 if not matches:
                     continue
@@ -572,10 +572,10 @@ class ImageStore:
         return record
 
     def purge_trash(self, days: int, now: datetime | None = None) -> int:
-        """Bilder, die länger als `days` Tage im Papierkorb liegen, endgültig löschen.
+        """Delete images for good that have been in the Trash for longer than `days` days.
 
-        Nur auf ausdrücklichen Wunsch (Einstellung „Papierkorb leeren nach …“). Einträge
-        ohne lesbares Datum bleiben liegen. Gibt die Zahl der gelöschten Bilder zurück.
+        Only on explicit request (setting "Empty trash after …"). Entries without a
+        readable date stay. Returns the number of deleted images.
         """
         if days <= 0:
             return 0
@@ -614,7 +614,7 @@ class ImageStore:
         return path
 
     def max_sheet_number(self) -> int:
-        """Höchste Blattnummer in Galerie und Papierkorb (aus den Dateinamen)."""
+        """Highest sheet number in the gallery and the Trash (from the file names)."""
         highest = 0
         for directory in (self.dir, self.trash):
             try:
@@ -626,13 +626,12 @@ class ImageStore:
                     highest = max(highest, int(m.group(1)))
         return highest
 
-    # ---- Vorschaubilder -------------------------------------------------
+    # ---- Previews -------------------------------------------------------
     def thumb_path(self, filename: str, trash: bool = False) -> Path | None:
-        """Vorschau (WebP, max. 512 px) zu einem Bild in medien/bilder (oder im Papierkorb).
+        """Preview (WebP, max. 512 px) of an image in the images folder (or in the Trash).
 
-        Wird beim ersten Abruf erzeugt und in medien/vorschau zwischengespeichert.
-        None, wenn das Bild nicht existiert. Lässt es sich nicht dekodieren, kommt
-        das Original zurück.
+        Created on first request and cached in the previews folder. None if the image
+        does not exist. If it cannot be decoded, the original comes back.
         """
         source = self.trash_media_path(filename) if trash else self.media_path(filename)
         if source is None:
@@ -655,7 +654,7 @@ class ImageStore:
                 out.save(tmp, "WEBP", quality=80, method=4)
             os.replace(tmp, target)
             return target
-        except Exception:  # noqa: BLE001 - kaputtes Bild: Original ausliefern
+        except Exception:  # noqa: BLE001 - broken image: serve the original
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:
@@ -668,7 +667,7 @@ def _thumb_name(filename: str) -> str:
 
 
 def _parse_time(value: Any) -> datetime | None:
-    """ISO-Zeit aus den Metadaten (mit „Z“ oder Zeitzone); ohne Zone gilt UTC."""
+    """ISO time from the metadata (with "Z" or a time zone); without a zone UTC applies."""
     if not isinstance(value, str) or not value:
         return None
     try:

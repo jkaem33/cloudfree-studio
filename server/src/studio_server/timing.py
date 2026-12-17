@@ -1,24 +1,22 @@
-"""Gemessene Dauer pro (Engine, Preset, Megapixel) für Schätzung und Anzeige.
+"""Measured duration per (engine, preset, megapixels) for estimates and display.
 
-Schlüssel in `daten/timing.json`: "<engine>:<preset>@<megapixel>", z. B.
-"drawthings:entwurf@1.09". Ältere Schlüssel ohne Engine ("entwurf@1.09")
-gelten ebenfalls für die Draw Things Engine. Schlüssel unbekannter Engines
-(aus der Zeit mit einer zweiten Engine) werden beim Lesen ignoriert und beim
-nächsten Schreiben verworfen.
+Keys in the timing file (`timing.json` in the data folder): "<engine>:<preset>@<megapixels>",
+e.g. "drawthings:entwurf@1.09". Older keys without an engine ("entwurf@1.09") also
+count for the Draw Things Engine. Keys of unknown engines (from the time with a
+second engine) are ignored when reading and dropped at the next write.
 
-Ein Eintrag enthält NUR echte Läufe (Studio-Wanduhr vom Prozessstart bis zum
-Ende):
+An entry holds ONLY real runs (Studio wall clock from process start to the end):
 
-    {"seconds": <gleitendes Mittel der Läufe>, "count": <Zahl der Läufe>,
-     "runs": [<letzte Läufe in s>], "last": <letzter Lauf>}
+    {"seconds": <moving average of the runs>, "count": <number of runs>,
+     "runs": [<last runs in s>], "last": <last run>}
 
-Das gleitende Mittel beginnt mit der ersten Messung, nicht mit dem Richtwert.
-Ohne Messung gilt der Richtwert aus der Messtabelle der Engine
-(`measured_seconds`), und `estimate()` sagt das ausdrücklich ("Richtwert").
+The moving average starts with the first measurement, not with the guide value.
+Without a measurement the guide value from the engine's measurement table applies
+(`measured_seconds`), and `estimate()` says so explicitly ("Richtwert", guide value).
 
-Ältere Einträge (ohne "runs") hatten das Mittel mit dem Richtwert begonnen
-(erster Lauf 30 %, Richtwert 70 %). Davon ist nur "last" eine reine Messung:
-sie werden darum auf diesen einen Lauf zurückgesetzt.
+Older entries (without "runs") had started the average with the guide value (first
+run 30 %, guide value 70 %). Of that only "last" is a pure measurement, so they
+are reset to that one run.
 """
 
 from __future__ import annotations
@@ -28,10 +26,10 @@ from pathlib import Path
 from .engine import DRAWTHINGS_ID, PRESETS, REFERENCE_PIXELS, RUN_KIND_SECONDS
 from .storage import read_json, write_json
 
-ALPHA = 0.3  # Gewicht der neuesten Messung im exponentiellen Mittel
+ALPHA = 0.3  # Weight of the newest measurement in the exponential average
 
-# Richtwerte bei 1216x896 aus der Messtabelle der Engine (gelten nur ohne eigene Messung)
-# Dazu die Läufe mit Eingabebild (Final als Verfeinerung, Bearbeiten, Hochskalieren)
+# Guide values at 1216x896 from the engine's measurement table (only without an own measurement)
+# Plus the runs with an input image (final as refinement, editing, upscaling)
 START_SECONDS: dict[str, dict[str, float]] = {
     DRAWTHINGS_ID: {**{key: float(p["measured_seconds"]) for key, p in PRESETS.items()}, **RUN_KIND_SECONDS},
 }
@@ -56,7 +54,7 @@ def _split_key(key: str) -> tuple[str, str, float] | None:
         return None
 
 
-MAX_RUNS = 20  # so viele einzelne Läufe je Schlüssel bleiben gespeichert
+MAX_RUNS = 20  # this many single runs per key stay stored
 SOURCE_MEASURED = "gemessen"
 SOURCE_GUIDE = "Richtwert"
 
@@ -69,7 +67,7 @@ def _seconds(value: object) -> float | None:
 
 
 def _clean_entry(entry: dict) -> dict | None:
-    """Eintrag aus der Datei prüfen; alte Einträge auf ihre letzte echte Messung setzen."""
+    """Check an entry from the file; reset old entries to their last real measurement."""
     if isinstance(entry.get("runs"), list):
         runs = [v for v in (_seconds(x) for x in entry["runs"]) if v is not None][-MAX_RUNS:]
         if not runs:
@@ -89,8 +87,8 @@ class Timing:
         self.path = path
         raw = read_json(path, {})
         data: dict[str, dict] = raw if isinstance(raw, dict) else {}
-        # Alte Schlüssel ohne Engine gehören zur Draw Things Engine; Schlüssel
-        # unbekannter Engines fallen weg (beim nächsten Schreiben auch aus der Datei)
+        # Old keys without an engine belong to the Draw Things Engine; keys of
+        # unknown engines are dropped (and leave the file at the next write)
         self.data: dict[str, dict] = {}
         for key, entry in data.items():
             parts = _split_key(key)
@@ -103,13 +101,13 @@ class Timing:
             self.data.setdefault(new_key, clean)
 
     def start_value(self, preset: str, width: int, height: int, engine: str = DRAWTHINGS_ID) -> float:
-        """Richtwert aus der Messtabelle der Engine, skaliert mit der Pixelzahl."""
+        """Guide value from the engine's measurement table, scaled by the pixel count."""
         table = START_SECONDS.get(engine) or START_SECONDS[DRAWTHINGS_ID]
         base = table.get(preset) or float(PRESETS[preset]["measured_seconds"] if preset in PRESETS else 60.0)
         return base * (width * height) / REFERENCE_PIXELS
 
     def _scaled(self, preset: str, width: int, height: int, engine: str) -> float | None:
-        """Andere Größen desselben Presets (gleiche Engine) gemessen: Sekunden pro Megapixel."""
+        """Other sizes of the same preset (same engine) were measured: seconds per megapixel."""
         rates = []
         for key, e in self.data.items():
             parts = _split_key(key)
@@ -123,7 +121,7 @@ class Timing:
         return sum(rates) / len(rates) * megapixels(width, height)
 
     def expected(self, preset: str, width: int, height: int, engine: str = DRAWTHINGS_ID) -> float:
-        """Erwartete Dauer für die Fortschrittsanzeige (gemessen, sonst Richtwert)."""
+        """Expected duration for the progress display (measured, else the guide value)."""
         entry = self.data.get(timing_key(preset, width, height, engine))
         if entry:
             return float(entry["seconds"])
@@ -133,11 +131,11 @@ class Timing:
         return self.start_value(preset, width, height, engine)
 
     def estimate(self, preset: str, width: int, height: int, engine: str = DRAWTHINGS_ID) -> dict:
-        """Für die Anzeige der Schätzung: {seconds, count, source}.
+        """For displaying the estimate: {seconds, count, source}.
 
-        "gemessen" nur, wenn genau diese Größe mit dieser Engine schon gelaufen ist
-        (count = Zahl der Läufe). Sonst "Richtwert" mit count 0: hochgerechnet aus
-        anderen Größen oder aus der Messtabelle der Engine.
+        "gemessen" (measured) only if exactly this size already ran with this engine
+        (count = number of runs). Otherwise "Richtwert" (guide value) with count 0:
+        extrapolated from other sizes or from the engine's measurement table.
         """
         entry = self.data.get(timing_key(preset, width, height, engine))
         if entry:
@@ -156,7 +154,7 @@ class Timing:
             runs = [*entry["runs"], round(seconds, 2)][-MAX_RUNS:]
             count = int(entry["count"]) + 1
         else:
-            value = seconds  # erste Messung: kein Richtwert im Mittel
+            value = seconds  # first measurement: no guide value in the average
             runs = [round(seconds, 2)]
             count = 1
         self.data[key] = {
@@ -169,19 +167,19 @@ class Timing:
         return value
 
 
-# ---- Wärme: Dauerleistung des lüfterlosen Air ------------------------------------
-WAERME_ALPHA = 0.3  # Gewicht des neuesten Laufs
-WAERME_MIN_SAMPLING = 120.0  # erst ab 2 min Sampling ist die Drosselung voll da (Labor l)
+# ---- Heat: sustained performance of the fanless Air -----------------------------
+WAERME_ALPHA = 0.3  # weight of the newest run
+WAERME_MIN_SAMPLING = 120.0  # throttling is fully there only after 2 min of sampling (lab l)
 WAERME_MIN_STEPS = 12
 WAERME_FACTOR_RANGE = (1.0, 3.0)
 
 
 class Waerme:
-    """Gelernter Drosselfaktor F = (s/Schritt am Ende langer Läufe) / (s/Schritt am Anfang).
+    """Learned throttle factor F = (s/step at the end of long runs) / (s/step at the start).
 
-    Datei `daten/waerme.json`: {"faktor", "laeufe", "dauer_s_pro_schritt", "start_s_pro_schritt"}.
-    Ohne langen Lauf gilt der Laborwert (1,8). Kurze Läufe (Entwürfe, Verfeinern mit ~10
-    Schritten) drosseln kaum und zählen nicht.
+    File `waerme.json` next to jobs.json: {"faktor", "laeufe", "dauer_s_pro_schritt",
+    "start_s_pro_schritt"}. Without a long run the lab value (1.8) applies. Short runs
+    (drafts, refining with ~10 steps) hardly throttle and do not count.
     """
 
     def __init__(self, path: Path, default_factor: float) -> None:
@@ -199,7 +197,7 @@ class Waerme:
 
     def learn(self, *, first_rate: float | None, last_rate: float | None, sampling_seconds: float | None,
               steps: int) -> bool:
-        """Einen fertigen Lauf einrechnen. True, wenn er gezählt hat."""
+        """Add a finished run. True if it counted."""
         if first_rate is None or last_rate is None or sampling_seconds is None:
             return False
         if sampling_seconds < WAERME_MIN_SAMPLING or steps < WAERME_MIN_STEPS or first_rate <= 0:

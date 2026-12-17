@@ -41,7 +41,7 @@ def test_message_stream_saves_user_and_answer(client, fake_llm, settings):
     chat = client.post("/api/chats").json()
     events = send(client, chat["id"], "Wie wird das Wetter morgen in Berlin, eher sonnig oder regnerisch?")
     kinds = [e for e, _ in events]
-    assert kinds[0] == "loading"  # Modell war nicht geladen
+    assert kinds[0] == "loading"  # The model was not loaded
     assert kinds.count("token") == 3
     assert kinds[-1] == "done"
     done = events[-1][1]
@@ -53,15 +53,15 @@ def test_message_stream_saves_user_and_answer(client, fake_llm, settings):
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
     assert saved["messages"][1]["content"] == "Hallo Welt!"
     assert saved["messages"][1]["stats"]["tokens"] == 3
-    # Titel automatisch aus der ersten Nachricht, max. 48 Zeichen
+    # Title automatically from the first message, at most 48 characters
     assert len(saved["title"]) <= 48 and saved["title"].startswith("Wie wird das Wetter")
     assert saved["title"].endswith("…")
 
-    # Zweite Nachricht: Modell bleibt geladen, Verlauf geht ans Modell, Titel bleibt
+    # Second message: the model stays loaded, the history goes to the model, the title stays
     events = send(client, chat["id"], "Und übermorgen?")
     assert "loading" not in [e for e, _ in events]
     sent = fake_llm.messages[-1]
-    # Zuerst die Grundanweisung (Datum, Deutsch, lokal), dann der Verlauf
+    # First the base instruction (date, German, local), then the history
     assert sent[0]["role"] == "system" and "Deutsch" in sent[0]["content"]
     assert sent[1:] == [
         {"role": "user", "content": "Wie wird das Wetter morgen in Berlin, eher sonnig oder regnerisch?"},
@@ -157,9 +157,9 @@ def test_prompt_helper_streams_and_returns_prompt(client, fake_llm, settings):
     sent = fake_llm.messages[-1]
     assert sent[0]["role"] == "system" and "Qwen Image" in sent[0]["content"]
     assert sent[1] == {"role": "user", "content": "Fuchs im Schnee"}
-    # Denken aus
+    # thinking off
     assert fake_llm.prompts[-1].endswith("</think>\n\n")
-    # nichts gespeichert
+    # nothing stored
     assert list(settings.chats_dir.glob("*.json")) == []
 
 

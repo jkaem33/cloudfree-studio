@@ -1,4 +1,20 @@
-"""Einstellungen und Pfade. Alles ist über Umgebungsvariablen überschreibbar."""
+"""Settings and paths. Everything can be overridden with environment variables.
+
+Data layout under STUDIO_HOME
+-----------------------------
+Two layouts exist. All modules get their paths from `Settings` (properties below or
+`Settings.data_path(name)`), never by joining folder names themselves.
+
+- **legacy** (German, installs before the bilingual release): `daten/`, `medien/`,
+  `modelle/`, `engine/aktuell`. Detected when `daten/` or `modelle/` exists. Such an
+  install is never renamed or moved.
+- **en** (new installs, empty STUDIO_HOME): `data/`, `media/`, `models/`,
+  `engine/current`.
+
+`STUDIO_LAYOUT=legacy|en` forces a layout (tests, special setups). The default
+STUDIO_HOME stays `~/Projekte/studio` for compatibility with existing installs,
+`setup.sh`, `start.sh` and the Mac app.
+"""
 
 from __future__ import annotations
 
@@ -8,16 +24,96 @@ from pathlib import Path
 
 MODEL_NAME = "Qwen3.6 35B-A3B"
 DEFAULT_MODEL_FOLDER = "Qwen3.6-35B-A3B-4bit"
-# Bild-Engine: engine/aktuell -> engine/<version>/draw-things-cli (Version nur in engine.py)
+DEFAULT_HOME = "~/Projekte/studio"
+# Image engine: engine/<current link> -> engine/<version>/draw-things-cli (version only in engine.py)
 DEFAULT_ENGINE_ROOT = "engine"
-DEFAULT_ENGINE_MODELS = "modelle/drawthings"
-# Textmodell nach so vielen Minuten ohne Nutzung entladen (0 = nie automatisch)
+# Unload the text model after this many idle minutes (0 = never automatically)
 DEFAULT_LLM_IDLE_MINUTES = 15.0
-# Obergrenze für STUDIO_LLM_IDLE_MINUTES (7 Tage); größere Werte würden die Zeitrechnung sprengen
+# Upper bound for STUDIO_LLM_IDLE_MINUTES (7 days); larger values would break the time math
 MAX_LLM_IDLE_MINUTES = 7 * 24 * 60.0
+
+LAYOUT_LEGACY = "legacy"
+LAYOUT_EN = "en"
+LAYOUTS = (LAYOUT_LEGACY, LAYOUT_EN)
+
+# Top-level folders: logical name -> (legacy, en)
+TOP_DIRS: dict[str, tuple[str, str]] = {
+    "data": ("daten", "data"),
+    "media": ("medien", "media"),
+    "models": ("modelle", "models"),
+    "engine": ("engine", "engine"),
+}
+# Symlink to the active image engine version inside engine/
+ENGINE_LINKS: tuple[str, str] = ("aktuell", "current")
+# Image engine models inside the models folder (same name in both layouts)
+ENGINE_MODELS_SUBDIR = "drawthings"
+
+# Files and folders inside data/ (daten/): logical name -> (legacy, en).
+# Names a module invents on its own stay inside its own folder (e.g. data/knowledge/...).
+DATA_NAMES: dict[str, tuple[str, str]] = {
+    "chats": ("chats", "chats"),
+    "chats_trash": ("chats/papierkorb", "chats/trash"),
+    "jobs": ("jobs.json", "jobs.json"),
+    "timing": ("timing.json", "timing.json"),
+    "logs": ("logs", "logs"),
+    "broken": ("defekt", "broken"),
+    "metrics": ("messwerte.json", "metrics.json"),
+    "manifest": ("modell-manifest.json", "model-manifest.json"),
+    "settings": ("einstellungen.json", "settings.json"),
+    "lock": ("studio.lock", "studio.lock"),
+    "documents": ("dokumente", "documents"),
+    "chat_images": ("chatbilder", "chat-images"),
+    "templates": ("vorlagen", "templates"),
+    "characters": ("figuren.json", "characters.json"),
+    "idle": ("leerlauf", "idle"),
+    "knowledge": ("wissen", "knowledge"),
+    "storyboards": ("storyboards", "storyboards"),
+    "night_shift": ("nachtschicht", "night-shift"),
+    "projects": ("projekte.json", "projects.json"),
+    "system_prompt": ("grundanweisung.md", "system-prompt.md"),
+    "personas": ("personas.json", "personas.json"),
+    "notes": ("notizen.json", "notes.json"),
+    # Model manager: accepted licenses, active chat model, verified files, paused downloads
+    "model_state": ("modelle.json", "models.json"),
+}
+# Files and folders inside media/ (medien/)
+MEDIA_NAMES: dict[str, tuple[str, str]] = {
+    "images": ("bilder", "images"),
+    "previews": ("vorschau", "previews"),
+    "trash": ("papierkorb", "trash"),
+    "work": (".arbeit", ".work"),
+}
 
 # server/src/studio_server/config.py -> server/
 SERVER_DIR = Path(__file__).resolve().parents[2]
+
+
+def detect_layout(home: Path) -> str:
+    """legacy if the German folders exist (daten/ or modelle/), else en.
+
+    `STUDIO_LAYOUT=legacy|en` wins. Only reads, never creates or renames anything.
+    """
+    forced = (os.environ.get("STUDIO_LAYOUT") or "").strip().lower()
+    if forced in LAYOUTS:
+        return forced
+    home = Path(home).expanduser()
+    if (home / TOP_DIRS["data"][0]).is_dir() or (home / TOP_DIRS["models"][0]).is_dir():
+        return LAYOUT_LEGACY
+    return LAYOUT_EN
+
+
+def _pick(names: tuple[str, str], layout: str) -> str:
+    return names[0] if layout == LAYOUT_LEGACY else names[1]
+
+
+def top_dir(home: Path, name: str, layout: str | None = None) -> Path:
+    """Top-level folder ('data', 'media', 'models', 'engine') for this home and layout."""
+    home = Path(home).expanduser()
+    return home / _pick(TOP_DIRS[name], layout or detect_layout(home))
+
+
+def engine_link_name(layout: str) -> str:
+    return _pick(ENGINE_LINKS, layout)
 
 
 @dataclass(frozen=True)
@@ -30,94 +126,168 @@ class Settings:
     port: int
     static_dir: Path
     llm_idle_minutes: float = DEFAULT_LLM_IDLE_MINUTES
-    # Erwartete sha256 der Bild-Engine; leer = nicht prüfen
+    # Expected sha256 of the image engine; empty = do not check
     engine_sha256: str = ""
-    # Version der Bild-Engine (Ordnername unter engine/); leer = eingebaute Fassung
+    # Image engine version (folder name under engine/); empty = built-in version
     engine_version: str = ""
-    # False: Version ohne Freigabe (Prüfskript noch nicht gelaufen) -> Bildaufträge gesperrt
+    # False: version without release (check script not run yet) -> image jobs blocked
     engine_released: bool = True
+    # "legacy" (daten/, medien/, modelle/) or "en" (data/, media/, models/); see detect_layout
+    layout: str = LAYOUT_LEGACY
+
+    # ---- generic path resolution ------------------------------------------------
+    @property
+    def is_legacy(self) -> bool:
+        return self.layout == LAYOUT_LEGACY
+
+    def top(self, name: str) -> Path:
+        return self.home / _pick(TOP_DIRS[name], self.layout)
+
+    def data_path(self, name: str) -> Path:
+        """File or folder inside the data folder by logical name (see DATA_NAMES)."""
+        return self.data_dir / _pick(DATA_NAMES[name], self.layout)
+
+    def media_path(self, name: str) -> Path:
+        """File or folder inside the media folder by logical name (see MEDIA_NAMES)."""
+        return self.media_dir / _pick(MEDIA_NAMES[name], self.layout)
+
+    def display_path(self, path: Path) -> str:
+        """Path relative to STUDIO_HOME for messages (no user name)."""
+        try:
+            return str(Path(path).relative_to(self.home))
+        except ValueError:
+            return str(path)
+
+    # ---- top-level folders ----------------------------------------------------------
+    @property
+    def data_dir(self) -> Path:
+        return self.top("data")
 
     @property
-    def medien_dir(self) -> Path:
-        return self.home / "medien"
+    def media_dir(self) -> Path:
+        return self.top("media")
 
     @property
-    def bilder_dir(self) -> Path:
-        return self.medien_dir / "bilder"
-
-    @property
-    def vorschau_dir(self) -> Path:
-        return self.medien_dir / "vorschau"
-
-    @property
-    def bilder_trash_dir(self) -> Path:
-        return self.medien_dir / "papierkorb"
-
-    @property
-    def arbeit_dir(self) -> Path:
-        """Arbeitsordner der Bild-Engine (gleiches Dateisystem wie bilder/)."""
-        return self.medien_dir / ".arbeit"
-
-    @property
-    def daten_dir(self) -> Path:
-        return self.home / "daten"
-
-    @property
-    def chats_dir(self) -> Path:
-        return self.daten_dir / "chats"
-
-    @property
-    def chats_trash_dir(self) -> Path:
-        return self.chats_dir / "papierkorb"
-
-    @property
-    def jobs_file(self) -> Path:
-        return self.daten_dir / "jobs.json"
-
-    @property
-    def timing_file(self) -> Path:
-        return self.daten_dir / "timing.json"
-
-    @property
-    def modelle_dir(self) -> Path:
-        return self.home / "modelle"
+    def models_dir(self) -> Path:
+        return self.top("models")
 
     @property
     def engine_root(self) -> Path:
-        return self.home / DEFAULT_ENGINE_ROOT
+        return self.top("engine")
+
+    @property
+    def engine_link_name(self) -> str:
+        """Name of the symlink to the active engine version ('aktuell' or 'current')."""
+        return engine_link_name(self.layout)
+
+    # ---- media ---------------------------------------------------------------------------
+    @property
+    def images_dir(self) -> Path:
+        return self.media_path("images")
+
+    @property
+    def previews_dir(self) -> Path:
+        return self.media_path("previews")
+
+    @property
+    def images_trash_dir(self) -> Path:
+        return self.media_path("trash")
+
+    @property
+    def work_dir(self) -> Path:
+        """Work folder of the image engine (same file system as images/)."""
+        return self.media_path("work")
+
+    # ---- data ------------------------------------------------------------------------------
+    @property
+    def chats_dir(self) -> Path:
+        return self.data_path("chats")
+
+    @property
+    def chats_trash_dir(self) -> Path:
+        return self.data_path("chats_trash")
+
+    @property
+    def jobs_file(self) -> Path:
+        return self.data_path("jobs")
+
+    @property
+    def timing_file(self) -> Path:
+        return self.data_path("timing")
 
     @property
     def logs_dir(self) -> Path:
-        return self.daten_dir / "logs"
+        return self.data_path("logs")
 
     @property
-    def defekt_dir(self) -> Path:
-        return self.daten_dir / "defekt"
+    def broken_dir(self) -> Path:
+        return self.data_path("broken")
 
     @property
     def metrics_file(self) -> Path:
-        return self.daten_dir / "messwerte.json"
+        return self.data_path("metrics")
 
     @property
     def manifest_file(self) -> Path:
-        """Manifest der Modelldateien (Größe, Änderungszeit, sha256)."""
-        return self.daten_dir / "modell-manifest.json"
+        """Manifest of the model files (size, modification time, sha256)."""
+        return self.data_path("manifest")
+
+    @property
+    def settings_file(self) -> Path:
+        return self.data_path("settings")
+
+    @property
+    def lock_file(self) -> Path:
+        return self.data_path("lock")
+
+    # ---- legacy (German) names, kept so existing callers keep working ------------------------
+    @property
+    def daten_dir(self) -> Path:
+        return self.data_dir
+
+    @property
+    def medien_dir(self) -> Path:
+        return self.media_dir
+
+    @property
+    def modelle_dir(self) -> Path:
+        return self.models_dir
+
+    @property
+    def bilder_dir(self) -> Path:
+        return self.images_dir
+
+    @property
+    def vorschau_dir(self) -> Path:
+        return self.previews_dir
+
+    @property
+    def bilder_trash_dir(self) -> Path:
+        return self.images_trash_dir
+
+    @property
+    def arbeit_dir(self) -> Path:
+        return self.work_dir
+
+    @property
+    def defekt_dir(self) -> Path:
+        return self.broken_dir
 
     def ensure_dirs(self) -> None:
         for d in (
-            self.bilder_dir,
-            self.bilder_trash_dir,
-            self.vorschau_dir,
-            self.daten_dir,
+            self.images_dir,
+            self.images_trash_dir,
+            self.previews_dir,
+            self.data_dir,
             self.chats_dir,
             self.chats_trash_dir,
         ):
             d.mkdir(parents=True, exist_ok=True)
-        self.arbeit_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
 def _idle_minutes(raw: str | None) -> float:
-    """STUDIO_LLM_IDLE_MINUTES: Zahl >= 0 (0 = aus), höchstens 7 Tage; Unlesbares fällt auf den Standard zurück."""
+    """STUDIO_LLM_IDLE_MINUTES: number >= 0 (0 = off), at most 7 days; unreadable -> default."""
     if raw is None or not raw.strip():
         return DEFAULT_LLM_IDLE_MINUTES
     try:
@@ -133,8 +303,8 @@ def clamp_idle_minutes(value: float) -> float:
     return min(max(0.0, float(value)), MAX_LLM_IDLE_MINUTES)
 
 
-def _engine_choice(home: Path) -> dict:
-    """Programm, Version und Prüfsumme der Bild-Engine (engine/aktuell oder eingebaut)."""
+def _engine_choice(engine_root: Path) -> dict:
+    """Binary, version and checksum of the image engine (engine/<current link> or built-in)."""
     from .engine import ENGINE_SHA256, ENGINE_VERSION, resolve_engine
 
     explicit = os.environ.get("STUDIO_ENGINE_BIN")
@@ -145,7 +315,7 @@ def _engine_choice(home: Path) -> dict:
             "engine_sha256": os.environ.get("STUDIO_ENGINE_SHA256", ENGINE_SHA256),
             "engine_released": True,
         }
-    choice = resolve_engine(home / DEFAULT_ENGINE_ROOT)
+    choice = resolve_engine(engine_root)
     sha = os.environ.get("STUDIO_ENGINE_SHA256")
     return {
         "engine_bin": choice.binary,
@@ -155,19 +325,26 @@ def _engine_choice(home: Path) -> dict:
     }
 
 
+def default_home() -> Path:
+    return Path(os.environ.get("STUDIO_HOME") or DEFAULT_HOME).expanduser()
+
+
 def load_settings(**overrides) -> Settings:
-    home = Path(overrides.get("home") or os.environ.get("STUDIO_HOME", "~/Projekte/studio")).expanduser()
-    model_dir = Path(
-        os.environ.get("STUDIO_MODEL_DIR", str(home / "modelle" / DEFAULT_MODEL_FOLDER))
-    ).expanduser()
+    home = Path(overrides.get("home") or default_home()).expanduser()
+    layout = overrides.get("layout") or detect_layout(home)
+    if layout not in LAYOUTS:
+        raise ValueError(f"Unknown layout {layout!r} (expected legacy or en)")
+    models = home / _pick(TOP_DIRS["models"], layout)
+    model_dir = Path(os.environ.get("STUDIO_MODEL_DIR", str(models / DEFAULT_MODEL_FOLDER))).expanduser()
     values = dict(
         home=home,
+        layout=layout,
         model_dir=model_dir,
-        **_engine_choice(home),
+        **_engine_choice(home / _pick(TOP_DIRS["engine"], layout)),
         engine_models_dir=Path(
-            os.environ.get("STUDIO_ENGINE_MODELS", str(home / DEFAULT_ENGINE_MODELS))
+            os.environ.get("STUDIO_ENGINE_MODELS", str(models / ENGINE_MODELS_SUBDIR))
         ).expanduser(),
-        # Nur Loopback; andere Werte lehnt der Start ab (security.check_bind_host)
+        # Loopback only; other values are rejected at start (security.check_bind_host)
         host=os.environ.get("STUDIO_HOST", "127.0.0.1"),
         port=int(os.environ.get("STUDIO_PORT", "8790")),
         static_dir=Path(
@@ -177,3 +354,34 @@ def load_settings(**overrides) -> Settings:
     )
     values.update(overrides)
     return Settings(**values)
+
+
+def _shell_quote(value: str) -> str:
+    return "'" + value.replace("'", "'\"'\"'") + "'"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python -m studio_server.config --shell`: resolved paths as shell variables (for scripts)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="studio_server.config", description="Show the resolved Cloudfree Studio paths.")
+    parser.add_argument("--shell", action="store_true", help="print KEY='value' lines for eval in a shell")
+    args = parser.parse_args(argv)
+    home = default_home()
+    layout = detect_layout(home)
+    values = {
+        "STUDIO_HOME": str(home),
+        "STUDIO_LAYOUT": layout,
+        "STUDIO_DATA_DIR": str(top_dir(home, "data", layout)),
+        "STUDIO_MEDIA_DIR": str(top_dir(home, "media", layout)),
+        "STUDIO_MODELS_DIR": str(top_dir(home, "models", layout)),
+        "STUDIO_ENGINE_ROOT": str(top_dir(home, "engine", layout)),
+        "STUDIO_ENGINE_LINK": engine_link_name(layout),
+    }
+    for key, value in values.items():
+        print(f"{key}={_shell_quote(value)}" if args.shell else f"{key}: {value}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

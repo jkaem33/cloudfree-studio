@@ -1,18 +1,22 @@
-"""Netzwerk-Selbsttest: Spricht Studio während eines Renders oder einer Chat-Antwort nach außen?
+"""Network self-test: does Studio talk to the outside while it renders or answers?
 
-Solange die Werkbank belegt ist (Bildauftrag oder Textmodell), schaut Studio
-alle paar Sekunden mit `lsof` auf die Netz-Sockets des eigenen Prozesses (dort
-läuft das Textmodell) und der Prozessgruppe der Bild-Engine. Erlaubt sind nur
-Verbindungen über Loopback (127.0.0.1, ::1), also der Browser auf diesem Mac.
-Alles andere ist ein Befund:
+Studio is offline, except for model downloads the person starts in the model manager.
+While the workbench is busy (image job or text model), Studio looks at the network
+sockets every few seconds with `lsof`: its own process (MLX runs the text model in
+it), the llama-server child of the llama.cpp backend (`extra_pids`) and the process
+group of the image engine. Allowed are loopback connections (127.0.0.1, ::1), i.e. the
+browser on this computer, and the connections of a download the person started
+(`download_hosts`: the addresses `model_download.REMOTES` holds while a transfer runs).
+Everything else is a finding:
 
-- „Verbindung“: ein Socket mit Gegenstelle außerhalb von Loopback.
-- „offen“: ein Socket, der auf einer Nicht-Loopback-Adresse lauscht oder
-  gebunden ist (z. B. `*:8790`), also aus dem Netz erreichbar wäre.
+- "verbindung" (connection): a socket with a peer outside loopback.
+- "offen" (open): a socket that listens or is bound on a non-loopback address
+  (e.g. `*:8790`), i.e. reachable from the network.
 
-Das Ergebnis je Art (letzter Render, letzte Chat-Antwort) erscheint in der
-Oberfläche als Haken „kein Netzverkehr“. Es ist eine Stichprobe, kein
-Paketfilter: Eine sehr kurze Verbindung zwischen zwei Proben bliebe unbemerkt.
+The result per kind (last render, last chat answer) shows in the UI as the check
+"no network traffic"; `downloads` counts the samples that saw a started download.
+It is a sample, not a packet filter: a very short connection between two samples
+would go unnoticed.
 """
 
 from __future__ import annotations
@@ -60,7 +64,7 @@ class Finding:
 
 
 def parse_lsof(text: str) -> list[Socket]:
-    """Ausgabe von `lsof -F pcPnT` lesen (eine Zeile pro Feld, Präfix = Feldname)."""
+    """Read the output of `lsof -F pcPnT` (one line per field, prefix = field name)."""
     sockets: list[Socket] = []
     pid, command = 0, ""
     proto: str | None = None
@@ -99,7 +103,7 @@ def parse_lsof(text: str) -> list[Socket]:
 
 
 def _host(endpoint: str) -> str:
-    """Host-Teil von „host:port“ bzw. „[v6]:port“."""
+    """Host part of "host:port" or "[v6]:port"."""
     endpoint = endpoint.strip()
     if endpoint.startswith("["):
         end = endpoint.find("]")
@@ -124,7 +128,7 @@ def classify(sockets: list[Socket]) -> list[Finding]:
             if not is_loopback(_host(remote)):
                 findings.append(Finding("verbindung", s.command, s.protocol, remote))
             continue
-        # ohne Gegenstelle: lauschender oder gebundener Socket
+        # no peer: a listening or bound socket
         if not is_loopback(_host(s.name)):
             findings.append(Finding("offen", s.command, s.protocol, s.name))
     return findings
@@ -149,7 +153,7 @@ def _group_members(pgid: int) -> list[int]:
 
 
 def lsof_sampler(pids: list[int]) -> list[Socket]:
-    """Netz-Sockets dieser Prozesse (leer, wenn keiner einen hat)."""
+    """Network sockets of these processes (empty if none has one)."""
     if not pids:
         return []
     proc = subprocess.run(
@@ -159,7 +163,7 @@ def lsof_sampler(pids: list[int]) -> list[Socket]:
         timeout=10,
         check=False,
     )
-    # Exit 1 heißt bei lsof auch „nichts gefunden“
+    # lsof exits with 1 for "nothing found" too
     return parse_lsof(proc.stdout)
 
 
@@ -176,6 +180,7 @@ class _Session:
     kind: str
     started: float
     samples: int = 0
+    download_samples: int = 0
     findings: list[Finding] = field(default_factory=list)
 
 
@@ -191,6 +196,8 @@ class NetWatch:
         interval: float = SAMPLE_SECONDS,
         group_members: Callable[[int], list[int]] = _group_members,
         clock: Callable[[], float] = time.monotonic,
+        extra_pids: Callable[[], list[int]] | None = None,
+        download_hosts: Callable[[], set[str]] | None = None,
     ) -> None:
         self.holder_kind = holder_kind
         self.engine_pid_file = engine_pid_file
@@ -200,11 +207,14 @@ class NetWatch:
         self.interval = interval
         self.group_members = group_members
         self.clock = clock
+        # Child processes of the chat backend (llama-server) and the peers of started downloads
+        self.extra_pids = extra_pids or (lambda: [])
+        self.download_hosts = download_hosts or (lambda: set())
         self._session: _Session | None = None
         self.results: dict[str, dict[str, Any]] = {}
         self.on_change: Callable[[], None] | None = None
 
-    # ---- Ablauf ----------------------------------------------------------------
+    # ---- sampling ------------------------------------------------------------------
     def _engine_pids(self) -> list[int]:
         path = self.engine_pid_file()
         if path is None:
@@ -217,23 +227,39 @@ class NetWatch:
         return self.group_members(pid)
 
     def sample_once(self) -> None:
-        """Eine Probe (blockierend, im Thread aufrufen)."""
+        """One sample (blocking, call it in a thread)."""
         session = self._session
         if session is None:
             return
         pids = [self.own_pid]
         if session.kind == "bild":
             pids += self._engine_pids()
+        else:
+            try:
+                pids += [int(p) for p in self.extra_pids()]
+            except Exception:  # noqa: BLE001
+                pass
         try:
             sockets = self.sampler(pids)
         except (OSError, subprocess.SubprocessError) as exc:
-            log.warning("Netzwerk-Selbsttest: lsof fehlgeschlagen: %s", exc)
+            log.warning("Network self-test: lsof failed: %s", exc)
             return
         session.samples += 1
+        try:
+            downloads = {h.lower() for h in self.download_hosts()}
+        except Exception:  # noqa: BLE001
+            downloads = set()
+        seen_download = False
         for f in classify(sockets):
+            if f.kind == "verbindung" and _host(f.address).lower() in downloads:
+                # The model download the person started (catalog hosts only, see models.py)
+                seen_download = True
+                continue
             if f not in session.findings and len(session.findings) < MAX_FINDINGS:
                 session.findings.append(f)
-                log.warning("Netzwerk-Selbsttest: %s %s %s %s", f.kind, f.command, f.protocol, f.address)
+                log.warning("Network self-test: %s %s %s %s", f.kind, f.command, f.protocol, f.address)
+        if seen_download:
+            session.download_samples += 1
 
     def _finish(self) -> None:
         session, self._session = self._session, None
@@ -245,12 +271,14 @@ class NetWatch:
             "seconds": round(self.clock() - session.started),
             "clean": not session.findings,
             "findings": [f.as_dict() for f in session.findings],
+            # samples that saw a model download the person started (allowed, not a finding)
+            "downloads": session.download_samples,
         }
         if self.on_change:
             self.on_change()
 
     async def step(self) -> None:
-        """Einen Takt ausführen: Sitzung beginnen, prüfen oder abschließen."""
+        """One tick: start, sample or finish a session."""
         kind = self.holder_kind()
         if self._session is not None and self._session.kind != kind:
             self._finish()
@@ -268,11 +296,17 @@ class NetWatch:
                 await self.step()
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 - der Selbsttest darf nichts anderes stören
-                log.exception("Netzwerk-Selbsttest fehlgeschlagen")
+            except Exception:  # noqa: BLE001 - the self-test must never disturb anything else
+                log.exception("Network self-test failed")
             await asyncio.sleep(self.interval)
 
-    # ---- Anzeige -----------------------------------------------------------------
+    # ---- view ------------------------------------------------------------------------
+    def _download_active(self) -> bool:
+        try:
+            return bool(self.download_hosts())
+        except Exception:  # noqa: BLE001
+            return False
+
     def view(self) -> dict[str, Any]:
         if not self.available:
             state = "nicht_verfuegbar"
@@ -285,6 +319,8 @@ class NetWatch:
         return {
             "state": state,
             "active": self._session is not None,
+            # a model download the person started is running (the only allowed traffic)
+            "download_active": bool(self._download_active()),
             "render": self.results.get("render"),
             "chat": self.results.get("chat"),
         }

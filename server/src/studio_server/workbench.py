@@ -1,23 +1,23 @@
-"""Die „Werkbank“: eine einzige FIFO-Sperre für schwere Arbeit.
+"""The "workbench": a single FIFO lock for heavy work.
 
-Textmodell (~20 GB) und Bildmodell (~16 GB) passen nicht gleichzeitig in
-32 GB. Wer die Werkbank hält, darf ein großes Modell im Speicher haben:
+The text model (~20 GB) and the image model (~16 GB) do not fit into 32 GB at
+the same time. Whoever holds the workbench may keep a large model in memory:
 
-- Bildauftrag: Sperre nehmen -> Textmodell entladen -> Bild-Engine (eigener
-  Prozess) -> freigeben.
-- Chat/Prompt-Helfer: Sperre nehmen -> Textmodell laden (falls nötig) ->
-  generieren -> freigeben (Modell bleibt geladen).
-- Entladen nach Leerlauf oder per Knopf: Sperre sofort nehmen (`try_acquire`)
-  -> Textmodell entladen -> freigeben. Ist sie belegt, wird nicht gewartet.
+- Image job: take the lock -> unload the text model -> image engine (separate
+  process) -> release.
+- Chat/prompt helper: take the lock -> load the text model (if needed) ->
+  generate -> release (the model stays loaded).
+- Unload after idle time or by button: take the lock at once (`try_acquire`)
+  -> unload the text model -> release. If it is taken, do not wait.
 
-Ausnahme „klein darf parallel“ (Labor 16.12.2026, Versuch j): Das Helfer-Modell
-(Qwen3.5 4B, ~3,4 GB) und das Diktat (Whisper, ~1,6 GB) laufen in eigenen
-Prozessen und nehmen die Werkbank *nicht*. Sie dürfen neben einem Render oder
-Qwen3.6 laufen, aber nur für kurze Aufgaben (Titel, Prompt-Helfer ≤ 200 Token,
-ein Diktat) und nur, wenn frisch gemessen genug Speicher frei ist und der
-Speicherdruck nicht kritisch ist. Beide teilen sich dann die GPU und werden
-langsamer; Swap wuchs im Labor nicht. Wartet ein Render auf Speicher, entlädt
-er untätige kleine Modelle zuerst (`JobManager.free_small_models`).
+Exception "small may run in parallel" (lab 2026-12-16, test j): the helper model
+(Qwen3.5 4B, ~3.4 GB) and dictation (Whisper, ~1.6 GB) run in their own
+processes and do *not* take the workbench. They may run next to a render or
+Qwen3.6, but only for short tasks (titles, prompt helper ≤ 200 tokens, one
+dictation) and only if a fresh measurement shows enough free memory and memory
+pressure is not critical. Both then share the GPU and get slower; swap did not
+grow in the lab. If a render waits for memory, it unloads idle small models
+first (`JobManager.free_small_models`).
 """
 
 from __future__ import annotations
@@ -36,9 +36,9 @@ Kind = Literal["text", "bild"]
 class Holder:
     kind: Kind
     label: str = ""
-    # erwartete Gesamtdauer in Sekunden (für Wartezeit-Schätzung), falls bekannt
+    # expected total duration in seconds (for the wait estimate), if known
     estimate: float | None = None
-    # verbleibende Sekunden, solange die Sperre gehalten wird
+    # remaining seconds while the lock is held
     remaining: Callable[[], float | None] | None = None
 
     def remaining_seconds(self) -> float | None:
@@ -66,7 +66,7 @@ class Workbench:
             self._on_change()
 
     def wait_info(self, before: Holder | None = None) -> dict[str, Any]:
-        """Grund und geschätzte Wartezeit für einen neuen (oder gegebenen) Wartenden."""
+        """Reason and estimated wait time for a new (or the given) waiter."""
         holder = self.holder
         seconds: float | None = None
         known = True
@@ -95,7 +95,7 @@ class Workbench:
         }
 
     def try_acquire(self, holder: Holder) -> bool:
-        """Sperre sofort nehmen, falls frei und niemand wartet; sonst False (ohne Warten)."""
+        """Take the lock at once if it is free and nobody waits; else False (no waiting)."""
         if self.holder is None and not any(not f.done() for f, _ in self._waiters):
             self.holder = holder
             self._changed()
@@ -123,7 +123,7 @@ class Workbench:
             await fut
         except BaseException:
             if fut.done() and not fut.cancelled():
-                # Sperre war schon übergeben: weiterreichen
+                # The lock was already handed over: pass it on
                 self.release()
             else:
                 fut.cancel()

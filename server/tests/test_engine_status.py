@@ -1,4 +1,4 @@
-"""Die eine Bild-Engine: status.engine (Version, Bereitschaft, Schätzung), Metadaten und Timing."""
+"""The one image engine: status.engine (version, readiness, estimate), metadata and timing."""
 
 import json
 import stat
@@ -27,7 +27,7 @@ def test_status_engine_reports_version_and_guide_estimates(client):
     assert engine["id"] == "drawthings" and engine["label"] == "Draw Things Engine"
     assert engine["version"] == "v26.1128.0"
     assert engine["ready"] is True and engine["detail"] is None and engine["models_missing"] == []
-    # Ohne eigene Läufe: ausdrücklich Richtwerte, nicht "gemessen"
+    # Without own runs: explicitly reference values, not "measured"
     assert engine["estimates"] == {
         "entwurf": {"seconds": 45, "count": 0, "source": "Richtwert"},
         "final": {"seconds": 257, "count": 0, "source": "Richtwert"},
@@ -38,7 +38,7 @@ def test_status_engine_estimates_use_measured_runs_and_ignore_unknown_engines(ma
     settings.ensure_dirs()
     settings.timing_file.write_text(json.dumps({
         "drawthings:entwurf@1.09": {"seconds": 44.0, "count": 3, "runs": [43.0, 44.5, 44.0], "last": 44.0},
-        # Messung einer früheren zweiten Engine: zählt nicht
+        # A measurement from a former second engine: does not count
         "mflux:final@1.09": {"seconds": 350.0, "count": 2, "runs": [345.6, 352.0], "last": 352.0},
     }))
     with local_client(make_app()) as c:
@@ -144,7 +144,7 @@ async def test_image_metadata_records_engine(settings, fake_llm, fake_engine):
 
 @pytest.mark.anyio
 async def test_waiting_job_from_older_jobs_file_runs_on_drawthings(settings, fake_llm, fake_engine):
-    """Ein Auftrag aus einer älteren jobs.json mit anderer Engine läuft auf der Draw Things Engine."""
+    """A job from an older jobs.json with another engine runs on the Draw Things engine."""
     settings.ensure_dirs()
     settings.jobs_file.write_text(json.dumps({"next_sheet": 2, "jobs": [{
         "id": "alt", "sheet": "B-0001", "prompt": "x", "negative_prompt": "", "preset": "entwurf",
@@ -153,7 +153,7 @@ async def test_waiting_job_from_older_jobs_file_runs_on_drawthings(settings, fak
     }]}))
     mgr = make_manager(settings, fake_llm, fake_engine)
     job = mgr.jobs["alt"]
-    # schon beim Laden auf die Draw Things Engine umgestellt (auch in jobs.json)
+    # already switched to the Draw Things engine on load (in jobs.json too)
     assert job["engine"] == "drawthings" and job["expected_seconds"] == 45.0
     assert mgr.view(job)["engine_label"] == "Draw Things Engine"
     assert json.loads(settings.jobs_file.read_text())["jobs"][0]["engine"] == "drawthings"
@@ -174,10 +174,10 @@ def test_timing_migrates_old_keys_and_drops_unknown_engines(settings):
         "mflux:final@1.09": {"seconds": 350.0, "count": 2, "runs": [345.6, 352.0], "last": 352.0},
     }))
     t = Timing(settings.timing_file)
-    # alter Schlüssel = Draw Things; nur der letzte Lauf ist eine reine Messung
+    # old key = Draw Things; only the last run is a pure measurement
     assert t.expected("entwurf", 1216, 896) == 52.0
     assert t.estimate("entwurf", 1216, 896, engine="drawthings") == {"seconds": 52, "count": 1, "source": "gemessen"}
-    # unbekannte Engines zählen nicht und fallen beim nächsten Schreiben weg
+    # unknown engines do not count and are dropped on the next write
     assert t.estimate("final", 1216, 896) == {"seconds": 257, "count": 0, "source": "Richtwert"}
     assert set(t.data) == {"drawthings:entwurf@1.09"}
     v = t.record("final", 1216, 896, 250.0)
@@ -186,5 +186,5 @@ def test_timing_migrates_old_keys_and_drops_unknown_engines(settings):
     assert set(raw) == {"drawthings:entwurf@1.09", "drawthings:final@1.09"}
     assert raw["drawthings:entwurf@1.09"] == {"seconds": 52.0, "count": 1, "runs": [52.0], "last": 52.0}
     assert stat.S_IMODE(settings.timing_file.stat().st_mode) == 0o600
-    # eine unbekannte Engine fällt auf die Richtwerte der Draw Things Engine zurück
+    # an unknown engine falls back to the Draw Things engine's reference values
     assert Timing(settings.timing_file).start_value("entwurf", 1216, 896, engine="gibtsnicht") == pytest.approx(45.0)

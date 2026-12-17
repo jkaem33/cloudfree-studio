@@ -1,4 +1,4 @@
-"""Kleine Helfer für JSON-Dateien (atomar schreiben)."""
+"""Small helpers for JSON files (atomic writes)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def write_json(path: Path, data: Any, mode: int | None = None) -> None:
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.write("\n")
             f.flush()
-            # Ohne fsync kann nach Stromausfall eine leere Datei übrig bleiben.
+            # Without fsync a power loss can leave an empty file behind.
             os.fsync(f.fileno())
         if mode is not None:
             os.chmod(tmp, mode)
@@ -46,7 +46,7 @@ def write_json(path: Path, data: Any, mode: int | None = None) -> None:
 
 
 def write_private_text(path: Path, text: str) -> None:
-    """Text atomar und nur für den Besitzer lesbar (0600) schreiben."""
+    """Write text atomically, readable only by the owner (0600)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
@@ -65,7 +65,7 @@ def write_private_text(path: Path, text: str) -> None:
 
 
 def unique_target(directory: Path, name: str) -> Path:
-    """Freien Dateinamen in `directory` finden (für den Papierkorb)."""
+    """Find a free file name in `directory` (for the Trash)."""
     target = directory / name
     if not target.exists():
         return target

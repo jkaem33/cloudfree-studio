@@ -1,13 +1,15 @@
-"""Chats als JSON-Dateien in daten/chats, Löschen = in den Papierkorb verschieben.
+"""Chats as JSON files in data/chats (legacy: daten/chats); delete = move to the trash folder.
 
-Kaputte Dateien (kein JSON, falsche Form) werden nicht still ausgeblendet: Studio
-legt eine Kopie nach `daten/defekt/chats/` und meldet sie (`broken_view`). Das
-Original bleibt liegen, damit eine Reparatur von Hand wieder sichtbar wird.
+Broken files (no JSON, wrong shape) are not hidden silently: Studio puts a copy into
+`data/broken/chats/` (legacy: `daten/defekt/chats/`) and reports it (`broken_view`). The
+original stays where it is, so a manual repair becomes visible again.
 
-Angefangene Antworten: Während Qwen schreibt, liegt die Antwort mit `partial: true`
-im Chat und wird regelmäßig gespeichert. Stirbt der Server, macht
-`recover_interrupted()` beim nächsten Start daraus `interrupted: true`
-(„Abgebrochen“ mit „Neu erzeugen“).
+Answers in progress: while Qwen writes, the answer sits in the chat with `partial: true`
+and is saved regularly. If the server dies, `recover_interrupted()` turns it into
+`interrupted: true` on the next start ("Interrupted" with "Regenerate").
+
+The default title ("New chat") is stored in the language of the moment, but an untouched
+default title is shown in the current UI language (`display_title`).
 """
 
 from __future__ import annotations
@@ -22,22 +24,40 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import i18n
 from .storage import now_iso, unique_target, write_json
 
 log = logging.getLogger("studio.chats")
 
-DEFAULT_TITLE = "Neuer Chat"
+i18n.register({
+    "chats.default_title": {"en": "New chat", "de": "Neuer Chat"},
+})
+
+# German default title (kept for callers that import it); see default_title()
+DEFAULT_TITLE = i18n.msg("chats.default_title", "de")
 TITLE_MAX_AUTO = 48
 TITLE_MAX = 120
 PREVIEW_MAX = 120
 ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
 
 
+def default_title(lang: str | None = None) -> str:
+    """Title of a chat without a title yet, in the UI language."""
+    return i18n.msg("chats.default_title", lang)
+
+
+def display_title(title: str | None) -> str:
+    """Stored title for display: empty or an untouched default -> default in the UI language."""
+    if not title or title in i18n.all_langs("chats.default_title"):
+        return default_title()
+    return title
+
+
 def auto_title(text: str, limit: int = TITLE_MAX_AUTO) -> str:
-    """Titel aus der ersten Nachricht: eine Zeile, höchstens `limit` Zeichen."""
+    """Title from the first message: one line, at most `limit` characters."""
     clean = " ".join(text.split())
     if not clean:
-        return DEFAULT_TITLE
+        return default_title()
     if len(clean) <= limit:
         return clean
     cut = clean[: limit - 1]
@@ -60,8 +80,8 @@ def _valid_chat(data: Any, chat_id: str | None = None) -> bool:
     messages = data.get("messages", [])
     if not isinstance(messages, list):
         return False
-    # Jede Nachricht ein Objekt mit Rolle (Text, falls vorhanden): sonst stürzen
-    # append/regenerate/chat_view später mit einem 500 ab statt „Chat beschädigt“.
+    # Every message an object with a role (text, if any): otherwise append/regenerate/
+    # chat_view would later fail with a 500 instead of "chat damaged".
     for m in messages:
         if not isinstance(m, dict) or not isinstance(m.get("role"), str):
             return False
@@ -75,13 +95,17 @@ class ChatStore:
         self.dir = chats_dir
         self.trash = trash_dir
         self.defekt = defekt_dir
-        # Dateiname -> {"file", "copy", "since"}; nur Dateien, die gerade kaputt sind
+        # file name -> {"file", "copy", "since"}; only files that are broken right now
         self.broken: dict[str, dict[str, Any]] = {}
         self._broken_keys: dict[str, tuple[int, int]] = {}
 
-    # ---- Lesen mit Quarantäne -------------------------------------------------
+    # ---- Reading with quarantine ----------------------------------------------
+    def _data_label(self) -> str:
+        """Name of the data folder for display: 'data' (English layout) or 'daten' (legacy)."""
+        return "data" if self.defekt is not None and self.defekt.name == "broken" else "daten"
+
     def _read(self, path: Path, chat_id: str | None = None) -> dict[str, Any] | None:
-        """Chat lesen. Kaputte Datei: Kopie nach defekt/, Hinweis merken, None."""
+        """Read a chat. Broken file: copy to broken/, remember the notice, None."""
         try:
             raw = path.read_bytes()
         except FileNotFoundError:
@@ -95,6 +119,9 @@ class ChatStore:
             data = None
         if _valid_chat(data, chat_id if chat_id is not None else path.stem):
             self._forget_broken(path.name)
+            if data.get("auto_title", True):
+                # untouched default title: shown in the UI language (not written back by itself)
+                data["title"] = display_title(data.get("title"))
             return data
         self._quarantine(path, raw)
         return None
@@ -110,7 +137,7 @@ class ChatStore:
         except OSError:
             return
         if self._broken_keys.get(path.name) == key:
-            return  # schon gemeldet und kopiert
+            return  # already reported and copied
         self._broken_keys[path.name] = key
         copy_rel: str | None = None
         if self.defekt is not None:
@@ -123,11 +150,11 @@ class ChatStore:
                     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
                     existing = target_dir / f"{path.stem}.{stamp}.{digest}.json"
                     shutil.copy2(path, existing)
-                    log.error("Chat-Datei %s ist beschädigt, Kopie in defekt/chats", path.name)
-                copy_rel = f"daten/defekt/chats/{existing.name}"
+                    log.error("Chat file %s is damaged, copy in %s", path.name, target_dir)
+                copy_rel = f"{self._data_label()}/{self.defekt.name}/chats/{existing.name}"
             except OSError:
-                log.exception("Kopie der beschädigten Chat-Datei %s fehlgeschlagen", path.name)
-        self.broken[path.name] = {"file": f"daten/chats/{path.name}", "copy": copy_rel, "since": now_iso()}
+                log.exception("Copying the damaged chat file %s failed", path.name)
+        self.broken[path.name] = {"file": f"{self._data_label()}/chats/{path.name}", "copy": copy_rel, "since": now_iso()}
 
     def broken_view(self) -> list[dict[str, Any]]:
         return sorted(self.broken.values(), key=lambda b: b["file"])
@@ -155,7 +182,7 @@ class ChatStore:
         title = " ".join((title or "").split())[:TITLE_MAX]
         chat: dict[str, Any] = {
             "id": secrets.token_hex(16),
-            "title": title or DEFAULT_TITLE,
+            "title": title or default_title(),
             "auto_title": not title,
             "created_at": now,
             "updated_at": now,
@@ -172,7 +199,7 @@ class ChatStore:
         return chat
 
     def patch(self, chat_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
-        """Felder des Chats setzen (None entfernt das Feld). Kein neues updated_at."""
+        """Set fields of the chat (None removes the field). No new updated_at."""
         chat = self.get(chat_id)
         if chat is None:
             return None
@@ -185,7 +212,7 @@ class ChatStore:
         return chat
 
     def set_pinned(self, chat_id: str, pinned: bool) -> dict[str, Any] | None:
-        """Anheften oder lösen. Ändert updated_at nicht (die Reihenfolge der Datumsgruppen bleibt)."""
+        """Pin or unpin. Does not change updated_at (the order of the date groups stays)."""
         if pinned:
             chat = self.get(chat_id)
             if chat is not None and chat.get("pinned"):
@@ -194,11 +221,11 @@ class ChatStore:
         return self.patch(chat_id, {"pinned": None, "pinned_at": None})
 
     def set_ai_title(self, chat_id: str, title: str) -> dict[str, Any] | None:
-        """KI-Titel übernehmen, aber nur, solange der Titel noch automatisch ist."""
+        """Take an AI title, but only while the title is still automatic."""
         chat = self.get(chat_id)
         if chat is None or not chat.get("auto_title", True):
             return None
-        chat["title"] = " ".join(title.split())[:TITLE_MAX] or chat.get("title") or DEFAULT_TITLE
+        chat["title"] = " ".join(title.split())[:TITLE_MAX] or chat.get("title") or default_title()
         chat["auto_title"] = False
         chat["title_source"] = "ki"
         self._write(chat)
@@ -207,9 +234,9 @@ class ChatStore:
     def replace_user_message(
         self, chat_id: str, message_id: str, content: str, extra: dict[str, Any] | None = None
     ) -> dict[str, Any] | None:
-        """Eigene Nachricht ändern und alles danach entfernen (kein Verzweigen).
+        """Change an own message and remove everything after it (no branching).
 
-        None, wenn es die Nachricht nicht gibt oder sie keine eigene ist.
+        None if the message does not exist or is not an own message.
         """
         chat = self.get(chat_id)
         if chat is None:
@@ -242,7 +269,7 @@ class ChatStore:
         seen: set[str] = set()
         for path in self.dir.glob("*.json"):
             if not ID_RE.match(path.stem):
-                continue  # keine Studio-Chat-Datei
+                continue  # not a Studio chat file
             seen.add(path.name)
             chat = self._read(path)
             if chat is None:
@@ -252,7 +279,7 @@ class ChatStore:
             out.append(
                 {
                     "id": chat["id"],
-                    "title": chat.get("title") or DEFAULT_TITLE,
+                    "title": display_title(chat.get("title")),
                     "created_at": chat.get("created_at"),
                     "updated_at": chat.get("updated_at"),
                     "preview": preview(last),
@@ -262,7 +289,7 @@ class ChatStore:
                 }
             )
         for name in list(self.broken):
-            if name not in seen:  # Datei weg (gelöscht oder verschoben)
+            if name not in seen:  # file gone (deleted or moved)
                 self._forget_broken(name)
         out.sort(key=lambda c: c.get("updated_at") or "", reverse=True)
         return out
@@ -271,7 +298,7 @@ class ChatStore:
         chat = self.get(chat_id)
         if chat is None:
             return None
-        chat["title"] = " ".join(title.split())[:TITLE_MAX] or DEFAULT_TITLE
+        chat["title"] = " ".join(title.split())[:TITLE_MAX] or default_title()
         chat["auto_title"] = False
         chat["updated_at"] = now_iso()
         self._write(chat)
@@ -293,7 +320,7 @@ class ChatStore:
         return message
 
     def update_message(self, chat_id: str, message_id: str, patch: dict[str, Any], drop: tuple[str, ...] = ()) -> dict[str, Any] | None:
-        """Eine Nachricht ändern (z. B. Teilantwort fortschreiben). None, wenn es sie nicht gibt."""
+        """Change a message (continue a partial answer, for example). None if it does not exist."""
         chat = self.get(chat_id)
         if chat is None:
             return None
@@ -318,9 +345,9 @@ class ChatStore:
         return True
 
     def truncate_after_last_user(self, chat_id: str) -> dict[str, Any] | None:
-        """Für „Neu erzeugen“: Antworten nach der letzten eigenen Nachricht entfernen.
+        """For "Regenerate": remove the answers after the last own message.
 
-        Gibt die letzte eigene Nachricht zurück (None, wenn es keine gibt).
+        Returns the last own message (None if there is none).
         """
         chat = self.get(chat_id)
         if chat is None:
@@ -336,7 +363,7 @@ class ChatStore:
         return chat["messages"][idx]
 
     def recover_interrupted(self) -> int:
-        """Beim Start: Teilantworten eines abgestürzten Laufs als „Abgebrochen“ markieren."""
+        """At start: mark partial answers of a crashed run as "interrupted"."""
         fixed = 0
         for path in self.dir.glob("*.json"):
             if not ID_RE.match(path.stem):
@@ -355,7 +382,7 @@ class ChatStore:
                     self._write(chat)
                     fixed += 1
                 except OSError:
-                    log.exception("Chat %s: abgebrochene Antwort ließ sich nicht markieren", path.name)
+                    log.exception("Chat %s: could not mark the interrupted answer", path.name)
         return fixed
 
     def delete(self, chat_id: str) -> bool:

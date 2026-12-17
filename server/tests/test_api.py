@@ -1,4 +1,4 @@
-"""API-Ende-zu-Ende mit Fakes: Aufträge, Status, Speicherregel, Ereignisse."""
+"""API end to end with fakes: jobs, status, memory rule, events."""
 
 import threading
 
@@ -19,6 +19,8 @@ def test_status_shape(client):
         "last_unload_reason": None,
         "vision": False,
         "mode": None,
+        # chat backend id (llm_backends): "mlx" | "llamacpp"; the test fake has none
+        "backend": "custom",
     }
     assert s["engine"] == {
         "id": "drawthings",
@@ -76,7 +78,7 @@ def test_full_flow_memory_rule(client, fake_llm, fake_engine, log):
     wait_for(lambda: job_state(client, job["id"]) == "fertig")
     done = client.get(f"/api/jobs/{job['id']}").json()
     assert done["progress"] == 1.0 and done["image_id"]
-    # Speicherregel: Textmodell vor der Bild-Engine entladen
+    # Memory rule: unload the text model before the image engine
     assert log == ["llm.load", "llm.generate", "llm.unload", "engine.run"]
     status = client.get("/api/status").json()
     assert status["llm"]["state"] == "unloaded"
@@ -87,7 +89,7 @@ def test_full_flow_memory_rule(client, fake_llm, fake_engine, log):
     assert image["model"] == "qwen_image_2.1_turbo_i8x.ckpt" and image["sheet"] == "B-0001"
     assert client.get(image["url"]).status_code == 200
 
-    # Final aus Entwurf: standardmäßig als Verfeinerung (Entwurfsbild als --image, Stärke 0,55, 24 Schritte)
+    # Final from a draft: by default as a refinement (draft image as --image, strength 0.55, 24 steps)
     final = client.post(f"/api/jobs/{job['id']}/final")
     assert final.status_code == 201
     final = final.json()
@@ -100,14 +102,14 @@ def test_full_flow_memory_rule(client, fake_llm, fake_engine, log):
     assert '"steps":24' in argv[argv.index("--config-json") + 1]
     assert argv[argv.index("--strength") + 1] == "0.55" and "--image" in argv
 
-    # Chat lädt das Modell wieder
+    # The chat loads the model again
     with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Noch da?"}) as r:
         events = read_sse(r)
     assert events[0][0] == "loading"
     listing = client.get("/api/jobs").json()
     assert [j["sheet"] for j in listing] == ["B-0002", "B-0001"]
 
-    # Freies Final (40 Schritte, ohne Eingabebild) bleibt als Option
+    # A free final (40 steps, no input image) stays an option
     frei = client.post(f"/api/jobs/{job['id']}/final", json={"art": "text"}).json()
     assert frei["art"] == "text" and frei["steps"] == 40 and frei["source_image_id"] is None
 
@@ -149,7 +151,7 @@ def test_chat_waits_while_image_runs(client, fake_llm, fake_engine, log):
     assert log.index("engine.run") < log.index("llm.load")
     assert job_state(client, queued["id"]) == "abgebrochen"
     assert client.delete("/api/jobs/gibtsnicht").status_code == 404
-    # beendete Aufträge: 409
+    # finished jobs: 409
     r = client.delete(f"/api/jobs/{job['id']}")
     assert r.status_code == 409 and r.json()["detail"] == "Der Auftrag ist schon beendet."
 
@@ -200,8 +202,8 @@ def test_events_stream_starts_with_status(client):
 
 
 def test_job_with_unknown_parent_is_accepted(client):
-    # Galerie -> "Als Final rechnen" verweist auf den Entwurf; der kann schon aus
-    # jobs.json herausgefallen sein. Der Verweis wird trotzdem übernommen.
+    # Gallery -> "Render as final" points to the draft; it may already have dropped out
+    # of jobs.json. The reference is still taken over.
     r = client.post(
         "/api/jobs",
         json={"prompt": "x", "preset": "final", "width": 1216, "height": 896, "seed": 7, "parent_id": "gibtesnicht"},

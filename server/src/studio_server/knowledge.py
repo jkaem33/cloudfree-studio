@@ -1,0 +1,1218 @@
+"""Knowledge from your folders: answers with passages from your own files (RAG), fully local.
+
+- Only folders you explicitly share in the settings (`data/knowledge/ordner.json`, legacy
+  `daten/wissen/`), and only below your home folder. Studio's own data (`data/`, `media/`,
+  `models/`, `engine/` and the legacy German names) always stays out, as do hidden folders
+  and symbolic links.
+- PDF (text, no scans), TXT and Markdown are read. As in the chat, PDFs are read by a
+  separate process with a time limit (`dokumente.extract_isolated`).
+- The text is split into chunks of about `CHUNK_TARGET` characters (PDF with page, text
+  with line) and turned into vectors with Qwen3-Embedding-0.6B (8 bit, own process,
+  ~2.4 GB, MLX only for now; lab 2026-12-16: 6/6 German questions at rank 1). The index lives
+  in `<knowledge>/index/` (per file a .json with the chunks and a .npy, 0600).
+- Indexing only happens when idle (`idle.py`), file by file; changed files (size or
+  modification time) are indexed again, deleted ones drop out.
+- In the chat Studio searches the best chunks for the question (cosine, at least
+  `MIN_SCORE`) and puts them before the question as "[W1] file, p. 3". Qwen cites them as
+  [W1] …; the interface shows the passages under the question.
+
+Texts for the person come from the catalog (`wissen.*`). Index errors (`fehler` in the
+index files) are stored as text in the language of the moment and shown in the current
+language again when they are known catalog texts (`reason_text`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import logging
+import os
+import re
+import secrets
+import stat as stat_mod
+import threading
+import time
+import unicodedata
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from .documents import (
+    EXTRACT_TIMEOUT,
+    MAX_UPLOAD_BYTES as PDF_MAX_BYTES,
+    TEXT_EXTENSIONS,
+    DocumentError,
+    _decode_text,
+    clean_text,
+    extract_isolated,
+)
+from . import i18n
+from .helper import HelperError, HelperService, SubprocessHelper, _with_detail
+from .i18n import msg
+from .idle import POLL_SECONDS, IdleGate, Waker, watch
+from .storage import now_iso, read_json, write_json
+
+log = logging.getLogger("studio.knowledge")
+
+i18n.register({
+    # Embedding model (own process)
+    "embedding.not_running": {"en": "The embedding model is not running.", "de": "Das Embedding-Modell läuft nicht."},
+    "embedding.ended": {"en": "The embedding model has quit.", "de": "Das Embedding-Modell hat sich beendet."},
+    "embedding.timeout": {
+        "en": "The embedding model did not answer in time.",
+        "de": "Das Embedding-Modell hat nicht rechtzeitig geantwortet.",
+    },
+    "embedding.missing": {"en": "Embedding model missing: {name}", "de": "Embedding-Modell fehlt: {name}"},
+    "embedding.load_failed": {"en": "The embedding model could not be loaded.", "de": "Embedding-Modell ließ sich nicht laden."},
+    "embedding.load_failed_detail": {
+        "en": "The embedding model could not be loaded: {detail}",
+        "de": "Embedding-Modell ließ sich nicht laden: {detail}",
+    },
+    "embedding.nothing": {"en": "The embedding model returned nothing.", "de": "Das Embedding-Modell hat nichts geliefert."},
+    "embedding.nothing_detail": {
+        "en": "The embedding model returned nothing: {detail}",
+        "de": "Das Embedding-Modell hat nichts geliefert: {detail}",
+    },
+    "embedding.wrong_answer": {
+        "en": "The embedding model returned a wrong answer.",
+        "de": "Das Embedding-Modell hat eine falsche Antwort geliefert.",
+    },
+    # Folders
+    "wissen.choose_folder": {"en": "Choose a folder.", "de": "Wähle einen Ordner."},
+    "wissen.folder_missing": {"en": "This folder does not exist.", "de": "Diesen Ordner gibt es nicht."},
+    "wissen.not_a_folder": {"en": "This is not a folder.", "de": "Das ist kein Ordner."},
+    "wissen.whole_home": {
+        "en": "Your whole home folder is too much. Choose a folder inside it, such as Documents.",
+        "de": "Dein ganzer Benutzerordner ist zu viel. Wähle einen Ordner darin, z. B. Dokumente.",
+    },
+    "wissen.outside_home": {
+        "en": "Only folders in your home folder can be shared.",
+        "de": "Nur Ordner in deinem Benutzerordner lassen sich freigeben.",
+    },
+    "wissen.hidden": {
+        "en": "Cloudfree Studio does not share hidden folders.",
+        "de": "Versteckte Ordner gibt Cloudfree Studio nicht frei.",
+    },
+    "wissen.library": {
+        "en": "Cloudfree Studio does not share the media library and system data under “Library” (iCloud Drive it does).",
+        "de": "Die Mediathek und Systemdaten unter „Library“ gibt Cloudfree Studio nicht frei (iCloud Drive schon).",
+    },
+    "wissen.own_data": {
+        "en": "These are Cloudfree Studio's own data or models. They do not belong in the knowledge.",
+        "de": "Das sind eigene Daten oder Modelle von Cloudfree Studio. Die gehören nicht ins Wissen.",
+    },
+    "wissen.too_many_folders": {"en": "At most {max} folders.", "de": "Höchstens {max} Ordner."},
+    "wissen.already_shared": {"en": "You have already shared this folder.", "de": "Diesen Ordner hast du schon freigegeben."},
+    "wissen.inside_shared": {
+        "en": "This folder is already inside “{name}”, which you have shared.",
+        "de": "Der Ordner liegt schon in „{name}“, den du freigegeben hast.",
+    },
+    "wissen.contains_shared": {
+        "en": "This folder contains “{name}”, which you have already shared. Remove that one first.",
+        "de": "In diesem Ordner liegt „{name}“, den du schon freigegeben hast. Entferne ihn zuerst.",
+    },
+    "wissen.browse_outside_home": {"en": "Only folders in your home folder.", "de": "Nur Ordner in deinem Benutzerordner."},
+    "wissen.browse_hidden": {
+        "en": "Cloudfree Studio does not show hidden folders.",
+        "de": "Versteckte Ordner zeigt Cloudfree Studio nicht.",
+    },
+    "wissen.browse_library": {
+        "en": "Under “Library” Cloudfree Studio only shows iCloud Drive.",
+        "de": "Unter „Library“ zeigt Cloudfree Studio nur iCloud Drive.",
+    },
+    "wissen.browse_own_data": {
+        "en": "These are Cloudfree Studio's own data or models.",
+        "de": "Das sind eigene Daten oder Modelle von Cloudfree Studio.",
+    },
+    "wissen.no_access": {
+        "en": "Cloudfree Studio may not access this folder. Allow it in System Settings under Privacy & Security.",
+        "de": "Auf diesen Ordner darf Cloudfree Studio nicht zugreifen. Erlaube es in den Systemeinstellungen unter Datenschutz.",
+    },
+    "wissen.unreadable_folder": {"en": "The folder could not be read.", "de": "Der Ordner ließ sich nicht lesen."},
+    "wissen.home_folder": {"en": "Home folder", "de": "Benutzerordner"},
+    "wissen.shortcut.documents": {"en": "Documents", "de": "Dokumente"},
+    "wissen.shortcut.desktop": {"en": "Desktop", "de": "Schreibtisch"},
+    # Reasons per file (stored in the index as text; see reason_text)
+    "wissen.file.dataless": {"en": "only in iCloud, not downloaded", "de": "nur in iCloud, nicht geladen"},
+    "wissen.file.too_big": {"en": "too large (over {mb} MB)", "de": "zu groß (über {mb} MB)"},
+    "wissen.file.no_text": {"en": "no text", "de": "kein Text"},
+    "wissen.file.unreadable": {"en": "not readable", "de": "nicht lesbar"},
+    "wissen.file.index_error": {"en": "Error while indexing", "de": "Fehler beim Indizieren"},
+    # Status reasons
+    "wissen.status.describing": {"en": "Image descriptions running", "de": "Bildbeschreibung läuft"},
+    "wissen.status.embed_failed": {
+        "en": "The embedding model could not be started",
+        "de": "Das Embedding-Modell ließ sich nicht starten",
+    },
+    # Search
+    "wissen.no_embed_model": {"en": "The embedding model is missing.", "de": "Das Embedding-Modell fehlt."},
+    "wissen.search_blocked": {
+        "en": "Searching your folders is not possible right now: {reason}.",
+        "de": "Gerade keine Suche in deinen Ordnern möglich: {reason}.",
+    },
+    "wissen.search_failed": {
+        "en": "Searching your folders did not work: {error}",
+        "de": "Die Suche in deinen Ordnern ging nicht: {error}",
+    },
+    # Passages for Qwen (model-facing; [W1] stays the same in every language)
+    "wissen.where.page": {"en": "p. {n}", "de": "S. {n}"},
+    "wissen.where.line": {"en": "from line {n}", "de": "ab Zeile {n}"},
+    "wissen.prompt.file": {"en": "File", "de": "Datei"},
+    "wissen.prompt.head": {
+        "en": "Passages from your folders (excerpts, found for this question):",
+        "de": "Fundstellen aus deinen Ordnern (Auszüge, für diese Frage gefunden):",
+    },
+    "wissen.prompt.tail": {
+        "en": "Use the passages only if they fit the question, and then cite the source in square brackets "
+              "as [W1], [W2] … If the answer is not in them, say so. Do not invent sources.",
+        "de": "Nutze die Fundstellen nur, wenn sie zur Frage passen, und nenne die Quelle dann in eckigen "
+              "Klammern als [W1], [W2] … Steht die Antwort nicht darin, sag das. Erfinde keine Quellen.",
+    },
+})
+
+EMBED_MODEL_FOLDER = "Qwen3-Embedding-0.6B-8bit"
+EMBED_NAME = "Qwen3 Embedding 0.6B"
+# lab: footprint 2.4 GB with batches of 16 × 512 tokens; plus reserve
+EMBED_MEMORY_BYTES = int(3.5 * 1024**3)
+EMBED_IDLE_SECONDS = 120.0
+EMBED_TIMEOUT = 120.0
+EMBED_BATCH = 16
+
+SUFFIXES = {".pdf": "pdf", **TEXT_EXTENSIONS}
+TEXT_MAX_BYTES = 5 * 1024 * 1024
+# this much text per file goes into the index (≈ 300k tokens, on the M5 about 40 s)
+FILE_MAX_CHARS = 1_000_000
+MAX_FILES_PER_FOLDER = 5000
+MAX_FOLDERS = 20
+SKIP_DIRS = {"node_modules", "__pycache__", "venv", "site-packages", "Library", "Photos Library.photoslibrary"}
+CHUNK_TARGET = 900
+CHUNK_MAX = 1400
+CHUNK_OVERLAP = 150
+TOP_K = 6
+# lab: hits were at 0.56–0.79; below that it is mostly noise (not measured on real folders).
+# Smoke test 2026-12-16 with the real model: a fitting passage 0.57, an unrelated question
+# ("What is on the sign?" about notes on the flat) still hit with 0.36. Lab: 0.56–0.79.
+MIN_SCORE = 0.45
+PASSAGE_MAX_CHARS = 1600
+RESCAN_SECONDS = 600.0
+BROWSE_MAX = 400
+ID_RE = re.compile(r"^o-[0-9a-f]{8}$")
+KEY_RE = re.compile(r"^[0-9a-f]{24}$")
+ICLOUD = Path("Library/Mobile Documents/com~apple~CloudDocs")
+# iCloud placeholder ("Optimize Mac Storage"): reading would download the file
+SF_DATALESS = getattr(stat_mod, "SF_DATALESS", 0x40000000)
+# German text (kept for callers that import it); see wissen.file.dataless
+DATALESS_REASON = msg("wissen.file.dataless", "de")
+# search: compute this many rows at once in float32 (the index stays float16)
+SCORE_BLOCK = 8192
+_MB = PDF_MAX_BYTES // (1024 * 1024)
+_TEXT_MB = 5
+# how Finder shows the standard folders in German (on disk they have English names);
+# in English Finder shows the names on disk
+LOCAL_NAMES = {
+    "Documents": "Dokumente",
+    "Desktop": "Schreibtisch",
+    "Downloads": "Downloads",
+    "Pictures": "Bilder",
+    "Movies": "Filme",
+    "Music": "Musik",
+    "Public": "Öffentlich",
+}
+
+
+class WissenError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def _err(status: int, key: str, **values: Any) -> WissenError:
+    return WissenError(status, msg(key, **values))
+
+
+# Stored index reasons that can be shown in another language (with their fixed values)
+_REASON_KEYS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("wissen.file.dataless", {}),
+    ("wissen.file.too_big", {"mb": _MB}),
+    ("wissen.file.too_big", {"mb": _TEXT_MB}),
+    ("wissen.file.no_text", {}),
+    ("wissen.file.unreadable", {}),
+    ("wissen.file.index_error", {}),
+    ("docs.scan", {}),
+    ("docs.not_pdf", {}),
+    ("docs.not_text", {}),
+    ("docs.password", {}),
+    ("docs.broken_pdf", {}),
+    ("docs.empty_file", {}),
+    ("docs.no_text", {}),
+    ("docs.timeout", {}),
+    ("docs.too_big", {"mb": _MB}),
+)
+
+
+def reason_text(stored: Any) -> Any:
+    """A reason stored in the index, in the current language if it is a known catalog text."""
+    if not isinstance(stored, str):
+        return stored
+    for key, values in _REASON_KEYS:
+        if stored in i18n.all_langs(key, **values):
+            return msg(key, **values)
+    return stored
+
+
+# ---- Embedding model (own process) ----------------------------------------------------------
+class SubprocessEmbedder(SubprocessHelper):
+    """Talks to `embedding_worker`; `embed` returns an (n, d) matrix (float32, normalized)."""
+
+    MSG_PREFIX = "embedding"
+
+    def __init__(self, model_dir: Path, argv: list[str] | None = None, env: dict[str, str] | None = None) -> None:
+        import sys
+
+        super().__init__(model_dir, argv or [sys.executable, "-m", "studio_server.embedding_worker", str(model_dir)], env)
+
+    def embed(self, texts: list[str], query: bool = False):
+        import numpy as np
+
+        self.load()
+        answer = self._request({"cmd": "embed", "texts": list(texts), "query": bool(query)}, EMBED_TIMEOUT)
+        if "vectors" not in answer:
+            raise HelperError(_with_detail("embedding.nothing", answer.get("error")))
+        n, d = int(answer.get("n") or 0), int(answer.get("dims") or 0)
+        raw = base64.b64decode(answer["vectors"])
+        arr = np.frombuffer(raw, dtype=np.float16)
+        if n * d != arr.size or n != len(texts):
+            raise HelperError(msg("embedding.wrong_answer"))
+        return arr.reshape(n, d).astype(np.float32)
+
+
+# ---- Folders ----------------------------------------------------------------------------------
+def _hidden(part: str) -> bool:
+    return part.startswith(".")
+
+
+def _fold(path: Path | str) -> str:
+    """Comparison key: APFS ignores case and NFC/NFD, but `resolve()` keeps the spelling of
+    the input (`~/library` is the same as `~/Library`)."""
+    return unicodedata.normalize("NFC", str(path)).casefold().rstrip("/") or "/"
+
+
+def _within(path: Path, base: Path) -> bool:
+    """`path` is `base` or inside it (ignoring case)."""
+    p, b = _fold(path), _fold(base)
+    return p == b or p.startswith(b if b.endswith("/") else b + "/")
+
+
+def _rel_parts(path: Path, base: Path) -> tuple[str, ...]:
+    """Parts of `path` below `base` (only call when `_within` holds)."""
+    return tuple(path.parts[len(base.parts):])
+
+
+class Folders:
+    """Shared folders (`ordner.json`, 0600). Only below `root` (your home folder)."""
+
+    def __init__(self, path: Path, root: Path, excluded: list[Path]) -> None:
+        self.path = path
+        self.root = root.expanduser()
+        self.excluded = [p.expanduser() for p in excluded]
+        data = read_json(path, {})
+        items = data.get("ordner") if isinstance(data, dict) else None
+        self.items: list[dict[str, Any]] = [
+            i for i in (items or []) if isinstance(i, dict) and ID_RE.match(str(i.get("id") or "")) and isinstance(i.get("pfad"), str)
+        ]
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_json(self.path, {"ordner": self.items}, mode=0o600)
+
+    def _root(self) -> Path:
+        try:
+            return self.root.resolve()
+        except OSError:
+            return self.root
+
+    def display(self, path: Path) -> str:
+        """"~/Documents/Contracts": like Finder, relative to the home folder (German names in German)."""
+        root = self._root()
+        path = Path(path)
+        if not _within(path, root):
+            return str(path)
+        parts = list(_rel_parts(path, root))
+        if tuple(x.casefold() for x in parts[:3]) == tuple(x.casefold() for x in ICLOUD.parts):
+            parts = ["iCloud Drive", *parts[3:]]
+        elif parts and i18n.current_lang() == "de":
+            for name, shown in LOCAL_NAMES.items():
+                if parts[0].casefold() == name.casefold():
+                    parts[0] = shown
+                    break
+        return "~/" + "/".join(parts) if parts else "~"
+
+    def label(self, path: Path) -> str:
+        """Name of a folder as Finder shows it."""
+        shown = self.display(path)
+        return shown.rsplit("/", 1)[-1] if shown != "~" else msg("wissen.home_folder")
+
+    def is_excluded(self, path: Path) -> bool:
+        """Studio's own data and models are never knowledge."""
+        for ex in self.excluded:
+            try:
+                ex = ex.resolve()
+            except OSError:
+                pass
+            if _within(path, ex):
+                return True
+        return False
+
+    def _is_library(self, path: Path) -> bool:
+        """Below ~/Library, but not in iCloud Drive (Studio may go there)."""
+        root = self._root()
+        return _within(path, root / "Library") and not _within(path, root / ICLOUD)
+
+    def check(self, raw: str) -> Path:
+        """Check a path: folder below the home folder, not hidden, not Studio's data."""
+        text = (raw or "").strip()
+        if not text:
+            raise _err(422, "wissen.choose_folder")
+        p = Path(text).expanduser()
+        if not p.is_absolute():
+            p = self.root / p
+        try:
+            p = p.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise _err(404, "wissen.folder_missing") from None
+        if not p.is_dir():
+            raise _err(422, "wissen.not_a_folder")
+        root = self._root()
+        if _fold(p) == _fold(root):
+            raise _err(422, "wissen.whole_home")
+        if not _within(p, root):
+            raise _err(422, "wissen.outside_home")
+        if any(_hidden(part) for part in _rel_parts(p, root)):
+            raise _err(422, "wissen.hidden")
+        if self._is_library(p):
+            raise _err(422, "wissen.library")
+        if self.is_excluded(p):
+            raise _err(422, "wissen.own_data")
+        return p
+
+    def add(self, raw: str) -> dict[str, Any]:
+        p = self.check(raw)
+        if len(self.items) >= MAX_FOLDERS:
+            raise _err(409, "wissen.too_many_folders", max=MAX_FOLDERS)
+        for item in self.items:
+            other = Path(item["pfad"])
+            if _fold(p) == _fold(other):
+                raise _err(409, "wissen.already_shared")
+            if _within(p, other):
+                raise _err(409, "wissen.inside_shared", name=other.name)
+            if _within(other, p):
+                raise _err(409, "wissen.contains_shared", name=other.name)
+        item = {"id": "o-" + secrets.token_hex(4), "pfad": str(p), "name": self.label(p), "hinzugefuegt": now_iso()}
+        self.items.append(item)
+        self._save()
+        return item
+
+    def remove(self, folder_id: str) -> dict[str, Any] | None:
+        for i, item in enumerate(self.items):
+            if item["id"] == folder_id:
+                del self.items[i]
+                self._save()
+                return item
+        return None
+
+    def get(self, folder_id: str) -> dict[str, Any] | None:
+        return next((i for i in self.items if i["id"] == folder_id), None)
+
+    # ---- Choosing folders (settings) --------------------------------------------------------
+    def browse(self, raw: str | None) -> dict[str, Any]:
+        """Subfolders of a folder for the picker (names only, no files)."""
+        root = self._root()
+        if raw:
+            p = Path(raw).expanduser()
+            try:
+                p = p.resolve(strict=True)
+            except (OSError, RuntimeError):
+                raise _err(404, "wissen.folder_missing") from None
+        else:
+            p = root
+        at_root = _fold(p) == _fold(root)
+        if not at_root and not _within(p, root):
+            raise _err(422, "wissen.browse_outside_home")
+        if not at_root:
+            # as when sharing: nothing hidden (~/.ssh), nothing under Library except iCloud Drive,
+            # not Studio's own data
+            if any(_hidden(part) for part in _rel_parts(p, root)):
+                raise _err(422, "wissen.browse_hidden")
+            if self._is_library(p):
+                raise _err(422, "wissen.browse_library")
+            if self.is_excluded(p):
+                raise _err(422, "wissen.browse_own_data")
+        if not p.is_dir():
+            raise _err(422, "wissen.not_a_folder")
+        entries: list[dict[str, Any]] = []
+        try:
+            with os.scandir(p) as it:
+                for e in it:
+                    if _hidden(e.name) or not e.is_dir(follow_symlinks=False):
+                        continue
+                    child = Path(e.path)
+                    if at_root and e.name.casefold() == "library":
+                        continue
+                    if self.is_excluded(child):
+                        continue
+                    entries.append({"name": self.label(child), "pfad": str(child)})
+        except PermissionError:
+            raise _err(403, "wissen.no_access") from None
+        except OSError:
+            raise _err(422, "wissen.unreadable_folder") from None
+        entries.sort(key=lambda x: x["name"].casefold())
+        if at_root:
+            parent = None
+        elif _fold(p) == _fold(root / ICLOUD):
+            # above iCloud Drive there is only Library: back to the home folder
+            parent = str(root)
+        else:
+            parent = str(p.parent)
+        allowed = True
+        try:
+            self.check(str(p))
+        except WissenError:
+            allowed = False
+        return {
+            "pfad": str(p),
+            "name": self.label(p),
+            "anzeige": self.display(p),
+            "eltern": parent,
+            "ordner": entries[:BROWSE_MAX],
+            "mehr": max(0, len(entries) - BROWSE_MAX),
+            "waehlbar": allowed,
+        }
+
+    def shortcuts(self) -> list[dict[str, str]]:
+        root = self._root()
+        out = []
+        for name, rel in (
+            (msg("wissen.shortcut.documents"), "Documents"),
+            (msg("wissen.shortcut.desktop"), "Desktop"),
+            ("Downloads", "Downloads"),
+            ("iCloud Drive", str(ICLOUD)),
+        ):
+            p = root / rel
+            if p.is_dir():
+                out.append({"name": name, "pfad": str(p)})
+        return out
+
+
+# ---- Reading and splitting text -----------------------------------------------------------------
+def chunk_text(text: str, seite: int | None = None, track_lines: bool = False) -> list[dict[str, Any]]:
+    """Paragraphs into chunks of about CHUNK_TARGET characters; long paragraphs split with overlap."""
+    out: list[dict[str, Any]] = []
+    buf: list[str] = []
+    buf_line: int | None = None
+    size = 0
+
+    def flush() -> None:
+        nonlocal buf, size, buf_line
+        if buf:
+            out.append({"text": "\n\n".join(buf), "seite": seite, "zeile": buf_line if track_lines else None})
+        buf, size, buf_line = [], 0, None
+
+    # count line numbers step by step (not from the start for every paragraph: with 1 million
+    # characters of short paragraphs that would take seconds holding the GIL)
+    line = 1
+    last_pos = 0
+    for m in re.finditer(r"\S[\s\S]*?(?=\n\s*\n|\Z)", text):
+        para = m.group(0).strip()
+        if not para:
+            continue
+        line += text.count("\n", last_pos, m.start())
+        last_pos = m.start()
+        if len(para) > CHUNK_MAX:
+            flush()
+            start = 0
+            while start < len(para):
+                end = min(len(para), start + CHUNK_TARGET)
+                if end < len(para):
+                    # cut at the end of a sentence or word
+                    cut = max(para.rfind(". ", start, end), para.rfind("\n", start, end))
+                    if cut <= start + CHUNK_TARGET // 2:
+                        cut = para.rfind(" ", start, end)
+                    if cut > start + CHUNK_TARGET // 2:
+                        end = cut + 1
+                piece = para[start:end].strip()
+                if piece:
+                    out.append({
+                        "text": piece,
+                        "seite": seite,
+                        "zeile": (line + para.count("\n", 0, start)) if track_lines else None,
+                    })
+                if end >= len(para):
+                    break
+                start = max(start + 1, end - CHUNK_OVERLAP)
+            continue
+        if size and size + len(para) > CHUNK_TARGET:
+            flush()
+        if buf_line is None:
+            buf_line = line
+        buf.append(para)
+        size += len(para) + 2
+    flush()
+    return out
+
+
+def _too_big(kind: str, size: int) -> str | None:
+    if kind == "pdf":
+        return msg("wissen.file.too_big", mb=_MB) if size > PDF_MAX_BYTES else None
+    return msg("wissen.file.too_big", mb=_TEXT_MB) if size > TEXT_MAX_BYTES else None
+
+
+def _check_before_read(path: Path, kind: str) -> None:
+    """Before reading: download nothing from iCloud, load no huge file into memory."""
+    st = path.stat()
+    if getattr(st, "st_flags", 0) & SF_DATALESS:
+        raise _err(422, "wissen.file.dataless")
+    big = _too_big(kind, st.st_size)
+    if big:
+        raise WissenError(413, big)
+
+
+def read_text_file(path: Path) -> list[dict[str, Any]]:
+    _check_before_read(path, "text")
+    data = path.read_bytes()
+    if len(data) > TEXT_MAX_BYTES:
+        raise _err(413, "wissen.file.too_big", mb=_TEXT_MB)
+    try:
+        text = clean_text(_decode_text(data))
+    except DocumentError as exc:
+        raise WissenError(422, exc.detail) from exc
+    if not text:
+        raise _err(422, "wissen.file.no_text")
+    return chunk_text(text[:FILE_MAX_CHARS], None, track_lines=True)
+
+
+async def read_file(path: Path, kind: str) -> list[dict[str, Any]]:
+    """Chunks of a file; PDFs in a separate process with a time limit."""
+    if kind != "pdf":
+        return await asyncio.to_thread(read_text_file, path)
+    await asyncio.to_thread(_check_before_read, path, "pdf")
+    data = await asyncio.to_thread(path.read_bytes)
+    if len(data) > PDF_MAX_BYTES:
+        raise _err(413, "wissen.file.too_big", mb=_MB)
+    try:
+        doc = await extract_isolated(path.name, data, EXTRACT_TIMEOUT, FILE_MAX_CHARS)
+    except DocumentError as exc:
+        raise WissenError(exc.status, exc.detail) from exc
+    chunks: list[dict[str, Any]] = []
+    for page in doc.get("pages") or []:
+        text = str(page.get("text") or "")
+        if text.strip():
+            chunks.extend(chunk_text(text, int(page.get("n") or 0) or None))
+    return chunks
+
+
+def where(item: dict[str, Any]) -> str:
+    """"p. 3" (PDF) or "from line 12" (text) in the UI language; empty if unknown."""
+    if item.get("seite"):
+        return msg("wissen.where.page", n=str(item["seite"]))
+    if item.get("zeile"):
+        return msg("wissen.where.line", n=str(item["zeile"]))
+    return ""
+
+
+def render_passages(passages: list[dict[str, Any]]) -> str:
+    """Passages for Qwen, before the question (UI language). Empty if there are none."""
+    rows: list[str] = []
+    for p in passages:
+        if not isinstance(p, dict) or not p.get("text"):
+            continue
+        label = str(p.get("rel") or p.get("name") or msg("wissen.prompt.file"))
+        at = where(p)
+        rows.append(f"[W{p.get('n')}] {label}{', ' + at if at else ''}\n{str(p['text'])[:PASSAGE_MAX_CHARS]}")
+    if not rows:
+        return ""
+    return "\n\n".join([msg("wissen.prompt.head"), *rows, msg("wissen.prompt.tail")])
+
+
+# ---- Index ------------------------------------------------------------------------------------
+def file_key(path: Path) -> str:
+    return hashlib.sha1(str(path).encode("utf-8")).hexdigest()[:24]
+
+
+class WissenIndex:
+    """Per file: <key>.json (chunks, origin) and <key>.npy (vectors, float16). Thread-safe.
+
+    Memory (Qwen runs in the same process): only the header data per file is kept in memory
+    (without chunk texts, with `n_chunks`). The vectors of all files become one contiguous
+    float16 matrix at the first search; computing happens block by block in float32. When
+    the index changes (indexing), the matrix is dropped and read from disk again at the next
+    search; `top` reads the texts of the hits from the .json files.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self.dir = directory
+        self.entries: dict[str, dict[str, Any]] = {}
+        self._loaded = False
+        self._lock = threading.Lock()
+        # (matrix float16 (n, d), key per row, row in the file)
+        self._matrix: tuple[Any, list[str], Any] | None = None
+
+    @staticmethod
+    def _head(meta: dict[str, Any]) -> dict[str, Any]:
+        """Header data without the chunk texts (they stay on disk)."""
+        head = {k: v for k, v in meta.items() if k != "chunks"}
+        head["n_chunks"] = len(meta.get("chunks") or [])
+        return head
+
+    def ensure_loaded(self) -> None:
+        with self._lock:
+            if self._loaded:
+                return
+            if self.dir.is_dir():
+                for meta_path in self.dir.glob("*.json"):
+                    key = meta_path.stem
+                    if not KEY_RE.match(key):
+                        continue
+                    meta = read_json(meta_path)
+                    if not isinstance(meta, dict) or not isinstance(meta.get("chunks"), list):
+                        continue
+                    if meta["chunks"] and not (self.dir / f"{key}.npy").is_file():
+                        continue
+                    self.entries[key] = self._head(meta)
+            self._loaded = True
+            self._matrix = None
+
+    def put(self, key: str, meta: dict[str, Any], vectors: Any | None) -> None:
+        import numpy as np
+
+        self.ensure_loaded()
+        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if vectors is not None and len(meta.get("chunks") or []):
+            tmp = self.dir / f".{key}.{secrets.token_hex(4)}.npy"
+            with open(tmp, "wb") as f:
+                np.save(f, np.asarray(vectors, dtype=np.float16), allow_pickle=False)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.dir / f"{key}.npy")
+        else:
+            (self.dir / f"{key}.npy").unlink(missing_ok=True)
+        write_json(self.dir / f"{key}.json", meta, mode=0o600)
+        with self._lock:
+            self.entries[key] = self._head(meta)
+            self._matrix = None
+
+    def drop(self, keys: list[str]) -> int:
+        self.ensure_loaded()
+        n = 0
+        for key in keys:
+            if not KEY_RE.match(key):
+                continue
+            for suffix in (".json", ".npy"):
+                (self.dir / f"{key}{suffix}").unlink(missing_ok=True)
+            with self._lock:
+                if self.entries.pop(key, None) is not None:
+                    n += 1
+                self._matrix = None
+        return n
+
+    def clean_partial(self) -> int:
+        """Remove half-written vector files of an interrupted run (`.<key>.<hex>.npy`)."""
+        removed = 0
+        if not self.dir.is_dir():
+            return 0
+        for path in self.dir.glob(".*.npy"):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                pass
+        return removed
+
+    def snapshot(self) -> dict[str, dict[str, Any]]:
+        self.ensure_loaded()
+        with self._lock:
+            return dict(self.entries)
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            entries = list(self.entries.values())
+        ok = [e for e in entries if not e.get("fehler")]
+        return {
+            "files": len(ok),
+            "chunks": sum(int(e.get("n_chunks") or 0) for e in ok),
+            "errors": sum(1 for e in entries if e.get("fehler")),
+        }
+
+    def _build_matrix(self) -> tuple[Any, list[str], Any] | None:
+        """All vectors as one float16 matrix (in the thread, under the lock)."""
+        import numpy as np
+
+        parts = []
+        keys: list[str] = []
+        rows = []
+        for key, head in self.entries.items():
+            n = int(head.get("n_chunks") or 0)
+            if not n or head.get("fehler"):
+                continue
+            try:
+                vec = np.load(self.dir / f"{key}.npy", allow_pickle=False)
+            except (OSError, ValueError):
+                continue
+            if vec.ndim != 2 or vec.shape[0] != n:
+                continue
+            if parts and vec.shape[1] != parts[0].shape[1]:
+                continue
+            parts.append(vec.astype(np.float16, copy=False))
+            keys.extend([key] * n)
+            rows.append(np.arange(n, dtype=np.int32))
+        if not parts:
+            return None
+        mat = np.concatenate(parts, axis=0)
+        return mat, keys, np.concatenate(rows)
+
+    def _chunk(self, key: str, i: int, cache: dict[str, Any]) -> dict[str, Any] | None:
+        if key not in cache:
+            meta = read_json(self.dir / f"{key}.json")
+            cache[key] = meta if isinstance(meta, dict) else None
+        meta = cache[key]
+        chunks = (meta or {}).get("chunks") or []
+        return chunks[i] if 0 <= i < len(chunks) and isinstance(chunks[i], dict) else None
+
+    def top(self, query: Any, k: int = TOP_K, min_score: float | None = None) -> list[dict[str, Any]]:
+        import numpy as np
+
+        if min_score is None:
+            min_score = MIN_SCORE
+
+        self.ensure_loaded()
+        with self._lock:
+            if self._matrix is None:
+                self._matrix = self._build_matrix()
+            if self._matrix is None:
+                return []
+            mat, keys, rows = self._matrix
+            entries = dict(self.entries)
+        q = np.asarray(query, dtype=np.float32).reshape(-1)
+        if mat.shape[1] != q.shape[0]:
+            return []
+        # block by block in float32: never a second full matrix in memory
+        scores = np.empty(mat.shape[0], dtype=np.float32)
+        for start in range(0, mat.shape[0], SCORE_BLOCK):
+            block = mat[start : start + SCORE_BLOCK]
+            scores[start : start + block.shape[0]] = block.astype(np.float32) @ q
+        want = max(1, k) * 3
+        if scores.shape[0] > want:
+            cand = np.argpartition(-scores, want - 1)[:want]
+            order = cand[np.argsort(-scores[cand])]
+        else:
+            order = np.argsort(-scores)
+        hits: list[dict[str, Any]] = []
+        texts: dict[str, Any] = {}
+        for idx in order:
+            score = float(scores[idx])
+            if score < min_score:
+                break
+            key, i = keys[int(idx)], int(rows[int(idx)])
+            head = entries.get(key)
+            if head is None:
+                continue
+            chunk = self._chunk(key, i, texts)
+            if chunk is None:
+                continue
+            hits.append({
+                "name": head.get("name"),
+                "rel": head.get("rel") or head.get("name"),
+                "pfad": head.get("pfad"),
+                "ordner": head.get("ordner"),
+                "seite": chunk.get("seite"),
+                "zeile": chunk.get("zeile"),
+                "text": str(chunk.get("text") or "")[:PASSAGE_MAX_CHARS],
+                "score": round(score, 3),
+            })
+            if len(hits) >= k:
+                break
+        for n, hit in enumerate(hits, 1):
+            hit["n"] = n
+        return hits
+
+
+# ---- Indexing when idle ---------------------------------------------------------------------------
+class Wissen:
+    """Folders, index, background indexing and search."""
+
+    def __init__(
+        self,
+        root_dir: Path,
+        *,
+        home_root: Path,
+        excluded: list[Path],
+        service: HelperService | None,
+        gate: IdleGate,
+        slot: asyncio.Lock,
+        enabled: Callable[[], bool],
+        memory_gate: Callable[[], str | None] | None = None,
+        free_memory: Callable[[], Awaitable[bool]] | None = None,
+        on_change: Callable[[], None] | None = None,
+        poll_seconds: float = POLL_SECONDS,
+        rescan_seconds: float = RESCAN_SECONDS,
+    ) -> None:
+        root_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.folders = Folders(root_dir / "ordner.json", home_root, excluded)
+        self.index = WissenIndex(root_dir / "index")
+        self.service = service
+        self.gate = gate
+        self.slot = slot
+        self.enabled = enabled
+        self.memory_gate = memory_gate
+        # too little memory for the search: unload idle models (True if something was freed)
+        self.free_memory = free_memory
+        self.on_change = on_change
+        self.poll_seconds = poll_seconds
+        self.rescan_seconds = rescan_seconds
+        self.state = "leer"
+        self.reason: str | None = None
+        self.current: str | None = None
+        self.todo: list[dict[str, Any]] | None = None
+        # rescan requested (folder added/removed, "Rescan"). Only `step` then resets `todo`:
+        # a step that is embedding a file right now keeps working with its list (otherwise
+        # `todo.pop` on None).
+        self._rescan = False
+        self._next_scan = 0.0
+        self.waker = Waker()
+
+    @property
+    def available(self) -> bool:
+        return self.service is not None and self.service.available
+
+    def wake(self, rescan: bool = False) -> None:
+        if rescan:
+            self._rescan = True
+        self.waker.wake()
+
+    def _folder_ids(self) -> set[str]:
+        return {i["id"] for i in self.folders.items}
+
+    def _set(self, state: str, reason: str | None = None, current: str | None = None) -> None:
+        if (state, reason, current) != (self.state, self.reason, self.current):
+            self.state, self.reason, self.current = state, reason, current
+            if self.on_change:
+                try:
+                    self.on_change()
+                except Exception:  # noqa: BLE001
+                    log.exception("Status update of the knowledge failed")
+
+    def view(self) -> dict[str, Any]:
+        stats = self.index.stats() if self.index._loaded else {"files": 0, "chunks": 0, "errors": 0}
+        return {
+            "available": self.available,
+            "enabled": bool(self.enabled()),
+            "state": self.state,
+            "reason": self.reason,
+            "current": self.current,
+            "folders": len(self.folders.items),
+            "pending": len(self.todo) if self.todo is not None else None,
+            **stats,
+            "model": self.service.name if self.service is not None else None,
+        }
+
+    def folders_view(self) -> list[dict[str, Any]]:
+        # count in one pass over the index (do not filter everything per folder)
+        counts: dict[str, list[int]] = {}
+        for e in self.index.snapshot().values():
+            c = counts.setdefault(str(e.get("ordner")), [0, 0, 0])
+            if e.get("fehler"):
+                c[2] += 1
+            else:
+                c[0] += 1
+                c[1] += int(e.get("n_chunks") or 0)
+        out = []
+        for item in self.folders.items:
+            files, chunks, errors = counts.get(item["id"], (0, 0, 0))
+            out.append({
+                **item,
+                "anzeige": self.folders.display(Path(item["pfad"])),
+                "dateien": files,
+                "abschnitte": chunks,
+                "fehler": errors,
+                "fehlt": not Path(item["pfad"]).is_dir(),
+            })
+        return out
+
+    def errors_view(self, limit: int = 20) -> list[dict[str, Any]]:
+        bad = [e for e in self.index.snapshot().values() if e.get("fehler")]
+        bad.sort(key=lambda e: str(e.get("indexed_at") or ""), reverse=True)
+        return [{"name": e.get("name"), "rel": e.get("rel"), "grund": reason_text(e.get("fehler"))} for e in bad[:limit]]
+
+    # ---- Folders ---------------------------------------------------------------------------
+    def add_folder(self, raw: str) -> dict[str, Any]:
+        item = self.folders.add(raw)
+        self.wake(rescan=True)
+        return item
+
+    def remove_folder(self, folder_id: str) -> bool:
+        item = self.folders.remove(folder_id)
+        if item is None:
+            return False
+        keys = [k for k, e in self.index.snapshot().items() if e.get("ordner") == folder_id]
+        self.index.drop(keys)
+        self.wake(rescan=True)
+        return True
+
+    # ---- Scanning the folders (in a thread) -----------------------------------------------------
+    def scan(self) -> tuple[list[dict[str, Any]], list[str]]:
+        """(files to index, keys to remove)."""
+        entries = self.index.snapshot()
+        seen: set[str] = set()
+        todo: list[dict[str, Any]] = []
+        configured = {i["id"] for i in self.folders.items}
+        for item in list(self.folders.items):
+            base = Path(item["pfad"])
+            if not base.is_dir():
+                # folder not there right now (external disk, for example): keep the index
+                seen.update(k for k, e in entries.items() if e.get("ordner") == item["id"])
+                continue
+            count = 0
+            for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+                d = Path(dirpath)
+                dirnames[:] = sorted(
+                    n for n in dirnames
+                    if not _hidden(n) and n not in SKIP_DIRS and not n.endswith((".app", ".photoslibrary", ".bundle"))
+                    and not self.folders.is_excluded(d / n)
+                )
+                for name in sorted(filenames):
+                    if _hidden(name):
+                        continue
+                    kind = SUFFIXES.get(os.path.splitext(name)[1].lower())
+                    if kind is None:
+                        continue
+                    path = d / name
+                    try:
+                        st = path.lstat()
+                    except OSError:
+                        continue
+                    if not os.path.isfile(path) or os.path.islink(path):
+                        continue
+                    count += 1
+                    if count > MAX_FILES_PER_FOLDER:
+                        break
+                    key = file_key(path)
+                    seen.add(key)
+                    # never read iCloud placeholders (that would download the file)
+                    dataless = bool(getattr(st, "st_flags", 0) & SF_DATALESS)
+                    old = entries.get(key)
+                    if (
+                        old
+                        and old.get("mtime_ns") == st.st_mtime_ns
+                        and old.get("size") == st.st_size
+                        and old.get("ordner") == item["id"]
+                        and bool(old.get("dataless")) == dataless
+                    ):
+                        continue
+                    todo.append({
+                        "key": key,
+                        "pfad": str(path),
+                        "name": name,
+                        "rel": str(Path(item.get("name") or base.name) / path.relative_to(base)),
+                        "ordner": item["id"],
+                        "kind": kind,
+                        "mtime_ns": st.st_mtime_ns,
+                        "size": st.st_size,
+                        "dataless": dataless,
+                    })
+                if count > MAX_FILES_PER_FOLDER:
+                    log.warning("Folder %s: more than %d files, the rest is skipped", base.name, MAX_FILES_PER_FOLDER)
+                    break
+        gone = [k for k, e in entries.items() if k not in seen or e.get("ordner") not in configured]
+        # small files first: a usable index quickly
+        todo.sort(key=lambda t: t["size"])
+        return todo, gone
+
+    # ---- Loop ------------------------------------------------------------------------------
+    async def run(self) -> None:
+        await asyncio.to_thread(self.index.ensure_loaded)
+        self.publish()
+        while True:
+            pause = await self.step()
+            # None: until someone wakes us (setting, new folder …); 0: go on right away
+            await self.waker.wait(pause)
+
+    def publish(self) -> None:
+        if self.on_change:
+            try:
+                self.on_change()
+            except Exception:  # noqa: BLE001
+                log.exception("Status update of the knowledge failed")
+
+    async def step(self) -> float | None:
+        if self._rescan:
+            self._rescan = False
+            self.todo = None
+        if not self.folders.items:
+            self.todo = None
+            if self.index.snapshot():
+                await asyncio.to_thread(self.index.drop, list(self.index.snapshot()))
+            self._set("leer")
+            return None
+        if not self.available:
+            self._set("fehlt")
+            return None
+        if not self.enabled():
+            self._set("aus")
+            return None
+        reason = self.gate.reason()
+        if reason:
+            self._set("wartet", reason)
+            return self.poll_seconds
+        now = time.monotonic()
+        if self.todo is None or (not self.todo and now >= self._next_scan):
+            self._set("prueft", None, None)
+            todo, gone = await asyncio.to_thread(self.scan)
+            if gone:
+                await asyncio.to_thread(self.index.drop, gone)
+            self.todo = todo
+            self._next_scan = time.monotonic() + self.rescan_seconds
+            self.publish()
+        if not self.todo:
+            self._set("fertig")
+            return max(1.0, self._next_scan - time.monotonic())
+        if self.slot.locked():
+            # the other idle work (image descriptions) is computing right now: afterwards
+            self._set("wartet", msg("wissen.status.describing"))
+            return self.poll_seconds
+        async with self.slot:
+            if self.memory_gate is not None and not self.service.loaded:  # type: ignore[union-attr]
+                blocked = await asyncio.to_thread(self.memory_gate)
+                if blocked:
+                    self._set("wartet", blocked)
+                    return self.poll_seconds
+            if self.gate.busy_reason():
+                return 0.0
+            todo = self.todo
+            item = todo[0]
+            self._set("arbeitet", None, item["rel"])
+            started = time.monotonic()
+            try:
+                done = await self.index_file(item)
+            except asyncio.CancelledError:
+                raise
+            except HelperError as exc:
+                # the model did not start: again later, the file stays in the list
+                log.warning("Embedding model not available: %s", exc)
+                self._set("wartet", msg("wissen.status.embed_failed"))
+                return self.poll_seconds * 6
+            except Exception:  # noqa: BLE001 - one broken file must not stop the loop
+                log.exception("Could not index file: %s", item["rel"])
+                item.pop("_progress", None)
+                base = {k: item[k] for k in ("pfad", "name", "rel", "ordner", "kind", "mtime_ns", "size")}
+                await asyncio.to_thread(
+                    self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.index_error"), "indexed_at": now_iso()}, None
+                )
+                done = True
+            finally:
+                # idle duty cycle: a short pause after a minute of GPU work (fanless Air)
+                self.gate.worked(time.monotonic() - started)
+            if item["ordner"] not in self._folder_ids():
+                # the folder was removed meanwhile: leave nothing of it in the index
+                await asyncio.to_thread(self.index.drop, [item["key"]])
+            if done:
+                # only shorten our own list (a "Rescan" may have replaced it meanwhile)
+                if self.todo is todo and todo and todo[0] is item:
+                    todo.pop(0)
+                self.publish()
+                return 0.0
+            self._set("wartet", self.gate.busy_reason() or msg("idle.short_pause"))
+            return self.poll_seconds
+
+    async def index_file(self, item: dict[str, Any]) -> bool:
+        """Read, split, embed and store one file. False = stopped (again later)."""
+        base = {k: item[k] for k in ("pfad", "name", "rel", "ordner", "kind", "mtime_ns", "size")}
+        if item.get("dataless"):
+            base["dataless"] = True
+        path = Path(item["pfad"])
+        progress = item.get("_progress")
+        if progress is not None:
+            # continue: only if the file is unchanged since
+            try:
+                st = path.stat()
+                same = st.st_mtime_ns == item["mtime_ns"] and st.st_size == item["size"]
+            except OSError:
+                same = False
+            if not same:
+                item.pop("_progress", None)
+                progress = None
+        if item.get("dataless"):
+            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.dataless"), "indexed_at": now_iso()}, None)
+            return True
+        big = _too_big(item["kind"], int(item.get("size") or 0))
+        if big:
+            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": big, "indexed_at": now_iso()}, None)
+            return True
+        try:
+            chunks = progress["chunks"] if progress is not None else await read_file(path, item["kind"])
+        except WissenError as exc:
+            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": exc.detail, "indexed_at": now_iso()}, None)
+            return True
+        except OSError:
+            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.unreadable"), "indexed_at": now_iso()}, None)
+            return True
+        if not chunks:
+            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.no_text"), "indexed_at": now_iso()}, None)
+            return True
+        import numpy as np
+
+        assert self.service is not None
+        stop = threading.Event()
+        # batches already embedded stay on the entry: after a stop it continues there instead
+        # of computing a large file from the start in every idle gap.
+        if progress is None:
+            progress = {"chunks": chunks, "parts": []}
+            item["_progress"] = progress
+        parts: list[Any] = progress["parts"]
+        async with watch(self.gate, stop):
+            for i in range(len(parts) * EMBED_BATCH, len(chunks), EMBED_BATCH):
+                if stop.is_set():
+                    return False
+                batch = chunks[i : i + EMBED_BATCH]
+                texts = [f"{item['name']}{', ' + where(c) if where(c) else ''}:\n{c['text']}" for c in batch]
+                parts.append(await self.service.call("embed", texts, False))
+        if len(parts) * EMBED_BATCH < len(chunks):
+            return False
+        item.pop("_progress", None)
+        vectors = np.concatenate(parts, axis=0)
+        meta = {**base, "chunks": chunks, "model": EMBED_NAME, "dims": int(vectors.shape[1]), "indexed_at": now_iso()}
+        await asyncio.to_thread(self.index.put, item["key"], meta, vectors)
+        return True
+
+    # ---- Search ----------------------------------------------------------------------------
+    @property
+    def ready(self) -> bool:
+        """Is there anything to search?"""
+        return self.available and bool(self.folders.items) and self.index.stats()["chunks"] > 0
+
+    async def search(self, question: str, k: int = TOP_K) -> list[dict[str, Any]]:
+        """Best chunks for the question. Raises WissenError (503) if the model may not run right now."""
+        q = " ".join((question or "").split())[:2000]
+        if not q:
+            return []
+        await asyncio.to_thread(self.index.ensure_loaded)
+        if self.index.stats()["chunks"] == 0:
+            return []
+        if self.service is None or not self.service.available:
+            raise _err(409, "wissen.no_embed_model")
+        if self.memory_gate is not None and not self.service.loaded:
+            blocked = await asyncio.to_thread(self.memory_gate)
+            if blocked and self.free_memory is not None and await self.free_memory():
+                # idle models are unloaded: measure again
+                blocked = await asyncio.to_thread(self.memory_gate)
+            if blocked:
+                raise _err(503, "wissen.search_blocked", reason=blocked)
+        try:
+            vec = await self.service.call("embed", [q], True)
+        except HelperError as exc:
+            raise _err(503, "wissen.search_failed", error=str(exc)) from exc
+        hits = await asyncio.to_thread(self.index.top, vec[0], k)
+        return hits
+
+
+def public_passage(p: dict[str, Any]) -> dict[str, Any]:
+    return {k: p.get(k) for k in ("n", "name", "rel", "pfad", "seite", "zeile", "text", "score")}
+

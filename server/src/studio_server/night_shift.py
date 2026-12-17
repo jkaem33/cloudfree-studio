@@ -1,0 +1,924 @@
+"""Night shift: many drafts overnight, Qwen rates them, the best become finals.
+
+Steps (one night shift at a time):
+1. **Drafts**: every prompt goes into the queue n times as a draft, each with its own
+   seed, one group per prompt (contact sheet). The jobs run as "Render later":
+   `nacht` (from the night hour in the settings until 7:00) or `netzteil` (at once).
+   So the operating rules apply: only on power, after your own jobs, with a cool-down
+   pause between two renders, battery pause and memory guard. `caffeinate` runs per
+   render (engine.keep_awake).
+2. **Rating**: when all drafts are done, Qwen3.6 in image mode (mlx-vlm) looks at every
+   draft on its own and gives 1–10 points with a one-sentence reason (in the UI
+   language). Also only on power, after the cool-down pause and when none of your own
+   jobs wait. If Qwen cannot see images, there is no rating and there are no automatic
+   finals: the overview says so and you pick in the morning yourself. Whether Qwen's
+   judgment is reliable is not measured; the overview calls it "Qwen's assessment".
+3. **Finals**: the best drafts (default 3, from `MIN_FINAL_SCORE` points) become finals
+   as a refinement (img2img, strength 0.55), also "Render later · on power". The finals
+   are spread over your prompts first (the best of each prompt, then the second best …),
+   so that three variants of the same motif do not win.
+4. **Overview**: in the morning the page shows numbers, finals and all drafts by points.
+   Studio reports "Night shift finished" (event `nachtschicht`, notification on the Mac).
+
+Storage: `nachtschicht/<id>.json` in the data folder (folder 0700, files 0600).
+API: see `register`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+import shutil
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable
+
+from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, StrictBool, StrictInt
+
+from . import i18n
+from .engine import SIZES
+from .i18n import msg
+from .jobs import ACTIVE_STATES, DONE, TERMINAL_STATES, WAITING, JobError
+from .llm import TEXT_MEMORY_BYTES, VISION_MEMORY_NEEDED_BYTES
+from .storage import now_iso, read_json, unique_target, write_json
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .app import Studio
+
+log = logging.getLogger("studio.night_shift")
+
+ID_RE = re.compile(r"^ns-[0-9a-f]{12}$")
+MAX_PROMPTS = 8
+MAX_PER_PROMPT = 12
+MAX_DRAFTS = 48
+MAX_FINALS = 3
+DEFAULT_PER_PROMPT = 6
+PROMPT_MAX = 2000
+TITLE_MAX = 80
+KEEP = 30
+START_MODES = ("nacht", "netzteil")
+# Formats as in image mode (keys from engine.SIZES)
+FORMATS = tuple(SIZES)
+# Below this many points no draft becomes a final
+MIN_FINAL_SCORE = 5
+# Estimates for the duration (LABOR.md: refining ~70 s; rating in image mode)
+FINAL_SECONDS = 75.0
+RATE_SECONDS = 20.0
+LOAD_SECONDS = 30.0
+POLL_SECONDS = 30.0
+RATE_MAX_TOKENS = 300
+
+# Phases
+PLANNED = "geplant"
+DRAFTING = "entwuerfe"
+RATING = "bewerten"
+FINALS = "finals"
+FINISHED = "fertig"
+CANCELLED = "abgebrochen"
+ACTIVE_PHASES = (PLANNED, DRAFTING, RATING, FINALS)
+
+i18n.register({
+    # Prompt for rating drafts: the reason ("grund"/"reason") is shown in the UI, so it
+    # asks for the UI language. parse_rating reads both key spellings.
+    "prompt.nightshift.rate_system": {
+        "en": "You rate drafts of the image model Qwen Image 2.1, so that in the morning only the best "
+              "ones are rendered as finals. Check: Does the image match the prompt? Is text in the image "
+              "spelled exactly as in the prompt? Are there image errors (hands, faces, bent lines, "
+              "duplicated things)? How good are composition and light? Reply only with a JSON object, "
+              'without Markdown, in exactly this form: {"score": 7, "reason": "one short English sentence"}. '
+              "score is a whole number from 1 (unusable) to 10 (perfect). Be strict: 8 or more only for "
+              "images without any visible error.",
+        "de": "Du bewertest Entwürfe des Bildmodells Qwen Image 2.1, damit am Morgen nur die besten als "
+              "Final gerechnet werden. Prüfe: Passt das Bild zum Prompt? Ist Schrift im Bild genau so "
+              "geschrieben wie im Prompt? Gibt es Bildfehler (Hände, Gesichter, verbogene Linien, doppelte "
+              "Dinge)? Wie gut sind Bildaufbau und Licht? Antworte ausschließlich mit einem JSON-Objekt, "
+              'ohne Markdown, in genau dieser Form: {"punkte": 7, "grund": "ein kurzer deutscher Satz"}. '
+              "punkte ist eine ganze Zahl von 1 (unbrauchbar) bis 10 (perfekt). Sei streng: 8 und mehr nur "
+              "für Bilder ohne sichtbaren Fehler.",
+    },
+    "prompt.nightshift.rate_user": {
+        "en": "Prompt of the draft:\n{prompt}\n\nRate this draft.",
+        "de": "Prompt des Entwurfs:\n{prompt}\n\nBewerte diesen Entwurf.",
+    },
+    # Errors (HTTP details)
+    "nightshift.prompts_missing": {"en": "The prompts are missing.", "de": "Die Prompts fehlen."},
+    "nightshift.count_not_number": {
+        "en": "The number of drafts is not a number.",
+        "de": "Die Zahl der Entwürfe ist keine Zahl.",
+    },
+    "nightshift.per_prompt_range": {"en": "1 to {max} drafts per prompt.", "de": "Je Prompt 1 bis {max} Entwürfe."},
+    "nightshift.prompt_needed": {"en": "Write down at least one prompt.", "de": "Schreib mindestens einen Prompt auf."},
+    "nightshift.too_many_prompts": {
+        "en": "At most {max} prompts per night shift.",
+        "de": "Höchstens {max} Prompts pro Nachtschicht.",
+    },
+    "nightshift.too_many_drafts": {
+        "en": "At most {max} drafts per night (now {total}).",
+        "de": "Höchstens {max} Entwürfe pro Nacht (jetzt {total}).",
+    },
+    "nightshift.unknown_format": {"en": "Unknown format.", "de": "Unbekanntes Format."},
+    "nightshift.finals_range": {"en": "Finals in the morning: 0 to {max}.", "de": "Finals am Morgen: 0 bis {max}."},
+    "nightshift.start_modes": {
+        "en": "Start: “nacht” (at night) and “netzteil” (on power) are allowed.",
+        "de": "Start: erlaubt sind „nacht“ und „netzteil“.",
+    },
+    "nightshift.exists": {
+        "en": "There is already a night shift. Cancel it or wait until it is finished.",
+        "de": "Es gibt schon eine Nachtschicht. Brich sie ab oder warte, bis sie fertig ist.",
+    },
+    "nightshift.not_found": {"en": "This night shift does not exist (anymore).", "de": "Diese Nachtschicht gibt es nicht (mehr)."},
+    "nightshift.already_finished": {"en": "This night shift has already finished.", "de": "Diese Nachtschicht ist schon beendet."},
+    "nightshift.drafts_done": {"en": "The drafts are already done.", "de": "Die Entwürfe sind schon durch."},
+    "nightshift.cancel_first": {"en": "Cancel the night shift first.", "de": "Brich die Nachtschicht zuerst ab."},
+    # States and notes (shown on the night shift)
+    "nightshift.job_gone": {"en": "The job has disappeared.", "de": "Der Auftrag ist verschwunden."},
+    "nightshift.no_draft_ready": {
+        "en": "None of the drafts got finished. What went wrong is shown on the jobs.",
+        "de": "Keiner der Entwürfe ist fertig geworden. Was schiefging, steht bei den Aufträgen.",
+    },
+    "nightshift.no_vision": {
+        "en": "Qwen cannot look at images here (the image part of the model or mlx-vlm is missing). "
+              "So there is no rating and no finals: pick the best drafts yourself.",
+        "de": "Qwen kann hier keine Bilder ansehen (Bild-Teil des Modells oder mlx-vlm fehlt). "
+              "Darum gibt es keine Bewertung und keine Finals: Such dir die besten Entwürfe selbst aus.",
+    },
+    "nightshift.finals_failed.one": {"en": "{count} final could not be rendered.", "de": "{count} Final ließ sich nicht rechnen."},
+    "nightshift.finals_failed.other": {
+        "en": "{count} finals could not be rendered.",
+        "de": "{count} Finals ließen sich nicht rechnen.",
+    },
+    "nightshift.gate.cooldown": {
+        "en": "Cool-down pause after the last draft, then Qwen rates.",
+        "de": "Abkühlpause nach dem letzten Entwurf, dann bewertet Qwen.",
+    },
+    "nightshift.gate.own_jobs": {
+        "en": "Qwen rates as soon as your own jobs are finished.",
+        "de": "Qwen bewertet, sobald deine eigenen Aufträge fertig sind.",
+    },
+    "nightshift.gate.power": {
+        "en": "Waiting for power, then Qwen rates the drafts.",
+        "de": "Wartet aufs Netzteil, dann bewertet Qwen die Entwürfe.",
+    },
+    "nightshift.gate.memory_critical": {
+        "en": "Waiting for memory (memory pressure critical), then Qwen rates.",
+        "de": "Wartet auf Arbeitsspeicher (Speicherdruck kritisch), dann bewertet Qwen.",
+    },
+    "nightshift.gate.memory_low": {
+        "en": "Waiting for memory, then Qwen rates. Close other apps if it takes long.",
+        "de": "Wartet auf Arbeitsspeicher, dann bewertet Qwen. Schließ andere Apps, wenn es dauert.",
+    },
+    "nightshift.image_gone": {
+        "en": "The image is no longer in the gallery.",
+        "de": "Das Bild liegt nicht mehr in der Galerie.",
+    },
+    "nightshift.rate_failed": {"en": "Qwen could not rate this draft.", "de": "Qwen konnte diesen Entwurf nicht bewerten."},
+    "nightshift.no_score": {"en": "Qwen's answer contained no score.", "de": "Qwens Antwort enthielt keine Punktzahl."},
+    "nightshift.rating_failed": {
+        "en": "Qwen could not rate the drafts. So there are no finals: pick the best drafts yourself.",
+        "de": "Qwen konnte die Entwürfe nicht bewerten. Darum gibt es keine Finals: "
+              "Such dir die besten Entwürfe selbst aus.",
+    },
+    "nightshift.no_good_draft": {
+        "en": "No draft got {min} points or more. So there are no finals.",
+        "de": "Kein Entwurf bekam {min} oder mehr Punkte. Darum gibt es keine Finals.",
+    },
+    "nightshift.cancelled": {
+        "en": "You cancelled the night shift. Finished drafts stay in the gallery.",
+        "de": "Du hast die Nachtschicht abgebrochen. Fertige Entwürfe bleiben in der Galerie.",
+    },
+})
+
+# German prompt, kept for old imports; rate_messages() follows the language
+RATE_SYSTEM = i18n.msg("prompt.nightshift.rate_system", "de")
+
+
+def rate_system(lang: str | None = None) -> str:
+    return msg("prompt.nightshift.rate_system", lang)
+
+
+class NachtschichtError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def _line(text: Any, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()[:limit]
+
+
+def rate_messages(prompt: str, image_path: str, lang: str | None = None) -> list[dict[str, Any]]:
+    """Messages for rating one draft; the reason comes back in `lang` (default: current language)."""
+    return [
+        {"role": "system", "content": rate_system(lang)},
+        {"role": "user", "content": msg("prompt.nightshift.rate_user", lang, prompt=prompt), "images": [image_path]},
+    ]
+
+
+def parse_rating(text: str) -> tuple[int | None, str]:
+    """Read Qwen's answer: (score 1–10 or None, reason). German and English keys and phrasings."""
+    raw = (text or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*", "", raw)
+    raw = re.sub(r"\s*```\s*$", "", raw)
+    data: Any = None
+    a, b = raw.find("{"), raw.rfind("}")
+    if 0 <= a < b:
+        try:
+            data = json.loads(raw[a : b + 1])
+        except ValueError:
+            data = None
+    score: Any = None
+    grund = ""
+    if isinstance(data, dict):
+        score = data.get("punkte", data.get("score"))
+        grund = _line(data.get("grund") or data.get("reason"), 240)
+    if score is None:
+        m = (re.search(r"(\d{1,2})(?:[.,]\d)?\s*(?:/\s*10\b|von 10\b|out of 10\b)", raw, re.IGNORECASE)
+             or re.search(r"(?:punkte|score)\W{0,4}(\d{1,2})\b", raw, re.IGNORECASE)
+             or re.match(r"\s*(\d{1,2})\b", raw))
+        score = m.group(1) if m else None
+        if not grund:
+            grund = _line(re.sub(r"[{}\"]", "", raw), 240)
+    try:
+        value = int(round(float(str(score).replace(",", "."))))
+    except (TypeError, ValueError):
+        return None, grund
+    if not 1 <= value <= 10:
+        return None, grund
+    return value, grund
+
+
+def pick_finals(drafts: list[dict[str, Any]], count: int, min_score: int = MIN_FINAL_SCORE) -> list[dict[str, Any]]:
+    """The best drafts, spread over the prompts first (best of each prompt, then second best …)."""
+    by_prompt: dict[int, list[dict[str, Any]]] = {}
+    for d in drafts:
+        if d.get("image_id") and isinstance(d.get("punkte"), int) and d["punkte"] >= min_score:
+            by_prompt.setdefault(int(d.get("prompt_index") or 0), []).append(d)
+    for items in by_prompt.values():
+        items.sort(key=lambda d: (-d["punkte"], d.get("nummer") or 0))
+    chosen: list[dict[str, Any]] = []
+    rank = 0
+    while len(chosen) < count and any(len(v) > rank for v in by_prompt.values()):
+        layer = [v[rank] for v in by_prompt.values() if len(v) > rank]
+        layer.sort(key=lambda d: (-d["punkte"], d.get("nummer") or 0))
+        chosen.extend(layer[: count - len(chosen)])
+        rank += 1
+    return chosen
+
+
+class NachtschichtStore:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.trash = root / "papierkorb"
+
+    def _ensure(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.root.chmod(0o700)
+
+    def _path(self, ns_id: str) -> Path | None:
+        if not ID_RE.match(ns_id or ""):
+            return None
+        return self.root / f"{ns_id}.json"
+
+    def get(self, ns_id: str) -> dict[str, Any] | None:
+        path = self._path(ns_id)
+        if path is None:
+            return None
+        data = read_json(path)
+        if not isinstance(data, dict) or data.get("id") != ns_id or not isinstance(data.get("entwuerfe"), list):
+            return None
+        return data
+
+    def list(self) -> list[dict[str, Any]]:
+        if not self.root.is_dir():
+            return []
+        out = [ns for ns in (self.get(p.stem) for p in self.root.glob("ns-*.json")) if ns is not None]
+        out.sort(key=lambda n: n.get("created_at") or "", reverse=True)
+        return out
+
+    def save(self, ns: dict[str, Any]) -> dict[str, Any]:
+        self._ensure()
+        path = self._path(ns["id"])
+        assert path is not None
+        ns["updated_at"] = now_iso()
+        write_json(path, ns, mode=0o600)
+        return ns
+
+    def delete(self, ns_id: str) -> bool:
+        path = self._path(ns_id)
+        if path is None or not path.exists():
+            return False
+        self.trash.mkdir(parents=True, exist_ok=True)
+        self.trash.chmod(0o700)
+        shutil.move(str(path), str(unique_target(self.trash, path.name)))
+        return True
+
+    def prune(self) -> None:
+        """Keep only the newest `KEEP` finished night shifts (older ones go to the Trash)."""
+        done = [n for n in self.list() if n.get("phase") not in ACTIVE_PHASES]
+        for ns in done[KEEP:]:
+            self.delete(ns["id"])
+
+
+class Nachtschicht:
+    def __init__(self, studio: "Studio") -> None:
+        self.studio = studio
+        self.store = NachtschichtStore(studio.settings.data_path("night_shift"))
+        self._wake = asyncio.Event()
+        # Night shift -> running rating (Qwen run), to stop it when cancelling
+        self.rating: dict[str, Any] = {}
+        self._cancelled: set[str] = set()
+        studio.jobs.watchers.append(self.on_job)
+
+    # ---- Create -------------------------------------------------------------------
+    def active(self) -> dict[str, Any] | None:
+        return next((n for n in self.store.list() if n.get("phase") in ACTIVE_PHASES), None)
+
+    def check(self, data: dict[str, Any]) -> dict[str, Any]:
+        prompts_in = data.get("prompts")
+        if not isinstance(prompts_in, list):
+            raise NachtschichtError(422, msg("nightshift.prompts_missing"))
+        prompts = []
+        for item in prompts_in:
+            text = _line(item.get("prompt") if isinstance(item, dict) else item, PROMPT_MAX)
+            if not text:
+                continue
+            n = item.get("anzahl", data.get("je_prompt")) if isinstance(item, dict) else data.get("je_prompt")
+            try:
+                n = int(n if n is not None else DEFAULT_PER_PROMPT)
+            except (TypeError, ValueError):
+                raise NachtschichtError(422, msg("nightshift.count_not_number")) from None
+            if not 1 <= n <= MAX_PER_PROMPT:
+                raise NachtschichtError(422, msg("nightshift.per_prompt_range", max=str(MAX_PER_PROMPT)))
+            prompts.append({"prompt": text, "anzahl": n})
+        if not prompts:
+            raise NachtschichtError(422, msg("nightshift.prompt_needed"))
+        if len(prompts) > MAX_PROMPTS:
+            raise NachtschichtError(422, msg("nightshift.too_many_prompts", max=str(MAX_PROMPTS)))
+        total = sum(p["anzahl"] for p in prompts)
+        if total > MAX_DRAFTS:
+            raise NachtschichtError(422, msg("nightshift.too_many_drafts", max=str(MAX_DRAFTS), total=str(total)))
+        fmt = str(data.get("format") or self.studio.einstellungen.get("standardformat") or "quer")
+        if fmt not in FORMATS:
+            raise NachtschichtError(422, msg("nightshift.unknown_format"))
+        finals = data.get("finals", MAX_FINALS)
+        if not isinstance(finals, int) or not 0 <= finals <= MAX_FINALS:
+            raise NachtschichtError(422, msg("nightshift.finals_range", max=str(MAX_FINALS)))
+        start = str(data.get("start") or "nacht")
+        if start not in START_MODES:
+            raise NachtschichtError(422, msg("nightshift.start_modes"))
+        return {"prompts": prompts, "format": fmt, "finals": finals, "start": start}
+
+    def estimate(self, drafts: int, finals: int, fmt: str) -> dict[str, Any]:
+        """Rough duration in seconds (without waiting for the night or for power)."""
+        w, h = SIZES.get(fmt, SIZES["quer"])
+        draft_s = float(self.studio.jobs.expected_seconds("entwurf", w, h))
+        cool = float(getattr(self.studio.betrieb, "cooldown_seconds", 0.0) or 0.0)
+        vision = bool(self.studio.llm.vision)
+        rate = (LOAD_SECONDS + drafts * RATE_SECONDS) if vision and finals else 0.0
+        final = finals * (FINAL_SECONDS + cool) if vision else 0.0
+        seconds = drafts * (draft_s + cool) + rate + final
+        return {"sekunden": round(seconds), "entwurf_sekunden": round(draft_s), "abkuehlen_sekunden": round(cool),
+                "bewerten": vision}
+
+    def remaining(self, drafts: int, rate: int, finals: int, fmt: str) -> int:
+        """Remaining duration in seconds from what is still missing (without waiting for night or power)."""
+        w, h = SIZES.get(fmt, SIZES["quer"])
+        draft_s = float(self.studio.jobs.expected_seconds("entwurf", w, h))
+        cool = float(getattr(self.studio.betrieb, "cooldown_seconds", 0.0) or 0.0)
+        seconds = drafts * (draft_s + cool) + (LOAD_SECONDS + rate * RATE_SECONDS if rate else 0.0)
+        seconds += finals * (FINAL_SECONDS + cool)
+        return round(seconds)
+
+    def create(self, data: dict[str, Any], projekt_id: str | None = None) -> dict[str, Any]:
+        if self.active() is not None:
+            raise NachtschichtError(409, msg("nightshift.exists"))
+        fields = self.check(data)
+        w, h = SIZES[fields["format"]]
+        ns_id = "ns-" + secrets.token_hex(6)
+        titel = _line(data.get("titel"), TITLE_MAX) or _line(fields["prompts"][0]["prompt"], 48)
+        ns: dict[str, Any] = {
+            "id": ns_id,
+            "titel": titel,
+            **fields,
+            "width": w,
+            "height": h,
+            "projekt_id": projekt_id,
+            "phase": PLANNED,
+            "hinweis": None,
+            "bewertung": {"modus": "qwen" if self.studio.llm.vision else "keine"},
+            "entwuerfe": [],
+            "final_auftraege": [],
+            "created_at": now_iso(),
+            "started_at": None,
+            "rated_at": None,
+            "finished_at": None,
+            "gesehen": False,
+        }
+        jobs = self.studio.jobs
+        nummer = 0
+        try:
+            for pi, p in enumerate(fields["prompts"]):
+                group = {"id": "g-" + secrets.token_hex(6), "size": p["anzahl"]}
+                for i in range(p["anzahl"]):
+                    nummer += 1
+                    origin = {"nachtschicht_id": ns_id, **({"projekt_id": projekt_id} if projekt_id else {})}
+                    job = jobs.create(prompt=p["prompt"], preset="entwurf", width=w, height=h,
+                                      seed=secrets.randbelow(2**32), spaeter=fields["start"],
+                                      group={**group, "index": i + 1}, origin=origin)
+                    ns["entwuerfe"].append({
+                        "nummer": nummer, "prompt_index": pi, "job_id": job["id"], "sheet": job["sheet"],
+                        "seed": job["seed"], "state": job["state"], "image_id": None, "error": None,
+                        "punkte": None, "grund": None,
+                    })
+        except JobError as exc:
+            # take drafts that were already created out of the queue again
+            for d in ns["entwuerfe"]:
+                try:
+                    jobs.cancel(d["job_id"])
+                except JobError:
+                    pass
+            raise NachtschichtError(exc.status, exc.detail) from exc
+        self.store.save(ns)
+        self.store.prune()
+        self.wake()
+        return ns
+
+    # ---- Observe --------------------------------------------------------------------
+    def wake(self) -> None:
+        self._wake.set()
+
+    def on_job(self, job: dict[str, Any]) -> None:
+        ns_id = job.get("nachtschicht_id")
+        if not ns_id:
+            return
+        ns = self.store.get(str(ns_id))
+        if ns is None:
+            return
+        entry = next((d for d in ns["entwuerfe"] + ns.get("final_auftraege", []) if d.get("job_id") == job["id"]), None)
+        if entry is None:
+            return
+        new = {"state": job["state"], "image_id": job.get("image_id"), "error": job.get("error"), "sheet": job.get("sheet")}
+        if all(entry.get(k) == v for k, v in new.items()):
+            return
+        entry.update(new)
+        if ns["phase"] == PLANNED and job["state"] not in (WAITING,):
+            ns["phase"] = DRAFTING
+            ns["started_at"] = ns.get("started_at") or now_iso()
+        self.store.save(ns)
+        if job["state"] in TERMINAL_STATES:
+            self.wake()
+
+    # ---- Steps ------------------------------------------------------------------------
+    async def run(self) -> None:
+        while True:
+            try:
+                await asyncio.wait_for(self._wake.wait(), POLL_SECONDS)
+            except asyncio.TimeoutError:
+                pass
+            self._wake.clear()
+            await self.step()
+
+    async def step(self) -> None:
+        ns = self.active()
+        if ns is None:
+            return
+        try:
+            await self.advance(ns)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the night shift must not disturb the server
+            log.exception("Night shift %s: step failed", ns.get("id"))
+
+    def _sync(self, ns: dict[str, Any]) -> None:
+        """Take over the state of the jobs (in case an event was missed)."""
+        jobs = self.studio.jobs
+        for entry in ns["entwuerfe"] + ns.get("final_auftraege", []):
+            job = jobs.get(entry["job_id"]) if entry.get("job_id") else None
+            if job is None:
+                if entry.get("state") not in TERMINAL_STATES:
+                    entry.update(state="fehler", error=entry.get("error") or msg("nightshift.job_gone"))
+                continue
+            entry.update(state=job["state"], image_id=job.get("image_id"), error=job.get("error"), sheet=job.get("sheet"))
+
+    def _finish(self, ns: dict[str, Any], hinweis: str | None) -> None:
+        ns.update(phase=FINISHED, finished_at=now_iso(), hinweis=hinweis)
+        self.store.save(ns)
+        self.studio.bus.publish("nachtschicht", self.summary(ns))
+
+    async def advance(self, ns: dict[str, Any]) -> None:
+        self._sync(ns)
+        drafts = ns["entwuerfe"]
+        if ns["phase"] in (PLANNED, DRAFTING):
+            if any(d.get("state") not in (WAITING, None) for d in drafts) and ns["phase"] == PLANNED:
+                ns["phase"] = DRAFTING
+                ns["started_at"] = ns.get("started_at") or now_iso()
+            if not all(d.get("state") in TERMINAL_STATES for d in drafts):
+                self.store.save(ns)
+                return
+            ready = [d for d in drafts if d.get("image_id")]
+            if not ready:
+                self._finish(ns, msg("nightshift.no_draft_ready"))
+                return
+            if not ns.get("finals"):
+                self._finish(ns, None)
+                return
+            if not self.studio.llm.vision:
+                ns["bewertung"] = {"modus": "keine"}
+                self._finish(ns, msg("nightshift.no_vision"))
+                return
+            ns["phase"] = RATING
+            self.store.save(ns)
+            self.studio.bus.publish("nachtschicht", self.summary(ns))
+        if ns["phase"] == RATING:
+            if not await self._rate(ns):
+                return
+            self._order_finals(ns)
+        if ns["phase"] == FINALS:
+            if all(f.get("state") in TERMINAL_STATES for f in ns.get("final_auftraege", [])):
+                done = sum(1 for f in ns["final_auftraege"] if f.get("state") == DONE)
+                failed = len(ns["final_auftraege"]) - done
+                self._finish(ns, msg("nightshift.finals_failed.one" if failed == 1 else "nightshift.finals_failed.other",
+                                     count=str(failed)) if failed else None)
+            else:
+                self.store.save(ns)
+
+    def _rate_gate(self) -> str | None:
+        """Why Qwen may not rate yet (power, cool-down, your jobs, engine check, memory)."""
+        studio = self.studio
+        blocked = studio._load_gate()
+        if blocked:
+            return blocked
+        waiting_own = any(not j.get("spaeter") for j in studio.jobs.waiting())
+        gate = studio.betrieb.later_gate("netzteil", others_waiting=waiting_own)
+        if gate is None:
+            return self._memory_gate()
+        kind, _text = gate
+        if kind == "abkuehlen":
+            return msg("nightshift.gate.cooldown")
+        if waiting_own:
+            return msg("nightshift.gate.own_jobs")
+        return msg("nightshift.gate.power")
+
+    def _memory_gate(self) -> str | None:
+        """Load Qwen in image mode unattended (~23 GB) only if enough is free.
+
+        Measured afresh; if Qwen is already in image mode, nothing more is needed. A
+        loaded text Qwen is unloaded first, so its memory counts too."""
+        betrieb = self.studio.betrieb
+        llm = self.studio.llm
+        if llm.loaded and llm.mode == "vision":
+            return None
+        if betrieb.memory_reader is None:
+            return None
+        try:
+            betrieb.memory = betrieb.memory_reader()
+        except Exception:  # noqa: BLE001 - do not block without a measurement
+            return None
+        if betrieb.memory.get("pressure") == "kritisch":
+            return msg("nightshift.gate.memory_critical")
+        free = betrieb.memory.get("available")
+        if free is None:
+            return None
+        if llm.loaded:
+            free += TEXT_MEMORY_BYTES
+        if free < VISION_MEMORY_NEEDED_BYTES:
+            return msg("nightshift.gate.memory_low")
+        return None
+
+    async def _rate(self, ns: dict[str, Any]) -> bool:
+        """Rate all finished drafts that have no rating yet. True when done."""
+        ns_id = ns["id"]
+        todo = [d for d in ns["entwuerfe"] if d.get("image_id") and d.get("punkte") is None and not d.get("bewertung_fehler")]
+        for d in todo:
+            if ns_id in self._cancelled:
+                return False
+            gate = self._rate_gate()
+            if gate:
+                if ns.get("hinweis") != gate:
+                    ns["hinweis"] = gate
+                    self.store.save(ns)
+                    self.studio.bus.publish("nachtschicht", self.summary(ns))
+                return False
+            image = self.studio.images.get(d["image_id"])
+            path = self.studio.images.media_path(image["file"]) if image and image.get("file") else None
+            if path is None or not path.is_file():
+                d.update(bewertung_fehler=msg("nightshift.image_gone"))
+                self.store.save(ns)
+                continue
+            if ns.get("hinweis"):
+                ns["hinweis"] = None
+            prompt = ns["prompts"][int(d.get("prompt_index") or 0)]["prompt"]
+            answer = await self._ask(ns_id, rate_messages(prompt, str(path)))
+            if ns_id in self._cancelled:
+                return False
+            fresh = self.store.get(ns_id)
+            if fresh is None or fresh.get("phase") != RATING:
+                return False
+            ns.clear()
+            ns.update(fresh)
+            entry = next(x for x in ns["entwuerfe"] if x["job_id"] == d["job_id"])
+            if answer is None:
+                entry.update(bewertung_fehler=msg("nightshift.rate_failed"))
+            else:
+                score, grund = parse_rating(answer)
+                if score is None:
+                    entry.update(bewertung_fehler=msg("nightshift.no_score"), grund=grund or None)
+                else:
+                    entry.update(punkte=score, grund=grund or None)
+            self.store.save(ns)
+            self.studio.bus.publish("nachtschicht", self.summary(ns))
+        ns["rated_at"] = now_iso()
+        return True
+
+    async def _ask(self, ns_id: str, messages: list[dict[str, Any]]) -> str | None:
+        """One rating run with Qwen3.6 in image mode. None on error or stop."""
+        result: dict[str, Any] = {}
+
+        def done(answer: str, stats: dict[str, Any]) -> None:
+            result["answer"] = answer
+
+        run = self.studio.assistant.start_bewertung(messages, done, max_tokens=RATE_MAX_TOKENS)
+        self.rating[ns_id] = run
+        try:
+            task = getattr(run, "task", None)
+            if task is not None:
+                await asyncio.shield(task)
+        except asyncio.CancelledError:
+            run.request_stop()
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Rating failed")
+        finally:
+            self.rating.pop(ns_id, None)
+        return result.get("answer")
+
+    def _order_finals(self, ns: dict[str, Any]) -> None:
+        rated = [d for d in ns["entwuerfe"] if isinstance(d.get("punkte"), int)]
+        if not rated:
+            ns["bewertung"] = {"modus": "fehler"}
+            self._finish(ns, msg("nightshift.rating_failed"))
+            return
+        chosen = pick_finals(ns["entwuerfe"], int(ns.get("finals") or 0))
+        if not chosen:
+            self._finish(ns, msg("nightshift.no_good_draft", min=str(MIN_FINAL_SCORE)))
+            return
+        finals = []
+        for d in chosen:
+            try:
+                job = self.studio.jobs.promote(d["job_id"], spaeter="netzteil", art="verfeinern",
+                                               origin={"nachtschicht_id": ns["id"]})
+            except JobError as exc:
+                finals.append({"job_id": None, "source_image_id": d.get("image_id"), "nummer": d["nummer"],
+                               "state": "fehler", "error": exc.detail, "image_id": None, "sheet": None})
+                continue
+            d["final"] = True
+            finals.append({"job_id": job["id"], "source_image_id": d.get("image_id"), "nummer": d["nummer"],
+                           "state": job["state"], "error": None, "image_id": None, "sheet": job["sheet"]})
+        ns["final_auftraege"] = finals
+        ns["phase"] = FINALS
+        ns["hinweis"] = None
+        self.store.save(ns)
+        self.studio.bus.publish("nachtschicht", self.summary(ns))
+
+    # ---- Control ----------------------------------------------------------------------
+    def cancel(self, ns_id: str) -> dict[str, Any]:
+        ns = self.store.get(ns_id)
+        if ns is None:
+            raise NachtschichtError(404, msg("nightshift.not_found"))
+        if ns.get("phase") not in ACTIVE_PHASES:
+            raise NachtschichtError(409, msg("nightshift.already_finished"))
+        self._cancelled.add(ns_id)
+        run = self.rating.get(ns_id)
+        if run is not None:
+            run.request_stop()
+        for entry in ns["entwuerfe"] + ns.get("final_auftraege", []):
+            job = self.studio.jobs.get(entry["job_id"]) if entry.get("job_id") else None
+            if job is not None and job["state"] not in TERMINAL_STATES:
+                try:
+                    self.studio.jobs.cancel(job["id"])
+                except JobError:
+                    pass
+        fresh = self.store.get(ns_id) or ns
+        fresh.update(phase=CANCELLED, finished_at=now_iso(), hinweis=msg("nightshift.cancelled"))
+        self._sync(fresh)
+        self.store.save(fresh)
+        self.studio.bus.publish("nachtschicht", self.summary(fresh))
+        return fresh
+
+    def start_now(self, ns_id: str) -> dict[str, Any]:
+        """Do not wait for the night: set waiting drafts to "Render later · on power"."""
+        ns = self.store.get(ns_id)
+        if ns is None:
+            raise NachtschichtError(404, msg("nightshift.not_found"))
+        if ns.get("phase") not in (PLANNED, DRAFTING):
+            raise NachtschichtError(409, msg("nightshift.drafts_done"))
+        for d in ns["entwuerfe"]:
+            job = self.studio.jobs.get(d["job_id"]) if d.get("job_id") else None
+            if job is not None and job["state"] == WAITING and job.get("spaeter") != "netzteil":
+                try:
+                    self.studio.jobs.set_later(job["id"], "netzteil")
+                except JobError:
+                    pass
+        ns["start"] = "netzteil"
+        self.store.save(ns)
+        self.wake()
+        return ns
+
+    def recover(self) -> None:
+        """At start: a rating that was running at shutdown continues at the next step."""
+        self._cancelled.clear()
+        self.wake()
+
+    # ---- View -------------------------------------------------------------------------
+    def _hold(self, ns: dict[str, Any]) -> str | None:
+        """Why it does not continue right now (text of the first waiting job)."""
+        if ns.get("hinweis"):
+            return ns["hinweis"]
+        if ns.get("phase") not in (PLANNED, DRAFTING, FINALS):
+            return None
+        entries = ns["entwuerfe"] if ns["phase"] != FINALS else ns.get("final_auftraege", [])
+        for entry in entries:
+            job = self.studio.jobs.get(entry["job_id"]) if entry.get("job_id") else None
+            if job is not None and job["state"] in ACTIVE_STATES:
+                return None
+        for entry in entries:
+            job = self.studio.jobs.get(entry["job_id"]) if entry.get("job_id") else None
+            if job is not None and job["state"] == WAITING and job.get("hold"):
+                return str(job["hold"])
+        return None
+
+    def view(self, ns: dict[str, Any]) -> dict[str, Any]:
+        images = self.studio.images
+        jobs = self.studio.jobs
+        out = {k: v for k, v in ns.items() if k not in ("entwuerfe", "final_auftraege")}
+        drafts = []
+        for d in ns["entwuerfe"]:
+            item = dict(d)
+            job = jobs.get(d["job_id"]) if d.get("job_id") else None
+            if job is not None:
+                item.update(state=job["state"], image_id=job.get("image_id") or d.get("image_id"))
+            img = images.get(item["image_id"]) if item.get("image_id") else None
+            item["image"] = images.decorate(img) if img else None
+            if item.get("image_id") and img is None and item.get("state") == DONE:
+                item["state"] = "weg"
+            drafts.append(item)
+        finals = []
+        for f in ns.get("final_auftraege", []):
+            item = dict(f)
+            job = jobs.get(f["job_id"]) if f.get("job_id") else None
+            if job is not None:
+                item.update(state=job["state"], image_id=job.get("image_id") or f.get("image_id"))
+            img = images.get(item["image_id"]) if item.get("image_id") else None
+            item["image"] = images.decorate(img) if img else None
+            src = next((x for x in drafts if x["nummer"] == f.get("nummer")), None)
+            item["punkte"] = src.get("punkte") if src else None
+            item["grund"] = src.get("grund") if src else None
+            item["prompt_index"] = src.get("prompt_index") if src else None
+            finals.append(item)
+        out["entwuerfe"] = drafts
+        out["finals_auftraege"] = finals
+        out["zahlen"] = self._counts(drafts, finals)
+        out["hinweis"] = self._hold(ns)
+        out["bewertet_laeuft"] = ns["id"] in self.rating
+        out["min_punkte"] = MIN_FINAL_SCORE
+        if ns.get("phase") in ACTIVE_PHASES:
+            left_drafts = sum(1 for d in drafts if d.get("state") not in TERMINAL_STATES)
+            left_rate = sum(1 for d in drafts if d.get("image_id") and d.get("punkte") is None
+                            and not d.get("bewertung_fehler")) if ns.get("phase") != FINALS else 0
+            left_finals = (int(ns.get("finals") or 0) if ns.get("phase") in (PLANNED, DRAFTING, RATING)
+                           else sum(1 for f in finals if f.get("state") not in TERMINAL_STATES))
+            out["restdauer_sekunden"] = self.remaining(left_drafts, left_rate, left_finals, str(ns.get("format")))
+        else:
+            out["restdauer_sekunden"] = 0
+        return out
+
+    @staticmethod
+    def _counts(drafts: list[dict[str, Any]], finals: list[dict[str, Any]]) -> dict[str, int]:
+        return {
+            "entwuerfe": len(drafts),
+            "fertig": sum(1 for d in drafts if d.get("image")),
+            "laufend": sum(1 for d in drafts if d.get("state") in ACTIVE_STATES),
+            "fehler": sum(1 for d in drafts if d.get("state") == "fehler"),
+            "bewertet": sum(1 for d in drafts if isinstance(d.get("punkte"), int)),
+            "finals": len(finals),
+            "finals_fertig": sum(1 for f in finals if f.get("image")),
+        }
+
+    def summary(self, ns: dict[str, Any]) -> dict[str, Any]:
+        view = self.view(ns)
+        cover = next((f["image"] for f in view["finals_auftraege"] if f.get("image")), None)
+        if cover is None:
+            best = sorted((d for d in view["entwuerfe"] if d.get("image")),
+                          key=lambda d: (-(d.get("punkte") or 0), d["nummer"]))
+            cover = best[0]["image"] if best else None
+        return {
+            "id": ns["id"],
+            "titel": ns.get("titel"),
+            "phase": ns.get("phase"),
+            "start": ns.get("start"),
+            "zahlen": view["zahlen"],
+            "hinweis": view["hinweis"],
+            "gesehen": bool(ns.get("gesehen")),
+            "cover": cover.get("thumb_url") if cover else None,
+            "projekt_id": ns.get("projekt_id"),
+            "created_at": ns.get("created_at"),
+            "finished_at": ns.get("finished_at"),
+        }
+
+
+# ---- API --------------------------------------------------------------------------
+class PromptIn(BaseModel):
+    prompt: str = Field(min_length=1, max_length=PROMPT_MAX + 200)
+    anzahl: StrictInt | None = None
+
+
+class NachtschichtIn(BaseModel):
+    prompts: list[PromptIn] = Field(min_length=1, max_length=MAX_PROMPTS + 4)
+    je_prompt: StrictInt | None = None
+    format: str | None = Field(default=None, max_length=20)
+    finals: StrictInt = MAX_FINALS
+    start: str = Field(default="nacht", max_length=10)
+    titel: str | None = Field(default=None, max_length=200)
+    projekt_id: str | None = Field(default=None, max_length=20)
+
+
+class NachtschichtPatchIn(BaseModel):
+    gesehen: StrictBool | None = None
+
+
+def register(app: FastAPI, studio: "Studio", get_project: Callable[[str | None], str | None]) -> None:
+    ns_api: Nachtschicht = studio.nachtschicht
+
+    @app.exception_handler(NachtschichtError)
+    async def ns_error(_request, exc: NachtschichtError):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
+    def get_or_404(ns_id: str) -> dict[str, Any]:
+        ns = ns_api.store.get(ns_id)
+        if ns is None:
+            raise HTTPException(404, msg("nightshift.not_found"))
+        return ns
+
+    @app.get("/api/nachtschicht")
+    async def list_nachtschichten():
+        items = await asyncio.to_thread(ns_api.store.list)
+        return {"nachtschichten": [ns_api.summary(n) for n in items],
+                "aktiv": next((n["id"] for n in items if n.get("phase") in ACTIVE_PHASES), None)}
+
+    @app.get("/api/nachtschicht/schaetzung")
+    async def estimate_nachtschicht(
+        entwuerfe: int = Query(default=24, ge=1, le=MAX_DRAFTS),
+        finals: int = Query(default=MAX_FINALS, ge=0, le=MAX_FINALS),
+        format: str = Query(default="quer", max_length=20),
+    ):
+        if format not in FORMATS:
+            raise HTTPException(422, msg("nightshift.unknown_format"))
+        return ns_api.estimate(entwuerfe, finals, format)
+
+    @app.post("/api/nachtschicht", status_code=201)
+    async def create_nachtschicht(body: NachtschichtIn):
+        projekt_id = get_project(body.projekt_id)
+        data = body.model_dump()
+        data["prompts"] = [p.model_dump(exclude_none=True) for p in body.prompts]
+        ns = ns_api.create(data, projekt_id=projekt_id)
+        studio.bus.publish("nachtschicht", ns_api.summary(ns))
+        return ns_api.view(ns)
+
+    @app.get("/api/nachtschicht/{ns_id}")
+    async def get_nachtschicht(ns_id: str):
+        return ns_api.view(get_or_404(ns_id))
+
+    @app.patch("/api/nachtschicht/{ns_id}")
+    async def patch_nachtschicht(ns_id: str, body: NachtschichtPatchIn):
+        ns = get_or_404(ns_id)
+        if body.gesehen is not None:
+            ns["gesehen"] = body.gesehen
+            ns_api.store.save(ns)
+            studio.bus.publish("nachtschicht", ns_api.summary(ns))
+        return ns_api.view(ns)
+
+    @app.post("/api/nachtschicht/{ns_id}/abbrechen")
+    async def cancel_nachtschicht(ns_id: str):
+        get_or_404(ns_id)
+        return ns_api.view(ns_api.cancel(ns_id))
+
+    @app.post("/api/nachtschicht/{ns_id}/jetzt")
+    async def start_nachtschicht_now(ns_id: str):
+        get_or_404(ns_id)
+        ns = ns_api.start_now(ns_id)
+        studio.bus.publish("nachtschicht", ns_api.summary(ns))
+        return ns_api.view(ns)
+
+    @app.delete("/api/nachtschicht/{ns_id}", status_code=204)
+    async def delete_nachtschicht(ns_id: str):
+        ns = get_or_404(ns_id)
+        if ns.get("phase") in ACTIVE_PHASES:
+            raise HTTPException(409, msg("nightshift.cancel_first"))
+        ns_api.store.delete(ns_id)
+        studio.bus.publish("nachtschicht", {"id": ns_id, "geloescht": True})
+        return Response(status_code=204)

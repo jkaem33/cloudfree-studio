@@ -1,0 +1,523 @@
+"""The model catalog: every model and engine Studio can download, with exact files.
+
+`catalog.json` (next to this module) is the single source of truth for `setup.sh`
+(through `model_setup.py`) and the in-app model manager (`models.py`). Each entry
+pins its files: URL (a fixed revision or release), size in bytes and sha256. Nothing
+outside the catalog is ever downloaded, and only from the hosts it lists.
+
+Entry fields (schema 1):
+
+- `id` (stable slug), `name`, `variant` (quantization, build: a plain string when it reads the
+  same in every language, else {en, de}), `description` {en, de}
+- `role`: chat | image | helper | dictation | embedding | upscale | engine;
+  `roles`: every use (e.g. ["helper", "chat"] for the small MLX model)
+- `format`: mlx | gguf | drawthings | binary; `backend`: mlx | llamacpp | drawthings
+- `root`: "models" or "engine"; `path`: folder below it. `models` + `drawthings` means
+  the image engine's model folder (`Settings.engine_models_dir`).
+- `files`: [{path, url, size, sha256, executable?, unpack?: "tar.gz" | "zip"}]. Files
+  with `unpack` are archives: downloaded to `<root>/.downloads/`, verified, unpacked
+  into `<root>/<path>/`.
+- `license`: {id, name, url, requires_acceptance}. With `requires_acceptance` the
+  person must accept it in the app (or setup asks) before the download starts.
+- `min_ram_gb`, `recommended_ram_gb`, optional `memory_bytes` (what is in memory at
+  once while it runs; default: the sum of the file sizes)
+- `platforms`: e.g. ["macos-arm64", "linux-x64"] (`platform_key`)
+- `bundle`: core | extra | optional (`required` = bundle is core)
+- `requires`: ["engine:drawthings"] / ["engine:llamacpp"]; engine entries `provides` it
+  and carry `engine`: {kind, version | build, variant, asset_suffix}
+- `vision`: can look at images; `source`: {repo, revision} for Hugging Face models
+
+This module is pure (no FastAPI, no network) so `setup.sh` can use it before the
+server ever ran.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+from urllib.parse import urlsplit
+
+from . import hardware
+from .config import ENGINE_MODELS_SUBDIR
+
+CATALOG_FILE = Path(__file__).with_name("catalog.json")
+SCHEMA = 1
+
+ROLES = ("chat", "image", "helper", "dictation", "embedding", "upscale", "engine")
+FORMATS = ("mlx", "gguf", "drawthings", "binary")
+BACKENDS = ("mlx", "llamacpp", "drawthings")
+BUNDLES = ("core", "extra", "optional")
+ROOTS = ("models", "engine")
+UNPACK = ("tar.gz", "zip")
+PLATFORMS = ("macos-arm64", "macos-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
+EXTRA_ROLES = ("helper", "dictation", "embedding", "upscale")
+# Fit levels that count as "runs" for recommendations, best first
+GOOD_FITS = ("good", "tight", "partial", "cpu")
+
+_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
+_SHA = re.compile(r"^[0-9a-f]{64}$")
+
+
+class CatalogError(ValueError):
+    """The catalog file is broken (a bug in the repo, never user input)."""
+
+
+def _safe_rel(value: Any, what: str) -> str:
+    if not isinstance(value, str) or not value or value.startswith(("/", "\\")) or "\\" in value:
+        raise CatalogError(f"{what}: unsafe path {value!r}")
+    parts = value.split("/")
+    if any(p in ("", ".", "..") for p in parts) or ":" in value:
+        raise CatalogError(f"{what}: unsafe path {value!r}")
+    return value
+
+
+def host_allowed(host: str | None, hosts: Iterable[str], redirect_hosts: Iterable[str] = ()) -> bool:
+    """Exact match with `hosts`; `redirect_hosts` entries starting with "." match subdomains."""
+    if not host:
+        return False
+    host = host.lower().rstrip(".")
+    if host in {h.lower() for h in hosts}:
+        return True
+    for pattern in redirect_hosts:
+        p = pattern.lower()
+        if p.startswith("."):
+            if host.endswith(p) or host == p[1:]:
+                return True
+        elif host == p:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class CatalogFile:
+    path: str
+    url: str
+    size: int
+    sha256: str
+    executable: bool = False
+    unpack: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"path": self.path, "url": self.url, "size": self.size, "sha256": self.sha256}
+        if self.executable:
+            out["executable"] = True
+        if self.unpack:
+            out["unpack"] = self.unpack
+        return out
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: str
+    name: str
+    variant: str
+    role: str
+    roles: tuple[str, ...]
+    format: str
+    backend: str
+    root: str
+    path: str
+    bundle: str
+    files: tuple[CatalogFile, ...]
+    license: dict[str, Any]
+    platforms: tuple[str, ...]
+    min_ram_gb: float
+    recommended_ram_gb: float
+    description: dict[str, str]
+    requires: tuple[str, ...] = ()
+    provides: str | None = None
+    engine: dict[str, Any] | None = None
+    vision: bool = False
+    memory_bytes: int | None = None
+    source: dict[str, Any] | None = None
+    variants: dict[str, str] = field(default_factory=dict, compare=False)
+    raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+
+    @property
+    def required(self) -> bool:
+        return self.bundle == "core"
+
+    @property
+    def size(self) -> int:
+        return sum(f.size for f in self.files)
+
+    @property
+    def runtime_bytes(self) -> int:
+        return self.memory_bytes if self.memory_bytes is not None else self.size
+
+    @property
+    def is_engine(self) -> bool:
+        return self.role == "engine"
+
+    @property
+    def is_archive(self) -> bool:
+        return any(f.unpack for f in self.files)
+
+    def supports(self, platform: str) -> bool:
+        return platform in self.platforms
+
+    def describe(self, lang: str) -> str:
+        return self.description.get(lang) or self.description.get("en") or ""
+
+    def variant_text(self, lang: str) -> str:
+        """The variant in the UI language (`variant` itself is the English or neutral form)."""
+        return self.variants.get(lang) or self.variant
+
+    # ---- where it lives ---------------------------------------------------------
+    def root_dir(self, models_dir: Path, engine_root: Path) -> Path:
+        return Path(engine_root) if self.root == "engine" else Path(models_dir)
+
+    def install_dir(self, models_dir: Path, engine_root: Path, engine_models_dir: Path | None = None) -> Path:
+        if self.root == "models" and self.path == ENGINE_MODELS_SUBDIR and engine_models_dir is not None:
+            return Path(engine_models_dir)
+        return self.root_dir(models_dir, engine_root) / self.path
+
+    def download_target(self, f: CatalogFile, models_dir: Path, engine_root: Path,
+                        engine_models_dir: Path | None = None) -> Path:
+        """Where a file lands: archives in `<root>/.downloads/`, the rest in the install folder."""
+        if f.unpack:
+            return self.root_dir(models_dir, engine_root) / ".downloads" / f.path
+        return self.install_dir(models_dir, engine_root, engine_models_dir) / f.path
+
+
+@dataclass(frozen=True)
+class Catalog:
+    schema: int
+    updated: str
+    hosts: tuple[str, ...]
+    redirect_hosts: tuple[str, ...]
+    entries: tuple[Entry, ...]
+
+    def get(self, entry_id: str) -> Entry | None:
+        for e in self.entries:
+            if e.id == entry_id:
+                return e
+        return None
+
+    def ids(self) -> list[str]:
+        return [e.id for e in self.entries]
+
+    def url_allowed(self, url: str, *, redirect: bool = False) -> bool:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.username or parts.password:
+            return False
+        if parts.port not in (None, 443):
+            return False
+        return host_allowed(parts.hostname, self.hosts, self.redirect_hosts if redirect else ())
+
+    def providers(self, capability: str, platform: str) -> list[Entry]:
+        return [e for e in self.entries if e.provides == capability and e.supports(platform)]
+
+    def sharing_folder(self, entry: Entry) -> list[Entry]:
+        """Other entries whose files sit in the same folder (image models and upscalers).
+
+        Engine builds for other platforms share a folder name but never a computer: not counted.
+        """
+        return [e for e in self.entries if e.id != entry.id and e.root == entry.root and e.path == entry.path
+                and not (e.is_archive and entry.is_archive)]
+
+
+def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
+    if not isinstance(raw, dict):
+        raise CatalogError("entry is not an object")
+    eid = raw.get("id")
+    if not isinstance(eid, str) or not _ID.match(eid):
+        raise CatalogError(f"bad id {eid!r}")
+
+    def need(key: str, kind: type) -> Any:
+        value = raw.get(key)
+        if not isinstance(value, kind):
+            raise CatalogError(f"{eid}: field {key!r} missing or wrong type")
+        return value
+
+    role = need("role", str)
+    roles = tuple(raw.get("roles") or [role])
+    if role not in ROLES or any(r not in ROLES for r in roles) or role not in roles:
+        raise CatalogError(f"{eid}: bad role")
+    fmt, backend, root, bundle = need("format", str), need("backend", str), need("root", str), need("bundle", str)
+    if fmt not in FORMATS or backend not in BACKENDS or root not in ROOTS or bundle not in BUNDLES:
+        raise CatalogError(f"{eid}: bad format/backend/root/bundle")
+    path = _safe_rel(need("path", str), f"{eid}.path")
+    files: list[CatalogFile] = []
+    seen: set[str] = set()
+    for f in need("files", list):
+        if not isinstance(f, dict):
+            raise CatalogError(f"{eid}: file is not an object")
+        fpath = _safe_rel(f.get("path"), f"{eid}.files")
+        if fpath in seen:
+            raise CatalogError(f"{eid}: duplicate file {fpath}")
+        seen.add(fpath)
+        url = f.get("url")
+        parts = urlsplit(url) if isinstance(url, str) else None
+        if parts is None or parts.scheme != "https" or not host_allowed(parts.hostname, hosts):
+            raise CatalogError(f"{eid}: URL not on a catalog host: {url!r}")
+        size, sha = f.get("size"), f.get("sha256")
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            raise CatalogError(f"{eid}: bad size for {fpath}")
+        if not isinstance(sha, str) or not _SHA.match(sha):
+            raise CatalogError(f"{eid}: bad sha256 for {fpath}")
+        unpack = f.get("unpack")
+        if unpack is not None and unpack not in UNPACK:
+            raise CatalogError(f"{eid}: bad unpack for {fpath}")
+        files.append(CatalogFile(fpath, url, size, sha, bool(f.get("executable")), unpack))
+    if not files:
+        raise CatalogError(f"{eid}: no files")
+    lic = need("license", dict)
+    if not all(isinstance(lic.get(k), str) for k in ("id", "name", "url")) or not isinstance(lic.get("requires_acceptance"), bool):
+        raise CatalogError(f"{eid}: bad license")
+    platforms = tuple(need("platforms", list))
+    if not platforms or any(p not in PLATFORMS for p in platforms):
+        raise CatalogError(f"{eid}: bad platforms")
+    desc = need("description", dict)
+    if not isinstance(desc.get("en"), str) or not isinstance(desc.get("de"), str):
+        raise CatalogError(f"{eid}: description needs en and de")
+    raw_variant = raw.get("variant") or ""
+    if isinstance(raw_variant, dict):
+        if not isinstance(raw_variant.get("en"), str) or not isinstance(raw_variant.get("de"), str):
+            raise CatalogError(f"{eid}: variant needs en and de")
+        variants = {"en": raw_variant["en"], "de": raw_variant["de"]}
+    elif isinstance(raw_variant, str):
+        variants = {}
+    else:
+        raise CatalogError(f"{eid}: bad variant")
+    memory = raw.get("memory_bytes")
+    if memory is not None and (not isinstance(memory, int) or memory <= 0):
+        raise CatalogError(f"{eid}: bad memory_bytes")
+    return Entry(
+        id=eid,
+        name=need("name", str),
+        variant=variants["en"] if variants else raw_variant,
+        variants=variants,
+        role=role,
+        roles=roles,
+        format=fmt,
+        backend=backend,
+        root=root,
+        path=path,
+        bundle=bundle,
+        files=tuple(files),
+        license=dict(lic),
+        platforms=platforms,
+        min_ram_gb=float(raw.get("min_ram_gb") or 0),
+        recommended_ram_gb=float(raw.get("recommended_ram_gb") or 0),
+        description={"en": desc["en"], "de": desc["de"]},
+        requires=tuple(raw.get("requires") or ()),
+        provides=raw.get("provides"),
+        engine=dict(raw["engine"]) if isinstance(raw.get("engine"), dict) else None,
+        vision=bool(raw.get("vision")),
+        memory_bytes=memory,
+        source=dict(raw["source"]) if isinstance(raw.get("source"), dict) else None,
+        raw=raw,
+    )
+
+
+def parse(data: Any) -> Catalog:
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        raise CatalogError(f"catalog schema must be {SCHEMA}")
+    hosts = tuple(h for h in data.get("hosts") or [] if isinstance(h, str))
+    redirect_hosts = tuple(h for h in data.get("redirect_hosts") or [] if isinstance(h, str))
+    if not hosts:
+        raise CatalogError("catalog has no hosts")
+    entries = tuple(_entry(raw, hosts) for raw in data.get("models") or [])
+    ids = [e.id for e in entries]
+    if len(ids) != len(set(ids)):
+        raise CatalogError("duplicate ids")
+    provided = {e.provides for e in entries if e.provides}
+    for e in entries:
+        for req in e.requires:
+            if req not in provided:
+                raise CatalogError(f"{e.id}: nothing provides {req}")
+        if e.is_engine and not e.provides:
+            raise CatalogError(f"{e.id}: engine without provides")
+    # Two entries in one folder must not claim the same file
+    owners: dict[tuple[str, str, str], str] = {}
+    for e in entries:
+        for f in e.files:
+            key = (e.root, e.path, f.path)
+            if key in owners:
+                raise CatalogError(f"{e.id}: file {f.path} also belongs to {owners[key]}")
+            owners[key] = e.id
+    return Catalog(
+        schema=SCHEMA,
+        updated=str(data.get("updated") or ""),
+        hosts=hosts,
+        redirect_hosts=redirect_hosts,
+        entries=entries,
+    )
+
+
+_cache: dict[str, Catalog] = {}
+
+
+def load(path: Path | None = None) -> Catalog:
+    """The catalog (cached per path). Raises CatalogError if it is broken."""
+    p = Path(path or CATALOG_FILE)
+    key = str(p.resolve())
+    if key not in _cache:
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise CatalogError(f"catalog not readable: {exc}") from exc
+        _cache[key] = parse(data)
+    return _cache[key]
+
+
+# ---- hardware ----------------------------------------------------------------------
+def platform_key(hw: hardware.Hardware) -> str:
+    """"macos-arm64", "linux-x64", "windows-x64", ... (the catalog's `platforms`)."""
+    return f"{hw.os}-{hw.arch}"
+
+
+def entry_fit(entry: Entry, hw: hardware.Hardware) -> dict[str, Any] | None:
+    """hardware.model_fit for models; None for engines. Unsupported platform -> "unsupported"."""
+    if entry.is_engine:
+        return None if entry.supports(platform_key(hw)) else {"fit": "unsupported", "reason": "platform", "needed_bytes": 0}
+    if not entry.supports(platform_key(hw)):
+        reason = "mlx_needs_apple_silicon" if entry.format == "mlx" else "platform"
+        return {"fit": "unsupported", "reason": reason, "needed_bytes": hardware.needed_bytes(entry.runtime_bytes)}
+    return hardware.model_fit(entry.runtime_bytes, hw, "mlx" if entry.format == "mlx" else "gguf")
+
+
+def engine_for(cat: Catalog, capability: str, hw: hardware.Hardware) -> Entry | None:
+    """The engine entry that provides `capability` here (llama.cpp: the build for this GPU)."""
+    candidates = cat.providers(capability, platform_key(hw))
+    if not candidates:
+        return None
+    if capability == "engine:llamacpp":
+        build = hardware.llama_build(hw)
+        for e in candidates:
+            if (e.engine or {}).get("asset_suffix") == build.get("asset_suffix"):
+                return e
+        for e in candidates:
+            if (e.engine or {}).get("variant") == "cpu":
+                return e
+    return candidates[0]
+
+
+def _pick_chat(cat: Catalog, hw: hardware.Hardware, minimal: bool) -> Entry | None:
+    plat = platform_key(hw)
+    preferred = hardware.recommended_backend(hw)
+    options = [e for e in cat.entries if "chat" in e.roles and e.supports(plat)]
+    # A GGUF model needs a llama.cpp build for this platform
+    options = [e for e in options if all(engine_for(cat, r, hw) for r in e.requires)]
+    fits = {e.id: (entry_fit(e, hw) or {}).get("fit") for e in options}
+
+    def choose(pool: list[Entry]) -> Entry | None:
+        runs = [e for e in pool if fits[e.id] in GOOD_FITS]
+        if not runs:
+            return None
+        if minimal:
+            return min(runs, key=lambda e: e.runtime_bytes)
+        for level in ("good", "tight", "partial"):
+            level_pool = [e for e in runs if fits[e.id] == level]
+            if level_pool:
+                return max(level_pool, key=lambda e: e.runtime_bytes)
+        return min(runs, key=lambda e: e.runtime_bytes)  # CPU only: the smallest is the least slow
+
+    return choose([e for e in options if e.backend == preferred]) or choose(options)
+
+
+@dataclass
+class Selection:
+    preset: str
+    entries: list[Entry]
+    chat: str | None = None
+    image: str | None = None
+    extras: list[str] = field(default_factory=list)
+    engines: list[str] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)
+    unsupported: list[str] = field(default_factory=list)
+
+    @property
+    def ids(self) -> list[str]:
+        return [e.id for e in self.entries]
+
+    @property
+    def size(self) -> int:
+        return sum(e.size for e in self.entries)
+
+
+def _with_engines(cat: Catalog, chosen: list[Entry], hw: hardware.Hardware) -> tuple[list[Entry], list[str]]:
+    engines: list[Entry] = []
+    for e in chosen:
+        for req in e.requires:
+            eng = engine_for(cat, req, hw)
+            if eng is not None and eng not in engines and eng not in chosen:
+                engines.append(eng)
+    return engines + chosen, [e.id for e in engines]
+
+
+def recommend(cat: Catalog, hw: hardware.Hardware, preset: str = "recommended", extras: bool = True) -> Selection:
+    """What to install on this computer.
+
+    - "recommended": the best chat model that fits (preferring the fastest backend here:
+      MLX on Apple silicon, llama.cpp elsewhere), the image model if it fits and this
+      platform has an image engine, and (with `extras`) helper, dictation, knowledge and
+      upscaling where they run. Plus the engines these need.
+    - "minimal": the smallest chat model that runs here, and its engine. Nothing else.
+    - "none": nothing (runtime only; models later in the app).
+    """
+    if preset == "none":
+        return Selection(preset=preset, entries=[])
+    if preset not in ("recommended", "minimal"):
+        raise ValueError(f"unknown preset {preset!r}")
+    plat = platform_key(hw)
+    chosen: list[Entry] = []
+    chat = _pick_chat(cat, hw, minimal=preset == "minimal")
+    if chat is not None:
+        chosen.append(chat)
+    image_id = None
+    extra_ids: list[str] = []
+    if preset == "recommended":
+        for e in cat.entries:
+            if e.role == "image" and e.supports(plat) and all(engine_for(cat, r, hw) for r in e.requires):
+                if (entry_fit(e, hw) or {}).get("fit") in ("good", "tight"):
+                    chosen.append(e)
+                    image_id = image_id or e.id
+        if extras:
+            for e in cat.entries:
+                if e.role not in EXTRA_ROLES or e in chosen or not e.supports(plat):
+                    continue
+                if e.role == "upscale" and image_id is None:
+                    continue
+                if not all(engine_for(cat, r, hw) for r in e.requires):
+                    continue
+                if (entry_fit(e, hw) or {}).get("fit") in GOOD_FITS:
+                    chosen.append(e)
+                    extra_ids.append(e.id)
+    entries, engines = _with_engines(cat, chosen, hw)
+    return Selection(preset=preset, entries=entries, chat=chat.id if chat else None, image=image_id,
+                     extras=extra_ids, engines=engines)
+
+
+def select(cat: Catalog, hw: hardware.Hardware, spec: str, extras: bool = True) -> Selection:
+    """`setup.sh --models`: "recommended" | "minimal" | "none" | "all" | "id,id,...".
+
+    Explicit ids pull in the engines they need. Ids for another platform are reported in
+    `unsupported`, unknown ids in `unknown` (setup.sh stops on both).
+    """
+    spec = (spec or "recommended").strip()
+    if spec in ("recommended", "minimal", "none"):
+        return recommend(cat, hw, spec, extras=extras)
+    plat = platform_key(hw)
+    if spec == "all":
+        chosen = [e for e in cat.entries if e.supports(plat) and not e.is_engine
+                  and (extras or e.role not in EXTRA_ROLES)]
+        entries, engines = _with_engines(cat, chosen, hw)
+        return Selection(preset="all", entries=entries, engines=engines)
+    chosen, unknown, unsupported = [], [], []
+    for raw in spec.replace(" ", ",").split(","):
+        if not raw:
+            continue
+        e = cat.get(raw)
+        if e is None:
+            unknown.append(raw)
+        elif not e.supports(plat):
+            unsupported.append(raw)
+        elif e not in chosen:
+            chosen.append(e)
+    entries, engines = _with_engines(cat, chosen, hw)
+    return Selection(preset="ids", entries=entries, engines=engines, unknown=unknown, unsupported=unsupported)

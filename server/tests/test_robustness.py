@@ -1,4 +1,4 @@
-"""Robustheit: Stop beim Warten/Laden, Worker-Fehler, Blattzähler, Größenlimits."""
+"""Robustness: stop while waiting/loading, worker errors, sheet counter, size limits."""
 
 import asyncio
 import io
@@ -20,7 +20,7 @@ from test_jobs import make_manager, new_job
 pytestmark = pytest.mark.anyio
 
 
-# ---- Chat: Stop, solange die Antwort wartet oder lädt ----------------------
+# ---- Chat: stop while the answer waits or loads ----------------------
 
 def make_assistant(settings, fake_llm):
     settings.ensure_dirs()
@@ -55,17 +55,17 @@ async def test_stop_while_waiting_for_image_job_frees_chat(settings, fake_llm, l
     assert ev == "waiting" and data["holder"] == "bild"
 
     assert assistant.stop_chat(chat["id"]) is True
-    # sofort frei: neue Nachricht bekommt kein 409
+    # free at once: a new message gets no 409
     assert not assistant.is_generating(chat["id"])
     events = await drain(run)
     assert events[-1][0] == "done"
     assert events[-1][1]["stats"]["finish_reason"] == "stopped"
-    assert wb.waiting == 0 and wb.holder is image  # Warteplatz entfernt, Bildauftrag hält weiter
+    assert wb.waiting == 0 and wb.holder is image  # waiting slot removed, the image job keeps holding
 
     run2 = assistant.start_chat(chat["id"], "Zweiter Versuch", False)
     ev, _ = await next_event(run2)
     assert ev == "waiting"
-    wb.release()  # Bildauftrag fertig
+    wb.release()  # image job done
     events2 = await drain(run2)
     assert events2[-1][0] == "done"
     assert events2[-1][1]["message"]["content"] == "Hallo Welt!"
@@ -86,7 +86,7 @@ async def test_stop_while_loading_skips_generation_and_keeps_lock_until_loaded(s
     events = await drain(run)
     assert [e for e, _ in events] == ["done"]
     assert events[0][1]["stats"]["finish_reason"] == "stopped"
-    # Laden läuft im Thread weiter, die Werkbank bleibt bis dahin belegt
+    # loading continues in the thread, the workbench stays taken until then
     assert wb.state == "text"
     fake_llm.load_gate.set()
     for _ in range(200):
@@ -111,14 +111,14 @@ async def test_stop_while_generating_keeps_run_until_saved(settings, fake_llm):
         if ev == "token":
             break
     assert assistant.stop_chat(chat["id"]) is True
-    # während der Generierung bleibt der Lauf registriert, bis gespeichert ist
+    # during generation the run stays registered until it is saved
     assert assistant.is_generating(chat["id"])
     events = await drain(run)
     assert events[-1][0] == "done" and events[-1][1]["message"]["stopped"] is True
     assert not assistant.is_generating(chat["id"])
 
 
-# ---- Bild-Worker stirbt nicht --------------------------------------------
+# ---- The image worker does not die --------------------------------------------
 
 async def test_timing_write_error_does_not_lose_image(settings, fake_llm, fake_engine):
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
@@ -190,15 +190,15 @@ async def test_unwritable_jobs_file_still_publishes_events(settings, fake_llm, f
     assert states[-1] == "fertig"
 
 
-# ---- Blattnummern nie wiederverwenden ------------------------------------
+# ---- Never reuse sheet numbers ------------------------------------
 
 async def test_sheet_counter_survives_corrupt_jobs_file(settings, fake_llm, fake_engine):
     settings.ensure_dirs()
     store = ImageStore(settings.bilder_dir, settings.bilder_trash_dir)
     store.save(PNG, {"prompt": "p", "seed": 1, "preset": "entwurf", "width": 1216, "height": 896}, "B-0007")
     old = store.save(PNG, {"prompt": "p", "seed": 2, "preset": "entwurf", "width": 1216, "height": 896}, "B-0011")
-    store.delete(old["id"])  # liegt im Papierkorb, Nummer bleibt vergeben
-    settings.jobs_file.write_text("")  # z. B. nach Stromausfall
+    store.delete(old["id"])  # lies in the Trash, the number stays taken
+    settings.jobs_file.write_text("")  # e.g. after a power loss
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
     assert new_job(mgr)["sheet"] == "B-0012"
     backups = list(settings.daten_dir.glob("jobs.json.defekt-*"))
@@ -214,7 +214,7 @@ async def test_sheet_counter_without_jobs_file_uses_images(settings, fake_llm, f
     assert json.loads(settings.jobs_file.read_text())["next_sheet"] == 44
 
 
-# ---- Größenlimit ------------------------------------------------------------
+# ---- Size limit ------------------------------------------------------------
 
 def test_body_is_limited_before_parsing(client):
     r = client.post("/api/prompt-helper", content=b'{"idea": "' + b"A" * 600_000 + b'"}',
@@ -230,7 +230,7 @@ def test_body_is_limited_before_parsing(client):
 
     r = client.post("/api/prompt-helper", content=chunks(), headers={"content-type": "application/json"})
     assert r.status_code == 413
-    # danach geht es normal weiter
+    # afterwards it continues normally
     assert client.post("/api/chats", json={}).status_code == 201
 
 
@@ -256,14 +256,14 @@ def test_large_chat_message_within_limit_is_accepted(client):
 
 @pytest.fixture
 def quiet_main(monkeypatch):
-    """main() ohne globale Nebenwirkungen: keine Log-Handler, kein SIGHUP-Handler, Sperre wieder frei."""
+    """main() without global side effects: no log handlers, no SIGHUP handler, lock free again."""
     import os
 
     import studio_server
-    from studio_server import protokoll
+    from studio_server import logs
 
-    monkeypatch.setattr(protokoll, "setup_logging", lambda _d: None)
-    monkeypatch.setattr(protokoll, "reattach_uvicorn", lambda: None)
+    monkeypatch.setattr(logs, "setup_logging", lambda _d: None)
+    monkeypatch.setattr(logs, "reattach_uvicorn", lambda: None)
     monkeypatch.setattr(studio_server, "_hangup_as_terminate", lambda: None)
     yield studio_server
     if studio_server._INSTANCE_LOCK is not None:
@@ -294,7 +294,7 @@ def test_server_binds_loopback_only_and_ignores_forwarded_headers(monkeypatch, t
     hosts = {addr[0] for addr in captured["sockets"]}
     assert hosts and hosts <= {"127.0.0.1", "::1"}
     assert "127.0.0.1" in hosts
-    # Port 0 (Test): die Host-Prüfung kennt den tatsächlich vergebenen Port
+    # port 0 (test): the host check knows the port actually assigned
     assert captured["config"].port == captured["sockets"][0][1] != 0
 
 
@@ -304,7 +304,7 @@ def test_server_refuses_non_loopback_host(monkeypatch, tmp_path, host, quiet_mai
 
     import studio_server
 
-    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: pytest.fail("darf nicht starten"))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: pytest.fail("must not start"))
     monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "studio"))
     monkeypatch.setenv("STUDIO_HOST", host)
     with pytest.raises(SystemExit) as exc:
@@ -319,7 +319,7 @@ def test_forwarded_for_header_is_not_trusted(make_app):
     assert r.status_code == 421
 
 
-# ---- Vorschaubilder --------------------------------------------------------
+# ---- Thumbnails --------------------------------------------------------
 
 def real_png(w=1216, h=896) -> bytes:
     from PIL import Image
@@ -343,7 +343,7 @@ def test_thumbnail_is_small_webp_and_cached(client, settings):
         assert max(t.size) == 512
     cached = settings.vorschau_dir / f"{img['id']}.webp"
     assert cached.is_file()
-    # Löschen entfernt auch die Vorschau
+    # deleting removes the preview too
     assert client.delete(f"/api/images/{img['id']}").status_code == 204
     assert not cached.exists()
     assert client.get(listed["thumb_url"]).status_code == 404

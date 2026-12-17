@@ -1,4 +1,4 @@
-"""Nur auf diesem Mac: Host-/Origin-Prüfung, Sicherheits-Header, Offline, Integrität, Netz-Selbsttest."""
+"""Only on this Mac: host/origin check, security headers, offline, integrity, network self-test."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def local(app, host: str = "localhost:8790", client=("127.0.0.1", 50000)) -> Tes
     return TestClient(app, base_url=f"http://{host}", client=client)
 
 
-# ---- Host und Client --------------------------------------------------------
+# ---- Host and client --------------------------------------------------------
 
 @pytest.mark.parametrize("host", ["localhost:8790", "127.0.0.1:8790", "[::1]:8790", "LOCALHOST:8790"])
 def test_local_hosts_are_allowed(make_app, host):
@@ -46,7 +46,7 @@ def test_dns_rebinding_and_foreign_hosts_are_blocked(make_app, host):
         r = c.get("/api/status")
         assert r.status_code == 421
         assert "nur unter http://localhost:8790" in r.json()["detail"]
-        # auch Medien und die Oberfläche
+        # media and the interface too
         assert c.get("/media/x.png").status_code == 421
         page = c.get("/")
         assert page.status_code == 421 and page.headers["content-type"].startswith("text/plain")
@@ -61,7 +61,7 @@ def test_non_loopback_client_is_blocked(make_app):
     with local(make_app(), client=("192.168.1.50", 50000)) as c:
         r = c.get("/api/status")
     assert r.status_code == 403
-    assert r.json()["detail"] == "Cloudfree Studio ist nur auf diesem Mac erreichbar."
+    assert r.json()["detail"] == "Cloudfree Studio ist nur auf diesem Computer erreichbar."
 
 
 @pytest.mark.parametrize("value,ok", [("127.0.0.1", True), ("::1", True), ("[::1]", True), ("localhost", True),
@@ -81,7 +81,7 @@ def test_default_bind_is_loopback(monkeypatch, tmp_path):
     assert load_settings(home=tmp_path).host == "127.0.0.1"
 
 
-# ---- Origin und Sec-Fetch-Site ------------------------------------------------
+# ---- Origin and Sec-Fetch-Site ------------------------------------------------
 
 def test_origin_check_on_state_changes(client):
     bad = ["http://evil.example", "null", "http://localhost:3000", "https://localhost:8790",
@@ -91,9 +91,9 @@ def test_origin_check_on_state_changes(client):
         assert r.status_code == 403, origin
         assert r.json()["detail"] == "Anfrage von fremder Herkunft abgelehnt."
     assert client.post("/api/chats", json={}, headers={"Origin": "http://localhost:8790"}).status_code == 201
-    # ohne Origin und ohne Sec-Fetch-Site (z. B. curl auf dem Mac) erlaubt
+    # allowed without Origin and without Sec-Fetch-Site (e.g. curl on the Mac)
     assert client.post("/api/chats", json={}).status_code == 201
-    # DELETE und PATCH ebenso
+    # DELETE and PATCH likewise
     chat = client.post("/api/chats", json={}).json()
     assert client.delete(f"/api/chats/{chat['id']}", headers={"Origin": "http://evil.example"}).status_code == 403
     assert client.patch(f"/api/chats/{chat['id']}", json={"title": "x"},
@@ -117,7 +117,7 @@ def test_foreign_sites_cannot_read_or_embed(client, settings, site):
     assert client.get("/api/status", headers={"Sec-Fetch-Site": site, "Sec-Fetch-Mode": "cors"}).status_code == 403
     r = client.post("/api/chats", json={}, headers={"Sec-Fetch-Site": site})
     assert r.status_code == 403
-    # Eine Seite einbetten (iframe) oder per Skript laden geht auch nicht
+    # Embedding a page (iframe) or loading it by script does not work either
     assert client.get("/", headers={"Sec-Fetch-Site": site, "Sec-Fetch-Mode": "navigate",
                                     "Sec-Fetch-Dest": "iframe"}).status_code == 403
 
@@ -125,8 +125,8 @@ def test_foreign_sites_cannot_read_or_embed(client, settings, site):
 def test_top_level_navigation_from_elsewhere_shows_the_app(client):
     r = client.get("/bild", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate",
                                      "Sec-Fetch-Dest": "document"})
-    assert r.status_code in (200, 503)  # 503: Oberfläche im Test nicht gebaut
-    # aber nicht auf die API
+    assert r.status_code in (200, 503)  # 503: the interface is not built in the test
+    # but not on the API
     r = client.get("/api/status", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate",
                                            "Sec-Fetch-Dest": "document"})
     assert r.status_code == 403
@@ -167,7 +167,7 @@ def test_security_headers_on_every_response(client, settings):
         _assert_security_headers(r)
 
 
-# ---- Kein Login mehr --------------------------------------------------------------
+# ---- No login any more --------------------------------------------------------------
 
 def test_no_login_no_cookie_no_secret_files(client, settings):
     for path in ("/api/session",):
@@ -263,7 +263,7 @@ async def test_engine_refuses_to_start_a_networked_command(settings, fake_engine
     assert fake_engine.calls == []
 
 
-# ---- Integrität der Engine ------------------------------------------------------------
+# ---- Engine integrity ------------------------------------------------------------
 
 def test_engine_sha256_matches(settings, fake_engine):
     expected = hashlib.sha256(fake_engine.binary.read_bytes()).hexdigest()
@@ -307,7 +307,7 @@ def test_default_engine_hash_is_the_checked_release():
     assert len(engine_mod.ENGINE_SHA256) == 64
 
 
-# ---- Modell-Manifest -------------------------------------------------------------------
+# ---- Model manifest -------------------------------------------------------------------
 
 def _manifest(tmp_path, pause=lambda: False):
     models = tmp_path / "modelle"
@@ -315,8 +315,8 @@ def _manifest(tmp_path, pause=lambda: False):
     (models / "Qwen" / ".cache").mkdir(parents=True)
     (models / "drawthings" / "a.ckpt").write_bytes(b"A" * 1000)
     (models / "Qwen" / "model.safetensors").write_bytes(b"B" * 2000)
-    (models / "Qwen" / "config.json").write_text("{}")  # keine Gewichte: nicht im Manifest
-    (models / "Qwen" / ".cache" / "x.safetensors").write_bytes(b"C")  # versteckt: übersprungen
+    (models / "Qwen" / "config.json").write_text("{}")  # no weights: not in the manifest
+    (models / "Qwen" / ".cache" / "x.safetensors").write_bytes(b"C")  # hidden: skipped
     m = ModelManifest(tmp_path / "daten" / "modell-manifest.json", [models / "drawthings", models],
                       base=tmp_path, should_pause=pause)
     return m, models
@@ -353,7 +353,7 @@ async def test_manifest_detects_changes(tmp_path):
     m, models = _manifest(tmp_path)
     m.quick_check()
     await _drain(m)
-    # gleiche Größe, anderer Inhalt
+    # same size, different content
     f = models / "drawthings" / "a.ckpt"
     f.write_bytes(b"X" * 1000)
     os.utime(f, ns=(time.time_ns(), time.time_ns() + 5_000_000_000))
@@ -372,7 +372,7 @@ async def test_manifest_detects_changes(tmp_path):
     m3.quick_check()
     assert {"file": "modelle/Qwen/model.safetensors", "problem": "fehlt"} in m3.view()["problems"]
 
-    # Stand übernehmen: Befunde weg, neu erfasst
+    # accept the current state: findings gone, recorded again
     m3.accept_current()
     await _drain(m3)
     assert m3.view()["state"] == "ok" and m3.view()["files"] == 1
@@ -394,7 +394,7 @@ async def test_manifest_pauses_while_workbench_is_busy(tmp_path):
     m.quick_check()
     task = asyncio.create_task(m.run())
     await asyncio.sleep(0.2)
-    assert m.view()["files"] == 0  # nichts gehasht, solange die Werkbank belegt ist
+    assert m.view()["files"] == 0  # nothing hashed while the workbench is taken
     busy["on"] = False
     for _ in range(300):
         await asyncio.sleep(0.01)
@@ -436,7 +436,7 @@ def test_security_api(client):
     assert client.get("/api/status").json()["security"]["integrity"]["models"]["files"] == 4  # Fake-Modelle
 
 
-# ---- Netzwerk-Selbsttest ------------------------------------------------------------
+# ---- Network self-test ------------------------------------------------------------
 
 LSOF_SAMPLE = """p4242
 cpython3.13
@@ -515,7 +515,7 @@ async def test_netwatch_checks_during_render_and_chat(tmp_path):
     holder["kind"] = "text"
     answers["text"] = [Socket(100, "python3.13", "TCP", "10.0.0.5:50000->140.82.112.3:443", "ESTABLISHED")]
     await nw.step()
-    assert seen[-1] == [100]  # beim Chat nur der eigene Prozess
+    assert seen[-1] == [100]  # for the chat only the own process
     holder["kind"] = None
     await nw.step()
     view = nw.view()
@@ -531,7 +531,7 @@ def test_netwatch_without_lsof_reports_unavailable():
 
 
 def test_real_lsof_sees_no_external_sockets_in_this_process():
-    """Echte Probe auf den Testprozess: keine Verbindungen nach außen."""
+    """A real probe on the test process: no connections to the outside."""
     from studio_server.netwatch import lsof_available, lsof_sampler
 
     if not lsof_available():

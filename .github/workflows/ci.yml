@@ -50,15 +50,107 @@ jobs:
             web/tools/eslint/package-lock.json
       - run: npm ci --no-fund --no-audit
       - run: npm ci --no-fund --no-audit --prefix tools/eslint
-      - run: npx tsc --noEmit -p .
+      - run: npx tsc -b --noEmit
       - run: npm run lint
       - run: npx vitest run
       - run: npm run build
 
   mac-app:
-    name: Mac-App (swiftc)
+    name: Mac app (swiftc)
     runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: ./mac-app/build.sh
+
+  llama-cpp-macos:
+    # The macOS arm64 llama.cpp build from the catalog, installed exactly as the app and
+    # setup.sh do it (download, sha256, safe unpack, engine/llama.cpp/current). Checks the
+    # archive layout, the dylib paths and that the Metal build starts. No model is loaded.
+    # This runs here so that no developer Mac has to install llama.cpp to prove it.
+    name: llama.cpp build (macOS arm64, from the catalog)
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Install llama.cpp-macos-arm64 through the catalog and start llama-server --version
+        run: |
+          set -euo pipefail
+          export STUDIO_HOME="$RUNNER_TEMP/studio-home"
+          uv run python -m studio_server.model_setup --models llama.cpp-macos-arm64
+          uv run python -m studio_server.model_setup --models llama.cpp-macos-arm64 --verify
+          server="$(uv run python -c "from pathlib import Path; import os; from studio_server.llm_llamacpp import find_llama_server; p = find_llama_server(Path(os.environ['STUDIO_HOME']) / 'engine'); assert p and p.is_file(), p; print(p)")"
+          echo "llama-server: $server"
+          "$server" --version
+          otool -L "$server" | head -n 20
+
+  llama-cpp:
+    # The llama.cpp chat backend against the real llama-server (official release build)
+    # and a tiny GGUF model, on Linux. Both downloads are pinned and sha256-checked; the
+    # model runs on the CPU. Locally these tests are skipped (no downloads on dev machines),
+    # the fake-server tests in tests/test_llamacpp.py cover the same paths there.
+    name: llama.cpp integration (Linux, real llama-server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # llama.cpp v1.2.0 = build b13368 (2026-12-16); digest from the GitHub release API
+      LLAMA_BUILD: b13368
+      LLAMA_ASSET: llama-b13368-bin-ubuntu-x64.tar.gz
+      LLAMA_SHA256: 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83
+      # Qwen3-0.6B Q2_K (296 MB, Apache-2.0), pinned to a revision; LFS sha256 from the HF API
+      GGUF_URL: https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q2_K.gguf
+      GGUF_FILE: Qwen3-0.6B-Q2_K.gguf
+      GGUF_SHA256: 26d035ea15c4a2853e8d20ffc56a76f6164e17dbb6c9e532c5766700c404519d
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Cache downloads (keyed by checksum)
+        uses: actions/cache@v4
+        with:
+          path: ~/llama-downloads
+          key: llama-${{ env.LLAMA_SHA256 }}-gguf-${{ env.GGUF_SHA256 }}
+      - name: Download and verify llama.cpp and the test model
+        run: |
+          set -euo pipefail
+          mkdir -p ~/llama-downloads
+          cd ~/llama-downloads
+          [ -f "$LLAMA_ASSET" ] || curl -fsSL --retry 3 -o "$LLAMA_ASSET" \
+            "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_BUILD/$LLAMA_ASSET"
+          [ -f "$GGUF_FILE" ] || curl -fsSL --retry 3 -o "$GGUF_FILE" "$GGUF_URL"
+          echo "$LLAMA_SHA256  $LLAMA_ASSET" | sha256sum -c -
+          echo "$GGUF_SHA256  $GGUF_FILE" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/llama"
+          tar -xzf "$LLAMA_ASSET" -C "$RUNNER_TEMP/llama"
+          server="$(find "$RUNNER_TEMP/llama" -type f -name llama-server | head -n 1)"
+          test -x "$server"
+          "$server" --version || true
+          echo "STUDIO_TEST_LLAMA_SERVER=$server" >> "$GITHUB_ENV"
+          echo "STUDIO_TEST_GGUF=$HOME/llama-downloads/$GGUF_FILE" >> "$GITHUB_ENV"
+      - run: uv sync --frozen
+      - name: llama.cpp backend tests (fake server and real llama-server)
+        run: uv run pytest -q -rs -s tests/test_llamacpp_real.py tests/test_llamacpp.py -k "not hardware_endpoint"
+      - name: Model catalog on Linux (setup's code path, real llama.cpp archive from the catalog)
+        # Installs the catalog's CPU build with the same downloader as the app (Range, sha256,
+        # safe unpack, engine/llama.cpp/current) into a throwaway STUDIO_HOME and checks that
+        # the chat backend finds llama-server there. No model is downloaded here.
+        run: |
+          set -euo pipefail
+          export STUDIO_HOME="$RUNNER_TEMP/studio-home"
+          uv run python -m studio_server.model_setup --list
+          uv run python -m studio_server.model_setup --models minimal --plan
+          uv run python -m studio_server.model_setup --models llama.cpp-linux-x64-cpu
+          uv run python -m studio_server.model_setup --models llama.cpp-linux-x64-cpu --verify
+          uv run python -c "from pathlib import Path; from studio_server.llm_llamacpp import find_llama_server; import os; p = find_llama_server(Path(os.environ['STUDIO_HOME']) / 'engine'); print(p); assert p and p.is_file()"
+          test -d "$STUDIO_HOME/models" && test ! -e "$STUDIO_HOME/modelle"

@@ -1,0 +1,1325 @@
+{
+  "schema": 1,
+  "updated": "2026-12-17",
+  "hosts": [
+    "huggingface.co",
+    "github.com",
+    "static.libnnc.org"
+  ],
+  "redirect_hosts": [
+    ".hf.co",
+    ".huggingface.co",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com"
+  ],
+  "models": [
+    {
+      "id": "qwen3.6-35b-a3b-mlx",
+      "name": "Qwen3.6 35B-A3B",
+      "variant": "MLX 4-bit",
+      "role": "chat",
+      "format": "mlx",
+      "backend": "mlx",
+      "root": "models",
+      "path": "Qwen3.6-35B-A3B-4bit",
+      "bundle": "core",
+      "vision": true,
+      "source": {
+        "repo": "mlx-community/Qwen3.6-35B-A3B-4bit",
+        "revision": "38740b847e4cb78f352aba30aa41c76e08e6eb46"
+      },
+      "files": [
+        {
+          "path": "chat_template.jinja",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/chat_template.jinja",
+          "size": 7764,
+          "sha256": "e84f32a23fdda27689f868aa4a1a5621f41133e51a48d7f3efcbea2839574259"
+        },
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/config.json",
+          "size": 23591,
+          "sha256": "a822a9e48b0aafbe3144ec37d4fb067e178ed96615ce6e4420b3149893cc5767"
+        },
+        {
+          "path": "configuration.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/configuration.json",
+          "size": 58,
+          "sha256": "c1b09db419119513247e9b8b912c4b9897106c9b20c6cada7e107d993c5435eb"
+        },
+        {
+          "path": "generation_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/generation_config.json",
+          "size": 202,
+          "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+        },
+        {
+          "path": "model-00001-of-00004.safetensors",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/model-00001-of-00004.safetensors",
+          "size": 5288196018,
+          "sha256": "09f3e6ecb0b7af6e6a38bc8169a134c821b0924c2679b2bb8f4426ad38d032b8"
+        },
+        {
+          "path": "model-00002-of-00004.safetensors",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/model-00002-of-00004.safetensors",
+          "size": 5368472749,
+          "sha256": "31dcdb1c49eebdb1505bd14e3cb33f9cf900bd2546b638f2464694ae763a033f"
+        },
+        {
+          "path": "model-00003-of-00004.safetensors",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/model-00003-of-00004.safetensors",
+          "size": 5368324139,
+          "sha256": "3e66de06a1f03dade16a612a368cfce4a4c9caa4efd7d28185454384082cec03"
+        },
+        {
+          "path": "model-00004-of-00004.safetensors",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/model-00004-of-00004.safetensors",
+          "size": 4377211365,
+          "sha256": "a5d0cf03519c26f8b506df6b0ba60526e5c08c8cea22d0c21ce92950e58a5422"
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/model.safetensors.index.json",
+          "size": 215755,
+          "sha256": "0b28df60e33753a14e816d3b31577ae2c93884c58430a4a6de6ae9ea483842ea"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/preprocessor_config.json",
+          "size": 390,
+          "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+        },
+        {
+          "path": "processor_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/processor_config.json",
+          "size": 1312,
+          "sha256": "51c5f33646392e0bf1ed3e96be02504da47406c21c6cb86925d8908d1a6c4da7"
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/tokenizer.json",
+          "size": 19989343,
+          "sha256": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/tokenizer_config.json",
+          "size": 1139,
+          "sha256": "e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182"
+        },
+        {
+          "path": "video_preprocessor_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/video_preprocessor_config.json",
+          "size": 385,
+          "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"
+        },
+        {
+          "path": "vocab.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/resolve/38740b847e4cb78f352aba30aa41c76e08e6eb46/vocab.json",
+          "size": 6722759,
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 48,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "The main chat model: strong answers, reasoning, images in the chat. Fastest on Apple silicon.",
+        "de": "Das Haupt-Chatmodell: starke Antworten, Nachdenken, Bilder im Chat. Am schnellsten auf Apple silicon."
+      },
+      "roles": [
+        "chat"
+      ],
+      "requires": [],
+      "required": true
+    },
+    {
+      "id": "qwen-image-2.1",
+      "name": "Qwen Image 2.1",
+      "variant": {"en": "draft + final, 8-bit", "de": "Entwurf + Final, 8-bit"},
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "drawthings",
+      "bundle": "core",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "files": [
+        {
+          "path": "qwen_image_2.1_turbo_i8x.ckpt",
+          "url": "https://static.libnnc.org/qwen_image_2.1_turbo_i8x.ckpt",
+          "size": 7174447104,
+          "sha256": "4957916ad1667db7a8fed7c9481fe39c17f4f6e8ffaba31fcf4c55e503f684d3"
+        },
+        {
+          "path": "qwen_image_2.1_i8x.ckpt",
+          "url": "https://static.libnnc.org/qwen_image_2.1_i8x.ckpt",
+          "size": 7174447104,
+          "sha256": "28a7b9509a9d136fa61b94a4fbe5c042eecac3141d3d0cb9d049a777b82d4b70"
+        },
+        {
+          "path": "qwen_3_vl_8b_instruct_i8x.ckpt",
+          "url": "https://static.libnnc.org/qwen_3_vl_8b_instruct_i8x.ckpt",
+          "size": 8778221824,
+          "sha256": "1eaaa773bbcaa47bebd1ad21e8281d4eb44186f26c8e9b895dfe94f041227558"
+        },
+        {
+          "path": "qwen_image_2.1_vae_f16.ckpt",
+          "url": "https://static.libnnc.org/qwen_image_2.1_vae_f16.ckpt",
+          "size": 662470656,
+          "sha256": "d14e579a446b7a2d08284987e10f9283d7b424cf208a7ed01019ce03148db332"
+        }
+      ],
+      "memory_bytes": 16615139584,
+      "license": {
+        "id": "qwen-research",
+        "name": "Qwen Research License",
+        "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
+        "requires_acceptance": true
+      },
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 32,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "Image generation and editing: a fast draft model and a detailed final model, with its text encoder (Qwen3-VL 8B, Apache-2.0) and VAE.",
+        "de": "Bilder erzeugen und bearbeiten: ein schnelles Entwurfsmodell und ein detailliertes Endmodell, mit Text-Encoder (Qwen3-VL 8B, Apache-2.0) und VAE."
+      },
+      "roles": [
+        "image"
+      ],
+      "vision": false,
+      "required": true
+    },
+    {
+      "id": "drawthings-engine",
+      "name": "Draw Things engine",
+      "variant": "v26.1128.0",
+      "role": "engine",
+      "format": "binary",
+      "backend": "drawthings",
+      "root": "engine",
+      "path": "v26.1128.0",
+      "bundle": "core",
+      "provides": "engine:drawthings",
+      "engine": {
+        "kind": "drawthings",
+        "version": "v26.1128.0"
+      },
+      "files": [
+        {
+          "path": "draw-things-cli",
+          "url": "https://github.com/drawthingsai/draw-things-community/releases/download/v26.1128.0/draw-things-cli",
+          "size": 294499360,
+          "sha256": "6e29cdde08ccd07d29b429caf09d5178a5b3d4db30253a680c74ba95f76cc2b3",
+          "executable": true
+        }
+      ],
+      "license": {
+        "id": "gpl-3.0",
+        "name": "GNU General Public License v3.0",
+        "url": "https://github.com/drawthingsai/draw-things-community",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "The image engine (draw-things-cli). Runs offline as a separate program.",
+        "de": "Die Bild-Engine (draw-things-cli). Läuft offline als eigenes Programm."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": true
+    },
+    {
+      "id": "qwen3.5-4b-mlx",
+      "name": "Qwen3.5 4B",
+      "variant": "MLX 4-bit",
+      "role": "helper",
+      "roles": [
+        "helper",
+        "chat"
+      ],
+      "format": "mlx",
+      "backend": "mlx",
+      "root": "models",
+      "path": "Qwen3.5-4B-4bit",
+      "bundle": "extra",
+      "vision": true,
+      "source": {
+        "repo": "mlx-community/Qwen3.5-4B-4bit",
+        "revision": "0e7ffd5c629ef7719d4cbc04069232580bfa9d9c"
+      },
+      "files": [
+        {
+          "path": "chat_template.jinja",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/chat_template.jinja",
+          "size": 7756,
+          "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+        },
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/config.json",
+          "size": 3366,
+          "sha256": "f3efc81b2ea8d96a45301037d3ccccbcccdef44a961845c87f286aaddbc6eaaa"
+        },
+        {
+          "path": "model.safetensors",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/model.safetensors",
+          "size": 3034300695,
+          "sha256": "5fb9acd0246866381cf8c5c354c6db1019f6498eec4ccb4f5edcc71ffeacb2db"
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/model.safetensors.index.json",
+          "size": 101944,
+          "sha256": "52e534c41f7b97708329c85f762e5882bf48bd5955a422c6ae74eba321e6048a"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/preprocessor_config.json",
+          "size": 390,
+          "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+        },
+        {
+          "path": "processor_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/processor_config.json",
+          "size": 1300,
+          "sha256": "14932921ca485d458a04dafd8069fbb0a4505622a48208d19ed247115801385b"
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/tokenizer.json",
+          "size": 19989343,
+          "sha256": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/tokenizer_config.json",
+          "size": 1139,
+          "sha256": "e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182"
+        },
+        {
+          "path": "video_preprocessor_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/video_preprocessor_config.json",
+          "size": 385,
+          "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"
+        },
+        {
+          "path": "vocab.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3.5-4B-4bit/resolve/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c/vocab.json",
+          "size": 6722759,
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "Small helper model: chat titles, the prompt helper and image descriptions. Can also be the chat model on Macs with little memory.",
+        "de": "Kleines Hilfsmodell: Chat-Titel, Prompt-Helfer und Bildbeschreibungen. Kann auf Macs mit wenig Speicher auch das Chatmodell sein."
+      },
+      "requires": [],
+      "required": false
+    },
+    {
+      "id": "whisper-large-v3-turbo-mlx",
+      "name": "Whisper large-v3-turbo",
+      "variant": "MLX q4",
+      "role": "dictation",
+      "format": "mlx",
+      "backend": "mlx",
+      "root": "models",
+      "path": "whisper-large-v3-turbo-q4",
+      "bundle": "extra",
+      "source": {
+        "repo": "mlx-community/whisper-large-v3-turbo-q4",
+        "revision": "660c343bbf4e52ac257f0b7d952e5388e6f93bef"
+      },
+      "files": [
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/mlx-community/whisper-large-v3-turbo-q4/resolve/660c343bbf4e52ac257f0b7d952e5388e6f93bef/config.json",
+          "size": 341,
+          "sha256": "538e24557b8f9bc504700add5e7bbe32087c2353001ff563e64772ad4398671a"
+        },
+        {
+          "path": "weights.npz",
+          "url": "https://huggingface.co/mlx-community/whisper-large-v3-turbo-q4/resolve/660c343bbf4e52ac257f0b7d952e5388e6f93bef/weights.npz",
+          "size": 463664664,
+          "sha256": "862bbc832b05f3f4ec19dd632b701d61a6d3f5c7906360a10d72a79870642a80"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "Dictation: speak instead of typing.",
+        "de": "Diktat: sprechen statt tippen."
+      },
+      "roles": [
+        "dictation"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "qwen3-embedding-0.6b-mlx",
+      "name": "Qwen3 Embedding 0.6B",
+      "variant": "MLX 8-bit",
+      "role": "embedding",
+      "format": "mlx",
+      "backend": "mlx",
+      "root": "models",
+      "path": "Qwen3-Embedding-0.6B-8bit",
+      "bundle": "extra",
+      "source": {
+        "repo": "mlx-community/Qwen3-Embedding-0.6B-8bit",
+        "revision": "407ad2329cd30702720aafe83f74a1ba30fdfbca"
+      },
+      "files": [
+        {
+          "path": "added_tokens.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/added_tokens.json",
+          "size": 707,
+          "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+        },
+        {
+          "path": "chat_template.jinja",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/chat_template.jinja",
+          "size": 4116,
+          "sha256": "87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5"
+        },
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/config.json",
+          "size": 857,
+          "sha256": "65fb46306262bac47c6a89e5ad8a766c3d40d559057c1931e9c10976266a4fc7"
+        },
+        {
+          "path": "config_sentence_transformers.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/config_sentence_transformers.json",
+          "size": 215,
+          "sha256": "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"
+        },
+        {
+          "path": "generation_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/generation_config.json",
+          "size": 117,
+          "sha256": "28396d421a2108acce96383f6a7de78008f7f1b17f807958f3c14c51dbfb65fb"
+        },
+        {
+          "path": "merges.txt",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/merges.txt",
+          "size": 1671853,
+          "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+        },
+        {
+          "path": "model.safetensors",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/model.safetensors",
+          "size": 633152041,
+          "sha256": "fe956e8d346b4f08215a3cfc48a874354f900c20a59e965b75df0d9d77c54b28"
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/model.safetensors.index.json",
+          "size": 49731,
+          "sha256": "d387721e7d2dd44152b7dc9fcea8d5647e2692e1c064949c000fabad3292d1d1"
+        },
+        {
+          "path": "modules.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/modules.json",
+          "size": 349,
+          "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/special_tokens_map.json",
+          "size": 613,
+          "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/tokenizer.json",
+          "size": 11423705,
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/tokenizer_config.json",
+          "size": 5404,
+          "sha256": "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0"
+        },
+        {
+          "path": "vocab.json",
+          "url": "https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit/resolve/407ad2329cd30702720aafe83f74a1ba30fdfbca/vocab.json",
+          "size": 2776833,
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "Knowledge: searches your folders and documents by meaning.",
+        "de": "Wissen: durchsucht deine Ordner und Dokumente nach Bedeutung."
+      },
+      "roles": [
+        "embedding"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "realesrgan",
+      "name": "Real-ESRGAN",
+      "variant": {"en": "2x and 4x", "de": "2x und 4x"},
+      "role": "upscale",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "drawthings",
+      "bundle": "extra",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "files": [
+        {
+          "path": "realesrgan_x2plus_f16.ckpt",
+          "url": "https://static.libnnc.org/realesrgan_x2plus_f16.ckpt",
+          "size": 33710080,
+          "sha256": "98ce77870b5ca059ec004fe8572182dc67ac8d6a2bba8a938df0ba44fbaccc66"
+        },
+        {
+          "path": "realesrgan_x4plus_f16.ckpt",
+          "url": "https://static.libnnc.org/realesrgan_x4plus_f16.ckpt",
+          "size": 33697792,
+          "sha256": "3db00086d999e590e313dbf45f0701cdf0e3bca3a66a201a3078423501cb58fd"
+        }
+      ],
+      "license": {
+        "id": "bsd-3-clause",
+        "name": "BSD 3-Clause License",
+        "url": "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "Upscaling: enlarges images 2x or 4x.",
+        "de": "Hochskalieren: vergrößert Bilder auf das 2- oder 4-Fache."
+      },
+      "roles": [
+        "upscale"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "qwen3.5-2b-gguf",
+      "name": "Qwen3.5 2B",
+      "variant": "GGUF Q4_K_M",
+      "role": "chat",
+      "format": "gguf",
+      "backend": "llamacpp",
+      "root": "models",
+      "path": "Qwen3.5-2B-GGUF",
+      "bundle": "optional",
+      "vision": false,
+      "requires": [
+        "engine:llamacpp"
+      ],
+      "source": {
+        "repo": "unsloth/Qwen3.5-2B-GGUF",
+        "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae"
+      },
+      "files": [
+        {
+          "path": "Qwen3.5-2B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
+          "size": 1280835840,
+          "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 4,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64",
+        "windows-x64",
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "Very small chat model for computers with little memory. Quick, but simple answers.",
+        "de": "Sehr kleines Chatmodell für Rechner mit wenig Speicher. Schnell, aber einfache Antworten."
+      },
+      "roles": [
+        "chat"
+      ],
+      "required": false
+    },
+    {
+      "id": "qwen3.5-4b-gguf",
+      "name": "Qwen3.5 4B",
+      "variant": "GGUF Q4_K_M",
+      "role": "chat",
+      "format": "gguf",
+      "backend": "llamacpp",
+      "root": "models",
+      "path": "Qwen3.5-4B-GGUF",
+      "bundle": "optional",
+      "vision": true,
+      "requires": [
+        "engine:llamacpp"
+      ],
+      "source": {
+        "repo": "unsloth/Qwen3.5-4B-GGUF",
+        "revision": "e87f176479d0855a907a41277aca2f8ee7a09523"
+      },
+      "files": [
+        {
+          "path": "Qwen3.5-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf",
+          "size": 2740937888,
+          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf",
+          "size": 672423616,
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64",
+        "windows-x64",
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "Small chat model with image understanding, for 8 to 16 GB of memory.",
+        "de": "Kleines Chatmodell mit Bildverständnis, für 8 bis 16 GB Speicher."
+      },
+      "roles": [
+        "chat"
+      ],
+      "required": false
+    },
+    {
+      "id": "qwen3.5-9b-gguf",
+      "name": "Qwen3.5 9B",
+      "variant": "GGUF Q4_K_M",
+      "role": "chat",
+      "format": "gguf",
+      "backend": "llamacpp",
+      "root": "models",
+      "path": "Qwen3.5-9B-GGUF",
+      "bundle": "optional",
+      "vision": true,
+      "requires": [
+        "engine:llamacpp"
+      ],
+      "source": {
+        "repo": "unsloth/Qwen3.5-9B-GGUF",
+        "revision": "3885219b6810b007914f3a7950a8d1b469d598a5"
+      },
+      "files": [
+        {
+          "path": "Qwen3.5-9B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+          "size": 5680522464,
+          "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/mmproj-F16.gguf",
+          "size": 918166080,
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64",
+        "windows-x64",
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "Medium chat model with image understanding, for 16 to 24 GB of memory or a graphics card with 8 GB or more.",
+        "de": "Mittleres Chatmodell mit Bildverständnis, für 16 bis 24 GB Speicher oder eine Grafikkarte ab 8 GB."
+      },
+      "roles": [
+        "chat"
+      ],
+      "required": false
+    },
+    {
+      "id": "qwen3.6-35b-a3b-gguf",
+      "name": "Qwen3.6 35B-A3B",
+      "variant": "GGUF UD-Q4_K_M",
+      "role": "chat",
+      "format": "gguf",
+      "backend": "llamacpp",
+      "root": "models",
+      "path": "Qwen3.6-35B-A3B-GGUF",
+      "bundle": "optional",
+      "vision": true,
+      "requires": [
+        "engine:llamacpp"
+      ],
+      "source": {
+        "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+        "revision": "a483e9e6cbd595906af30beda3187c2663a1118c"
+      },
+      "files": [
+        {
+          "path": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+          "size": 22134528992,
+          "sha256": "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61"
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/mmproj-F16.gguf",
+          "size": 899283680,
+          "sha256": "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 48,
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64",
+        "windows-x64",
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "The large chat model for llama.cpp: 32 GB of memory or more, or a 24 GB graphics card plus memory.",
+        "de": "Das große Chatmodell für llama.cpp: ab 32 GB Speicher oder eine 24-GB-Grafikkarte plus Arbeitsspeicher."
+      },
+      "roles": [
+        "chat"
+      ],
+      "required": false
+    },
+    {
+      "id": "llama.cpp-macos-arm64",
+      "name": "llama.cpp",
+      "variant": "b13368, macOS, Apple silicon (Metal)",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "metal",
+        "asset_suffix": "macos-arm64.tar.gz"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-macos-arm64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-macos-arm64.tar.gz",
+          "size": 17629551,
+          "sha256": "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c",
+          "unpack": "tar.gz"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-linux-x64-cpu",
+      "name": "llama.cpp",
+      "variant": "b13368, Linux x64, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cpu",
+        "asset_suffix": "ubuntu-x64.tar.gz"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-ubuntu-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz",
+          "size": 24501903,
+          "sha256": "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83",
+          "unpack": "tar.gz"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-linux-x64-vulkan",
+      "name": "llama.cpp",
+      "variant": "b13368, Linux x64, Vulkan (AMD, Intel, NVIDIA)",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "vulkan",
+        "asset_suffix": "ubuntu-vulkan-x64.tar.gz"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-ubuntu-vulkan-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-vulkan-x64.tar.gz",
+          "size": 29003767,
+          "sha256": "cf3808175fe69d93f2b5283a9585638603cb61a7b4e6bb7e03fc2f8994ebddd5",
+          "unpack": "tar.gz"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-linux-x64-cuda-12.8",
+      "name": "llama.cpp",
+      "variant": "b13368, Linux x64, NVIDIA CUDA 12.8",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cuda-12.8",
+        "asset_suffix": "ubuntu-cuda-12.8-x64.tar.gz"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "size": 242645820,
+          "sha256": "ded84158a9ea5af84349398dee449a17ab266584a2aa77ddfd1cf8dd7729cf82",
+          "unpack": "tar.gz"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-linux-x64-cuda-13.5",
+      "name": "llama.cpp",
+      "variant": "b13368, Linux x64, NVIDIA CUDA 13.5",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cuda-13.5",
+        "asset_suffix": "ubuntu-cuda-13.5-x64.tar.gz"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "size": 227579048,
+          "sha256": "5e02a5c20816617e12a1a80bccb28adb796effd60a277280bedece458d7f3ebd",
+          "unpack": "tar.gz"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-linux-arm64-cpu",
+      "name": "llama.cpp",
+      "variant": "b13368, Linux arm64, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cpu",
+        "asset_suffix": "ubuntu-arm64.tar.gz"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-ubuntu-arm64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-arm64.tar.gz",
+          "size": 19904357,
+          "sha256": "d8d87879ea308f4f3e6bfcd2ed2b913e39da20d1da890958607be6aa51494580",
+          "unpack": "tar.gz"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-arm64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-windows-x64-cpu",
+      "name": "llama.cpp",
+      "variant": "b13368, Windows x64, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cpu",
+        "asset_suffix": "win-cpu-x64.zip"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-win-cpu-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cpu-x64.zip",
+          "size": 27446602,
+          "sha256": "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-windows-x64-vulkan",
+      "name": "llama.cpp",
+      "variant": "b13368, Windows x64, Vulkan (AMD, Intel, NVIDIA)",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "vulkan",
+        "asset_suffix": "win-vulkan-x64.zip"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-win-vulkan-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-vulkan-x64.zip",
+          "size": 30696248,
+          "sha256": "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-windows-x64-cuda-12.4",
+      "name": "llama.cpp",
+      "variant": "b13368, Windows x64, NVIDIA CUDA 12.4",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cuda-12.4",
+        "asset_suffix": "win-cuda-12.4-x64.zip"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-win-cuda-12.4-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cuda-12.4-x64.zip",
+          "size": 389543210,
+          "sha256": "3295675782a69300436556f588fc56c3bd09200c6c9a259aca1114c0bcd56654",
+          "unpack": "zip"
+        },
+        {
+          "path": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "size": 391443627,
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-windows-x64-cuda-13.5",
+      "name": "llama.cpp",
+      "variant": "b13368, Windows x64, NVIDIA CUDA 13.5",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cuda-13.5",
+        "asset_suffix": "win-cuda-13.5-x64.zip"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-win-cuda-13.5-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cuda-13.5-x64.zip",
+          "size": 229711961,
+          "sha256": "587ec596e095bfdfa796197e47a8cd7116e580bf654d853f46fa5dd6e4efe70e",
+          "unpack": "zip"
+        },
+        {
+          "path": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/cudart-llama-bin-win-cuda-13.5-x64.zip",
+          "size": 426314199,
+          "sha256": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-windows-arm64-cpu",
+      "name": "llama.cpp",
+      "variant": "b13368, Windows arm64, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13368",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13368",
+        "variant": "cpu",
+        "asset_suffix": "win-cpu-arm64.zip"
+      },
+      "files": [
+        {
+          "path": "llama-b13368-bin-win-cpu-arm64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cpu-arm64.zip",
+          "size": 15285060,
+          "sha256": "657c75770f99e64ad1be8714244af0889e68fa77cb12fc080867e497286c7598",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
+        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    }
+  ]
+}

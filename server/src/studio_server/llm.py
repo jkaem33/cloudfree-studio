@@ -1,33 +1,39 @@
-"""Textmodell über mlx-lm: laden, entladen, streamen (in einem eigenen Thread).
+"""Chat model: the backend interface, the MLX backend and the service around it.
 
-Geprüft gegen mlx-lm 0.32.2 / mlx 0.32.5:
+Backends (`LLMBackend`): `MlxBackend` here (Apple silicon, mlx-lm / mlx-vlm) and
+`LlamaCppBackend` in `llm_llamacpp.py` (llama.cpp's `llama-server`, GGUF files, every
+platform). `llm_backends.create_llm_backend` picks one. `LLMService` owns the state
+machine (unloaded | loading | ready | generating), idle unloading and the workbench
+rule, the same for every backend.
+
+MLX, checked against mlx-lm 0.32.2 / mlx 0.32.5:
 - `mlx_lm.load(path) -> (model, TokenizerWrapper)`
 - `TokenizerWrapper.apply_chat_template(messages, add_generation_prompt=True,
-  tokenize=False, enable_thinking=bool)`; das Qwen3.6-Template endet mit
-  "<think>\\n" (Denken an) bzw. "<think>\\n\\n</think>\\n\\n" (Denken aus).
-  Bei Denken an beginnt die Ausgabe also *innerhalb* des Denkblocks.
+  tokenize=False, enable_thinking=bool)`; the Qwen3.6 template ends with
+  "<think>\\n" (thinking on) or "<think>\\n\\n</think>\\n\\n" (thinking off).
+  With thinking on, the output therefore starts *inside* the thinking block.
 - `mlx_lm.stream_generate(model, tokenizer, prompt, max_tokens=..., sampler=...)`
-  liefert `GenerationResponse(text, generation_tokens, generation_tps, ...)`.
+  yields `GenerationResponse(text, generation_tokens, generation_tps, ...)`.
 - `mlx_lm.sample_utils.make_sampler(temp, top_p, top_k=...)`
-- Speicher freigeben: `mx.clear_cache()` (mx.metal.clear_cache ist veraltet).
+- Free memory: `mx.clear_cache()` (mx.metal.clear_cache is deprecated).
 - `mlx_lm.sample_utils.make_logits_processors(presence_penalty=..., presence_context_size=...)`
-  (Malus gegen Wiederholungsschleifen, Qwen-Empfehlung 1,5).
-- Prompt-Cache (Labor 16.12.2026, Versuch k): `mlx_lm.models.cache.make_prompt_cache(model)`,
-  `stream_generate(..., prompt=<Token-Liste>, prompt_cache=cache)`. Der Cache von Qwen3.6
-  (30 × ArraysCache + 10 × KVCache) lässt sich nicht kürzen. Die nächste Nutzer-Nachricht wird
-  deshalb als Roh-Token angehängt (`<|im_end|>` falls nötig, `\n<|im_start|>user\n…<|im_end|>\n
-  <|im_start|>assistant\n` + Denk-Kopf); das Template neu zu rendern bricht das Präfix.
-  Nach einer Antwort enthält der Cache Prompt + alle erzeugten Token (generate_step rechnet
-  jedes ausgegebene Token schon in den Cache, bevor es ausgegeben wird).
-- Bilder im Chat (Labor 16.12.2026, Versuch i): Qwen3.6 bringt einen Bild-Encoder mit
-  (`vision_config`, 333 `vision_tower`-Tensoren). `mlx_vlm.load(path) -> (model, processor)`,
+  (penalty against repetition loops, Qwen recommends 1.5).
+- Prompt cache (lab 2026-12-16, test k): `mlx_lm.models.cache.make_prompt_cache(model)`,
+  `stream_generate(..., prompt=<token list>, prompt_cache=cache)`. The Qwen3.6 cache
+  (30 x ArraysCache + 10 x KVCache) cannot be trimmed. The next user message is therefore
+  appended as raw tokens (`<|im_end|>` if needed, `\\n<|im_start|>user\\n...<|im_end|>\\n
+  <|im_start|>assistant\\n` + thinking head); rendering the template again breaks the prefix.
+  After an answer the cache holds the prompt + all generated tokens (generate_step puts
+  every emitted token into the cache before it is emitted).
+- Images in the chat (lab 2026-12-16, test i): Qwen3.6 ships an image encoder
+  (`vision_config`, 333 `vision_tower` tensors). `mlx_vlm.load(path) -> (model, processor)`,
   `mlx_vlm.apply_chat_template(processor, model.config, messages, num_images=n,
-  enable_thinking=bool)` mit Inhaltslisten `[{"type": "image"}, …, {"type": "text"}]` und
-  `mlx_vlm.stream_generate(model, processor, prompt, image=[pfade], max_tokens=…,
-  temperature=…, top_p=…, top_k=…)`; Streaming und Denken wie bei mlx-lm, Footprint 23,0 GB.
-  Studio lädt Qwen erst dann über mlx-vlm („Bildmodus“), wenn ein Chat Bilder enthält:
-  Text-Chats bleiben beim erprobten mlx-lm-Weg mit Prompt-Cache. Ist der Bildmodus geladen,
-  beantwortet er auch reine Text-Nachrichten (ohne Prompt-Cache), bis Qwen entladen wird.
+  enable_thinking=bool)` with content lists `[{"type": "image"}, ..., {"type": "text"}]` and
+  `mlx_vlm.stream_generate(model, processor, prompt, image=[paths], max_tokens=...,
+  temperature=..., top_p=..., top_k=...)`; streaming and thinking as with mlx-lm, footprint 23.0 GB.
+  Studio loads Qwen through mlx-vlm ("image mode") only when a chat contains images:
+  text chats stay on the proven mlx-lm path with the prompt cache. While image mode is
+  loaded it also answers plain text messages (without prompt cache) until Qwen is unloaded.
 """
 
 from __future__ import annotations
@@ -44,31 +50,51 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterator, Protocol
 
+from . import i18n
 from .config import clamp_idle_minutes
+from .i18n import msg
 from .workbench import Holder, Workbench
 
 log = logging.getLogger(__name__)
 
-# Antwortlänge: ohne Denken 8k, mit Denken 16k (Denktext und Antwort zusammen).
-# Endet eine Antwort an dieser Grenze (finish_reason "length"), zeigt Studio
-# „Antwort gekürzt“ mit „Weiter“.
+i18n.register({
+    "llm.busy": {
+        "en": "Qwen is busy right now. Unloading works as soon as the answer is finished.",
+        "de": "Qwen ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist.",
+    },
+    "llm.unloading": {"en": "Qwen is being unloaded.", "de": "Qwen wird entladen."},
+    "llm.model_missing": {"en": "Model folder missing: {path}", "de": "Modellordner fehlt: {path}"},
+    "llm.no_vision": {
+        "en": "This model cannot look at images (mlx-vlm or the image encoder is missing).",
+        "de": "Dieses Modell kann keine Bilder ansehen (mlx-vlm oder Bild-Encoder fehlt).",
+    },
+    "llm.not_loaded": {"en": "Model not loaded", "de": "Modell nicht geladen"},
+    "llm.images_need_vision": {
+        "en": "For images, Qwen must be loaded in image mode.",
+        "de": "Für Bilder muss Qwen im Bildmodus geladen sein.",
+    },
+})
+
+# Answer length: 8k without thinking, 16k with thinking (thinking text and answer together).
+# If an answer ends at this limit (finish_reason "length"), Studio shows
+# "Answer cut off" with "Continue".
 MAX_TOKENS = 8192
 MAX_TOKENS_THINKING = 16384
-# Obergrenze für den Kontext eines Chats. Qwen3.6 könnte mehr, aber der Speicher für
-# den Verlauf wächst mit (grob 2,6 GB bei 128k neben ~20 GB Modell).
+# Upper limit for the context of one chat. Qwen3.6 could do more, but the memory for
+# the history grows with it (roughly 2.6 GB at 128k next to a ~20 GB model).
 CONTEXT_LIMIT = 65536
-# So viel Arbeitsspeicher muss frei sein, bevor Studio Qwen3.6 unbeaufsichtigt im Bildmodus
-# lädt (Nachtschicht-Bewertung): Footprint 23,0 GB (Labor, mlx-vlm) plus etwas Luft.
+# This much memory must be free before Studio loads Qwen3.6 in image mode unattended
+# (night shift rating): footprint 23.0 GB (lab, mlx-vlm) plus some headroom.
 VISION_MEMORY_NEEDED_BYTES = 24 * 1024**3
-# Ein Text-Qwen (mlx-lm) belegt grob so viel; er wird vor dem Bildmodus entladen.
+# A text Qwen (mlx-lm) takes roughly this much; it is unloaded before image mode.
 TEXT_MEMORY_BYTES = 20 * 1024**3
-# Ab diesem Anteil schlägt Studio „Zusammenfassen und neu weiter“ vor
+# From this share on, Studio suggests "Summarize and continue in a new chat"
 CONTEXT_WARN = 0.75
 
-# Antwortstil („Präzise · Normal · Kreativ“). Normal mit Denken = Qwen-Empfehlung aus
-# generation_config.json (1.0/0.95/20); presence_penalty ist der Malus gegen
-# Wiederholungsschleifen (Qwen empfiehlt 0–2, 1,5 für quantisierte Modelle). Er wirkt
-# in mlx-lm über ein Fenster der letzten Token, nicht über die ganze Antwort.
+# Answer style ("Precise / Normal / Creative"). Normal with thinking = Qwen's recommendation
+# from generation_config.json (1.0/0.95/20); presence_penalty is the penalty against
+# repetition loops (Qwen recommends 0-2, 1.5 for quantized models). In mlx-lm (and
+# llama.cpp, `repeat_last_n`) it works over a window of the last tokens, not the whole answer.
 SAMPLER_PROFILES: dict[str, dict[bool, dict[str, float]]] = {
     "praezise": {
         False: {"temp": 0.3, "top_p": 0.8, "top_k": 20, "presence_penalty": 0.0},
@@ -95,8 +121,9 @@ def sampling_for(profile: str | None, thinking: bool) -> dict[str, float]:
 def max_tokens_for(thinking: bool) -> int:
     return MAX_TOKENS_THINKING if thinking else MAX_TOKENS
 
-BUSY_DETAIL = "Qwen ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist."
-UNLOAD_LABEL = "Qwen wird entladen."
+# German texts as constants only for old imports; the UI text comes from msg("llm.busy")
+BUSY_DETAIL = msg("llm.busy", "de")
+UNLOAD_LABEL = msg("llm.unloading", "de")
 
 PROMPT_HELPER_SYSTEM = (
     "You turn a short image idea (often written in German) into one detailed English "
@@ -116,18 +143,19 @@ class Chunk:
     tps: float = 0.0
     prompt_tokens: int = 0
     finish_reason: str | None = None
-    # Token im Kontext nach diesem Stück (Prompt-Cache + erzeugt); None = unbekannt
+    # Tokens in the context after this chunk (prompt cache + generated); None = unknown
     context_tokens: int | None = None
 
 
 @dataclass
 class CacheUse:
-    """Prompt-Cache für einen Chat.
+    """Prompt cache for one chat.
 
-    `key` ist der Fingerabdruck des Verlaufs *vor* der neuen Nutzer-Nachricht. Passt er zum
-    gehaltenen Cache, hängt das Backend nur `append_user` als Roh-Token an (warm). Sonst
-    rechnet es den ganzen Prompt neu (kalt) und hält danach den Cache dieses Chats, bis
-    `commit_cache` ihn mit dem neuen Fingerabdruck bestätigt.
+    `key` is the fingerprint of the history *before* the new user message. If it matches
+    the cache held, the backend only appends `append_user` as raw tokens (warm). Otherwise
+    it computes the whole prompt again (cold) and then holds the cache of this chat until
+    `commit_cache` confirms it with the new fingerprint. Backends with their own prefix
+    cache (llama.cpp) may ignore it.
     """
 
     chat_id: str
@@ -137,6 +165,22 @@ class CacheUse:
 
 
 class LLMBackend(Protocol):
+    """What `LLMService` needs from a chat backend. All calls run in one worker thread.
+
+    Required: `load()`, `unload()`, `render_prompt(messages, enable_thinking, tools=None)`
+    (the chat template applied, ending with the assistant head) and
+    `stream(prompt, max_tokens, *, sampling=None, cache=None, images=None)` yielding
+    `Chunk`s whose text may contain `<think>...</think>` (split by `ThinkParser`).
+
+    Optional (looked up with getattr): `backend_id` ("mlx" | "llamacpp"),
+    `display_name` (model name for the UI), `mode` ("text" | "vision" | None),
+    `vision_available()`, `load(vision=True)`, `commit_cache(chat_id, key)`,
+    `images_in_text_mode` (True: images work without reloading, see `ensure_loaded`),
+    `accepts_stop` (True: `stream(..., stop=threading.Event)` aborts promptly),
+    `alive()` (False: the backend died while loaded, e.g. a crashed subprocess),
+    `close()` (stop everything on server shutdown) and `pids()` (child processes).
+    """
+
     def load(self) -> None: ...
     def unload(self) -> None: ...
     def render_prompt(self, messages: list[dict[str, str]], enable_thinking: bool) -> str: ...
@@ -148,14 +192,14 @@ class _Session:
     chat_id: str
     cache: Any
     tokens: list[int]
-    key: str | None = None  # None: noch nicht bestätigt (Antwort läuft oder brach ab)
+    key: str | None = None  # None: not confirmed yet (answer running or aborted)
 
 
 IM_END = "<|im_end|>"
 
 
 def append_suffix(user_text: str, thinking: bool, closed: bool) -> str:
-    """Roh-Text für die nächste Nutzer-Nachricht hinter einem gehaltenen Cache (ChatML)."""
+    """Raw text for the next user message behind a held cache (ChatML)."""
     head = "<think>\n" if thinking else "<think>\n\n</think>\n\n"
     return (
         ("" if closed else IM_END)
@@ -165,22 +209,26 @@ def append_suffix(user_text: str, thinking: bool, closed: bool) -> str:
 
 
 class MlxBackend:
-    """Echtes Modell. Alle Aufrufe laufen im selben Arbeits-Thread."""
+    """MLX model (Apple silicon). All calls run in the same worker thread."""
 
-    def __init__(self, model_dir: Path) -> None:
+    backend_id = "mlx"
+
+    def __init__(self, model_dir: Path, display_name: str | None = None) -> None:
         self.model_dir = Path(model_dir)
+        # None: the UI shows config.MODEL_NAME
+        self.display_name = display_name
         self.model = None
         self.tokenizer = None
-        # mlx-vlm: Prozessor (Bildvorverarbeitung + Tokenizer), nur im Bildmodus
+        # mlx-vlm: processor (image preprocessing + tokenizer), image mode only
         self.processor = None
-        # "text" (mlx-lm) | "vision" (mlx-vlm) | None (nicht geladen)
+        # "text" (mlx-lm) | "vision" (mlx-vlm) | None (not loaded)
         self.mode: str | None = None
-        # Prompt-Cache, nur für einen Chat (den zuletzt benutzten)
+        # Prompt cache, for one chat only (the one used last)
         self.session: _Session | None = None
         self._vision: bool | None = None
 
     def vision_available(self) -> bool:
-        """Hat das Modell einen Bild-Encoder und ist mlx-vlm installiert? (ohne zu laden)"""
+        """Does the model have an image encoder and is mlx-vlm installed? (without loading)"""
         if self._vision is None:
             self._vision = vision_capable(self.model_dir)
         return self._vision
@@ -193,14 +241,14 @@ class MlxBackend:
 
     def load(self, vision: bool = False) -> None:
         if not self.model_dir.is_dir():
-            raise FileNotFoundError(f"Modellordner fehlt: {self.model_dir}")
+            raise FileNotFoundError(msg("llm.model_missing", path=self.model_dir))
         if vision:
             if self.model is not None and self.mode == "vision":
                 return
             if not self.vision_available():
-                raise RuntimeError("Dieses Modell kann keine Bilder ansehen (mlx-vlm oder Bild-Encoder fehlt).")
+                raise RuntimeError(msg("llm.no_vision"))
             if self.model is not None:
-                # Speicherregel: nie zwei Fassungen von Qwen gleichzeitig im Speicher
+                # Memory rule: never two versions of Qwen in memory at the same time
                 self.unload()
             from mlx_vlm import load as vlm_load
 
@@ -211,7 +259,7 @@ class MlxBackend:
             self.mode = "vision"
             return
         if self.model is not None:
-            return  # Text geht auch im Bildmodus
+            return  # text works in image mode too
         from mlx_lm import load
 
         model, tokenizer = load(str(self.model_dir))
@@ -225,26 +273,26 @@ class MlxBackend:
 
         model = self.model
         if self.mode == "vision":
-            # Der Tokenizer des Prozessors gehört zu mlx-vlm; für Text lädt mlx-lm seinen eigenen
+            # The processor's tokenizer belongs to mlx-vlm; for text, mlx-lm loads its own
             self.tokenizer = None
         self.model = None
         self.processor = None
         self.mode = None
         self.session = None
         del model
-        # Die Gewichte sind ab hier freigegeben; Aufräumen ist nur noch Kür und darf den
-        # Zustand nicht auf "ready" festhalten.
+        # The weights are released from here on; cleaning up is optional and must not
+        # keep the state at "ready".
         try:
             gc.collect()
             mx.clear_cache()
         except Exception:  # noqa: BLE001
-            log.exception("Aufräumen nach dem Entladen fehlgeschlagen")
+            log.exception("Cleanup after unloading failed")
 
     def render_prompt(
         self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None
     ) -> str:
         if self.mode == "vision" and self.model is not None and self.processor is not None:
-            # Im Bildmodus gibt es kein Werkzeug (der Weg über mlx-vlm ist dafür nicht geprüft)
+            # No tools in image mode (the mlx-vlm path is not checked for them)
             return self._vision_prompt(messages, enable_thinking)
         self._ensure_tokenizer()
         extra: dict[str, Any] = {"tools": tools} if tools else {}
@@ -257,7 +305,7 @@ class MlxBackend:
         )
 
     def _vision_prompt(self, messages: list[dict[str, Any]], enable_thinking: bool) -> str:
-        """Chat-Template über mlx-vlm; Bilder stehen als Bildmarken vor dem Text ihrer Nachricht."""
+        """Chat template through mlx-vlm; images are image markers before the text of their message."""
         from mlx_vlm import apply_chat_template
 
         prompt, total = vision_messages(messages)
@@ -274,7 +322,7 @@ class MlxBackend:
         return self.tokenizer.decode(tokens[-1:]) == IM_END
 
     def commit_cache(self, chat_id: str, key: str) -> bool:
-        """Cache nach einer gespeicherten Antwort mit dem neuen Verlauf verknüpfen."""
+        """Link the cache to the new history after a saved answer."""
         s = self.session
         if s is None or s.chat_id != chat_id:
             return False
@@ -289,7 +337,7 @@ class MlxBackend:
     ) -> Iterator[Chunk]:
         from mlx_vlm import stream_generate as vlm_stream_generate
 
-        # Im Bildmodus kein Prompt-Cache (ein gehaltener mlx-lm-Cache passt nicht mehr)
+        # No prompt cache in image mode (a held mlx-lm cache no longer fits)
         self.session = None
         kwargs: dict[str, Any] = {
             "max_tokens": max_tokens,
@@ -329,13 +377,13 @@ class MlxBackend:
         from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
         if self.model is None:
-            raise RuntimeError("Modell nicht geladen")
+            raise RuntimeError(msg("llm.not_loaded"))
         cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
         if self.mode == "vision":
             yield from self._stream_vision(prompt, max_tokens, cfg, images)
             return
         if images:
-            raise RuntimeError("Für Bilder muss Qwen im Bildmodus geladen sein.")
+            raise RuntimeError(msg("llm.images_need_vision"))
         sampler = make_sampler(temp=cfg["temp"], top_p=cfg["top_p"], top_k=int(cfg["top_k"]))
         processors = None
         if cfg.get("presence_penalty"):
@@ -359,11 +407,11 @@ class MlxBackend:
             else:
                 from mlx_lm.models.cache import make_prompt_cache
 
-                # Kalt: alter Cache weg (auch der eines anderen Chats), neuer für diesen Chat
+                # Cold: drop the old cache (also another chat's), new one for this chat
                 self.session = None
                 ids = self._encode(prompt)
                 session = _Session(chat_id=cache.chat_id, cache=make_prompt_cache(self.model), tokens=[])
-            session.key = None  # gilt erst wieder nach commit_cache
+            session.key = None  # valid again only after commit_cache
             self.session = session
             extra["prompt_cache"] = session.cache
             gen_prompt: Any = ids
@@ -396,13 +444,13 @@ class MlxBackend:
         finally:
             gen.close()
             if cache is not None and session is not None:
-                # Der Cache enthält jetzt Prompt + jedes ausgegebene Token
+                # The cache now holds the prompt + every emitted token
                 session.tokens.extend(ids)
                 session.tokens.extend(seen)
 
 
 def _template_message(m: dict[str, Any]) -> dict[str, Any]:
-    """Nachricht fürs Chat-Template: Rolle, Inhalt und (Antwort) Werkzeug-Aufrufe."""
+    """Message for the chat template: role, content and (answer) tool calls."""
     out: dict[str, Any] = {"role": m["role"], "content": m["content"]}
     if m.get("tool_calls") and m["role"] == "assistant":
         out["tool_calls"] = m["tool_calls"]
@@ -410,7 +458,7 @@ def _template_message(m: dict[str, Any]) -> dict[str, Any]:
 
 
 def vision_capable(model_dir: Path) -> bool:
-    """Bild-Encoder in der config.json und mlx-vlm installiert (ohne etwas zu laden)."""
+    """Image encoder in config.json and mlx-vlm installed (without loading anything)."""
     import importlib.util
     import json
 
@@ -427,10 +475,10 @@ def vision_capable(model_dir: Path) -> bool:
 
 
 def vision_messages(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """Nachrichten für mlx-vlm: eigene Nachrichten mit Bildern bekommen Inhaltslisten.
+    """Messages for mlx-vlm: the person's messages with images get content lists.
 
-    `images` einer Nachricht sind Dateipfade; sie gehen in derselben Reihenfolge als
-    `image=[…]` an `stream_generate` (siehe `flat_images`).
+    `images` of a message are file paths; they go to `stream_generate` in the same order
+    as `image=[...]` (see `flat_images`).
     """
     out: list[dict[str, Any]] = []
     total = 0
@@ -450,7 +498,7 @@ def flat_images(messages: list[dict[str, Any]]) -> list[str]:
 
 
 class ThinkParser:
-    """Trennt `<think>…</think>` vom Antworttext, auch über Chunk-Grenzen."""
+    """Separates `<think>...</think>` from the answer text, also across chunk boundaries."""
 
     OPEN = "<think>"
     CLOSE = "</think>"
@@ -458,7 +506,7 @@ class ThinkParser:
     def __init__(self, thinking: bool = False, lstrip: bool = True) -> None:
         self.thinking = thinking
         self._buf = ""
-        # führende Zeilenumbrüche am Abschnittsanfang weglassen (nicht beim „Weiter“ mitten im Text)
+        # drop leading line breaks at the start of a section (not on "Continue" mid-text)
         self._lstrip = lstrip
 
     @property
@@ -514,11 +562,12 @@ def starts_in_thinking(prompt: str) -> bool:
 
 
 class LLMBusy(Exception):
-    """Modell lädt, antwortet oder ist für eine Antwort vorgemerkt: jetzt nicht entladen."""
+    """Model is loading, answering or reserved for an answer: do not unload now."""
 
     def __init__(self) -> None:
-        super().__init__(BUSY_DETAIL)
-        self.detail = BUSY_DETAIL
+        detail = msg("llm.busy")
+        super().__init__(detail)
+        self.detail = detail
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -528,12 +577,14 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 class LLMService:
-    """Zustand des Textmodells: unloaded | loading | ready | generating.
+    """State of the chat model: unloaded | loading | ready | generating.
 
-    Leerlauf: Ist das Modell `ready` und hält es niemand (`in_use`), läuft eine Uhr
-    über `idle_minutes`. Danach wird es entladen, aber nur, wenn die Werkbank in
-    diesem Moment frei ist (sie wird ohne Warten genommen und erst nach dem Entladen
-    freigegeben). So kann kein Chat zwischen Laden und erstem Token stehen.
+    Idle: if the model is `ready` and nobody holds it (`in_use`), a timer runs for
+    `idle_minutes`. Then it is unloaded, but only if the workbench is free at that
+    moment (it is taken without waiting and released only after unloading). So no chat
+    can get caught between loading and its first token.
+
+    The same for every backend; `set_backend` swaps the backend (model manager).
     """
 
     def __init__(
@@ -550,11 +601,13 @@ class LLMService:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio-mlx")
         self.workbench = workbench
         self.idle_minutes = clamp_idle_minutes(idle_minutes)
-        # "leerlauf" | "manuell" | "bild" | None (in diesem Serverlauf noch nie entladen)
+        # "leerlauf" (idle) | "manuell" (button) | "bild" (image job) | "absturz" (backend
+        # process died) | "wechsel" (model switched) | None (never unloaded in this run).
+        # Stable data values, the UI translates them.
         self.last_unload_reason: str | None = None
         self.unload_at: datetime | None = None
         self._holds = 0
-        self._unloads = 0  # laufende oder angestoßene Entladevorgänge
+        self._unloads = 0  # unloads running or triggered
         self._timer: asyncio.TimerHandle | None = None
         self._auto_task: asyncio.Task | None = None
         self._unload_lock = asyncio.Lock()
@@ -570,15 +623,72 @@ class LLMService:
             self._reschedule()
             self._notify()
 
-    # ---- Nutzung und Leerlauf ---------------------------------------------
+    # ---- Backend ------------------------------------------------------------
+    @property
+    def backend_id(self) -> str:
+        """"mlx" | "llamacpp" | another id; "custom" for backends without one (tests)."""
+        return str(getattr(self.backend, "backend_id", None) or "custom")
+
+    @property
+    def model_name(self) -> str | None:
+        """Display name of the active model, None: the default (config.MODEL_NAME)."""
+        return getattr(self.backend, "display_name", None)
+
+    def pids(self) -> list[int]:
+        """Child processes of the backend (llama-server), e.g. for the network self-test."""
+        fn = getattr(self.backend, "pids", None)
+        try:
+            return [int(p) for p in fn()] if fn is not None else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    async def set_backend(self, backend: LLMBackend) -> None:
+        """Use another backend/model (model manager). Unloads the current one first.
+
+        Raises LLMBusy while the model loads or answers. The workbench is taken without
+        waiting so an image job or another unload is not interrupted.
+        """
+        if backend is self.backend:
+            return
+        if self.busy:
+            raise LLMBusy()
+        if self.state != "unloaded":
+            await self.unload("wechsel")
+        old = self.backend
+        self.backend = backend
+        close = getattr(old, "close", None)
+        if close is not None:
+            try:
+                await self._run(close)
+            except Exception:  # noqa: BLE001
+                log.exception("Closing the previous chat backend failed")
+        self._notify()
+
+    def _check_alive(self) -> None:
+        """A backend process that died while loaded (crash, killed): back to unloaded."""
+        if self.state != "ready" or self._unloads:
+            return
+        fn = getattr(self.backend, "alive", None)
+        if fn is None:
+            return
+        try:
+            alive = bool(fn())
+        except Exception:  # noqa: BLE001
+            return
+        if not alive:
+            log.warning("Chat backend %s stopped unexpectedly; it reloads on the next message", self.backend_id)
+            self.last_unload_reason = "absturz"
+            self._set("unloaded")
+
+    # ---- Use and idle ------------------------------------------------------
     @property
     def busy(self) -> bool:
-        """Lädt, antwortet oder wird gerade für Arbeit gehalten (Chat, Prompt-Helfer …)."""
+        """Loading, answering or held for work right now (chat, prompt helper ...)."""
         return self.state in ("loading", "generating") or self._holds > 0
 
     @contextmanager
     def in_use(self) -> Iterator[None]:
-        """Modell für Arbeit halten: keine Leerlauf-Entladung, kein manuelles Entladen."""
+        """Hold the model for work: no idle unloading, no manual unloading."""
         self._holds += 1
         if self._reschedule():
             self._notify()
@@ -602,24 +712,24 @@ class LLMService:
         return True
 
     def _reschedule(self) -> bool:
-        """Leerlauf-Uhr an den Zustand anpassen. True, wenn sich `unload_at` geändert hat."""
+        """Adjust the idle timer to the state. True if `unload_at` changed."""
         if self._closed or not self._idle_due():
             return self._cancel_timer()
         if self._timer is not None:
-            return False  # Uhr läuft schon seit dem Ende der letzten Nutzung
+            return False  # timer already runs since the end of the last use
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return False
         seconds = self.idle_minutes * 60
-        # Zeitpunkt zuerst: schlägt die Rechnung fehl, bleibt keine Uhr scharf zurück
+        # Time first: if the math fails, no armed timer is left behind
         unload_at = datetime.now(timezone.utc) + timedelta(seconds=seconds)
         self._timer = loop.call_later(seconds, self._fire)
         self.unload_at = unload_at
         return True
 
     def set_idle_minutes(self, minutes: float) -> None:
-        """Leerlaufzeit ändern (Einstellungen). Eine laufende Uhr startet mit dem neuen Wert neu."""
+        """Change the idle time (settings). A running timer restarts with the new value."""
         minutes = clamp_idle_minutes(minutes)
         if minutes == self.idle_minutes:
             return
@@ -629,22 +739,21 @@ class LLMService:
             self._notify()
 
     def _fire(self) -> None:
-        """Leerlauf-Uhr abgelaufen. Läuft synchron in der Event-Loop: Prüfen und
-        Werkbank nehmen geschieht ohne Unterbrechung, ein gleichzeitig startender
-        Chat kommt entweder vorher (dann kein Entladen) oder wartet auf die Werkbank
-        und lädt danach neu."""
+        """Idle timer expired. Runs synchronously in the event loop: checking and taking
+        the workbench happen without interruption; a chat starting at the same time either
+        comes first (then no unloading) or waits for the workbench and loads again after."""
         if self._timer is not None:
-            self._timer.cancel()  # harmlos, falls dies der Aufruf der Uhr selbst ist
+            self._timer.cancel()  # harmless if this is the timer's own call
             self._timer = None
         self.unload_at = None
         if self._closed:
             return
         acquired = False
         if self._idle_due():
-            holder = Holder(kind="text", label=UNLOAD_LABEL)
+            holder = Holder(kind="text", label=msg("llm.unloading"))
             acquired = self.workbench is None or self.workbench.try_acquire(holder)
         if not acquired:
-            # In Benutzung oder Werkbank belegt (z. B. Bildauftrag, der ohnehin entlädt)
+            # In use or workbench taken (e.g. an image job, which unloads anyway)
             self._reschedule()
             self._notify()
             return
@@ -655,8 +764,8 @@ class LLMService:
     async def _auto_unload(self, holds_workbench: bool) -> None:
         try:
             await self._unload_holding("leerlauf", holds_workbench)
-        except Exception:  # noqa: BLE001 - Modell bleibt geladen, Uhr startet neu
-            log.exception("Textmodell konnte nach Leerlauf nicht entladen werden")
+        except Exception:  # noqa: BLE001 - model stays loaded, timer restarts
+            log.exception("Chat model could not be unloaded after idle time")
         finally:
             self._unloads -= 1
             if self._reschedule():
@@ -670,20 +779,20 @@ class LLMService:
                 self.workbench.release()
 
     async def unload_now(self) -> bool:
-        """Manuell entladen (Knopf). False, wenn schon entladen. LLMBusy, solange es arbeitet."""
+        """Unload by hand (button). False if already unloaded. LLMBusy while it works."""
         if self.state == "unloaded":
             return False
         if self.busy:
             raise LLMBusy()
         acquired = True
         if self.workbench is not None:
-            acquired = self.workbench.try_acquire(Holder(kind="text", label=UNLOAD_LABEL))
+            acquired = self.workbench.try_acquire(Holder(kind="text", label=msg("llm.unloading")))
             if not acquired:
                 holder = self.workbench.holder
-                if holder is not None and holder.kind == "text" and holder.label != UNLOAD_LABEL:
+                if holder is not None and holder.kind == "text" and holder.label not in i18n.all_langs("llm.unloading"):
                     raise LLMBusy()
-                # Bildauftrag (entlädt selbst) oder anderes Entladen: unload() reiht sich ein
-        # Eigene Aufgabe: bricht die Anfrage ab, wird trotzdem fertig entladen und freigegeben
+                # Image job (unloads itself) or another unload: unload() queues up
+        # Own task: if the request is cancelled, unloading still finishes and releases
         task = asyncio.ensure_future(self._unload_holding("manuell", acquired and self.workbench is not None))
         return await asyncio.shield(task)
 
@@ -698,6 +807,7 @@ class LLMService:
 
     @property
     def loaded(self) -> bool:
+        self._check_alive()
         return self.state in ("ready", "generating")
 
     async def _run(self, fn, *args):
@@ -705,7 +815,7 @@ class LLMService:
 
     @property
     def vision(self) -> bool:
-        """Kann Qwen Bilder ansehen (Bild-Encoder vorhanden, mlx-vlm installiert)?"""
+        """Can the model look at images (image encoder present, mlx-vlm or mmproj available)?"""
         fn = getattr(self.backend, "vision_available", None)
         try:
             return bool(fn()) if fn is not None else False
@@ -714,23 +824,26 @@ class LLMService:
 
     @property
     def mode(self) -> str | None:
-        """"text" oder "vision", solange geladen; sonst None."""
+        """"text" or "vision" while loaded; otherwise None."""
         if not self.loaded:
             return None
         return getattr(self.backend, "mode", None) or "text"
 
     async def ensure_loaded(self, vision: bool = False, text: bool = False) -> bool:
-        """Lädt das Modell, falls nötig (mit `vision` im Bildmodus). True, wenn geladen wurde.
+        """Load the model if needed (with `vision` in image mode). True if it was loaded.
 
-        `text`: Steckt Qwen im Bildmodus, zurück auf mlx-lm (mit Prompt-Cache) umladen.
+        `text`: if Qwen is in image mode, reload it on mlx-lm (with prompt cache).
+        Backends with `images_in_text_mode` (llama.cpp with an mmproj file) answer images
+        without reloading.
         """
-        switch_to_text = text and not vision and self.loaded and self.mode == "vision"
-        if self.loaded and (not vision or self.mode == "vision") and not switch_to_text:
+        unified = bool(getattr(self.backend, "images_in_text_mode", False))
+        switch_to_text = text and not vision and self.loaded and self.mode == "vision" and not unified
+        if self.loaded and (not vision or self.mode == "vision" or unified) and not switch_to_text:
             return False
         self._set("loading")
         try:
             if switch_to_text:
-                # nie zwei Fassungen von Qwen im Speicher: erst die mlx-vlm-Fassung weg
+                # never two versions of Qwen in memory: drop the mlx-vlm one first
                 await self._run(self.backend.unload)
                 await self._run(self.backend.load)
             elif vision:
@@ -744,7 +857,7 @@ class LLMService:
         return True
 
     async def unload(self, reason: str | None = None) -> bool:
-        """Entladen. Gleichzeitige Aufrufe laufen nacheinander; der zweite tut nichts."""
+        """Unload. Concurrent calls run one after the other; the second does nothing."""
         self._unloads += 1
         if self._reschedule():
             self._notify()
@@ -762,14 +875,14 @@ class LLMService:
                 self._notify()
 
     async def commit_cache(self, chat_id: str, key: str) -> bool:
-        """Prompt-Cache nach einer gespeicherten Antwort bestätigen (im Arbeits-Thread)."""
+        """Confirm the prompt cache after a saved answer (in the worker thread)."""
         fn = getattr(self.backend, "commit_cache", None)
         if fn is None or not self.loaded:
             return False
         try:
             return bool(await self._run(fn, chat_id, key))
-        except Exception:  # noqa: BLE001 - Cache ist Kür
-            log.exception("Prompt-Cache ließ sich nicht bestätigen")
+        except Exception:  # noqa: BLE001 - the cache is optional
+            log.exception("Prompt cache could not be confirmed")
             return False
 
     async def generate(
@@ -786,16 +899,16 @@ class LLMService:
         images: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
-        """Liefert ("thinking", text), ("token", text) und zum Schluss ("stats", dict).
+        """Yields ("thinking", text), ("token", text) and finally ("stats", dict).
 
-        `prefix`: Text, der an den gerenderten Prompt angehängt wird, bevor Qwen weiter-
-        schreibt („Weiter“ nach einer gekürzten Antwort). Dann gibt es keinen Prompt-Cache.
+        `prefix`: text appended to the rendered prompt before Qwen continues writing
+        ("Continue" after a cut-off answer). There is no prompt cache then.
         """
         loop = asyncio.get_running_loop()
         started = time.monotonic()
         limit = max_tokens if max_tokens is not None else max_tokens_for(thinking)
         if tools and not images:
-            # Werkzeuge (Bilder im Chat) gehen nur über das Text-Template (mlx-lm)
+            # Tools (images in the chat) only work through the text template
             prompt = await self._run(lambda: self.backend.render_prompt(messages, thinking, tools=tools))
         else:
             prompt = await self._run(self.backend.render_prompt, messages, thinking)
@@ -806,11 +919,15 @@ class LLMService:
         queue: asyncio.Queue = asyncio.Queue()
         opts: dict[str, Any] = {"sampling": sampling_for(profile, thinking)}
         if images:
-            # Bilder: kein Prompt-Cache (mlx-vlm rechnet den ganzen Verlauf)
+            # Images: no prompt cache (mlx-vlm computes the whole history)
             cache = None
             opts["images"] = list(images)
         if cache is not None:
             opts["cache"] = cache
+        if getattr(self.backend, "accepts_stop", False):
+            # The backend watches the stop flag itself (e.g. closes its HTTP stream),
+            # so Stop works even while it is still reading a long prompt
+            opts["stop"] = stop
 
         def put(item) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, item)
@@ -821,7 +938,7 @@ class LLMService:
             except TypeError:
                 if images:
                     raise
-                # Ältere Backends (Tests) kennen weder Antwortstil noch Cache
+                # Older backends (tests) know neither answer style nor cache
                 return self.backend.stream(prompt, limit)
 
         def work() -> None:
@@ -838,7 +955,7 @@ class LLMService:
                     close = getattr(gen, "close", None)
                     if close:
                         close()
-            except BaseException as exc:  # noqa: BLE001 - an den Stream weiterreichen
+            except BaseException as exc:  # noqa: BLE001 - hand over to the stream
                 put(("error", exc))
             finally:
                 put(("end", last))
@@ -846,8 +963,8 @@ class LLMService:
         self._set("generating")
         fut = loop.run_in_executor(self._executor, work)
         last: Chunk | None = None
-        # Denkdauer (erstes Denk-Stück bis zum ersten Antwort-Token), damit "Gedankengang · 12 s"
-        # auch nach dem Neuladen eines Chats stimmt.
+        # Thinking time (first thinking chunk to first answer token), so "Reasoning · 12 s"
+        # is still right after reloading a chat.
         think_start: float | None = None
         think_end: float | None = None
 
@@ -859,7 +976,7 @@ class LLMService:
                 think_end = time.monotonic()
             return ev
 
-        first_at: float | None = None  # erstes Token (für die Diagnose: Zeit bis zum ersten Token)
+        first_at: float | None = None  # first token (for diagnostics: time to first token)
         try:
             while True:
                 kind, item = await queue.get()
@@ -868,7 +985,7 @@ class LLMService:
                         first_at = time.monotonic()
                     last = item
                     if stop.is_set():
-                        continue  # nach Stop nichts mehr ausgeben, nur auf das Thread-Ende warten
+                        continue  # after Stop emit nothing more, only wait for the thread to end
                     for ev in parser.feed(item.text):
                         yield track(ev)
                 elif kind == "error":
@@ -918,3 +1035,10 @@ class LLMService:
         if self._auto_task is not None and not self._auto_task.done():
             self._auto_task.cancel()
         self._executor.shutdown(wait=False, cancel_futures=True)
+        # Backends with a child process (llama-server) must not outlive the server
+        close = getattr(self.backend, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                log.exception("Closing the chat backend failed")
