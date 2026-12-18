@@ -4,6 +4,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [2.2.0] – 2026-12-18
+
+Knowledge search without GPL: on the Mac it runs on llama.cpp like on Windows and Linux, and mlx-embeddings (GPL-3.0) is gone.
+
 ### Changed
 - **Knowledge on the Mac now runs on llama.cpp**, like on Windows and Linux: Qwen3-Embedding 0.6B (GGUF Q8_0) in its own `llama-server --embedding` with the Metal build (`llama.cpp-macos-arm64`). Chat, dictation and the helper model stay on MLX. On a Mac `recommended` now contains `qwen3-embedding-0.6b-gguf` and `llama.cpp-macos-arm64` instead of `qwen3-embedding-0.6b-mlx` (still ~49 GB on 32 GB). After the update, install both on the Models page (or `./setup.sh --models qwen3-embedding-0.6b-gguf`); until then knowledge reports the model as missing.
 - **One-time re-index:** the existing knowledge index on a Mac was built with the MLX model. Studio notices the other model name and embeds every shared file once more by itself during idle time; until a file is done, the search does not find it. Nothing needs to be deleted.
@@ -114,7 +118,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.2.0
 [2.1.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.1.0
 [2.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.0.0
 [1.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v1.0.0
