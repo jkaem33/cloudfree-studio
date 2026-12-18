@@ -453,7 +453,9 @@ def test_indexing_stops_when_qwen_is_needed(wissen_app, knowledge_home):
     app = wissen_app(start_workers=False)
     studio = app.state.studio
     for i in range(3):
-        (knowledge_home / "Dokumente" / f"lang{i}.md").write_text("\n\n".join(f"Absatz {j} über Miete." for j in range(3000)))
+        # long enough for many embedding batches (0.1 s each), so a batch is still in flight when
+        # Qwen gets busy even on slow CI runners (with ~2 batches the file could finish first)
+        (knowledge_home / "Dokumente" / f"lang{i}.md").write_text("\n\n".join(f"Absatz {j} über Miete." for j in range(30000)))
     studio.wissen.add_folder(str(knowledge_home / "Dokumente"))
     wissen_app.emb.delay = 0.1
 
@@ -469,8 +471,7 @@ def test_indexing_stops_when_qwen_is_needed(wissen_app, knowledge_home):
         while studio.wissen.todo[0].get("_progress") is None and not task.done() and time.monotonic() < deadline:
             await asyncio.sleep(0.01)
         assert not task.done()
-        await asyncio.sleep(0.05)  # a batch is in flight
-        with studio.llm.in_use():
+        with studio.llm.in_use():  # a batch is in flight now
             pause = await asyncio.wait_for(task, 10)
         return pause
 
