@@ -4,6 +4,27 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+Planned as 2.1.0: update check on click, recovery screen, chat meter, chat as one HTML file, a local OpenAI-compatible API, and repository polish. The Mac keeps working as before.
+
+### Added
+- **Update check only on click** (Settings › About & updates): one request to the GitHub releases API (`api.github.com/repos/jkaem33/cloudfree-studio/releases/latest`), never at start, on a timer or on focus. Shows the installed and the latest version with the release notes; a failed check shows the error, never "up to date". Git installs sitting exactly on a release tag with a clean tree can update in the app (two confirmations: install, then restart); other installs get the release page. The Mac and desktop apps are not updated in place (release page, `SHA256SUMS.txt`).
+- **`./setup.sh --update` / `.\setup.ps1 -Update`** (`--tag vX.Y.Z`, `--yes`): updates a git install on a release tag to the latest (or a given) release: `git fetch --tags`, checkout, `uv sync --frozen`, `npm ci` and the interface build; never touches data or models. Marker lines and fixed exit codes for the app.
+- **Restart after an update:** the server exits with code 75 after `POST /api/update/restart`; the Mac app and the desktop app start it again.
+- **Recovery screen** in the Mac app and the desktop app when the server does not start: last log lines, Try Again, Open Log Folder, Run Diagnostics (the server's diagnosis if it answers, else local checks), Copy Details. English and German.
+- **Chat meter** in the chat header: context fill ("12k of 64k") with a bar, tokens per second, time of the last answer, time to first token and total time; warns near and at the limit with icon and words. Accessible (`role="meter"`, keyboard popover). The server sends `context` and `meter` with the chat and the `done` event (MLX and llama.cpp).
+- **Chat as one offline HTML file:** "Download as HTML" in the chat menu and `GET /api/chats/{id}/export.html`: inline style (light and dark), images as data URIs, Markdown, code and math (MathML for a TeX subset) rendered as static HTML, no scripts and no remote resources.
+- **Local OpenAI-compatible API** (Settings › Local API, off by default): `/v1/models`, `/v1/chat/completions` (streaming and not) and `/v1/embeddings` when an embedding model is installed, with a Bearer token (show, copy, regenerate). Uses the active chat model through the normal queue; loopback only, browser requests are refused, rate and size limits. See [docs/LOCAL-API.md](docs/LOCAL-API.md).
+- **Repository:** README with logo for light and dark, badges, demo animation and screenshots; German README (`README.de.md`); `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `SUPPORT.md`, `THIRD_PARTY_NOTICES.md`, [docs/CI.md](docs/CI.md).
+- **CI:** Dependabot for uv, npm, Cargo and GitHub Actions (weekly, grouped); an npm audit gate in the web job (moderate and above fail unless accepted with a reason and an expiry date); a smoke test of `setup.sh --update` in the install.sh (Linux) job.
+
+### Changed
+- From the start of an update until the restart Studio starts no new work: changing `/api` requests get 409 `update.locked`, `/v1` answers 503 `update_pending`, image jobs and the night shift wait. The setup child runs in its own process group.
+- The log filter hides local API tokens and Bearer values.
+- `install.sh` / `install.ps1` check the release tag GitHub returns and point to `setup --update`.
+- Every GitHub Action is pinned to a full commit SHA.
+- docs/LICENSES.md: mlx-embeddings is GPL-3.0 (was listed as MIT).
+- The version is 2.1.0.
+
 ## [2.0.0] – 2026-12-18
 
 "Compatibility for all devices": Cloudfree Studio runs on Windows 10/11 and Linux PCs (x64 with NVIDIA, AMD or Intel graphics, or only the processor) with chat, images, upscaling and knowledge. The Mac keeps working exactly as before. The PC path is tested with fakes and in GitHub Actions (without a graphics card), not yet on real PC hardware.

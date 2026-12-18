@@ -95,7 +95,7 @@ The goal is a working Studio in one go, on macOS, Windows or Linux: check, insta
    - Mac: `./mac-app/build.sh --install` (needs `swiftc`). Ask first whether it should go to `/Applications`.
    - Windows and Linux: the desktop app is built only in GitHub Actions and attached to the GitHub releases (`.exe`/`.msi`, `.AppImage`/`.deb`, with `SHA256SUMS.txt`). Point the person to the release page and [docs/INSTALL.md](docs/INSTALL.md#desktop-app-windows-and-linux); downloading or installing it is their decision (the installers are unsigned, SmartScreen warns). Never build it locally and never install Rust or the Tauri CLI for it.
 
-9. **Report** in a few lines: what was installed (including the engine builds), where (`STUDIO_HOME`), how to start (`./start.sh`, `start.ps1` or the app), what does not run on this computer and why, and that models can be added or removed later under Settings › Models.
+9. **Report** in a few lines: what was installed (including the engine builds), where (`STUDIO_HOME`), how to start (`./start.sh`, `start.ps1` or the app), what does not run on this computer and why, that models can be added or removed later under Settings › Models, and that a git install updates with `./setup.sh --update` / `.\setup.ps1 -Update` (or Settings › About & updates).
 
 ## Rules for agents
 
@@ -107,6 +107,8 @@ The goal is a working Studio in one go, on macOS, Windows or Linux: check, insta
 - **Keep it offline:** Studio itself must not load anything from the network. The only exception is a download the person starts (setup or the model manager), and it goes only to the catalog's hosts. New runtime network access, telemetry, remote fonts or CDNs are off-limits. The server binds only to `127.0.0.1`/`::1`.
 - **Port 8790** belongs to the person's running Studio. For tests, start your own instance with `STUDIO_HOME=<temp>` and `STUDIO_PORT=88xx` (and `STUDIO_STATIC_DIR=<temp>/static` if you build the interface for it). Never stop a Studio you did not start.
 - **Do not load models** while the person is using Studio (memory). `GET /api/status` shows `llm.state` and the queue.
+- **Never click "Check for updates" for the person or in tests.** It is the one request Studio makes to GitHub (`api.github.com/.../releases/latest`) and must stay the person's click. Tests inject a transport or a local fake URL into `UpdateManager`. Never run `setup.sh --update` on the person's checkout unless they ask.
+- **The local API (`/v1`) is off by default.** Do not switch it on for the person, and never print, log or commit its token (`data/local-api.json`).
 
 ## Working on the code
 
@@ -120,6 +122,8 @@ The goal is a working Studio in one go, on macOS, Windows or Linux: check, insta
 - Behavior is described in [SPEC.md](SPEC.md), design and accessibility rules in [DESIGN.md](DESIGN.md). Update them when you change behavior.
 - **Two languages.** The interface, server messages and the Mac app are English by default with German as an option. Every visible text goes through the dictionaries in both languages: web `web/src/i18n/en|de/` (`t()`, see `web/src/i18n/README.md`), server `i18n.register(...)` / `msg()` in `server/src/studio_server/i18n.py`, Mac app `mac-app/Sources/L10n.swift`, desktop app `desktop/src-tauri/src/l10n.rs`. Logs, comments and docs are English.
 - **Paths.** Never join data folder names yourself: use `config.Settings` (`data_path()`, `media_path()`, `models_dir`, `engine_root`), which knows the English and the legacy layout.
+- **Restart convention:** exit code 75 from the server means "restart requested" (after an update); the Mac app and the desktop app start it again. Keep `start.sh` `exec`ing the server and `start.ps1` passing the code on.
+- **No new runtime network access.** The only requests Studio makes are model downloads, the update check and an update the person started, all after a click. Anything new needs the same treatment (click only, netwatch allowlist, SECURITY.md).
 - **Models and engines** are defined only in `server/src/studio_server/catalog.json` (shared by `setup.sh`, `setup.ps1` and the app). Chat backends implement `llm.LLMBackend` (`MlxBackend`, `LlamaCppBackend`); image engines register in `image_engines.py` (`drawthings`, `sdcpp`); embedding backends come from `knowledge.create_embed_backend` (MLX on a Mac, `LlamaCppEmbedder` elsewhere).
 - **Do not rename** internal identifiers: `studio_server`, `studio-server`, `STUDIO_*`, API routes (English aliases may be added, never removed), localStorage keys, JSON keys on disk.
 - Accessibility is mandatory: text ≥ 4.5:1, controls and focus ≥ 3:1, everything usable by keyboard, nothing truncated in either language (see DESIGN.md, section "Accessibility").
