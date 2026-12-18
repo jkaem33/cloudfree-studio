@@ -4,7 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
-Planned as 2.0.0, "compatibility for all devices": Cloudfree Studio runs on Windows 10/11 and Linux PCs (x64 with NVIDIA, AMD or Intel graphics, or only the processor) with chat, images, upscaling and knowledge. The Mac keeps working exactly as before. The PC path is tested with fakes and in GitHub Actions (without a graphics card), not yet on real PC hardware.
+## [2.0.0] – 2026-12-18
+
+"Compatibility for all devices": Cloudfree Studio runs on Windows 10/11 and Linux PCs (x64 with NVIDIA, AMD or Intel graphics, or only the processor) with chat, images, upscaling and knowledge. The Mac keeps working exactly as before. The PC path is tested with fakes and in GitHub Actions (without a graphics card), not yet on real PC hardware.
 
 ### Added
 - **One-line install:** `install.sh` (`curl … | sh`, Mac and Linux) and `install.ps1` (`irm … | iex`, Windows) install uv if missing, get the latest release into `STUDIO_HOME/website` and install the runtime; the app's welcome screen then recommends the models. Running it again updates a git install.
@@ -78,5 +80,6 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.0.0
 [1.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v1.0.0
