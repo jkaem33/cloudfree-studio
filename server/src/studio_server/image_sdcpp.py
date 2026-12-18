@@ -388,7 +388,7 @@ class SdCppEngine(ImageEngine):
                          timeout_seconds=DEFAULT_TIMEOUT_SECONDS, clock=clock)
         self._fixed_timeout = timeout_seconds
         self._found: Path | None = found
-        self._state_cache: tuple[float, str | None] | None = None
+        self._state_cache: tuple[tuple[int, int], str | None] | None = None
         self._plans: dict[str, RunPlan] = {}
         self._run_kind: str | None = None
         self._planned_steps: int | None = None
@@ -457,10 +457,14 @@ class SdCppEngine(ImageEngine):
                 if e.backend == SDCPP_ID and e.role == "upscale" and e.sdcpp and e.sdcpp.get("upscalers")]
 
     def _chosen_image_id(self) -> str | None:
-        """`active.image` of the model state file (read again only when the file changed)."""
+        """`active.image` of the model state file (read again only when the file changed).
+
+        The cache key is mtime in ns plus size: two writes within one timestamp tick (coarse on
+        Windows) must still be noticed."""
         try:
             path = self.settings.data_path(STATE_NAME)
-            mtime = path.stat().st_mtime
+            st = path.stat()
+            mtime = (st.st_mtime_ns, st.st_size)
         except (OSError, AttributeError, KeyError):
             return None
         if self._state_cache is not None and self._state_cache[0] == mtime:
