@@ -37,8 +37,15 @@ _SECRET_RE = re.compile(
 )
 
 
+# Local API token (local_api.py) and Bearer headers, wherever they appear
+_TOKEN_RE = re.compile(r"\bcfs_[A-Za-z0-9_-]{4,}")
+_BEARER_RE = re.compile(r"(?i)\b(bearer)(\s+)([^\s,;\"']{4,})")
+
+
 def redact(text: str) -> str:
-    return _SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
+    text = _SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
+    text = _TOKEN_RE.sub("cfs_***", text)
+    return _BEARER_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
 
 
 class RedactFilter(logging.Filter):

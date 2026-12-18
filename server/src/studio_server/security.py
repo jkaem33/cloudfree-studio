@@ -19,9 +19,16 @@ fire requests at http://localhost:<port>. What helps:
   `Referrer-Policy: no-referrer` and more.
 - Limit the body size before FastAPI reads it.
 
+Local API (`/v1`, opt-in, see local_api.py): for programs on this computer (curl, editors,
+scripts) with a Bearer token, never for browsers. On top of the loopback and Host checks,
+any `Origin` header, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` and every
+`OPTIONS` request are rejected with 403; no CORS headers are ever sent. Errors there have
+the OpenAI shape `{"error": {"message", "type", "code", "param"}}`.
+
 Network: Cloudfree Studio itself never connects anywhere, except for model
 downloads the person starts explicitly in the model manager (only to the catalog
-hosts). The CSP keeps `connect-src 'self'`: downloads run in the server, never in
+hosts) and the update check the person starts with a click (one request to the GitHub
+releases API). The CSP keeps `connect-src 'self'`: both run in the server, never in
 the browser.
 """
 
@@ -54,12 +61,33 @@ i18n.register({
     },
     "security.bad_request": {"en": "Invalid request.", "de": "Ungültige Anfrage."},
     "security.too_large": {"en": "Request is too large.", "de": "Anfrage ist zu groß."},
+    "security.api_browser": {
+        "en": "The local API is for programs on this computer, not for web pages in a browser.",
+        "de": "Die lokale API ist für Programme auf diesem Computer, nicht für Webseiten im Browser.",
+    },
 })
+
+# Local OpenAI-compatible API (local_api.py): own rules, OpenAI-shaped errors
+API_PREFIX = "/v1"
+API_BODY_LIMIT = 1024 * 1024
+_API_ERROR_TYPES = {400: "invalid_request_error", 401: "authentication_error", 403: "permission_error",
+                    404: "invalid_request_error", 405: "invalid_request_error", 413: "invalid_request_error",
+                    421: "invalid_request_error", 422: "invalid_request_error", 429: "rate_limit_error"}
+
+
+def is_api_path(path: str) -> bool:
+    return path == API_PREFIX or path.startswith(API_PREFIX + "/")
+
+
+def api_error_payload(status: int, message: str, code: str | None = None, param: str | None = None) -> dict:
+    """{"error": {...}} as OpenAI clients expect it."""
+    kind = _API_ERROR_TYPES.get(status, "server_error" if status >= 500 else "invalid_request_error")
+    return {"error": {"message": message, "type": kind, "code": code, "param": param}}
 
 # Largest allowed request body in bytes. Applies before FastAPI parses it.
 BODY_LIMIT = 512 * 1024  # enough for a 100,000 character chat message
 # Larger limits for single paths (prefix, bytes), e.g. uploads. First match wins.
-PATH_BODY_LIMITS: list[tuple[str, int]] = []
+PATH_BODY_LIMITS: list[tuple[str, int]] = [(API_PREFIX + "/", API_BODY_LIMIT)]
 
 
 def body_limit(path: str) -> int:
@@ -158,8 +186,11 @@ def _with_security_headers(headers: Iterable[tuple[bytes, bytes]]) -> list[tuple
     return out
 
 
-async def _reject(send, status: int, detail: str, path: str) -> None:
-    if path.startswith(("/api", "/media")):
+async def _reject(send, status: int, detail: str, path: str, code: str | None = None) -> None:
+    if is_api_path(path):
+        data = json.dumps(api_error_payload(status, detail, code), ensure_ascii=False).encode("utf-8")
+        ctype = b"application/json; charset=utf-8"
+    elif path.startswith(("/api", "/media")):
         data = json.dumps({"detail": detail}, ensure_ascii=False).encode("utf-8")
         ctype = b"application/json; charset=utf-8"
     else:
@@ -206,12 +237,20 @@ class LocalOnlyMiddleware:
         port = self.port
 
         if not client or client[0] not in LOOPBACK_CLIENTS:
-            return await _reject(send, 403, msg("security.local_only"), path)
+            return await _reject(send, 403, msg("security.local_only"), path, "local_only")
 
         if not host_allowed(headers.get("host"), port):
-            return await _reject(send, 421, msg("security.wrong_host", port=port), path)
+            return await _reject(send, 421, msg("security.wrong_host", port=port), path, "wrong_host")
 
         site = headers.get("sec-fetch-site")
+        if is_api_path(path) and (
+            method == "OPTIONS"
+            or "origin" in headers
+            or (site is not None and site != "none")
+            or "sec-fetch-mode" in headers
+        ):
+            # browsers (any page, also our own UI) never reach the local API; no CORS, no preflight
+            return await _reject(send, 403, msg("security.api_browser"), path, "browser_request")
         if site in ("cross-site", "same-site"):
             ui_page = not path.startswith(("/api", "/media"))
             if not (ui_page and _is_navigation(method, headers)):
@@ -233,12 +272,12 @@ class LocalOnlyMiddleware:
                 except ValueError:
                     return await _reject(send, 400, msg("security.bad_request"), path)
                 if declared > limit:
-                    return await _reject(send, 413, msg("security.too_large"), path)
+                    return await _reject(send, 413, msg("security.too_large"), path, "too_large")
             else:
                 # without Content-Length (chunked): count along and buffer within the limit
                 body = await _read_limited(receive, limit)
                 if body is None:
-                    return await _reject(send, 413, msg("security.too_large"), path)
+                    return await _reject(send, 413, msg("security.too_large"), path, "too_large")
                 receive = _replay(body, receive)
 
         async def send_secure(message):

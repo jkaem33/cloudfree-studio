@@ -1,12 +1,14 @@
 """Network self-test: does Studio talk to the outside while it renders or answers?
 
-Studio is offline, except for model downloads the person starts in the model manager.
+Studio is offline, except for model downloads the person starts in the model manager and
+the update check the person starts with a click (Settings › About & updates).
 While the workbench is busy (image job or text model), Studio looks at the network
 sockets every few seconds with `lsof`: its own process (MLX runs the text model in
 it), the llama-server child of the llama.cpp backend (`extra_pids`) and the process
 group of the image engine. Allowed are loopback connections (127.0.0.1, ::1), i.e. the
 browser on this computer, and the connections of a download the person started
-(`download_hosts`: the addresses `model_download.REMOTES` holds while a transfer runs).
+(`download_hosts`: the addresses `model_download.REMOTES` holds while a transfer runs, plus
+`update_check.UPDATE_REMOTES` while an update check runs).
 Everything else is a finding:
 
 - "verbindung" (connection): a socket with a peer outside loopback.
@@ -273,6 +275,7 @@ class NetWatch:
         clock: Callable[[], float] = time.monotonic,
         extra_pids: Callable[[], list[int]] | None = None,
         download_hosts: Callable[[], set[str]] | None = None,
+        update_active: Callable[[], bool] | None = None,
     ) -> None:
         self.holder_kind = holder_kind
         self.engine_pid_file = engine_pid_file
@@ -287,6 +290,8 @@ class NetWatch:
         # Child processes of the chat backend (llama-server) and the peers of started downloads
         self.extra_pids = extra_pids or (lambda: [])
         self.download_hosts = download_hosts or (lambda: set())
+        # an update check the person started is running (update_check.UPDATE_REMOTES)
+        self.update_active = update_active or (lambda: False)
         self._session: _Session | None = None
         self.results: dict[str, dict[str, Any]] = {}
         self.on_change: Callable[[], None] | None = None
@@ -384,6 +389,12 @@ class NetWatch:
         except Exception:  # noqa: BLE001
             return False
 
+    def _update_active(self) -> bool:
+        try:
+            return bool(self.update_active())
+        except Exception:  # noqa: BLE001
+            return False
+
     def view(self) -> dict[str, Any]:
         if not self.available:
             state = "nicht_verfuegbar"
@@ -398,6 +409,8 @@ class NetWatch:
             "active": self._session is not None,
             # a model download the person started is running (the only allowed traffic)
             "download_active": bool(self._download_active()),
+            # an update check the person started is running (the other allowed traffic)
+            "update_active": bool(self._update_active()),
             "render": self.results.get("render"),
             "chat": self.results.get("chat"),
             # "lsof" | "netstat" | None (custom sampler in tests: "custom")

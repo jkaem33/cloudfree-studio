@@ -487,6 +487,10 @@ class Nachtschicht:
         ns = self.active()
         if ns is None:
             return
+        locked = getattr(self.studio, "update_locked", None)
+        if callable(locked) and locked():
+            # between `setup --update` and the restart: no new drafts or ratings
+            return
         try:
             await self.advance(ns)
         except asyncio.CancelledError:

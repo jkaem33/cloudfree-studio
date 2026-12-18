@@ -538,3 +538,25 @@ def test_real_lsof_sees_no_external_sockets_in_this_process():
         pytest.skip("lsof fehlt")
     sockets = lsof_sampler([os.getpid()])
     assert [f for f in classify(sockets) if f.kind == "verbindung"] == []
+
+
+# ---- Package 5: update check and local API keep the offline promise --------------------------
+
+def test_status_reports_version_update_and_local_api_without_network(client):
+    s = client.get("/api/status").json()
+    assert s["version"] and s["update"] == {"apply": "idle", "locked": False}
+    assert s["local_api"] == {"enabled": False, "active": 0}
+    assert s["security"]["network"]["update_active"] is False
+
+
+def test_csp_still_forbids_browser_connections_elsewhere(client):
+    csp = client.get("/api/status").headers["content-security-policy"]
+    assert "connect-src 'self'" in csp and "api.github.com" not in csp
+
+
+def test_v1_paths_never_serve_the_interface(client, settings):
+    settings.static_dir.mkdir(parents=True, exist_ok=True)
+    (settings.static_dir / "index.html").write_text("<html>UI</html>")
+    for path in ("/v1", "/v1/", "/v1/models", "/v1/chat/completions"):
+        r = client.get(path)
+        assert r.status_code == 404 and "UI" not in r.text and r.json()["error"]["code"] == "not_enabled", path

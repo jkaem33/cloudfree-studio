@@ -75,6 +75,8 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "notes": ("notizen.json", "notes.json"),
     # Model manager: accepted licenses, active chat model, verified files, paused downloads
     "model_state": ("modelle.json", "models.json"),
+    # Local OpenAI-compatible API (local_api.py): on/off and the token (0600)
+    "local_api": ("lokale-api.json", "local-api.json"),
 }
 # Files and folders inside media/ (medien/)
 MEDIA_NAMES: dict[str, tuple[str, str]] = {

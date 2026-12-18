@@ -348,6 +348,10 @@ class Assistant:
         self.on_stats = on_stats
         self.partial_save_seconds = partial_save_seconds
         self.chat_runs: dict[str, Run] = {}
+        # local OpenAI-compatible API (local_api.py): runs by id, nothing is saved
+        self.api_runs: dict[str, Run] = {}
+        # extra fields for the "done" event of a chat answer (context fill, meter), from the app
+        self.chat_extras: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         # finished chat runs (by run id), still resumable for a short while
         self._recent: dict[str, Run] = {}
         self.resume_keep_seconds = RESUME_KEEP_SECONDS
@@ -915,7 +919,15 @@ class Assistant:
                         self.on_first_answer(chat_id)
                     except Exception:  # noqa: BLE001
                         log.exception("Could not trigger the AI title")
-            return {"message": saved, "_stats": stats}
+            out: dict[str, Any] = {"message": saved, "_stats": stats}
+            if self.chat_extras is not None:
+                try:
+                    current = self.chats.get(chat_id)
+                    if current is not None:
+                        out.update(self.chat_extras(current))
+                except Exception:  # noqa: BLE001 - the answer itself is saved
+                    log.exception("Context and meter for the answer not available")
+            return out
 
         async def after() -> None:
             if commit_key is not None:
@@ -938,6 +950,38 @@ class Assistant:
             **({"tools": [tool], "tools_fallback": fallback} if tool is not None else {}),
         )
         return run
+
+    def start_api(
+        self,
+        messages: list[dict[str, str]],
+        thinking: bool,
+        max_tokens: int,
+        profile: str | None = None,
+    ) -> Run:
+        """Local API (`/v1/chat/completions`): the active chat model answers `messages` as given.
+
+        Same path as a chat answer (workbench wait, load gate, unloading small models before
+        loading, keep awake, idle unloading afterwards, Stop), but no chat, no base
+        instruction, no tools and no prompt cache; nothing is saved.
+        """
+        run = Run(kind="api")
+        self.api_runs[run.id] = run
+
+        def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
+            return {}
+
+        self._spawn(run, messages, thinking, finish, profile=profile, max_tokens=max_tokens)
+        task = run.task
+        if task is not None:
+            task.add_done_callback(lambda _t: self.api_runs.pop(run.id, None))
+        return run
+
+    def stop_api_runs(self) -> int:
+        """Stop every running local-API answer (the API was switched off)."""
+        runs = list(self.api_runs.values())
+        for run in runs:
+            run.request_stop()
+        return len(runs)
 
     def start_storyboard(
         self,
@@ -1406,7 +1450,11 @@ class Assistant:
         except Exception as exc:  # noqa: BLE001
             if interrupted is not None:
                 interrupted("".join(answer), "".join(thought), _error_text(exc))
-            run.emit("error", {"detail": _error_text(exc)})
+            error: dict[str, Any] = {"detail": _error_text(exc)}
+            if isinstance(exc, LoadBlocked):
+                # stable code (the local API answers it with 503 model_blocked)
+                error["code"] = "load_blocked"
+            run.emit("error", error)
         finally:
             awake.close()
             if refresher:

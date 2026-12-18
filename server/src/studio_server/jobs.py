@@ -274,6 +274,8 @@ class JobManager:
         self.waerme = waerme or Waerme(jobs_file.parent / "waerme.json", THERMAL_FACTOR)
         # Queue paused by hand (survives a restart)
         self.user_paused = False
+        # (kind, text) while an update waits for the restart (set by the app), else None
+        self.update_gate: Callable[[], tuple[str, str] | None] | None = None
         self.engine = engine
         self.llm = llm
         self.workbench = workbench
@@ -1071,6 +1073,8 @@ class JobManager:
         gate = ops.queue_gate() if ops is not None else None
         if self.user_paused:
             gate = user_pause_gate()
+        if gate is None and self.update_gate is not None:
+            gate = self.update_gate()
         normal = [j for j in queue if not j.get("spaeter")]
         later = [j for j in queue if j.get("spaeter")]
         chosen: dict[str, Any] | None = None
@@ -1412,6 +1416,8 @@ class JobManager:
             return False
         if gate is None:
             gate = user_pause_gate() if self.user_paused else ops.queue_gate()
+        if gate is None and self.update_gate is not None:
+            gate = self.update_gate()
         if gate is not None:
             return self._requeue(job, gate)
         return None

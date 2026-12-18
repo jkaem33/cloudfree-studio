@@ -315,3 +315,10 @@ def main() -> None:
         pass
     logging.getLogger("studio").info("Cloudfree Studio stopped")
     print(msg("startup.stopped"), flush=True)
+    from .update_check import RESTART_EXIT_CODE, restart_requested
+
+    if restart_requested():
+        # After an update (POST /api/update/restart): the Mac app and the desktop shell start the
+        # server again on this exit code; start.sh in a terminal just ends (see update_check.py)
+        logging.getLogger("studio").info("Exiting with %d: restart after the update", RESTART_EXIT_CODE)
+        raise SystemExit(RESTART_EXIT_CODE)

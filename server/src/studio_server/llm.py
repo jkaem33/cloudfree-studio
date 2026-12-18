@@ -639,6 +639,16 @@ class LLMService:
         """Display name of the active model, None: the default (config.MODEL_NAME)."""
         return getattr(self.backend, "display_name", None)
 
+    @property
+    def context_limit(self) -> int:
+        """Context of one chat in tokens: the backend's `ctx_size` (llama.cpp) if smaller,
+        never more than CONTEXT_LIMIT (MLX has no fixed size; Studio caps it there)."""
+        try:
+            size = int(getattr(self.backend, "ctx_size", 0) or 0)
+        except (TypeError, ValueError):
+            size = 0
+        return min(size, CONTEXT_LIMIT) if size > 0 else CONTEXT_LIMIT
+
     def pids(self) -> list[int]:
         """Child processes of the backend (llama-server), e.g. for the network self-test."""
         fn = getattr(self.backend, "pids", None)

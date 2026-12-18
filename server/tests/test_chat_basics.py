@@ -298,7 +298,7 @@ def test_notes_are_confirmed_list_and_go_into_system_prompt(client, fake_llm, se
 def test_context_view_and_full_chat_is_refused(client, fake_llm, settings):
     chat = client.post("/api/chats").json()
     assert client.get(f"/api/chats/{chat['id']}").json()["context"] == {
-        "tokens": None, "limit": CONTEXT_LIMIT, "warn_at": int(CONTEXT_LIMIT * 0.75),
+        "tokens": None, "limit": CONTEXT_LIMIT, "warn_at": int(CONTEXT_LIMIT * 0.75), "estimated": False,
     }
     send(client, chat["id"], "Hallo")
     # FakeLLM reports 10 prompt tokens + 3 generated

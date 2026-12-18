@@ -83,6 +83,10 @@ from .engine import (
 )
 from .events import EventBus, sse
 from .export import export_name, iter_export
+from .chat_html import chat_html, file_names as html_file_names
+from .chat_meter import chat_meter
+from . import local_api as local_api_module
+from .update_check import UPDATE_REMOTES, UpdateError, UpdateLockMiddleware, UpdateManager, current_version
 from .images import ImageStore, sheet_label, sheet_number
 from .integrity import ModelManifest
 from .jobs import FAILED, MAX_SEED, JobError, JobManager
@@ -98,7 +102,7 @@ from .helper import (
     SubprocessHelper,
     TitleWriter,
 )
-from .llm import CONTEXT_LIMIT, CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, vision_capable
+from .llm import CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, vision_capable
 from . import models as models_api
 from .model_download import REMOTES as DOWNLOAD_REMOTES
 from .image_engines import create_image_engine
@@ -106,7 +110,7 @@ from . import hardware
 from . import knowledge as knowledge_module
 from . import platform_support
 from .netwatch import NetWatch
-from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware
+from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware, api_error_payload, is_api_path
 from . import memory_usage
 from .storage import read_json
 from .timing import Timing
@@ -365,6 +369,15 @@ class EinstellungenIn(BaseModel):
     bilder_im_chat: StrictBool | None = None
 
 
+class UpdateApplyIn(BaseModel):
+    tag: str = Field(min_length=2, max_length=40)
+    confirm: StrictBool = False
+
+
+class UpdateRestartIn(BaseModel):
+    confirm: StrictBool = False
+
+
 # ---- State ------------------------------------------------------------------
 class Studio:
     def __init__(
@@ -388,9 +401,12 @@ class Studio:
         embed_backend: Any = "auto",
         wissen_root: Any = None,
         idle_after: float | None = None,
+        updates: UpdateManager | None = None,
     ) -> None:
         settings.ensure_dirs()
         self.settings = settings
+        # Version of the running server (for /api/status, the update check and exports)
+        self.version = current_version()
         self.bus = EventBus()
         # Recent warnings and errors for diagnostics (attached to logging from start() on)
         self.errors = ErrorRing()
@@ -566,7 +582,9 @@ class Studio:
             extra=lambda: (
                 msg("app.idle.qwen_answering")
                 if self.assistant.chat_runs or self.assistant.summary_runs or self.assistant.storyboard_runs
-                or self.assistant.rating_runs
+                or self.assistant.rating_runs or self.assistant.api_runs
+                # between `setup --update` and the restart: no worker may import the new code
+                else msg("update.locked_short") if self.update_locked()
                 else None
             ),
             **({"idle_after": idle_after} if idle_after is not None else {}),
@@ -614,8 +632,9 @@ class Studio:
             # llama-server (llama.cpp backend) is a child process: sample it with the chat,
             # and the embedding llama-server (knowledge on Windows/Linux) too
             extra_pids=lambda: [*self.llm.pids(), *_backend_pids(self.einbettung.backend)],
-            # connections of a model download the person started are not a finding
-            download_hosts=DOWNLOAD_REMOTES.hosts,
+            # connections of a model download or an update check the person started are not a finding
+            download_hosts=lambda: DOWNLOAD_REMOTES.hosts() | UPDATE_REMOTES.hosts(),
+            update_active=lambda: bool(UPDATE_REMOTES),
         )
         self.netwatch.on_change = self.publish_status
         # Manifest of the model files: fast at start, checksums in the background
@@ -630,6 +649,45 @@ class Studio:
         self.manifest.quick_check()
         self._tasks: list[asyncio.Task] = []
         self._embedding_support: tuple[float, dict[str, Any]] | None = None
+        # Update check and update: only on a click (update_check.py)
+        self.updates = updates or UpdateManager(logs_dir=settings.logs_dir, version=self.version)
+        if self.updates.busy is None:
+            self.updates.busy = self._update_busy
+        # From the start of an update until the restart no image job starts (update_check.locked)
+        self.jobs.update_gate = lambda: ("update", msg("update.locked_short")) if self.update_locked() else None
+        # Local OpenAI-compatible API (local_api.py, registered with the routes)
+        self.local_api: Any = None
+        # The "done" event of a chat answer carries context fill and meter (chat_meter.py)
+        self.assistant.chat_extras = lambda chat: {"context": self.chat_context_info(chat), "meter": chat_meter(chat)}
+
+    def chat_context_info(self, chat: dict[str, Any]) -> dict[str, Any]:
+        """Context fill of a chat: measured after the last answer, else estimated from the history."""
+        limit = self.llm.context_limit
+        tokens = self.assistant.context_tokens(chat)
+        estimated = False
+        if tokens is None and any(
+            m.get("role") in ("user", "assistant") and m.get("content") for m in chat.get("messages") or []
+        ):
+            tokens = self.assistant._estimate_history(chat)
+            estimated = True
+        return {"tokens": tokens, "limit": limit, "warn_at": int(limit * CONTEXT_WARN), "estimated": estimated}
+
+    def update_locked(self) -> bool:
+        """An update changed (or is changing) the files on disk: start no new work until the restart."""
+        updates = getattr(self, "updates", None)
+        return bool(updates is not None and updates.locked)
+
+    def _update_busy(self) -> bool:
+        """Something runs that an update must not cut off (answer, image job, download, API)."""
+        if self.llm.busy or self.workbench.holder is not None:
+            return True
+        if self.jobs.queue_status().get("running"):
+            return True
+        models = getattr(self, "models", None)
+        if models is not None and any(j.state in ("queued", "running") for j in models.jobs.values()):
+            return True
+        api = self.local_api
+        return bool(api is not None and api.active)
 
     def prune_documents(self, now: float | None = None) -> int:
         """Remove never-sent document uploads after 24 h (at start, hourly, on every upload)."""
@@ -1045,6 +1103,10 @@ class Studio:
             "models": self.models.status_view() if getattr(self, "models", None) is not None else None,
             # What this computer can do (platform, engines, models): the UI hides or explains
             "features": self.features_view(),
+            # Version of the running server; local API and update state (cheap, no network)
+            "version": self.version,
+            "local_api": self.local_api.status_view() if self.local_api is not None else {"enabled": False, "active": 0},
+            "update": self.updates.status_view(),
         }
 
     # ---- Feature report (2.0: Windows and Linux) ------------------------------------
@@ -1310,6 +1372,7 @@ class Studio:
             except BaseException:  # noqa: BLE001
                 pass
         self._tasks.clear()
+        await self.updates.close()
         await self.assistant.shutdown()
         self.llm.shutdown()
         self.helper.shutdown()
@@ -1463,22 +1526,34 @@ def create_app(
 
     app = FastAPI(title="Studio", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.studio = studio
+    # Innermost: no new work between `setup --update` and the restart (after the security checks)
+    app.add_middleware(UpdateLockMiddleware, locked=studio.update_locked)
     app.add_middleware(LocalOnlyMiddleware, port=settings.port)
     # Outermost: the request language also applies to LocalOnlyMiddleware rejections
     app.add_middleware(i18n.LanguageMiddleware, fallback=lambda: studio.einstellungen.language)
 
     # ---- Errors in the request language ------------------------------------------
     @app.exception_handler(StarletteHTTPException)
-    async def http_error(_request: Request, exc: StarletteHTTPException):
+    async def http_error(request: Request, exc: StarletteHTTPException):
         detail = exc.detail
         if exc.status_code == 404 and detail in (None, "Not Found"):
             detail = msg("app.not_found")
         elif exc.status_code == 405 and detail in (None, "Method Not Allowed"):
             detail = msg("app.method_not_allowed")
+        if is_api_path(request.url.path):
+            # local API: OpenAI-shaped errors
+            return JSONResponse(api_error_payload(exc.status_code, str(detail)), status_code=exc.status_code,
+                                headers=getattr(exc, "headers", None))
         return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
+    @app.exception_handler(UpdateError)
+    async def update_error(_request: Request, exc: UpdateError):
+        return JSONResponse({"detail": exc.detail, "code": exc.code}, status_code=exc.status)
+
     @app.exception_handler(RequestValidationError)
-    async def validation_error(_request: Request, exc: RequestValidationError):
+    async def validation_error(request: Request, exc: RequestValidationError):
+        if is_api_path(request.url.path):
+            return JSONResponse(api_error_payload(400, _validation_message(exc), "invalid_request"), status_code=400)
         return JSONResponse({"detail": _validation_message(exc)}, status_code=422)
 
     @app.exception_handler(JobError)
@@ -1528,11 +1603,48 @@ def create_app(
     hardware.register(app, studio)
     # ---- Model manager (models.py): /api/models ... --------------------------
     models_api.register(app, studio)
+    # ---- Local OpenAI-compatible API (local_api.py): /api/local-api, /v1/... ----
+    local_api_module.register(app, studio)
 
     # ---- Status & events ------------------------------------------------
     @app.get("/api/status")
     async def get_status():
         return studio.status()
+
+    # ---- Update check (only on a click) and update (update_check.py) -------------------
+    @app.get("/api/update")
+    async def get_update():
+        """State of the last check and of a running update; never touches the network."""
+        return await studio.updates.view()
+
+    @app.post("/api/update/check")
+    async def check_update():
+        """The person clicked "Check for updates": one request to the GitHub releases API."""
+        return await studio.updates.run_check()
+
+    @app.post("/api/update/apply", status_code=202)
+    async def apply_update(body: UpdateApplyIn):
+        if body.confirm is not True:
+            raise HTTPException(422, msg("update.confirm"))
+        view = await studio.updates.start_apply(body.tag)
+        studio.publish_status()
+        task = studio.updates._task
+        if task is not None:
+            task.add_done_callback(lambda _t: studio.publish_status())
+        return view
+
+    @app.post("/api/update/restart", status_code=202)
+    async def restart_after_update(body: UpdateRestartIn):
+        if body.confirm is not True:
+            raise HTTPException(422, msg("update.confirm"))
+        mode = studio.updates.request_restart()
+        log.info("Restart after the update requested (%s)", mode)
+
+        def stop() -> None:
+            print(msg(f"update.restart_hint.{mode}"), flush=True)
+            platform_support.request_shutdown()
+
+        return JSONResponse({"restarting": True, "mode": mode}, status_code=202, background=BackgroundTask(stop))
 
     # ---- Desktop shell (Windows/Linux): graceful stop ------------------------------
     @app.post(SHUTDOWN_PATH)
@@ -1675,11 +1787,8 @@ def create_app(
             "generating": generating,
             "summarizing": studio.assistant.is_summarizing(chat["id"]),
             "persona_id": chat.get("persona_id"),
-            "context": {
-                "tokens": studio.assistant.context_tokens(chat),
-                "limit": CONTEXT_LIMIT,
-                "warn_at": int(CONTEXT_LIMIT * CONTEXT_WARN),
-            },
+            "context": studio.chat_context_info(chat),
+            "meter": chat_meter(chat),
         }
 
     def check_persona(persona_id: str | None) -> str | None:
@@ -1717,6 +1826,53 @@ def create_app(
         if chat is None:
             raise HTTPException(404, msg("app.chat_not_found"))
         return chat_view(chat)
+
+    @app.get("/api/chats/{chat_id}/export.html")
+    async def export_chat_html(chat_id: str, lang: Literal["en", "de"] | None = None):
+        """The chat as one self-contained offline HTML file (download; chat_html.py)."""
+        chat = studio.chats.get(chat_id)
+        if chat is None:
+            raise HTTPException(404, msg("app.chat_not_found"))
+        language = lang or i18n.current_lang()
+        persona = None
+        if chat.get("persona_id"):
+            found = studio.context.personas.get(chat["persona_id"])
+            persona = str(found.get("name")) if isinstance(found, dict) and found.get("name") else None
+        model = studio.llm_view()["model"]
+
+        def chat_image(image_id: str) -> tuple[bytes, str] | None:
+            path = studio.chat_images.path(image_id)
+            return (path.read_bytes(), "image/jpeg") if path is not None else None
+
+        def gallery_image(image_id: str) -> tuple[bytes, str] | None:
+            image = studio.images.get(image_id)
+            if image is None or not image.get("file"):
+                return None
+            path = studio.images.thumb_path(image["file"])
+            if path is None:
+                return None
+            mime = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg"}.get(path.suffix.lower())
+            return (path.read_bytes(), mime) if mime else None
+
+        from datetime import datetime as _dt
+
+        now = _dt.now()
+        text = await asyncio.to_thread(
+            chat_html, chat, lang=language, version=studio.version, model=model, persona=persona,
+            chat_image=chat_image, gallery_image=gallery_image, now=now,
+        )
+        ascii_name, utf8_name = html_file_names(str(chat.get("title") or ""), now)
+        from urllib.parse import quote
+
+        return Response(
+            text.encode("utf-8"),
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name, safe='')}",
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.patch("/api/chats/{chat_id}")
     async def patch_chat(chat_id: str, body: ChatPatchIn):
@@ -2384,6 +2540,11 @@ def create_app(
     async def spa(full_path: str):
         if full_path == "api" or full_path.startswith(("api/", "media/")):
             raise HTTPException(404, msg("app.not_found"))
+        if full_path == "v1" or full_path.startswith("v1/"):
+            # local API paths never fall through to the interface
+            api = studio.local_api
+            key = "localapi.not_found" if api is not None and api.store.enabled else "localapi.not_enabled"
+            return JSONResponse(api_error_payload(404, msg(key), key.split(".", 1)[1]), status_code=404)
         static = settings.static_dir.resolve()
         index = static / "index.html"
         if full_path:
