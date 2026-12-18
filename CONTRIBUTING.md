@@ -2,6 +2,8 @@
 
 Thanks for your interest. Cloudfree Studio is a small project with clear principles; please read them before proposing larger changes.
 
+Everyone taking part agrees to the [code of conduct](CODE_OF_CONDUCT.md). Questions and help: [SUPPORT.md](SUPPORT.md). Security problems: [SECURITY.md](SECURITY.md), never as a public issue.
+
 ## Principles
 
 1. **Local and offline.** Nothing loads from the network at runtime: no telemetry, no CDNs, no remote fonts, no cloud APIs. The only exception is a model or engine download the person starts (in `setup.sh` or the app's model manager), and it fetches only files listed in the catalog. The server binds only to `127.0.0.1`/`::1`.
@@ -93,6 +95,8 @@ Nothing in this list needs a download. Do not install llama.cpp, stable-diffusio
 - Use `config.Settings` for every data path; never join folder names yourself.
 - New models, engines or downloads only as an entry in `server/src/studio_server/catalog.json`, with a pinned revision or release, size, sha256 and license. `setup.sh`, `setup.ps1` and the app pick them up from there.
 - `setup.ps1` and `start.ps1` stay ASCII-only and must run on Windows PowerShell 5.1.
+- Dependencies: no new runtime dependency without a good reason (each one is code that runs on people's computers). Lockfiles (`server/uv.lock`, `web/package-lock.json`, `web/tools/eslint/package-lock.json`, `desktop/src-tauri/Cargo.lock`) are committed. Dependabot proposes updates once a week; CI's npm audit gate fails on moderate or higher advisories unless they are accepted with a reason and an expiry date (see [docs/CI.md](docs/CI.md#npm-audit-gate)).
+- GitHub Actions: pin every `uses:` to a full commit SHA with the version as a comment (`uses: actions/checkout@<sha> # v4.4.0`). What each workflow does and costs: [docs/CI.md](docs/CI.md).
 - Reports from real Windows and Linux PCs (which graphics card, which build setup picked, what worked) are very welcome as issues: no real PC has run the 2.0 path yet.
 
 ## License of contributions

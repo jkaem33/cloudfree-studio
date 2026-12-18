@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/jkaem33/cloudfree-studio/security/advisories/new
+    about: Report vulnerabilities privately, never as a public issue (see SECURITY.md).
+  - name: Help with installing or using Studio
+    url: https://github.com/jkaem33/cloudfree-studio/blob/main/SUPPORT.md
+    about: Where to look first and what a good report contains.

@@ -1,0 +1,84 @@
+# Continuous integration
+
+What runs in GitHub Actions, when, what it costs and how to re-run it. The workflows live in `.github/workflows/`; release steps are described in [RELEASING.md](RELEASING.md).
+
+## Principles
+
+- **Nothing heavy on a developer machine.** Everything that needs a real `llama-server`, `sd-cli`, a model or Rust runs only here, from pinned downloads checked by sha256.
+- **Pinned actions.** Every `uses:` names a full commit SHA with the version as a comment (`actions/checkout@11d5960… # v4.4.0`). A moved tag can therefore never change what runs. Dependabot (`.github/dependabot.yml`) proposes updates for actions, npm, uv and Cargo once a week. Exception: `dtolnay/rust-toolchain` has no releases, so it is pinned to a commit on `master` (comment `# master (YYYY-MM-DD)`), ignored by Dependabot and updated by hand (`git ls-remote https://github.com/dtolnay/rust-toolchain refs/heads/master`); the Rust version itself is set explicitly by `RUST_TOOLCHAIN` in `desktop.yml`.
+- **Least privilege.** All workflows default to `contents: read`; only the release's `publish` job gets `contents: write`.
+- **No secrets.** No workflow needs a secret except the automatic `GITHUB_TOKEN` for publishing a release.
+
+## Runner minutes
+
+The repository is private, so jobs count against the account's Actions minutes, weighted by the runner's system:
+
+| Runner | Multiplier | Used by |
+|---|---|---|
+| Linux (`ubuntu-*`) | 1× | most jobs |
+| Windows (`windows-latest`) | 2× | server, llama.cpp, sd.cpp and PowerShell jobs, desktop installers |
+| macOS (`macos-15`) | 10× | server (MLX), Mac app, llama.cpp macOS build, release Mac zip |
+
+A macOS minute costs as much as ten Linux minutes. That is why CI does not run on every push: only for pull requests, version tags and by hand. The expensive Linux/Windows jobs run only when a pull request touches the parts they test (job "Changed paths"); tags and manual runs always run everything. Skipped jobs count as passed. GitHub bills every job rounded up to whole minutes. A full run of `ci.yml` with warm caches (manual run of 18 Dec 2026) took 11 Linux, 11 Windows and 6 macOS billed minutes, about 90 weighted minutes; a run with cold caches or a slow download takes longer. A pull request that changes only `web/` skips the Linux/Windows server and engine jobs but still runs the always-on jobs (web, the three macOS jobs, the Linux llama.cpp job) and the install jobs: about 60 weighted minutes, most of it the 5 macOS minutes. (If the repository becomes public, standard runners are free.)
+
+## ci.yml – "CI"
+
+Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) and `workflow_call` from the release. Concurrency cancels an older run of the same branch, never a release run.
+
+| Job | Runner | When | What it does |
+|---|---|---|---|
+| Changed paths (`changes`) | Linux | always | `git diff` against the pull request base; sets `server` (server/ or ci.yml changed) and `scripts` (server/, web/, setup/start/install scripts, `scripts/ci/`, ci.yml). Outside pull requests both are true. |
+| Server (ruff, pytest) (`server`) | macOS | always | The Mac as users have it: `uv sync --frozen`, ruff, the whole pytest suite with fakes (MLX installed, no model loaded). Required check. |
+| Server (Linux) (`server-linux`) | Linux | `server` | Same suite without MLX (fails if MLX got installed), then a real server start that must report Linux in `/api/status` and stop through `/api/app/shutdown` (`tests/ci_smoke.py`). |
+| Server (Windows) (`server-windows`) | Windows | `server` | ruff, the Windows-specific tests, the real start/shutdown smoke test, then the full suite. |
+| Web (`web`) | Linux | always | `npm ci` for `web` and `web/tools/eslint`; the **npm audit gate**; `tsc`, ESLint, Vitest, `npm run build`. |
+| Mac app (`mac-app`) | macOS | always | `./mac-app/build.sh` (swiftc). |
+| llama.cpp build (macOS) (`llama-cpp-macos`) | macOS | always | Installs the catalog's macOS llama.cpp build the way the app does (download, sha256, unpack) and starts `llama-server --version`. No model. |
+| llama.cpp integration (Linux) (`llama-cpp`) | Linux | always | Real `llama-server` plus a tiny pinned GGUF (Qwen3-0.6B Q2_K): load, stream, stop, unload through the chat backend; the catalog's Linux CPU build installed through `model_setup`. |
+| llama.cpp integration (Windows) (`llama-cpp-windows`) | Windows | `server` | The same against the catalog's Windows CPU build (`llama-server.exe`). |
+| Knowledge embeddings (Linux) (`embeddings-linux`) | Linux | `server` | llama.cpp CPU build and Qwen3-Embedding-0.6B GGUF from the catalog; vectors, ranking, index and search end to end. |
+| stable-diffusion.cpp (Linux) (`sdcpp-linux`) | Linux | `server` | Catalog CPU build plus Real-ESRGAN; one real 256×256 render with a tiny CI-only model (SDXS-512). |
+| stable-diffusion.cpp (Windows) (`sdcpp-windows`) | Windows | `server` | CPU build renders, Vulkan build must start (`--help`) on a runner without a GPU. |
+| install.sh (Linux) (`install-linux`) | Linux | `scripts` | First the `setup.sh --update` smoke test (`scripts/ci/setup_update_smoke.sh`: a temporary repository with two release tags, uv and npm replaced by stubs, no network; checks the marker lines and exit codes). Then the one-line install from this checkout into a fresh `STUDIO_HOME` and a real server start. |
+| setup.ps1 / start.ps1 (`powershell-scripts`) | Windows | `scripts` | Parses the PowerShell scripts with Windows PowerShell 5.1 and PowerShell 7 (ASCII only), runs `install.ps1`, `setup.ps1 -Models none/-List/-Verify`, then `start.ps1` and stops it through `/api/app/shutdown`. |
+
+### npm audit gate
+
+`.github/scripts/npm_audit.py` runs `npm audit --json` in `web` and in `web/tools/eslint` (this step contacts the npm registry). It fails when an advisory of severity **moderate or higher** affects an installed package, unless the package and its installed version are listed in `ACCEPTED` at the top of the script with a reason and an expiry date. An accepted entry that has expired fails the gate too, so acceptances cannot be forgotten. Low advisories are shown as notes. Packages that are only affected through a dependency are listed but judged through the package that carries the advisory.
+
+To fix a failure: update the dependency (`npm update <pkg>` or `npm audit fix` in that folder, then commit the lockfile). If the advisory does not apply to Studio (for example a dev-server problem in a build tool), add an entry like `{"package": "esbuild", "range": "<0.25.0", "reason": "dev server only, never shipped", "expires": "2027-03-31"}` and keep the expiry within 90 days. The gate's own tests: `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`.
+
+## desktop.yml – "Desktop app"
+
+Triggers: pull requests that change `desktop/**`, this workflow, `start.ps1` or `start.sh`; `workflow_dispatch`; `workflow_call` from the release.
+
+| Job | Runner | What it does |
+|---|---|---|
+| Desktop (static checks) (`check`) | Linux | Versions of `tauri.conf.json` and `Cargo.toml` match, icons exist, the updater stays off, no remote URL in the bundled UI, every crate pinned exactly (`=x.y.z`). |
+| Desktop (windows-x64 / linux-x64) (`build`) | Windows, Linux | Pinned Rust toolchain and Tauri CLI, `cargo tauri build --locked` (`.msi` and `.exe`; `.AppImage` and `.deb`), `cargo test`, on Linux a smoke test of the built app under Xvfb against a fake Studio (`desktop/tests/smoke_linux.sh`). Uploads the installers as artifacts `installers-*`. |
+
+With the Rust cache and the cached Tauri CLI a desktop build takes about 5 minutes per system (18 Dec 2026: 5 Linux + 5 Windows billed minutes, 16 weighted); without the caches it takes 20–40 minutes, mostly compiling.
+
+## release.yml – "Release"
+
+Trigger: pushing a tag `v*`. It is the only way to publish a release; see [RELEASING.md](RELEASING.md) for the steps. Jobs: `versions` (tag matches every version, changelog and notes exist), `checks` (all of `ci.yml` on the tagged commit), `desktop` (all of `desktop.yml`), `mac-app` (release zip), `gate` (every job succeeded; failed, cancelled or skipped stops the release), `publish` (collects the files, writes `SHA256SUMS.txt`, creates a draft, uploads, verifies the uploaded files against the checksums, publishes).
+
+## Re-running
+
+- **One failed job, cause is the runner** (no free macOS runner, network timeout during a download): open the run in the Actions tab and choose **Re-run jobs › Re-run failed jobs**. In a release run this also re-runs `gate` and `publish`.
+- **Everything again on the same commit:** **Re-run jobs › Re-run all jobs**, or Actions › CI (or Desktop app) › **Run workflow** on the branch.
+- **From the command line:** `gh run list --workflow ci.yml`, then `gh run rerun <run-id> --failed` or `gh run rerun <run-id>`; start a fresh run with `gh workflow run ci.yml --ref <branch>`.
+- **A real failure in a release:** fix it on `main`, delete and re-create the tag (see [RELEASING.md](RELEASING.md#when-something-fails)). Never publish by hand.
+- **Logs:** each job's log is in the run; the server jobs print the fake `llama-server` logs on failure, the desktop job prints the smoke test's app log.
+
+## Running the same checks locally
+
+```bash
+scripts/pre-commit.sh --all                                   # ruff, pytest, tsc, ESLint, Vitest
+python3 -m unittest discover -s .github/scripts -p 'test_*.py' # npm audit gate tests
+python3 .github/scripts/npm_audit.py --dir web                 # the gate itself (contacts the npm registry)
+bash scripts/ci/setup_update_smoke.sh                          # setup.sh --update, offline
+./mac-app/build.sh                                             # Mac app
+```
+
+The real-engine jobs and the desktop build are not meant to run locally.

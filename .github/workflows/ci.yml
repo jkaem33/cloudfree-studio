@@ -34,7 +34,7 @@ jobs:
       server: ${{ steps.diff.outputs.server }}
       scripts: ${{ steps.diff.outputs.scripts }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - id: diff
@@ -48,7 +48,7 @@ jobs:
           files="$(git diff --name-only "$BASE" HEAD)"
           echo "$files"
           if grep -qE '^(server/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "server=true" >> "$GITHUB_OUTPUT"; else echo "server=false" >> "$GITHUB_OUTPUT"; fi
-          if grep -qE '^(server/|web/|setup\.ps1$|start\.ps1$|install\.ps1$|install\.sh$|setup\.sh$|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^(server/|web/|setup\.ps1$|start\.ps1$|install\.ps1$|install\.sh$|setup\.sh$|scripts/ci/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
 
   server:
     # The Mac as it is today: MLX, Draw Things, Whisper (the name stays for required checks)
@@ -59,8 +59,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: uv sync --frozen
@@ -86,8 +86,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: uv sync --frozen
@@ -121,8 +121,8 @@ jobs:
         working-directory: server
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: uv sync --frozen
@@ -145,8 +145,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -155,6 +155,13 @@ jobs:
             web/tools/eslint/package-lock.json
       - run: npm ci --no-fund --no-audit
       - run: npm ci --no-fund --no-audit --prefix tools/eslint
+      # Dependency advisories: moderate or higher fail unless accepted with a reason and an expiry
+      # date in .github/scripts/npm_audit.py (an expired acceptance fails too). Asks the npm registry.
+      - name: npm audit gate (unit tests of the gate, then web and web/tools/eslint)
+        run: |
+          python3 -m unittest discover -s ../.github/scripts -p 'test_*.py'
+          python3 ../.github/scripts/npm_audit.py --dir .
+          python3 ../.github/scripts/npm_audit.py --dir tools/eslint
       - run: npx tsc -b --noEmit
       - run: npm run lint
       - run: npx vitest run
@@ -165,7 +172,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: ./mac-app/build.sh
 
   llama-cpp-macos:
@@ -180,8 +187,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: uv sync --frozen
@@ -217,12 +224,12 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: Cache downloads (keyed by checksum)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/llama-downloads
           key: llama-${{ env.LLAMA_SHA256 }}-gguf-${{ env.GGUF_SHA256 }}
@@ -281,12 +288,12 @@ jobs:
         working-directory: server
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: Cache the test model (keyed by checksum)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/llama-downloads
           key: gguf-${{ env.GGUF_SHA256 }}
@@ -331,12 +338,12 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: Cache the catalog downloads (sha256 is checked again on install)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/studio-embed-home
           key: embed-${{ hashFiles('server/src/studio_server/catalog.json') }}
@@ -379,12 +386,12 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: Cache the CI model (keyed by checksum)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/sd-downloads
           key: sdxs-${{ env.SDXS_SHA256 }}
@@ -397,7 +404,7 @@ jobs:
           echo "$SDXS_SHA256  $f" | sha256sum -c -
           echo "STUDIO_TEST_SD_MODEL=$f" >> "$GITHUB_ENV"
       - name: Cache the catalog downloads (sha256 is checked again on install)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/studio-sd-home
           key: sdcpp-linux-${{ hashFiles('server/src/studio_server/catalog.json') }}
@@ -438,12 +445,12 @@ jobs:
         working-directory: server
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: Cache the CI model (keyed by checksum)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/sd-downloads
           key: sdxs-${{ env.SDXS_SHA256 }}
@@ -458,7 +465,7 @@ jobs:
           if ($h -ne $env:SDXS_SHA256) { throw "sha256 mismatch: $h" }
           "STUDIO_TEST_SD_MODEL=$f" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Cache the catalog downloads (sha256 is checked again on install)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/sd-home-cpu
@@ -494,19 +501,28 @@ jobs:
   install-linux:
     # The one-line install (install.sh) from this checkout into a fresh STUDIO_HOME on Linux:
     # uv present, git clone, setup.sh --models none (runtime only), then a real server start.
+    # Before that, the smoke test of `setup.sh --update` (scripts/ci/setup_update_smoke.sh). It runs
+    # here and not in "Server (Linux)" because this job also runs when only setup.sh changes.
     name: install.sh (Linux)
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      - name: setup.sh --update (temporary repo with two release tags, uv and npm stubbed, no network)
+        run: |
+          if [ -f scripts/ci/setup_update_smoke.sh ]; then
+            bash scripts/ci/setup_update_smoke.sh
+          else
+            echo "scripts/ci/setup_update_smoke.sh not present, skipped"
+          fi
       - name: install.sh
         env:
           STUDIO_HOME: ${{ runner.temp }}/install-home
@@ -540,11 +556,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Parse (Windows PowerShell 5.1), ASCII only

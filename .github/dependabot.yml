@@ -1,0 +1,71 @@
+# Dependabot version updates. Weekly, minor and patch updates grouped into one pull request per
+# ecosystem, few open pull requests at a time. Major updates come as single pull requests.
+# Security updates are separate (repository settings) and not limited by this file.
+# Every pull request runs the normal checks (ci.yml, desktop.yml for desktop/); nothing merges on its own.
+# Workflows pin actions to full commit SHAs with the version as a comment; Dependabot updates both.
+version: 2
+updates:
+  # Python server: uv project with uv.lock
+  - package-ecosystem: "uv"
+    directory: "/server"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    labels: ["dependencies"]
+    groups:
+      python-minor-patch:
+        update-types: ["minor", "patch"]
+
+  # Web interface (React, Vite, Vitest)
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    groups:
+      web-minor-patch:
+        update-types: ["minor", "patch"]
+
+  # ESLint, kept in its own lockfile so the web build does not depend on it
+  - package-ecosystem: "npm"
+    directory: "/web/tools/eslint"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    labels: ["dependencies"]
+    groups:
+      eslint-minor-patch:
+        update-types: ["minor", "patch"]
+
+  # Desktop app for Windows and Linux (Tauri 2). Cargo.toml pins every crate exactly ("=x.y.z",
+  # checked in desktop.yml); Dependabot raises the pin together with Cargo.lock.
+  - package-ecosystem: "cargo"
+    directory: "/desktop/src-tauri"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    labels: ["dependencies"]
+    groups:
+      cargo-minor-patch:
+        update-types: ["minor", "patch"]
+
+  # GitHub Actions used by the workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    labels: ["dependencies"]
+    groups:
+      actions-minor-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # Has no releases: pinned to a commit on master (toolchain set explicitly via
+      # env.RUST_TOOLCHAIN); updated by hand, see docs/CI.md
+      - dependency-name: "dtolnay/rust-toolchain"

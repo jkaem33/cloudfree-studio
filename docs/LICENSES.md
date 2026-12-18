@@ -1,6 +1,6 @@
 # Licenses of the components
 
-Cloudfree Studio itself is licensed under the [Apache License 2.0](../LICENSE). The models and tools that `setup.sh` and the in-app model manager download are not part of the repo and come with their own licenses. Anyone using or redistributing Studio must respect them. Each entry in the model catalog (`server/src/studio_server/catalog.json`) names its license, and the Models page links to it. As of 17 Dec 2026; the linked originals are authoritative.
+Cloudfree Studio itself is licensed under the [Apache License 2.0](../LICENSE). The models and tools that `setup.sh` and the in-app model manager download are not part of the repo and come with their own licenses. Anyone using or redistributing Studio must respect them. Each entry in the model catalog (`server/src/studio_server/catalog.json`) names its license, and the Models page links to it. As of 18 Dec 2026; the linked originals are authoritative. What this project itself bundles into its release files (the desktop app's Rust crates, the logo) is listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Mac
 
@@ -16,8 +16,9 @@ Cloudfree Studio itself is licensed under the [Apache License 2.0](../LICENSE). 
 | [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) (MLX q4) | dictation | MIT | |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) ×2/×4 | upscaling | BSD-3-Clause | |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) (official release builds, `llama-server`) | chat backend for GGUF models; knowledge embeddings on Windows and Linux | MIT | Started as a separate program, not linked. The Windows CUDA builds also need NVIDIA's CUDA runtime (`cudart`) from the same release, under NVIDIA's license. |
-| [MLX](https://github.com/ml-explore/mlx), mlx-lm, mlx-vlm, mlx-whisper, mlx-embeddings | compute on Apple silicon | MIT | via `uv sync` |
-| Python and npm dependencies | server and interface | mostly MIT/BSD/Apache-2.0 | see `server/uv.lock`, `web/package-lock.json` |
+| [MLX](https://github.com/ml-explore/mlx), mlx-lm, mlx-vlm, mlx-whisper | compute on Apple silicon | MIT | via `uv sync` |
+| [mlx-embeddings](https://github.com/Blaizzy/mlx-embeddings) | knowledge embeddings on the Mac (helper process) | **GPL-3.0** (per its package metadata) | via `uv sync`, not redistributed by this project. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#server-python). |
+| Python and npm dependencies | server and interface | mostly MIT/BSD/Apache-2.0 | see `server/uv.lock`, `web/package-lock.json` and the summary in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) |
 
 ## Windows and Linux (2.0)
 
