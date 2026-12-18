@@ -16,7 +16,7 @@ The first is for Mac and Linux, the second for Windows PowerShell. Read a script
 
 **Or step by step**, after cloning:
 
-It installs into `STUDIO_HOME/website` (Mac `~/Projekte/studio/website`, Windows `%LOCALAPPDATA%\CloudfreeStudio\website`, Linux `~/.local/share/cloudfree-studio/website`), where the Mac app and the desktop app look for it. Options for setup go after `sh -s --` (for example `| sh -s -- --models recommended`) or, on Windows, `& ([scriptblock]::Create((irm …/install.ps1))) -Models recommended`. Running it again updates a git install to the latest release.
+It installs into `STUDIO_HOME/website` (Mac `~/Projekte/studio/website`, Windows `%LOCALAPPDATA%\CloudfreeStudio\website`, Linux `~/.local/share/cloudfree-studio/website`), where the Mac app and the desktop app look for it. Options for setup go after `sh -s --` (for example `| sh -s -- --models recommended`) or, on Windows, `& ([scriptblock]::Create((irm …/install.ps1))) -Models recommended`. Running it again updates a git install to the latest release; `./setup.sh --update` / `.\setup.ps1 -Update` does the same without the installer (see [Updating](#updating)).
 
 The same with a clone of your own:
 
@@ -314,24 +314,62 @@ A `llama-server` or `sd-cli` on your `PATH` is never used automatically.
 
 ## Updating
 
-Mac and Linux:
+Studio never looks for updates by itself. **Settings › About & updates › Check for updates** asks GitHub once, only when you click it, for the latest release and shows its notes. Nothing else is sent than an ordinary request for that public page (see [SECURITY.md](../SECURITY.md)).
+
+### Git installs (the one-line installer, or a clone on a release)
+
+If your copy is a git checkout that sits exactly on a release tag and has no local changes, Studio offers **Update** after the check. It asks twice: once before it downloads and installs the new release, once before it restarts. The Mac app and the desktop app restart the server by themselves; in a terminal, start it again with `./start.sh` / `.\start.ps1`.
+
+The same from a terminal (Studio may keep running, restart it afterwards):
+
+```bash
+./setup.sh --update                  # asks, then updates to the latest release
+./setup.sh --update --tag v2.1.0     # exactly this release (also to go back)
+./setup.sh --update --yes            # without the question
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Update
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Update -Tag v2.1.0 -Yes
+```
+
+It does exactly this and nothing else:
+
+1. checks that the folder is a git checkout, exactly on a release tag (`vX.Y.Z`), without changed tracked files;
+2. `git fetch --tags origin` and picks the highest release tag (or the one from `--tag`);
+3. asks before it changes anything (unless `--yes` / `-Yes`);
+4. `git checkout <tag>`;
+5. `uv sync --frozen` in `server/`, `npm ci` and the interface build in `web/`.
+
+Chats, images, settings, models, engines and `desktop.json` are never touched, and no models are downloaded. If a step fails, the message says how to go back (`./setup.sh --update --tag <previous release>`). New models of a release, if any, appear on the Models page.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | updated, or already up to date |
+| 2 | wrong options, or the question could not be asked (no terminal and no `--yes`) |
+| 3 | changed files in the checkout (commit, stash or undo them first) |
+| 4 | not a git checkout, git missing, or not exactly on a release tag (a development checkout: update it with git yourself) |
+| 5 | `git fetch` failed (offline?) |
+| 6 | the release tag does not exist |
+| 7 | `uv sync`, `npm ci` or the interface build failed |
+
+The script also prints marker lines such as `::step fetch` and `::done v2.1.0`; the app reads them to show the progress.
+
+### Development checkouts and other installs
+
+On a branch (for example `main` with your own commits), update with git yourself:
 
 ```bash
 git pull
-./setup.sh                     # installs dependencies and downloads only what changed
-./start.sh                     # rebuilds the interface if needed
+./setup.sh --models none       # dependencies and interface; downloads no models
 ./mac-app/build.sh --install   # Mac, only if mac-app/ changed
 ```
 
-Windows:
+A copy from a release archive (no `.git`) cannot update itself: download the new release from the [release page](https://github.com/jkaem33/cloudfree-studio/releases), or run the one-line installer again.
 
-```powershell
-git pull
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
-powershell -ExecutionPolicy Bypass -File .\start.ps1
-```
+### The Mac app and the desktop app
 
-Restart Studio (or the app) after an update. A new desktop app version comes as a new installer from the release page.
+They do not update themselves. The Mac app is built from your repo (`./mac-app/build.sh --install` after an update that changed `mac-app/`). A new desktop app version comes as a new installer from the [release page](https://github.com/jkaem33/cloudfree-studio/releases); compare it with `SHA256SUMS.txt` from the same release before you install it.
 
 ## Uninstalling
 

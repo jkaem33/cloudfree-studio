@@ -8,6 +8,7 @@
 // No console window next to the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod diag;
 mod l10n;
 mod log;
 mod paths;
@@ -57,6 +58,37 @@ async fn open_log(app: AppHandle, webview: Webview) -> Result<(), String> {
     local_only(&webview)?;
     shell::open_logs(&app);
     Ok(())
+}
+
+#[tauri::command]
+async fn open_log_folder(app: AppHandle, webview: Webview) -> Result<(), String> {
+    local_only(&webview)?;
+    shell::open_logs(&app);
+    Ok(())
+}
+
+/// Recovery screen: the server's diagnostics if a Studio answers, else local checks (blocks up to
+/// a few seconds, so it runs on a blocking thread).
+#[tauri::command]
+async fn run_diagnostics(webview: Webview, state: tauri::State<'_, Arc<Shared>>) -> Result<serde_json::Value, String> {
+    local_only(&webview)?;
+    let shared = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = diag::run(&shared);
+        report.to_json(shared.port())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Recovery screen: the details for a bug report; the page puts them on the clipboard.
+#[tauri::command]
+async fn copy_details(webview: Webview, state: tauri::State<'_, Arc<Shared>>) -> Result<String, String> {
+    local_only(&webview)?;
+    let shared = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || diag::details(&shared))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -129,6 +161,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         last_status: Mutex::new(None),
         downloads,
         misses: AtomicU32::new(0),
+        diagnostics: Mutex::new(None),
     });
     app.manage(shared.clone());
 
@@ -182,7 +215,15 @@ fn main() {
             shell::show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![get_view, retry, open_log, choose_repo])
+        .invoke_handler(tauri::generate_handler![
+            get_view,
+            retry,
+            open_log,
+            open_log_folder,
+            run_diagnostics,
+            copy_details,
+            choose_repo
+        ])
         .on_menu_event(|app, event| on_menu(app, event.id().0.as_str()))
         .on_window_event(|window, event| {
             if window.label() == MAIN {

@@ -222,14 +222,8 @@ pub fn stopping_detail() -> String {
         "Der Server fährt herunter und gibt den Arbeitsspeicher frei.",
     )
 }
-pub fn unreachable() -> String {
-    t("Cloudfree Studio is not reachable", "Cloudfree Studio ist nicht erreichbar")
-}
 pub fn try_again() -> String {
     t("Try Again", "Erneut versuchen")
-}
-pub fn open_log() -> String {
-    t("Open Log", "Protokoll öffnen")
 }
 pub fn log_tail_label() -> String {
     t("Last lines of the log", "Letzte Zeilen des Protokolls")
@@ -306,6 +300,188 @@ pub fn save_failed_detail(name: &str) -> String {
         format!("{name} could not be saved to the Downloads folder."),
         format!("{name} ließ sich nicht im Ordner Downloads speichern."),
     )
+}
+
+// ---- Recovery screen (the server did not start) -------------------------------------------------
+
+pub fn recovery_title() -> String {
+    t("Cloudfree Studio did not start", "Cloudfree Studio ist nicht gestartet")
+}
+pub fn what_failed() -> String {
+    t("What failed", "Was schiefging")
+}
+pub fn log_empty() -> String {
+    t("The log is empty.", "Das Protokoll ist leer.")
+}
+pub fn open_log_folder() -> String {
+    t("Open Log Folder", "Protokollordner öffnen")
+}
+pub fn run_diagnostics() -> String {
+    t("Run Diagnostics", "Diagnose ausführen")
+}
+pub fn copy_details() -> String {
+    t("Copy Details", "Details kopieren")
+}
+pub fn diagnostics_title() -> String {
+    t("Diagnostics", "Diagnose")
+}
+pub fn diagnostics_running() -> String {
+    t("Running diagnostics …", "Diagnose läuft …")
+}
+pub fn details_copied() -> String {
+    t("Details copied to the clipboard.", "Details in die Zwischenablage kopiert.")
+}
+pub fn copy_failed() -> String {
+    t(
+        "Copying did not work. The details are shown below: select them and copy them yourself.",
+        "Kopieren hat nicht geklappt. Die Details stehen unten: markiere sie und kopiere sie selbst.",
+    )
+}
+pub fn details_label() -> String {
+    t("Details for a bug report", "Details für eine Fehlermeldung")
+}
+pub fn check_ok() -> String {
+    t("OK", "OK")
+}
+pub fn check_problem() -> String {
+    t("Problem", "Problem")
+}
+pub fn diagnostics_from_server(port: u16) -> String {
+    tf(
+        format!("Reported by the Cloudfree Studio that answers on port {port}:"),
+        format!("Vom Cloudfree Studio gemeldet, das auf Port {port} antwortet:"),
+    )
+}
+pub fn diagnostics_local() -> String {
+    t(
+        "Checks on this computer (no Cloudfree Studio answers):",
+        "Prüfungen auf diesem Computer (kein Cloudfree Studio antwortet):",
+    )
+}
+pub fn diagnostics_done(problems: usize) -> String {
+    match problems {
+        0 => t("Diagnostics finished: no problem found.", "Diagnose fertig: kein Problem gefunden."),
+        1 => t("Diagnostics finished: 1 problem found.", "Diagnose fertig: 1 Problem gefunden."),
+        n => tf(
+            format!("Diagnostics finished: {n} problems found."),
+            format!("Diagnose fertig: {n} Probleme gefunden."),
+        ),
+    }
+}
+
+// Local checks
+pub fn port_label(port: u16) -> String {
+    tf(format!("Port {port}"), format!("Port {port}"))
+}
+pub fn port_free() -> String {
+    t("free", "frei")
+}
+pub fn port_studio() -> String {
+    t(
+        "Cloudfree Studio already answers there; Try Again connects to it.",
+        "Dort antwortet schon Cloudfree Studio; Erneut versuchen verbindet sich damit.",
+    )
+}
+pub fn port_other_short() -> String {
+    t(
+        "used by another program: quit it or choose another port (STUDIO_PORT)",
+        "von einem anderen Programm belegt: beende es oder wähle einen anderen Port (STUDIO_PORT)",
+    )
+}
+pub fn repo_label() -> String {
+    t("Studio folder", "Studio-Ordner")
+}
+pub fn repo_not_chosen() -> String {
+    t("not chosen yet", "noch nicht gewählt")
+}
+pub fn missing(path: &str) -> String {
+    tf(format!("missing: {path}"), format!("fehlt: {path}"))
+}
+pub fn start_script_label(script: &str) -> String {
+    tf(format!("Start script ({script})"), format!("Startskript ({script})"))
+}
+pub fn present() -> String {
+    t("present", "vorhanden")
+}
+pub fn uv_label() -> String {
+    t("uv (Python tool)", "uv (Python-Werkzeug)")
+}
+pub fn found_at(path: &str) -> String {
+    tf(format!("found: {path}"), format!("gefunden: {path}"))
+}
+pub fn uv_missing() -> String {
+    t(
+        "not found on the PATH the app uses: install uv (see docs/INSTALL.md)",
+        "nicht im PATH der App gefunden: uv installieren (siehe docs/INSTALL.md)",
+    )
+}
+pub fn venv_label() -> String {
+    t("Python environment (server/.venv)", "Python-Umgebung (server/.venv)")
+}
+pub fn venv_missing(setup: &str) -> String {
+    tf(format!("missing: run {setup}"), format!("fehlt: {setup} ausführen"))
+}
+pub fn web_build_label() -> String {
+    t("Interface build", "Gebaute Oberfläche")
+}
+pub fn web_build_missing(script: &str) -> String {
+    tf(
+        format!("missing: {script} builds it at the next start (needs Node.js and npm)"),
+        format!("fehlt: {script} baut sie beim nächsten Start (braucht Node.js und npm)"),
+    )
+}
+pub fn home_label() -> String {
+    t("Data folder (STUDIO_HOME)", "Datenordner (STUDIO_HOME)")
+}
+pub fn writable() -> String {
+    t("writable", "beschreibbar")
+}
+pub fn not_writable() -> String {
+    t("not writable", "nicht beschreibbar")
+}
+pub fn created_at_start() -> String {
+    t("does not exist yet; it is created at the start", "existiert noch nicht; wird beim Start angelegt")
+}
+pub fn disk_label() -> String {
+    t("Free disk space", "Freier Speicherplatz")
+}
+pub fn disk_free(text: &str) -> String {
+    tf(format!("{text} free"), format!("{text} frei"))
+}
+pub fn disk_low(text: &str) -> String {
+    tf(
+        format!("only {text} free (at least 1 GB needed)"),
+        format!("nur {text} frei (mindestens 1 GB nötig)"),
+    )
+}
+pub fn unknown() -> String {
+    t("unknown", "unbekannt")
+}
+pub fn server_answers(port: u16) -> String {
+    tf(format!("Studio answers on port {port}"), format!("Studio antwortet auf Port {port}"))
+}
+pub fn recent_errors() -> String {
+    t("Recent errors", "Letzte Fehler")
+}
+
+// Copy Details
+pub fn details_header() -> String {
+    t("Cloudfree Studio: details for a bug report", "Cloudfree Studio: Details für eine Fehlermeldung")
+}
+pub fn details_app() -> String {
+    t("App", "App")
+}
+pub fn details_system() -> String {
+    t("System", "System")
+}
+pub fn details_processor() -> String {
+    t("Processor", "Prozessor")
+}
+pub fn details_log() -> String {
+    t("Log (last 40 lines)", "Protokoll (letzte 40 Zeilen)")
+}
+pub fn details_no_failure() -> String {
+    t("(no start failure)", "(kein Startfehler)")
 }
 
 #[cfg(test)]

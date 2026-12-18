@@ -47,6 +47,8 @@ pub struct Shared {
     pub last_status: Mutex<Option<Status>>,
     pub downloads: PathBuf,
     pub misses: AtomicU32,
+    /// Text of the last diagnostics run on the recovery screen (for Copy Details); cleared on a new failure.
+    pub diagnostics: Mutex<Option<String>>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -171,6 +173,9 @@ pub fn current_view(s: &Shared) -> View {
 
 /// Shows the bundled page with the given state (Studio itself is shown by `open_studio`).
 pub fn set_view(app: &AppHandle, s: &Shared, view: View) {
+    if matches!(view, View::Failed(_)) {
+        *lock(&s.diagnostics) = None;
+    }
     *lock(&s.view) = view;
     show_splash(app);
     refresh_tray(s);
@@ -208,7 +213,9 @@ fn open_studio(app: &AppHandle, s: &Shared) {
 }
 
 /// The texts and state for the bundled page (`get_view` command). The page has no dictionary of
-/// its own: every text comes from here, in the current language.
+/// its own: every text comes from here, in the current language. In the failed state the page is
+/// the recovery screen: what failed (`log_tail`, the last 40 lines of app.log), Try Again, Open Log
+/// Folder, Run Diagnostics and Copy Details.
 pub fn view_json(s: &Shared) -> Value {
     let port = s.port();
     let script = paths::start_script_name();
@@ -220,9 +227,16 @@ pub fn view_json(s: &Shared) -> Value {
         View::Stopping => ("stopping", l10n::stopping(), l10n::stopping_detail(), String::new(), true, false, false, false),
         View::Failed(err) => (
             "failed",
-            l10n::unreachable(),
+            l10n::recovery_title(),
             err.message(port),
-            err.log_tail().unwrap_or("").to_string(),
+            {
+                let tail = s.log.tail(40);
+                if tail.is_empty() {
+                    err.log_tail().unwrap_or("").to_string()
+                } else {
+                    tail
+                }
+            },
             false,
             true,
             true,
@@ -240,18 +254,32 @@ pub fn view_json(s: &Shared) -> Value {
             ("choose", l10n::choose_title(), detail, String::new(), false, false, false, true)
         }
     };
+    let failed = state == "failed";
+    let log_empty = if failed && log.is_empty() { l10n::log_empty() } else { String::new() };
     json!({
         "lang": lang,
         "state": state,
         "title": title,
         "detail": detail,
         "log": log,
+        "log_tail": log,
+        "logEmpty": log_empty,
+        "logHeading": l10n::what_failed(),
         "logLabel": l10n::log_tail_label(),
         "busy": busy,
         "buttons": {
             "retry": { "show": retry, "text": l10n::try_again() },
-            "openLog": { "show": open_log, "text": l10n::open_log() },
+            "openLog": { "show": open_log, "text": l10n::open_log_folder() },
+            "diagnose": { "show": failed, "text": l10n::run_diagnostics() },
+            "copy": { "show": failed, "text": l10n::copy_details() },
             "choose": { "show": choose, "text": l10n::choose_button() }
+        },
+        "texts": {
+            "diagnosticsTitle": l10n::diagnostics_title(),
+            "running": l10n::diagnostics_running(),
+            "copied": l10n::details_copied(),
+            "copyFailed": l10n::copy_failed(),
+            "detailsLabel": l10n::details_label()
         }
     })
 }
@@ -456,6 +484,9 @@ pub fn spawn_status_poller(app: AppHandle) {
         if s.quitting.load(Ordering::SeqCst) {
             continue;
         }
+        if restart_requested(&app, &s) {
+            continue;
+        }
         match status::probe(s.port()) {
             Probe::Studio(value) => {
                 s.misses.store(0, Ordering::SeqCst);
@@ -479,6 +510,32 @@ pub fn spawn_status_poller(app: AppHandle) {
             }
         }
     });
+}
+
+/// The server the shell started exited with code 75 ("restart requested", after an update from
+/// Settings): start it again at once. `run_start` shows the start page first, so Studio loads anew.
+fn restart_requested(app: &AppHandle, s: &Shared) -> bool {
+    if s.starting.load(Ordering::SeqCst) || !matches!(current_view(s), View::Studio) {
+        return false;
+    }
+    let owned = {
+        let mut guard = lock(&s.owned);
+        let wants = guard
+            .as_mut()
+            .and_then(|o| server::exited(&mut o.child))
+            .map(server::is_restart_request)
+            .unwrap_or(false);
+        if wants {
+            guard.take()
+        } else {
+            None
+        }
+    };
+    let Some(owned) = owned else { return false };
+    s.log.line("Server asked for a restart (exit code 75, after an update) – starting it again.");
+    server::stop(owned, s.port(), &s.log);
+    start(app);
+    true
 }
 
 // ---- First run ----------------------------------------------------------------------------------

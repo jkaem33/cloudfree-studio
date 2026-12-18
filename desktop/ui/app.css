@@ -172,3 +172,54 @@ button:focus-visible,
   .progress { background: var(--control-outline); }
   .log { border-color: var(--control-outline); }
 }
+
+/* Recovery screen: diagnostics, notes and the details fallback. The result of each check is a
+   word ("OK" / "Problem"); colour only repeats it. #8a1c12 and #1f5f2a on #f5f4f1 > 7:1. */
+
+.diag-source {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.diag-list {
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--paper-inset);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.diag-list li + li { margin-top: 4px; }
+.diag-list .mark-word { font-weight: 600; }
+.diag-list li.ok .mark-word { color: #1f5f2a; }
+.diag-list li.problem .mark-word { color: #8a1c12; }
+
+.note {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.note:empty { display: none; }
+
+textarea.details {
+  width: 100%;
+  min-height: 160px;
+  resize: vertical;
+}
+
+textarea.details:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button:disabled { cursor: default; opacity: 0.6; }
+
+@media (prefers-contrast: more) {
+  .diag-list { border-color: var(--control-outline); }
+}

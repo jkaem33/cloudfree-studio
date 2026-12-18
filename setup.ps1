@@ -15,6 +15,8 @@ by sha256. Safe to run again: anything present is skipped, interrupted downloads
   .\setup.ps1 -AcceptLicenses        licenses that need consent (Qwen Image) count as read and accepted
   .\setup.ps1 -List                  show the catalog for this computer (* = recommended)
   .\setup.ps1 -Verify                download nothing, verify what is installed (sha256 of every file)
+  .\setup.ps1 -Update                update a git install to the latest release (asks first)
+  .\setup.ps1 -Update -Tag vX.Y.Z    to exactly this release; -Yes skips the question
   .\setup.ps1 -Help                  this help
 
 If PowerShell refuses to run scripts, start it like this (changes no system setting):
@@ -34,6 +36,9 @@ param(
     [switch]$AcceptLicenses,
     [switch]$List,
     [switch]$Help,
+    [switch]$Update,
+    [string]$Tag = '',
+    [switch]$Yes,
     # setup.sh style options (--models X, --no-extras, ...) for people and agents used to it
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest = @()
@@ -56,9 +61,15 @@ Set up Cloudfree Studio on Windows (PowerShell 5.1 or later, no admin rights nee
   .\setup.ps1 -AcceptLicenses        licenses that need consent (Qwen Image) count as read and accepted
   .\setup.ps1 -List                  show the catalog for this computer (* = recommended)
   .\setup.ps1 -Verify                download nothing, verify what is installed (sha256 of every file)
+  .\setup.ps1 -Update                update a git install to the latest release (asks first)
+  .\setup.ps1 -Update -Tag vX.Y.Z    to exactly this release; -Yes skips the question
   .\setup.ps1 -Help                  this help
 
 If PowerShell refuses to run scripts:  powershell -ExecutionPolicy Bypass -File .\setup.ps1
+
+-Update works only in a git checkout that sits exactly on a release tag and has no local changes:
+git fetch --tags, checkout of the release, uv sync --frozen, npm ci and the interface build. Data,
+media, models and engines are never touched. Restart Studio afterwards.
 
 Where: STUDIO_HOME (default %LOCALAPPDATA%\CloudfreeStudio). The model catalog with every file,
 size and sha256 is server\src\studio_server\catalog.json. Only setup and downloads started in the
@@ -83,20 +94,32 @@ $script:Errors = 0
 
 # ---------------------------------------------------------------- options
 $ModelSpec = (@($Models) | Where-Object { $_ }) -join ','
+# Any option besides -Update/-Tag/-Yes (those cannot be combined with -Update)
+$OtherOptions = [bool]($ModelSpec -or $NoExtras -or $Verify -or $AcceptLicenses -or $List)
 for ($i = 0; $i -lt $Rest.Count; $i++) {
     $arg = $Rest[$i]
     switch -Regex ($arg) {
-        '^--models=(.+)$' { $ModelSpec = $Matches[1]; continue }
+        '^--models=(.+)$' { $ModelSpec = $Matches[1]; $OtherOptions = $true; continue }
         '^--models$' {
             if ($i + 1 -ge $Rest.Count) { Write-Host '--models needs a value (see .\setup.ps1 -Help)'; exit 2 }
             $i++
             $ModelSpec = $Rest[$i]
+            $OtherOptions = $true
             continue
         }
-        '^--(no-extras|ohne-extras)$' { $NoExtras = [switch]$true; continue }
-        '^--(verify|pruefen)$' { $Verify = [switch]$true; continue }
-        '^--accept-licenses$' { $AcceptLicenses = [switch]$true; continue }
-        '^--list$' { $List = [switch]$true; continue }
+        '^--(no-extras|ohne-extras)$' { $NoExtras = [switch]$true; $OtherOptions = $true; continue }
+        '^--(verify|pruefen)$' { $Verify = [switch]$true; $OtherOptions = $true; continue }
+        '^--accept-licenses$' { $AcceptLicenses = [switch]$true; $OtherOptions = $true; continue }
+        '^--list$' { $List = [switch]$true; $OtherOptions = $true; continue }
+        '^--update$' { $Update = [switch]$true; continue }
+        '^--tag=(.+)$' { $Tag = $Matches[1]; continue }
+        '^--tag$' {
+            if ($i + 1 -ge $Rest.Count) { Write-Host '--tag needs a value such as v2.1.0 (see .\setup.ps1 -Help)'; exit 2 }
+            $i++
+            $Tag = $Rest[$i]
+            continue
+        }
+        '^(--yes|-y)$' { $Yes = [switch]$true; continue }
         '^(--help|-h|/\?|--hilfe)$' { $Help = [switch]$true; continue }
         default { Write-Host "Unknown option: $arg (see .\setup.ps1 -Help)"; exit 2 }
     }
@@ -230,6 +253,169 @@ function Get-Gpus {
         $gpus += [pscustomobject]@{ Name = $name; Vendor = $vendor; VramGB = $vram; Driver = [string]$c.DriverVersion }
     }
     return $gpus
+}
+
+# ---------------------------------------------------------------- -Update
+# Update a git install to a release: the same steps the app's "Update" button runs (the server
+# starts `setup.ps1 -Update -Tag <tag> -Yes` and reads the marker lines below). Nothing else:
+# no system checks, no model downloads, and data, media, models, engines, hooks and desktop.json
+# stay as they are.
+# Marker lines on stdout (exact, one per line): "::step fetch|checkout|python|web",
+# "::previous <tag>", "::done <tag>", "::uptodate <tag>", "::error <code>".
+# Exit codes: 0 updated or already up to date, 2 usage or confirmation needed, 3 local changes,
+# 4 not a git checkout / not exactly on a release tag / git missing, 5 fetch failed,
+# 6 release tag not found, 7 a dependency or build step failed.
+$ReleaseTagPattern = '^v\d+\.\d+\.\d+$'
+$ReleasesUrl = 'https://github.com/jkaem33/cloudfree-studio/releases'
+
+function Write-Marker([string]$Text) { Write-Host $Text }
+
+function Stop-Update([int]$Code, [string]$Text) {
+    Write-Host ''
+    Write-Host "Error: $Text" -ForegroundColor Red
+    Write-Marker "::error $Code"
+    exit $Code
+}
+
+function Invoke-Git {
+    # git in the repo; returns its output lines (stdout and stderr as text) and sets $LASTEXITCODE.
+    # Windows PowerShell 5.1 turns stderr lines of a native program into error records: with
+    # $ErrorActionPreference = 'Continue' here they are only text, judged by the exit code.
+    param([string[]]$Arguments)
+    $ErrorActionPreference = 'Continue'
+    $out = & $script:GitExe -C $Repo @Arguments 2>&1 | ForEach-Object { "$_" }
+    if ($null -eq $out) { return @() }
+    return @($out)
+}
+
+function Get-ReleaseVersion([string]$TagName) {
+    # v2.1.0 -> [version] 2.1.0, anything else -> $null
+    if ($TagName -match $ReleaseTagPattern) { return [version]$TagName.Substring(1) }
+    return $null
+}
+
+function Get-HighestRelease([string[]]$Tags) {
+    $best = $null
+    $bestVersion = $null
+    foreach ($t in $Tags) {
+        $v = Get-ReleaseVersion ("$t".Trim())
+        if ($null -ne $v -and ($null -eq $bestVersion -or $v -gt $bestVersion)) {
+            $best = "$t".Trim()
+            $bestVersion = $v
+        }
+    }
+    return $best
+}
+
+function Invoke-Update {
+    $env:GIT_TERMINAL_PROMPT = '0'   # never wait for a password prompt (the app has no terminal)
+    Write-Step 'Updating Cloudfree Studio'
+
+    # 1. a git checkout, exactly on a release tag, without local changes
+    $script:GitExe = Find-Tool 'git.exe' @((Join-EnvPath 'ProgramFiles' 'Git\cmd\git.exe'))
+    if (-not $script:GitExe) { Stop-Update 4 "git is missing. Install git, or download the new release from $ReleasesUrl" }
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo '.git'))) {
+        Stop-Update 4 "$Repo is not a git checkout. Download the new release from $ReleasesUrl"
+    }
+    $atHead = @(Invoke-Git @('tag', '--points-at', 'HEAD'))
+    $current = $null
+    if ($LASTEXITCODE -eq 0) { $current = Get-HighestRelease $atHead }
+    if (-not $current) { Stop-Update 4 'This is a development checkout (not exactly on a release tag): update with git yourself.' }
+    $previous = $current
+    $changes = @(Invoke-Git @('status', '--porcelain', '--untracked-files=no'))
+    if ($LASTEXITCODE -ne 0) { Stop-Update 4 "git status failed in $Repo." }
+    if ((($changes | Where-Object { $_ }) -join '').Trim()) {
+        foreach ($line in $changes) { Write-Host "  $line" }
+        Stop-Update 3 "$Repo has local changes (listed above). Commit, stash or undo them first."
+    }
+    Write-Ok "Installed: $current"
+    Write-Marker "::previous $previous"
+
+    # 2. fetch the release tags (the only network access of this step)
+    Write-Marker '::step fetch'
+    $fetchOut = @(Invoke-Git @('fetch', '--quiet', '--tags', 'origin'))
+    if ($LASTEXITCODE -ne 0) {
+        foreach ($line in $fetchOut) { Write-Host "  $line" }
+        Stop-Update 5 'git fetch failed (offline, or origin is not reachable).'
+    }
+    if ($Tag) {
+        $target = $Tag
+        [void](Invoke-Git @('rev-parse', '--quiet', '--verify', "refs/tags/$target^{commit}"))
+        if ($LASTEXITCODE -ne 0) { Stop-Update 6 "Release $target was not found in origin." }
+    } else {
+        $target = Get-HighestRelease @(Invoke-Git @('tag', '--list', 'v*'))
+        if (-not $target) { Stop-Update 6 'No release tag was found in origin.' }
+        if ((Get-ReleaseVersion $target) -le (Get-ReleaseVersion $current)) {
+            Write-Ok "Already up to date ($current is the latest release)."
+            Write-Marker "::uptodate $current"
+            return
+        }
+    }
+    if ($target -eq $current) {
+        Write-Ok "Already at $current."
+        Write-Marker "::uptodate $current"
+        return
+    }
+
+    # 3. ask (the app passes -Yes after its own confirmation)
+    if (-not $Yes) {
+        $interactive = $true
+        try { $interactive = -not [Console]::IsInputRedirected } catch { $interactive = $false }
+        if (-not $interactive) {
+            Stop-Update 2 "Update from $current to $target needs a confirmation: run it in a PowerShell window or add -Yes."
+        }
+        $answer = Read-Host "  Update Cloudfree Studio from $current to $target? Chats, images and models are not touched. [y/N]"
+        if ("$answer".Trim() -notmatch '^(y|yes|j|ja)$') {
+            Write-Note 'Nothing changed.'
+            Write-Marker '::error 2'
+            exit 2
+        }
+    }
+
+    # 4. check out the release (fails without touching anything if untracked files are in the way)
+    Write-Marker '::step checkout'
+    $checkoutOut = @(Invoke-Git @('-c', 'advice.detachedHead=false', 'checkout', '--quiet', $target))
+    if ($LASTEXITCODE -ne 0) {
+        foreach ($line in $checkoutOut) { Write-Host "  $line" }
+        Stop-Update 3 "git checkout $target failed (files in the way are listed above)."
+    }
+    Write-Ok "Checked out $target"
+
+    # 5. dependencies and the interface, exactly as the release pins them
+    $back = "To go back: .\setup.ps1 -Update -Tag $previous -Yes (or: git checkout $previous)"
+    $uvExe = Find-Tool 'uv.exe' @((Join-Path $HOME '.local\bin\uv.exe'), (Join-Path $HOME '.cargo\bin\uv.exe'))
+    $npmExe = Find-Tool 'npm.cmd' @((Join-EnvPath 'ProgramFiles' 'nodejs\npm.cmd'))
+    Write-Marker '::step python'
+    if (-not $uvExe) { Stop-Update 7 "uv is missing. $back" }
+    Invoke-Tool $uvExe @('sync', '--frozen') (Join-Path $Repo 'server')
+    if ($LASTEXITCODE -ne 0) { Stop-Update 7 "uv sync failed (see above). $back" }
+    Write-Ok 'Python environment (server\.venv)'
+    Write-Marker '::step web'
+    if (-not $npmExe) { Stop-Update 7 "npm is missing. $back" }
+    Invoke-Tool $npmExe @('ci', '--no-fund', '--no-audit', '--loglevel=error') (Join-Path $Repo 'web')
+    if ($LASTEXITCODE -ne 0) { Stop-Update 7 "npm ci failed (see above). $back" }
+    Invoke-Tool $npmExe @('run', 'build', '--silent') (Join-Path $Repo 'web')
+    if ($LASTEXITCODE -ne 0) { Stop-Update 7 "Building the interface failed (see above). $back" }
+    Write-Ok 'Interface built (server\static)'
+
+    Write-Marker "::done $target"
+    Write-Host ''
+    Write-Host "Updated to $target. " -ForegroundColor Green -NoNewline
+    Write-Host 'Restart Cloudfree Studio to use it (.\start.ps1, or quit and open the app).'
+}
+
+if ($Update) {
+    if ($OtherOptions) { Write-Host '-Update cannot be combined with other setup options (see .\setup.ps1 -Help)'; exit 2 }
+    if ($Tag -and ($Tag -notmatch $ReleaseTagPattern)) {
+        Write-Host "-Tag needs a release tag such as v2.1.0 (got: $Tag)"
+        Write-Marker '::error 2'
+        exit 2
+    }
+    Invoke-Update
+    exit 0
+} elseif ($Tag -or $Yes) {
+    Write-Host '-Tag and -Yes only work together with -Update (see .\setup.ps1 -Help)'
+    exit 2
 }
 
 # ---------------------------------------------------------------- 1. system

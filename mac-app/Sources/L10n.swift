@@ -179,4 +179,92 @@ enum Text {
 
     // MARK: Downloads
     static var saveFailed: String { t("Saving did not work", "Speichern hat nicht geklappt") }
+
+    // MARK: Recovery screen (the server did not start)
+    static var recoveryTitle: String { t("Cloudfree Studio did not start", "Cloudfree Studio ist nicht gestartet") }
+    static var whatFailed: String { t("What failed", "Was schiefging") }
+    static var logTailLabel: String { t("Last lines of the server log", "Letzte Zeilen des Server-Protokolls") }
+    static var logEmpty: String { t("The log is empty.", "Das Protokoll ist leer.") }
+    static var openLogFolder: String { t("Open Log Folder", "Protokollordner öffnen") }
+    static var runDiagnostics: String { t("Run Diagnostics", "Diagnose ausführen") }
+    static var copyDetails: String { t("Copy Details", "Details kopieren") }
+    static var diagnosticsTitle: String { t("Diagnostics", "Diagnose") }
+    static var diagnosticsRunning: String { t("Running diagnostics …", "Diagnose läuft …") }
+    static var detailsCopied: String { t("Details copied to the clipboard.", "Details in die Zwischenablage kopiert.") }
+    static func recoveryAnnouncement(_ message: String) -> String {
+        t("Cloudfree Studio did not start. \(message)", "Cloudfree Studio ist nicht gestartet. \(message)")
+    }
+    static func diagnosticsFromServer(_ port: Int) -> String {
+        t("Reported by the Cloudfree Studio that answers on port \(port):",
+          "Vom Cloudfree Studio gemeldet, das auf Port \(port) antwortet:")
+    }
+    static var diagnosticsLocal: String {
+        t("Checks on this Mac (no Cloudfree Studio answers):", "Prüfungen auf diesem Mac (kein Cloudfree Studio antwortet):")
+    }
+    static func diagnosticsDone(problems: Int) -> String {
+        switch problems {
+        case 0: return t("Diagnostics finished: no problem found.", "Diagnose fertig: kein Problem gefunden.")
+        case 1: return t("Diagnostics finished: 1 problem found.", "Diagnose fertig: 1 Problem gefunden.")
+        default: return t("Diagnostics finished: \(problems) problems found.", "Diagnose fertig: \(problems) Probleme gefunden.")
+        }
+    }
+    static var checkOK: String { t("OK", "OK") }
+    static var checkProblem: String { t("Problem", "Problem") }
+
+    // Local checks
+    static func portLabel(_ port: Int) -> String { t("Port \(port)", "Port \(port)") }
+    static var portFree: String { t("free", "frei") }
+    static var portStudio: String {
+        t("Cloudfree Studio already answers there; Try Again connects to it.",
+          "Dort antwortet schon Cloudfree Studio; Erneut versuchen verbindet sich damit.")
+    }
+    static var portOther: String {
+        t("used by another program: quit it or choose another port",
+          "von einem anderen Programm belegt: beende es oder wähle einen anderen Port")
+    }
+    static var portNoAnswer: String {
+        t("something listens there but does not answer", "dort lauscht etwas, antwortet aber nicht")
+    }
+    static var repoLabel: String { t("Studio folder", "Studio-Ordner") }
+    static func missing(_ path: String) -> String { t("missing: \(path)", "fehlt: \(path)") }
+    static var startScriptLabel: String { t("Start script (start.sh)", "Startskript (start.sh)") }
+    static var presentExecutable: String { t("present and executable", "vorhanden und ausführbar") }
+    static var notExecutable: String { t("not executable (chmod +x start.sh)", "nicht ausführbar (chmod +x start.sh)") }
+    static var uvLabel: String { t("uv (Python tool)", "uv (Python-Werkzeug)") }
+    static func foundAt(_ path: String) -> String { t("found: \(path)", "gefunden: \(path)") }
+    static var uvMissing: String {
+        t("not found on the PATH the app uses (brew install uv)",
+          "nicht im PATH der App gefunden (brew install uv)")
+    }
+    static var venvLabel: String { t("Python environment (server/.venv)", "Python-Umgebung (server/.venv)") }
+    static var present: String { t("present", "vorhanden") }
+    static var venvMissing: String { t("missing: run ./setup.sh", "fehlt: ./setup.sh ausführen") }
+    static var webBuildLabel: String { t("Interface build", "Gebaute Oberfläche") }
+    static var webBuildMissing: String {
+        t("missing: start.sh builds it at the next start (needs Node.js and npm)",
+          "fehlt: start.sh baut sie beim nächsten Start (braucht Node.js und npm)")
+    }
+    static var homeLabel: String { t("Data folder (STUDIO_HOME)", "Datenordner (STUDIO_HOME)") }
+    static var writable: String { t("writable", "beschreibbar") }
+    static var notWritable: String { t("not writable", "nicht beschreibbar") }
+    static var createdAtStart: String { t("does not exist yet; it is created at the start", "existiert noch nicht; wird beim Start angelegt") }
+    static var diskLabel: String { t("Free disk space", "Freier Speicherplatz") }
+    static func diskFree(_ text: String) -> String { t("\(text) free", "\(text) frei") }
+    static func diskLow(_ text: String) -> String {
+        t("only \(text) free (at least 1 GB needed)", "nur \(text) frei (mindestens 1 GB nötig)")
+    }
+    static var unknown: String { t("unknown", "unbekannt") }
+
+    // Checks reported by a running server
+    static func serverAnswers(_ port: Int) -> String { t("Studio answers on port \(port)", "Studio antwortet auf Port \(port)") }
+    static var recentErrors: String { t("Recent errors", "Letzte Fehler") }
+
+    // Copy Details
+    static var detailsHeader: String {
+        t("Cloudfree Studio: details for a bug report", "Cloudfree Studio: Details für eine Fehlermeldung")
+    }
+    static var detailsApp: String { t("App", "App") }
+    static var detailsFailure: String { t("What failed", "Was schiefging") }
+    static var detailsNoDiagnostics: String { t("(diagnostics not run)", "(Diagnose nicht ausgeführt)") }
+    static var detailsLog: String { t("Log (last 40 lines)", "Protokoll (letzte 40 Zeilen)") }
 }

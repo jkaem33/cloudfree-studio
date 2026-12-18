@@ -36,6 +36,24 @@ struct AppConfig: Sendable {
         return home.appending(path: legacy ? "daten/logs" : "data/logs", directoryHint: .isDirectory)
     }
     var appLog: URL { logDirectory.appending(path: "app.log") }
+    /// The server's own log (`studio.log`), next to `app.log`.
+    var studioLog: URL { logDirectory.appending(path: "studio.log") }
+
+    /// The built interface the server serves: STUDIO_STATIC_DIR if set, else `server/static`.
+    var staticDirectory: URL {
+        if let dir = ProcessInfo.processInfo.environment["STUDIO_STATIC_DIR"], !dir.isEmpty {
+            return URL(filePath: (dir as NSString).expandingTildeInPath, directoryHint: .isDirectory)
+        }
+        return repo.appending(path: "server/static", directoryHint: .isDirectory)
+    }
+
+    /// PATH for the server process. Started from the Finder, the terminal PATH is missing:
+    /// Homebrew (uv, npm), ~/.local/bin and ~/.cargo/bin come first.
+    static func launchPath(inherited: String?) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extra = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.cargo/bin"]
+        return (extra + [inherited ?? "/usr/bin:/bin:/usr/sbin:/sbin"]).joined(separator: ":")
+    }
 
     func isStudio(_ url: URL) -> Bool {
         guard let host = url.host(), url.scheme == "http" || url.scheme == "https" else { return false }

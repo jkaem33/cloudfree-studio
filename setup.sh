@@ -11,7 +11,13 @@
 #   ./setup.sh --accept-licenses     licenses that need consent (Qwen Image) count as read and accepted
 #   ./setup.sh --list                show the catalog for this computer (* = recommended)
 #   ./setup.sh --verify              download nothing, verify what is installed (sha256 of every file)
+#   ./setup.sh --update              update a git install to the latest release (asks first; see below)
+#   ./setup.sh --update --tag vX.Y.Z to exactly this release; --yes skips the question
 #   ./setup.sh --help                this help
+#
+# --update: only for a git checkout that sits exactly on a release tag and has no local changes.
+# It runs git fetch --tags, checks out the release, then uv sync --frozen, npm ci and the interface
+# build. Data, media, models and engines are never touched. Restart Studio afterwards.
 #
 # Where: STUDIO_HOME (default: macOS ~/Projekte/studio; Linux ~/Projekte/studio if an install is
 # already there, else ${XDG_DATA_HOME:-~/.local/share}/cloudfree-studio). New installs get data/,
@@ -48,15 +54,23 @@ VERIFY_ONLY=0
 MODELS=""   # empty: recommended for a download, only what is installed for --verify
 ACCEPT=0
 LIST=0
+UPDATE=0
+UPDATE_TAG=""
+ASSUME_YES=0
+OTHER_OPTS=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --no-extras|--ohne-extras) EXTRAS=0 ;;
-    --verify|--pruefen) VERIFY_ONLY=1 ;;
-    --models) [ $# -ge 2 ] || { echo "--models needs a value (see ./setup.sh --help)" >&2; exit 2; }; MODELS="$2"; shift ;;
-    --models=*) MODELS="${1#--models=}" ;;
-    --accept-licenses) ACCEPT=1 ;;
-    --list) LIST=1 ;;
-    -h|--help|--hilfe) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --no-extras|--ohne-extras) EXTRAS=0; OTHER_OPTS=1 ;;
+    --verify|--pruefen) VERIFY_ONLY=1; OTHER_OPTS=1 ;;
+    --models) [ $# -ge 2 ] || { echo "--models needs a value (see ./setup.sh --help)" >&2; exit 2; }; MODELS="$2"; OTHER_OPTS=1; shift ;;
+    --models=*) MODELS="${1#--models=}"; OTHER_OPTS=1 ;;
+    --accept-licenses) ACCEPT=1; OTHER_OPTS=1 ;;
+    --list) LIST=1; OTHER_OPTS=1 ;;
+    --update) UPDATE=1 ;;
+    --tag) [ $# -ge 2 ] || { echo "--tag needs a value such as v2.1.0 (see ./setup.sh --help)" >&2; exit 2; }; UPDATE_TAG="$2"; shift ;;
+    --tag=*) UPDATE_TAG="${1#--tag=}" ;;
+    --yes|-y) ASSUME_YES=1 ;;
+    -h|--help|--hilfe) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see ./setup.sh --help)" >&2; exit 2 ;;
   esac
   shift
@@ -70,6 +84,132 @@ note() { printf '  %s!%s %s\n' "$Y" "$N" "$1"; }
 fail()  { printf '  %s✗ %s%s\n' "$R" "$1" "$N" >&2; ERRORS=$((ERRORS + 1)); }
 die_with() { printf '\n%sError:%s %s\n' "$R" "$N" "$1" >&2; exit 1; }
 ERRORS=0
+
+# ---------------------------------------------------------------- --update
+# Update a git install to a release: the same steps the app's "Update" button runs (the server
+# starts `setup.sh --update --tag <tag> --yes` and reads the marker lines below). Nothing else:
+# no system checks, no model downloads, and data, media, models, engines, hooks and desktop.json
+# stay as they are.
+#
+# Marker lines on stdout (exact, one per line): "::step fetch|checkout|python|web",
+# "::previous <tag>", "::done <tag>", "::uptodate <tag>", "::error <code>".
+# Exit codes: 0 updated or already up to date, 2 usage or confirmation needed, 3 local changes,
+# 4 not a git checkout / not exactly on a release tag / git missing, 5 fetch failed,
+# 6 release tag not found, 7 a dependency or build step failed.
+RELEASE_TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+
+marker() { printf '%s\n' "$*"; }
+update_fail() {   # update_fail CODE MESSAGE...
+  local code="$1"; shift
+  printf '%sError:%s %s\n' "$R" "$N" "$*" >&2
+  marker "::error $code"
+  exit "$code"
+}
+# Compares two release tags numerically: prints -1, 0 or 1.
+version_cmp() {
+  local IFS=. i
+  # shellcheck disable=SC2086 # split on the dots on purpose
+  set -- ${1#v} ${2#v}
+  for i in 1 2 3; do
+    eval "local x=\${$i} y=\${$((i + 3))}"
+    if [ "$((10#$x))" -lt "$((10#$y))" ]; then echo -1; return; fi
+    if [ "$((10#$x))" -gt "$((10#$y))" ]; then echo 1; return; fi
+  done
+  echo 0
+}
+# The highest release tag among the arguments read from stdin (one per line), or nothing.
+highest_release() {
+  grep -E "$RELEASE_TAG_RE" | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^/v/'
+}
+
+run_update() {
+  export GIT_TERMINAL_PROMPT=0   # never wait for a password prompt (the app has no terminal)
+  step "Updating Cloudfree Studio"
+
+  # 1. a git checkout, exactly on a release tag, without local changes
+  command -v git >/dev/null 2>&1 || update_fail 4 "git is missing. Install git, or download the new release from https://github.com/jkaem33/cloudfree-studio/releases"
+  [ -e "$REPO/.git" ] || update_fail 4 "$REPO is not a git checkout. Download the new release from https://github.com/jkaem33/cloudfree-studio/releases"
+  local current previous target cmp answer
+  current="$(git -C "$REPO" tag --points-at HEAD 2>/dev/null | highest_release || true)"
+  if [ -z "$current" ]; then
+    update_fail 4 "this is a development checkout (not exactly on a release tag): update with git yourself."
+  fi
+  previous="$current"
+  if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    git -C "$REPO" status --short --untracked-files=no >&2 || true
+    update_fail 3 "$REPO has local changes (listed above). Commit, stash or undo them first."
+  fi
+  ok "Installed: $current"
+  marker "::previous $previous"
+
+  # 2. fetch the release tags (the only network access of this step)
+  marker "::step fetch"
+  git -C "$REPO" fetch --quiet --tags origin || update_fail 5 "git fetch failed (offline, or origin is not reachable)."
+  if [ -n "$UPDATE_TAG" ]; then
+    target="$UPDATE_TAG"
+    git -C "$REPO" rev-parse --quiet --verify "refs/tags/$target^{commit}" >/dev/null 2>&1 \
+      || update_fail 6 "release $target was not found in origin."
+  else
+    target="$(git -C "$REPO" tag --list 'v*' | highest_release || true)"
+    [ -n "$target" ] || update_fail 6 "no release tag was found in origin."
+    cmp="$(version_cmp "$target" "$current")"
+    if [ "$cmp" != 1 ]; then
+      ok "Already up to date ($current is the latest release)."
+      marker "::uptodate $current"
+      return 0
+    fi
+  fi
+  if [ "$target" = "$current" ]; then
+    ok "Already at $current."
+    marker "::uptodate $current"
+    return 0
+  fi
+
+  # 3. ask (the app passes --yes after its own confirmation)
+  if [ "$ASSUME_YES" != 1 ]; then
+    if [ ! -t 0 ]; then
+      update_fail 2 "update from $current to $target needs a confirmation: run it in a terminal or add --yes."
+    fi
+    printf '  Update Cloudfree Studio from %s to %s? Chats, images and models are not touched. [y/N] ' "$current" "$target"
+    answer=""
+    read -r answer || true
+    case "$answer" in
+      y|Y|yes|YES|Yes|j|J|ja|Ja) ;;
+      *) note "Nothing changed."; marker "::error 2"; exit 2 ;;
+    esac
+  fi
+
+  # 4. check out the release (fails without touching anything if untracked files are in the way)
+  marker "::step checkout"
+  git -C "$REPO" -c advice.detachedHead=false checkout --quiet "$target" \
+    || update_fail 3 "git checkout $target failed (files in the way are listed above)."
+  ok "Checked out $target"
+
+  # 5. dependencies and the interface, exactly as the release pins them
+  local back="To go back: ./setup.sh --update --tag $previous --yes (or: git checkout $previous)"
+  marker "::step python"
+  (cd "$REPO/server" && uv sync --frozen) || update_fail 7 "uv sync failed (see above). $back"
+  ok "Python environment (server/.venv)"
+  marker "::step web"
+  (cd "$REPO/web" && npm ci --no-fund --no-audit --loglevel=error) || update_fail 7 "npm ci failed (see above). $back"
+  (cd "$REPO/web" && npm run build --silent) || update_fail 7 "Building the interface failed (see above). $back"
+  ok "Interface built (server/static)"
+
+  marker "::done $target"
+  printf '\n%sUpdated to %s.%s Restart Cloudfree Studio to use it (./start.sh, or quit and open the app).\n' "$G" "$target" "$N"
+  return 0
+}
+
+if [ "$UPDATE" = 1 ]; then
+  [ "$OTHER_OPTS" = 0 ] || { echo "--update cannot be combined with other setup options (see ./setup.sh --help)" >&2; exit 2; }
+  if [ -n "$UPDATE_TAG" ] && ! printf '%s\n' "$UPDATE_TAG" | grep -Eq "$RELEASE_TAG_RE"; then
+    echo "--tag needs a release tag such as v2.1.0 (got: $UPDATE_TAG)" >&2; marker "::error 2"; exit 2
+  fi
+  # One line on purpose: bash has read it completely before git checkout replaces this file.
+  run_update; exit $?
+elif [ -n "$UPDATE_TAG" ] || [ "$ASSUME_YES" = 1 ]; then
+  echo "--tag and --yes only work together with --update (see ./setup.sh --help)" >&2; exit 2
+fi
 
 # ---------------------------------------------------------------- 1. system
 step "Checking the system"

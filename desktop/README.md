@@ -28,7 +28,20 @@ on the same computer (`localhost`) and never loads anything from the network.
   **Downloads** (image export, ZIP) are saved into the Downloads folder (`name (2).png` if the name
   is taken). File pickers are the native ones of the web view.
 - Single instance: starting the app again brings the open window to the front.
-- Not in 2.0: dictation (Mac only), web notifications, autostart, automatic updates, code signing.
+- **If the server does not start:** the bundled page becomes a recovery screen (the same as the Mac
+  app's): what failed, the last 40 lines of `app.log`, **Try Again** (also Enter), **Open Log Folder**,
+  **Run Diagnostics** and **Copy Details**. Diagnostics use the server's `GET /api/diagnose` if a
+  Studio answers on the port (loopback only, 3 s); otherwise the app checks the port, the repo and
+  its start script, `uv` on the PATH it gives the server, `server/.venv`, the interface build
+  (`server/static` or `STUDIO_STATIC_DIR`), whether `STUDIO_HOME` is writable and at least 1 GB of
+  free disk space. Each result says "OK" or "Problem" in words. Copy Details copies app version,
+  system, processor, port, paths (home folder as `~`), the failure, the diagnostics and the log
+  lines; if the web view does not allow the clipboard, the text is shown to select and copy by hand.
+- **Restart after an update:** when the server the app started exits with code **75** (Settings ›
+  About & updates › Restart), the app starts it again (within 5 s) and loads Studio anew. `start.ps1`
+  passes the server's exit code on. Any other exit keeps the usual behaviour.
+- Not in this version: dictation (Mac only), web notifications, autostart, self-updating of the
+  app itself, code signing. A new app version comes as a new installer from the release page.
 
 ## Where things are
 - **STUDIO_HOME** (the same rule as the server, `setup.sh` and `setup.ps1`): `STUDIO_HOME` if set;
@@ -54,9 +67,9 @@ language of the operating system. All texts live in `src-tauri/src/l10n.rs`; the
 them from the app (`get_view`), it has no dictionary of its own.
 
 ## Security
-- Only the bundled page (`ui/`) may use the app's four commands (`get_view`, `retry`, `open_log`,
-  `choose_repo`); the capability file has no remote section, and each command also checks the
-  caller's URL. Studio itself runs as a normal web page without IPC access.
+- Only the bundled page (`ui/`) may use the app's commands (`get_view`, `retry`, `open_log`,
+  `open_log_folder`, `run_diagnostics`, `copy_details`, `choose_repo`); the capability file has no
+  remote section, and each command also checks the caller's URL. Studio itself runs as a normal web page without IPC access.
 - CSP of the bundled page: `default-src 'self'` and IPC only; no remote URL anywhere (the CI check
   fails on one). Studio keeps the server's own CSP.
 - No updater, no telemetry. The HTTP client in the app connects only to `127.0.0.1` / `::1`.

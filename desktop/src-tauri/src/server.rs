@@ -206,6 +206,14 @@ fn wait_exit(child: &mut Child, seconds: f64) -> bool {
     }
 }
 
+/// Exit code of a server that wants to be started again (after an update from Settings).
+pub const RESTART_EXIT_CODE: i32 = 75;
+
+/// Did the server exit asking for a restart? (`code` as returned by `exited`.)
+pub fn is_restart_request(code: Option<i32>) -> bool {
+    code == Some(RESTART_EXIT_CODE)
+}
+
 /// The server prints these in English or German (startup.port_busy / startup.port_answers).
 pub fn looks_like_port_busy(tail: &str) -> bool {
     let lower = tail.to_lowercase();
@@ -520,6 +528,13 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn restart_code() {
+        assert!(is_restart_request(Some(75)));
+        assert!(!is_restart_request(Some(0)));
+        assert!(!is_restart_request(None));
     }
 
     #[test]

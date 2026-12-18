@@ -17,6 +17,7 @@
 #
 # STUDIO_HOME picks the data folder (default %LOCALAPPDATA%\CloudfreeStudio). CLOUDFREE_REF picks a tag or
 # branch instead of the latest release (CLOUDFREE_REPO_URL another git source, for CI). Run it again to update an install that came from git.
+# Inside a git install, .\setup.ps1 -Update does the same update without this installer (see docs/INSTALL.md).
 # ASCII only on purpose: Windows PowerShell 5.1 reads scripts without a BOM as the system code page.
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +74,8 @@ if (-not $Ref) {
         $Ref = (Invoke-RestMethod "https://api.github.com/repos/$RepoSlug/releases/latest" -Headers @{ 'User-Agent' = 'cloudfree-install' }).tag_name
     } catch { $Ref = $null }
     if (-not $Ref) { Stop-Install 'Could not find the latest release on GitHub (offline?). Set $env:CLOUDFREE_REF = ''main'' to use the main branch.' }
+    # Only a release tag vX.Y.Z (the same rule as setup.ps1 -Update and the app's update check).
+    if ($Ref -notmatch '^v\d+\.\d+\.\d+$') { Stop-Install "GitHub answered with an unexpected release tag: $Ref" }
 }
 Write-Host "Cloudfree Studio $Ref -> $Target"
 
@@ -123,3 +126,6 @@ if ($setupCode -ne 0) { Stop-Install "setup.ps1 ended with exit code $setupCode.
 Write-Host ''
 Write-Host "Start Cloudfree Studio:  powershell -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'start.ps1')`""
 Write-Host '                         (then open http://localhost:8790), or install the desktop app from the GitHub release.'
+if (Test-Path (Join-Path $Target '.git')) {
+    Write-Host "Update later:            powershell -ExecutionPolicy Bypass -File `"$setup`" -Update   (or Settings > About & updates in the app)"
+}

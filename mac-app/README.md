@@ -10,6 +10,18 @@ A small native shell (AppKit + WKWebView) for Cloudfree Studio. It needs macOS a
   or jobs are waiting, it asks first. A Studio it did not start itself keeps running. `kill <pid>` (SIGTERM) quits
   the same way.
 - **⌘W:** only hides the window; clicking the Dock icon brings it back.
+- **If the server does not start:** a recovery screen instead of a bare error. It says what failed, shows the
+  last 40 lines of `app.log` (selectable, scrollable) and offers **Try Again** (Return), **Open Log Folder**
+  (shows the log in the Finder), **Run Diagnostics** and **Copy Details**. Diagnostics use the server's
+  `GET /api/diagnose` if a Studio answers on the port (127.0.0.1 only, 3 s); otherwise the app checks on its own:
+  the port (free, Studio, or another program), the repo and `start.sh`, `uv` on the PATH the app gives the
+  server, `server/.venv`, the interface build (`server/static` or `STUDIO_STATIC_DIR`), whether `STUDIO_HOME` is
+  writable and at least 1 GB of free disk space. Every result says "OK" or "Problem" in words. Copy Details puts
+  app version, macOS, chip, port, paths (home folder as `~`), the failure, the diagnostics and the log lines on
+  the clipboard for a bug report. VoiceOver announces the failure and each result.
+- **Restart after an update:** when a server the app started exits with code **75** (Settings › About & updates
+  › Restart), the app starts it again at once and reloads the page when it answers. Any other exit keeps the
+  usual behaviour (logged; the page reconnects or shows the recovery screen on the next start).
 - **Menu bar:** an icon with the current state (ready, chat model loaded, rendering), "Unload Chat Model" and Quit.
 - Provides what a browser does on its own: file pickers, downloads (save dialog), microphone access for
   dictation, JavaScript dialogs, external links (opened in the default browser) and web notifications
@@ -49,7 +61,11 @@ Set `STUDIO_HOME=<test home>` at launch (start the binary directly from `Content
 Info.plist of a copy of the app, change `CloudfreePort` and `CFBundleIdentifier` (e.g. `local.cloudfree.studio.test`,
 so the copy has its own defaults and web storage); re-sign the copy with `codesign --force --sign - <copy>.app`.
 `CloudfreeRepoPath` may point to a folder whose `start.sh` starts a test server. Test-only switches:
-- `CLOUDFREE_SNAPSHOT=/path.png` saves an image of the window content 4 s after the page has loaded.
+- `CLOUDFREE_SNAPSHOT=/path.png` saves an image of the window content 4 s after the page has loaded, or of the
+  recovery screen 4 s after a start failure. To see it, point `CloudfreeRepoPath` at a folder whose `start.sh`
+  prints a few lines and exits with an error.
+- `CLOUDFREE_TEST_DIAGNOSE=1` runs the diagnostics on the recovery screen at once; the menu dump then also has
+  the diagnostics and the Copy Details text (`== details`), without touching the clipboard.
 - `CLOUDFREE_MENU_DUMP=/path.txt` writes the language, all menu titles and the start screen text at launch, after a
   start failure and after each language change.
 - `CLOUDFREE_LANG=en|de` sets the language the app starts with (Studio's setting still wins once it answers).

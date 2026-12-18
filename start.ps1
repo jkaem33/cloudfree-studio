@@ -136,4 +136,6 @@ if ($LASTEXITCODE -ne 0) { Write-Problem 'uv sync failed (see above). Run .\setu
 # In the foreground (no Start-Process, no new window): the desktop app keeps the whole process
 # tree in its Job object, and Ctrl+C in a console reaches the server directly.
 Invoke-Tool $uv @('run', '--quiet', 'studio-server') $serverDir
+# The server's exit code is passed on unchanged: 75 means "restart requested" (after an update
+# from the app), and the desktop app starts the server again on it.
 exit $LASTEXITCODE

@@ -1,14 +1,16 @@
 import AppKit
 import WebKit
 
-/// The main window: first "starting …", then Studio in a WKWebView, and a clear message on errors.
+/// The main window: first "starting …", then Studio in a WKWebView, and the recovery screen if the server
+/// does not start.
 ///
 /// What a browser does on its own, the web view has to be given explicitly: file pickers (attachments, photos),
 /// downloads (images, export), microphone (dictation), confirmation dialogs and outside links (opened in the browser).
 @MainActor
 final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     var onRetry: (() -> Void)?
-    var onOpenLog: (() -> Void)?
+    /// The recovery screen changed (diagnostics finished, details copied): for the test dump.
+    var onRecoveryChanged: (() -> Void)?
     /// The page reported its UI language (on load if the person chose one, and on every change).
     var onPageLanguage: ((AppLanguage) -> Void)?
 
@@ -17,11 +19,13 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     private let languageBridge = LanguageBridge()
     private var webView: WKWebView?
     private let placeholder = PlaceholderView()
+    private let recovery: RecoveryView
     private static let zoomKey = "CloudfreePageZoom"
 
     init(config: AppConfig, notifications: NotificationBridge) {
         self.config = config
         self.notifications = notifications
+        self.recovery = RecoveryView(config: config)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860),
             // without .fullSizeContentView: the content starts below the window buttons, nothing lies beneath them
@@ -38,8 +42,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window.setFrameAutosaveName("CloudfreeHauptfenster")
         super.init(window: window)
         window.delegate = self
-        placeholder.onRetry = { [weak self] in self?.onRetry?() }
-        placeholder.onOpenLog = { [weak self] in self?.onOpenLog?() }
+        recovery.onRetry = { [weak self] in self?.onRetry?() }
+        recovery.onChanged = { [weak self] in self?.onRecoveryChanged?() }
         languageBridge.onLanguage = { [weak self] lang in self?.onPageLanguage?(lang) }
         window.contentView = placeholder
     }
@@ -64,24 +68,42 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window?.contentView = placeholder
     }
 
-    func showError(_ failure: StartFailure) {
-        placeholder.show(.failed(failure))
-        window?.contentView = placeholder
+    /// The recovery screen: what failed, the last 40 log lines and the ways out.
+    func showError(_ failure: StartFailure, logTail: String) {
+        recovery.show(failure, logTail: logTail)
+        window?.contentView = recovery
+        window?.makeFirstResponder(recovery.retryButton)
+        let env = ProcessInfo.processInfo.environment
+        // Tests only: CLOUDFREE_TEST_DIAGNOSE=1 runs the diagnostics at once (the dump then has them).
+        if env["CLOUDFREE_TEST_DIAGNOSE"] == "1" { recovery.runDiagnostics() }
+        // Tests only: CLOUDFREE_SNAPSHOT=/path.png saves an image of the recovery screen after 4 s.
+        if let path = env["CLOUDFREE_SNAPSHOT"], !path.isEmpty {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                if window?.contentView === recovery { recovery.writeSnapshot(to: path) }
+            }
+        }
     }
 
-    /// Redraws the start or error screen in the current language (the web page translates itself).
+    /// Redraws the start or recovery screen in the current language (the web page translates itself).
     func applyLanguage() {
         placeholder.applyLanguage()
+        recovery.applyLanguage()
     }
 
-    /// Title and text of the start or error screen, for the test dump.
-    var placeholderText: String { placeholder.text }
+    /// Title and text of the start or recovery screen, for the test dump.
+    var placeholderText: String { window?.contentView === recovery ? recovery.text : placeholder.text }
 
-    func showStudio() {
+    /// Copy Details of the recovery screen while it is shown, for the test dump.
+    var recoveryDetails: String? { window?.contentView === recovery ? recovery.detailsText : nil }
+
+    /// Shows Studio. `reload`: load the page again even if the web view shows Studio already
+    /// (after the server restarted for an update, the interface may be new).
+    func showStudio(reload: Bool = false) {
         let web = webView ?? makeWebView()
         webView = web
         window?.contentView = web
-        if web.url == nil || !config.isStudio(web.url!) {
+        if reload || web.url == nil || !config.isStudio(web.url!) {
             web.load(URLRequest(url: config.studioURL))
         }
     }
@@ -268,20 +290,15 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     }
 }
 
-/// White area with the logo and a line of text: "starting …", "quitting …" or an error with two buttons.
+/// White area with the logo and a line of text: "starting …" or "quitting …". Failures go to `RecoveryView`.
 @MainActor
 final class PlaceholderView: NSView {
-    enum State { case starting, stopping, failed(StartFailure) }
-
-    var onRetry: (() -> Void)?
-    var onOpenLog: (() -> Void)?
+    enum State { case starting, stopping }
 
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
-    private let retry = NSButton(title: "", target: nil, action: nil)
-    private let logButton = NSButton(title: "", target: nil, action: nil)
     private var state: State = .starting
 
     override init(frame: NSRect) {
@@ -301,17 +318,8 @@ final class PlaceholderView: NSView {
         detail.isSelectable = true
         spinner.style = .spinning
         spinner.controlSize = .small
-        retry.bezelStyle = .push
-        retry.keyEquivalent = "\r"
-        retry.target = self
-        retry.action = #selector(retryTapped)
-        logButton.bezelStyle = .push
-        logButton.target = self
-        logButton.action = #selector(logTapped)
 
-        let buttons = NSStackView(views: [logButton, retry])
-        buttons.spacing = 8
-        let stack = NSStackView(views: [icon, title, spinner, detail, buttons])
+        let stack = NSStackView(views: [icon, title, spinner, detail])
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 12
@@ -333,31 +341,16 @@ final class PlaceholderView: NSView {
 
     func show(_ state: State) {
         self.state = state
-        retry.title = Text.tryAgain
-        logButton.title = Text.openLog
         switch state {
         case .starting:
             title.stringValue = Text.starting
             detail.stringValue = Text.startingDetail
-            spinner.isHidden = false
-            spinner.startAnimation(nil)
-            retry.isHidden = true
-            logButton.isHidden = true
         case .stopping:
             title.stringValue = Text.stopping
             detail.stringValue = Text.stoppingDetail
-            spinner.isHidden = false
-            spinner.startAnimation(nil)
-            retry.isHidden = true
-            logButton.isHidden = true
-        case .failed(let failure):
-            title.stringValue = Text.unreachable
-            detail.stringValue = failure.message
-            spinner.stopAnimation(nil)
-            spinner.isHidden = true
-            retry.isHidden = false
-            logButton.isHidden = false
         }
+        spinner.isHidden = false
+        spinner.startAnimation(nil)
         setAccessibilityLabel(title.stringValue)
     }
 
@@ -365,9 +358,6 @@ final class PlaceholderView: NSView {
     func applyLanguage() { show(state) }
 
     var text: String { title.stringValue + "\n" + detail.stringValue }
-
-    @objc private func retryTapped() { onRetry?() }
-    @objc private func logTapped() { onOpenLog?() }
 }
 
 /// Tells the app which language the Studio page shows, so menus and alerts can match it.

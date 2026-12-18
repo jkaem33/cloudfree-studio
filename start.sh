@@ -85,5 +85,7 @@ fi
 
 # ---- Server ---------------------------------------------------------------
 # exec: the server replaces this shell, so SIGINT from the Mac app (or the desktop shell's
-# process group signal on Linux) reaches it directly.
+# process group signal on Linux) reaches it directly. Its exit code is the script's: 75 means
+# "restart requested" (after an update from the app); the Mac app and the desktop app start it
+# again, in a terminal start it again yourself.
 exec uv run --quiet studio-server

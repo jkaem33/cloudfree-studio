@@ -7,20 +7,26 @@ enum StartFailure: Sendable {
     case exited(code: Int32, portBusy: Bool, port: Int, logTail: String)
     case timeout
 
-    @MainActor var message: String {
+    /// What failed, without the log lines (the recovery screen shows those separately).
+    @MainActor var summary: String {
         switch self {
         case .startScriptMissing(let path):
             return Text.couldNotStart(Text.startScriptMissing(path))
         case .launchFailed(let reason):
             return Text.couldNotStart(reason)
-        case .exited(let code, let portBusy, let port, let tail):
+        case .exited(let code, let portBusy, let port, _):
             var text = Text.exitedAtStart(code: code)
             if portBusy { text += " " + Text.portBusy(port) }
-            if !tail.isEmpty { text += "\n\n" + tail }
             return text
         case .timeout:
             return Text.startTimeout
         }
+    }
+
+    /// What failed, with the log lines of a server that quit while starting.
+    @MainActor var message: String {
+        if case .exited(_, _, _, let tail) = self, !tail.isEmpty { return summary + "\n\n" + tail }
+        return summary
     }
 }
 
@@ -35,10 +41,19 @@ enum StartFailure: Sendable {
 final class ServerController {
     enum StartResult { case success, failure(StartFailure) }
 
+    /// Exit code of a server that wants to be started again (after an update from Settings).
+    static let restartExitCode: Int32 = 75
+
     private let config: AppConfig
     private var process: Process?
     private var logHandle: FileHandle?
     private(set) var ownsServer = false
+    /// The server this app started has answered /api/status (so an exit now is not a start failure).
+    private var serverUp = false
+    /// Set while quitting: an exit is expected then.
+    private var stopping = false
+    /// A server the app started exited with code 75: start it again.
+    var onRestartRequested: (() -> Void)?
 
     init(config: AppConfig) { self.config = config }
 
@@ -63,6 +78,7 @@ final class ServerController {
             while Date() < deadline {
                 try? await Task.sleep(for: .milliseconds(500))
                 if await StudioStatus.fetch(config: config) != nil {
+                    serverUp = true
                     done(.success)
                     return
                 }
@@ -84,6 +100,7 @@ final class ServerController {
         if !fm.fileExists(atPath: config.appLog.path) { fm.createFile(atPath: config.appLog.path, contents: nil) }
         let handle = try FileHandle(forWritingTo: config.appLog)
         try handle.seekToEnd()
+        try? logHandle?.close() // a server started earlier (restart after an update)
         logHandle = handle
 
         let p = Process()
@@ -92,9 +109,7 @@ final class ServerController {
         p.currentDirectoryURL = config.repo
         var env = ProcessInfo.processInfo.environment
         // Started from the Finder, the terminal PATH is missing: add Homebrew (uv, npm) and ~/.local/bin.
-        let home = fm.homeDirectoryForCurrentUser.path
-        let extra = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.cargo/bin"]
-        env["PATH"] = (extra + [env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"]).joined(separator: ":")
+        env["PATH"] = AppConfig.launchPath(inherited: env["PATH"])
         env["CLOUDFREE_APP"] = "1"
         env["STUDIO_PORT"] = String(config.port)
         p.environment = env
@@ -103,7 +118,8 @@ final class ServerController {
         p.standardInput = FileHandle.nullDevice
         p.terminationHandler = { [weak self] proc in
             let code = proc.terminationStatus
-            Task { @MainActor in self?.processExited(code: code) }
+            let pid = proc.processIdentifier
+            Task { @MainActor in self?.processExited(pid: pid, code: code) }
         }
         log("Starting Cloudfree Studio (\(config.startScript.path)) …")
         try p.run()
@@ -111,12 +127,23 @@ final class ServerController {
         ownsServer = true
     }
 
-    private func processExited(code: Int32) {
+    private func processExited(pid: Int32, code: Int32) {
         log("Server exited (code \(code)).")
+        // Only the server started last counts, and only once it had answered: exit code 75 during
+        // the start is an ordinary start failure (ensureRunning reports it).
+        guard let current = process, current.processIdentifier == pid else { return }
+        let wasUp = serverUp
+        serverUp = false
+        guard code == Self.restartExitCode, wasUp, !stopping else { return }
+        log("Server asked for a restart (exit code 75, after an update) – starting it again.")
+        process = nil
+        ownsServer = false
+        onRestartRequested?()
     }
 
     /// Stops the server if the app started it. Returns once it is gone.
     func stop() async {
+        stopping = true
         guard ownsServer, let p = process else { return }
         if p.isRunning {
             log("Stopping server (SIGINT) …")
@@ -179,9 +206,13 @@ final class ServerController {
 
     private func lastLogLines(_ n: Int) -> String {
         guard let data = try? Data(contentsOf: config.appLog) else { return "" }
-        let lines = String(decoding: data.suffix(8000), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: true)
+        let lines = String(decoding: data.suffix(max(8000, n * 300)), as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: true)
         return lines.suffix(n).joined(separator: "\n")
     }
+
+    /// The last `n` lines of app.log (the app's own lines and the server output), for the recovery screen.
+    func logTail(_ n: Int) -> String { lastLogLines(n) }
 
     /// Writes a line to app.log. Log lines stay in English, whatever the UI language.
     private func log(_ message: String) {

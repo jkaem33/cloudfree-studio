@@ -16,6 +16,7 @@
 # STUDIO_HOME picks the data folder (default: macOS ~/Projekte/studio, Linux ~/.local/share/cloudfree-studio).
 # CLOUDFREE_REF picks a tag or branch instead of the latest release (CLOUDFREE_REPO_URL another git source, for CI). Run it again to update an install that
 # came from git (it fetches and checks out the new release, and stops if you changed files there).
+# Inside a git install, `./setup.sh --update` does the same update without this installer (see docs/INSTALL.md).
 set -eu
 
 REPO_SLUG="jkaem33/cloudfree-studio"
@@ -58,6 +59,10 @@ if [ -z "$ref" ]; then
         ref="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp" | head -n 1)"
     fi
     rm -f "$tmp"
+    # Only a release tag vX.Y.Z (the same rule as setup.sh --update and the app's update check).
+    if [ -n "$ref" ] && ! printf '%s\n' "$ref" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+        die "GitHub answered with an unexpected release tag: $ref"
+    fi
     [ -n "$ref" ] || die "could not find the latest release on GitHub (offline?). Set CLOUDFREE_REF=main to use the main branch."
 fi
 say "Cloudfree Studio $ref -> $target"
@@ -99,3 +104,6 @@ fi
 say ""
 say "Start Cloudfree Studio:  cd \"$target\" && ./start.sh   (then open http://localhost:8790)"
 case "$os" in Darwin) say "Mac app (optional):      ./mac-app/build.sh --install" ;; esac
+if [ -d "$target/.git" ]; then
+    say "Update later:            ./setup.sh --update   (or Settings > About & updates in the app)"
+fi

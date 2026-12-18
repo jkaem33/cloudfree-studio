@@ -24,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: WebWindowController?
     private var statusItem: StatusItemController?
     private var quitting = false
+    private var starting = false
+    /// A reload was asked for while a start was already running (restart after an update that
+    /// raced with a failed page load): the running start reloads the page when it succeeds.
+    private var pendingReload = false
     /// Once the page in the window reported its language, it wins over the server setting:
     /// the app's texts should match what the window shows.
     private var pageReportedLanguage = false
@@ -33,7 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.build(target: self)
         let wc = WebWindowController(config: config, notifications: notifications)
         wc.onRetry = { [weak self] in self?.startServer() }
-        wc.onOpenLog = { [weak self] in self?.openLog() }
+        wc.onRecoveryChanged = { [weak self] in self?.dumpTexts() }
+        server.onRestartRequested = { [weak self] in self?.startServer(reloadPage: true) }
         wc.onPageLanguage = { [weak self] lang in
             self?.pageReportedLanguage = true
             self?.applyLanguage(lang)
@@ -54,19 +59,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServer()
     }
 
-    private func startServer() {
+    /// Attaches to or starts the server. A second call while one runs starts nothing (a failed page load
+    /// and Try Again can both ask for it), but its `reloadPage` is kept for the running start.
+    /// `reloadPage`: after a restart for an update, load the page again once the server answers.
+    private func startServer(reloadPage: Bool = false) {
+        guard !quitting else { return }
+        if starting {
+            pendingReload = pendingReload || reloadPage
+            return
+        }
+        starting = true
+        pendingReload = reloadPage
         windowController?.showStarting()
         server.ensureRunning { [weak self] result in
             guard let self else { return }
+            self.starting = false
+            let reload = self.pendingReload
+            self.pendingReload = false
             switch result {
             case .success:
                 Task { @MainActor in
                     // Menus and alerts follow the Studio setting before the page has loaded.
                     if let status = await StudioStatus.fetch(config: self.config) { self.adoptServerLanguage(status.language) }
-                    self.windowController?.showStudio()
+                    self.windowController?.showStudio(reload: reload)
                 }
             case .failure(let failure):
-                self.windowController?.showError(failure)
+                self.windowController?.showError(failure, logTail: self.server.logTail(40))
                 self.dumpTexts()
             }
         }
@@ -103,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let main = NSApp.mainMenu { lines.append("== main menu"); walk(main, 0) }
         if let menu = statusItem?.menu { lines.append("== menu bar item"); walk(menu, 0) }
         if let text = windowController?.placeholderText { lines.append("== start screen"); lines.append(text) }
+        if let details = windowController?.recoveryDetails { lines.append("== details"); lines.append(details) }
         lines.append("== quit alert")
         lines.append(Text.quitAnywayTitle)
         lines.append(Text.quitAnywayDetail(Text.busyDescription(llmState: "idle", model: nil, imageRunning: true, jobsWaiting: 2) ?? ""))

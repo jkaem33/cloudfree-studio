@@ -14,14 +14,26 @@
       <h1 id="title" tabindex="-1">Cloudfree Studio</h1>
       <div id="progress" class="progress" aria-hidden="true"><span></span></div>
       <p id="detail" class="detail" role="status" aria-live="polite"></p>
+      <section id="log-box" class="log-box" hidden>
+        <h2 id="log-heading" class="log-label"></h2>
+        <pre id="log" class="log" tabindex="0"></pre>
+      </section>
+      <section id="diag-box" class="log-box" hidden aria-labelledby="diag-heading">
+        <h2 id="diag-heading" class="log-label"></h2>
+        <p id="diag-source" class="diag-source"></p>
+        <ul id="diag-list" class="diag-list"></ul>
+      </section>
       <div id="actions" class="actions">
+        <button id="open-log" type="button" class="secondary" hidden></button>
+        <button id="diagnose" type="button" class="secondary" hidden></button>
+        <button id="copy" type="button" class="secondary" hidden></button>
         <button id="retry" type="button" class="primary" hidden></button>
         <button id="choose" type="button" class="primary" hidden></button>
-        <button id="open-log" type="button" class="secondary" hidden></button>
       </div>
-      <section id="log-box" class="log-box" hidden>
-        <h2 id="log-label" class="log-label"></h2>
-        <pre id="log" class="log" tabindex="0" aria-labelledby="log-label"></pre>
+      <p id="note" class="note" role="status" aria-live="polite"></p>
+      <section id="details-box" class="log-box" hidden>
+        <h2 id="details-label" class="log-label"></h2>
+        <textarea id="details" class="log details" readonly rows="10" aria-labelledby="details-label"></textarea>
       </section>
     </main>
   </body>
