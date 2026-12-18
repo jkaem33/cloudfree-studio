@@ -27,12 +27,14 @@ MAX_STARS = 5
 # Fields only the view needs (never written to the .json)
 VIEW_FIELDS = ("url", "thumb_url", "draft", "final_id", "source")
 # Sheet number as people type it: "B-0012", "b12", "B 12", "0012" or "12"
-SHEET_QUERY_RE = re.compile(r"^\s*(?:b\s*-?\s*)?0*(\d{1,9})\s*$", re.IGNORECASE)
+# b\s*(?:-\s*)? instead of b\s*-?\s*: two adjacent \s* could split a run of spaces in many ways
+# (CodeQL py/polynomial-redos); the input is also capped below.
+SHEET_QUERY_RE = re.compile(r"^\s*(?:b\s*(?:-\s*)?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 
 
 def sheet_number(text: str | None) -> int | None:
     """Number from a typed sheet number, else None."""
-    m = SHEET_QUERY_RE.match(text or "")
+    m = SHEET_QUERY_RE.match((text or "")[:64])
     return int(m.group(1)) if m else None
 
 
