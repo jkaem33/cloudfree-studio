@@ -1430,7 +1430,7 @@ class DrawThingsEngine(ImageEngine):
 
         models_dir = self.models_dir
         missing: list[str] = []
-        if FORBIDDEN_MODELS_DIR_PART in str(models_dir.resolve()):
+        if FORBIDDEN_MODELS_DIR_PART in models_dir.resolve().as_posix():
             problems["_engine"] = msg("engine.models_dir_protected")
         elif not models_dir.is_dir():
             missing = list(REQUIRED_MODELS)
@@ -1694,14 +1694,21 @@ async def _finish_readers(*tasks: asyncio.Task) -> None:
         log.warning("Output of the image engine was not read completely")
 
 
+# Exit codes 128+n of a shell or wrapper for a program ended by a signal. The numbers are
+# the same on macOS and Linux; Windows' `signal` module knows only a few of them, so the
+# names are fixed here and the message reads the same on every OS.
+CRASH_EXIT_SIGNALS = {133: "SIGTRAP", 134: "SIGABRT", 137: "SIGKILL", 139: "SIGSEGV"}
+
+
 def signal_name(code: int) -> str | None:
     """Name of the signal for exit code < 0 or 128+n (crash), else None."""
-    if code < 0 or code in (133, 134, 137, 139):
-        sig = -code if code < 0 else code - 128
+    if code in CRASH_EXIT_SIGNALS:
+        return CRASH_EXIT_SIGNALS[code]
+    if code < 0:
         try:
-            return signal.Signals(sig).name
+            return signal.Signals(-code).name
         except ValueError:
-            return f"Signal {sig}"
+            return f"Signal {-code}"
     return None
 
 

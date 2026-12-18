@@ -36,7 +36,7 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Callable, Iterator, Mapping, Protocol
 from urllib.parse import quote
 
@@ -98,6 +98,38 @@ def exe(name: str) -> str:
     if IS_WINDOWS and not name.lower().endswith(".exe"):
         return name + ".exe"
     return name
+
+
+# ---- Paths in data files and messages ------------------------------------------------
+def relative_key(path: str | os.PathLike[str], base: str | os.PathLike[str]) -> str | None:
+    """`path` relative to `base` with "/" as the separator on every OS ("models/a.ckpt").
+
+    None if `path` is not inside `base`. Keys in data files (model manifest, verified
+    downloads, knowledge index) and paths shown to people use this form, so records stay
+    the same on macOS, Linux and Windows and a folder copied between them keeps working.
+    """
+    p = path if isinstance(path, PurePath) else Path(path)
+    try:
+        return p.relative_to(base).as_posix()
+    except ValueError:
+        return None
+
+
+def path_key(path: str | os.PathLike[str], base: str | os.PathLike[str]) -> str:
+    """`relative_key`, or the whole path with "/" when it lies outside `base`."""
+    rel = relative_key(path, base)
+    if rel is not None:
+        return rel
+    return (path if isinstance(path, PurePath) else Path(path)).as_posix()
+
+
+def stored_key(key: str, sep: str = os.sep) -> str:
+    """A path key read back from a data file, in the "/" form of `path_key`.
+
+    Only Windows builds could have written "\\" (before keys were normalised); on macOS
+    and Linux "\\" is a valid character in a file name and stays untouched.
+    """
+    return key.replace("\\", "/") if sep == "\\" else key
 
 
 # ---- Home folder ---------------------------------------------------------------------

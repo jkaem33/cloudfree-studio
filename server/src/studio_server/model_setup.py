@@ -237,10 +237,7 @@ def main(argv: list[str] | None = None) -> int:
 
         def verified(path: Path, digest: str) -> None:
             st = path.stat()
-            try:
-                key = str(path.relative_to(home))
-            except ValueError:
-                key = str(path)
+            key = platform_support.path_key(path, home)  # same key as ModelManager.key
             state.verified[key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": digest, "at": now_iso()}
 
         installer = Installer(cat, dirs, control=Control(), verified=size_ok, on_verified=verified,

@@ -465,7 +465,13 @@ def test_indexing_stops_when_qwen_is_needed(wissen_app, knowledge_home):
         while studio.wissen.todo and not studio.wissen.todo[0]["name"].startswith("lang"):
             await studio.wissen.step()
         task = asyncio.create_task(studio.wissen.step())
-        await asyncio.sleep(0.15)
+        # wait until the file is really being embedded (a fixed sleep was too short on slow
+        # CI runners: the step had not started, saw Qwen busy and returned 0.0 at once)
+        deadline = time.monotonic() + 10
+        while studio.wissen.todo[0].get("_progress") is None and not task.done() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert not task.done()
+        await asyncio.sleep(0.05)  # a batch is in flight
         with studio.llm.in_use():
             pause = await asyncio.wait_for(task, 10)
         return pause

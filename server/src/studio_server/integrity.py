@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 from . import i18n
 from .i18n import msg
+from .platform_support import path_key, stored_key
 
 log = logging.getLogger("studio.integrity")
 
@@ -159,8 +160,9 @@ class ModelManifest:
         if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
             self._quarantine()
             return
+        # keys are "/"-separated on every OS (stored_key repairs older Windows records)
         self.entries = {
-            k: v
+            stored_key(k): v
             for k, v in data["files"].items()
             if isinstance(v, dict) and isinstance(v.get("size"), int) and isinstance(v.get("sha256"), str)
         }
@@ -186,10 +188,8 @@ class ModelManifest:
 
     # ---- Find files --------------------------------------------------------------
     def _key(self, path: Path) -> str:
-        try:
-            return str(path.relative_to(self.base))
-        except ValueError:
-            return str(path)
+        """Manifest key: relative to the Studio folder with "/" on every OS."""
+        return path_key(path, self.base)
 
     def scan(self) -> dict[str, Path]:
         found: dict[str, Path] = {}

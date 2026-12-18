@@ -25,6 +25,7 @@ from studio_server import model_download, models
 from studio_server.catalog import CatalogError, parse
 from studio_server.hardware import GiB, Gpu, Hardware
 from studio_server.integrity import ModelManifest
+from studio_server.llm_llamacpp import SERVER_NAME
 from studio_server.netwatch import NetWatch, Socket
 
 pytestmark = pytest.mark.anyio
@@ -254,7 +255,8 @@ def make_catalog(server: FakeServer, *, license_needed: bool = False) -> catalog
     a, b, c = blob(300_000, 1), blob(150_000, 2), blob(10_000, 3)
     tar_bytes = io.BytesIO()
     with tarfile.open(fileobj=tar_bytes, mode="w:gz") as tar:
-        for name, content, mode in (("llama-b1/llama-server", b"#!/bin/sh\necho fake\n", 0o755),
+        # the program name this OS looks for (llama-server.exe on Windows)
+        for name, content, mode in ((f"llama-b1/{SERVER_NAME}", b"#!/bin/sh\necho fake\n", 0o755),
                                     ("llama-b1/libggml.so", b"lib", 0o644)):
             info = tarfile.TarInfo(name)
             info.size = len(content)
@@ -340,7 +342,7 @@ async def test_download_installs_engine_first_and_verifies(settings, server):
     assert not list(folder.glob("*.part"))
     # Engine: unpacked, linked, archive gone, verified
     engine = settings.engine_root / "llama.cpp"
-    assert (engine / "b1" / "llama-b1" / "llama-server").is_file()
+    assert (engine / "b1" / "llama-b1" / SERVER_NAME).is_file()
     assert os.readlink(engine / "current") == "b1"
     assert not (settings.engine_root / ".downloads" / "llama-b1-bin-macos-arm64.tar.gz").exists()
     eng = mgr.entry_view(mgr.cat.get("llama.cpp-test"))

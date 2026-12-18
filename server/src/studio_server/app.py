@@ -1408,10 +1408,8 @@ def _home_relative(home, path) -> str | None:
     """Path relative to the Studio folder (for display, without the user name)."""
     if path is None:
         return None
-    try:
-        return str(os.path.relpath(path, home)) if str(path).startswith(str(home)) else str(path)
-    except ValueError:
-        return str(path)
+    rel = platform_support.relative_key(path, home)  # "/" on every OS, like the other keys
+    return rel if rel is not None else str(path)
 
 
 def _auto_embed_backend(settings: Settings) -> Any:

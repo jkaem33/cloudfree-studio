@@ -4,6 +4,8 @@ for multiple selection in the gallery. Everything with the fake engine, no real 
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from studio_server.images import sheet_label, sheet_number
 
 from conftest import wait_for
@@ -136,29 +138,37 @@ def _fill_gallery(store, n: int) -> list[str]:
     return ids
 
 
-def test_bulk_trash_reads_gallery_once(tmp_path):
-    import time
-
+def test_bulk_trash_reads_gallery_once(tmp_path, monkeypatch):
+    from studio_server import images
     from studio_server.images import ImageStore
 
+    # Count the .json reads instead of measuring time (CI runners are too slow and uneven
+    # for a wall-clock bound). Before the fix every delete re-read all .json files of the
+    # gallery: 200 deletes x 1000 files.
+    reads: list[str] = []
+    real_read_json = images.read_json
+
+    def counting_read_json(path, *args, **kwargs):
+        reads.append(Path(path).name)
+        return real_read_json(path, *args, **kwargs)
+
+    monkeypatch.setattr(images, "read_json", counting_read_json)
     store = ImageStore(tmp_path / "bilder", tmp_path / "papierkorb")
     ids = _fill_gallery(store, 1000)
     assert store.count() == 1000
     picked = ids[::5]  # 200
-    started = time.monotonic()
+    reads.clear()
     done = store.delete_many(picked)
-    took = time.monotonic() - started
     assert done == picked
     assert store.count() == 800
-    # Before: every delete re-read all .json files (seconds for large galleries)
-    assert took < 2.0, took
+    assert len(reads) <= 1000, len(reads)  # at most one pass over the gallery
     # The index matches the folder, also after a fresh read
     fresh = ImageStore(tmp_path / "bilder", tmp_path / "papierkorb")
     assert {m["id"] for m in fresh.all()} == {m["id"] for m in store.all()}
     # Undo in one go, under the old IDs
-    started = time.monotonic()
+    reads.clear()
     back = store.restore_many(picked)
-    assert time.monotonic() - started < 2.0
+    assert len(reads) <= 800 + 200, len(reads)  # gallery and Trash each read once at most
     assert [asked for asked, _ in back] == picked
     assert [img["id"] for _, img in back] == picked
     assert store.count() == 1000 and store.trash_count() == 0

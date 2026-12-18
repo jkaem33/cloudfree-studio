@@ -524,6 +524,13 @@ def _fold(path: Path | str) -> str:
     return unicodedata.normalize("NFC", text).casefold().rstrip("/") or "/"
 
 
+def _shown_path(folder_name: str, path: Path, base: Path) -> str:
+    """Path of a file as people see it ("Documents/Contracts/lease.md"): the folder's
+    name, then the path inside it, with "/" on every OS (index records, citations)."""
+    rel = platform_support.relative_key(path, base)
+    return f"{folder_name}/{rel}" if rel not in (None, ".") else folder_name
+
+
 def _within(path: Path, base: Path) -> bool:
     """`path` is `base` or inside it (ignoring case)."""
     p, b = _fold(path), _fold(base)
@@ -1318,7 +1325,7 @@ class Wissen:
                         "key": key,
                         "pfad": str(path),
                         "name": name,
-                        "rel": str(Path(item.get("name") or base.name) / path.relative_to(base)),
+                        "rel": _shown_path(item.get("name") or base.name, path, base),
                         "ordner": item["id"],
                         "kind": kind,
                         "mtime_ns": st.st_mtime_ns,

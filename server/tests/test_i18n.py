@@ -319,4 +319,4 @@ def test_config_shell_output(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "STUDIO_LAYOUT='en'" in out
     assert "STUDIO_ENGINE_LINK='current'" in out
-    assert "STUDIO_DATA_DIR='" in out and "/data'" in out
+    assert "STUDIO_DATA_DIR='" in out and f"{os.sep}data'" in out  # native path for the scripts

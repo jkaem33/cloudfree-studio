@@ -778,3 +778,61 @@ def test_windows_real_power_and_memory():
     handle = ps.keep_awake_hold("test")
     assert handle is not None
     handle.release()
+
+
+# ---- Path keys: "/" on every OS ------------------------------------------------------------
+# This Mac cannot run Windows, so the Windows side is checked with PureWindowsPath inputs
+# (the same objects Path produces there).
+def test_relative_key_uses_slashes_for_windows_paths():
+    from pathlib import PureWindowsPath as W
+
+    home = W(r"C:\Users\x\Studio")
+    assert ps.relative_key(W(r"C:\Users\x\Studio\modelle\Qwen\model.safetensors"), home) == "modelle/Qwen/model.safetensors"
+    assert ps.relative_key(W(r"C:\Users\x\Studio\daten\logs\studio.log"), home) == "daten/logs/studio.log"
+    assert ps.relative_key(W(r"D:\Modelle\a.ckpt"), home) is None
+    assert ps.path_key(W(r"C:\Users\x\Studio\modelle\a.ckpt"), home) == "modelle/a.ckpt"
+    assert ps.path_key(W(r"D:\Modelle\a.ckpt"), home) == "D:/Modelle/a.ckpt"
+
+
+def test_relative_key_on_posix_paths_is_unchanged(tmp_path):
+    from pathlib import PurePosixPath as P
+
+    assert ps.relative_key(P("/Users/x/Studio/modelle/a.ckpt"), P("/Users/x/Studio")) == "modelle/a.ckpt"
+    assert ps.path_key(P("/Volumes/Ext/a.ckpt"), P("/Users/x/Studio")) == "/Volumes/Ext/a.ckpt"
+    assert ps.path_key(tmp_path / "modelle" / "a.ckpt", tmp_path) == "modelle/a.ckpt"
+    assert ps.path_key(str(tmp_path / "modelle" / "a.ckpt"), str(tmp_path)) == "modelle/a.ckpt"
+
+
+def test_stored_key_repairs_windows_backslashes_only_on_windows():
+    assert ps.stored_key("modelle\\Tiny-MLX\\config.json", sep="\\") == "modelle/Tiny-MLX/config.json"
+    assert ps.stored_key("modelle/a.ckpt", sep="\\") == "modelle/a.ckpt"
+    # on macOS and Linux "\" is a valid character in a file name
+    assert ps.stored_key("modelle/a\\b.ckpt", sep="/") == "modelle/a\\b.ckpt"
+
+
+def test_windows_written_manifest_keys_are_read_as_slashes(tmp_path, monkeypatch):
+    import json
+
+    from studio_server import integrity
+
+    manifest_file = tmp_path / "manifest.json"
+    entry = {"size": 3, "mtime_ns": 0, "sha256": "0" * 64}
+    manifest_file.write_text(json.dumps({"version": 1, "files": {"modelle\\a.ckpt": entry}}))
+    monkeypatch.setattr(integrity, "stored_key", lambda key: ps.stored_key(key, sep="\\"))
+    manifest = integrity.ModelManifest(manifest_file, [tmp_path / "modelle"], base=tmp_path)
+    assert list(manifest.entries) == ["modelle/a.ckpt"]
+
+
+def test_knowledge_and_diagnostics_paths_use_slashes_for_windows_paths():
+    from pathlib import PureWindowsPath as W
+
+    from studio_server.app import _home_relative
+    from studio_server.knowledge import _shown_path
+
+    folder = W(r"C:\Users\x\Dokumente")
+    assert _shown_path("Dokumente", W(r"C:\Users\x\Dokumente\Verträge\mietvertrag.md"), folder) == (
+        "Dokumente/Verträge/mietvertrag.md")
+    assert _shown_path("Dokumente", folder, folder) == "Dokumente"
+    home = W(r"C:\Users\x\Studio")
+    assert _home_relative(home, W(r"C:\Users\x\Studio\daten\logs\studio.log")) == "daten/logs/studio.log"
+    assert _home_relative(home, None) is None

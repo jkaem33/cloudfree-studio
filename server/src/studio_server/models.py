@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import catalog as catalog_mod
-from . import hardware, i18n
+from . import hardware, i18n, platform_support
 from .catalog import Catalog, CatalogFile, Entry
 from .config import Settings
 from .i18n import msg
@@ -222,7 +222,9 @@ class ModelState:
         data = raw if isinstance(raw, dict) else {}
         self.licenses: dict[str, dict[str, Any]] = _dict(data.get("licenses"))
         self.active: dict[str, Any] = _dict(data.get("active"))
-        self.verified: dict[str, dict[str, Any]] = _dict(data.get("verified"))
+        self.verified: dict[str, dict[str, Any]] = {
+            platform_support.stored_key(k): v for k, v in _dict(data.get("verified")).items()
+        }
         self.jobs: dict[str, dict[str, Any]] = _dict(data.get("jobs"))
         self.onboarding_done = bool(data.get("onboarding_done"))
 
@@ -432,10 +434,8 @@ class ModelManager:
         return e
 
     def key(self, path: Path) -> str:
-        try:
-            return str(Path(path).relative_to(self.settings.home))
-        except ValueError:
-            return str(path)
+        """Key in `verified`: relative to the Studio folder with "/" on every OS."""
+        return platform_support.path_key(path, self.settings.home)
 
     def is_verified(self, e: Entry, f: CatalogFile, path: Path) -> bool:
         """Known to match the catalog: own record or the integrity manifest (same size and time)."""

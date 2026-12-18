@@ -600,6 +600,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '-Verify failed' }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 --models nonsense-id
           if ($LASTEXITCODE -ne 2) { throw "unknown id must exit 2, got $LASTEXITCODE" }
+          # powershell -command reports 1 when the last native command wrote to stderr (the expected
+          # "unknown model id" line); every check above passed, so end the step explicitly.
+          exit 0
       - name: start.ps1 starts the server; /api/app/shutdown stops it with exit code 0
         shell: powershell
         env:

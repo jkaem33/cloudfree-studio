@@ -153,10 +153,10 @@ class Settings:
 
     def display_path(self, path: Path) -> str:
         """Path relative to STUDIO_HOME for messages (no user name)."""
-        try:
-            return str(Path(path).relative_to(self.home))
-        except ValueError:
-            return str(path)
+        from .platform_support import relative_key
+
+        rel = relative_key(path, self.home)
+        return rel if rel is not None else str(path)
 
     # ---- top-level folders ----------------------------------------------------------
     @property

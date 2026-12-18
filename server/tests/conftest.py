@@ -300,12 +300,18 @@ class LoggingEngine(Engine):
         self.log = log
 
     if sys.platform == "win32":
+        # The venv's python.exe on Windows is only a launcher that starts the real
+        # interpreter as a child process: the engine PID the server records would then be
+        # the launcher's, not the script's. Run the base interpreter directly and hand it
+        # the venv's import path instead (the script needs Pillow).
         def build_command(self, **kw):
-            return [sys.executable, *super().build_command(**kw)]
+            python = getattr(sys, "_base_executable", None) or sys.executable
+            return [python, *super().build_command(**kw)]
 
         def environment(self) -> dict[str, str]:
             env = super().environment()
             env.update({k: v for k, v in os.environ.items() if k.upper() in _WINDOWS_ENV})
+            env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p and os.path.isdir(p))
             return env
 
     async def _run(self, *args, **kwargs):

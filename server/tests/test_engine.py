@@ -229,8 +229,10 @@ def test_blank_images_of_any_brightness_are_detected(tmp_path):
 
 
 def test_error_messages():
-    if POSIX:  # signal names exist only for POSIX signals (Windows has no SIGTRAP/SIGKILL)
-        assert "abgestürzt (SIGTRAP)" in _error_message(133, [])
+    # 128+n exit codes are named the same on every OS (fixed table, not the signal module)
+    assert "abgestürzt (SIGTRAP)" in _error_message(133, [])
+    assert "abgestürzt (SIGSEGV)" in _error_message(139, [])
+    if POSIX:  # a negative return code is a real POSIX signal (Windows has no SIGKILL)
         assert "abgestürzt (SIGKILL)" in _error_message(-9, [])
     assert "findet das Modell nicht" in _error_message(64, ["Error: Could not resolve --model 'x'."])
     assert _error_message(1, ["Error: Image dimensions must be multiples of 64"]) == (
