@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [2.1.0] – 2026-12-18
+
 Planned as 2.1.0: update check on click, recovery screen, chat meter, chat as one HTML file, a local OpenAI-compatible API, and repository polish. The Mac keeps working as before.
 
 ### Added
@@ -101,6 +103,7 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.1.0
 [2.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.0.0
 [1.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v1.0.0
