@@ -885,3 +885,19 @@ def test_chat_through_the_api(settings, fake_engine, tmp_path):
         pid = backend.proc.pid
     # Server shutdown stops llama-server too
     assert not alive(pid)
+
+
+def test_alive_pid_counts_a_zombie_as_ended():
+    """An ended child that was not reaped yet must not count as running (kill_orphan on Linux)."""
+    import subprocess as sp
+
+    from studio_server.llm_llamacpp import _alive_pid
+
+    if sys.platform == "win32":
+        pytest.skip("no zombies on Windows")
+    proc = sp.Popen([sys.executable, "-c", "pass"])
+    deadline = time.monotonic() + 10
+    while _alive_pid(proc.pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive_pid(proc.pid)   # ended, still unreaped (no wait() yet)
+    proc.wait()

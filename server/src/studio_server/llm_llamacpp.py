@@ -295,7 +295,19 @@ def _alive_pid(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    return True
+    return not _zombie(pid)
+
+
+def _zombie(pid: int) -> bool:
+    """A process that has ended but was not reaped yet answers kill(pid, 0): it is not running."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
+        return stat[stat.rindex(")") + 2:].startswith("Z")   # field 3, after "(comm)"
+    except (OSError, ValueError):
+        pass
+    if sys.platform == "darwin":
+        return _ps(pid, "stat").startswith("Z")
+    return False
 
 
 def _ps(pid: int, field_name: str) -> str:
