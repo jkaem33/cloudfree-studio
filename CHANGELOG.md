@@ -6,7 +6,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [2.1.0] – 2026-12-18
 
-Planned as 2.1.0: update check on click, recovery screen, chat meter, chat as one HTML file, a local OpenAI-compatible API, and repository polish. The Mac keeps working as before.
+Update check on click, recovery screen, chat meter, chat as one HTML file, a local OpenAI-compatible API, and repository polish. The Mac keeps working as before.
 
 ### Added
 - **Update check only on click** (Settings › About & updates): one request to the GitHub releases API (`api.github.com/repos/jkaem33/cloudfree-studio/releases/latest`), never at start, on a timer or on focus. Shows the installed and the latest version with the release notes; a failed check shows the error, never "up to date". Git installs sitting exactly on a release tag with a clean tree can update in the app (two confirmations: install, then restart); other installs get the release page. The Mac and desktop apps are not updated in place (release page, `SHA256SUMS.txt`).
