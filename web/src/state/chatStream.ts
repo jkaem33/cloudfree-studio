@@ -5,7 +5,8 @@
  */
 import { parseEventId } from '../api/sse'
 import { t } from '../i18n'
-import type { ChatAuftrag, MessageStats } from '../api/types'
+import type { ChatAuftrag, ChatContextInfo, ChatMeterInfo, MessageStats } from '../api/types'
+import { parseContext, parseMeter } from '../lib/meter'
 
 // ---- numbered events (resume with ?after=n) --------------------------------------------
 
@@ -120,6 +121,8 @@ export function parseStats(data: unknown): MessageStats | null {
   if (typeof s.finish_reason === 'string') stats.finish_reason = s.finish_reason
   const ctx = num('context_tokens')
   if (ctx != null) stats.context_tokens = ctx
+  const first = num('first_token_seconds')
+  if (first != null) stats.first_token_seconds = first
   const cont = num('continued')
   if (cont != null) stats.continued = cont
   if (s.profile === 'praezise' || s.profile === 'normal' || s.profile === 'kreativ') stats.profile = s.profile
@@ -136,6 +139,10 @@ export interface DoneInfo {
   auftraege: ChatAuftrag[] | null
   /** Calls beyond the 4 drafts Studio orders per answer; null = none dropped. */
   zuViele: number | null
+  /** The chat's context after this answer (2.1 servers); null = not sent. */
+  context: ChatContextInfo | null
+  /** The chat's meter after this answer (2.1 servers); null = not sent. */
+  meter: ChatMeterInfo | null
 }
 
 /** Server: done = {stats: {..., finish_reason}, message: {id, stopped, ...} | null}. */
@@ -150,6 +157,8 @@ export function parseDone(data: unknown, stopping = false): DoneInfo {
     id,
     auftraege: Array.isArray(saved.auftraege) ? (saved.auftraege as ChatAuftrag[]) : null,
     zuViele: typeof saved.auftraege_zu_viele === 'number' && saved.auftraege_zu_viele > 0 ? saved.auftraege_zu_viele : null,
+    context: parseContext(d.context),
+    meter: parseMeter(d.meter),
   }
 }
 

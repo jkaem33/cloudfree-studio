@@ -9,6 +9,8 @@ import { ChatSettings, type SettingsTab } from './ChatSettings'
 import { KnowledgeSection } from './Knowledge'
 import { PlatformSection, SdCppEngineSection } from './PlatformInfo'
 import { isMacUI } from '../lib/platform'
+import { LocalApiSection } from './LocalApiSection'
+import { UpdateSection } from './UpdateSection'
 import { openModelsPage } from '../state/models'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useAnnounce, useToast } from './ui'
 import { adoptServerLang, dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
@@ -252,6 +254,9 @@ export function SettingsPage({
               )}
             </>
           )}
+          {/* both need the server, not the settings file: shown even if settings did not load */}
+          {connection !== 'offline' && <LocalApiSection active={active} />}
+          <UpdateSection active={active} version={status?.version} applyState={status?.update?.apply} />
         </div>
       </div>
 

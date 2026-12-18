@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { ContextMeter, ContinuedIn, LongChatNote, NoteSuggest } from './ChatExtras'
+import { ContinuedIn, LongChatNote, NoteSuggest } from './ChatExtras'
+import { ChatMeter } from './ChatMeter'
 import { MessageSources } from './Knowledge'
 import { setLang } from '../i18n'
 import type { ChatContextInfo, KnowledgePassage } from '../api/types'
@@ -27,6 +28,8 @@ afterEach(() => {
 })
 
 const ctx = (tokens: number): ChatContextInfo => ({ tokens, limit: 65536, warn_at: 49152 }) as ChatContextInfo
+const NO_METER = { last: null, total_seconds: 0, answers: 0 }
+const meterText = () => host.querySelector('[role="meter"]')?.getAttribute('aria-valuetext') ?? ''
 const passage = (n: number): KnowledgePassage =>
   ({ n, name: 'lease.pdf', rel: 'docs/lease.pdf', pfad: '/Users/x/docs/lease.pdf', text: 'Deposit: three months.' }) as KnowledgePassage
 
@@ -35,7 +38,7 @@ describe('chat texts', () => {
     act(() =>
       root.render(
         <>
-          <ContextMeter ctx={ctx(50000)} />
+          <ChatMeter ctx={ctx(50000)} meter={NO_METER} />
           <LongChatNote ctx={ctx(50000)} onSummarize={() => {}} disabled={false} />
           <ContinuedIn title="" onOpen={() => {}} />
           <MessageSources passages={[passage(1), passage(2)]} onOpen={() => {}} />
@@ -43,7 +46,8 @@ describe('chat texts', () => {
       ),
     )
     const text = host.textContent ?? ''
-    expect(text).toContain('Context: 50,000 of 65,536 tokens')
+    expect(meterText()).toBe('Context: 50,000 of 65,536 tokens (76%) Nearly full.')
+    expect(text).toContain('49k of 64k')
     expect(text).toContain('The chat is long: 49k of 64k tokens.')
     expect(text).toContain('Summarize and continue in a new chat')
     expect(text).toContain('Continued in “Continuation”')
@@ -55,14 +59,15 @@ describe('chat texts', () => {
     act(() =>
       root.render(
         <>
-          <ContextMeter ctx={ctx(50000)} />
+          <ChatMeter ctx={ctx(50000)} meter={NO_METER} />
           <NoteSuggest initial="Ich fahre Rad" onSave={async () => {}} onDismiss={() => {}} />
           <MessageSources passages={[passage(1)]} onOpen={() => {}} />
         </>,
       ),
     )
     let text = host.textContent ?? ''
-    expect(text).toContain('Kontext: 50.000 von 65.536 Token')
+    expect(meterText()).toBe('Kontext: 50.000 von 65.536 Token (76\u00a0%) Fast voll.')
+    expect(text).toContain('49k von 64k')
     expect(text).toContain('Als Notiz merken?')
     expect(text).toContain('1 Fundstelle aus deinen Ordnern')
     // what the person wrote is never translated

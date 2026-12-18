@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   Ellipsis,
+  FileCode,
   Hourglass,
   ImagePlus,
   Menu,
@@ -28,14 +29,14 @@ import {
   WandSparkles,
   X,
 } from 'lucide-react'
-import { api } from '../api/client'
+import { api, chatHtmlUrl } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile } from '../api/types'
 import { BusyError, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
-import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
+import { chatToMarkdown, downloadLink, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { approx, decimal, loadingText } from '../lib/format'
 import { ChatSettings, profileLabel, type SettingsTab } from './ChatSettings'
-import { ChipMenu, ContextMeter, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, NoteSuggest, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
+import { ChipMenu, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, NoteSuggest, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
 import { Markdown } from './Markdown'
 import { ComposerDocs, DOC_ACCEPT, DocumentViewer, MessageDocs, useDocumentDrafts } from './ChatDocuments'
 import { ChatImageViewer, ComposerImages, IMAGE_ACCEPT, MessageImages, isImageFile, useImageDrafts } from './ChatImages'
@@ -48,7 +49,9 @@ import { ChatAuftraege } from './BigIdeas'
 import { ProjektTag, useActiveProjekt } from './Projects'
 import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, modKey, useAnnounce, useMediaQuery, useNow, useToast, useToastClearance } from './ui'
 import { promptLang } from '../lib/promptTools'
-import { t as translate, useT, type MessageKey } from '../i18n'
+import { getLang, t as translate, useT, type MessageKey } from '../i18n'
+import { ChatMeter } from './ChatMeter'
+import { meterFromMessages } from '../lib/meter'
 
 /** Stable empty list, so effects that depend on the messages do not re-run every render. */
 const NO_MESSAGES: UiMessage[] = []
@@ -217,6 +220,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   useToastClearance(wrapRef, visible, empty)
   const summaryHere = chats.summary && chats.summary.chatId === activeId ? chats.summary : null
   const ctxLevel = contextLevel(meta?.context)
+  // speed and time of the answers: the server's meter (2.1), else computed from the saved stats
+  const chatMeter = useMemo(() => meta?.meter ?? meterFromMessages(messages), [meta?.meter, messages])
   const persona = personas.find((p) => p.id === chats.persona) ?? null
 
   const loadPersonas = useCallback(async () => {
@@ -612,6 +617,16 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       onSelect: () => downloadText(markdownFileName(title), exportMarkdown()),
     },
     {
+      key: 'html',
+      label: t('chat.menu.html'),
+      icon: <FileCode width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: messages.length === 0 || !activeId,
+      // a real link with `download`: the browser saves it, the Mac app shows its save panel
+      onSelect: () => {
+        if (activeId) downloadLink(chatHtmlUrl(activeId, getLang()))
+      },
+    },
+    {
       key: 'copy',
       label: t('chat.menu.copy'),
       icon: <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />,
@@ -717,7 +732,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         </h1>
         <ProjektTag projekt={chatProjekt} />
         {/* on a phone the header has no room for it; the long-chat note above the composer still warns */}
-        {!compact && <ContextMeter ctx={meta?.context} />}
+        {!compact && <ChatMeter ctx={meta?.context} meter={chatMeter} />}
         <MenuButton label={t('chat.view.actions')} className="icon-btn" items={headerItems}>
           <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
         </MenuButton>

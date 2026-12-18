@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
-import type { Chat, ChatContextInfo, ChatDocument, ChatImage, ChatMessage, ChatSummary, KnowledgePassage, SamplerProfile } from '../api/types'
+import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, KnowledgePassage, SamplerProfile } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
@@ -22,6 +22,8 @@ export interface UiMessage extends ChatMessage {
 export interface ChatMeta {
   persona_id: string | null
   context: ChatContextInfo | null
+  /** Speed and time of the answers from the server (2.1); null: computed from the messages. */
+  meter: ChatMeterInfo | null
   summary: string | null
   summary_of: { id: string; title: string } | null
   continued_in: { id: string; title: string } | null
@@ -128,24 +130,30 @@ function toUi(m: ChatMessage): UiMessage {
   }
 }
 
-const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, summary: null, summary_of: null, continued_in: null })
+const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, meter: null, summary: null, summary_of: null, continued_in: null })
 const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: false, error: null, remote: false, meta: emptyMeta() })
 
 function metaOf(chat: Chat): ChatMeta {
   return {
     persona_id: chat.persona_id ?? null,
     context: chat.context ?? null,
+    meter: chat.meter ?? null,
     summary: chat.summary ?? null,
     summary_of: chat.summary_of ?? null,
     continued_in: chat.continued_in ?? null,
   }
 }
 
-/** Context after an answer: from its stats, else unchanged. */
-function withContext(meta: ChatMeta, stats: { context_tokens?: number } | null | undefined): ChatMeta {
-  const t = stats?.context_tokens
-  if (typeof t !== 'number' || !meta.context) return meta
-  return { ...meta, context: { ...meta.context, tokens: t } }
+/**
+ * Context and meter after an answer: what the `done` event says (2.1 servers send both),
+ * else the context count from the answer's stats; a meter not sent is dropped, so the view
+ * computes it from the messages (which now carry the new answer's stats).
+ */
+function withDone(meta: ChatMeta, info: { stats: { context_tokens?: number } | null; context: ChatContextInfo | null; meter: ChatMeterInfo | null }): ChatMeta {
+  if (info.context) return { ...meta, context: info.context, meter: info.meter }
+  const t = info.stats?.context_tokens
+  if (typeof t !== 'number' || !meta.context) return { ...meta, meter: info.meter }
+  return { ...meta, context: { ...meta.context, tokens: t, estimated: false }, meter: info.meter }
 }
 
 /**
@@ -655,7 +663,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele,
               }))
             }
-            patchConv(chatId, (c) => ({ ...c, meta: withContext(c.meta, info.stats) }))
+            patchConv(chatId, (c) => ({ ...c, meta: withDone(c.meta, info) }))
             break
           }
           case 'error':

@@ -136,7 +136,28 @@ describe('parseDone / parseStats', () => {
       id: 'm1',
       auftraege: null,
       zuViele: null,
+      context: null,
+      meter: null,
     })
+  })
+
+  it('reads the context and meter a 2.1 server sends with done', () => {
+    const info = parseDone({
+      stats: { tokens: 40, tokens_per_second: 31.2, seconds: 1.5, first_token_seconds: 0.3, context_tokens: 900 },
+      message: { id: 'm9' },
+      context: { tokens: 900, limit: 65536, warn_at: 49152, estimated: false },
+      meter: {
+        last: { tokens_per_second: 31.2, seconds: 1.5, first_token_seconds: 0.3, tokens: 40, thinking_seconds: null, at: '2026-12-18T10:00:00Z' },
+        total_seconds: 4.5,
+        answers: 3,
+      },
+    })
+    expect(info.stats?.first_token_seconds).toBe(0.3)
+    expect(info.context).toEqual({ tokens: 900, limit: 65536, warn_at: 49152, estimated: false })
+    expect(info.meter?.answers).toBe(3)
+    expect(info.meter?.last?.first_token_seconds).toBe(0.3)
+    // malformed: ignored rather than shown wrong
+    expect(parseDone({ context: { tokens: 'x', limit: 1, warn_at: 1 }, meter: { answers: 'many' } })).toMatchObject({ context: null, meter: null })
   })
 
   it('carries the drafts Qwen ordered with the tool "bild_erzeugen"', () => {

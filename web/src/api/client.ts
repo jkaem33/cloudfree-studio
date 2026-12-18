@@ -1,4 +1,4 @@
-import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, Vorlage } from './types'
+import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
 import { LANG_HEADER, getLang, t } from '../i18n'
 
 /** Server answered with an error status. `detail` is the server's text, in the UI language it was sent (X-Cloudfree-Lang). */
@@ -313,6 +313,29 @@ export const api = {
   renderStoryboard: (id: string, opts: { shot_ids?: string[]; neuer_seed?: boolean } = {}) =>
     json<{ storyboard: Storyboard; gestartet: number }>(`/api/storyboards/${encodeURIComponent(id)}/rendern`, body(opts)),
   deleteStoryboard: (id: string) => json<unknown>(`/api/storyboards/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /* ---------- updates: the network only on click (POST /api/update/check) ---------- */
+  /** What is installed and the last check's result. Never touches the network. */
+  update: () => json<UpdateView>('/api/update'),
+  /** One request to GitHub's releases API, only because the person clicked. 409/429 when too soon. */
+  checkUpdate: () => json<UpdateView>('/api/update/check', { method: 'POST' }),
+  /** Runs setup --update for the checked tag (git installs on a release tag with a clean tree). */
+  applyUpdate: (tag: string) => json<UpdateView>('/api/update/apply', body({ tag, confirm: true })),
+  /** Ends the server so the app (or the person) starts the new version. */
+  restartForUpdate: () => json<{ restarting: boolean; mode: 'auto' | 'manual' }>('/api/update/restart', body({ confirm: true })),
+
+  /* ---------- local OpenAI-compatible API (off by default) ---------- */
+  localApi: () => json<LocalApiView>('/api/local-api'),
+  setLocalApi: (enabled: boolean) => json<LocalApiView>('/api/local-api', { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  /** The whole token, only when the person asks to see or copy it. */
+  localApiToken: async () => (await json<{ token: string }>('/api/local-api/token')).token,
+  /** A new token; the old one stops working at once. */
+  regenerateLocalApiToken: async () => (await json<{ token: string }>('/api/local-api/token', { method: 'POST' })).token,
+}
+
+/** One chat as a single offline HTML file (inline styles and images, no scripts). */
+export function chatHtmlUrl(id: string, lang: 'en' | 'de'): string {
+  return `/api/chats/${encodeURIComponent(id)}/export.html?lang=${lang}`
 }
 
 export type BulkAction = 'papierkorb' | 'favorit' | 'kein_favorit' | 'wiederherstellen'

@@ -93,7 +93,7 @@ export interface Job {
 }
 
 export type LaterMode = 'netzteil' | 'nacht'
-export type HoldKind = 'akku' | 'platz' | 'speicher' | 'spaeter' | 'abkuehlen' | 'engine' | 'nutzer'
+export type HoldKind = 'akku' | 'platz' | 'speicher' | 'spaeter' | 'abkuehlen' | 'engine' | 'nutzer' | 'update'
 
 export type JobPhase = 'wartet' | 'laedt_modell' | 'rechnet' | 'speichert'
 
@@ -288,6 +288,12 @@ export interface Status {
   models?: ModelsStatus
   /** What this computer can do, and why not (2.0). Absent on older servers: then it is a Mac. */
   features?: Features
+  /** Running studio-server version, e.g. "2.1.0" (2.1). */
+  version?: string
+  /** Local OpenAI-compatible API (2.1): on or off, running /v1 completions. */
+  local_api?: { enabled: boolean; active: number }
+  /** State of an update being applied (2.1). Cheap, never touches the network. */
+  update?: { apply: UpdateApplyState; locked?: boolean }
 }
 
 /**
@@ -402,6 +408,8 @@ export interface MessageStats {
   thinking_seconds?: number
   /** Tokens in Qwen's context after this answer (prompt cache + generated). */
   context_tokens?: number
+  /** Seconds from sending to the first token of this answer. */
+  first_token_seconds?: number
   prompt_tokens?: number
   profile?: SamplerProfile
   /** How often "Continue" continued this answer. */
@@ -544,6 +552,27 @@ export interface ChatContextInfo {
   limit: number
   /** From here on Studio suggests "Summarize and continue in a new chat". */
   warn_at: number
+  /** The count is an estimate (no measured context from the model yet). 2.1; absent on older servers. */
+  estimated?: boolean
+}
+
+/** The last answer of a chat: speed and time (chat meter, 2.1). */
+export interface ChatMeterLast {
+  tokens_per_second: number
+  seconds: number
+  first_token_seconds: number | null
+  tokens: number
+  thinking_seconds: number | null
+  at: string | null
+}
+
+/** Per-chat meter (server: chat_meter.chat_meter). */
+export interface ChatMeterInfo {
+  last: ChatMeterLast | null
+  /** Sum of the answer times of all answers in this chat. */
+  total_seconds: number
+  /** Answers with measurements. */
+  answers: number
 }
 
 export interface Chat extends ChatSummary {
@@ -554,6 +583,8 @@ export interface Chat extends ChatSummary {
   summarizing?: boolean
   persona_id?: string | null
   context?: ChatContextInfo
+  /** Speed and time of the answers (2.1); absent on older servers. */
+  meter?: ChatMeterInfo
   /** Set on a chat that continues another one ("Summarize and continue in a new chat"). */
   summary?: string | null
   summary_of?: { id: string; title: string } | null
@@ -964,4 +995,82 @@ export interface NachtschichtSchaetzung {
   entwurf_sekunden: number
   abkuehlen_sekunden: number
   bewerten: boolean
+}
+
+/* ---------- Update check (2.1): only on click, never automatic ---------- */
+
+export type UpdateApplyState = 'idle' | 'running' | 'done' | 'failed'
+export type UpdateReason = 'not_git' | 'no_git' | 'not_on_release' | 'dirty' | 'no_script' | 'unsupported'
+export type UpdateErrorCode = 'offline' | 'timeout' | 'rate_limited' | 'http' | 'bad_response'
+export type UpdateStep = 'fetch' | 'checkout' | 'python' | 'web'
+
+export interface UpdateCheck {
+  state: 'ok' | 'error'
+  checked_at: string
+  latest: string | null
+  tag: string | null
+  name: string | null
+  published_at: string | null
+  /** Release page of the latest version (always below releases_url). */
+  url: string | null
+  /** Release notes as plain text (Markdown source), at most 20,000 characters. */
+  notes: string
+  /** False whenever state is "error": a failed check never means "up to date". */
+  newer: boolean
+  error: { code: UpdateErrorCode; status: number | null; detail: string } | null
+}
+
+export interface UpdateApply {
+  state: UpdateApplyState
+  target: string | null
+  previous: string | null
+  step: UpdateStep | null
+  started_at: string | null
+  finished_at: string | null
+  log_tail: string[]
+  /** Localized by the server. */
+  error: string | null
+  exit_code: number | null
+  restart_needed: boolean
+  /** 2.1: files changed on disk; Studio starts no new work until the restart. */
+  locked?: boolean
+}
+
+/** GET /api/update, POST /api/update/check, POST /api/update/apply. */
+export interface UpdateView {
+  current: string
+  repo_url: string
+  releases_url: string
+  install: {
+    kind: 'git' | 'archive'
+    can_apply: boolean
+    reason: UpdateReason | null
+    head: string | null
+    /** Started by the Mac app or the desktop app (they update from the release page themselves). */
+    shell: 'mac-app' | 'desktop' | null
+    restart: 'auto' | 'manual'
+  }
+  check: UpdateCheck | null
+  apply: UpdateApply
+}
+
+/* ---------- Local OpenAI-compatible API (2.1): opt-in, token, loopback only ---------- */
+
+export interface LocalApiView {
+  enabled: boolean
+  has_token: boolean
+  /** "cfs_…abcd": enough to recognise the token, never the token itself. */
+  token_hint: string | null
+  base_url: string
+  /** The active chat model the API answers with; null without one. */
+  model: string | null
+  embeddings: boolean
+  limits: {
+    requests_per_minute: number
+    max_body_bytes: number
+    max_tokens: number
+    max_messages: number
+    max_waiting: number
+  }
+  stats: { requests: number; last_at: string | null; active: number }
 }

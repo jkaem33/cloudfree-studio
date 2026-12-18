@@ -94,6 +94,20 @@ export function downloadText(name: string, text: string, type = 'text/markdown;c
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+/**
+ * Download a server file through a real link with `download` (like the ZIP export): the
+ * browser saves it under the server's file name, the Mac app opens its save panel.
+ */
+export function downloadLink(href: string): void {
+  const a = document.createElement('a')
+  a.href = href
+  a.download = ''
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
 // ---- "Remember this" ("Merk dir das") -------------------------------------------------
 
 const REMEMBER_RE = /^\s*(?:bitte\s+|und\s+)?merk(?:e)?\s+dir(?:\s+bitte)?(?:\s*(?:,|:|–|-)\s*|\s+)(?:(?:dass|das|folgendes)\b\s*(?:,|:|–|-)?\s*)?/i

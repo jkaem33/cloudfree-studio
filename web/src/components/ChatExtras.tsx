@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ArrowRight, Check, ChevronDown, ChevronRight, ScrollText, Square } from 'lucide-react'
 import type { ChatContextInfo } from '../api/types'
 import { tokensShort } from '../lib/chatExport'
-import { integer } from '../lib/format'
+import { meterLevel, type MeterLevel } from '../lib/meter'
 import { getLocale, useT } from '../i18n'
 import { ErrorNote, Spinner, cx, usePresence } from './ui'
 
@@ -242,32 +242,10 @@ export function ChipMenu({
   )
 }
 
-/* ---------- context: "12k / 64k" ---------- */
+/* ---------- context level (the meter itself is ChatMeter.tsx) ---------- */
 
-export function contextLevel(ctx: ChatContextInfo | null | undefined): 'none' | 'ok' | 'warn' | 'full' {
-  if (!ctx || ctx.tokens == null) return 'none'
-  if (ctx.tokens >= ctx.limit) return 'full'
-  if (ctx.tokens >= ctx.warn_at) return 'warn'
-  return 'ok'
-}
-
-export function ContextMeter({ ctx }: { ctx: ChatContextInfo | null | undefined }) {
-  const t = useT()
-  const level = contextLevel(ctx)
-  if (!ctx || ctx.tokens == null || level === 'none') return null
-  const share = Math.min(1, ctx.tokens / ctx.limit)
-  const full = t('chat.context.full', { used: integer(ctx.tokens), limit: integer(ctx.limit) })
-  return (
-    <span className={cx('ctx-meter', `ctx-meter--${level}`)} title={full}>
-      <span className="ctx-meter__bar" aria-hidden>
-        <i style={{ transform: `scaleX(${share})` }} />
-      </span>
-      <span aria-hidden>
-        {tokensShort(ctx.tokens)} / {tokensShort(ctx.limit)}
-      </span>
-      <span className="sr-only">{full}</span>
-    </span>
-  )
+export function contextLevel(ctx: ChatContextInfo | null | undefined): MeterLevel {
+  return meterLevel(ctx)
 }
 
 /** Above the composer once a chat gets long: suggest "Summarize and continue in a new chat". */

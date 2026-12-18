@@ -5264,44 +5264,159 @@ textarea {
 }
 
 /* "12k / 64k" in the chat header */
-.ctx-meter {
+.chat-meter {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 2px;
   font-size: var(--fs-xs);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.ctx-meter__bar {
+.chat-meter__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 2px 0 4px;
+  cursor: pointer;
+  user-select: none;
+}
+/* the warning icon keeps its box at every level, so the text never shifts */
+.chat-meter__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+}
+.chat-meter__bar,
+.chat-meter__pop-bar {
   position: relative;
-  width: 24px;
+  display: block;
+  width: 28px;
   height: 4px;
   border-radius: var(--r-pill);
   background: var(--bg-muted);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line-control);
   overflow: hidden;
 }
-.ctx-meter__bar i {
+.chat-meter__bar i,
+.chat-meter__pop-bar i {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--ink-4);
+  background: var(--ink-3);
   transform-origin: left center;
   transition: transform 600ms var(--ease-out);
 }
-.ctx-meter--warn {
+/* room for "128k of 256k" / "~128k von 256k": a new answer never moves the header */
+.chat-meter__text {
+  min-width: 12.5ch;
+  text-align: start;
+}
+.chat-meter__more {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+}
+.chat-meter__more[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+.chat-meter--warn {
   color: var(--wait-ink);
 }
-.ctx-meter--warn .ctx-meter__bar i {
+.chat-meter--warn .chat-meter__bar i,
+.chat-meter--warn .chat-meter__pop-bar i {
   background: var(--wait);
 }
-.ctx-meter--full {
+.chat-meter--full {
   color: var(--err-ink);
 }
-.ctx-meter--full .ctx-meter__bar i {
+.chat-meter--full .chat-meter__bar i,
+.chat-meter--full .chat-meter__pop-bar i {
   background: var(--err);
+}
+.chat-meter--warn .chat-meter__more,
+.chat-meter--full .chat-meter__more {
+  color: inherit;
+}
+.chat-meter__pop {
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(320px, calc(100vw - 16px));
+  padding: 14px 16px 16px;
+  transform-origin: top right;
+  white-space: normal;
+  color: var(--ink);
+}
+.chat-meter__pop-bar {
+  width: 100%;
+  height: 6px;
+  margin-top: var(--s-2);
+}
+.chat-meter__facts {
+  margin: var(--s-3) 0 0;
+  display: grid;
+  gap: var(--s-2);
+}
+.chat-meter__facts dt {
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.chat-meter__facts dd {
+  margin: 1px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+.chat-meter__note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--wait-soft);
+  border: 1px solid var(--wait-line);
+  color: var(--wait-ink);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.chat-meter__note.is-full {
+  background: var(--err-soft);
+  border-color: var(--err-line);
+  color: var(--err-ink);
+}
+.chat-meter__note-icon {
+  flex: none;
+  margin-top: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-meter__more:hover {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+  .chat-meter__value:hover .chat-meter__text {
+    color: var(--ink);
+  }
+  .chat-meter--warn .chat-meter__value:hover .chat-meter__text,
+  .chat-meter--full .chat-meter__value:hover .chat-meter__text {
+    color: inherit;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-meter__bar i,
+  .chat-meter__pop-bar i {
+    transition: none;
+  }
 }
 
 /* above the composer once a chat gets long */
@@ -5740,7 +5855,7 @@ textarea {
   .pill,
   .pane-head .icon-btn,
   .pane-head .menu-anchor,
-  .ctx-meter,
+  .chat-meter,
   .msg__foot,
   .msg-user-actions,
   .msg-cut .btn,
@@ -9499,5 +9614,206 @@ textarea {
   .images--empty .feed-scroll {
     flex: 0 1 auto;
     min-height: 0;
+  }
+}
+
+/* ---------- Settings › About & updates (UpdateSection.tsx) ---------- */
+.upd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.upd:empty {
+  display: none;
+}
+.upd__line {
+  margin: 0;
+}
+.upd__line + .upd__line {
+  margin-top: 2px;
+}
+.upd__muted {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.upd__ok {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.upd__title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+.upd__new,
+.upd__run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+}
+.upd__notes-title {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+/* release notes as plain text: no Markdown, nothing that loads */
+.upd__notes {
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--bg-muted);
+  border: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.upd__notes:focus-visible,
+.upd__log:focus-visible,
+.lapi__pre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.upd__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  margin-top: var(--s-1);
+}
+.upd__link {
+  font-size: var(--fs-sm);
+  align-self: flex-start;
+}
+.upd__reason,
+.upd__shell {
+  max-width: 62ch;
+}
+.upd__cannot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
+}
+.upd__progress {
+  position: relative;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--bg-muted);
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  overflow: hidden;
+}
+.upd__progress i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 600ms var(--ease-out);
+}
+.upd__done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+}
+.upd__log {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--bg-muted);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Settings › Local API (LocalApiSection.tsx) ---------- */
+.lapi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding-top: var(--s-2);
+}
+.lapi__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+.lapi__code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.lapi__btns {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+.lapi__example {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.lapi__example-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.lapi__example-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.lapi__pre {
+  margin: 0;
+  padding: var(--s-3);
+  overflow-x: auto;
+  border-radius: var(--r-md);
+  background: var(--bg-muted);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--ink);
+  white-space: pre;
+}
+@media (max-width: 560px) {
+  .lapi__facts {
+    grid-template-columns: 1fr;
+    row-gap: 2px;
+  }
+  .lapi__facts dd {
+    margin-bottom: var(--s-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upd__progress i {
+    transition: none;
   }
 }
