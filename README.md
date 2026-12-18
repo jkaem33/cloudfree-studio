@@ -110,7 +110,7 @@ All options, storage locations and troubleshooting: **[docs/INSTALL.md](docs/INS
 
 | | Status | Chat | Images | Knowledge | Dictation, helper model | App |
 |---|---|---|---|---|---|---|
-| **Mac with Apple silicon**, macOS 14+, 32 GB | supported, tested on a real Mac (M5, 32 GB) | MLX (or llama.cpp with GGUF) | Draw Things engine, Qwen Image 2.1 | yes (MLX) | yes | Mac app |
+| **Mac with Apple silicon**, macOS 14+, 32 GB | supported, tested on a real Mac (M5, 32 GB) | MLX (or llama.cpp with GGUF) | Draw Things engine, Qwen Image 2.1 | yes (llama.cpp) | yes | Mac app |
 | Mac with Apple silicon, 8–24 GB | supported with smaller models (not tested on such a Mac) | the catalog picks a smaller model (Qwen3.5 2B to 9B) | the image model needs ~17 GB while rendering; the app says whether it fits | yes | yes | Mac app |
 | **Windows 10/11 x64** (NVIDIA, AMD, Intel or no graphics card) | new in 2.0, **not yet tested on real PC hardware** | llama.cpp (CUDA, Vulkan or CPU) | stable-diffusion.cpp (CUDA, Vulkan or CPU), Z-Image Turbo by default | yes (llama.cpp) | not yet (need a Mac) | desktop app (.exe/.msi) |
 | **Linux x64** (NVIDIA, AMD, Intel or no graphics card) | new in 2.0, **not yet tested on real PC hardware** | llama.cpp (CUDA, Vulkan or CPU) | stable-diffusion.cpp (Vulkan or CPU), needs Ubuntu 24.04 / Debian 13 / Fedora 40 or newer | yes (llama.cpp) | not yet | desktop app (.AppImage/.deb) |

@@ -100,6 +100,7 @@ export function canUseForChat(m: Model): boolean {
 
 /** The state shown in words; installed splits into checked, not checked and damaged. */
 export function stateLabel(m: Model): string {
+  if (m.retired && !isBusy(m)) return t('models.state.retired')
   if (isDamaged(m)) return t('models.state.damaged')
   if (m.state === 'failed' && m.job?.kind === 'verify') return t('models.state.checkFailed')
   if (m.state === 'installed') return m.verified ? t('models.state.verified') : t('models.state.notVerified')
@@ -109,6 +110,7 @@ export function stateLabel(m: Model): string {
 export type Tone = 'ok' | 'wait' | 'err' | 'neutral' | 'busy'
 
 export function stateTone(m: Model): Tone {
+  if (m.retired && !isBusy(m)) return 'wait'
   if (isDamaged(m) || m.state === 'failed') return 'err'
   if (m.state === 'installed') return m.verified ? 'ok' : 'neutral'
   if (m.state === 'paused' || m.state === 'partial') return 'wait'
@@ -161,6 +163,8 @@ export type ActionId =
  * `remove` is always last (a danger action, after a gap).
  */
 export function actionsFor(m: Model): ActionId[] {
+  // no longer used by Studio: never downloaded or checked again, only moved to the Trash
+  if (m.retired) return m.install !== 'missing' && !m.active && !isBusy(m) ? ['remove'] : []
   const out: ActionId[] = []
   const hasParts = m.files.some((f) => f.state === 'partial') || m.install === 'partial'
   switch (m.state) {

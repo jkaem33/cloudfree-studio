@@ -1,8 +1,8 @@
 """Embeddings on llama.cpp: an own `llama-server --embedding` child for the knowledge index.
 
-Used where MLX does not run (Windows, Linux) and wherever `STUDIO_EMBED_BACKEND=llamacpp`
-asks for it. On a Mac with Apple silicon the MLX worker (`embedding_worker`) stays the
-default; `knowledge.create_embed_backend` makes the choice.
+The only embedding backend, on every OS (macOS with Metal, Windows, Linux). The old
+MLX worker (`embedding_worker`, package `mlx-embeddings`, GPL-3.0) was removed after 2.1.0.
+`knowledge.create_embed_backend` creates it.
 
 How it works:
 
@@ -11,11 +11,10 @@ How it works:
   `-m <gguf> --embedding --pooling last -c/-b/-ub 1024 -np 1 -ngl <layers> --host 127.0.0.1
   --port <free> --offline --no-webui`. Ready means `GET /health` = 200 and `GET /props`
   names our model file (a foreign server that grabbed the port is never used).
-- Texts are cut like in the MLX worker: at most `MAX_CHARS` characters, queries get
+- Texts are cut to at most `MAX_CHARS` characters, queries get
   `QUERY_PREFIX`. Each text is tokenized by the server (`POST /tokenize`, special tokens in
   the text are NOT parsed, so a document cannot inject `<|endoftext|>`), cut to
-  `MAX_LENGTH` tokens including the special tokens (the MLX worker uses the same limit),
-  and sent as token ids to `POST /v1/embeddings` in batches of `BATCH`.
+  `MAX_LENGTH` tokens including the special tokens, and sent as token ids to `POST /v1/embeddings` in batches of `BATCH`.
 - Special tokens: once per start Studio asks the server which tokens it adds around a text
   (BOS/EOS, [CLS]/[SEP] for BERT models). Qwen3-Embedding reads the last token (pooling
   `last`) and was trained with `<|endoftext|>` at the end (its Hugging Face tokenizer appends
@@ -48,12 +47,18 @@ from typing import Any, Callable
 import httpx
 
 from . import i18n, platform_support
-from .embedding_worker import BATCH, MAX_CHARS, MAX_LENGTH, QUERY_PREFIX
 from .helper import HelperError
 from .i18n import msg
 from .llm_llamacpp import GPU_LAYERS_ALL, HOST, SERVER_NAME, child_env, find_gguf, free_port
 
 log = logging.getLogger("studio.embedding.llamacpp")
+
+# Lab 2026-12-16 (Qwen3-Embedding-0.6B): queries get the prefix `QUERY_PREFIX`, documents
+# none. Batches of `BATCH`, at most `MAX_LENGTH` tokens per text, `MAX_CHARS` characters.
+QUERY_PREFIX = "Instruct: Given a German question, retrieve the passage that answers it\nQuery: "
+BATCH = 16
+MAX_LENGTH = 512
+MAX_CHARS = 4000
 
 i18n.register({
     "embedding.llama.server_missing": {

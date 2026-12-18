@@ -1,7 +1,10 @@
-"""The catalog across platforms: the Mac stays exactly as before 2.0, Windows/Linux get sd.cpp.
+"""The catalog across platforms: the Mac stays as before 2.0, Windows/Linux get sd.cpp.
 
 The Mac selections below were frozen from the code at commit 3d193d3 (before any 2.0
-change). They must never change: a Mac user gets the same recommendation as in 1.0.
+change). They changed once, on purpose, after 2.1.0: knowledge on the Mac moved from the
+MLX embedding model (`mlx-embeddings` is GPL-3.0) to the GGUF model on llama.cpp, so the
+knowledge extra is `qwen3-embedding-0.6b-gguf` and pulls in `llama.cpp-macos-arm64`.
+Everything else must not change: chat, images, helper and dictation stay as in 1.0.
 """
 
 from __future__ import annotations
@@ -15,34 +18,36 @@ from studio_server.catalog import CatalogError, engine_for, parse, recommend, sd
 GiB = 1024**3
 SDCPP_PLATFORMS = {"windows-x64", "linux-x64"}
 
-# recommend(cat, mac(gb), preset, extras).ids at commit 3d193d3
+# recommend(cat, mac(gb), preset, extras).ids at commit 3d193d3, knowledge on llama.cpp since 2.1.0
 FROZEN_MAC = {
-    (8, "recommended", True): ["qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx"],
+    (8, "recommended", True): ["llama.cpp-macos-arm64", "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx",
+                                "qwen3-embedding-0.6b-gguf"],
     (8, "recommended", False): ["qwen3.5-4b-mlx"],
     (8, "minimal", True): ["qwen3.5-4b-mlx"],
     (8, "minimal", False): ["qwen3.5-4b-mlx"],
-    (16, "recommended", True): ["qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx"],
+    (16, "recommended", True): ["llama.cpp-macos-arm64", "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx",
+                                "qwen3-embedding-0.6b-gguf"],
     (16, "recommended", False): ["qwen3.5-4b-mlx"],
     (16, "minimal", True): ["qwen3.5-4b-mlx"],
     (16, "minimal", False): ["qwen3.5-4b-mlx"],
-    (24, "recommended", True): ["drawthings-engine", "qwen3.5-4b-mlx", "qwen-image-2.1", "whisper-large-v3-turbo-mlx",
-                                "qwen3-embedding-0.6b-mlx", "realesrgan"],
+    (24, "recommended", True): ["drawthings-engine", "llama.cpp-macos-arm64", "qwen3.5-4b-mlx", "qwen-image-2.1",
+                                "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-gguf", "realesrgan"],
     (24, "recommended", False): ["drawthings-engine", "qwen3.5-4b-mlx", "qwen-image-2.1"],
     (24, "minimal", True): ["qwen3.5-4b-mlx"],
     (24, "minimal", False): ["qwen3.5-4b-mlx"],
-    (32, "recommended", True): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1", "qwen3.5-4b-mlx",
-                                "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx", "realesrgan"],
+    (32, "recommended", True): ["drawthings-engine", "llama.cpp-macos-arm64", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1",
+                                "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-gguf", "realesrgan"],
     (32, "recommended", False): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1"],
     (32, "minimal", True): ["qwen3.5-4b-mlx"],
     (32, "minimal", False): ["qwen3.5-4b-mlx"],
-    (64, "recommended", True): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1", "qwen3.5-4b-mlx",
-                                "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx", "realesrgan"],
+    (64, "recommended", True): ["drawthings-engine", "llama.cpp-macos-arm64", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1",
+                                "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-gguf", "realesrgan"],
     (64, "recommended", False): ["drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1"],
     (64, "minimal", True): ["qwen3.5-4b-mlx"],
     (64, "minimal", False): ["qwen3.5-4b-mlx"],
 }
 FROZEN_MAC_ALL = ["drawthings-engine", "llama.cpp-macos-arm64", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1",
-                  "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx", "realesrgan",
+                  "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-gguf", "realesrgan",
                   "qwen3.5-2b-gguf", "qwen3.5-4b-gguf", "qwen3.5-9b-gguf", "qwen3.6-35b-a3b-gguf"]
 
 

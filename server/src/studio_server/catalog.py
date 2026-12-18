@@ -36,6 +36,10 @@ Entry fields (schema 1):
   `--offload-to-cpu` (the largest component plus compute buffers); `entry_fit` uses it for
   the GPU and `memory_bytes` for RAM
 - `vision`: can look at images; `source`: {repo, revision} for Hugging Face models
+- `retired` (optional, bool): no longer used by Studio. Never recommended, offered or
+  downloaded (`select` reports its id in `retired`); the model manager lists it only while
+  it is on disk, so the person can move it to the Trash. Example: the MLX embedding model
+  `qwen3-embedding-0.6b-mlx` (knowledge runs on llama.cpp since `mlx-embeddings` is GPL-3.0).
 
 This module is pure (no FastAPI, no network) so `setup.sh` can use it before the
 server ever ran.
@@ -143,6 +147,7 @@ class Entry:
     vision: bool = False
     memory_bytes: int | None = None
     source: dict[str, Any] | None = None
+    retired: bool = False
     variants: dict[str, str] = field(default_factory=dict, compare=False)
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
@@ -168,6 +173,10 @@ class Entry:
 
     def supports(self, platform: str) -> bool:
         return platform in self.platforms
+
+    def offered(self, platform: str) -> bool:
+        """Can be recommended and downloaded here (supported and not retired)."""
+        return not self.retired and self.supports(platform)
 
     @property
     def sdcpp(self) -> dict[str, Any] | None:
@@ -230,7 +239,7 @@ class Catalog:
         return host_allowed(parts.hostname, self.hosts, self.redirect_hosts if redirect else ())
 
     def providers(self, capability: str, platform: str) -> list[Entry]:
-        return [e for e in self.entries if e.provides == capability and e.supports(platform)]
+        return [e for e in self.entries if e.provides == capability and e.offered(platform)]
 
     def sharing_folder(self, entry: Entry) -> list[Entry]:
         """Other entries whose files sit in the same folder (image models and upscalers).
@@ -312,6 +321,9 @@ def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
         raise CatalogError(f"{eid}: bad vram_bytes")
     if raw.get("sdcpp") is not None:
         _check_sdcpp(eid, raw["sdcpp"], seen)
+    retired = raw.get("retired", False)
+    if not isinstance(retired, bool):
+        raise CatalogError(f"{eid}: bad retired")
     return Entry(
         id=eid,
         name=need("name", str),
@@ -336,6 +348,7 @@ def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
         vision=bool(raw.get("vision")),
         memory_bytes=memory,
         source=dict(raw["source"]) if isinstance(raw.get("source"), dict) else None,
+        retired=retired,
         raw=raw,
     )
 
@@ -546,7 +559,7 @@ def engine_for(cat: Catalog, capability: str, hw: hardware.Hardware) -> Entry | 
 def _pick_chat(cat: Catalog, hw: hardware.Hardware, minimal: bool) -> Entry | None:
     plat = platform_key(hw)
     preferred = hardware.recommended_backend(hw)
-    options = [e for e in cat.entries if "chat" in e.roles and e.supports(plat)]
+    options = [e for e in cat.entries if "chat" in e.roles and e.offered(plat)]
     # A GGUF model needs a llama.cpp build for this platform
     options = [e for e in options if all(engine_for(cat, r, hw) for r in e.requires)]
     fits = {e.id: (entry_fit(e, hw) or {}).get("fit") for e in options}
@@ -576,7 +589,7 @@ def _pick_images(cat: Catalog, hw: hardware.Hardware) -> list[Entry]:
     plat = platform_key(hw)
     by_backend: dict[str, list[tuple[Entry, str]]] = {}
     for e in cat.entries:
-        if e.role != "image" or not e.supports(plat) or not all(engine_for(cat, r, hw) for r in e.requires):
+        if e.role != "image" or not e.offered(plat) or not all(engine_for(cat, r, hw) for r in e.requires):
             continue
         if e.backend != "drawthings" and (e.license.get("requires_acceptance") or e.bundle == "optional"):
             continue
@@ -603,6 +616,7 @@ class Selection:
     engines: list[str] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
     unsupported: list[str] = field(default_factory=list)
+    retired: list[str] = field(default_factory=list)
 
     @property
     def ids(self) -> list[str]:
@@ -650,7 +664,7 @@ def recommend(cat: Catalog, hw: hardware.Hardware, preset: str = "recommended", 
             image_id = image_id or e.id
         if extras:
             for e in cat.entries:
-                if e.role not in EXTRA_ROLES or e in chosen or not e.supports(plat):
+                if e.role not in EXTRA_ROLES or e in chosen or not e.offered(plat):
                     continue
                 if e.role == "upscale" and image_id is None:
                     continue
@@ -668,27 +682,30 @@ def select(cat: Catalog, hw: hardware.Hardware, spec: str, extras: bool = True) 
     """`setup.sh --models`: "recommended" | "minimal" | "none" | "all" | "id,id,...".
 
     Explicit ids pull in the engines they need. Ids for another platform are reported in
-    `unsupported`, unknown ids in `unknown` (setup.sh stops on both).
+    `unsupported`, unknown ids in `unknown`, retired ones in `retired` (setup.sh stops on all three).
     """
     spec = (spec or "recommended").strip()
     if spec in ("recommended", "minimal", "none"):
         return recommend(cat, hw, spec, extras=extras)
     plat = platform_key(hw)
     if spec == "all":
-        chosen = [e for e in cat.entries if e.supports(plat) and not e.is_engine
+        chosen = [e for e in cat.entries if e.offered(plat) and not e.is_engine
                   and (extras or e.role not in EXTRA_ROLES)]
         entries, engines = _with_engines(cat, chosen, hw)
         return Selection(preset="all", entries=entries, engines=engines)
-    chosen, unknown, unsupported = [], [], []
+    chosen, unknown, unsupported, retired = [], [], [], []
     for raw in spec.replace(" ", ",").split(","):
         if not raw:
             continue
         e = cat.get(raw)
         if e is None:
             unknown.append(raw)
+        elif e.retired:
+            retired.append(raw)
         elif not e.supports(plat):
             unsupported.append(raw)
         elif e not in chosen:
             chosen.append(e)
     entries, engines = _with_engines(cat, chosen, hw)
-    return Selection(preset="ids", entries=entries, engines=engines, unknown=unknown, unsupported=unsupported)
+    return Selection(preset="ids", entries=entries, engines=engines, unknown=unknown, unsupported=unsupported,
+                     retired=retired)

@@ -12,12 +12,11 @@ Cloudfree Studio itself is licensed under the [Apache License 2.0](../LICENSE). 
 | [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) (MLX 4-bit by mlx-community) | chat | Apache-2.0 | |
 | [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) (MLX 4-bit) | prompt helper, titles, image descriptions | Apache-2.0 | |
 | Qwen3.5 2B, 4B, 9B and Qwen3.6 35B-A3B as GGUF ([unsloth](https://huggingface.co/unsloth) quantizations, with `mmproj` vision projectors where available) | chat through llama.cpp | Apache-2.0 | Quantized uploads of the Qwen models; same license as the originals. |
-| [Qwen3-Embedding-0.6B](https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-8bit) (MLX 8-bit) | knowledge | Apache-2.0 | |
+| [Qwen3-Embedding-0.6B GGUF](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF) (Q8_0, official) | knowledge (through llama.cpp) | Apache-2.0 | Replaces the MLX 8-bit copy used up to 2.1.0. |
 | [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) (MLX q4) | dictation | MIT | |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) ×2/×4 | upscaling | BSD-3-Clause | |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) (official release builds, `llama-server`) | chat backend for GGUF models; knowledge embeddings on Windows and Linux | MIT | Started as a separate program, not linked. The Windows CUDA builds also need NVIDIA's CUDA runtime (`cudart`) from the same release, under NVIDIA's license. |
-| [MLX](https://github.com/ml-explore/mlx), mlx-lm, mlx-vlm, mlx-whisper | compute on Apple silicon | MIT | via `uv sync` |
-| [mlx-embeddings](https://github.com/Blaizzy/mlx-embeddings) | knowledge embeddings on the Mac (helper process) | **GPL-3.0** (per its package metadata) | via `uv sync`, not redistributed by this project. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#server-python). |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) (official release builds, `llama-server`) | chat backend for GGUF models; knowledge embeddings on every system | MIT | Started as a separate program, not linked. The Windows CUDA builds also need NVIDIA's CUDA runtime (`cudart`) from the same release, under NVIDIA's license. |
+| [MLX](https://github.com/ml-explore/mlx), mlx-lm, mlx-vlm (with mlx-audio), mlx-whisper | chat, helper model and dictation on Apple silicon | MIT (per their package metadata) | via `uv sync`. Up to 2.1.0 the Mac also used mlx-embeddings (GPL-3.0) for knowledge; it is no longer a dependency. |
 | Python and npm dependencies | server and interface | mostly MIT/BSD/Apache-2.0 | see `server/uv.lock`, `web/package-lock.json` and the summary in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) |
 
 ## Windows and Linux (2.0)

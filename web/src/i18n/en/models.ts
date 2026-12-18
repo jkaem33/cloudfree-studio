@@ -102,6 +102,7 @@ export const models = {
     notVerified: 'Installed, not checked yet',
     damaged: 'Damaged',
     checkFailed: 'Check failed',
+    retired: 'No longer used',
   },
   meta: {
     license: 'License: {name}',

@@ -119,6 +119,8 @@ export interface Model {
   files: ModelFile[]
   path: string
   source: { repo?: string; revision?: string } | null
+  /** No longer used by Studio (catalog `retired`): listed only while on disk, can only be removed. */
+  retired?: boolean
 }
 
 export interface ActiveModels {

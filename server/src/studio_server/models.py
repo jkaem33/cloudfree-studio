@@ -74,6 +74,10 @@ SPEED_WINDOW_SECONDS = 5.0
 
 i18n.register({
     "models.not_found": {"en": "This model is not in the catalog.", "de": "Dieses Modell steht nicht im Katalog."},
+    "models.retired": {
+        "en": "{name} is no longer used by Studio and cannot be downloaded. You can move it to the Trash.",
+        "de": "{name} wird von Studio nicht mehr genutzt und lässt sich nicht laden. Du kannst es in den Papierkorb legen.",
+    },
     "models.unsupported": {
         "en": "{name} does not run on this computer ({platform}).",
         "de": "{name} läuft nicht auf diesem Computer ({platform}).",
@@ -402,7 +406,9 @@ class ModelManager:
         # Downloads interrupted by a restart wait for the person: never resume by themselves
         changed = False
         for eid, rec in list(self.state.jobs.items()):
-            if self.cat.get(eid) is None or not isinstance(rec, dict):
+            entry = self.cat.get(eid)
+            if entry is None or entry.retired or not isinstance(rec, dict):
+                # retired: never downloaded again (its files on disk stay removable)
                 self.state.jobs.pop(eid, None)
                 changed = True
                 continue
@@ -543,6 +549,8 @@ class ModelManager:
             "files": files,
             "path": self.key(self.dirs.install_dir(e)),
             "source": e.source,
+            # no longer used (catalog `retired`): listed only while on disk, can only be removed
+            "retired": e.retired,
         }
 
     @staticmethod
@@ -572,7 +580,8 @@ class ModelManager:
         hw = self.hw
         plat = catalog_mod.platform_key(hw)
         rec = catalog_mod.recommend(self.cat, hw, "recommended")
-        entries = [e for e in self.cat.entries if all_platforms or e.supports(plat)]
+        entries = [e for e in self.cat.entries if (all_platforms or e.supports(plat))
+                   and not (e.retired and self.install(e)[0] == "missing")]
         return {
             "catalog": {"schema": self.cat.schema, "updated": self.cat.updated, "hosts": list(self.cat.hosts)},
             "platform": plat,
@@ -649,7 +658,7 @@ class ModelManager:
                     "recommended": e.id in rec["ids"], "installed": self.install(e)[0] == "complete",
                     "vision": e.vision, "description": e.describe(lang or i18n.current_lang())}
 
-        supported = [e for e in self.cat.entries if e.supports(plat)]
+        supported = [e for e in self.cat.entries if e.offered(plat)]
         return {
             "platform": plat,
             "hardware": {
@@ -744,6 +753,8 @@ class ModelManager:
     def download(self, eid: str, accept_license: bool = False) -> dict[str, Any]:
         """Queue a download (and the engines it needs). Only ever called by a click."""
         e = self.entry(eid)
+        if e.retired:
+            raise ModelError(410, "retired", msg("models.retired", name=e.name))
         hw = self.hw
         self._check_supported(e, hw)
         if accept_license and e.license.get("requires_acceptance") and not self.state.license_accepted(e):
@@ -842,6 +853,8 @@ class ModelManager:
             return "job_running"
         if "chat" in e.roles and e.id == self.active_chat:
             return "active_model"
+        if e.retired:
+            return None  # never loaded by Studio (the service of its role uses another model)
         s = self.studio
         if s is None:
             return None
@@ -863,7 +876,7 @@ class ModelManager:
             llm = getattr(s, "llm", None)
             if llm is not None and getattr(llm, "backend_id", None) == "llamacpp" and (llm.loaded or llm.busy):
                 return "in_use"
-            # The knowledge model on llama.cpp (Windows, Linux) runs its own llama-server
+            # The knowledge model runs its own llama-server (every OS)
             einbettung = getattr(s, "einbettung", None)
             if getattr(getattr(einbettung, "backend", None), "backend_id", None) == "llamacpp" \
                     and getattr(einbettung, "loaded", False):
@@ -901,7 +914,8 @@ class ModelManager:
             targets = [folder] if folder.exists() else []
         if not targets:
             raise ModelError(409, "not_installed", msg("models.nothing_installed", name=e.name))
-        self._detach(e)
+        if not e.retired:  # a retired model is not what the service of its role uses
+            self._detach(e)
         trashed = []
         studio_trash: set[Path] = set()
         for p in targets:
@@ -1048,13 +1062,10 @@ class ModelManager:
             log.exception("Could not attach %s without a restart", e.id)
 
     def _embed_backend(self, folder: Path):
-        """The knowledge backend for this folder: MLX on a Mac, llama.cpp elsewhere (knowledge.py)."""
+        """The knowledge backend for this folder: llama.cpp on every OS (knowledge.py)."""
         from . import knowledge
 
-        create = getattr(knowledge, "create_embed_backend", None)
-        if create is not None:
-            return create(self.settings, folder)
-        return knowledge.SubprocessEmbedder(folder)
+        return knowledge.create_embed_backend(self.settings, folder)
 
     async def _after_install(self, e: Entry) -> None:
         self._needs_setup = None

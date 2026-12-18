@@ -8,7 +8,6 @@ import io
 import json
 import os
 import re
-import sys
 import time
 import zlib
 from pathlib import Path
@@ -22,14 +21,13 @@ from studio_server.describe import parse_description
 from studio_server.knowledge import (
     CHUNK_MAX,
     Folders,
-    SubprocessEmbedder,
     WissenError,
     chunk_text,
     render_passages,
 )
 from studio_server.workbench import Holder
 
-from conftest import quiet_betrieb, read_sse, mode_is, helper_pipes
+from conftest import quiet_betrieb, read_sse, mode_is
 
 GB = 1024**3
 
@@ -542,51 +540,14 @@ def test_status_and_memory_show_idle_models(wissen_app):
     assert view["leerlauf"] == {"bytes": 2 * GB, "models": ["Embedding"]}
 
 
-# ---- Embedding-Prozess ------------------------------------------------------------------------------------
-FAKE_EMBED_WORKER = r'''
-import base64, json, sys
-sys.path.insert(0, {src!r})
-import numpy as np
-from studio_server.helper_worker import LineReader
-reader = LineReader(sys.stdin.fileno())
-def send(d):
-    sys.stdout.write(json.dumps(d) + "\n"); sys.stdout.flush()
-while True:
-    req = reader.next(None)
-    if req is None:
-        if reader.eof: break
-        continue
-    if req.get("cmd") == "quit": break
-    if req.get("cmd") == "load": send({{"ok": True}}); continue
-    if req.get("cmd") == "embed":
-        n = len(req["texts"])
-        arr = np.tile(np.array([1.0, 0.0, 0.0] if req.get("query") else [0.0, 1.0, 0.0], np.float16), (n, 1))
-        send({{"vectors": base64.b64encode(arr.tobytes()).decode(), "n": n, "dims": 3}})
-'''
-
-
-@helper_pipes
-def test_subprocess_embedder_decodes_vectors(tmp_path):
-    src = str(Path(__file__).resolve().parents[1] / "src")
-    script = tmp_path / "embed.py"
-    script.write_text(FAKE_EMBED_WORKER.format(src=src))
-    (tmp_path / "modell").mkdir()
-    e = SubprocessEmbedder(tmp_path / "modell", argv=[sys.executable, "-I", str(script)])
-    try:
-        docs = e.embed(["a", "b"], False)
-        assert docs.shape == (2, 3) and docs.dtype == np.float32 and docs[1, 1] == 1.0
-        assert e.embed(["frage"], True)[0, 0] == 1.0
-    finally:
-        e.unload()
-    with pytest.raises(Exception, match="Embedding-Modell fehlt"):
-        SubprocessEmbedder(tmp_path / "fehlt").load()
-
-
+# ---- Worker arguments ------------------------------------------------------------------------------------
+# (the MLX embedding worker is gone; knowledge runs on llama.cpp, tested in test_embedding_llamacpp.py)
 def test_worker_arguments(capsys):
-    from studio_server import embedding_worker, helper_worker
+    from studio_server import helper_worker
 
-    assert embedding_worker.main([]) == 2
     assert helper_worker.main(["a", "b", "--sehen"]) == 2
+    with pytest.raises(ModuleNotFoundError):
+        __import__("studio_server.embedding_worker")
 
 
 # ---- Discussing an image in the chat, image critique -------------------------------------------------------------------
@@ -667,27 +628,26 @@ class NamedEmbedder(FakeEmbedder):
 
 
 def test_index_records_the_model_and_reembeds_after_a_backend_switch(wissen_app, knowledge_home):
-    from studio_server.knowledge import EMBED_GGUF_NAME, EMBED_NAME
+    from studio_server.knowledge import EMBED_GGUF_NAME, LEGACY_MLX_EMBED_NAME
 
-    app = wissen_app(start_workers=False)
+    # the index of a Mac install up to 2.1.0: built by the MLX worker
+    mlx = NamedEmbedder(LEGACY_MLX_EMBED_NAME, "mlx")
+    app = wissen_app(start_workers=False, embed_backend=mlx)
     studio = app.state.studio
     with open_client(app) as c:
         assert c.post("/api/wissen/ordner", json={"pfad": str(knowledge_home / "Dokumente")}).status_code == 201
         run_until(studio, "fertig")
-        # FakeEmbedder tells no name: the MLX name, as every index before 2.0
-        assert {e["model"] for e in studio.wissen.index.snapshot().values()} == {EMBED_NAME}
-        before = len(wissen_app.emb.calls)
-        status = c.get("/api/wissen").json()["status"]
-        assert status["backend"] is None and status["model"] == studio.einbettung.name
+        assert {e["model"] for e in studio.wissen.index.snapshot().values()} == {LEGACY_MLX_EMBED_NAME}
+        before = len(mlx.calls)
 
-        # the person installs the GGUF model (Windows/Linux, or forced): another backend
+        # the update: knowledge runs on llama.cpp with the GGUF model (another model name)
         gguf = NamedEmbedder(EMBED_GGUF_NAME)
         studio.einbettung.backend = gguf
         # until the files are embedded again, the search ignores vectors of the old model
         assert asyncio.run(studio.wissen.search("Wie hoch ist die Kaltmiete im Monat?")) == []
         run_until(studio, "fertig")
         assert {e["model"] for e in studio.wissen.index.snapshot().values()} == {EMBED_GGUF_NAME}
-        assert len(gguf.calls) >= 2 and len(wissen_app.emb.calls) == before
+        assert len(gguf.calls) >= 2 and len(mlx.calls) == before
         hits = asyncio.run(studio.wissen.search("Wie hoch ist die Kaltmiete im Monat?"))
         assert hits and hits[0]["name"] == "mietvertrag.md"
         status = c.get("/api/wissen").json()["status"]
@@ -700,17 +660,61 @@ def test_index_records_the_model_and_reembeds_after_a_backend_switch(wissen_app,
         assert len(gguf.calls) == calls
 
 
-def test_index_entries_without_model_count_as_mlx(tmp_path):
-    from studio_server.knowledge import EMBED_NAME, WissenIndex, index_model
+def test_mlx_index_on_disk_is_embedded_again_after_the_update(wissen_app, knowledge_home):
+    """A Mac updated from 2.1.0: the index on disk was built by MLX, the new start uses llama.cpp."""
+    from studio_server.knowledge import EMBED_GGUF_NAME, EMBED_NAME, LEGACY_MLX_EMBED_NAME
 
-    assert index_model({}) == EMBED_NAME and index_model({"model": "X"}) == "X"
+    assert EMBED_NAME == EMBED_GGUF_NAME != LEGACY_MLX_EMBED_NAME
+    mlx = NamedEmbedder(LEGACY_MLX_EMBED_NAME, "mlx")
+    app = wissen_app(start_workers=False, embed_backend=mlx)
+    studio = app.state.studio
+    with open_client(app) as c:
+        assert c.post("/api/wissen/ordner", json={"pfad": str(knowledge_home / "Dokumente")}).status_code == 201
+        run_until(studio, "fertig")
+        files = len(studio.wissen.index.snapshot())
+        assert files >= 2 and {e["model"] for e in studio.wissen.index.snapshot().values()} == {LEGACY_MLX_EMBED_NAME}
+
+    # restart after the update: same data folder, llama.cpp backend
+    gguf = NamedEmbedder(EMBED_GGUF_NAME)
+    app = wissen_app(start_workers=False, embed_backend=gguf)
+    studio = app.state.studio
+    with open_client(app):
+        assert {e["model"] for e in studio.wissen.index.snapshot().values()} == {LEGACY_MLX_EMBED_NAME}
+        run_until(studio, "fertig")
+        snap = studio.wissen.index.snapshot()
+        assert len(snap) == files and {e["model"] for e in snap.values()} == {EMBED_GGUF_NAME}
+        assert len(gguf.calls) >= files
+        hits = asyncio.run(studio.wissen.search("Wie hoch ist die Kaltmiete im Monat?"))
+        assert hits and hits[0]["name"] == "mietvertrag.md"
+
+
+def test_fake_embedder_without_a_name_counts_as_the_gguf_model(wissen_app, knowledge_home):
+    from studio_server.knowledge import EMBED_NAME
+
+    app = wissen_app(start_workers=False)
+    studio = app.state.studio
+    with open_client(app) as c:
+        assert c.post("/api/wissen/ordner", json={"pfad": str(knowledge_home / "Dokumente")}).status_code == 201
+        run_until(studio, "fertig")
+        # FakeEmbedder tells no name: EMBED_NAME (the GGUF model)
+        assert {e["model"] for e in studio.wissen.index.snapshot().values()} == {EMBED_NAME}
+        status = c.get("/api/wissen").json()["status"]
+        assert status["backend"] is None and status["model"] == studio.einbettung.name == EMBED_NAME
+
+
+def test_index_entries_without_model_count_as_mlx(tmp_path):
+    from studio_server.knowledge import EMBED_NAME, LEGACY_MLX_EMBED_NAME, WissenIndex, index_model
+
+    # entries without the key are from the MLX model of 2.0 and older: embedded again by llama.cpp
+    assert index_model({}) == LEGACY_MLX_EMBED_NAME != EMBED_NAME and index_model({"model": "X"}) == "X"
     idx = WissenIndex(tmp_path / "index")
     vec = bow("Kaltmiete 840 Euro")
     base = {"pfad": "/a", "name": "a.md", "rel": "a.md", "ordner": "o-00000000", "kind": "text", "mtime_ns": 1, "size": 1}
     idx.put("a" * 24, {**base, "chunks": [{"text": "Kaltmiete 840 Euro"}]}, vec[None, :])
     idx.put("b" * 24, {**base, "name": "b.md", "chunks": [{"text": "Kaltmiete 840 Euro"}], "model": "Other (GGUF)"},
             vec[None, :])
-    assert [h["name"] for h in idx.top(vec, min_score=0.1, model=EMBED_NAME)] == ["a.md"]
+    assert [h["name"] for h in idx.top(vec, min_score=0.1, model=LEGACY_MLX_EMBED_NAME)] == ["a.md"]
+    assert idx.top(vec, min_score=0.1, model=EMBED_NAME) == []
     assert [h["name"] for h in idx.top(vec, min_score=0.1, model="Other (GGUF)")] == ["b.md"]
     assert {h["name"] for h in idx.top(vec, min_score=0.1)} == {"a.md", "b.md"}
 

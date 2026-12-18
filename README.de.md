@@ -112,7 +112,7 @@ Alle Optionen, Speicherorte und Hilfe bei Problemen: **[docs/INSTALL.md](docs/IN
 
 | | Status | Chat | Bilder | Wissen | Diktat, Hilfsmodell | App |
 |---|---|---|---|---|---|---|
-| **Mac mit Apple-Chip**, macOS 14+, 32 GB | unterstützt, auf einem echten Mac getestet (M5, 32 GB) | MLX (oder llama.cpp mit GGUF) | Draw Things Engine, Qwen Image 2.1 | ja (MLX) | ja | Mac-App |
+| **Mac mit Apple-Chip**, macOS 14+, 32 GB | unterstützt, auf einem echten Mac getestet (M5, 32 GB) | MLX (oder llama.cpp mit GGUF) | Draw Things Engine, Qwen Image 2.1 | ja (llama.cpp) | ja | Mac-App |
 | Mac mit Apple-Chip, 8–24 GB | mit kleineren Modellen unterstützt (nicht auf so einem Mac getestet) | der Katalog wählt ein kleineres Modell (Qwen3.5 2B bis 9B) | das Bildmodell braucht beim Rechnen ~17 GB; die App sagt, ob es passt | ja | ja | Mac-App |
 | **Windows 10/11 x64** (NVIDIA, AMD, Intel oder ohne Grafikkarte) | neu in 2.0, **noch nicht auf echter PC-Hardware getestet** | llama.cpp (CUDA, Vulkan oder CPU) | stable-diffusion.cpp (CUDA, Vulkan oder CPU), standardmäßig Z-Image Turbo | ja (llama.cpp) | noch nicht (brauchen einen Mac) | Desktop-App (.exe/.msi) |
 | **Linux x64** (NVIDIA, AMD, Intel oder ohne Grafikkarte) | neu in 2.0, **noch nicht auf echter PC-Hardware getestet** | llama.cpp (CUDA, Vulkan oder CPU) | stable-diffusion.cpp (Vulkan oder CPU), braucht Ubuntu 24.04 / Debian 13 / Fedora 40 oder neuer | ja (llama.cpp) | noch nicht | Desktop-App (.AppImage/.deb) |

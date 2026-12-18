@@ -33,7 +33,7 @@ function macFeatures(): Features {
     chat: { ...ok, backend: 'mlx' },
     images: { ...ok, engine: 'drawthings', model: null, img2img: true, edit: true, inpaint: true, references: true },
     upscale: { ...ok, factors: { '2': true, '4': true } },
-    knowledge: { ...ok, backend: 'mlx' },
+    knowledge: { ...ok, backend: 'llamacpp' },
     dictation: ok,
     helper: ok,
     describe: ok,

@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 
 from studio_server import platform_support
 from studio_server.embedding_llamacpp import LlamaCppEmbedder
-from studio_server.embedding_worker import MAX_LENGTH
+from studio_server.embedding_llamacpp import MAX_LENGTH
 from studio_server.knowledge import EMBED_GGUF_NAME, gguf_model_name
 
 SERVER = os.environ.get("STUDIO_TEST_LLAMA_SERVER")

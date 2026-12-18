@@ -136,9 +136,7 @@ from .idle import IdleGate
 from .knowledge import (
     EMBED_IDLE_SECONDS,
     EMBED_MEMORY_BYTES,
-    EMBED_MODEL_FOLDER,
     EMBED_NAME,
-    SubprocessEmbedder,
     Wissen,
     WissenError,
     public_passage,
@@ -501,7 +499,7 @@ class Studio:
             name=f"{HELPER_NAME} (vision)",
         )
         if embed_backend == "auto":
-            # Mac: MLX (SubprocessEmbedder, as before); Windows/Linux: llama.cpp (knowledge.py)
+            # llama.cpp on every OS (knowledge.create_embed_backend)
             embed_backend = _auto_embed_backend(settings)
         self.einbettung = HelperService(
             embed_backend if not isinstance(embed_backend, str) else None,
@@ -630,7 +628,7 @@ class Studio:
             holder_kind=lambda: self.workbench.holder.kind if self.workbench.holder else None,
             engine_pid_file=lambda: getattr(self.engine, "pid_file", None),
             # llama-server (llama.cpp backend) is a child process: sample it with the chat,
-            # and the embedding llama-server (knowledge on Windows/Linux) too
+            # and the embedding llama-server (knowledge) too
             extra_pids=lambda: [*self.llm.pids(), *_backend_pids(self.einbettung.backend)],
             # connections of a model download or an update check the person started are not a finding
             download_hosts=lambda: DOWNLOAD_REMOTES.hosts() | UPDATE_REMOTES.hosts(),
@@ -1260,7 +1258,7 @@ class Studio:
     def _knowledge_feature(self, mlx: bool) -> dict[str, Any]:
         service = self.einbettung
         available = bool(service.available)
-        backend = getattr(service.backend, "backend_id", None) or ("mlx" if service.backend is not None else None)
+        backend = getattr(service.backend, "backend_id", None) or ("llamacpp" if service.backend is not None else None)
         support = self._embedding_support_cached()
         if available and support is not None and support.get("reason") == "engine_missing":
             # GGUF model installed, llama.cpp not yet: the backend exists but cannot start
@@ -1270,8 +1268,8 @@ class Studio:
             backend = backend or support.get("backend")
             reason = None if available else (support.get("reason") or ("model_missing" if supported else "platform"))
         else:
-            # Before knowledge.embedding_support exists: MLX on the Mac only
-            supported = mlx or available
+            # embedding_support failed: knowledge needs llama.cpp (macOS, Linux, Windows)
+            supported = available or platform_support.os_name() in ("macos", "linux", "windows")
             reason = None if available else ("model_missing" if supported else "platform")
         if available:
             reason = None
@@ -1476,19 +1474,12 @@ def _home_relative(home, path) -> str | None:
 
 
 def _auto_embed_backend(settings: Settings) -> Any:
-    """Embedding backend for knowledge: knowledge.create_embed_backend (MLX on the Mac,
-    llama.cpp elsewhere); before that API exists, the MLX worker on Apple silicon only."""
-    create = getattr(knowledge_module, "create_embed_backend", None)
-    if create is not None:
-        try:
-            return create(settings)
-        except Exception:  # noqa: BLE001
-            log.exception("Embedding backend could not be created")
-            return None
-    if not platform_support.mlx_supported():
+    """Embedding backend for knowledge: knowledge.create_embed_backend (llama.cpp on every OS)."""
+    try:
+        return knowledge_module.create_embed_backend(settings)
+    except Exception:  # noqa: BLE001
+        log.exception("Embedding backend could not be created")
         return None
-    embed_dir = settings.models_dir / EMBED_MODEL_FOLDER
-    return SubprocessEmbedder(embed_dir) if embed_dir.is_dir() else None
 
 
 def _backend_pids(backend: Any) -> list[int]:

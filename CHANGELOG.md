@@ -4,6 +4,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Changed
+- **Knowledge on the Mac now runs on llama.cpp**, like on Windows and Linux: Qwen3-Embedding 0.6B (GGUF Q8_0) in its own `llama-server --embedding` with the Metal build (`llama.cpp-macos-arm64`). Chat, dictation and the helper model stay on MLX. On a Mac `recommended` now contains `qwen3-embedding-0.6b-gguf` and `llama.cpp-macos-arm64` instead of `qwen3-embedding-0.6b-mlx` (still ~49 GB on 32 GB). After the update, install both on the Models page (or `./setup.sh --models qwen3-embedding-0.6b-gguf`); until then knowledge reports the model as missing.
+- **One-time re-index:** the existing knowledge index on a Mac was built with the MLX model. Studio notices the other model name and embeds every shared file once more by itself during idle time; until a file is done, the search does not find it. Nothing needs to be deleted.
+- `STUDIO_EMBED_BACKEND` accepts `auto` and `llamacpp`; the old value `mlx` counts as `auto` and logs a warning.
+- The local API names the embedding model `Qwen3 Embedding 0.6B (GGUF)` on the Mac too.
+- The model catalog can mark an entry `retired`: never recommended or downloaded again, listed on the Models page only while it is on disk ("No longer used"), with "Move to Trash" as the only action. `setup.sh --list` marks it with `-`.
+
+### Removed
+- **The `mlx-embeddings` dependency (GPL-3.0)** and the MLX embedding worker (`embedding_worker.py`). No Python package in the server environment is GPL-licensed now; the remaining MLX packages (mlx, mlx-lm, mlx-vlm, mlx-audio, mlx-whisper) are MIT.
+- The MLX embedding model `qwen3-embedding-0.6b-mlx` (`models/Qwen3-Embedding-0.6B-8bit`, 0.6 GB) is retired: Studio no longer uses or offers it. An existing copy shows up on the Models page as "No longer used" and can be moved to the Trash there.
+
 ## [2.1.0] – 2026-12-18
 
 Update check on click, recovery screen, chat meter, chat as one HTML file, a local OpenAI-compatible API, and repository polish. The Mac keeps working as before.

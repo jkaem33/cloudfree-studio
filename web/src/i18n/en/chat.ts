@@ -401,7 +401,7 @@ export const chat = {
     idleReason: 'idle time',
     describedOne: 'The image is described.',
     describedAll: 'All {count} images described.',
-    indexMissing: 'The embedding model is missing (Qwen3-Embedding-0.6B-8bit).',
+    indexMissing: 'The knowledge model is missing (Qwen3 Embedding 0.6B, GGUF). Install it under Models.',
     indexEmpty: 'No folder shared yet.',
     pausedShort: 'Paused',
     checking: 'Looking through the folders …',

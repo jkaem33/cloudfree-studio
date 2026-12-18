@@ -89,7 +89,7 @@ def apple_silicon() -> bool:
 
 
 def mlx_supported() -> bool:
-    """Gate for everything MLX: chat on MLX, helper model, image descriptions, dictation, MLX embeddings."""
+    """Gate for everything MLX: chat on MLX, helper model, image descriptions, dictation (knowledge runs on llama.cpp)."""
     return apple_silicon()
 
 

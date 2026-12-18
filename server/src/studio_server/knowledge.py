@@ -7,13 +7,14 @@
 - PDF (text, no scans), TXT and Markdown are read. As in the chat, PDFs are read by a
   separate process with a time limit (`dokumente.extract_isolated`).
 - The text is split into chunks of about `CHUNK_TARGET` characters (PDF with page, text
-  with line) and turned into vectors with Qwen3-Embedding-0.6B (own process). On a Mac with
-  Apple silicon: MLX, 8 bit, ~2.4 GB (lab 2026-12-16: 6/6 German questions at rank 1).
-  On Windows and Linux: the GGUF Q8_0 on its own `llama-server --embedding`
-  (`embedding_llamacpp`, ~1.5 GB). `create_embed_backend` makes the choice
-  (`STUDIO_EMBED_BACKEND=auto|mlx|llamacpp`). The index lives in `<knowledge>/index/`
-  (per file a .json with the chunks and a .npy, 0600); each file records the model that
-  embedded it (`model`), and a file of another model is embedded again at the next scan.
+  with line) and turned into vectors with Qwen3-Embedding-0.6B: the GGUF Q8_0 on its own
+  `llama-server --embedding` (`embedding_llamacpp`, ~1.5 GB), on every OS (Metal on the
+  Mac). `create_embed_backend` creates it (`STUDIO_EMBED_BACKEND=auto|llamacpp`; the old
+  value `mlx` counts as auto). The index lives in `<knowledge>/index/` (per file a .json
+  with the chunks and a .npy, 0600); each file records the model that embedded it
+  (`model`), and a file of another model is embedded again at the next scan. Indexes of
+  the former MLX worker (Mac, up to 2.1.0; `mlx-embeddings` is GPL-3.0 and was dropped)
+  carry another model name, so they are embedded again once, by themselves.
 - Indexing only happens when idle (`idle.py`), file by file; changed files (size or
   modification time) are indexed again, deleted ones drop out.
 - In the chat Studio searches the best chunks for the question (cosine, at least
@@ -28,7 +29,6 @@ language again when they are known catalog texts (`reason_text`).
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import logging
 import os
@@ -51,7 +51,7 @@ from .documents import (
     extract_isolated,
 )
 from . import i18n, platform_support
-from .helper import HelperError, HelperService, SubprocessHelper, _with_detail
+from .helper import HelperError, HelperService
 from .i18n import msg
 from .idle import POLL_SECONDS, IdleGate, Waker, watch
 from .storage import now_iso, read_json, write_json
@@ -59,28 +59,13 @@ from .storage import now_iso, read_json, write_json
 log = logging.getLogger("studio.knowledge")
 
 i18n.register({
-    # Embedding model (own process)
+    # Embedding model (own llama-server, embedding_llamacpp)
     "embedding.not_running": {"en": "The embedding model is not running.", "de": "Das Embedding-Modell läuft nicht."},
-    "embedding.ended": {"en": "The embedding model has quit.", "de": "Das Embedding-Modell hat sich beendet."},
     "embedding.timeout": {
         "en": "The embedding model did not answer in time.",
         "de": "Das Embedding-Modell hat nicht rechtzeitig geantwortet.",
     },
     "embedding.missing": {"en": "Embedding model missing: {name}", "de": "Embedding-Modell fehlt: {name}"},
-    "embedding.load_failed": {"en": "The embedding model could not be loaded.", "de": "Embedding-Modell ließ sich nicht laden."},
-    "embedding.load_failed_detail": {
-        "en": "The embedding model could not be loaded: {detail}",
-        "de": "Embedding-Modell ließ sich nicht laden: {detail}",
-    },
-    "embedding.nothing": {"en": "The embedding model returned nothing.", "de": "Das Embedding-Modell hat nichts geliefert."},
-    "embedding.nothing_detail": {
-        "en": "The embedding model returned nothing: {detail}",
-        "de": "Das Embedding-Modell hat nichts geliefert: {detail}",
-    },
-    "embedding.wrong_answer": {
-        "en": "The embedding model returned a wrong answer.",
-        "de": "Das Embedding-Modell hat eine falsche Antwort geliefert.",
-    },
     # Folders
     "wissen.choose_folder": {"en": "Choose a folder.", "de": "Wähle einen Ordner."},
     "wissen.folder_missing": {"en": "This folder does not exist.", "de": "Diesen Ordner gibt es nicht."},
@@ -186,17 +171,20 @@ i18n.register({
     },
 })
 
-EMBED_MODEL_FOLDER = "Qwen3-Embedding-0.6B-8bit"
-EMBED_NAME = "Qwen3 Embedding 0.6B"
-# GGUF on llama.cpp (Windows, Linux): own folder, own name (its vectors differ slightly from
-# the MLX ones, so an index of the other backend is embedded again)
+# GGUF on llama.cpp (every OS): its own folder and name. Index entries store the name.
 EMBED_GGUF_FOLDER = "Qwen3-Embedding-0.6B-GGUF"
 EMBED_GGUF_NAME = "Qwen3 Embedding 0.6B (GGUF)"
+EMBED_NAME = EMBED_GGUF_NAME
+# Name the MLX worker (Mac, up to 2.1.0) stored in the index; entries without a `model` key
+# are from it too. Its vectors differ from the GGUF ones, so these files are embedded again.
+LEGACY_MLX_EMBED_NAME = "Qwen3 Embedding 0.6B"
 EMBED_BACKEND_ENV = "STUDIO_EMBED_BACKEND"
-EMBED_BACKENDS = ("auto", "mlx", "llamacpp")
+EMBED_BACKENDS = ("auto", "llamacpp")
+# Values that were valid once and now mean "auto" (with a log warning)
+EMBED_BACKENDS_REMOVED = ("mlx",)
 # embedding_support() stats files: answers are reused this long (it runs on every /api/status)
 SUPPORT_CACHE_SECONDS = 5.0
-# lab: footprint 2.4 GB with batches of 16 × 512 tokens; plus reserve
+# memory gate fallback for a backend that names no `memory_bytes` (llama.cpp: its own value)
 EMBED_MEMORY_BYTES = int(3.5 * 1024**3)
 EMBED_IDLE_SECONDS = 120.0
 EMBED_TIMEOUT = 120.0
@@ -301,9 +289,9 @@ def reason_text(stored: Any) -> Any:
 
 # ---- Embedding model (own process) ----------------------------------------------------------
 class EmbeddingBackend(Protocol):
-    """What `HelperService.call("embed", ...)` and the index use (MLX worker or llama-server)."""
+    """What `HelperService.call("embed", ...)` and the index use (`embedding_llamacpp.LlamaCppEmbedder`)."""
 
-    backend_id: str  # "mlx" | "llamacpp"
+    backend_id: str  # "llamacpp"
     model_name: str  # stored in the index ("model"); another name = embed again
     model_dir: Path
     memory_bytes: int  # for the "small may run in parallel" memory gate
@@ -316,43 +304,24 @@ class EmbeddingBackend(Protocol):
     def pids(self) -> list[int]: ...
 
 
-class SubprocessEmbedder(SubprocessHelper):
-    """Talks to `embedding_worker` (MLX); `embed` returns an (n, d) matrix (float32, normalized)."""
-
-    MSG_PREFIX = "embedding"
-    backend_id = "mlx"
-    model_name = EMBED_NAME
-    memory_bytes = EMBED_MEMORY_BYTES
-
-    def pids(self) -> list[int]:
-        proc = self.proc
-        return [proc.pid] if proc is not None and proc.poll() is None else []
-
-    def __init__(self, model_dir: Path, argv: list[str] | None = None, env: dict[str, str] | None = None) -> None:
-        import sys
-
-        super().__init__(model_dir, argv or [sys.executable, "-m", "studio_server.embedding_worker", str(model_dir)], env)
-
-    def embed(self, texts: list[str], query: bool = False):
-        import numpy as np
-
-        self.load()
-        answer = self._request({"cmd": "embed", "texts": list(texts), "query": bool(query)}, EMBED_TIMEOUT)
-        if "vectors" not in answer:
-            raise HelperError(_with_detail("embedding.nothing", answer.get("error")))
-        n, d = int(answer.get("n") or 0), int(answer.get("dims") or 0)
-        raw = base64.b64decode(answer["vectors"])
-        arr = np.frombuffer(raw, dtype=np.float16)
-        if n * d != arr.size or n != len(texts):
-            raise HelperError(msg("embedding.wrong_answer"))
-        return arr.reshape(n, d).astype(np.float32)
+_CHOICE_WARNED: set[str] = set()
 
 
 def embed_backend_choice() -> str:
-    """`STUDIO_EMBED_BACKEND`: "auto" (default), "mlx" or "llamacpp"."""
+    """`STUDIO_EMBED_BACKEND`: "auto" (default) or "llamacpp" (both: llama.cpp).
+
+    "mlx" was removed after 2.1.0 (`mlx-embeddings` is GPL-3.0) and, like any unknown
+    value, means auto with a warning in the log.
+    """
     raw = (os.environ.get(EMBED_BACKEND_ENV) or "").strip().lower()
     if raw and raw not in EMBED_BACKENDS:
-        log.warning("%s=%r is unknown; using auto", EMBED_BACKEND_ENV, raw)
+        if raw not in _CHOICE_WARNED:  # once per value (this runs on every /api/status)
+            _CHOICE_WARNED.add(raw)
+            if raw in EMBED_BACKENDS_REMOVED:
+                log.warning("%s=%r is no longer supported (knowledge runs on llama.cpp); using auto",
+                            EMBED_BACKEND_ENV, raw)
+            else:
+                log.warning("%s=%r is unknown; using auto", EMBED_BACKEND_ENV, raw)
         return "auto"
     return raw or "auto"
 
@@ -364,14 +333,6 @@ def _gguf_file(path: Path) -> Path | None:
         return find_gguf(path)[0]
     except OSError:
         return None
-
-
-def _is_mlx_folder(path: Path) -> bool:
-    """An MLX model folder (the Mac case): a folder without a GGUF file in it."""
-    try:
-        return path.is_dir() and _gguf_file(path) is None
-    except OSError:
-        return False
 
 
 def _llama_server_finder(settings: Any) -> Callable[[], Path | None]:
@@ -410,33 +371,27 @@ def gguf_model_name(model_file: Path) -> str:
 def create_embed_backend(settings: Any, folder: Path | None = None) -> EmbeddingBackend | None:
     """The embedding backend for this computer, or None (no model installed).
 
-    `STUDIO_EMBED_BACKEND` forces "mlx" or "llamacpp". Otherwise: on a Mac with Apple
-    silicon an MLX folder (`folder`, else `<models>/Qwen3-Embedding-0.6B-8bit`) gives the
-    MLX worker, exactly as before 2.0. Else a GGUF folder (`folder`, else
-    `<models>/Qwen3-Embedding-0.6B-GGUF`) gives an own llama-server. The server binary is
-    looked up again at loading, so an engine installed later works without a restart.
+    A GGUF folder (`folder`, else `<models>/Qwen3-Embedding-0.6B-GGUF`) gives an own
+    llama-server, on every OS. The server binary is looked up again at loading, so an
+    engine installed later works without a restart. A folder without a GGUF file (such as
+    the former MLX model `Qwen3-Embedding-0.6B-8bit`) gives None.
     """
-    choice = embed_backend_choice()
-    models_dir = Path(settings.models_dir)
-    mlx_dir = Path(folder) if folder is not None else models_dir / EMBED_MODEL_FOLDER
-    gguf_dir = Path(folder) if folder is not None else models_dir / EMBED_GGUF_FOLDER
-    if choice != "llamacpp" and (choice == "mlx" or platform_support.mlx_supported()) and _is_mlx_folder(mlx_dir):
-        return SubprocessEmbedder(mlx_dir)
-    if choice != "mlx":
-        model_file = _gguf_file(gguf_dir)
-        if model_file is not None:
-            from .embedding_llamacpp import LlamaCppEmbedder
+    embed_backend_choice()  # logs a removed or unknown value; every choice is llama.cpp
+    gguf_dir = Path(folder) if folder is not None else Path(settings.models_dir) / EMBED_GGUF_FOLDER
+    model_file = _gguf_file(gguf_dir)
+    if model_file is None:
+        return None
+    from .embedding_llamacpp import LlamaCppEmbedder
 
-            finder = _llama_server_finder(settings)
-            return LlamaCppEmbedder(
-                gguf_dir,
-                server_bin=finder(),
-                server_finder=finder,
-                run_dir=Path(settings.work_dir),
-                gpu_layers=_embed_gpu_layers(),
-                model_name=gguf_model_name(model_file),
-            )
-    return None
+    finder = _llama_server_finder(settings)
+    return LlamaCppEmbedder(
+        gguf_dir,
+        server_bin=finder(),
+        server_finder=finder,
+        run_dir=Path(settings.work_dir),
+        gpu_layers=_embed_gpu_layers(),
+        model_name=gguf_model_name(model_file),
+    )
 
 
 _SUPPORT_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
@@ -446,15 +401,14 @@ _SUPPORT_LOCK = threading.Lock()
 def embedding_support(settings: Any, max_age: float = SUPPORT_CACHE_SECONDS) -> dict[str, Any]:
     """Can this computer have knowledge, and what is missing? Only stats files (no subprocess).
 
-    {"supported", "backend": "mlx"|"llamacpp"|None, "model_installed", "engine_installed",
+    {"supported", "backend": "llamacpp"|None, "model_installed", "engine_installed",
      "reason": None|"platform"|"model_missing"|"engine_missing"}. The same choice as
-    `create_embed_backend`: MLX on a Mac with Apple silicon (unless only the GGUF model is
-    installed there), llama.cpp everywhere else.
+    `create_embed_backend`: llama.cpp on every OS.
     """
     choice = embed_backend_choice()
     key = (
         str(settings.models_dir), str(settings.engine_root), choice, os.environ.get("STUDIO_LLAMA_SERVER") or "",
-        platform_support.os_name(), platform_support.mlx_supported(),
+        platform_support.os_name(),
     )
     now = time.monotonic()
     with _SUPPORT_LOCK:
@@ -470,16 +424,7 @@ def embedding_support(settings: Any, max_age: float = SUPPORT_CACHE_SECONDS) -> 
 
 def _embedding_support(settings: Any, choice: str) -> dict[str, Any]:
     models_dir = Path(settings.models_dir)
-    mlx_ok = platform_support.mlx_supported()
-    mlx_installed = _is_mlx_folder(models_dir / EMBED_MODEL_FOLDER)
     gguf_installed = _gguf_file(models_dir / EMBED_GGUF_FOLDER) is not None
-    use_mlx = choice == "mlx" or (choice == "auto" and mlx_ok and (mlx_installed or not gguf_installed))
-    if use_mlx:
-        if not mlx_ok:
-            return {"supported": False, "backend": "mlx", "model_installed": mlx_installed,
-                    "engine_installed": False, "reason": "platform"}
-        return {"supported": True, "backend": "mlx", "model_installed": mlx_installed, "engine_installed": True,
-                "reason": None if mlx_installed else "model_missing"}
     if platform_support.os_name() not in ("macos", "linux", "windows"):
         return {"supported": False, "backend": None, "model_installed": gguf_installed,
                 "engine_installed": False, "reason": "platform"}
@@ -926,8 +871,8 @@ def render_passages(passages: list[dict[str, Any]]) -> str:
 
 # ---- Index ------------------------------------------------------------------------------------
 def index_model(head: dict[str, Any]) -> str:
-    """Model that embedded an index entry (entries without the key are from the MLX model)."""
-    return str(head.get("model") or EMBED_NAME)
+    """Model that embedded an index entry (entries without the key are from the old MLX model)."""
+    return str(head.get("model") or LEGACY_MLX_EMBED_NAME)
 
 
 def file_key(path: Path) -> str:
@@ -1191,7 +1136,7 @@ class Wissen:
 
     @property
     def embed_model_name(self) -> str:
-        """Name the index stores per file (`model`); the MLX name if the backend tells none."""
+        """Name the index stores per file (`model`); `EMBED_NAME` if the backend tells none."""
         return str(getattr(self.embed_backend, "model_name", None) or EMBED_NAME)
 
     def wake(self, rescan: bool = False) -> None:

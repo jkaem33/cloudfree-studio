@@ -177,7 +177,8 @@ Steps 4 to 6 are the same Python code on every system and in the app (`studio_se
 | draw-things-cli v26.1128.0 | image engine | GitHub releases of the Draw Things community | 0.3 GB |
 | *Extra:* Qwen3.5-4B 4-bit (MLX) | prompt helper, chat titles, image descriptions | Hugging Face `mlx-community/Qwen3.5-4B-4bit` | 3.1 GB |
 | *Extra:* Whisper large-v3-turbo q4 (MLX) | dictation | Hugging Face `mlx-community/whisper-large-v3-turbo-q4` | 0.5 GB |
-| *Extra:* Qwen3-Embedding 0.6B 8-bit (MLX) | knowledge from your folders | Hugging Face `mlx-community/Qwen3-Embedding-0.6B-8bit` | 0.6 GB |
+| *Extra:* Qwen3-Embedding 0.6B (GGUF Q8_0) | knowledge from your folders | Hugging Face `Qwen/Qwen3-Embedding-0.6B-GGUF` | 0.6 GB |
+| *Extra:* llama.cpp b13368 (macOS, Metal) | knowledge engine (`llama-server --embedding`) | GitHub releases of ggml-org/llama.cpp | 18 MB |
 | *Extra:* Real-ESRGAN ×2, ×4 | upscaling | static.libnnc.org | 67 MB |
 
 **On a Windows or Linux PC**, "recommended" depends on the graphics card. A typical PC with 32 GB and a 12 GB NVIDIA card gets (~16 GB):
@@ -306,7 +307,7 @@ The desktop app has not been tested on a real PC yet; CI builds it and runs its 
 | `STUDIO_IMAGE_ENGINE` | `drawthings`, `sdcpp` or `auto` (default: Draw Things on a Mac with Apple silicon, stable-diffusion.cpp elsewhere) |
 | `STUDIO_SDCPP_BIN` | path to an `sd-cli` binary (otherwise the build in `engine/sd.cpp/`) |
 | `STUDIO_SDCPP_ARGS` | extra `sd-cli` flags (network options are refused) |
-| `STUDIO_EMBED_BACKEND` | `mlx`, `llamacpp` or `auto` (default): which backend computes knowledge embeddings |
+| `STUDIO_EMBED_BACKEND` | `llamacpp` or `auto` (default); both use llama.cpp, the only knowledge backend. The old value `mlx` (up to 2.1.0) counts as `auto` and logs a warning |
 | `STUDIO_EMBED_GPU_LAYERS` | layers of the embedding model on the graphics card (default: like `STUDIO_LLAMA_GPU_LAYERS`) |
 | `STUDIO_TRASH_DIR` | where "Move to Trash" moves models (default: the system's Trash or Recycle Bin) |
 

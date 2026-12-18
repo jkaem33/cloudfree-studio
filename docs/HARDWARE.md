@@ -11,7 +11,7 @@ This page lists which Cloudfree Studio features run on which computer, which eng
 | Chat | MLX (or llama.cpp with GGUF) | llama.cpp (GGUF) | llama.cpp (GGUF) | llama.cpp, processor only |
 | Images (draft, final, variants, edit, retouch) | Draw Things engine, Qwen Image 2.1 | stable-diffusion.cpp | stable-diffusion.cpp | – (no stable-diffusion.cpp build) |
 | Upscaling | Real-ESRGAN ×2, ×4 | Real-ESRGAN ×4 (×2 = ×4, then scaled down) | as Windows | – |
-| Knowledge from your folders | MLX embeddings | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings |
+| Knowledge from your folders | llama.cpp embeddings (Metal) | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings |
 | Dictation (Whisper) | yes | – | – | – |
 | Helper model (prompt helper, image descriptions while idle) | yes | – | – | – |
 | App | Mac app "Cloudfree" (Swift) | desktop app (Tauri, .msi / .exe) | desktop app (Tauri, .AppImage / .deb) | browser only (no installer built) |
@@ -36,6 +36,8 @@ Intel Macs are not supported. 32-bit Windows is not supported.
 | AMD or Intel | Vulkan | Vulkan (needs the Vulkan loader) |
 | none, or no Vulkan loader on Linux | CPU | CPU |
 | arm64 | CPU | CPU |
+
+On a Mac with Apple silicon it is the macOS arm64 build (Metal); there it runs the knowledge search, and GGUF chat models if you choose one (the chat uses MLX by default).
 
 **Images: stable-diffusion.cpp** (release master-1257-9496c7b)
 
@@ -82,7 +84,7 @@ Studio keeps only one large model loaded at a time (chat model or image model, n
 
 stable-diffusion.cpp loads the text encoder, the image model and the image decoder one after another. When they do not fit the graphics memory together, Studio passes `--offload-to-cpu`: the parts wait in RAM and only the running part moves to the GPU. That is why an 8 GB card can run models that are larger than 8 GB in total. The GPU memory column is an estimate of the largest part plus working memory at about 1 megapixel; it has not been measured on real cards.
 
-**Knowledge:** Qwen3-Embedding 0.6B (GGUF Q8_0, 0.64 GB download, about 1.5 GB while indexing) runs in its own small llama.cpp server next to the chat. It is part of the extras (`-NoExtras` / `--no-extras` leaves it out).
+**Knowledge:** Qwen3-Embedding 0.6B (GGUF Q8_0, 0.64 GB download, about 1.5 GB while indexing) runs in its own small llama.cpp server next to the chat, on every system (on a Mac with the Metal build, next to the MLX chat). It is part of the extras (`-NoExtras` / `--no-extras` leaves it out).
 
 ## Examples: what setup recommends
 
@@ -116,7 +118,7 @@ The guide values per model and preset are in the catalog (`sdcpp.presets.*.guide
 
 | What | How | Where |
 |---|---|---|
-| Mac: everything | for real, by hand, on a MacBook Air M5 with 32 GB | the developer's Mac |
+| Mac: everything | for real, by hand, on a MacBook Air M5 with 32 GB | the developer's Mac. Exception: knowledge on llama.cpp (Metal), new after 2.1.0, is so far tested only with the fake `llama-server` on the Mac and with the real one on Linux |
 | Server and interface logic on every system | unit tests with fake engines (fake `llama-server`, fake `sd-cli`, fake Windows API) | locally and in GitHub Actions |
 | llama.cpp chat | the real `llama-server` with a small GGUF model, CPU build | GitHub Actions (Linux and Windows) |
 | llama.cpp knowledge | the real `llama-server --embedding` with Qwen3-Embedding 0.6B | GitHub Actions (Linux) |

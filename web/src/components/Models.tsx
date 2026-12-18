@@ -562,7 +562,8 @@ function ModelRow({
   const frac = jobFraction(m.job)
   const showBar = busy || m.state === 'paused'
   const needsSpace = (m.state === 'not_installed' || m.state === 'partial' || m.state === 'paused' || m.state === 'failed') && lacksSpace(m, free)
-  const fit = m.fit
+  // a retired model (no longer used) shows no fit: it is not offered any more
+  const fit = m.retired ? null : m.fit
   const tone = stateTone(m)
   const jobError = m.state === 'failed' ? jobErrorText(m.job?.error) : null
   const missingEngines = m.requires.filter((r) => !r.installed).map((r) => byId.get(r.id)).filter((x): x is Model => !!x)

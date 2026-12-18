@@ -503,15 +503,16 @@
         "macos-arm64"
       ],
       "description": {
-        "en": "Knowledge: searches your folders and documents by meaning.",
-        "de": "Wissen: durchsucht deine Ordner und Dokumente nach Bedeutung."
+        "en": "No longer used: knowledge search now runs on llama.cpp with Qwen3 Embedding 0.6B (GGUF). Move this model to the Trash to free its space.",
+        "de": "Wird nicht mehr genutzt: Die Wissenssuche läuft jetzt mit llama.cpp und Qwen3 Embedding 0.6B (GGUF). Leg dieses Modell in den Papierkorb, um den Platz freizugeben."
       },
       "roles": [
         "embedding"
       ],
       "requires": [],
       "vision": false,
-      "required": false
+      "required": false,
+      "retired": true
     },
     {
       "id": "qwen3-embedding-0.6b-gguf",
@@ -544,6 +545,7 @@
       "min_ram_gb": 4,
       "recommended_ram_gb": 8,
       "platforms": [
+        "macos-arm64",
         "linux-x64",
         "linux-arm64",
         "windows-x64",
@@ -866,8 +868,8 @@
         "macos-arm64"
       ],
       "description": {
-        "en": "Runs GGUF chat models (llama-server). Needed for GGUF models; on a Mac MLX is used by default.",
-        "de": "Führt GGUF-Chatmodelle aus (llama-server). Nötig für GGUF-Modelle; auf dem Mac wird standardmäßig MLX genutzt."
+        "en": "Runs the knowledge search and GGUF chat models (llama-server). Chat on a Mac uses MLX by default.",
+        "de": "Führt die Wissenssuche und GGUF-Chatmodelle aus (llama-server). Der Chat nutzt auf dem Mac standardmäßig MLX."
       },
       "roles": [
         "engine"

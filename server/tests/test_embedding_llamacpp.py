@@ -19,15 +19,12 @@ import numpy as np
 import pytest
 
 from studio_server import embedding_llamacpp as el
+from studio_server.embedding_llamacpp import MAX_CHARS, MAX_LENGTH, QUERY_PREFIX
 from studio_server import i18n, knowledge, platform_support
-from studio_server.embedding_worker import MAX_CHARS, MAX_LENGTH, QUERY_PREFIX
 from studio_server.helper import HelperError, HelperService
 from studio_server.knowledge import (
     EMBED_GGUF_FOLDER,
     EMBED_GGUF_NAME,
-    EMBED_MODEL_FOLDER,
-    EMBED_NAME,
-    SubprocessEmbedder,
     create_embed_backend,
     embedding_support,
 )
@@ -347,38 +344,30 @@ def as_mac(monkeypatch, mac: bool) -> None:
     monkeypatch.setattr(platform_support, "mlx_supported", lambda: mac)
 
 
+# The former MLX embedding model (Mac, up to 2.1.0): its folder may still be on disk
+LEGACY_MLX_FOLDER = "Qwen3-Embedding-0.6B-8bit"
+
+
 def make_mlx(models: Path) -> Path:
-    d = models / EMBED_MODEL_FOLDER
+    d = models / LEGACY_MLX_FOLDER
     d.mkdir(parents=True, exist_ok=True)
     (d / "config.json").write_text("{}", encoding="utf-8")
     (d / "model.safetensors").write_bytes(b"\0" * 16)
     return d
 
 
-def test_mac_keeps_the_mlx_worker(tmp_path, monkeypatch, no_env):
+@pytest.mark.parametrize("mac", [True, False])
+def test_every_os_uses_llama_cpp(tmp_path, monkeypatch, no_env, mac):
     s = studio_settings(tmp_path)
-    as_mac(monkeypatch, True)
+    as_mac(monkeypatch, mac)
+    mlx = make_mlx(s.models_dir)  # the old MLX folder of a Mac install is never used
     assert create_embed_backend(s) is None
-    mlx = make_mlx(s.models_dir)
-    b = create_embed_backend(s)
-    assert isinstance(b, SubprocessEmbedder) and b.model_dir == mlx
-    assert (b.backend_id, b.model_name, b.memory_bytes, b.pids()) == ("mlx", EMBED_NAME, knowledge.EMBED_MEMORY_BYTES, [])
-    # an installed GGUF model does not change the Mac's choice
-    make_model(s.models_dir)
-    install_fake(s.engine_root)
-    assert isinstance(create_embed_backend(s), SubprocessEmbedder)
-    assert isinstance(create_embed_backend(s, mlx), SubprocessEmbedder)
-
-
-def test_windows_and_linux_use_llama_cpp(tmp_path, monkeypatch, no_env):
-    s = studio_settings(tmp_path)
-    as_mac(monkeypatch, False)
-    make_mlx(s.models_dir)  # an MLX folder (copied over, for example) is useless here
-    assert create_embed_backend(s) is None
+    assert create_embed_backend(s, mlx) is None
     gguf = make_model(s.models_dir)
     b = create_embed_backend(s)
     assert isinstance(b, el.LlamaCppEmbedder) and b.model_dir == gguf
-    assert b.model_name == EMBED_GGUF_NAME and b.server_bin is None and b.run_dir == s.work_dir
+    assert (b.backend_id, b.model_name, b.memory_bytes) == ("llamacpp", EMBED_GGUF_NAME, el.MEMORY_BYTES)
+    assert b.server_bin is None and b.run_dir == s.work_dir and b.pids() == []
     exe = install_fake(s.engine_root) if sys.platform != "win32" else None
     if exe is not None:
         b = create_embed_backend(s)
@@ -390,24 +379,32 @@ def test_windows_and_linux_use_llama_cpp(tmp_path, monkeypatch, no_env):
     # another GGUF embedding model is named after its file (its index is its own)
     other = make_model(s.models_dir, "Other", "bge-small-en-v1.5-q8_0.gguf")
     assert create_embed_backend(s, other).model_name == "bge-small-en-v1.5-q8_0 (GGUF)"
+    # the model manager hands over the folder it just installed
+    assert isinstance(create_embed_backend(s, s.models_dir / EMBED_GGUF_FOLDER), el.LlamaCppEmbedder)
 
 
-def test_backend_can_be_forced(tmp_path, monkeypatch, no_env):
+def test_backend_choice_mlx_is_gone(tmp_path, monkeypatch, no_env, caplog):
     s = studio_settings(tmp_path)
     as_mac(monkeypatch, True)
     make_mlx(s.models_dir)
     make_model(s.models_dir)
-    monkeypatch.setenv("STUDIO_EMBED_BACKEND", "llamacpp")
-    assert isinstance(create_embed_backend(s), el.LlamaCppEmbedder)
-    as_mac(monkeypatch, False)
-    monkeypatch.setenv("STUDIO_EMBED_BACKEND", "mlx")
-    assert isinstance(create_embed_backend(s), SubprocessEmbedder)
-    monkeypatch.setenv("STUDIO_EMBED_BACKEND", "quatsch")  # unknown: auto
-    assert isinstance(create_embed_backend(s), el.LlamaCppEmbedder)
-    # the model manager hands over the folder it just installed
-    as_mac(monkeypatch, True)
-    monkeypatch.delenv("STUDIO_EMBED_BACKEND")
-    assert isinstance(create_embed_backend(s, s.models_dir / EMBED_GGUF_FOLDER), el.LlamaCppEmbedder)
+    assert knowledge.EMBED_BACKENDS == ("auto", "llamacpp")
+    monkeypatch.setattr(knowledge, "_CHOICE_WARNED", set())
+    for value in ("llamacpp", "auto", ""):
+        monkeypatch.setenv("STUDIO_EMBED_BACKEND", value)
+        assert knowledge.embed_backend_choice() == (value or "auto")
+        assert isinstance(create_embed_backend(s), el.LlamaCppEmbedder)
+    assert not caplog.records
+    # "mlx" (removed after 2.1.0) and unknown values mean auto, with one warning each
+    with caplog.at_level("WARNING", logger="studio.knowledge"):
+        for value in ("mlx", "MLX", "quatsch"):
+            monkeypatch.setenv("STUDIO_EMBED_BACKEND", value)
+            assert knowledge.embed_backend_choice() == "auto"
+            assert isinstance(create_embed_backend(s), el.LlamaCppEmbedder)
+    warnings = [r.getMessage() for r in caplog.records]
+    assert len(warnings) == 2
+    assert "no longer supported" in warnings[0] and "'mlx'" in warnings[0]
+    assert "unknown" in warnings[1] and "'quatsch'" in warnings[1]
 
 
 def test_embedding_support(tmp_path, monkeypatch, no_env):
@@ -416,30 +413,31 @@ def test_embedding_support(tmp_path, monkeypatch, no_env):
     def support():
         return embedding_support(s, max_age=0)
 
-    as_mac(monkeypatch, True)
-    assert support() == {"supported": True, "backend": "mlx", "model_installed": False, "engine_installed": True,
-                         "reason": "model_missing"}
-    make_mlx(s.models_dir)
-    assert support()["reason"] is None and support()["model_installed"]
-
-    as_mac(monkeypatch, False)
-    for os_name in ("linux", "windows"):
+    for mac, os_name in ((True, "macos"), (False, "linux"), (False, "windows")):
+        as_mac(monkeypatch, mac)
         with platform_support.simulate_os(os_name):
             assert support() == {"supported": True, "backend": "llamacpp", "model_installed": False,
                                  "engine_installed": False, "reason": "model_missing"}
+    # the old MLX folder does not count as an installed knowledge model
+    as_mac(monkeypatch, True)
+    make_mlx(s.models_dir)
+    with platform_support.simulate_os("macos"):
+        assert support()["reason"] == "model_missing" and not support()["model_installed"]
     make_model(s.models_dir)
-    with platform_support.simulate_os("linux"):
-        assert support()["reason"] == "engine_missing"
-        exe = install_fake(s.engine_root)
-        monkeypatch.setenv("STUDIO_LLAMA_SERVER", str(exe))
-        assert support() == {"supported": True, "backend": "llamacpp", "model_installed": True,
-                             "engine_installed": True, "reason": None}
+    for os_name in ("macos", "linux"):
+        with platform_support.simulate_os(os_name):
+            assert support()["reason"] == "engine_missing"
+    exe = install_fake(s.engine_root)
+    monkeypatch.setenv("STUDIO_LLAMA_SERVER", str(exe))
+    for os_name in ("macos", "linux"):
+        with platform_support.simulate_os(os_name):
+            assert support() == {"supported": True, "backend": "llamacpp", "model_installed": True,
+                                 "engine_installed": True, "reason": None}
     with platform_support.simulate_os("other"):
         assert support()["reason"] == "platform" and not support()["supported"]
-    monkeypatch.setenv("STUDIO_EMBED_BACKEND", "mlx")
-    with platform_support.simulate_os("linux"):
-        assert support() == {"supported": False, "backend": "mlx", "model_installed": True,
-                             "engine_installed": False, "reason": "platform"}
+    monkeypatch.setenv("STUDIO_EMBED_BACKEND", "mlx")  # removed: auto, so llama.cpp
+    with platform_support.simulate_os("macos"):
+        assert support()["backend"] == "llamacpp" and support()["reason"] is None
 
 
 def test_embedding_support_is_cached_briefly(tmp_path, monkeypatch, no_env):
@@ -459,7 +457,7 @@ def test_catalog_entry_for_the_gguf_model():
     e = cat.get("qwen3-embedding-0.6b-gguf")
     assert e is not None and e.role == "embedding" and e.format == "gguf" and e.backend == "llamacpp"
     assert e.path == EMBED_GGUF_FOLDER and e.requires == ("engine:llamacpp",) and e.bundle == "extra"
-    assert "macos-arm64" not in e.platforms and {"linux-x64", "windows-x64"} <= set(e.platforms)
+    assert {"macos-arm64", "linux-x64", "windows-x64"} <= set(e.platforms) and not e.retired
     (f,) = e.files
     assert f.size == 639150592 and f.sha256 == "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
     assert "/370f27d7550e0def9b39c1f16d3fbaa13aa67728/" in f.url and not e.license["requires_acceptance"]
@@ -468,10 +466,33 @@ def test_catalog_entry_for_the_gguf_model():
                      gpus=[Gpu(name="RTX 4070", vendor="nvidia", vram_bytes=12 * GiB)], nvidia_smi=True)
     sel = catalog.recommend(cat, linux)
     assert "qwen3-embedding-0.6b-gguf" in sel.ids and any(i.startswith("llama.cpp-linux-x64") for i in sel.ids)
-    mac = Hardware(os="macos", os_version="15.0", arch="arm64", cpu="Apple M", cpu_cores=10, ram_bytes=32 * GiB,
+    # the Mac: the GGUF model plus the Metal build of llama.cpp; the old MLX model never
+    for ram in (16, 32):
+        mac = Hardware(os="macos", os_version="15.0", arch="arm64", cpu="Apple M", cpu_cores=10, ram_bytes=ram * GiB,
+                       apple_silicon=True, unified_memory=True)
+        sel = catalog.recommend(cat, mac)
+        assert "qwen3-embedding-0.6b-gguf" in sel.extras and "llama.cpp-macos-arm64" in sel.engines
+        assert "qwen3-embedding-0.6b-mlx" not in sel.ids
+        assert sel.chat is not None and sel.chat.endswith("-mlx")  # the chat stays on MLX
+        assert "qwen3-embedding-0.6b-mlx" not in catalog.select(cat, mac, "all").ids
+        assert "qwen3-embedding-0.6b-gguf" not in catalog.recommend(cat, mac, extras=False).ids
+
+
+def test_old_mlx_embedding_entry_is_retired():
+    from studio_server import catalog
+    from studio_server.hardware import Hardware
+
+    cat = catalog.load()
+    old = cat.get("qwen3-embedding-0.6b-mlx")
+    assert old is not None and old.retired and old.path == LEGACY_MLX_FOLDER
+    assert old.supports("macos-arm64") and not old.offered("macos-arm64")
+    mac = Hardware(os="macos", os_version="15.0", arch="arm64", cpu="Apple M", cpu_cores=10, ram_bytes=32 * 1024**3,
                    apple_silicon=True, unified_memory=True)
-    ids = catalog.recommend(cat, mac).ids
-    assert "qwen3-embedding-0.6b-gguf" not in ids and "qwen3-embedding-0.6b-mlx" in ids
+    sel = catalog.select(cat, mac, "qwen3-embedding-0.6b-mlx,qwen3-embedding-0.6b-gguf")
+    assert sel.retired == ["qwen3-embedding-0.6b-mlx"] and "qwen3-embedding-0.6b-mlx" not in sel.ids
+    assert not sel.unknown and not sel.unsupported
+    # nothing in the catalog needs mlx-embeddings any more: no other MLX embedding entry
+    assert [e.id for e in cat.entries if e.role == "embedding" and e.format == "mlx"] == ["qwen3-embedding-0.6b-mlx"]
 
 
 def test_every_message_has_both_languages():

@@ -102,12 +102,15 @@ def test_catalog_keeps_the_checksums_setup_sh_had():
     from studio_server.config import DEFAULT_MODEL_FOLDER
     from studio_server.dictation import DIKTAT_MODEL_FOLDER
     from studio_server.helper import HELPER_MODEL_FOLDER
-    from studio_server.knowledge import EMBED_MODEL_FOLDER
+    from studio_server.knowledge import EMBED_GGUF_FOLDER
 
     assert cat.get("qwen3.6-35b-a3b-mlx").path == DEFAULT_MODEL_FOLDER
     assert cat.get("qwen3.5-4b-mlx").path == HELPER_MODEL_FOLDER
     assert cat.get("whisper-large-v3-turbo-mlx").path == DIKTAT_MODEL_FOLDER
-    assert cat.get("qwen3-embedding-0.6b-mlx").path == EMBED_MODEL_FOLDER
+    assert cat.get("qwen3-embedding-0.6b-gguf").path == EMBED_GGUF_FOLDER
+    # the old MLX embedding model keeps its folder name, so an existing copy can be removed
+    assert cat.get("qwen3-embedding-0.6b-mlx").path == "Qwen3-Embedding-0.6B-8bit"
+    assert cat.get("qwen3-embedding-0.6b-mlx").retired
     assert cat.get("qwen-image-2.1").license["requires_acceptance"] is True
 
 
@@ -146,8 +149,10 @@ def test_recommendations_for_a_32_gb_mac_equal_the_old_full_setup():
     cat = catalog_mod.load()
     sel = catalog_mod.recommend(cat, mac(32))
     assert sel.chat == "qwen3.6-35b-a3b-mlx" and sel.image == "qwen-image-2.1"
-    assert set(sel.ids) == {"drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1", "qwen3.5-4b-mlx",
-                            "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-mlx", "realesrgan"}
+    # knowledge on llama.cpp (after 2.1.0): the GGUF embedding model and the Metal llama.cpp build
+    assert set(sel.ids) == {"drawthings-engine", "llama.cpp-macos-arm64", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1",
+                            "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-gguf", "realesrgan"}
+    assert sel.engines == ["drawthings-engine", "llama.cpp-macos-arm64"]
     assert sel.ids[0] == "drawthings-engine"  # engines first
     no_extras = catalog_mod.recommend(cat, mac(32), extras=False)
     assert set(no_extras.ids) == {"drawthings-engine", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1"}
@@ -251,7 +256,7 @@ class _Stream(httpx.SyncByteStream):
             yield chunk
 
 
-def make_catalog(server: FakeServer, *, license_needed: bool = False) -> catalog_mod.Catalog:
+def make_catalog(server: FakeServer, *, license_needed: bool = False, retired: bool = False) -> catalog_mod.Catalog:
     a, b, c = blob(300_000, 1), blob(150_000, 2), blob(10_000, 3)
     tar_bytes = io.BytesIO()
     with tarfile.open(fileobj=tar_bytes, mode="w:gz") as tar:
@@ -300,6 +305,14 @@ def make_catalog(server: FakeServer, *, license_needed: bool = False) -> catalog
              "description": {"en": "engine", "de": "Engine"}},
         ],
     }
+    if retired:
+        # a model Studio no longer uses (like the MLX embedding model after 2.1.0)
+        server.files[f"{hf}/old.json"] = c
+        data["models"].append(
+            {"id": "old-embed", "name": "Old Embed", "variant": "MLX 8-bit", "role": "embedding", "format": "mlx",
+             "backend": "mlx", "root": "models", "path": "Old-Embed", "bundle": "extra", "retired": True,
+             "files": [file("config.json", c, f"{hf}/old.json")], "license": lic, "platforms": ["macos-arm64"],
+             "min_ram_gb": 1, "recommended_ram_gb": 1, "description": {"en": "No longer used", "de": "Nicht mehr genutzt"}})
     return parse(data)
 
 
@@ -601,6 +614,48 @@ async def test_delete_moves_to_trash_and_updates_manifest(settings, server, _tra
     assert exc.value.code == "not_installed"
 
 
+async def test_retired_model_is_only_shown_while_on_disk_and_can_only_be_removed(settings, server, _trash):
+    class Service:
+        def __init__(self):
+            self.backend = object()
+            self.loaded = True  # the knowledge model in use (llama.cpp) must not block or lose anything
+
+    class S:
+        pass
+
+    studio = S()
+    studio.einbettung = Service()
+    used = studio.einbettung.backend
+    # a download of it that was paused before the update is dropped, not offered again
+    state_file = settings.data_path("model_state")
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps({"jobs": {"old-embed": {"state": "paused"}}}), encoding="utf-8")
+    cat = make_catalog(server, retired=True)
+    old = cat.get("old-embed")
+    assert old.retired and old.supports("macos-arm64") and not old.offered("macos-arm64")
+    assert catalog_mod.select(cat, mac(32), "old-embed").retired == ["old-embed"]
+    assert "old-embed" not in catalog_mod.select(cat, mac(32), "all").ids
+    mgr = make_manager(settings, server, cat=cat, studio=studio)
+    assert "old-embed" not in mgr.jobs and "old-embed" not in json.loads(state_file.read_text()).get("jobs", {})
+    assert "old-embed" not in [m["id"] for m in mgr.list_view()["models"]]
+    rec = mgr.recommendations("en")
+    assert "old-embed" not in rec["presets"]["recommended"]["ids"] and "old-embed" not in [o["id"] for o in rec["extras"]]
+    with pytest.raises(models.ModelError) as exc:
+        mgr.download("old-embed")
+    assert exc.value.status == 410 and exc.value.code == "retired" and "Old Embed" in exc.value.detail
+    # an old copy on disk (a Mac install from 2.1.0): listed as retired, removable
+    folder = settings.models_dir / "Old-Embed"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_bytes(server.files[next(u for u in server.files if u.endswith("/old.json"))])
+    view = next(m for m in mgr.list_view()["models"] if m["id"] == "old-embed")
+    assert view["retired"] is True and view["state"] == "installed" and view["recommended"] is False
+    assert all(m["retired"] is False for m in mgr.list_view()["models"] if m["id"] != "old-embed")
+    out = mgr.delete("old-embed")
+    assert out["trashed"] and not folder.exists() and (_trash / "Old-Embed" / "config.json").is_file()
+    assert studio.einbettung.backend is used  # the service keeps its (llama.cpp) backend
+    assert "old-embed" not in [m["id"] for m in mgr.list_view()["models"]]
+
+
 async def test_trash_never_overwrites(tmp_path, _trash):
     for i in range(2):
         f = tmp_path / "m.gguf"
@@ -811,6 +866,30 @@ def test_setup_cli_installs_verifies_and_reports(tmp_path, server, monkeypatch, 
     assert model_setup.main(["--verify", "--models", "none"]) == 1
     assert model_setup.main(["--verify"]) == 1  # the broken file is installed, so it is checked
     assert (home / "data" / "models.json").read_text() == before  # --verify writes nothing
+
+
+def test_setup_cli_never_downloads_a_retired_model(tmp_path, server, monkeypatch, capsys):
+    from studio_server import hardware, model_setup
+
+    cat = make_catalog(server, retired=True)
+    monkeypatch.setattr(catalog_mod, "load", lambda path=None: cat)
+    monkeypatch.setattr(hardware, "detect", lambda refresh=False: mac(32))
+    home = tmp_path / "newhome"
+    monkeypatch.setenv("STUDIO_HOME", str(home))
+    monkeypatch.delenv("STUDIO_LAYOUT", raising=False)
+    monkeypatch.delenv("STUDIO_ENGINE_MODELS", raising=False)
+
+    assert model_setup.main(["--models", "old-embed"]) == 2
+    assert "no longer used by Studio" in capsys.readouterr().err
+    assert not (home / "models" / "Old-Embed").exists()
+    assert model_setup.main(["--list"]) == 0
+    assert "old-embed" not in capsys.readouterr().out  # not on disk: not listed
+    (home / "models" / "Old-Embed").mkdir(parents=True)
+    (home / "models" / "Old-Embed" / "config.json").write_bytes(b"x")
+    assert model_setup.main(["--list"]) == 0
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if "old-embed" in x)
+    assert line.startswith("- ") and "no longer used" in line and "move it to the Trash" in out
 
 
 def test_archive_with_a_link_out_of_the_folder_is_refused(tmp_path):

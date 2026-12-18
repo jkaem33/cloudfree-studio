@@ -148,14 +148,24 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list:
         rec = set(catalog_mod.recommend(cat, hw, "recommended").ids)
+        retired_here = False
         for e in cat.entries:
             if not e.supports(plat):
                 continue
-            fit = (catalog_mod.entry_fit(e, hw) or {}).get("fit") or "-"
             state = install_state(e, dirs)[0]
+            if e.retired:
+                # no longer used: shown only while it is on disk, so the person can remove it
+                if state == "missing":
+                    continue
+                retired_here = True
+                print(f"- {e.id:34} {ROLE_LABEL[e.role]:10} {gb(e.size):>9}  no longer used  {state}")
+                continue
+            fit = (catalog_mod.entry_fit(e, hw) or {}).get("fit") or "-"
             mark = "*" if e.id in rec else " "
             print(f"{mark} {e.id:34} {ROLE_LABEL[e.role]:10} {gb(e.size):>9}  fit={fit:9} {state}")
         print("\n* = recommended for this computer")
+        if retired_here:
+            print("- = no longer used by Studio: move it to the Trash in the app (Models)")
         return 0
 
     spec = args.models if args.models is not None else ("none" if args.verify else "recommended")
@@ -165,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if sel.unsupported:
         fail(f"not available on {plat}: {', '.join(sel.unsupported)}")
+        return 2
+    if sel.retired:
+        fail(f"no longer used by Studio, so not downloaded: {', '.join(sel.retired)} (see --list)")
         return 2
     entries = list(sel.entries)
     if args.verify:

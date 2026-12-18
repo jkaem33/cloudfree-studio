@@ -102,6 +102,7 @@ export const models: Shape<typeof en> = {
     notVerified: 'Installiert, noch nicht geprüft',
     damaged: 'Beschädigt',
     checkFailed: 'Prüfung fehlgeschlagen',
+    retired: 'Wird nicht mehr genutzt',
   },
   meta: {
     license: 'Lizenz: {name}',

@@ -1,6 +1,6 @@
 [project]
 name = "studio-server"
-version = "2.1.0"
+version = "2.2.0"
 description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and image generation (Draw Things or stable-diffusion.cpp)"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
@@ -11,7 +11,6 @@ dependencies = [
     "fastapi>=0.168.1",
     "httpx>=0.29.0",
     # MLX only on a Mac with Apple silicon (mlx has Linux/Windows wheels; Studio never uses them there)
-    "mlx-embeddings>=0.1.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-lm>=0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-vlm>=0.8.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",

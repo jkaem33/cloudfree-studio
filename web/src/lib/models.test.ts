@@ -163,6 +163,18 @@ describe('states and actions', () => {
     expect(stateTone(installed)).toBe('ok')
   })
 
+  it('a retired model (no longer used) can only go to the Trash', () => {
+    const old = model({ role: 'embedding', roles: ['embedding'], state: 'installed', install: 'complete', verified: true, retired: true })
+    expect(actionsFor(old)).toEqual(['remove'])
+    expect(canUseForChat(old)).toBe(false)
+    expect(stateLabel(old)).toBe('No longer used')
+    expect(stateTone(old)).toBe('wait')
+    expect(actionsFor({ ...old, state: 'partial', install: 'partial' })).toEqual(['remove'])
+    expect(actionsFor({ ...old, state: 'not_installed', install: 'missing' })).toEqual([])
+    setLang('de')
+    expect(stateLabel(old)).toBe('Wird nicht mehr genutzt')
+  })
+
   it('the active model cannot be removed, and a model without its engine cannot chat', () => {
     const active = model({ state: 'installed', install: 'complete', verified: true, active: true })
     expect(actionsFor(active)).toEqual(['verify'])

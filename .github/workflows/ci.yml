@@ -93,7 +93,7 @@ jobs:
       - run: uv sync --frozen
       - name: No MLX off the Mac
         run: |
-          uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper', 'mlx_embeddings') if u.find_spec(m)]; sys.exit(f'MLX installed on Linux: {found}' if found else 0)"
+          uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper') if u.find_spec(m)]; sys.exit(f'MLX installed on Linux: {found}' if found else 0)"
       - run: uv run ruff check
       - run: uv run pytest -q -rs
       - name: Real server start, features and shutdown (tests/ci_smoke.py)
@@ -128,7 +128,7 @@ jobs:
       - run: uv sync --frozen
       - name: No MLX off the Mac
         run: |
-          uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper', 'mlx_embeddings') if u.find_spec(m)]; sys.exit(f'MLX installed on Windows: {found}' if found else 0)"
+          uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper') if u.find_spec(m)]; sys.exit(f'MLX installed on Windows: {found}' if found else 0)"
       - run: uv run ruff check
       - name: Tests written for Windows (platform layer, sd.cpp, catalog, embeddings)
         run: uv run pytest -q -rs tests/test_platform_support.py tests/test_platform_server.py tests/test_catalog_platforms.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_embedding_llamacpp.py

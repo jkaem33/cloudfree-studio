@@ -383,7 +383,7 @@ export const chat: Shape<typeof en> = {
     idleReason: 'Leerlauf',
     describedOne: 'Das Bild ist beschrieben.',
     describedAll: 'Alle {count} Bilder beschrieben.',
-    indexMissing: 'Das Embedding-Modell fehlt (Qwen3-Embedding-0.6B-8bit).',
+    indexMissing: 'Das Wissensmodell fehlt (Qwen3 Embedding 0.6B, GGUF). Installiere es unter Modelle.',
     indexEmpty: 'Noch kein Ordner freigegeben.',
     pausedShort: 'Pausiert',
     checking: 'Sieht die Ordner durch …',
