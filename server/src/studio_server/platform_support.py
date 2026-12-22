@@ -217,20 +217,26 @@ class PipeReader:
 
     POSIX: select(). Windows: select() takes only sockets there, so a thread reads the pipe. It
     has its own copy of the file descriptor: closing the pipe never waits for it.
+
+    `ahead=False` for a process that reads its own standard input: on Windows, loading a library
+    (numpy, sherpa-onnx) asks for the type of that handle and waits for as long as another thread
+    is reading from it. So the thread only reads while somebody waits in `read`.
     """
 
-    def __init__(self, fd: int) -> None:
+    def __init__(self, fd: int, ahead: bool = True) -> None:
         self.fd = fd
+        self._wanted = None if ahead else threading.Semaphore(0)
+        self._asked = False
         self._chunks: queue.SimpleQueue[bytes] | None = None
         self._ended = False
         if IS_WINDOWS:
             self._chunks = queue.SimpleQueue()
-            threading.Thread(target=self._pump, args=(os.dup(fd), self._chunks), name="studio-pipe", daemon=True).start()
+            threading.Thread(target=self._pump, args=(os.dup(fd), self._chunks, self._wanted), name="studio-pipe", daemon=True).start()
 
     @staticmethod
-    def _pump(fd: int, chunks: queue.SimpleQueue[bytes]) -> None:
+    def _pump(fd: int, chunks: queue.SimpleQueue[bytes], wanted: threading.Semaphore | None) -> None:
         try:
-            while chunk := os.read(fd, 65536):
+            while (wanted is None or wanted.acquire()) and (chunk := os.read(fd, 65536)):
                 chunks.put(chunk)
         except OSError:
             log.debug("The pipe broke", exc_info=True)
@@ -245,11 +251,14 @@ class PipeReader:
             return os.read(self.fd, 65536) if ready else None
         if self._ended:
             return b""
+        if self._wanted is not None and not self._asked:
+            self._asked = True
+            self._wanted.release()
         try:
             chunk = self._chunks.get(timeout=timeout) if timeout is None or timeout > 0 else self._chunks.get_nowait()
         except queue.Empty:
             return None
-        self._ended = not chunk
+        self._ended, self._asked = not chunk, False
         return chunk
 
 
@@ -983,19 +992,30 @@ def clone_file(source: Path, target: Path) -> bool:
 
     try:
         clone = ctypes.CDLL(None).clonefile
-    except AttributeError:  # tests that only pretend to run on a Mac
+    except (AttributeError, TypeError):  # tests that only pretend to run on a Mac
         return False
     clone.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
     return clone(os.fsencode(source), os.fsencode(target), 0) == 0
+
+
+def change_time(path: Path) -> int | None:
+    """When the file was last changed in any way. Setting the modification time back changes it too.
+
+    None if the system does not say. Windows: `st_ctime` is the time of creation there, so ask NTFS.
+    """
+    if IS_WINDOWS:
+        return _winapi().change_time(str(path))
+    return path.stat().st_ctime_ns
 
 
 def read_past_cache(stream: Any) -> None:
     """macOS: reading this file does not fill the file cache (large models before a render)."""
     if not IS_MACOS:
         return
-    import fcntl
+    # ImportError, AttributeError: tests that only pretend to run on a Mac
+    with contextlib.suppress(OSError, ImportError, AttributeError):
+        import fcntl
 
-    with contextlib.suppress(OSError, AttributeError):  # AttributeError: tests that only pretend to run on a Mac
         fcntl.fcntl(stream, fcntl.F_NOCACHE, 1)
 
 
@@ -1418,6 +1438,30 @@ class _WinApi:
         return (status.dwMemoryLoad, status.ullAvailPhys, status.ullTotalPhys,
                 status.ullTotalPageFile, status.ullAvailPageFile)
 
+    def change_time(self, path: str) -> int | None:
+        ctypes, wt = self.ctypes, self.wintypes
+
+        class BasicInfo(ctypes.Structure):  # FILE_BASIC_INFO
+            _fields_ = [("CreationTime", ctypes.c_int64), ("LastAccessTime", ctypes.c_int64),
+                        ("LastWriteTime", ctypes.c_int64), ("ChangeTime", ctypes.c_int64),
+                        ("FileAttributes", wt.DWORD)]
+
+        create, info = self.k32.CreateFileW, self.k32.GetFileInformationByHandleEx
+        create.restype = wt.HANDLE
+        create.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE]
+        info.argtypes = [wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD]
+        # FILE_READ_ATTRIBUTES, shared with everybody, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+        h = create(path, 0x80, 7, None, 3, 0x02000000, None)
+        if h is None or h == wt.HANDLE(-1).value:
+            return None
+        try:
+            basic = BasicInfo()
+            if not info(h, 0, ctypes.byref(basic), ctypes.sizeof(basic)):
+                return None
+            return basic.ChangeTime or None  # 0: a file system without this time (FAT)
+        finally:
+            self.k32.CloseHandle(h)
+
     def private_bytes(self, pid: int) -> int | None:
         ctypes, wt = self.ctypes, self.wintypes
 
@@ -1615,9 +1659,9 @@ def enterprise_sockets(root):
 
 
 def kill_now(pid):
-    """End one child process at once (a program that opened a connection outside this Mac)."""
+    """End one child process at once (a program that opened a connection to the outside)."""
     try:
-        os.kill(pid, signal.SIGKILL)
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: SIGTERM ends it at once as well
     except (ProcessLookupError, PermissionError):
         pass
 

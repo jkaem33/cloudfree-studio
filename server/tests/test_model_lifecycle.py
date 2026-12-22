@@ -5,6 +5,7 @@ removable again. No engine and no weights: services get fake backends, files are
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import hashlib
 import json
@@ -521,7 +522,8 @@ def test_records_from_two_threads_are_saved_whole(settings, server):
 
     def read(_):
         if manifest.manifest_file.exists():
-            json.loads(manifest.manifest_file.read_text())
+            with contextlib.suppress(PermissionError):  # Windows: it is just being replaced
+                json.loads(manifest.manifest_file.read_text())
 
     threads = [threading.Thread(target=work, args=args) for args in (
         (lambda p: mgr.record_verified(p, SHA), paths[:60]), (lambda p: mgr.record_verified(p, SHA), paths[60:]),

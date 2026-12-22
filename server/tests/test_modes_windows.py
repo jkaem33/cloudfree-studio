@@ -552,7 +552,8 @@ def test_a_program_starts_only_inside(monkeypatch):
     # Windows needs three folders of the person to start anything in a container, and `nul` can only be opened outside
     block = dict(line.split("=", 1) for line in created[6][:].rstrip("\0").split("\0"))
     nothing = int(block.pop("STUDIO_NOTHING"))
-    assert block == {"A": "1", "b": "2", "LOCALAPPDATA": "/local", "TEMP": "/local/Temp", "TMP": "/local/Temp"}
+    local = str(Path("/local"))
+    assert block == {"A": "1", "b": "2", "LOCALAPPDATA": local, "TEMP": str(Path("/local/Temp")), "TMP": str(Path("/local/Temp"))}
     assert nothing not in (1000, 1001) and ("inherit", nothing, True) in kernel.log
     # Three handles for three streams and `nul`: Windows refuses a list with the same one twice
     assert {n for n in kernel.log if isinstance(n, tuple) and n[0] == "UpdateProcThreadAttribute"} == {

@@ -39,7 +39,8 @@ beforeEach(async () => {
   HTMLCanvasElement.prototype.getContext = (() => context) as never
   vi.stubGlobal('createImageBitmap', async (from: { width?: number; height?: number }) =>
     ({ ...(from instanceof HTMLCanvasElement ? { width: from.width, height: from.height } : size), close: () => {} }))
-  vi.stubGlobal('fetch', async (path: string) => path.startsWith('/media/') ? await slow(new Response(new Blob(['x']))) : Response.json({ models: [], active: {}, jobs: [] }))
+  // Plain text: the Response of Node.js 22 cannot read a Blob of jsdom
+  vi.stubGlobal('fetch', async (path: string) => path.startsWith('/media/') ? await slow(new Response('x')) : Response.json({ models: [], active: {}, jobs: [] }))
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () {
     if (!this.open) return
@@ -193,7 +194,7 @@ it('keeps its layers across a quit, and lets nothing take their place while they
   let down = false
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
     const name = path.split('/api/workspace/layers')[1]
-    if (path.startsWith('/media/')) return new Response(new Blob(['x']))
+    if (path.startsWith('/media/')) return new Response('x')
     if (name === undefined) return Response.json({ models: [], active: {}, jobs: [] })
     if (name && !name.startsWith('/kept')) return Response.json({}) // of the tests before
     calls.push((init.method ?? 'GET') + ' ' + name.replace(/[0-9a-f]{32}/, 'png'))

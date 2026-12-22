@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from studio_server import dictation, dictation_worker, helper_llamacpp, models, platform_support
+from studio_server import dictation, dictation_worker, helper_llamacpp, helper_worker, models, platform_support
 from studio_server.dictation import DIKTAT_MODEL_FOLDER, SubprocessWhisper, onnx_files, whisper_folder
 from studio_server.helper import HELPER_MODEL_FOLDER, HelperError, SubprocessHelper
 from studio_server.helper_llamacpp import LlamaCppHelper, create_helper_backend, helper_folder
@@ -76,6 +76,22 @@ def test_pipe_reader(reader_kind):
     assert pipe.read(None) == b"two"
     os.close(write)
     assert pipe.read(5) == b"" and pipe.read(0) == b""
+    os.close(read)
+
+
+def test_a_process_reads_its_input_only_while_it_waits_for_it():
+    """On Windows, loading numpy or sherpa-onnx would stand still while a thread reads the standard input."""
+    read, write = os.pipe()
+    with platform_support.simulate_os("windows"):
+        lines = helper_worker.LineReader(read)
+    os.write(write, b'{"cmd": "load"}\n')
+    assert lines.next(5) == {"cmd": "load"}
+    os.write(write, b'{"cmd": "quit"}\n')
+    time.sleep(0.1)
+    assert lines.pipe._chunks.empty()  # nobody asked yet
+    assert lines.next(5) == {"cmd": "quit"}
+    os.close(write)
+    assert lines.next(5) is None and lines.eof and lines.next(5) is None
     os.close(read)
 
 

@@ -301,7 +301,9 @@ def workspace_checks(vault, text, name, good, bad):
     def opens(where, password):
         point = modes.attach(where, password)
         mounted = modes.mounted(where)
-        return bool(mounted and mounted[1] == point and guard.encrypted_image(point)), mounted
+        # `encrypted_image` is the question of the server, which knows only the workspace and no copy
+        shown = guard.workspace_mount(point, modes.cipher(where)) and guard.encrypted_image(point) == (where == vault)
+        return bool(mounted and mounted[1] == point and shown), mounted
 
     def refuses():
         try:

@@ -530,7 +530,10 @@ async def test_a_drive_that_refuses_is_not_a_network_problem(settings, server, m
     mgr.download("tiny-gguf")
     await until(lambda: mgr.jobs["tiny-gguf"].state == "failed")
     error = mgr.jobs["tiny-gguf"].error
-    assert error["code"] == code and "OSError" not in error["message"] and len(tries) == len(set(tries))
+    assert error["code"] == code and "OSError" not in error["message"]
+    # Windows says the same while a virus scanner holds a file: only there Studio tries again
+    if number != errno.EACCES or not model_download.platform_support.IS_WINDOWS:
+        assert len(tries) == len(set(tries))
 
 
 async def test_a_file_held_for_a_moment_on_windows_does_not_end_the_download(settings, server, monkeypatch):

@@ -1,5 +1,7 @@
 """Unfinished layers of the image editor on the disk (layers.py)."""
 import io
+import os
+import time
 
 import pytest
 from PIL import Image
@@ -69,5 +71,7 @@ def test_layers_go_with_their_picture(client, settings, tmp_path):
     studio.images.delete(trashed)
     for path in settings.images_dir.glob(f"{gone}*"):
         path.unlink()
+    now = time.time_ns()+10**9  # the clock of Windows is too coarse to tell this from the lines above
+    os.utime(settings.images_dir, ns=(now, now))
     assert studio.prune_layers() == 1
     assert client.get(PATH).json()["names"] == sorted([kept, trashed, "workspace"])

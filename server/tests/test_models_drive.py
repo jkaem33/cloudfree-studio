@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -164,7 +165,15 @@ def test_the_chosen_dictation_and_knowledge_models_are_used_when_the_drive_is_ba
 
     def plug(there):
         away = mount / "away"
-        (away if there else mount / "models").rename(mount / "models" if there else away)
+        # Windows renames no folder while a background check reads a file in it
+        for left in range(100, -1, -1):
+            try:
+                (away if there else mount / "models").rename(mount / "models" if there else away)
+                break
+            except PermissionError:
+                if not left:
+                    raise
+                time.sleep(0.05)
         state["mounted"] = there
 
     plug(False)

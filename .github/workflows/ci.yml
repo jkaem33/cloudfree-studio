@@ -138,7 +138,7 @@ jobs:
       - name: Real server start, features and shutdown (tests/ci_smoke.py)
         run: uv run python tests/ci_smoke.py --port 8899 --home "$env:RUNNER_TEMP\smoke-home" --expect-os windows
       - name: Full suite
-        run: uv run pytest -q -rs
+        run: uv run pytest -q -rs --durations=15 -o faulthandler_timeout=300  # a test that hangs shows where
 
   web:
     name: Web (tsc, ESLint, Vitest, Build)

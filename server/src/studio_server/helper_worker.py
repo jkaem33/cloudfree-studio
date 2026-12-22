@@ -46,7 +46,7 @@ class LineReader:
     """JSON lines from a file descriptor, without Python's read buffer."""
 
     def __init__(self, fd: int) -> None:
-        self.pipe = PipeReader(fd)
+        self.pipe = PipeReader(fd, ahead=False)
         self.buf = b""
         self.eof = False
 

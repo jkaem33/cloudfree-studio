@@ -119,6 +119,13 @@ def test_an_untouched_file_is_read_once(vault, monkeypatch):
     first = len(read)
     enterprise.verify_folder(folder)
     assert first and len(read) == first
+    # Without a change time (some drives on Windows) nothing is taken on trust
+    with monkeypatch.context() as inner:
+        inner.setattr(enterprise.platform_support, "change_time", lambda path: None)
+        enterprise.verify_folder(folder)
+        enterprise.verify_folder(folder)
+    assert len(read) == 3 * first
+    enterprise.verify_folder(folder)
     # Same size and the old modification time: the change time still gives it away.
     file = folder / "config.json"
     info = file.stat()

@@ -499,8 +499,8 @@ def refuse(kind, key, entry=None, **details):
 
 def _identity(path):
     info = path.stat()
-    # The change time cannot be set back by a program, unlike the modification time.
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # Unlike the modification time, the change time also moves when a program sets the times back.
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, platform_support.change_time(path)
 
 
 def _unchanged(path, part):
@@ -508,7 +508,8 @@ def _unchanged(path, part):
     if path.is_symlink() or not path.is_file() or path.stat().st_size != part.size:
         return False
     before = _identity(path)
-    if _checked.get(path) == (before, part.sha256):
+    known = before[-1] is not None  # without the change time, read the file every time
+    if known and _checked.get(path) == (before, part.sha256):
         return True
     with path.open("rb") as stream:
         same = hashlib.file_digest(stream, "sha256").hexdigest() == part.sha256

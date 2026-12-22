@@ -357,7 +357,7 @@ class Fetcher:
             except (httpx.HTTPError, OSError, _RetryableStatus) as exc:
                 problem = drive_problem(exc) if isinstance(exc, OSError) else None
                 # On Windows, a virus scanner can hold the file for a moment: then try again like after a network error
-                held = problem == "not_writable" and platform_support.IS_WINDOWS
+                held = platform_support.IS_WINDOWS and isinstance(exc, OSError) and exc.errno == errno.EACCES
                 if problem and not held:
                     raise DownloadError(problem) from exc
                 if not isinstance(exc, _RetryableStatus):

@@ -449,7 +449,7 @@ def check_server(work):
         port = free.getsockname()[1]
     key, token = secrets.token_hex(32), secrets.token_hex(32)
     keep = {k: v for k, v in os.environ.items() if not k.startswith("STUDIO_")}
-    env = {**keep, "STUDIO_MODE": "offline", "STUDIO_PORT": str(port), "STUDIO_HOME": str(home), "STUDIO_STATIC_DIR": str(static),
+    env = {**keep, "STUDIO_UNIFIED": "1", "STUDIO_MODE": "offline", "STUDIO_PORT": str(port), "STUDIO_HOME": str(home), "STUDIO_STATIC_DIR": str(static),
            "STUDIO_ENTERPRISE_KEY": key, "STUDIO_SHUTDOWN_TOKEN": token, "STUDIO_POLICY_CHECKED": "forged"}
     command = [sys.executable, "-IB", str(SCRIPTS / "modes_windows.py"), "serve"]
     log = work / "server.txt"
@@ -509,8 +509,8 @@ def check_worker(work):
     found = json.loads(sink.data)
     print(json.dumps(found, indent=2), flush=True)
     check("worker: only the capability for the internet", found["token"][0] and found["token"][2] == [modes.INTERNET_CLIENT], found["token"])
-    check("worker: HTTPS with the certificates of Windows", found["verifies"] and found["cafile"] is None and found["certificates"] > 0,
-          f"{found['certificates']} certificates, {found['bundle']} in the package")
+    check("worker: HTTPS with the certificates that come with Studio", found["verifies"] and found["cafile"] == modes.ca_file()
+          and found["certificates"] == found["bundle"] > 0, f"{found['certificates']} certificates, {found['bundle']} in the package")
     check("worker: cannot read the data of Studio", str(found["read data"]).startswith("PermissionError"), found["read data"])
     check("worker: cannot reach this computer", found["local"] != 0 and found["lan"] != 0 and handler.seen == 0, [found["local"], found["lan"]])
     check_audit()
@@ -659,7 +659,8 @@ def check_workspace(work, required):
                               "[IO.Directory]::SetAccessControl($p, $s); $t; exit 0")
 
         mine, other = modes.host().user_sid(), "S-1-5-21-1-2-3-1001"
-        _, before = rewrite(f"$t.Replace('{mine}', '{other}')")
+        # Windows writes the built-in administrator as LA instead of its SID
+        _, before = rewrite(f"$t.Replace(';;;LA)', ';;;{mine})').Replace('{mine}', '{other}')")
         aces = modes.host().security(mount).aces
         check("workspace: the list names another account", other in {a.sid for a in aces} and mine not in {a.sid for a in aces}, before)
         check("workspace: with the list of another account it is refused", refuses(lambda: modes.ready(mount)), aces)

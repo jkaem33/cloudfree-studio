@@ -554,6 +554,9 @@ class Folders:
 
     def label(self, path: Path) -> str:
         """Name of a folder as Finder shows it."""
+        path = Path(path)
+        if not _within(path, self._root()):
+            return path.name or str(path)  # another drive: "D:\\" has no name
         shown = self.display(path)
         return shown.rsplit("/", 1)[-1] if shown != "~" else msg("wissen.home_folder")
 
