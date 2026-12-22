@@ -217,10 +217,11 @@ jobs:
           RECOMMENDS="$(dpkg-deb -f "$DEB" Recommends)"
           echo "Recommends: $RECOMMENDS"
           [[ "$RECOMMENDS" == *gocryptfs* ]]
-          dpkg-deb -c "$DEB" > "$RUNNER_TEMP/deb-files"
-          grep -F "/usr/share/cloudfree-studio/cloudfree-studio.apparmor" "$RUNNER_TEMP/deb-files"
-          grep -F "/usr/lib/Cloudfree Studio/Studio/runtime/bin/python3.13" "$RUNNER_TEMP/deb-files"
-          grep -F "/usr/lib/Cloudfree Studio/Studio/studio_modes.py" "$RUNNER_TEMP/deb-files"
+          dpkg-deb -c "$DEB" > "$RUNNER_TEMP/deb-files"   # Tauri writes the paths without a slash in front
+          head -n 5 "$RUNNER_TEMP/deb-files"
+          grep -F "usr/share/cloudfree-studio/cloudfree-studio.apparmor" "$RUNNER_TEMP/deb-files"
+          grep -F "usr/lib/Cloudfree Studio/Studio/runtime/bin/python3.13" "$RUNNER_TEMP/deb-files"
+          grep -F "usr/lib/Cloudfree Studio/Studio/studio_modes.py" "$RUNNER_TEMP/deb-files"
           cp "$DEB" "$RUNNER_TEMP/studio.deb"   # without the space in the name
           sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/studio.deb"
           if [ -e /etc/apparmor.d/abi/4.0 ]; then

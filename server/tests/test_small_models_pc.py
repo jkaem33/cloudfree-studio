@@ -359,7 +359,9 @@ def test_app_builds_the_backends_of_its_computer(settings, make_app, monkeypatch
     assert features["dictation"]["available"] is True
     for name in ("helper", "describe"):
         assert (features[name]["available"], features[name]["reason"]) == (False, "engine_missing")
-    install_fake(settings.engine_root)
+    fake = install_fake(settings.engine_root)
+    if sys.platform == "win32":  # the fake is a .cmd there; Studio looks for the program by its real name
+        fake.with_name("llama-server.exe").write_bytes(b"")
     features = studio.features_view()
     assert features["helper"]["available"] is features["describe"]["available"] is True
 

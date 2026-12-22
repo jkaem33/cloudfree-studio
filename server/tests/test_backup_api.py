@@ -47,11 +47,11 @@ def test_the_picker_shows_home_and_drives_but_no_hidden_or_own_folders(client, p
     assert view["places"][-1] == {"name": drive.name, "path": str(drive.resolve())}
     view = client.get(PATH + "/folders", params={"path": str(drive)}).json()
     assert [f["name"] for f in view["folders"]] == ["Photos"] and view["parent"] is None
-    for wrong in ("/etc", str(tmp_path / ".ssh"), str(tmp_path / "Backups/../.ssh"), str(client.app.state.studio.settings.home)):
+    for wrong in (str(tmp_path.parent), str(tmp_path / ".ssh"), str(tmp_path / "Backups/../.ssh"), str(client.app.state.studio.settings.home)):
         assert client.get(PATH + "/folders", params={"path": wrong}).status_code == 422, wrong
         assert client.post(PATH + "/create", json={"path": wrong}).status_code == 422, wrong
     link = tmp_path / "link"
-    link.symlink_to("/etc")
+    link.symlink_to(tmp_path.parent)
     assert client.get(PATH + "/folders", params={"path": str(link)}).status_code == 422
 
 

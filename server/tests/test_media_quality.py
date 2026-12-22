@@ -304,7 +304,8 @@ def fake_flux(client, monkeypatch, script):
     launch = asyncio.create_subprocess_exec
 
     async def dispatch(*args, **options):
-        return await launch(sys.executable, "-IB", "-c", script, **options)
+        # A Mac ends its lines with \n, also when this test runs on Windows
+        return await launch(sys.executable, "-IB", "-c", "import sys; sys.stdout.reconfigure(newline='\\n')\n"+script, **options)
     monkeypatch.setattr(workers.asyncio, "create_subprocess_exec", dispatch)
     return studio
 

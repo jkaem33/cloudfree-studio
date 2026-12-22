@@ -351,6 +351,7 @@ def test_resident_flux_movie_protocol_and_failure(client, monkeypatch, tmp_path,
     log = tmp_path/"calls.txt"
     fake = """
 import json,sys,shutil
+sys.stdout.reconfigure(newline='\\n')  # as on a Mac, also when this test runs on Windows
 req=json.loads(sys.stdin.buffer.readline())
 assert req['prompt']=='edit' and req['variant']=='flux2-klein-4b'
 for line in sys.stdin.buffer:

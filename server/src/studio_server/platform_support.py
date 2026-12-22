@@ -1662,7 +1662,7 @@ def kill_now(pid):
     """End one child process at once (a program that opened a connection to the outside)."""
     try:
         os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: SIGTERM ends it at once as well
-    except (ProcessLookupError, PermissionError):
+    except OSError:  # already gone (Windows has no error of its own for that), or not ours
         pass
 
 

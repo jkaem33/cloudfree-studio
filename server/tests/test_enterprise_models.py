@@ -203,9 +203,18 @@ async def test_a_program_with_a_foreign_connection_ends_at_once(monkeypatch):
             {"pid": child.pid, "protocol": "TCP"}, {"pid": os.getpid(), "protocol": "TCP"}]))
         monkeypatch.setattr(platform_support, "request_shutdown", lambda: True)
         await enterprise.monitor()
-        assert child.wait(5) < 0 and enterprise.stop_code == enterprise.STOP_NETWORK
+        assert child.wait(5) != 0 and enterprise.stop_code == enterprise.STOP_NETWORK
     finally:
         child.kill()
+
+
+@pytest.mark.parametrize("error", [ProcessLookupError(), PermissionError(), OSError(22, "The parameter is incorrect")])
+def test_a_program_that_is_gone_already_is_no_failure_of_the_monitor(monkeypatch, error):
+    def kill(pid, sig):
+        raise error  # Windows has no error of its own for a process that does not exist
+
+    monkeypatch.setattr(platform_support.os, "kill", kill)
+    platform_support.kill_now(42)
 
 
 def test_findings_survive_restart_and_new_file(tmp_path, monkeypatch):
