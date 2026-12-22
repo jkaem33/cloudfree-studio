@@ -17,9 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setenv("LANG", L10n.current == .de ? "de_DE.UTF-8" : "en_US.UTF-8", 0)
             let base = Bundle.main.resourceURL!.appending(path: "Studio")
             let python: String = base.appending(path: "runtime/bin/python3.13").path
-            // The types are written out: Xcode 16 does not find them alone
-            let supervisor: String = base.appending(path: "studio_modes.py").path
-            var argv: [UnsafeMutablePointer<CChar>?] = [python, "-IB", supervisor].map { strdup($0) }
+            let words: [String] = [python, "-IB", base.appending(path: "studio_modes.py").path]
+            // A loop: in one expression with `map`, Xcode 16 takes the words for C strings
+            var argv: [UnsafeMutablePointer<CChar>?] = []
+            for word in words { argv.append(strdup(word)) }
             argv.append(nil)
             execv(python, &argv)
             exit(1)
