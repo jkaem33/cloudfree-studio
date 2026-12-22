@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act as reactAct } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const computer = vi.hoisted(() => ({ status: {} as object }))
@@ -13,6 +13,12 @@ import { anyUnsaved, markUnsaved } from '../lib/unsaved'
 
 let host: HTMLElement
 let root: Root
+/** Like a person: goes on only when the editor has read its pictures. How many turns that takes depends on Node.js. */
+async function act(step: () => unknown) {
+  await reactAct(async () => { await step() })
+  do await reactAct(async () => { await new Promise(ok => setTimeout(ok)) })
+  while (host.querySelector('fieldset.layer-tools:disabled'))
+}
 let size = { width: 40, height: 30 }
 const outer = { close: vi.fn(), cancel: vi.fn() }
 
@@ -22,6 +28,7 @@ function Around({ draft = `picture-${picture}` }: { draft?: string }) {
   return <dialog onClose={outer.close} onCancel={outer.cancel}><LayerEditor key={draft} draft={draft} url="/media/one.png" /></dialog>
 }
 
+const slow = <T,>(value: T) => new Promise<T>(ok => setTimeout(ok, 20, value))
 beforeEach(async () => {
   picture++
   size = { width: 40, height: 30 }
@@ -32,7 +39,7 @@ beforeEach(async () => {
   HTMLCanvasElement.prototype.getContext = (() => context) as never
   vi.stubGlobal('createImageBitmap', async (from: { width?: number; height?: number }) =>
     ({ ...(from instanceof HTMLCanvasElement ? { width: from.width, height: from.height } : size), close: () => {} }))
-  vi.stubGlobal('fetch', async (path: string) => path.startsWith('/media/') ? new Response(new Blob(['x'])) : Response.json({ models: [], active: {}, jobs: [] }))
+  vi.stubGlobal('fetch', async (path: string) => path.startsWith('/media/') ? await slow(new Response(new Blob(['x']))) : Response.json({ models: [], active: {}, jobs: [] }))
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () {
     if (!this.open) return
@@ -46,7 +53,7 @@ beforeEach(async () => {
   await act(async () => host.querySelector('button')!.click())
 })
 afterEach(() => {
-  act(() => root.unmount())
+  reactAct(() => root.unmount())
   markUnsaved(`layers:picture-${picture}`, false)
   host.remove()
   vi.unstubAllGlobals()
@@ -218,7 +225,7 @@ it('keeps its layers across a quit, and lets nothing take their place while they
   // A new page: nothing is left in it
   vi.resetModules()
   const fresh = await import('./LayerEditor')
-  act(() => root.unmount())
+  reactAct(() => root.unmount())
   root = createRoot(host)
   const show = () => act(async () => root.render(<fresh.LayerEditor draft="kept" url="/media/one.png" />))
   await show()

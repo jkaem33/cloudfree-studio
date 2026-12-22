@@ -25,7 +25,7 @@ from studio_server import catalog, compatibility, hardware, hub, model_setup, mo
 from studio_server.workbench import Holder
 from test_models import _trash, linux_cpu, linux_nvidia, mac, make_catalog, make_manager, server, until, windows_amd  # noqa: F401
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("on_mac")]  # MLX and Draw Things
 SHA = "f" * 40
 
 

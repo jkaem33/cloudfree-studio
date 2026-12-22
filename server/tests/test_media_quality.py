@@ -21,6 +21,8 @@ from PIL import Image, ImageCms, ImageDraw
 
 from studio_server import creative, engine, film, films, guided, image_tools, lipsync, platform_support, temporal, workers
 
+pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
+
 FLUX = "flux2-klein-4b-mlx"
 LIP = "wav2lip-96"
 
@@ -1011,9 +1013,11 @@ def test_two_people_who_cross_never_swap_the_chosen_one():
 
 
 def test_a_converted_hdr_clip_is_named(client, monkeypatch, tmp_path):
+    import av
+    hevc = "hevc_videotoolbox" if "hevc_videotoolbox" in av.codecs_available else "libx265"
     fake_flux(client, monkeypatch, ECHO)
     for tags, hdr in (((9, 9, 18, 1), True), ((1, 1, 1, 1), None)):
-        source = write_clip(tmp_path/"clip.mp4", [scene((192, 128))]*3, codec="hevc_videotoolbox", tags=tags)
+        source = write_clip(tmp_path/"clip.mp4", [scene((192, 128))]*3, codec=hevc, tags=tags)
         response = client.post(guided.ENDPOINT, content=body_bytes(source.read_bytes(), model=FLUX, kind="video"),
                                headers={"accept": creative.STREAM})
         result = json.loads(next(line for line in response.content.splitlines() if b'"frames"' in line))

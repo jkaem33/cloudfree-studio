@@ -55,6 +55,8 @@ it('writes and reads SRT and WebVTT',()=>{
   expect(readSubtitles(subtitles(cues))).toEqual(cues)
   expect(readSubtitles('WEBVTT\n\nNOTE no caption\n\n00:01.000 --> 00:02.000 align:start\nshort')).toEqual([{from:1,to:2,text:'short'}])
   expect(readSubtitles('no captions')).toEqual([])
+  expect(readSubtitles('00:01.000 --> 00:02.000\n<v.loud Ann>a <b>b</b> <00:01.500><c.red>c</c> <font color="#fff">d</font> 1 < 2 > 0 <<i>e</i>>')[0].text)
+    .toBe('a b c d 1 < 2 > 0 <e>')
 })
 it('breaks a long caption into lines that fit',()=>{
   const lines=wrapText('a sentence that is far too long for a narrow picture',20,line=>line.length)

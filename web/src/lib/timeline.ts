@@ -98,6 +98,8 @@ export function subRip(cues:Cue[]) {
   const time=(s:number)=>timestamp(s).replace('.',',')
   return cues.map((c,i)=>`${i+1}\n${time(c.from)} --> ${time(c.to)}\n${c.text.trim().replace(/\s*\n\s*/g,'\n')}\n`).join('\n')
 }
+// The tags of WebVTT and SubRip and the times inside a cue. Any other "<" belongs to the text.
+const MARKUP=/<(?:\/?(?:[bicuv]|lang|ruby|rt|font)(?:[\s.][^<>\n]*)?|\d[\d:.]*)>/gi
 /** WebVTT and SubRip files. Everything that is not a time line with text below it is skipped. */
 export function readSubtitles(file:string):Cue[] {
   const seconds=(text:string)=>text.replace(',','.').split(':').reduce((sum,part)=>sum*60+Number(part),0)
@@ -105,7 +107,7 @@ export function readSubtitles(file:string):Cue[] {
     const lines=block.split('\n')
     const at=lines.findIndex(line=>line.includes('-->'))
     const times=lines[at]?.match(/((?:\d+:)?\d+:\d+[.,]\d+)\s*-->\s*((?:\d+:)?\d+:\d+[.,]\d+)/)
-    const text=lines.slice(at+1).join('\n').replace(/<[^>\n]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim()
+    const text=lines.slice(at+1).join('\n').replace(MARKUP,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim()
     return times && text && seconds(times[2])>seconds(times[1]) ? [{from:seconds(times[1]),to:seconds(times[2]),text:text.slice(0,4000)}] : []
   })
 }

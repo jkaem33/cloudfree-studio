@@ -16,6 +16,8 @@ from PIL import Image
 
 from studio_server import audio_tools, catalog, compatibility, guided, lipsync, native_media, resident_worker, song_worker
 
+pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
+
 ACE = "ace-step-1.5-turbo"
 LIP = "wav2lip-96"
 SR = "realesrgan"
@@ -161,6 +163,7 @@ def test_external_voice_and_size_limits(tmp_path):
 def test_native_clip_and_replacement_audio(client, monkeypatch, tmp_path, lip):
     import av
     import hashlib
+    monkeypatch.setattr(lipsync.platform_support, "IS_MACOS", True)  # the face detector of the system
     studio = client.app.state.studio
     m = studio.models
     eid = LIP if lip else SR

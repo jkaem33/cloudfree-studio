@@ -8,6 +8,8 @@ from PIL import Image
 
 from studio_server import creative, engine
 
+pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
+
 
 def test_wan_visible_after_verification_and_consent(client, monkeypatch):
     monkeypatch.setattr(creative.platform_support, "IS_MACOS", True)

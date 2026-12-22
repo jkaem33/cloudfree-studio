@@ -245,8 +245,11 @@ def test_streamed_clip_reports_steps_and_an_estimate(pc):
     install(WAN)
     configure(fake, step_delay=.15)  # longer than the two seconds between two lines
     result = client.post(creative.ENDPOINT, json=order(client, WAN, frames=33), headers={"Accept": creative.STREAM})
-    lines = result.content.split(b"\n")
-    notes = [json.loads(line) for line in lines if line.startswith(b"{")]
+    notes = []
+    for line in result.content.split(b"\n"):  # one note per line; after the one with the size comes the file itself
+        notes.append(json.loads(line))
+        if "size" in notes[-1]:
+            break
     assert notes[-1]["media"] == "video/mp4" and notes[-1]["frames"] == 33
     # 33 of 17 frames, 832 x 512, on the processor
     assert round(studio.engine.shot_seconds(studio.models.cat.get(WAN)) * 33 / 17) in {note.get("estimate") for note in notes}

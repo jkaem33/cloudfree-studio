@@ -16,8 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Started from the Finder there is no LANG; the supervisor needs it for its last-resort message.
             setenv("LANG", L10n.current == .de ? "de_DE.UTF-8" : "en_US.UTF-8", 0)
             let base = Bundle.main.resourceURL!.appending(path: "Studio")
-            let python = base.appending(path: "runtime/bin/python3.13").path
-            var argv = [python, "-IB", base.appending(path: "studio_modes.py").path].map { strdup($0) }
+            let python: String = base.appending(path: "runtime/bin/python3.13").path
+            // The types are written out: Xcode 16 does not find them alone
+            let supervisor: String = base.appending(path: "studio_modes.py").path
+            var argv: [UnsafeMutablePointer<CChar>?] = [python, "-IB", supervisor].map { strdup($0) }
             argv.append(nil)
             execv(python, &argv)
             exit(1)

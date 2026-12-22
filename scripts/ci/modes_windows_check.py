@@ -35,7 +35,9 @@ import modes_windows as modes  # noqa: E402
 
 guard = modes.guard
 ME = str(Path(__file__).resolve())
-PUBLIC = "github.com"  # only its name and a TCP connection, from outside the container, to show that the probes mean something
+# Only from outside the container, to show that the probes mean something: a name with a TCP connection, and a resolver
+# that answers a question over UDP.
+PUBLIC, RESOLVER = "github.com", "8.8.8.8"
 RESULTS, MISSING = [], []
 
 
@@ -110,6 +112,15 @@ def send(family, kind, target, port):
             probe.send(b"x")
 
 
+def ask(target, port=53):
+    """Asks a name server for a name over UDP and returns the number of bytes in its answer."""
+    question = b"\x12\x34\x01\x00\x00\x01" + b"\0" * 6 + b"\x06github\x03com\0" + b"\0\x01\0\x01"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.settimeout(4)
+        probe.sendto(question, (target, port))
+        return len(probe.recvfrom(2000)[0])
+
+
 def program(command):
     """Exit code of a program started in here. It inherits the lock."""
     return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -125,6 +136,15 @@ def commands(url):
             "powershell": [shell, "-NoProfile", "-NonInteractive", "-Command", fetch]}
 
 
+def refuses(function):
+    """True if `function` ends with a PermissionError. Its answer is not passed on."""
+    try:
+        function()
+        return False
+    except PermissionError:
+        return True
+
+
 def try_(function):
     try:
         return function()
@@ -138,12 +158,15 @@ def probe():
     modes.use_folder(given["temp"])
     api, found = guard.win32(), {}
     found["token"] = api.token()
+    found["nul before"] = try_(lambda: program([sys.executable, "-I", "-c", ""]))
+    guard.null_device()
     tcp, udp = socket.SOCK_STREAM, socket.SOCK_DGRAM
     places = {"IPv4": (socket.AF_INET, "192.0.2.1", 443), "IPv6": (socket.AF_INET6, "2001:db8::1", 443),
               "public": (socket.AF_INET, given["public"], 443), "own LAN address": (socket.AF_INET, given["lan"], given["port"]),
               "127.0.0.1 outside": (socket.AF_INET, "127.0.0.1", given["port"])}
     found["send"] = {f"{name} {word}": code_of(lambda f=family, k=kind, t=target, p=port: send(f, k, t, p))
                      for name, (family, target, port) in places.items() for word, kind in (("TCP", tcp), ("UDP", udp))}
+    found["answer over UDP"] = try_(lambda: ask(RESOLVER))
     found["dns"] = {name: code_of(lambda n=name: socket.getaddrinfo(n, 443)) for name in (PUBLIC, "www.python.org")}
     found["programs"] = {f"{name} {where}": try_(lambda c=command: program(c)) for where, host in (("LAN", given["lan"]), ("local", "127.0.0.1"))
                          for name, command in commands(f"http://{host}:{given['port']}/").items()}
@@ -157,11 +180,17 @@ def probe():
             with socket.create_connection(("127.0.0.1", port), timeout=8) as client:
                 return client.recv(2).decode()
         found["other process"] = try_(talk)
-        found["sockets"] = try_(lambda: guard.sockets(os.getpid()))
+        found["sockets"] = try_(guard.sockets)
         found["process list"] = try_(lambda: len(api.processes()))
         found["job list"] = try_(lambda: len(api.job_processes()))
         child.kill()
     found["check_sandbox"] = try_(guard.check_sandbox)
+
+    # A program of the server that starts others itself (`compatibility.smoke`) gets `nul` as its stream for errors
+    nested = ("import os, subprocess, sys\nsys.path.insert(0, sys.argv[1])\nimport modes_windows as m\nm.guard.null_device(2)\n"
+              "sys.exit(subprocess.run([sys.executable, '-I', '-c', 'import sys; sys.stdin.read(); print(1); sys.exit(7)'], "
+              "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode)")
+    found["nested nul"] = try_(lambda: program([sys.executable, "-IB", "-c", nested, str(SCRIPTS)]))
 
     # What the server needs besides the network
     import asyncio
@@ -220,7 +249,8 @@ def worker():
 def start(part, given, sid):
     nothing = os.open(os.devnull, os.O_RDONLY)
     try:
-        env = {**os.environ, "CHECK": json.dumps(given), "STUDIO_OUTSIDE_PORT": str(given.get("port", ""))}
+        env = {**os.environ, "CHECK": json.dumps(given), "STUDIO_OUTSIDE_PORT": str(given.get("port", "")),
+               "STUDIO_LOOK": given.get("look", "")}
         return modes.host().start([sys.executable, "-IB", ME, "--part", part], env, SCRIPTS, sid, [], nothing, 1, 2)
     finally:
         os.close(nothing)
@@ -237,21 +267,27 @@ def check_lock(work, box, sid):
     server, port, handler = web("0.0.0.0")
     lan, public = lan_address(), socket.getaddrinfo(PUBLIC, 443, socket.AF_INET)[0][4][0]
     private = work / "private.txt"
-    private.write_text("secret")
+    private.write_text("only for this user")
     answer = box / "answer.json"
     # From outside everything works. Without this, a refusal inside would prove nothing.
     check("outside: public address", code_of(lambda: send(socket.AF_INET, socket.SOCK_STREAM, public, 443)) == 0, public)
     for name, command in commands(f"http://{lan}:{port}/").items():
         attempt(f"outside: {name}", lambda c=command: ((code := program(c)) == 0, code))
-    datagrams = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    datagrams.bind(("0.0.0.0", port))
-    datagrams.settimeout(2)
+    resolver = try_(lambda: ask(RESOLVER))
+    if type(resolver) is not int:
+        missing("an answer over UDP from a public address", f"this network does not let it through even outside: {resolver}")
+    mailboxes = []
+    for address in (lan, "127.0.0.1"):
+        mailboxes.append(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        mailboxes[-1].bind((address, port))
+        mailboxes[-1].settimeout(1)
 
     def arrived():
         count = 0
-        with contextlib.suppress(TimeoutError):
-            while datagrams.recv(10):
-                count += 1
+        for mailbox in mailboxes:
+            with contextlib.suppress(TimeoutError):
+                while mailbox.recv(10):
+                    count += 1
         return count
 
     for target in (lan, "127.0.0.1"):
@@ -259,11 +295,15 @@ def check_lock(work, box, sid):
     before = handler.seen
     check("outside: own addresses", before == 3 and (count := arrived()) == 2, f"{lan}, {before} requests, {count} datagrams")
 
-    child = start("probe", dict(temp=str(box), lan=lan, port=port, public=public, private=str(private), answer=str(answer)), sid)
+    questions = modes.Listener(sid)
+    child = start("probe", dict(temp=str(box), lan=lan, port=port, public=public, private=str(private), answer=str(answer),
+                                look=questions.address), sid)
+    modes.answer(questions, child)
     try:
         code = child.wait(400)
     finally:
         child.close()
+        questions.close()
     check("a program runs in the container", code == 0 and answer.is_file(), code)
     if not answer.is_file():
         return
@@ -271,11 +311,12 @@ def check_lock(work, box, sid):
     print(json.dumps(found, indent=2), flush=True)
     check("inside: container without capabilities", found["token"] == [True, sid, []], found["token"])
     for name, code in found["send"].items():
-        # Windows refuses at once, or drops what goes to this computer without a word. `send` does not notice that with
-        # UDP, so for UDP to this computer only the count of what arrived says something.
-        local = "LAN" in name or "127.0.0.1" in name
-        if local and name.endswith("UDP"):
+        # Windows refuses TCP at once, or drops what goes to this computer without a word. It always drops UDP without a
+        # word, and `send` reports success. So for UDP only what arrived and what was answered says something, see below.
+        if name.endswith("UDP"):
+            print(f"      send reports for {name}: {code}")
             continue
+        local = "LAN" in name or "127.0.0.1" in name
         good = code == guard.WSAEACCES or local and code == "timeout" or "IPv6" in name and code in guard.NO_NETWORK
         check(f"inside: no {name}", good, code)
     for name, code in found["dns"].items():
@@ -284,7 +325,13 @@ def check_lock(work, box, sid):
         check(f"inside: no connection by {name}", type(code) is int and code != 0, code)
     count = arrived()
     check("nothing arrived from inside, TCP or UDP", handler.seen == before and not count, [handler.seen - before, count])
-    datagrams.close()
+    for mailbox in mailboxes:
+        mailbox.close()
+    if type(resolver) is int:
+        check("inside: no answer over UDP from a public address, outside there is one", type(found["answer over UDP"]) is not int,
+              f"outside {resolver} bytes, inside {found['answer over UDP']}")
+    print(f"      nul before the change: {found['nul before']}")
+    check("inside: a program started by a program can use nul", found["nested nul"] == 7, found["nested nul"])
     check("inside: own loopback", found["own loopback"] is None, found["own loopback"])
     check("inside: loopback to another process of the container", found["other process"] == "hi", found["other process"])
     check("inside: check_sandbox", found["check_sandbox"] is None, found["check_sandbox"])
@@ -466,11 +513,30 @@ def check_worker(work):
           f"{found['certificates']} certificates, {found['bundle']} in the package")
     check("worker: cannot read the data of Studio", str(found["read data"]).startswith("PermissionError"), found["read data"])
     check("worker: cannot reach this computer", found["local"] != 0 and found["lan"] != 0 and handler.seen == 0, [found["local"], found["lan"]])
+    check_audit()
     threading.Timer(1, stop.set).start()
     begin = time.monotonic()
     code = modes.run_worker([sys.executable, "-ISB", "-c", "import time; time.sleep(60)"], {"PATH": os.defpath}, Sink(), b"{}", stop)
     check("worker: is stopped", code == 1 and time.monotonic() - begin < 30, f"{time.monotonic() - begin:.1f} s")
     server.shutdown()
+
+
+def check_audit():
+    """The look at the connections finds one that leaves this computer. Only the container for downloads can have one."""
+    public = socket.getaddrinfo(PUBLIC, 443, socket.AF_INET)[0][4][0]
+    line = f"import socket, time; s = socket.create_connection(('{public}', 443), 20); print('open', flush=True); time.sleep(60)"
+    (take, give), nothing = os.pipe(), os.open(os.devnull, os.O_RDONLY)
+    child = modes.host().start([sys.executable, "-ISB", "-c", line], modes.system_environment(), SCRIPTS, modes.container("worker"),
+                               [modes.INTERNET_CLIENT], nothing, give, 2)
+    try:
+        os.close(give)
+        check("audit: a connection to the outside is open", os.read(take, 100).strip() == b"open")
+        count, found = modes.connections(child)
+        check("audit: it is found", count >= 1 and {"pid": child.pid, "protocol": "TCP"} in found, [count, found])
+    finally:
+        child.close()
+        os.close(take)
+        os.close(nothing)
 
 
 def check_guardian(work):
@@ -500,8 +566,9 @@ def check_guardian(work):
 def check_files(work):
     system = Path(modes.host().system("drivers")) / "etc/hosts"
     attempt("trusted: a file of Windows", lambda: (modes.trusted(system) is True, system))
-    attempt("trusted: a missing file", lambda: (modes.trusted(work / "none") is False, ""))
-    check("trusted: a file of this user", str(try_(lambda: modes.trusted(work / "private.txt"))).startswith("PermissionError"))
+    attempt("trusted: a missing file", lambda: (modes.trusted(system.with_name("none")) is False, ""))
+    for name in ("private.txt", "none"):  # also a missing one: this user could put it there
+        check(f"trusted: not in a folder of this user ({name})", refuses(lambda n=name: modes.trusted(work / n)))
     own = work / "own"
     attempt("folder for one user", lambda: (modes.secure_folder(own) is None and modes.secure_folder(own) is None, modes.host().security(own).aces))
     with modes.lock(work / ".lock"):
@@ -577,7 +644,7 @@ def check_workspace(work, required):
         check("workspace: attached and locked", state["ok"] and state["lock"] == "Locked", state)
         mount = modes.host().drive(state["letter"])
         check("workspace: not readable while locked", not modes.host().readable(mount))
-        check("workspace: serve refuses it while locked", str(try_(lambda: modes.ready(mount))).startswith("PermissionError"))
+        check("workspace: serve refuses it while locked", refuses(lambda: modes.ready(mount)))
         code, output = powershell(f"$s = New-Object Security.SecureString; foreach ($c in '{secret}'.ToCharArray()) {{ $s.AppendChar($c) }}; "
                                   f"Unlock-BitLocker -MountPoint '{state['letter']}:' -Password $s | Out-Null; exit 0")
         now = modes.task(image, "Attach")
@@ -585,14 +652,21 @@ def check_workspace(work, required):
         attempt("workspace: open only to this user, SYSTEM and the container", lambda: (modes.ready(mount) is None, output))
         (mount / "old.txt").write_text("x")
         # As after a restore on another computer: the list names somebody else. The task must leave that as it is.
-        subprocess.run([modes.host().system("icacls.exe"), str(mount), "/grant", "*S-1-5-21-1-2-3-1001:(OI)(CI)F",
-                        "/remove:g", f"*{modes.host().user_sid()}"], capture_output=True)
-        check("workspace: with the list of another account it is refused", str(try_(lambda: modes.ready(mount))).startswith("PermissionError"))
+        # Not with icacls: it refuses a SID that no account on this computer has.
+        def rewrite(change):
+            return powershell(f"$p = '{mount}'; $s = [IO.Directory]::GetAccessControl($p); "
+                              f"$t = $s.GetSecurityDescriptorSddlForm('Access'); $s.SetSecurityDescriptorSddlForm({change}, 'Access'); "
+                              "[IO.Directory]::SetAccessControl($p, $s); $t; exit 0")
+
+        mine, other = modes.host().user_sid(), "S-1-5-21-1-2-3-1001"
+        _, before = rewrite(f"$t.Replace('{mine}', '{other}')")
+        aces = modes.host().security(mount).aces
+        check("workspace: the list names another account", other in {a.sid for a in aces} and mine not in {a.sid for a in aces}, before)
+        check("workspace: with the list of another account it is refused", refuses(lambda: modes.ready(mount)), aces)
         modes.task(image, "Attach")
-        check("workspace: the task gives no rights away", str(try_(lambda: modes.ready(mount))).startswith("PermissionError"))
-        subprocess.run([modes.host().system("icacls.exe"), str(mount), "/grant", f"*{modes.host().user_sid()}:(OI)(CI)F",
-                        "/remove:g", "*S-1-5-21-1-2-3-1001"], capture_output=True)
-        attempt("workspace: open to this user again", lambda: (modes.ready(mount) is None, ""))
+        check("workspace: the task gives no rights away", refuses(lambda: modes.ready(mount)), modes.host().security(mount).aces)
+        _, output = rewrite(f"$t.Replace('{other}', '{mine}')")
+        attempt("workspace: open to this user again", lambda: (modes.ready(mount) is None, output))
         modes.allow(mount, modes.container("enterprise"), modes.MODIFY, whole_drive=True)
         file = mount / "open.txt"
         with file.open("w") as stream:

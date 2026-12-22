@@ -6,6 +6,7 @@ import importlib.util
 from functools import lru_cache
 import hashlib
 import json
+import os
 import struct
 import sys
 import tempfile
@@ -347,6 +348,10 @@ def smoke():
     role, fmt, root, engine, work, *files = sys.argv[1:]
     # llama-server stays in the process group of this check, so that run_probe ends both at once
     platform_support.popen_group_kwargs = platform_support.no_window_kwargs
+    if platform_support.IS_WINDOWS and os.environ.get("STUDIO_MODE") in ("offline", "enterprise"):
+        from . import guard_windows
+        guard_windows.open_new_folders()
+        guard_windows.null_device(2)  # run_probe sends the errors there
     settings = SimpleNamespace(model_dir=Path(root), engine_root=Path(engine), work_dir=Path(work))
     if role in ("chat", "helper", "embedding"):
         if role == "embedding":

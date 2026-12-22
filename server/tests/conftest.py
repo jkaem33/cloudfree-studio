@@ -381,6 +381,28 @@ def quiet_betrieb(home: Path, **kw: Any) -> Betrieb:
 
 
 @pytest.fixture
+def on_mac(monkeypatch):
+    """A Mac with Apple silicon, on every system: for tests of what only a Mac uses (MLX, Draw Things).
+
+    The programs are fakes anyway. The hardware encoder of macOS is the one thing they really use,
+    so elsewhere the film is written with x264.
+    """
+    import av
+
+    from studio_server import enterprise, hardware, models, platform_support
+
+    monkeypatch.setattr(platform_support, "apple_silicon", lambda: True)
+    monkeypatch.setattr(models, "local_platform", lambda: "macos-arm64")
+    monkeypatch.setattr(enterprise, "_platform", lambda: "macos-arm64")
+    if hardware.detect().os != "macos":
+        monkeypatch.setattr(hardware, "_cache", hardware.Hardware(
+            os="macos", os_version="15.0", arch="arm64", cpu="Apple M", cpu_cores=10, ram_bytes=32 * 1024**3,
+            apple_silicon=True, unified_memory=True, gpus=[hardware.Gpu(name="Apple M", vendor="apple", metal="metal4")]))
+    if "h264_videotoolbox" not in av.codecs_available:
+        monkeypatch.setattr(platform_support, "h264_encoder", lambda: ("libx264", {"preset": "veryfast"}))
+
+
+@pytest.fixture
 def make_app(settings, fake_llm, fake_engine):
     def factory(**kwargs):
         kwargs.setdefault("retry_seconds", 0.05)

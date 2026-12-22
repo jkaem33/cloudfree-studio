@@ -10,6 +10,7 @@ Exit code 0 only if every check ran and passed. A check that could not run count
 """
 
 import argparse
+import contextlib
 import errno
 import json
 import os
@@ -337,9 +338,11 @@ def workspace_checks(vault, text, name, good, bad):
     attempt("a wrong passphrase is refused and told apart", refuses)
     attempt("open again", lambda: opens(vault, good))
     attempt("the content is still there", lambda: ((point / name).read_text() == text, ""))
-    with (point / name).open() as stream:
-        attempt("close by force under an open file", lambda: (modes.detach(vault, force=True) and not modes.keepers(vault), ""))
-        attempt("the open file cannot be read any more", lambda: unreadable_stream(stream))
+    stream = (point / name).open()
+    attempt("close by force under an open file", lambda: (modes.detach(vault, force=True) and not modes.keepers(vault), ""))
+    attempt("the open file cannot be read any more", lambda: unreadable_stream(stream))
+    with contextlib.suppress(OSError):  # the kernel says so even for closing: the folder behind the file is gone
+        stream.close()
     attempt("the guardian closes it after the supervisor was killed", lambda: guardian(vault, point, good))
     backup = vault.with_name("Backup" + modes.BACKUP_SUFFIX)
     time.sleep(1.1)

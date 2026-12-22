@@ -494,6 +494,13 @@ class Host(guard.Win32):
         kernel, sids, streams = self.kernel32, [], [msvcrt.get_osfhandle(fd) for fd in (stdin, stdout, stderr)]
         job = info = attributes = None
         with contextlib.ExitStack() as cleanup:
+            nothing = os.open(os.devnull, os.O_RDWR)  # see `guard_windows.null_device`
+            cleanup.callback(os.close, nothing)
+            inherited = {*streams, msvcrt.get_osfhandle(nothing)}
+            # Without these Windows starts nothing in a container (error 203). It puts its own values there.
+            local = self.known_folder(LOCAL_APP_DATA)
+            env = {"LOCALAPPDATA": str(local), "TEMP": str(local / "Temp"), "TMP": str(local / "Temp"), **env,
+                   "STUDIO_NOTHING": str(msvcrt.get_osfhandle(nothing))}
             job = self.check("CreateJobObject", kernel.CreateJobObjectW(None, None))
             keep = cleanup.enter_context(contextlib.ExitStack())  # undone unless everything worked
             keep.callback(kernel.CloseHandle, job)
@@ -508,11 +515,11 @@ class Host(guard.Win32):
                 groups[number] = guard.SID_AND_ATTRIBUTES(sid, SE_GROUP_ENABLED)
             security = SECURITY_CAPABILITIES(sids[0], groups if capabilities else None, len(capabilities), 0)
 
-            for handle in set(streams):
+            for handle in inherited:
                 before = os.get_handle_inheritable(handle)
                 os.set_handle_inheritable(handle, True)
                 cleanup.callback(os.set_handle_inheritable, handle, before)
-            handles = (HANDLE * len(set(streams)))(*set(streams))  # Windows refuses a list that names one twice
+            handles = (HANDLE * len(inherited))(*inherited)  # a set: Windows refuses a list that names one twice
 
             size = SIZE_T()
             kernel.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
@@ -1602,6 +1609,28 @@ def signed(code):
     return code - (1 << 32) if code >= 1 << 31 else code
 
 
+def connections(child):
+    """(number of its processes, their connections that leave this computer), as the server asks for it every two seconds."""
+    ids = set(host().job_processes(child.job))  # also finds a program whose parent has ended
+    return len(ids), [{"pid": s.pid, "protocol": s.protocol} for s in host().connections() if s.pid in ids and guard.leaves(s)]
+
+
+def answer(listener, child):
+    """Tell the server in the container what only the outside can see. If this ends, the server notices and stops."""
+    def work():
+        while True:
+            try:
+                pipe = listener.accept()
+            except Exception:  # noqa: BLE001 - closed, or broken: the server gets no answer and ends (exit code 77)
+                return
+            with pipe, contextlib.suppress(OSError, RuntimeError):
+                pipe.settimeout(5)
+                pipe.sendall(json.dumps(connections(child)).encode() + b"\n")
+                pipe.recv(1)  # until the other side has read it: closing a pipe drops what is still in it
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def loopback_listener(port):
     sock = socket.socket()
     try:
@@ -1651,9 +1680,10 @@ def run_server(python=None):
         probe = cleanup.enter_context(loopback_listener(0))
         with socket.create_connection(probe.getsockname(), timeout=5):
             pass
-        listener = Listener(sid)
+        listener, questions = Listener(sid), Listener(sid)
         cleanup.callback(listener.close)
-        env.update(STUDIO_POLICY_CHECKED="1", STUDIO_OUTSIDE_PORT=str(probe.getsockname()[1]),
+        cleanup.callback(questions.close)
+        env.update(STUDIO_POLICY_CHECKED="1", STUDIO_LOOK=questions.address, STUDIO_OUTSIDE_PORT=str(probe.getsockname()[1]),
                    STUDIO_INSIDE=json.dumps({"pipe": listener.address, "temp": str(temp)}))
         if mode == "enterprise":
             env["STUDIO_VAULT_CHECKED"] = str(home)
@@ -1669,6 +1699,7 @@ def run_server(python=None):
         command = [python or sys.executable, "-IB", str(BASE / "modes_windows.py"), "inside"]
         child = host().start(command, env, BASE, sid, [], empty, *outputs)
         cleanup.callback(child.close)
+        answer(questions, child)
         relay = Outside(window, listener)
         while (code := child.wait(0.5)) is None:
             if relay.failed:
@@ -1731,6 +1762,7 @@ def inside():
         use_folder(settings["temp"])
         guard.check_sandbox()
         guard.open_new_folders()
+        guard.null_device()
         import asyncio.windows_utils as pipes
 
         pipes._winapi = LocalPipes(pipes._winapi)

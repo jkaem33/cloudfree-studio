@@ -199,12 +199,18 @@ Studio starts no weaker mode by itself: if a lock cannot be made or checked, not
 - **Enterprise on Linux:** the packages `gocryptfs` and `fuse3`, and `pkexec` for the approval.
 - `biometrics` in the policy has no effect: neither system offers this check to Studio. Enterprise does not start and says so instead of ignoring the rule.
 
+### How the locks are checked
+
+- **At every start, on both:** the server tries to leave the lock and refuses to run if it can. On Windows it checks that its AppContainer has no right to use a network and that Windows refuses TCP connections over IPv4 and IPv6. It cannot check UDP this way, because Windows drops UDP without an error.
+- **While Studio runs, on both:** the check every two seconds looks for connections to outside, as on a Mac. On Windows the starting program does this from outside the AppContainer, because Windows shows the list of connections to no program inside one.
+- **For every change to Studio:** GitHub Actions tries the locks on Windows Server and Ubuntu, with UDP, name resolution, `curl` and PowerShell, and creates, unlocks and closes an encrypted workspace. These are virtual machines without a graphics card. Nobody has tried the modes on a normal PC yet, with the dialogs of Windows or a desktop session of Linux.
+
 ### What is different, and what is not covered
 
 - **Both:** while the workspace is open, every program of the same user account can read it, as on a Mac.
 - **Both:** the screenshots, clipboard and backup tools of the system are not Studio's to control.
 - **Windows:** the window (WebView2) is outside the AppContainer. It is kept offline by the proxy setting, the rules of the page and a block of every address except Studio's own, not by the lock itself. Microsoft's WebView2 Runtime updates itself through a service of its own.
-- **Windows:** when you sign out, Windows ends Studio at once. A task of the system then ejects the drive. This, too, is not yet tested on a real computer; to be sure, quit Studio before you sign out.
+- **Windows:** when you sign out, Windows ends Studio at once. A task of the system then ejects the drive. The test checks that this task is set up, not a real sign-out; to be sure, quit Studio before you sign out.
 - **Windows:** Studio opens a workspace, and so a backup of it, only under the Windows account that created it. On another computer this works with the same company account (domain or Entra ID), not with a new local account, even if it has the same name. An administrator can still unlock the file in Windows with its passphrase and copy the data.
 - **Windows:** in Offline, folders outside the Studio folder (for example added knowledge folders) cannot be read, and a link inside the Studio folder stops the start with a message.
 - **Windows:** whether a graphics card works inside the AppContainer is not known yet. If it does not, chat runs on the processor.

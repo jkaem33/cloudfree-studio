@@ -1,7 +1,7 @@
 """Windows: the server's side of the Offline and Enterprise modes, inside the AppContainer.
 
 `scripts/modes_windows.py` starts the server in an AppContainer without any network capability. This module proves
-at each start that the lock really holds, looks at the connections of Studio's processes, and talks to the
+at each start that the lock really holds, asks outside for the connections of Studio's processes, and talks to the
 supervisor over a named pipe. It also holds the thin Windows layer both sides share.
 
 What Windows allows inside, and where that is written down:
@@ -11,6 +11,8 @@ What Windows allows inside, and where that is written down:
 - Two processes with the *same* package SID may talk over 127.0.0.1 without an exemption. A connection between the
   container and any other program of this computer is dropped, in both directions. (James Forshaw, "Understanding
   Network Access in Windows AppContainers", Project Zero, 2021: filters IsAppContainerLoopback and AppContainerLoopback.)
+- UDP is dropped without an error, so this module cannot ask about it. Both protocols need the same missing capability;
+  `scripts/ci/modes_windows_check.py` proves on a real Windows that no datagram leaves and that no answer comes.
 - An object is open to the container only if its access list names the user *and* the container.
   (Microsoft, "Implementing an AppContainer")
 
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import ctypes
 import ipaddress
+import json
 import os
 import socket
 import struct
@@ -394,14 +397,16 @@ PROBES = [(socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")]  # ad
 _proved = False
 
 
-def refused(family: int, kind: int, target: str, seconds: float = 3) -> bool:
-    """True if Windows itself refused to send to `target`, False if there is no such network at all. Else RuntimeError."""
+def refused(family: int, target: str, seconds: float = 3) -> bool:
+    """True if Windows itself refused a connection to `target`, False if there is no such network at all. Else RuntimeError.
+
+    Only TCP can be asked this way. Windows drops UDP of the container without a word: `send` reports success and
+    nothing leaves (`scripts/ci/modes_windows_check.py` proves that with a question that gets no answer).
+    """
     try:
-        with socket.socket(family, kind) as probe:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
             probe.settimeout(seconds)
             probe.connect((target, 443))
-            if kind == socket.SOCK_DGRAM:  # Windows decides about UDP only when the first datagram leaves
-                probe.send(b"\0")
     except OSError as exc:
         code = getattr(exc, "winerror", None) or exc.errno
         if code == WSAEACCES:
@@ -447,7 +452,7 @@ def loopback_works(seconds: float = 5) -> None:
 
 
 def check_sandbox() -> None:
-    """Raise unless this process runs in an AppContainer without capabilities and Windows refuses every way out."""
+    """Raise unless this process runs in an AppContainer without capabilities and Windows refuses the ways out."""
     global _proved
     if _proved:  # a process keeps its token
         return
@@ -460,8 +465,7 @@ def check_sandbox() -> None:
     if not port.isdigit():
         raise RuntimeError("Use the Studio launcher")
     for family, target in PROBES:
-        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
-            refused(family, kind, target)
+        refused(family, target)
     outside_closed(int(port))
     loopback_works()
     _proved = True
@@ -480,6 +484,26 @@ def open_new_folders() -> None:
         real(path, 0o777 if mode == 0o700 else mode, dir_fd=dir_fd)
 
     os.mkdir = mkdir
+
+
+def null_device(kept: int | None = None) -> None:
+    """`nul` works in the container. Windows refuses to open it there, so `modes_windows.Host.start` hands in an open one.
+
+    Python opens it for every program it starts with `subprocess.DEVNULL`. `kept`: a file that already is `nul`, in a
+    program that the server started.
+    """
+    real = os.open
+    if kept is None:
+        import msvcrt
+
+        kept = msvcrt.open_osfhandle(int(os.environ.pop("STUDIO_NOTHING")), os.O_RDWR)  # type: ignore[attr-defined]
+
+    def open_file(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if isinstance(path, str) and path.lower() == os.devnull:
+            return os.dup(kept)
+        return real(path, flags, mode, dir_fd=dir_fd)
+
+    os.open = open_file
 
 
 def encrypted_image(home: Any) -> bool:
@@ -516,18 +540,18 @@ def leaves(item: Socket) -> bool:
     return not (remote if remote is not None and not remote.is_unspecified else item.local).is_loopback
 
 
-def sockets(root: int | None = None) -> tuple[int, list[dict[str, Any]]]:
-    """All processes of Studio and every connection of theirs that leaves this computer. Raises if it cannot look."""
-    api = win32()
-    ids, problems = {os.getpid()}, []
-    try:
-        ids |= tree(root if root and root > 4 else os.getpid(), api.processes())
-    except OSError as exc:
-        problems.append(exc)
-    try:
-        ids |= set(api.job_processes())  # also finds a program whose parent has ended
-    except OSError as exc:
-        problems.append(exc)
-    if len(problems) == 2:
-        raise RuntimeError("Process list unavailable") from problems[0]
-    return len(ids), [{"pid": s.pid, "protocol": s.protocol} for s in api.connections() if s.pid in ids and leaves(s)]
+def sockets(_root: int | None = None) -> tuple[int, list[dict[str, Any]]]:
+    """All processes of Studio and every connection of theirs that leaves this computer. Raises if nobody could look.
+
+    Windows shows the list of connections to nobody in a container. `modes_windows.serve` looks from outside and answers.
+    """
+    data = b""
+    with connect_pipe(os.environ["STUDIO_LOOK"]) as pipe:
+        pipe.settimeout(10)
+        while not data.endswith(b"\n"):
+            part = pipe.recv(65536)
+            if not part:
+                raise RuntimeError("The list of connections is unavailable")
+            data += part
+    count, found = json.loads(data)
+    return count, found

@@ -321,6 +321,7 @@ def test_broker_roundtrip(tmp_path, monkeypatch, modes, corrupt):
             thread.join(5)
 
 
+@pytest.mark.usefixtures("on_mac")  # an engine and a model of the Mac
 def test_pinned_engine_and_model_rehashed_after_mutation(tmp_path, monkeypatch):
     from dataclasses import replace
     import tarfile
@@ -534,6 +535,7 @@ def test_wrong_passphrases_pause_longer_and_survive_a_restart(modes, tmp_path):
 
 
 # What macOS says for a wrong passphrase in other languages. The number is always there.
+@mac
 @pytest.mark.parametrize("text", ["認証エラー", "认证错误", "Błąd uwierzytelnienia", "Godkendelsesfejl", "Todennusvirhe", "Kimlik doğrulama hatası"])
 def test_a_wrong_passphrase_is_known_in_every_language(modes, text):
     line = "DIHLDiskImageAttach() returned %d\nhdiutil: attach failed - " + text
@@ -541,6 +543,7 @@ def test_a_wrong_passphrase_is_known_in_every_language(modes, text):
     assert not modes["wrong_passphrase"](denied(line % 113))
 
 
+@mac
 @pytest.mark.parametrize("target, limit", [("lock", 10), ("policy", 60), (None, 0), ("offline", 0), ("crash", 60)])
 def test_the_volume_closes_by_force_when_nobody_may_be_there(modes, tmp_path, monkeypatch, target, limit):
     names, closed = modes["session"].__globals__, []

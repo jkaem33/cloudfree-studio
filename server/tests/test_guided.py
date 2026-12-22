@@ -12,6 +12,8 @@ from PIL import Image, ImageOps
 
 from studio_server import audio_tools, catalog, creative, engine, film, guided, hub, singer
 
+pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
+
 CANNY = "sd15-controlnet-canny"
 TOKI = "diffsinger-toki-1.5"
 FLUX = "flux-2-klein-4b-q8p-drawthings"

@@ -995,7 +995,7 @@ def read_past_cache(stream: Any) -> None:
         return
     import fcntl
 
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, AttributeError):  # AttributeError: tests that only pretend to run on a Mac
         fcntl.fcntl(stream, fcntl.F_NOCACHE, 1)
 
 

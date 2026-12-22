@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from studio_server import catalog, hub, llm, llm_backends
 
+pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
+
 
 def wait_for(check, seconds=5.0):
     end = time.monotonic() + seconds

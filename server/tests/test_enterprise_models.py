@@ -15,6 +15,8 @@ from studio_server import catalog, config, enterprise, helper, platform_support
 from studio_server.dictation import SubprocessWhisper
 from studio_server.engine import AUTOENCODER, TEXT_ENCODER, TURBO_MODEL, DrawThingsEngine, EngineError, RunOptions
 
+pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
+
 HELPER = "qwen3.5-4b-mlx"
 DICTATION = "whisper-large-v3-turbo-mlx"
 IMAGES = "qwen-image-2.1"
@@ -373,8 +375,7 @@ def test_audio_reads_the_files_again_before_the_worker_starts(make_app, monkeypa
 @pytest.mark.skipif(not platform_support.IS_MACOS, reason="macOS sockets")
 def test_a_listener_on_all_interfaces_is_found():
     with socket.socket() as server:
-        server.bind(("0.0.0.0", 0))
-        server.listen()
+        server.listen()  # without an address of its own a socket listens on every one
         _, issues = platform_support.enterprise_sockets(os.getpid())
         assert {i["pid"] for i in issues} == {os.getpid()}
 

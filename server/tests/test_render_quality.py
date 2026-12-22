@@ -19,6 +19,8 @@ from studio_server import creative, engine, guided, image_tools, operations, pla
 from studio_server.i18n import msg
 from studio_server.timing import timing_key
 
+pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
+
 FLUX = "flux-2-klein-4b-q8p-drawthings"
 
 

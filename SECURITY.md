@@ -46,7 +46,7 @@ A model you add from Hugging Face is pinned to one revision, needs a stated lice
 
 The packaged apps have two stricter modes. **Offline** cuts the server and the models off from the network. **Enterprise** also keeps all data in an encrypted volume and follows rules set by an administrator. What they protect and what they do not is in [docs/MODES.md](docs/MODES.md). An older separate package is described in [docs/ENTERPRISE.md](docs/ENTERPRISE.md).
 
-The locks are made of different parts on macOS, Windows and Linux, and so are their gaps. On Windows and Linux they were not tried on a real PC yet. A source installation has only the Standard mode.
+The locks are made of different parts on macOS, Windows and Linux, and so are their gaps. On Windows and Linux they are tested on the virtual machines of GitHub Actions, not on a real PC yet. A source installation has only the Standard mode.
 
 ## Local API
 

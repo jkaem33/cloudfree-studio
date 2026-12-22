@@ -502,6 +502,7 @@ class Kernel:
         self.api, _ = layer(m.Host, answers, error=5)
         self.api.token = lambda process: self.token
         self.api.sid = self.sid
+        self.api.known_folder = lambda name: Path("/local")
 
     @contextlib.contextmanager
     def sid(self, text):
@@ -548,10 +549,14 @@ def test_a_program_starts_only_inside(monkeypatch):
     created = kernel.created
     assert created[0] == r"C:\Studio\python.exe" and created[1].value == r'C:\Studio\python.exe -IB "a b.py"'
     assert created[5] == 0x4 | 0x80000 | 0x400 | 0x08000000
-    assert created[6][:] == "A=1\0b=2\0\0\0"
-    # Two handles for three streams: Windows refuses a list with the same one twice
+    # Windows needs three folders of the person to start anything in a container, and `nul` can only be opened outside
+    block = dict(line.split("=", 1) for line in created[6][:].rstrip("\0").split("\0"))
+    nothing = int(block.pop("STUDIO_NOTHING"))
+    assert block == {"A": "1", "b": "2", "LOCALAPPDATA": "/local", "TEMP": "/local/Temp", "TMP": "/local/Temp"}
+    assert nothing not in (1000, 1001) and ("inherit", nothing, True) in kernel.log
+    # Three handles for three streams and `nul`: Windows refuses a list with the same one twice
     assert {n for n in kernel.log if isinstance(n, tuple) and n[0] == "UpdateProcThreadAttribute"} == {
-        ("UpdateProcThreadAttribute", 0x20009, 24), ("UpdateProcThreadAttribute", 0x20002, 16)}
+        ("UpdateProcThreadAttribute", 0x20009, 24), ("UpdateProcThreadAttribute", 0x20002, 24)}
     assert [n for n in kernel.log if n[0] == "inherit" and not n[2]]  # nobody else inherits them later
 
 
@@ -995,6 +1000,7 @@ def test_the_trash_on_another_drive(windows, workspace, monkeypatch):
         raise guard.failure("MoveFile", 17)
 
     monkeypatch.setattr(m.os, "rename", rename)
+    monkeypatch.setattr(m, "created", lambda path: 1.0)  # Linux does not show the day a file was made
     good = m.fingerprint
     monkeypatch.setattr(m, "fingerprint", lambda path: str(path))  # the copy is not the same
     with pytest.raises(OSError):
@@ -1283,7 +1289,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Host", self.headers["Host"])
+        Handler.host = self.headers["Host"]
         self.end_headers()
         self.wfile.write(body)
 
@@ -1320,7 +1326,7 @@ def post(port, body):
     answer = connection.getresponse()
     data = answer.read()
     connection.close()
-    return data, answer.getheader("X-Host")
+    return data, Handler.host
 
 
 def test_relay_carries_a_large_body_and_the_address_of_the_window(relay):
@@ -1440,6 +1446,7 @@ def test_serve_checks_and_starts(ready, monkeypatch):
     env = ready.seen[0].env
     assert env["STUDIO_POLICY_CHECKED"] == "1" and "STUDIO_VAULT_CHECKED" not in env
     assert env["STUDIO_PORT"] == str(ready.port) != env["STUDIO_OUTSIDE_PORT"]
+    assert env["STUDIO_LOOK"].startswith("\\\\.\\pipe\\cloudfree-studio-") and env["STUDIO_LOOK"] not in env["STUDIO_INSIDE"]
     inside = json.loads(env["STUDIO_INSIDE"])
     assert inside["temp"] == str(ready.home / "tmp") and inside["pipe"].startswith("\\\\.\\pipe\\cloudfree-studio-")
     assert ready.seen[0].command == [sys.executable, "-IB", str(SCRIPTS / "modes_windows.py"), "inside"]
@@ -1568,6 +1575,7 @@ def box(windows, monkeypatch, tmp_path):
     for name in ("loopback_sockets", "port_answers"):
         monkeypatch.setattr(studio_server, name, getattr(studio_server, name))
     monkeypatch.setattr(guard, "check_sandbox", lambda: None)
+    monkeypatch.setattr(guard, "null_device", lambda: None)
     started = []
     monkeypatch.setattr(m, "Inside", lambda name, port: started.append((name, port)) or SimpleNamespace(active=m.Counter()))
     return SimpleNamespace(temp=temp, pipes=pipes, server=studio_server, started=started, monkeypatch=monkeypatch)
@@ -1611,6 +1619,31 @@ def test_new_folders_stay_open_to_the_container(monkeypatch):
     assert modes == [0o777, 0o777, 0o750]
 
 
+@pytest.mark.parametrize("handed_in", [True, False])
+def test_programs_get_the_null_device_from_outside(monkeypatch, tmp_path, handed_in):
+    real, kept = os.open, os.open(os.devnull, os.O_RDWR)
+
+    def refusing(path, flags, mode=0o777, *, dir_fd=None):
+        if path == os.devnull:
+            raise PermissionError(13, "Permission denied", path)
+        return real(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", refusing)
+    if handed_in:  # to the server itself
+        monkeypatch.setenv("STUDIO_NOTHING", "1234")
+        monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(open_osfhandle=lambda handle, flags: {1234: kept}[handle]))
+        guard.null_device()
+        assert "STUDIO_NOTHING" not in os.environ
+    else:  # to a program of the server, as one of its streams
+        guard.null_device(kept)
+    for _ in range(2):  # each user closes its own copy
+        assert subprocess.run([sys.executable, "-I", "-c", "import sys; print(1); sys.exit(len(sys.stdin.read()) + 7)"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode == 7
+    os.close(os.open(tmp_path / "file", os.O_CREAT | os.O_WRONLY))
+    assert (tmp_path / "file").exists()
+    os.close(kept)
+
+
 # ---- the checks of the server ----------------------------------------------------------------------------------
 @pytest.fixture
 def sandbox(monkeypatch):
@@ -1636,11 +1669,6 @@ def sandbox(monkeypatch):
         def connect(self, target):
             state.tried = [*getattr(state, "tried", []), (self.family, self.kind)]
             error = state.refuse(self.family, self.kind)
-            if self.kind == socket.SOCK_STREAM and error:
-                raise error
-
-        def send(self, _):
-            error = state.refuse(self.family, self.kind)
             if error:
                 raise error
 
@@ -1655,11 +1683,12 @@ def sandbox(monkeypatch):
     return state
 
 
-def test_the_lock_is_proven_for_both_families_and_protocols(sandbox):
+def test_the_lock_is_proven_for_both_families(sandbox):
     guard.check_sandbox()
-    assert len(set(sandbox.tried)) == 4
+    # Not UDP: Windows drops it without an error, so an answer would say nothing (`scripts/ci/modes_windows_check.py`)
+    assert sandbox.tried == [(socket.AF_INET, socket.SOCK_STREAM), (socket.AF_INET6, socket.SOCK_STREAM)]
     guard.check_sandbox()  # a process keeps its token: asked only once
-    assert len(sandbox.tried) == 4
+    assert len(sandbox.tried) == 2
 
 
 def test_no_network_at_all_is_enough_if_the_computer_itself_is_closed(sandbox):
@@ -1675,7 +1704,6 @@ def test_no_network_at_all_is_enough_if_the_computer_itself_is_closed(sandbox):
     dict(token=guard.Token(True, BOX, [m.INTERNET_CLIENT])),
     dict(refuse=lambda *_: None),                                                   # reachable
     dict(refuse=lambda *_: TimeoutError("timed out")),                              # sent, but nobody answered
-    dict(refuse=lambda f, k: None if k == socket.SOCK_DGRAM else win_error(10013)),  # only UDP leaves
     dict(refuse=lambda f, k: None if f == socket.AF_INET6 else win_error(10013)),    # only IPv6 leaves
     dict(outside=None),                                                             # another program answers
     dict(outside=win_error(10061)),                                                 # refused by nobody listening: no proof
@@ -1710,28 +1738,41 @@ def test_encrypted_image_believes_only_the_launcher(monkeypatch):
     assert guard.encrypted_image("/") is False
 
 
-def test_sockets_of_the_whole_tree(monkeypatch):
+def test_the_outside_answers_for_the_connections(windows, monkeypatch):
     address, me = guard.address, os.getpid()
     found = [guard.Socket("TCP", address(V4["lan"]), address(V4["out"]), 11), guard.Socket("UDP", address(V4["any"]), None, 12),
              guard.Socket("TCP", address(V4["out"]), address(V4["out"]), 99), guard.Socket("TCP", address(V4["loop"]), address(V4["loop"]), me),
              guard.Socket("TCP", address(V6["out"]), address(V6["out"]), 13)]
-    api = SimpleNamespace(processes=lambda: [guard.Process(11, me, ""), guard.Process(12, 11, "")], job_processes=lambda: [me, 13],
-                          connections=lambda: found)
-    monkeypatch.setattr(guard, "win32", lambda: api)
+    jobs = []
+    windows.job_processes = lambda job: jobs.append(job) or [me, 11, 12, 13]
+    windows.connections = lambda: found
+    windows.client = BOX
+    listener = m.Listener(BOX)
+    monkeypatch.setenv("STUDIO_LOOK", listener.address)
+    m.answer(listener, SimpleNamespace(job=70))
+    # 99 is not in the job: a connection of somebody else
     leaving = [{"pid": 11, "protocol": "TCP"}, {"pid": 12, "protocol": "UDP"}, {"pid": 13, "protocol": "TCP"}]
-    assert guard.sockets(me) == (4, leaving)
+    assert guard.sockets(me) == (4, leaving) and guard.sockets() == (4, leaving) and set(jobs) == {70}
+    found[:] = [guard.Socket("TCP", address(V4["lan"]), address(V4["out"]), 13)] * 5000
+    assert len(guard.sockets()[1]) == 5000
 
-    def broken():
+    def broken(*_):
         raise win_error(5)
 
-    api.processes = broken  # one of the two lists is enough
-    assert guard.sockets(me)[1] == leaving[2:]
-    api.job_processes = broken
-    with pytest.raises(RuntimeError):
-        guard.sockets(me)
-    api.job_processes, api.connections = lambda: [me], broken
+    # No list is never an empty list, and the next question gets an answer again
+    windows.connections = broken
+    with pytest.raises((RuntimeError, OSError)):
+        guard.sockets()
+    windows.connections, works = lambda: [], windows.job_processes
+    windows.job_processes = broken
+    with pytest.raises((RuntimeError, OSError)):
+        guard.sockets()
+    windows.job_processes = works
+    assert guard.sockets() == (4, [])
+    listener.close()
+    monkeypatch.setattr(guard, "connect_pipe", lambda name, real=guard.connect_pipe: real(name, 0.1))
     with pytest.raises(OSError):
-        guard.sockets(me)
+        guard.sockets()
 
 
 # ---- approved downloads -------------------------------------------------------------------------------------------
