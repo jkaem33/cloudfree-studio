@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft, CircleCheck, Cpu, ExternalLink, HardDrive, Menu, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { ApiError } from '../api/client'
-import { modelsApi, type Hardware, type Model, type ModelLicense, type ModelList } from '../api/models'
+import { useCallback, useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
+import { ChevronLeft, CircleCheck, Cpu, ExternalLink, HardDrive, Menu, ShieldCheck, Star, TriangleAlert } from 'lucide-react'
+import { request, ApiError } from '../api/client'
+import { modelsApi, type Compatibility, type HubResults, type HubFile, type Hardware, type Model, type ModelLicense, type ModelList } from '../api/models'
 import { errorText, useStudio } from '../state/studio'
 import { useModelList } from '../state/models'
 import {
@@ -15,10 +15,16 @@ import {
   formatPercent,
   formatRam,
   groupModels,
+  groupOf,
+  showsFirst,
+  catalogMatches,
+  hubRepository,
   isBusy,
   jobErrorText,
   jobFraction,
   lacksSpace,
+  licenseName,
+  licenseNotice,
   progressLine,
   roleText,
   stateLabel,
@@ -27,6 +33,7 @@ import {
   type GroupId,
 } from '../lib/models'
 import { engineGroupTitle, engineGroups } from '../lib/platform'
+import { FileField } from './FileField'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useAnnounce, useToast } from './ui'
 import { formatList, t as translate, useT } from '../i18n'
 import '../styles/models.css'
@@ -120,6 +127,12 @@ export function ModelsPage({
 
 function NetworkNote({ hosts }: { hosts: string[] | null }) {
   const tr = useT()
+  const status = useStudio().status
+  if (status?.enterprise) return <section className="mm-note">
+    <ShieldCheck className="mm-note__icon" width={18} height={18} aria-hidden />
+    <div><h2 className="mm-note__title">{tr(status.protection?.mode === 'offline' ? 'models.workspace.mode_offline' : 'models.workspace.enterprise')}</h2>
+      <p className="mm-note__body">{tr(status.protection?.mode === 'offline' ? 'models.workspace.hint_offline' : 'models.workspace.managedInfo')}</p></div>
+  </section>
   const shown = hosts && hosts.length ? hosts : ['huggingface.co', 'github.com', 'static.libnnc.org']
   return (
     <section className="mm-note" aria-labelledby="mm-net-title">
@@ -195,7 +208,61 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
   const [askError, setAskError] = useState<string | null>(null)
   const byId = new Map(list.models.map((m) => [m.id, m]))
   const activeModel = list.active.chat ? byId.get(list.active.chat) ?? null : null
-  const groups = groupModels(list.models)
+  const status = useStudio().status
+  const managed = status?.enterprise
+  const noDrive = status?.models?.drive_missing
+  const [scope, setScope] = useState('all')
+  const [query, setQuery] = useState('')
+  const [maxGB, setMaxGB] = useState('')
+  const [goodFit, setGoodFit] = useState(false)
+  const [level, setLevel] = useState('')
+  const [facets, setFacets] = useState({publisher:'',licenseFilter:'',variantFilter:''})
+  const filters = {
+    publisher: (m: Model) => hubRepository(m).split('/')[0],
+    licenseFilter: (m: Model) => licenseName(m.license.name),
+    variantFilter: (m: Model) => m.variant,
+  }
+  const keys = Object.keys(filters) as (keyof typeof filters)[]
+  const [role, setRole] = useState('')
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem('studio.favorites') || '[]')
+      return Array.isArray(ids) ? ids : []
+    } catch { return [] }
+  })
+  const [comparison, setComparison] = useState<string[]>([])
+  const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]
+  const scopes = {
+    all: tr('models.library.all'), recommended: tr('models.badge.recommended'),
+    installed: tr('models.library.installed'), downloads: tr('models.library.downloads'),
+    stars: tr('models.library.stars'), compare: tr('models.library.compare'), hub: 'Hugging Face',
+  }
+  const visible = list.models.filter(m => {
+    if (scope === 'hub') return m.id.startsWith('hf-')
+    if (scope === 'compare') return comparison.includes(m.id)
+    if (scope === 'stars' && !favorites.includes(m.id)) return false
+    if (scope === 'recommended' && !m.recommended) return false
+    if (scope === 'installed' && m.install === 'missing') return false
+    if (scope === 'downloads') return isBusy(m) || ['partial', 'paused', 'failed'].includes(m.state)
+    if (level && m.compatibility?.level !== level) return false
+    if (goodFit && m.fit?.fit !== 'good') return false
+    if (maxGB && m.size_bytes > Number(maxGB) * 1e9) return false
+    if (role && roleText(m) !== role) return false
+    if (keys.some(key => facets[key] && filters[key](m) !== facets[key])) return false
+    if (query === m.id) return true
+    const index = [m.name, m.variant, m.source?.repo, m.license.name, m.license.id, m.backend, m.description,
+      m.vision && tr('models.badge.vision')].join(' ').toLowerCase()
+    return query.toLowerCase().trim().split(/\s+/).every(word => index.includes(word))
+  })
+  const groups = groupModels(visible)
+  // a search or filter shows its hits as one list: nothing hides behind a disclosure then
+  const filtering = scope !== 'all' || !!(query.trim() || level || goodFit || maxGB || role) || keys.some(key => facets[key])
+  const [openRest, setOpenRest] = useState<readonly GroupId[]>([])
+  // rows that stand first. A row only moves up while its disclosure is closed, and never back
+  // down: otherwise it would jump away under the pointer and take the focus with it.
+  const [first, setFirst] = useState<ReadonlySet<string>>(() => new Set(list.models.filter(showsFirst).map(m => m.id)))
+  const risen = list.models.filter(m => !first.has(m.id) && showsFirst(m) && !openRest.includes(groupOf(m)))
+  if (risen.length) setFirst(new Set([...first, ...risen.map(m => m.id)]))
   const free = list.disk_free_bytes
 
   // say it when a download or check ends (the bar and its text are not a live region)
@@ -225,10 +292,67 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
       return next
     })
 
-  const focusRow = (id: string) =>
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(`[data-model-id="${CSS.escape(id)}"] .mm-row__actions button:not([aria-disabled="true"])`)?.focus(),
-    )
+  // The row the keyboard is in. Its buttons change with every state (Download, Cancel, Check again):
+  // when the focused one goes, the focus would fall to the page.
+  const focused = useRef<string | null>(null)
+  // The person scrolled that row out of sight: a download that ends must not pull the page back to it
+  const away = useRef(false)
+  const stayWith = (id: string) => {
+    focused.current = id
+    away.current = false
+  }
+  useEffect(() => {
+    const look = () => {
+      const at = focused.current && document.querySelector(`[data-model-id="${CSS.escape(focused.current)}"]`)
+      if (!at) return
+      const { top, bottom } = at.getBoundingClientRect()
+      away.current = bottom < 0 || top > window.innerHeight
+    }
+    document.addEventListener('scroll', look, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', look, { capture: true })
+  }, [])
+  /** Only when the person goes elsewhere: not when the window loses the focus, or when the button is
+   *  removed or disabled (WebKit sends the event for that too, for example when an import starts). */
+  const leaveRow = (e: FocusEvent<HTMLElement>) => {
+    const usable = e.target.isConnected && !e.target.matches(':disabled')
+    if (document.hasFocus() && (e.relatedTarget || usable)) focused.current = null
+  }
+  const placeFocus = (id: string) => {
+    const at = document.querySelector<HTMLElement>(`[data-model-id="${CSS.escape(id)}"]`)
+    const button = at?.querySelector<HTMLElement>('.mm-row__actions button:not([aria-disabled="true"])')
+      ?? at?.querySelector<HTMLElement>('.mm-row__actions button') ?? at?.querySelector<HTMLElement>('.mm-star')
+    // a control in a closed disclosure cannot take the focus
+    const rest = button?.closest<HTMLDetailsElement>('.mm-rest')
+    if (rest) rest.open = true
+    button?.focus({ preventScroll: away.current })
+  }
+  const focusRow = (id: string) => {
+    stayWith(id)
+    requestAnimationFrame(() => placeFocus(id))
+  }
+  useEffect(() => {
+    if (focused.current && document.activeElement === document.body) placeFocus(focused.current)
+  })
+  const importFile = async (m: Model, index: number, file: File) => {
+    const part = m.files[index]
+    if (file.size !== part.size) return toast(tr('models.workspace.wrongSize'), 'error')
+    if (!window.confirm([file.name, '→ ' + m.name + ' / ' + part.path, licenseName(m.license.name), licenseNotice(m), tr('models.workspace.importApprove')].filter(Boolean).join('\n'))) return
+    stayWith(m.id) // the button just pressed is disabled during the import
+    try {
+      if (m.license.requires_acceptance && !m.license.accepted) await modelsApi.acceptLicense(m.id, true)
+      await request('/api/models/import/' + encodeURIComponent(m.id) + '/' + index, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } })
+    } catch (e) {
+      toast(errorText(e), e instanceof ApiError && e.code === 'import_canceled' ? undefined : 'error')
+    }
+    await reload()
+    // on to the next missing file, else to the row's main button; not if the person went elsewhere
+    if (focused.current !== m.id) return
+    requestAnimationFrame(() => {
+      const next = document.querySelector<HTMLElement>(`[data-model-id="${CSS.escape(m.id)}"] .local-import[open] .file-field button:not(:disabled)`)
+      if (next) next.focus({ preventScroll: away.current })
+      else placeFocus(m.id)
+    })
+  }
 
   const run = useCallback(
     async (m: Model, action: ActionId | 'license', fn: () => Promise<{ model?: Model } | Model | unknown>) => {
@@ -270,6 +394,7 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
     switch (a) {
       case 'download':
       case 'downloadAgain':
+      case 'downloadEngine': // the model itself is complete: only its engine is queued
         if (m.license.requires_acceptance && !m.license.accepted) {
           setAskError(null)
           setAsk({ kind: 'license', model: m })
@@ -287,7 +412,7 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         return
       case 'cancel': {
         const done = m.job?.bytes_done ?? m.size_bytes - m.missing_bytes
-        if (done > 0) {
+        if (done > 0 && !m.job?.importing) {
           setAskError(null)
           setAsk({ kind: 'cancel', model: m })
           return
@@ -310,6 +435,18 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         setAskError(null)
         setAsk({ kind: a === 'remove' ? 'remove' : 'switch', model: m })
         return
+    }
+  }
+
+  /** Takes a community model off the list; the button goes with it, so the focus moves to `next`. */
+  const unregister = async (id: string, name: string, next: string, done: 'removed' | 'trashed' = 'removed') => {
+    try {
+      await modelsApi.unregister(id)
+      await reload()
+      toast(translate(`models.registration.${done}`, { name }))
+      requestAnimationFrame(() => (document.getElementById(next) ?? document.getElementById('mm-active-title'))?.focus())
+    } catch (e) {
+      toast(errorText(e), 'error')
     }
   }
 
@@ -342,7 +479,8 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         focusRow(m.id)
       } else {
         setAsk(null)
-        await startDownload(m, true)
+        // The Download button is gone by now: on to the row's new main button
+        if (await startDownload(m, true)) focusRow(m.id)
       }
     } catch (err) {
       setAskError(errorText(err))
@@ -358,12 +496,58 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
   const row = (m: Model, level: 3 | 4 = 3) => (
     <ModelRow
       key={m.id}
+      controls={<>
+        {m.can_import && m.supported && !m.retired && m.role!=='engine' && m.compatibility?.level!=='incompatible' && (!m.job || m.job.importing) && m.files.some(f=>f.state==='missing') &&
+          <details className="local-import">
+            <summary>{tr('models.workspace.localImport')}</summary>
+            <p>{tr('models.workspace.importHint')}</p>
+            <div className="local-import__files">{m.files.map((part,index)=>part.state==='missing' &&
+              <FileField key={part.path} label={part.path+' · '+formatBytes(part.size)} files={[]} disabled={!!m.job}
+                onFiles={([file])=>void importFile(m,index,file)}/>)}</div>
+          </details>}
+        {m.id.startsWith('hf-') && m.source?.repo && m.source.revision &&
+          <Versions model={m} models={list.models} reload={reload}/>}
+        {m.id.startsWith('hf-') && m.install === 'missing' && !m.job &&
+          <button className="btn btn--secondary btn--sm" onClick={() => void unregister(m.id, fullName(m), 'catalog-' + groupOf(m))}>
+            {tr('models.registration.remove')}
+          </button>}
+        {m.verified && m.supported && !m.retired && m.state === 'installed' &&
+          (m.render_target || m.role === 'singing' || m.role === 'tts' || m.role === 'asr' || m.role === 'music' || m.role === 'diarization') &&
+          <button className="btn btn--secondary btn--sm"
+            aria-describedby={m.requires.some(r => !r.installed) ? 'needs-' + m.id : undefined}
+            disabled={m.id!=='realesrgan' && !m.requires.every(r => r.installed) || (m.license.requires_acceptance && !m.license.accepted)}
+            onClick={() => window.dispatchEvent(new CustomEvent('studio:workspace', {detail: m}))}>
+            {tr('models.workspace.useModel')}
+          </button>}
+        {m.role === 'embedding' && m.verified && !m.retired && !m.active &&
+          <button className="btn btn--secondary btn--sm" disabled={!m.requires.every(r => r.installed)} onClick={async () => {
+            if (!window.confirm(tr('models.library.reindexWarning'))) return
+            try { await modelsApi.setEmbedding(m.id); await reload() }
+            catch (e) { toast(errorText(e), 'error') }
+          }}>{tr('models.library.useEmbedding')}</button>}
+        {m.role === 'dictation' && m.verified && !m.active &&
+          <button className="btn btn--secondary btn--sm" onClick={async () => {
+            try { await modelsApi.setDictation(m.id); await reload() }
+            catch (e) { toast(errorText(e), 'error') }
+          }}>{tr('models.library.dictate')}</button>}
+        <button type="button" className="icon-btn icon-btn--sm mm-star" aria-pressed={favorites.includes(m.id)}
+          aria-label={tr('models.library.stars') + ' · ' + fullName(m)}
+          onClick={() => {
+            const ids = toggle(favorites, m.id)
+            setFavorites(ids)
+            localStorage.setItem('studio.favorites', JSON.stringify(ids))
+          }}><Star width={16} height={16} strokeWidth={1.75} aria-hidden /></button>
+        <label><input type="checkbox" checked={comparison.includes(m.id)}
+          onChange={() => setComparison(toggle(comparison, m.id))} /> {tr('models.library.compare')}</label>
+      </>}
       model={m}
       byId={byId}
       free={free}
       pending={pending[m.id] ?? null}
       error={rowError[m.id] ?? null}
       onAction={(a) => void onAction(m, a)}
+      onFocus={() => stayWith(m.id)}
+      onBlur={leaveRow}
       level={level}
     />
   )
@@ -371,10 +555,10 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
   return (
     <>
       <section className="set-sec" aria-labelledby="mm-active-title">
-        <h2 className="set-sec__title" id="mm-active-title">
+        <h2 className="set-sec__title" id="mm-active-title" tabIndex={-1}>
           {tr('models.active.title')}
         </h2>
-        {activeModel ? (
+        {activeModel && !noDrive ? (
           <p className="mm-active">
             <span className="dot dot--ok" aria-hidden />
             <span>
@@ -385,10 +569,46 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         ) : (
           <p className="mm-active mm-active--none">
             <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span>{list.models.some((m) => m.roles.includes('chat') && m.state === 'installed') ? tr('models.active.noneChosen') : tr('models.active.none')}</span>
+            <span>{noDrive ? tr('backup.drive.text', { path: noDrive }) : list.models.some((m) => m.roles.includes('chat') && m.state === 'installed') ? tr('models.active.noneChosen')
+              : tr(!managed ? 'models.active.none' : status.protection?.mode === 'offline' ? 'models.active.noneOffline'
+                : list.models.some((m) => m.roles.includes('chat') && status.protection?.downloads.includes(m.id)) ? 'models.active.noneApproved' : 'models.active.noneEnterprise')}</span>
           </p>
         )}
         {list.active.source === 'env' && <p className="set-sec__intro">{tr('models.active.fromEnv')}</p>}
+        {!!list.unusable?.length && (
+          <div className="mm-warn" role="note">
+            <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
+            <div>
+              <p>{tr('models.registration.unusable', { count: list.unusable.length })} {tr('models.registration.unusableHint')}</p>
+              {list.unusable.map((id) => (
+                <p key={id}>
+                  <code>{id}</code>{' '}
+                  <button type="button" className="btn btn--secondary btn--sm" aria-label={tr('models.registration.removeNamed', { name: id })}
+                    onClick={() => void unregister(id, id, 'mm-active-title')}>
+                    {tr('models.registration.remove')}
+                  </button>
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
+        {!!list.unlisted?.length && (
+          <div className="mm-warn" role="note">
+            <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
+            <div>
+              <p>{tr('models.registration.unlisted', { count: list.unlisted.length })} {tr('models.registration.unlistedHint')}</p>
+              {list.unlisted.map(({ id, size_bytes }) => (
+                <p key={id}>
+                  <code>{id}</code> · {formatBytes(size_bytes)}{' '}
+                  <button type="button" className="btn btn--secondary btn--sm" aria-label={tr('models.registration.trashNamed', { name: id })}
+                    onClick={() => void unregister(id, id, 'mm-active-title', 'trashed')}>
+                    {tr('models.registration.trash')}
+                  </button>
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
         {lowDisk && (
           <p className="mm-warn" role="note">
             <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
@@ -419,15 +639,90 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         </section>
       )}
 
+      <div className="mm-tools">
+      <div className="library-tools">
+        {Object.entries(scopes).filter(([id]) => !managed || (id !== 'hub' && (id !== 'downloads' || !!status?.protection?.downloads.length))).map(([id, title]) =>
+          <button type="button" key={id} className="btn btn--sm btn--ghost" aria-pressed={scope === id}
+            onClick={() => setScope(id)}>{title}</button>)}
+      </div>
+      <p className="set-sec__intro">{tr('models.compatibility.notice')}</p>
+      {scope === 'hub' ? <HubSearch platform={list.platform} reload={reload} models={list.models}
+        show={m => {
+          setLevel(''); setRole(''); setGoodFit(false); setMaxGB('')
+          setFacets({publisher:'',licenseFilter:'',variantFilter:''})
+          setQuery(m.id); setScope('all')
+          requestAnimationFrame(() => document.getElementById('catalog-' + groupOf(m))?.focus())
+        }} /> : scope === 'compare' ? (
+        <div className="library-table">
+          <table><tbody>{visible.map(m => <tr key={m.id}><th>{fullName(m)}</th>
+            <td>{formatBytes(m.size_bytes)}</td><td>{m.fit && fitLabel(m.fit.fit)}</td>
+            <td>{roleText(m)} {m.vision && tr('models.badge.vision')}</td><td>{licenseName(m.license.name)}</td>
+          </tr>)}</tbody></table>
+        </div>
+      ) : scope !== 'downloads' && <div className="mm-filters">
+        <input type="search" aria-label={tr('models.library.search')} placeholder={tr('models.library.search')}
+          value={query} onChange={e => setQuery(e.target.value)} />
+        <select aria-label={tr('models.compatibility.filter')} value={level} onChange={e => setLevel(e.target.value)}>
+          <option value="">{tr('models.compatibility.filter')}</option>
+          {(['tested','compatible','experimental','limited','incompatible'] as const).map(key =>
+            <option key={key} value={key}>{tr(`models.compatibility.${key}`)}</option>)}
+        </select>
+        <select aria-label={tr('models.page.title')} value={role} onChange={e => setRole(e.target.value)}>
+          <option value="">{tr('look.models.allTypes')}</option>
+          {[...new Set(list.models.map(roleText))].map(r => <option key={r}>{r}</option>)}
+        </select>
+        {keys.map(key => <select key={key} aria-label={tr(`models.workspace.${key}`)} value={facets[key]}
+          onChange={e => setFacets({...facets,[key]:e.target.value})}>
+          <option value="">{tr(`models.workspace.${key}`)}</option>
+          {[...new Set(list.models.map(filters[key]).filter(Boolean))].sort().map(v =>
+            <option key={v} value={v}>{v}</option>)}
+        </select>)}
+        <input type="number" min="0" placeholder={tr('models.library.max')} aria-label={tr('models.library.max')}
+          value={maxGB} onChange={e => setMaxGB(e.target.value)} />
+        <label><input type="checkbox" checked={goodFit} onChange={e => setGoodFit(e.target.checked)} /> {tr('models.library.fit')}</label>
+      </div>}
+      {scope === 'installed' && <p>{tr('models.library.used', { size: formatBytes(visible.reduce((n, m) => n + m.size_bytes - m.missing_bytes, 0)) })}</p>}
+      {!visible.length && scope !== 'hub' && <p role="status">{tr('models.library.empty')}</p>}
+      <div className="library-tools">
+        {groups.filter(g => g.models.length).map(g => <button key={g.id} className="btn btn--secondary btn--sm"
+          onClick={() => document.getElementById('catalog-' + g.id)?.focus()}>
+          {tr(`models.group.${g.id}`)} · {g.models.length}
+        </button>)}
+      </div>
+      </div>
       {groups.map((g) => {
         if (g.models.length === 0) return null
         // engines with several builds per program (Windows, Linux): one sub-list per program
         const sub = g.id === 'engines' ? engineGroups(g.models) : null
+        // the rest starts with models that work on their own; those that only steer another one come last
+        const alone = (list: Model[]) => [...list.filter((m) => m.role !== 'control'), ...list.filter((m) => m.role === 'control')]
+        const rows = (show: (m: Model) => boolean, rest = false) =>
+          sub
+            ? sub.map((eg) => {
+                const own = eg.models.filter(show)
+                return own.length > 0 && <EngineSubgroup key={eg.backend} backend={eg.backend}>{own.map((m) => row(m, 4))}</EngineSubgroup>
+              })
+            : <ul className="mm-list">{(rest ? alone(g.models) : g.models).filter(show).map((m) => row(m))}</ul>
+        const top = (m: Model) => filtering || first.has(m.id)
+        const more = g.models.filter((m) => !top(m)).length
         return (
-          <Group key={g.id} id={g.id} hint={sub ? tr('platform.models.engineGroupHint') : undefined} plain={!!sub}>
-            {sub
-              ? sub.map((eg) => <EngineSubgroup key={eg.backend} backend={eg.backend}>{eg.models.map((m) => row(m, 4))}</EngineSubgroup>)
-              : g.models.map((m) => row(m))}
+          <Group key={g.id} id={g.id} hint={sub ? tr('platform.models.engineGroupHint') : undefined}>
+            {more < g.models.length && rows(top)}
+            {more > 0 && (
+              <details
+                className="mm-rest"
+                open={openRest.includes(g.id)}
+                onToggle={(e) => {
+                  // React also hands over the toggle of a disclosure inside a row
+                  if (e.target !== e.currentTarget) return
+                  const open = e.currentTarget.open
+                  setOpenRest((was) => (open ? [...was.filter((id) => id !== g.id), g.id] : was.filter((id) => id !== g.id)))
+                }}
+              >
+                <summary>{more < g.models.length ? tr(`models.rest.${g.id}`, { count: more }) : tr('models.library.showAll', { count: more })}</summary>
+                {rows((m) => !top(m), true)}
+              </details>
+            )}
           </Group>
         )
       })}
@@ -465,6 +760,9 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
             })}
           </p>
         )}
+        {ask?.kind === 'remove' && activeModel?.requires.some((r) => r.id === ask.model.id) && (
+          <p>{tr('models.confirm.removeEngine', { name: fullName(activeModel) })}</p>
+        )}
         {ask?.kind === 'switch' && (
           <p>
             {activeModel
@@ -473,7 +771,7 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
           </p>
         )}
         {ask?.kind === 'cancel' && (
-          <p>{tr('models.confirm.cancelBody', { size: formatBytes(ask.model.job?.bytes_done ?? ask.model.size_bytes - ask.model.missing_bytes) })}</p>
+          <p>{tr('models.confirm.cancelBody')}</p>
         )}
       </ConfirmDialog>
 
@@ -496,27 +794,18 @@ function fullName(m: Pick<Model, 'name' | 'variant'>): string {
   return m.variant ? `${m.name} (${m.variant})` : m.name
 }
 
-function Group({ id, children, hint: ownHint, plain = false }: { id: GroupId; children: ReactNode; hint?: string; plain?: boolean }) {
+function Group({ id, children, hint: ownHint }: { id: GroupId; children: ReactNode; hint?: string }) {
   const tr = useT()
   const headingId = useId()
-  const title =
-    id === 'chat' ? tr('models.group.chat') : id === 'image' ? tr('models.group.image') : id === 'extras' ? tr('models.group.extras') : tr('models.group.engines')
-  const hint =
-    ownHint ??
-    (id === 'chat'
-      ? tr('models.group.chatHint')
-      : id === 'image'
-        ? tr('models.group.imageHint')
-        : id === 'extras'
-          ? tr('models.group.extrasHint')
-          : tr('models.group.enginesHint'))
+  const title = tr(`models.group.${id}`)
+  const hint = ownHint ?? tr(`models.group.${id}Hint`)
   return (
-    <section className="set-sec mm-group" aria-labelledby={headingId}>
+    <section id={'catalog-' + id} tabIndex={-1} className="set-sec mm-group" aria-labelledby={headingId}>
       <h2 className="set-sec__title" id={headingId}>
         {title}
       </h2>
       <p className="set-sec__intro">{hint}</p>
-      {plain ? children : <ul className="mm-list">{children}</ul>}
+      {children}
     </section>
   )
 }
@@ -535,20 +824,26 @@ function EngineSubgroup({ backend, children }: { backend: string; children: Reac
 }
 
 function ModelRow({
+  controls,
   model: m,
   byId,
   free,
   pending,
   error,
   onAction,
+  onFocus,
+  onBlur,
   level = 3,
 }: {
+  controls: ReactNode
   model: Model
   byId: Map<string, Model>
   free: number | null
   pending: ActionId | 'license' | null
   error: string | null
   onAction: (a: ActionId) => void
+  onFocus: () => void
+  onBlur: (e: FocusEvent<HTMLElement>) => void
   /** Heading level of the name: 4 inside an engine program's sub-list. */
   level?: 3 | 4
 }) {
@@ -557,7 +852,9 @@ function ModelRow({
   const nameId = useId()
   const stateId = useId()
   const spaceId = useId()
-  const actions = actionsFor(m)
+  const status = useStudio().status
+  const managed = status?.enterprise && !status.protection?.downloads.includes(m.id)
+  const actions = actionsFor(m).filter(a => !managed || !['download', 'downloadEngine', 'downloadAgain', 'downloadRest', 'retry', 'resume'].includes(a))
   const busy = isBusy(m)
   const frac = jobFraction(m.job)
   const showBar = busy || m.state === 'paused'
@@ -571,12 +868,12 @@ function ModelRow({
   const reason = fit ? fitReason(m) : null
 
   return (
-    <li className={cx('mm-row', m.active && 'is-active')} data-model-id={m.id}>
+    <li className={cx('mm-row', m.active && 'is-active')} data-model-id={m.id} onFocus={onFocus} onBlur={onBlur}>
       <div className="mm-row__main">
         <div className="mm-row__head">
           <Name className="mm-row__name" id={nameId}>
             {m.name}
-            <span className="mm-row__variant"> · {m.variant}</span>
+            {m.variant && <span className="mm-row__variant"> · {m.variant}</span>}
           </Name>
           <span className="mm-row__badges">
             {m.active && <span className="mm-badge mm-badge--active">{tr('models.badge.active')}</span>}
@@ -612,9 +909,9 @@ function ModelRow({
         </p>
         {reason && fit && fit.fit !== 'good' && <p className={cx('mm-row__fit', `mm-row__fit--${fitTone(fit.fit)}`)}>{reason}</p>}
         {m.roles.includes('chat') && m.role !== 'chat' && <p className="mm-row__note">{tr('models.badge.alsoChat')}</p>}
-        {m.state !== 'installed' && missingEngines.length > 0 && (
-          <p className="mm-row__note">
-            {formatList(missingEngines.map((e) => tr('models.meta.needs', { name: e.name, size: formatBytes(e.size_bytes) })))}
+        {missingEngines.length > 0 && (m.state === 'installed' || !managed) && (
+          <p className="mm-row__note" id={'needs-' + m.id}>
+            {formatList(missingEngines.map((e) => tr(m.state === 'installed' ? 'models.meta.engineMissing' : 'models.meta.needs', { name: e.name, size: formatBytes(e.size_bytes) })))}
           </p>
         )}
         {m.state === 'installed' && usedEngines.length > 0 && m.role === 'chat' && (
@@ -647,6 +944,11 @@ function ModelRow({
           </p>
         )}
         {error && <ErrorNote>{error}</ErrorNote>}
+        <div className="library-tools mm-row__more">
+          {m.compatibility && !m.retired && <CompatibilityInfo value={m.compatibility} />}
+          {controls}
+        </div>
+        {m.state === 'installed' && m.path && <ModelLocation model={m} shared={sharesFolder(m, byId)} />}
       </div>
       {actions.length > 0 && (
         <div className="mm-row__actions">
@@ -656,9 +958,9 @@ function ModelRow({
               action={a}
               model={m}
               primary={
-                i === 0 && (a === 'download' || a === 'resume' || a === 'retry' || a === 'downloadRest' || a === 'downloadAgain' || a === 'useForChat' || a === 'useForImages')
+                i === 0 && (a === 'download' || a === 'downloadEngine' || a === 'resume' || a === 'retry' || a === 'downloadRest' || a === 'downloadAgain' || a === 'useForChat' || a === 'useForImages')
               }
-              pending={pending === a || (pending === 'download' && a === 'downloadAgain')}
+              pending={pending === a || (pending === 'download' && (a === 'downloadAgain' || a === 'downloadEngine'))}
               blocked={!!pending || ((a === 'download' || a === 'downloadRest' || a === 'resume' || a === 'retry' || a === 'downloadAgain') && needsSpace)}
               describedBy={`${nameId}${needsSpace ? ` ${spaceId}` : ''}`}
               onClick={() => onAction(a)}
@@ -701,6 +1003,8 @@ function ActionButton({
               ? tr('models.action.cancel')
               : action === 'retry'
                 ? tr('models.action.retry')
+                : action === 'downloadEngine'
+                  ? tr('models.action.downloadEngine')
                 : action === 'downloadAgain'
                   ? tr('models.action.downloadAgain')
                   : action === 'verify'
@@ -733,17 +1037,18 @@ function ActionButton({
 
 export function LicenseLink({ license }: { license: Pick<ModelLicense, 'name' | 'url'> }) {
   const tr = useT()
-  if (!license.url) return <span>{tr('models.meta.license', { name: license.name })}</span>
+  const label = tr('models.meta.license', { name: licenseName(license.name) })
+  if (!license.url) return <span>{label}</span>
   return (
-    <a className="mm-link" href={license.url} target="_blank" rel="noopener noreferrer" aria-label={tr('models.meta.licenseOpens', { name: tr('models.meta.license', { name: license.name }) })}>
-      {tr('models.meta.license', { name: license.name })}
+    <a className="mm-link" href={license.url} target="_blank" rel="noopener noreferrer" aria-label={tr('models.meta.licenseOpens', { name: label })}>
+      {label}
       <ExternalLink width={12} height={12} strokeWidth={1.75} aria-hidden />
     </a>
   )
 }
 
 /** The license step: the license is named and linked; the button is the acceptance. */
-function LicenseDialog({
+export function LicenseDialog({
   model,
   busy,
   error,
@@ -772,17 +1077,192 @@ function LicenseDialog({
     >
       {m && (
         <>
-          <p>{tr('models.license.body', { name: m.name, license: m.license.name })}</p>
-          <p className="mm-lic__restricted">{tr('models.license.restricted')}</p>
-          <p>
-            <a className="mm-link" href={m.license.url} target="_blank" rel="noopener noreferrer">
-              {tr('models.license.read', { license: m.license.name })}
-              <ExternalLink width={12} height={12} strokeWidth={1.75} aria-hidden />
-            </a>
-          </p>
+          <p>{tr('models.license.body', { name: m.name, license: licenseName(m.license.name) })}</p>
+          {licenseNotice(m) && <p className="mm-lic__restricted">{licenseNotice(m)}</p>}
+          {[m.license, ...(m.license.more ?? [])].map((part) => (
+            <p key={part.url}>
+              <a className="mm-link" href={part.url} target="_blank" rel="noopener noreferrer">
+                {tr('models.license.read', { license: licenseName(part.name) })}
+                <ExternalLink width={12} height={12} strokeWidth={1.75} aria-hidden />
+              </a>
+            </p>
+          ))}
         </>
       )}
     </ConfirmDialog>
   )
 }
 
+
+/** All image and video models of Draw Things lie in one folder: say so once there is more than one. */
+const sharesFolder = (m: Model, byId: Map<string, Model>) =>
+  m.backend === 'drawthings' && m.role !== 'engine' &&
+  [...byId.values()].some((x) => x.id !== m.id && x.state === 'installed' && x.role !== 'engine' && x.path === m.path)
+
+/** Where an installed model lies on disk: the folder and its files, as selectable text. */
+function ModelLocation({ model: m, shared }: { model: Model; shared: boolean }) {
+  const tr = useT()
+  const files = (
+    <ul className="mm-loc__files">
+      {m.files.map((f) => (
+        <li key={f.path}>
+          <code>{f.path}</code> · {formatBytes(f.size)}
+        </li>
+      ))}
+    </ul>
+  )
+  return (
+    <div className="mm-loc">
+      <p>
+        {tr('models.meta.location')}: <code>{m.folder ?? m.path}</code>
+      </p>
+      {shared && <p>{tr('models.meta.locationShared')}</p>}
+      {m.files.length > 3 ? (
+        <details>
+          <summary>{tr('models.meta.locationFiles', { count: m.files.length })}</summary>
+          {files}
+        </details>
+      ) : (
+        m.files.length > 0 && files
+      )}
+    </div>
+  )
+}
+
+function CompatibilityInfo({value}: {value: Compatibility}) {
+  const tr = useT()
+  const check = value.check
+  return <details className="model-compatibility">
+    <summary><span className={cx('mm-badge', 'compat-' + value.level)}>{tr(`models.compatibility.${value.level}`)}</span>
+      {' '}{backendText(value.engine)} {value.architecture && ' · ' + value.architecture}</summary>
+    <p>{tr(`models.compatibility.${value.reason === 'experimental' ? 'untried' : value.reason}`)}</p>
+    {(check === 'checked' || check === 'mapped' || check === 'deferred') && <p>{tr(`models.compatibility.${check}`)}</p>}
+    {!!value.download_bytes && <p>{tr('models.compatibility.total')} · {formatBytes(value.download_bytes)}</p>}
+    {!!value.dependencies.length && <p>{tr('models.compatibility.needs')} · {value.dependencies.join(', ')}</p>}
+  </details>
+}
+
+function Versions({model,models,reload}:{model:Model;models:Model[];reload:()=>Promise<ModelList|null>}) {
+  const t=useT()
+  const [updates,set]=useState<HubFile[]>()
+  const [busy,working]=useState(false)
+  const [error,fail]=useState('')
+  if (useStudio().status?.enterprise) return null
+  const repo=model.source!.repo!
+  const versions=models.filter(m=>m.source?.repo===repo && m.role===model.role && m.variant===model.variant)
+  async function check(file?:HubFile) {
+    working(true);fail('')
+    try {
+      if(file) {
+        await modelsApi.registerHub(file)
+        await reload()
+        set(undefined)
+      } else {
+        const mode=model.id.startsWith('hf-dt-') ? 'drawthings' : ({singing:'diffsinger',tts:'piper',music:'stems',asr:'asr',dictation:'whisper',lora:'lora',embedding:'embedding',image:'image'} as Record<string,string>)[model.role] || model.format
+        const res=await modelsApi.searchHub(repo,mode)
+        if(!res.files.length) throw Error(t('models.compatibility.components'))
+        set(res.files.filter(f=>f.revision!==model.source?.revision))
+      }
+    } catch(e){fail(errorText(e))}
+    finally{working(false)}
+  }
+  return <details>
+    <summary>{t('models.workspace.revision')} · {model.source!.revision!.slice(0,10)}</summary>
+    <p>{t('models.workspace.versionHint')}</p>
+    {versions.map(v=><p key={v.id}><code>{v.source?.revision}</code> · {stateLabel(v)}</p>)}
+    <button className="btn btn--secondary btn--sm" disabled={busy} onClick={()=>void check()}>{t('models.workspace.checkRevision')}</button>
+    {updates && !updates.length && <p role="status">{t('models.workspace.sameRevision')}</p>}
+    {updates?.map((f,i)=><div key={i}>
+      <p>{f.filename} · {licenseName(f.license)} · {f.revision.slice(0,10)}</p>
+      <button className="btn btn--secondary btn--sm" disabled={busy || f.compatibility?.level==='incompatible'}
+        onClick={()=>void check(f)}>{t('models.library.add')}</button>
+    </div>)}
+    {error && <p role="alert">{error}</p>}
+  </details>
+}
+
+function HubSearch({ reload, platform, models, show }: { models: Model[]; show: (model: Model) => void; platform: string; reload: () => Promise<ModelList | null> }) {
+  const tr = useT()
+  const [query, setQuery] = useState('')
+  const [format, setFormat] = useState('auto')
+  const local = format === 'video' && !query.trim() ? models.filter(m => m.role === 'video' && m.supported && !m.retired) :
+    catalogMatches(models, query).filter(m => format === 'auto' || (format === 'video' && m.role === 'video'))
+  const [results, setResults] = useState<HubResults>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const status = useRef<HTMLParagraphElement>(null)
+  // The answer to an older search must not replace what was typed or chosen since
+  const run = useRef(0)
+  const changed = () => { run.current++; setResults(undefined); setBusy(false) }
+  async function search(value: string, file?: HubFile) {
+    if (busy) return
+    const mine = ++run.current
+    setBusy(true)
+    setError('')
+    try {
+      if (file) {
+        const { id } = await modelsApi.registerHub(file)
+        const added = (await reload())?.models.find(m => m.id === id)
+        if (added) show(added) // the new row, with its Download button
+        else setResults(undefined)
+      } else {
+        setQuery(value)
+        const found = await modelsApi.searchHub(value, format)
+        if (mine === run.current) setResults(found)
+      }
+    } catch (e) {
+      if (mine === run.current) {
+        setError(errorText(e))
+        // results of an earlier search would look like the answer to this one
+        if (!file) setResults(undefined)
+      }
+    } finally {
+      if (mine === run.current) setBusy(false)
+    }
+  }
+  return <section className="set-sec">
+    <p className="set-sec__intro">{tr('models.library.hint')}</p>
+    <form className="library-tools" onSubmit={e => { e.preventDefault(); void search(query) }}>
+      <select value={format} aria-label={tr('models.library.format')}
+        onChange={e => { setFormat(e.target.value); changed() }}>
+        <option value="auto">{tr('models.compatibility.auto')}</option>
+        <option value="gguf">GGUF</option>
+        <option value="embedding">Qwen3 Embedding · GGUF</option>
+        <option value="diffsinger">DiffSinger · ONNX</option>
+        <option value="piper">Piper · VITS</option>
+        <option value="stems">Spleeter · ONNX</option>
+        <option value="asr">Whisper · sherpa-onnx</option>
+        {platform === 'macos-arm64' ? <><option value="drawthings">Draw Things · Hugging Face</option><option value="video">{tr('models.group.video')} · {tr('models.workspace.catalog')}</option><option value="mlx">MLX</option><option value="whisper">Whisper MLX</option><option value="lora">Qwen Image 2.1 LoRA · .ckpt</option></>
+          : platform.endsWith("-x64") && <option value="image">Z-Image / FLUX.2</option>}
+      </select>
+      <input type="search" required maxLength={300} value={query} aria-label="Hugging Face"
+        onChange={e => { setQuery(e.target.value); changed() }} />
+      <button className="btn btn--primary" aria-disabled={busy || undefined}>{busy && <Spinner size={14} />}{tr('models.library.hub')}</button>
+    </form>
+    {error && <ErrorNote>{error}</ErrorNote>}
+    {format === 'video' && <p>{tr('models.workspace.pinnedVideo')}</p>}
+    {!!local.length && <div className="library-tools">
+      <strong>{tr('models.workspace.catalog')}</strong>
+      {local.map(m => <button key={m.id} disabled={busy} className="btn btn--secondary btn--sm"
+        onClick={() => show(m)}>{fullName(m)} · {formatBytes(m.size_bytes)}</button>)}
+    </div>}
+    {format === 'video' && !local.length && !results && <p role="status">{tr('models.library.empty')}</p>}
+    <p role="status" tabIndex={-1} ref={status}>{busy ? tr('models.library.searching') : !results ? ''
+      : results.files.length ? tr('models.library.packages', { count: results.files.length })
+      : results.repos.length ? tr('models.library.repos', { count: results.repos.length })
+      : tr(`models.compatibility.${results.issue ?? 'components'}`)}</p>
+    {results?.repos.map(repo => <p key={repo}><button className="link-btn"
+      onClick={() => { status.current?.focus(); void search(repo) }}>{repo}</button></p>)}
+    {results?.files.map(file => <div key={file.filename + file.projector?.filename} className="library-tools">
+      {file.compatibility && <CompatibilityInfo value={file.compatibility} />}
+      <details>
+        <summary>{file.filename} {file.projector && `+ ${file.projector.filename}`} · {formatBytes(file.size + (file.shards ?? []).reduce((n,s) => n+s.size, 0) + (file.projector?.size ?? 0))} · {licenseName(file.license)}</summary>
+        <p>{file.repo} · {file.revision}</p>
+        {(file.parts ?? [{ ...file, size: file.weight_size ?? file.size }, ...(file.shards ?? []), ...(file.projector ? [file.projector] : []), ...(file.components || [])]).map(part =>
+          <p key={part.filename}>{part.filename} · {formatBytes(part.size)}<br/><code>{part.sha256}</code></p>)}
+      </details>
+      <button className="btn btn--secondary btn--sm" aria-disabled={busy || undefined} disabled={file.compatibility?.level === "incompatible"}
+        onClick={() => void search(query, file)}>{tr('models.library.add')}</button>
+    </div>)}
+  </section>
+}

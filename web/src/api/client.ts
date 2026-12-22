@@ -1,4 +1,4 @@
-import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
+import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
 import { LANG_HEADER, getLang, t } from '../i18n'
 
 /** Server answered with an error status. `detail` is the server's text, in the UI language it was sent (X-Cloudfree-Lang). */
@@ -92,6 +92,8 @@ function unwrapList<T>(data: unknown, key: string): T[] {
 
 export const api = {
   status: () => json<Status>('/api/status'),
+  /** Windows and Linux: ask the app for another mode, the lock or a backup. It then closes this window. */
+  changeMode: (action: ProtectionAction) => json<{ action: ProtectionAction }>('/api/app/mode', body({ action })),
   /** Frees Qwen's memory now. Answers status.llm; 409 while Qwen is busy (detail in the UI language). */
   unloadLlm: () => json<LlmStatus>('/api/llm/unload', { method: 'POST' }),
   /** Local-only checks: loopback bind, network self-test, engine and model checksums. */
@@ -105,6 +107,14 @@ export const api = {
   diagnose: () => json<Diagnose>('/api/diagnose'),
 
   chats: async () => unwrapList<ChatSummary>(await json('/api/chats'), 'chats'),
+  branchChat: (id: string, message: string) =>
+    json<{ id: string }>(`/api/chats/${encodeURIComponent(id)}/branch/${encodeURIComponent(message)}`, { method: 'POST' }),
+  /** "Use this answer": swaps previous answer `index` with the current one; answers the chat. */
+  chooseAnswer: (id: string, message: string, index: number) =>
+    json<Chat>(`/api/chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/versions/${index}/use`, { method: 'POST' }),
+  /** "Discard" for an edit that broke off. */
+  discardEdit: (id: string) =>
+    json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ interrupted_edit: null }) }),
   createChat: (personaId?: string | null, projektId?: string | null) =>
     json<Chat>('/api/chats', body({ ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}) })),
   /** Persona for this chat; null = Standard. */
@@ -142,6 +152,14 @@ export const api = {
       signal,
       headers: { 'Content-Type': file.type || 'application/octet-stream' },
     }),
+  /** Only the text of a PDF, Word, Excel or text file, for a comparison. The server stores nothing. */
+  documentText: (file: File, signal?: AbortSignal) =>
+    json<{ text: string; truncated: boolean }>(`/api/dokumente/text?${new URLSearchParams({ name: file.name })}`, {
+      method: 'POST',
+      body: file,
+      signal,
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
   /** An image for Qwen to look at: the server keeps a cleaned JPEG copy (1024 px). */
   uploadChatImage: (file: Blob, name: string, signal?: AbortSignal) =>
     json<ChatImage>(`/api/chatbilder?${new URLSearchParams({ name })}`, {
@@ -171,7 +189,7 @@ export const api = {
   removeKnowledgeFolder: (id: string) => json<unknown>(`/api/wissen/ordner/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   reindexKnowledge: () => json<unknown>('/api/wissen/neu-indizieren', { method: 'POST' }),
   /** Probe: what Qwen would get for this question. */
-  probeKnowledge: (frage: string) => json<{ treffer: KnowledgePassage[] }>('/api/wissen/suche', body({ frage })),
+  probeKnowledge: (frage: string, folder?: string | string[]) => json<{ treffer: KnowledgePassage[] }>('/api/wissen/suche', body(Array.isArray(folder) ? { frage, folders: folder } : { frage, folder })),
   discardChatImage: (id: string) => json<unknown>(`/api/chatbilder/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Dictation: a WAV (16 kHz, mono, 16 bit) becomes text. Nothing is stored. */
   dictate: (wav: Blob, sprache: 'de' | 'en' | 'auto' = 'de', signal?: AbortSignal) =>
@@ -194,9 +212,6 @@ export const api = {
   cancelJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** "Erneut": the server clones the failed job with its kind, input pictures and figures. */
   retryJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}/erneut`, { method: 'POST' }),
-  /** Final from a draft job: refined from its picture by default, or `art: 'text'` = free (40 steps). */
-  finalFromJob: (id: string, opts: { spaeter?: LaterMode | null; art?: 'verfeinern' | 'text'; strength?: number } = {}) =>
-    json<Job>(`/api/jobs/${encodeURIComponent(id)}/final`, body(Object.fromEntries(Object.entries(opts).filter(([, v]) => v != null)))),
   /** Variants ×n: n jobs with seeds s…s+n-1 as one group. */
   createVariants: (job: NewJob, anzahl = 4) => json<{ group: string; jobs: Job[] }>('/api/jobs/varianten', body({ ...job, anzahl })),
   /** "Render later" on or off for a waiting job (409 once it started). */
@@ -218,10 +233,8 @@ export const api = {
   images: async (cursor: string | null, limit = 40, query: ImageQuery = {}, signal?: AbortSignal): Promise<ImagePage> => {
     const q = new URLSearchParams({ limit: String(limit) })
     if (cursor) q.set('cursor', cursor)
-    if (query.preset) q.set('preset', query.preset)
     if (query.favorit) q.set('favorit', 'true')
     if (query.q?.trim()) q.set('q', query.q.trim())
-    if (query.stapeln) q.set('stapeln', 'true')
     if (query.projekt) q.set('projekt', query.projekt)
     const data = await json<unknown>(`/api/images?${q}`, { signal })
     const images = unwrapList<StudioImage>(data, 'images')
@@ -277,7 +290,7 @@ export const api = {
   assignProjekt: (projektId: string | null, opts: { chat_ids?: string[]; image_ids?: string[] }) =>
     json<{ projekt_id: string | null; chats: string[]; images: string[] }>('/api/projekte/zuordnen', body({ projekt_id: projektId, ...opts })),
 
-  /* ---------- night shift: many drafts overnight, Qwen rates them, the best become Finals ---------- */
+  /* ---------- night shift: many images overnight, Qwen rates them, the best are picked ---------- */
   nachtschichten: (signal?: AbortSignal) =>
     json<{ nachtschichten: NachtschichtSummary[]; aktiv: string | null }>('/api/nachtschicht', { signal }),
   nachtschicht: (id: string, signal?: AbortSignal) => json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}`, { signal }),
@@ -293,10 +306,10 @@ export const api = {
   nachtschichtJetzt: (id: string) => json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}/jetzt`, { method: 'POST' }),
   deleteNachtschicht: (id: string) => json<unknown>(`/api/nachtschicht/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  /** A draft Qwen only proposed (documents or Knowledge in the context): order it, or drop it. */
+  /** An image Qwen only proposed (documents or Knowledge in the context): order it, or drop it. */
   decideChatAuftrag: (chatId: string, d: { message_id: string; index: number; aktion: 'bestellen' | 'verwerfen' }) =>
     json<{ auftrag: ChatAuftrag }>(`/api/chats/${encodeURIComponent(chatId)}/auftraege`, body(d)),
-  /* ---------- storyboards: Qwen plans a shot list, all shots go as drafts into a contact sheet ---------- */
+  /* ---------- storyboards: Qwen plans a shot list, all shots go into a contact sheet ---------- */
   storyboards: async () => (await json<{ storyboards: StoryboardSummary[] }>('/api/storyboards')).storyboards,
   storyboard: (id: string, signal?: AbortSignal) => json<Storyboard>(`/api/storyboards/${encodeURIComponent(id)}`, { signal }),
   /** Creates the storyboard and lets Qwen plan it at once (state 'plant'). */
@@ -341,11 +354,8 @@ export function chatHtmlUrl(id: string, lang: 'en' | 'de'): string {
 export type BulkAction = 'papierkorb' | 'favorit' | 'kein_favorit' | 'wiederherstellen'
 
 export interface ImageQuery {
-  preset?: 'entwurf' | 'final'
   favorit?: boolean
   q?: string
-  /** Drafts that have a Final hide under it (the Final carries `draft`). */
-  stapeln?: boolean
   /** Only this project's images (counts too). */
   projekt?: string
 }

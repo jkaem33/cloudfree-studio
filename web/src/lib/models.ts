@@ -2,25 +2,39 @@
 // No React, no network: everything here is unit-tested (models.test.ts).
 
 import type { FitLevel, Model, ModelEvent, ModelJob, ModelJobError, ModelRole, PresetName, Recommendations } from '../api/models'
+import type { Status } from '../api/types'
 import { formatList, numberFormat, t, tDynamic } from '../i18n'
 import { models as enModels } from '../i18n/en/models'
 import { canUseForImages } from './platform'
+
+/**
+ * Display name of the chat model that answers ("Qwen3.6 35B-A3B"); null while none is chosen:
+ * the server then still reports its default, which may not even be installed.
+ */
+export function chatModelName(status: Pick<Status, 'llm' | 'models'> | null | undefined): string | null {
+  if (!status || (status.models && !status.models.active_chat)) return null
+  return status.llm.model || null
+}
 
 /** Free space the server keeps on top of a download (model_download.DISK_MARGIN_BYTES). */
 export const DISK_MARGIN_BYTES = 512 * 1024 * 1024
 /** Below this much free space the page warns (a large model is about 20–25 GB). */
 export const LOW_DISK_BYTES = 25e9
 
-const KB = 1024
-const MB = 1024 ** 2
-const GB = 1024 ** 3
-const GIB = GB
+const GIB = 1024 ** 3
 
 /**
- * Download and disk sizes in the same binary units as the rest of Studio (the sidebar's free
- * space, Operations): "19 GB", "64 MB", "1.2 GB". Under 10 GB/MB one decimal, above none.
+ * Download, file and disk sizes in decimal units, as the Finder, Hugging Face, setup and the
+ * documentation count them: "20 GB", "67 MB", "1.3 GB". Under 10 GB/MB one decimal, above none.
  */
-export function formatBytes(n: number | null | undefined): string {
+export const formatBytes = (n: number | null | undefined) => sized(n, 1000)
+
+/** Memory in binary units, as Macs and PCs are sold ("32 GB" is 32 × 1024³ bytes). */
+export const formatMemory = (n: number | null | undefined) => sized(n, 1024)
+
+function sized(n: number | null | undefined, KB: number): string {
+  const MB = KB ** 2
+  const GB = KB ** 3
   if (n == null || !Number.isFinite(n) || n < 0) return '–'
   const one = numberFormat({ maximumFractionDigits: 1, minimumFractionDigits: 0 })
   const zero = numberFormat({ maximumFractionDigits: 0 })
@@ -55,20 +69,39 @@ export function etaText(seconds: number | null | undefined): string | null {
   return t('models.progress.eta', { time })
 }
 
+/** Match a Hub repository or a name against the local catalog without a network request. */
+export function hubRepository(model: Model) {
+  return model.source?.repo || model.license.url?.match(/^https:\/\/huggingface\.co\/([^/?#]+\/[^/?#]+)/i)?.[1] || ''
+}
+
+export function catalogMatches(models: Model[], input: string) {
+  const query = input.trim().toLowerCase().replace(/^https:\/\/huggingface\.co\//, '').split(/[?#]/)[0]
+  if (!query) return []
+  const repo = query.split('/').slice(0,2).join('/')
+  const key = query.replace(/[^a-z0-9]/g, '')
+  return models.filter(m => {
+    if (m.retired || !m.supported || m.role === 'engine' || m.id.startsWith('hf-')) return false
+    const origin = hubRepository(m).toLowerCase()
+    if (repo.includes('/')) return origin === repo
+    return key.length >= 2 && [m.name,m.id,origin].some(x => x.toLowerCase().replace(/[^a-z0-9]/g,'').includes(key))
+  })
+}
+
 /* ---------- groups ---------- */
 
-export type GroupId = 'chat' | 'image' | 'extras' | 'engines'
-export const GROUP_IDS: readonly GroupId[] = ['chat', 'image', 'extras', 'engines']
+export type GroupId = 'chat' | 'image' | 'video' | 'extras' | 'engines'
+export const GROUP_IDS: readonly GroupId[] = ['chat', 'image', 'video', 'extras', 'engines']
 
 export function groupOf(m: Pick<Model, 'role'>): GroupId {
   if (m.role === 'chat') return 'chat'
-  if (m.role === 'image') return 'image'
+  if (m.role === 'image' || m.role === 'control') return 'image'
+  if (m.role === 'video') return 'video'
   if (m.role === 'engine') return 'engines'
   return 'extras'
 }
 
 /**
- * The catalog in four groups. Order inside a group stays put while models download (no rows
+ * The catalog in five groups. Order inside a group stays put while models download (no rows
  * jumping under the pointer): recommended first, then by size, then by name.
  */
 export function groupModels(list: Model[]): { id: GroupId; models: Model[] }[] {
@@ -83,6 +116,14 @@ export function groupModels(list: Model[]): { id: GroupId; models: Model[] }[] {
   return out
 }
 
+/**
+ * Rows that stand open on the Models page: what is on this computer or on its way, what Studio
+ * recommends, and what the person added from Hugging Face. The rest waits behind a disclosure.
+ */
+export function showsFirst(m: Pick<Model, 'id' | 'install' | 'recommended' | 'active' | 'state'>): boolean {
+  return m.recommended || m.active || m.install !== 'missing' || m.state !== 'not_installed' || m.id.startsWith('hf-')
+}
+
 /* ---------- states ---------- */
 
 /** A check found files that do not match the catalog. */
@@ -95,7 +136,7 @@ export function isBusy(m: Pick<Model, 'state'>): boolean {
 }
 
 export function canUseForChat(m: Model): boolean {
-  return m.roles.includes('chat') && m.state === 'installed' && !m.active && m.supported && m.requires.every((r) => r.installed)
+  return m.compatibility?.level !== 'incompatible' && m.roles.includes('chat') && m.state === 'installed' && !m.active && m.supported && m.requires.every((r) => r.installed)
 }
 
 /** The state shown in words; installed splits into checked, not checked and damaged. */
@@ -142,11 +183,12 @@ export function fitLabel(fit: FitLevel | null | undefined): string | null {
 export function fitReason(m: Pick<Model, 'fit'>): string | null {
   const f = m.fit
   if (!f?.reason) return null
-  return tDynamic(`models.reason.${f.reason}`, { need: f.needed_bytes ? formatBytes(f.needed_bytes) : '–' }, '')
+  return tDynamic(`models.reason.${f.reason}`, { need: f.needed_bytes ? formatMemory(f.needed_bytes) : '–' }, '')
 }
 
 export type ActionId =
   | 'download'
+  | 'downloadEngine'
   | 'downloadRest'
   | 'pause'
   | 'resume'
@@ -164,16 +206,17 @@ export type ActionId =
  */
 export function actionsFor(m: Model): ActionId[] {
   // no longer used by Studio: never downloaded or checked again, only moved to the Trash
-  if (m.retired) return m.install !== 'missing' && !m.active && !isBusy(m) ? ['remove'] : []
+  if (m.compatibility?.level === 'incompatible' && m.state === 'not_installed') return []
+  // The chosen chat or image model stays; dictation and knowledge simply go without theirs afterwards
+  const removable = (!m.active || m.role === 'dictation' || m.role === 'embedding') && !isBusy(m)
+  if (m.retired) return m.install !== 'missing' && removable ? ['remove'] : []
   const out: ActionId[] = []
-  const hasParts = m.files.some((f) => f.state === 'partial') || m.install === 'partial'
   switch (m.state) {
     case 'not_installed':
       if (m.supported) out.push('download')
       break
     case 'partial':
       if (m.supported) out.push('downloadRest')
-      if (hasParts) out.push('cancel')
       break
     case 'queued':
       out.push('pause', 'cancel')
@@ -184,6 +227,7 @@ export function actionsFor(m: Model): ActionId[] {
     case 'verifying':
     case 'installing':
       if (m.job?.kind === 'download') out.push('pause')
+      if (m.job?.importing) out.push('cancel')
       break
     case 'paused':
       out.push('resume', 'cancel')
@@ -194,14 +238,16 @@ export function actionsFor(m: Model): ActionId[] {
       else out.push('retry', 'cancel')
       break
     case 'installed':
+      if (m.supported && m.requires.some((r) => !r.installed)) out.push('downloadEngine')
       if (canUseForChat(m)) out.push('useForChat')
       // stable-diffusion.cpp (Windows/Linux): several image models, one renders
       if (canUseForImages(m)) out.push('useForImages')
-      out.push('verify')
+      // An unpacked engine has no file left that could be compared with its checksum
+      if (m.checkable !== false) out.push('verify')
       break
   }
-  // a broken download is cleaned up by "Cancel" (its part files); the Trash is for installed models
-  if (m.install === 'complete' && !m.active && !isBusy(m)) out.push('remove')
+  // "Cancel" removes half-loaded files; files that were already finished go to the Trash
+  if ((m.install === 'complete' || m.state === 'partial') && removable) out.push('remove')
   return out
 }
 
@@ -209,6 +255,20 @@ export function actionsFor(m: Model): ActionId[] {
 export function lacksSpace(m: Pick<Model, 'missing_bytes'>, free: number | null | undefined): boolean {
   if (free == null) return false
   return m.missing_bytes + DISK_MARGIN_BYTES > free
+}
+
+/* ---------- licenses ---------- */
+
+/** Hugging Face calls every license without a standard name "other": say what that means. */
+export function licenseName(name: string): string {
+  if (/^other$/i.test(name.trim())) return t('models.license.own')
+  return name.startsWith('other: ') ? t('models.license.ownNamed', { name: name.slice(7) }) : name
+}
+
+/** What to say before the terms are accepted; null: a permissive license without conditions on use. */
+export function licenseNotice(m: Pick<Model, 'id' | 'license'>): string | null {
+  if (m.id.startsWith('hf-')) return t('models.license.community')
+  return m.license.restricted ? t('models.license.restricted') : null
 }
 
 /* ---------- progress ---------- */
@@ -228,6 +288,9 @@ export function progressLine(m: Model): string {
   if (m.state === 'queued') return t('models.progress.waiting')
   if (m.state === 'paused') return t('models.progress.of', { done: formatBytes(job.bytes_done), total: formatBytes(job.bytes_total) })
   if (job.phase === 'unpack') return t('models.progress.unpacking')
+  if (job.importing) {
+    return t('models.progress.importing', { file: job.file ?? '–', done: formatBytes(job.bytes_done), total: formatBytes(job.bytes_total) })
+  }
   if (job.phase === 'check') return t('models.progress.preparing')
   if (job.phase === 'verify' || job.kind === 'verify') {
     return job.file ? t('models.progress.checking', { file: job.file }) : t('models.progress.checkingAll')

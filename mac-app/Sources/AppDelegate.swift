@@ -11,7 +11,26 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static func main() {
+        if AppConfig.unified { ModeDialog.handle(CommandLine.arguments) }
+        if AppConfig.unified && ProcessInfo.processInfo.environment["STUDIO_UNIFIED"] != "1" {
+            // Started from the Finder there is no LANG; the supervisor needs it for its last-resort message.
+            setenv("LANG", L10n.current == .de ? "de_DE.UTF-8" : "en_US.UTF-8", 0)
+            let base = Bundle.main.resourceURL!.appending(path: "Studio")
+            let python = base.appending(path: "runtime/bin/python3.13").path
+            var argv = [python, "-IB", base.appending(path: "studio_modes.py").path].map { strdup($0) }
+            argv.append(nil)
+            execv(python, &argv)
+            exit(1)
+        }
+        // macOS adds dictation to the Edit menu by itself; it can send speech to Apple.
+        if AppConfig.restricted { UserDefaults.standard.register(defaults: ["NSDisabledDictationMenuItem": true]) }
         let app = NSApplication.shared
+        if AppConfig.enterprise && ProcessInfo.processInfo.environment["STUDIO_ENTERPRISE"] != "1" {
+            let alert = NSAlert()
+            alert.messageText = Text.managedLaunch
+            alert.runModal()
+            exit(1)
+        }
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.regular)
@@ -23,7 +42,150 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var notifications = NotificationBridge()
     private var windowController: WebWindowController?
     private var statusItem: StatusItemController?
+    private var nextMode: String?
+    private var lastActivity = Date()
     private var quitting = false
+    /// The server is being stopped. Before that, while the question about running work is open, a lock still counts.
+    private var stopping = false
+    private var policyFile: Data?
+    private var supervisor: pid_t = 0
+    private var orphaned = false
+
+    /// The workspace is locked or the policy changed: nothing may keep the window open.
+    private var forced: Bool { ["lock", "policy"].contains(nextMode) }
+
+    /// Ends the window with a request for the supervisor (`scripts/studio_modes.py`), which goes on in the new mode.
+    /// Works without a running server too: a mode that does not start must not trap the person in it.
+    func selectMode(_ mode: String) {
+        guard AppConfig.unified, !quitting, nextMode == nil, mode != AppConfig.mode,
+              ["standard", "offline", "enterprise", "backup", "restore", "lock"].contains(mode) else { return }
+        if mode == "lock" { return force("lock") }
+        let prompt = NSAlert()
+        prompt.messageText = Text.switchTitle
+        prompt.informativeText = Text.switchDetail(mode, from: AppConfig.mode)
+        prompt.addButton(withTitle: Text.restart)
+        prompt.addButton(withTitle: Text.cancel)
+        guard prompt.runModal() == .alertFirstButtonReturn, nextMode == nil else { return }
+        nextMode = mode
+        endSoon()
+    }
+
+    /// Hides everything at once and ends the window, also while a question or a file dialog is open.
+    private func force(_ mode: String) {
+        guard !forced, !stopping else { return }
+        nextMode = mode
+        for window in NSApp.windows { window.orderOut(nil) }
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        if !quitting { endSoon() } // otherwise the quit that is waiting for an answer goes on by itself
+    }
+
+    private func endSoon() {
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0, inModes: [.default, .modalPanel])
+    }
+
+    /// Timers keep running while a dialog is open.
+    private func every(_ seconds: Double, _ action: Selector) {
+        RunLoop.main.add(Timer(timeInterval: seconds, target: self, selector: action, userInfo: nil, repeats: true), forMode: .common)
+    }
+
+    /// Menu "Security Mode": the mode or action is in `representedObject`.
+    @objc func chooseMode(_ sender: NSMenuItem) {
+        if let mode = sender.representedObject as? String { selectMode(mode) }
+    }
+
+    /// The policy file is read again every few seconds: a change applies at once, not at the next start.
+    private func watchPolicy() {
+        guard AppConfig.unified else { return }
+        supervisor = getppid()
+        every(2, #selector(checkSupervisor))
+        policyFile = try? Data(contentsOf: AppConfig.policyURL)
+        every(10, #selector(checkPolicy))
+    }
+
+    /// Without the supervisor nobody would switch modes or eject the encrypted volume: end as if locked.
+    @objc private func checkSupervisor() {
+        guard getppid() != supervisor, !orphaned else { return }
+        orphaned = true
+        force("lock")
+    }
+
+    /// The supervisor is gone, so the app ejects the volume itself: a moment after its own end, then by force.
+    private func ejectOrphan() {
+        guard orphaned, AppConfig.enterprise else { return }
+        let p = Process()
+        p.executableURL = URL(filePath: "/bin/sh")
+        p.arguments = ["-c", "sleep 2; /usr/bin/hdiutil detach \"$1\" || { sleep 5; /usr/bin/hdiutil detach -force \"$1\"; }",
+                       "sh", config.studioHome.path]
+        p.currentDirectoryURL = URL(filePath: "/")
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
+
+    @objc private func checkPolicy() {
+        let now = try? Data(contentsOf: AppConfig.policyURL)
+        guard now != policyFile, !quitting, nextMode == nil, NSApp.modalWindow == nil else { return }
+        policyFile = now
+        if !AppConfig.enterprise {
+            // Only a policy that forces Enterprise changes anything for the other modes.
+            let data = now.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            guard data?["force_enterprise"] as? Bool == true else { return }
+            let alert = NSAlert()
+            alert.messageText = Text.policyChangedTitle
+            alert.informativeText = Text.policyChangedDetail
+            alert.addButton(withTitle: Text.restart)
+            alert.runModal()
+        }
+        force("policy")
+    }
+
+    @objc private func autoLock() {
+        guard AppConfig.enterprise else { return }
+        force("lock")
+    }
+
+    @objc private func checkIdle() {
+        guard !stopping, !forced else { return lockWarning.close() }
+        let limit = Double((AppConfig.policy["idle_minutes"] as? Int ?? 5) * 60)
+        let left = limit - Date().timeIntervalSince(lastActivity)
+        if left <= 0 {
+            lockWarning.close()
+            autoLock()
+        } else if left <= min(60, limit / 2) {
+            lockWarning.show(seconds: Int(left.rounded(.up)), config: config) { [weak self] in
+                await self?.windowController?.hasUnsavedWork() == true
+            }
+        } else {
+            lockWarning.close()
+        }
+    }
+
+    private lazy var lockWarning = LockWarning { [weak self] in
+        self?.lastActivity = Date()
+        self?.checkIdle()
+    }
+
+    private func protectSession() {
+        guard AppConfig.unified && AppConfig.enterprise else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            center.addObserver(self, selector: #selector(autoLock), name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(autoLock),
+            name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown,.leftMouseDown,.rightMouseDown,.scrollWheel,.mouseMoved]) { [weak self] event in
+            self?.lastActivity = Date()
+            self?.lockWarning.close()
+            // Nothing leaves through the clipboard or a printer. Pasting text in stays possible.
+            if event.type == .keyDown, event.modifierFlags.contains(.command),
+               let key = event.charactersIgnoringModifiers?.lowercased(), ["c", "x", "p"].contains(key) {
+                if !event.isARepeat { self?.windowController?.showBlocked(key == "p" ? "print" : "copy", in: event.window) }
+                return nil
+            }
+            return event
+        }
+        every(1, #selector(checkIdle))
+    }
     private var starting = false
     /// A reload was asked for while a start was already running (restart after an update that
     /// raced with a failed page load): the running start reloads the page when it succeeds.
@@ -34,11 +196,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var termSignal: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        protectSession()
+        watchPolicy()
         NSApp.mainMenu = MainMenu.build(target: self)
         let wc = WebWindowController(config: config, notifications: notifications)
         wc.onRetry = { [weak self] in self?.startServer() }
         wc.onRecoveryChanged = { [weak self] in self?.dumpTexts() }
         server.onRestartRequested = { [weak self] in self?.startServer(reloadPage: true) }
+        server.onEnded = { [weak self] code in self?.serverEnded(code: code) }
         wc.onPageLanguage = { [weak self] lang in
             self?.pageReportedLanguage = true
             self?.applyLanguage(lang)
@@ -58,6 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dumpTexts()
         startServer()
     }
+
+    private var crashes: [Date] = []
 
     /// Attaches to or starts the server. A second call while one runs starts nothing (a failed page load
     /// and Try Again can both ask for it), but its `reloadPage` is kept for the running start.
@@ -88,6 +255,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.dumpTexts()
             }
         }
+    }
+
+    /// A crash: start the server again and keep the open page with its unsent text. After the second crash
+    /// within five minutes, and always in the protected modes (there the server also ends itself for safety),
+    /// the person decides on the recovery screen.
+    private func serverEnded(code: Int32) {
+        guard !quitting, !starting else { return }
+        let now = Date()
+        crashes = crashes.filter { now.timeIntervalSince($0) < 300 } + [now]
+        if crashes.count == 1 && !AppConfig.restricted { return startServer() }
+        windowController?.showError(.ended(code: code), logTail: server.logTail(40))
+        dumpTexts()
     }
 
     // MARK: Language
@@ -142,20 +321,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitting || !server.ownsServer { return .terminateNow }
+        if quitting { return .terminateCancel } // the first request is still at work and ends the app
         quitting = true
         Task { @MainActor in
-            let busy = await StudioStatus.fetch(config: config)?.busyDescription
-            if let busy, !confirmQuit(busy: busy) {
+            // Unsaved text and layouts reach the server before it stops, also when the workspace locks itself.
+            await windowController?.flush()
+            let owns = server.ownsServer // a server that somebody else started goes on
+            let busy = owns ? await StudioStatus.fetch(config: config)?.busyDescription : nil
+            let unsaved = await windowController?.hasUnsavedWork() == true
+            let reasons = [busy.map(Text.quitAnywayDetail), unsaved ? Text.unsavedWork : nil].compactMap { $0 }
+            // The workspace can lock itself while the question is open; then it is no longer a question.
+            if !forced, !reasons.isEmpty,
+               !WebWindowController.confirm(Text.quitAnywayTitle, reasons.joined(separator: "\n\n"), Text.quit), !forced {
+                nextMode = nil
                 quitting = false
                 NSApp.reply(toApplicationShouldTerminate: false)
                 return
             }
-            windowController?.showStopping()
-            await server.stop()
+            stopping = true
+            lockWarning.close()
+            if owns {
+                windowController?.showStopping()
+                await server.stop()
+            }
+            announceMode()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    private func announceMode() {
+        if orphaned { return ejectOrphan() } // nobody reads the pipe any more
+        guard let nextMode else { return }
+        FileHandle.standardOutput.write(Data(("switch:" + nextMode + "\n").utf8))
+        self.nextMode = nil
     }
 
     /// SIGTERM (`kill <pid>`, a script) quits like ⌘Q, so a server the app started is stopped too.
@@ -171,16 +370,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         source.resume()
         termSignal = source
-    }
-
-    private func confirmQuit(busy: String) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = Text.quitAnywayTitle
-        alert.informativeText = Text.quitAnywayDetail(busy)
-        alert.addButton(withTitle: Text.quit)
-        alert.addButton(withTitle: Text.cancel)
-        alert.alertStyle = .warning
-        return alert.runModal() == .alertFirstButtonReturn
     }
 
     // MARK: Menu actions
@@ -200,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func zoomIn() { windowController?.zoom(by: 0.1) }
     @objc func zoomOut() { windowController?.zoom(by: -0.1) }
     @objc func zoomReset() { windowController?.zoomReset() }
-    @objc func openInBrowser() { NSWorkspace.shared.open(config.studioURL) }
+    @objc func openInBrowser() { if !AppConfig.restricted { NSWorkspace.shared.open(config.studioURL) } }
 
     @objc func openLog() {
         NSWorkspace.shared.open(config.logDirectory)

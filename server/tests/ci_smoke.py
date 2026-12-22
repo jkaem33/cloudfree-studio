@@ -65,9 +65,9 @@ def check_features(features: dict, os_name: str) -> list[str]:
         want(plat.get("apple_silicon") is False, "apple_silicon must be false off the Mac")
         for name in ("dictation", "helper", "describe"):
             f = features.get(name) or {}
-            want(f.get("supported") is False and f.get("reason") == "platform",
-                 f"{name} must be unsupported with reason 'platform' off the Mac: {f}")
-            want(bool(f.get("detail")), f"{name} needs an explaining detail text")
+            want(f.get("supported") is True and f.get("available") is False and f.get("reason") == "model_missing",
+                 f"{name} must be supported and wait for a model on {os_name}: {f}")
+            want(bool(f.get("detail")), f"{name} needs a detail text that names the model")
         want(images.get("engine") == "sdcpp", f"image engine is {images.get('engine')!r}, expected 'sdcpp'")
         want(images.get("supported") is True, f"images must be supported on {os_name}: {images}")
         # Nothing is installed: not available, with a reason the interface can explain

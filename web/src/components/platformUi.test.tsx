@@ -29,7 +29,7 @@ const { DictateChip } = await import('./Dictation')
 const { PlatformSection } = await import('./PlatformInfo')
 
 const ok: FeatureState = { supported: true, available: true, reason: null, detail: null }
-const macOnly: FeatureState = { supported: false, available: false, reason: 'platform', detail: null }
+const noModel: FeatureState = { supported: true, available: false, reason: 'model_missing', detail: null }
 
 function windows(): Features {
   return {
@@ -38,9 +38,9 @@ function windows(): Features {
     images: { supported: true, available: false, reason: 'model_missing', detail: null, engine: 'sdcpp', model: null, img2img: true, edit: true, inpaint: true, references: true },
     upscale: { supported: true, available: false, reason: 'model_missing', detail: null, factors: { '2': false, '4': false } },
     knowledge: { supported: true, available: false, reason: 'engine_missing', detail: null, backend: 'llamacpp' },
-    dictation: macOnly,
-    helper: macOnly,
-    describe: macOnly,
+    dictation: noModel,
+    helper: noModel,
+    describe: { ...noModel, reason: 'engine_missing' },
   }
 }
 
@@ -65,19 +65,32 @@ function Chip() {
 }
 
 describe('dictation chip', () => {
-  it('on Windows: a focusable, aria-disabled chip that says why, in both languages', () => {
+  it('on Windows with Whisper: the microphone; without it: nothing', () => {
+    studio.status = { diktat: { model: 'Whisper Small', state: 'unloaded', available: true }, features: { ...windows(), dictation: ok } }
+    act(() => root.render(<Chip />))
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Dictate message')
+    expect(host.querySelector('button')?.title).toContain('on this computer')
     studio.status = { diktat: { model: 'Whisper', state: 'fehlt', available: false }, features: windows() }
+    act(() => root.render(<Chip key="without" />))
+    expect(host.querySelector('button')).toBeNull()
+  })
+
+  it('where this version has no dictation: a focusable, aria-disabled chip that says why, in both languages', () => {
+    studio.status = {
+      diktat: { model: 'Whisper', state: 'fehlt', available: false },
+      features: { ...windows(), dictation: { supported: false, available: false, reason: 'platform', detail: null } },
+    }
     act(() => root.render(<Chip />))
     const btn = host.querySelector('button')!
     expect(btn.getAttribute('aria-disabled')).toBe('true')
     expect(btn.disabled).toBe(false)
-    expect(btn.getAttribute('aria-label')).toBe('Dictation (needs a Mac)')
+    expect(btn.getAttribute('aria-label')).toBe('Dictation (not available)')
     const desc = document.getElementById(btn.getAttribute('aria-describedby')!)
-    expect(desc?.textContent).toBe('Dictation needs a Mac with Apple silicon in this version of Cloudfree Studio.')
+    expect(desc?.textContent).toBe('Dictation is not available on Windows in this version.')
 
     act(() => setLang('de', { persist: false }))
-    expect(btn.getAttribute('aria-label')).toBe('Diktieren (braucht einen Mac)')
-    expect(document.getElementById(btn.getAttribute('aria-describedby')!)?.textContent).toContain('Mac mit Apple-Chip')
+    expect(btn.getAttribute('aria-label')).toBe('Diktieren (nicht verfügbar)')
+    expect(document.getElementById(btn.getAttribute('aria-describedby')!)?.textContent).toContain('unter Windows nicht verfügbar')
   })
 
   it('on a Mac without the Whisper model: nothing, as before', () => {
@@ -87,6 +100,17 @@ describe('dictation chip', () => {
     }
     act(() => root.render(<Chip />))
     expect(host.querySelector('button')).toBeNull()
+  })
+
+  it('in Enterprise without an approved model: a disabled chip that names IT', () => {
+    studio.status = {
+      diktat: { model: 'Whisper', state: 'fehlt', available: false },
+      features: { ...windows(), dictation: { ...ok, available: false, reason: 'not_approved' } },
+    }
+    act(() => root.render(<Chip />))
+    const btn = host.querySelector('button')!
+    expect(btn.getAttribute('aria-label')).toBe('Dictation (not approved)')
+    expect(document.getElementById(btn.getAttribute('aria-describedby')!)?.textContent).toContain('Ask your IT')
   })
 
   it('on a Mac with Whisper: the microphone, without a reason', () => {
@@ -108,12 +132,14 @@ describe('what runs on this computer (settings)', () => {
     expect(rows[0][1]).toContain('Ready')
     expect(rows[1][1]).toContain('Images need an image model. Download one on the Models page.')
     expect(rows[3][1]).toContain('needs the llama.cpp engine')
-    expect(rows[4][1]).toContain('Not on Windows in this version')
+    expect(rows[4][1]).toContain('Download “Whisper Small” on the Models page.')
+    expect(rows[5][1]).toContain('“Qwen3.5 4B” (GGUF)')
+    expect(rows[6][1]).toContain('Image descriptions need the llama.cpp engine.')
     expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Open Models'])
 
     act(() => setLang('de', { persist: false }))
     expect(host.querySelector('h2')?.textContent).toBe('Was auf diesem Computer läuft')
-    expect(host.textContent).toContain('In dieser Version nicht unter Windows')
+    expect(host.textContent).toContain('Lade „Whisper Small“ auf der Seite „Modelle“.')
     expect(host.querySelector('button')?.textContent).toBe('Modelle öffnen')
   })
 

@@ -55,6 +55,8 @@ def check(tag: str) -> tuple[str, list[str]]:
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     if not re.search(rf"^## \[{re.escape(version)}\]", changelog, re.M):
         problems.append(f"CHANGELOG.md: no section '## [{version}]'")
+    elif not re.search(rf"^## \[{re.escape(version)}\] [–-] .*\d{{4}}", changelog, re.M):
+        problems.append(f"CHANGELOG.md: the section '## [{version}]' has no date")
     if not notes_path(tag).is_file():
         problems.append(f"{notes_path(tag).relative_to(ROOT)}: missing")
     return version, problems

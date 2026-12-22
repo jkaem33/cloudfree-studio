@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ButtonHTMLAttributes,
   type ReactNode,
 } from 'react'
@@ -71,34 +72,29 @@ export function usePresence(open: boolean, ms = 120): { mounted: boolean; closin
   return { mounted: open || mounted, closing: !open && mounted }
 }
 
+/** The two cuts of the mark: body and bloom, on a 256 grid. The small cut sits on whole pixels at 16 and 32 px. */
+export const BRAND_CUTS = {
+  main: [
+    'M98 201.5V232A6 6 0 0 0 104 238H152A6 6 0 0 0 158 232V167.5H173.5A49.5 49.5 0 0 0 223 118V96A17 17 0 0 0 189 96V118A15.5 15.5 0 0 1 158 118V48A30 30 0 0 0 98 48V152A15.5 15.5 0 0 1 67 152V120A17 17 0 0 0 33 120V152A49.5 49.5 0 0 0 82.5 201.5Z',
+    'M185 47A21 21 0 1 1 227 47A21 21 0 1 1 185 47Z',
+  ],
+  small: [
+    'M96 192V236A4 4 0 0 0 100 240H156A4 4 0 0 0 160 236V160H176A48 48 0 0 0 224 112V96A16 16 0 0 0 192 96V112A16 16 0 0 1 160 112V48A32 32 0 0 0 96 48V144A16 16 0 0 1 64 144V128A16 16 0 0 0 32 128V144A48 48 0 0 0 80 192Z',
+    'M184 40A24 24 0 1 1 232 40A24 24 0 1 1 184 40Z',
+  ],
+} as const
+
 /**
- * Brand mark "Two windows" (logo kit 2026-12-17): two graphite windows, one for chat and one for images;
- * their signal-blue overlap is the studio. Below 48 px the small cut (on the 16 px grid), else the master.
- * Decorative: the name stands next to it.
+ * Brand mark "Cactus" (logo kit 2026-12-21): it thrives where there are no clouds, and the dot is its bloom and
+ * the sun at once. Colours come from --brand and --brand-bloom, so it follows the light and dark theme. Below
+ * 48 px the small cut is used.
  */
 export function BrandMark({ size = 24, className }: { size?: number; className?: string }) {
-  const small = size < 48
+  const [body, bloom] = BRAND_CUTS[size < 48 ? 'small' : 'main']
   return (
     <svg className={cx('brand__mark', className)} width={size} height={size} viewBox="0 0 256 256" aria-hidden focusable="false">
-      {small ? (
-        <>
-          <path
-            fill="var(--primary)"
-            fillRule="evenodd"
-            d="M48 16H128A32 32 0 0 1 160 48V128A32 32 0 0 1 128 160H48A32 32 0 0 1 16 128V48A32 32 0 0 1 48 16ZM128 96H208A32 32 0 0 1 240 128V208A32 32 0 0 1 208 240H128A32 32 0 0 1 96 208V128A32 32 0 0 1 128 96Z"
-          />
-          <path fill="var(--accent)" d="M128 96H160V128A32 32 0 0 1 128 160H96V128A32 32 0 0 1 128 96Z" />
-        </>
-      ) : (
-        <>
-          <path
-            fill="var(--primary)"
-            fillRule="evenodd"
-            d="M56 22H136A32 32 0 0 1 168 54V134A32 32 0 0 1 136 166H56A32 32 0 0 1 24 134V54A32 32 0 0 1 56 22ZM120 86H200A32 32 0 0 1 232 118V198A32 32 0 0 1 200 230H120A32 32 0 0 1 88 198V118A32 32 0 0 1 120 86Z"
-          />
-          <path fill="var(--accent)" d="M120 86H168V134A32 32 0 0 1 136 166H88V118A32 32 0 0 1 120 86Z" />
-        </>
-      )}
+      <path fill="var(--brand)" d={body} />
+      <path fill="var(--brand-bloom)" d={bloom} />
     </svg>
   )
 }
@@ -280,6 +276,7 @@ export function ConfirmDialog({
 }) {
   const tr = useT()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref, open)
   const titleId = useId()
   const textId = useId()
   useEffect(() => {
@@ -362,7 +359,7 @@ type PushToast = (text: string, tone?: Toast['tone'], action?: ToastAction) => v
 
 const ToastContext = createContext<PushToast>(() => {})
 const AnnounceContext = createContext<(text: string) => void>(() => {})
-const ToastHostContext = createContext<React.Dispatch<React.SetStateAction<HTMLElement | null>>>(() => {})
+const ToastHostContext = createContext<React.Dispatch<React.SetStateAction<HTMLElement[]>>>(() => {})
 
 export function useToast() {
   return useContext(ToastContext)
@@ -376,17 +373,19 @@ export function useAnnounce() {
 /**
  * A modal <dialog> sits in the browser's top layer and makes the page behind it inert, so
  * toasts rendered in the page would be hidden and silent. A modal registers itself here
- * while open and the toasts render inside it instead.
+ * while open and the toasts render inside it instead. Dialogs open on top of each other, so the
+ * hosts form a stack: when the image editor closes, the workspace below it takes over again.
  */
 export function useToastHost(ref: React.RefObject<HTMLElement | null>, active = true) {
-  const setHost = useContext(ToastHostContext)
+  const setHosts = useContext(ToastHostContext)
   useEffect(() => {
     // only while open: a closed <dialog> is display:none, toasts inside it would be invisible
     if (!active) return
     const el = ref.current
-    setHost(el)
-    return () => setHost((cur) => (cur === el ? null : cur))
-  }, [ref, setHost, active])
+    if (!el) return
+    setHosts((all) => [...all, el])
+    return () => setHosts((all) => all.filter((x) => x !== el))
+  }, [ref, setHosts, active])
 }
 
 const LEAVE_MS = 160
@@ -399,7 +398,8 @@ interface ToastTimer {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
-  const [host, setHost] = useState<HTMLElement | null>(null)
+  const [hosts, setHosts] = useState<HTMLElement[]>([])
+  const host = hosts.at(-1) ?? null
   const [srMsg, setSrMsg] = useState('')
   const seq = useRef(0)
   // the newest "Undo" stays reachable by ⌘Z for a while after its toast left
@@ -543,7 +543,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       <AnnounceContext.Provider value={announce}>
-        <ToastHostContext.Provider value={setHost}>
+        <ToastHostContext.Provider value={setHosts}>
           {children}
           {host ? createPortal(stack, host) : stack}
         </ToastHostContext.Provider>
@@ -609,7 +609,29 @@ export function useNow(active: boolean, ms = 1000): number {
   return now
 }
 
+/* Enterprise: the Mac app cancels every copy, so nothing leaves the encrypted volume. */
+let copyOff = false
+const copyListeners = new Set<() => void>()
+export function setCopyOff(off: boolean) {
+  if (off === copyOff) return
+  copyOff = off
+  for (const listener of copyListeners) listener()
+}
+/** False in Enterprise: buttons and menu entries that copy are not shown then. */
+export function useCopyAllowed(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      copyListeners.add(listener)
+      return () => void copyListeners.delete(listener)
+    },
+    () => !copyOff,
+    () => true,
+  )
+}
+
+/** Copies text; true only if it really is on the clipboard. */
 export async function copyText(text: string): Promise<boolean> {
+  if (copyOff) return false
   try {
     await navigator.clipboard.writeText(text)
     return true
@@ -622,13 +644,20 @@ export async function copyText(text: string): Promise<boolean> {
     ta.style.opacity = '0'
     document.body.appendChild(ta)
     ta.select()
+    // execCommand answers true even if a listener cancelled the copy: watch the event itself
+    let copied = false
+    const watch = (e: Event) => {
+      copied = !e.defaultPrevented
+    }
+    window.addEventListener('copy', watch)
     let ok: boolean
     try {
       ok = document.execCommand('copy')
     } catch {
       ok = false
     }
+    window.removeEventListener('copy', watch)
     ta.remove()
-    return ok
+    return ok && copied
   }
 }

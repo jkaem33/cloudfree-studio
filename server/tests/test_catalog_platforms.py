@@ -46,8 +46,18 @@ FROZEN_MAC = {
     (64, "minimal", True): ["qwen3.5-4b-mlx"],
     (64, "minimal", False): ["qwen3.5-4b-mlx"],
 }
-FROZEN_MAC_ALL = ["drawthings-engine", "llama.cpp-macos-arm64", "qwen3.6-35b-a3b-mlx", "qwen-image-2.1",
-                  "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-gguf", "realesrgan",
+FROZEN_MAC_ALL = ["drawthings-engine", "llama.cpp-macos-arm64", "sd15-controlnet-canny",
+                  "sd15-controlnet-tile", "sd15-controlnet-ip2p", "sd15-controlnet-depth",
+                  "sd15-controlnet-openpose", "sd15-controlnet-lineart", "seedvr2-3b", "minimax-h3-ref2va",
+                  "wav2lip-96", "diffsinger-toki-1.5",
+                  "flux-1-schnell-drawthings", "wan-2.1-t2v-1.3b", "spleeter-2stems",
+                  "flux2-klein-4b-mlx", "flux2-klein-base-4b-mlx",
+                  "flux-2-klein-4b-q8p-drawthings", "flux-2-klein-4b-q6p-drawthings", "flux-2-klein-4b-i8x-drawthings",
+                  "z-image-turbo-drawthings", "z-image-turbo-q6p-drawthings", "z-image-turbo-i8x-drawthings",
+                  "wan-2.2-ti2v-5b", "piper-thorsten", "piper-lessac",
+                  "piper-kerstin", "piper-siwis", "piper-paola", "piper-davefx", "piper-pim", "piper-faber",
+                  "speaker-turns", "whisper-tiny-onnx",
+                  "qwen3.6-35b-a3b-mlx", "qwen-image-2.1", "qwen3.5-4b-mlx", "whisper-large-v3-turbo-mlx", "qwen3-embedding-0.6b-gguf", "realesrgan",
                   "qwen3.5-2b-gguf", "qwen3.5-4b-gguf", "qwen3.5-9b-gguf", "qwen3.6-35b-a3b-gguf"]
 
 
@@ -112,7 +122,7 @@ def test_sdcpp_entries_are_complete(cat):
         assert block, e.id
         names = {f.path for f in e.files}
         if e.role == "image":
-            assert set(block["presets"]) == {"entwurf", "final"}
+            assert set(block["presets"]) == {"entwurf"}
             for p in block["presets"].values():
                 assert p["diffusion_model"] in names
                 assert p["guide_seconds"]["gpu"] > 0 and p["guide_seconds"]["cpu"] > 0
@@ -120,6 +130,16 @@ def test_sdcpp_entries_are_complete(cat):
             assert all(v in names for v in block["components"].values() if v)
             assert set(block["capabilities"]) == {"img2img", "edit", "inpaint", "references"}
             assert e.vram_bytes and e.memory_bytes
+        elif e.role in ("video", "control"):
+            preset, = block["presets"].values()
+            assert (preset.get("diffusion_model") or preset["model"]) in names
+            assert preset["guide_seconds"]["gpu"] > 0 and preset["guide_seconds"]["cpu"] > 0
+            assert all(v in names for v in block["components"].values())
+            assert e.vram_bytes and e.memory_bytes and block["family"]
+            if e.role == "video":
+                assert set(block["components"]) == {"t5xxl", "vae"} and set(block["video"]) == {"fps", "text_only"}
+            else:
+                assert set(block["components"]) == {"control_net"} and e.license["requires_acceptance"]
         else:
             assert e.role == "upscale" and set(block["upscalers"]) <= {"2", "4"}
     qwen = cat.get("qwen-image-2.1-sdcpp")
@@ -154,6 +174,25 @@ def test_sdcpp_block_validation():
     for block in bad:
         with pytest.raises(CatalogError):
             parse(entry(block))
+
+    def other(role, **block):
+        raw = entry(block)
+        raw["models"][0]["role"] = role
+        return raw
+    preset = {"entwurf": {"model": "a.gguf", "steps": 20, "cfg_scale": 6}}
+    video = dict(presets=preset, components={"t5xxl": "a.gguf", "vae": "a.gguf"}, video={"fps": 24, "text_only": False})
+    control = dict(presets=preset, components={"control_net": "a.gguf"})
+    assert parse(other("video", **video)).get("m").sdcpp["video"]["fps"] == 24
+    assert parse(other("control", **control)).get("m").sdcpp["components"]["control_net"] == "a.gguf"
+    flow = {"entwurf": {**preset["entwurf"], "flow_shift": 0}}
+    for raw in (other("video", **{**video, "video": {"fps": 0, "text_only": False}}),
+                other("video", **{**video, "video": {"fps": 24}}), other("video", **{**video, "presets": flow}),
+                other("video", presets=preset, components=video["components"]),  # no frame rate
+                other("video", **{**video, "components": {"vae": "a.gguf"}}),  # no text encoder
+                other("image", **video), other("control", presets=preset), other("image", **control),
+                other("image", presets=preset, components={"clip": "a.gguf"}), other("image", presets=preset, family="sd3")):
+        with pytest.raises(CatalogError):
+            parse(raw)
 
 
 # ---- which build for which computer -------------------------------------------------------------
@@ -197,6 +236,8 @@ def test_windows_nvidia_gets_z_image_and_cuda(cat):
     # Never on its own: licenses that need acceptance, optional models
     assert "qwen-image-2.1-sdcpp" not in sel.ids and "flux.2-klein-4b-sdcpp" not in sel.ids
     assert len([i for i in sel.ids if (cat.get(i).role == "image")]) == 1
+    # Dictation: the small Whisper; the large one is the person's choice
+    assert "whisper-small-onnx" in sel.extras and "whisper-turbo-onnx" not in sel.ids
     # Without extras the image model stays (it is not an extra), the upscaler goes
     sel = recommend(cat, pc("windows", ram_gb=32, vram_gb=12), extras=False)
     assert sel.image == "z-image-turbo-sdcpp" and "realesrgan-sdcpp" not in sel.ids

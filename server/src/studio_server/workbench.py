@@ -40,6 +40,9 @@ class Holder:
     estimate: float | None = None
     # remaining seconds while the lock is held
     remaining: Callable[[], float | None] | None = None
+    # Background work (the check of a new model) that leaves as soon as anybody else wants the
+    # workbench: it is called once, must stop the work right away and never releases afterwards.
+    give_way: Callable[[], None] | None = None
 
     def remaining_seconds(self) -> float | None:
         if self.remaining is not None:
@@ -94,8 +97,15 @@ class Workbench:
             else _position(self._waiters, before),
         }
 
+    def _clear_way(self) -> None:
+        holder = self.holder
+        if holder is not None and holder.give_way is not None:
+            self.holder = None
+            holder.give_way()
+
     def try_acquire(self, holder: Holder) -> bool:
         """Take the lock at once if it is free and nobody waits; else False (no waiting)."""
+        self._clear_way()
         if self.holder is None and not any(not f.done() for f, _ in self._waiters):
             self.holder = holder
             self._changed()
@@ -107,6 +117,7 @@ class Workbench:
         holder: Holder,
         on_wait: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None,
     ) -> None:
+        self._clear_way()
         if self.holder is None and not any(not f.done() for f, _ in self._waiters):
             self.holder = holder
             self._changed()

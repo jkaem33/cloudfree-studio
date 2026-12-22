@@ -1,0 +1,22 @@
+# AppArmor profile of the .deb package. Ubuntu 23.10 and later let a program without a profile make a user namespace
+# only without rights in it (profile `unprivileged_userns`), so the network lock of Offline and Enterprise would not work.
+#
+# It admits one program: the Python that comes with Studio, at the place where the .deb puts it (Tauri: resources go to
+# /usr/lib/<productName>/). It confines nothing else, like the profiles Ubuntu ships for browsers (`chrome`, `firefox`).
+# That also means: any local user can run this Python with a script of their own and make a namespace with it, as with
+# every program on that list. The interpreter in an AppImage has a new path at each start and is not covered.
+#
+# Install as /etc/apparmor.d/cloudfree-studio, but only where /etc/apparmor.d/abi/4.0 exists: older parsers (Ubuntu
+# 22.04, Debian 12) do not know `userns`, do not need the profile, and would report an error at every start. Then:
+#   apparmor_parser -r -T -W /etc/apparmor.d/cloudfree-studio
+# On removal: apparmor_parser -R, then delete the file.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile cloudfree-studio "/usr/lib/Cloudfree Studio/Studio/runtime/bin/python3.13" flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides
+  include if exists <local/cloudfree-studio>
+}

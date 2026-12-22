@@ -49,7 +49,7 @@ def test_media_path_traversal_blocked(client, secret_files, settings, path):
     os.symlink(settings.home / "geheim.png", settings.bilder_dir / "link.png")
     r = client.get(path)
     # The client normalizes "/media/../x" to "/x" (SPA route) - what matters: nothing secret
-    assert r.status_code in (404, 503), path
+    assert r.status_code in (400, 404, 503), path
     assert b"geheim" not in r.content
     assert PNG not in r.content
 

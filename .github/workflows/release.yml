@@ -11,6 +11,8 @@ name: Release
 #   5. "publish" collects the Mac zip and the Windows/Linux installers, writes SHA256SUMS.txt, creates the
 #      release as a draft, uploads everything, checks the uploaded files against the checksums and only
 #      then publishes it.
+# The tools that build the release files have exact versions (uv, Node.js, Xcode, Python, Rust), so building the
+# same tag again uses the same ones. ci.yml tests the interface with Node.js 22 as well.
 # If a job fails because of the runner (not the code), use "Re-run failed jobs" on the same run.
 # Never publish by hand while this workflow is red. See docs/RELEASING.md.
 on:
@@ -56,11 +58,38 @@ jobs:
     name: Mac app zip
     needs: versions
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 35
+    env:
+      XCODE: "16.4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+      - name: Select Xcode
+        run: |
+          DEVELOPER_DIR="/Applications/Xcode_$XCODE.app/Contents/Developer"
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::Xcode $XCODE is not on this runner; installed:"; ls -d /Applications/Xcode*; exit 1
+          fi
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -version
+      - name: Stage and smoke-test bundled Python server
+        working-directory: .
+        shell: bash
+        run: |
+          npm --prefix web ci --no-fund --no-audit
+          npm --prefix web run build
+          uv run --no-project --python 3.13 python scripts/portable.py build/Studio --smoke
       - name: "Build (release mode: no machine path in the bundle)"
+        env:
+          STUDIO_PORTABLE_RUNTIME: ${{ github.workspace }}/build/Studio
         run: ./mac-app/build.sh --release
+      - name: Start the finished app in Standard and Offline
+        run: python3 scripts/app_smoke.py mac-app/build/Cloudfree.app standard offline
       - name: Check the bundle and zip it
         env:
           VERSION: ${{ needs.versions.outputs.version }}
@@ -72,7 +101,8 @@ jobs:
           fi
           got="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")"
           if [ "$got" != "$VERSION" ]; then echo "::error::app version $got != $VERSION"; exit 1; fi
-          if grep -rl "/Users/runner" "$APP" >/dev/null; then echo "::error::runner path inside the bundle"; exit 1; fi
+          # Only the path of this build. Some wheels contain the paths of the machines that built them, which are GitHub runners too.
+          if grep -rlF "$GITHUB_WORKSPACE" "$APP"; then echo "::error::the path of this build is inside the files above"; exit 1; fi
           codesign --verify --strict "$APP"
           mkdir -p dist
           ditto -c -k --keepParent "$APP" "dist/Cloudfree-$VERSION-macOS-arm64.zip"

@@ -6,7 +6,7 @@ Everyone taking part agrees to the [code of conduct](CODE_OF_CONDUCT.md). Questi
 
 ## Principles
 
-1. **Local and offline.** Nothing loads from the network at runtime: no telemetry, no CDNs, no remote fonts, no cloud APIs. The only exception is a model or engine download the person starts (in `setup.sh` or the app's model manager), and it fetches only files listed in the catalog. The server binds only to `127.0.0.1`/`::1`.
+1. **Local.** No telemetry, no CDNs, no remote fonts, no cloud APIs. Studio uses the network only after a click of the person: the model search on Hugging Face, model and engine downloads, the update check and an update. The full list is in [SECURITY.md](SECURITY.md#network); a new entry needs a good reason. In the Offline and Enterprise modes the server and the models have no network at all. The server binds only to `127.0.0.1`/`::1`.
 2. **The hardware is the limit.** Text and image models share memory; new features must respect the "workbench" rule (never two large models at once) and the memory of the computer they run on. The reference machine is a Mac with 32 GB.
 3. **Every system, the Mac unchanged.** Studio runs on macOS (Apple silicon), Windows and Linux. A change for one system must not change what another one does; the Mac path in particular stays exactly as it is unless the change is meant for the Mac.
 4. **Accessible.** WCAG 2.2 AA: contrast, keyboard, screen readers, zoom up to 200 %. Rules in [DESIGN.md](DESIGN.md), section "Accessibility".
@@ -35,7 +35,7 @@ STUDIO_HOME=$(mktemp -d) STUDIO_PORT=8850 ./start.sh
 $env:STUDIO_HOME = "$env:TEMP\studio-test"; $env:STUDIO_PORT = '8850'; .\start.ps1
 ```
 
-An empty `STUDIO_HOME` gets the English folder layout; set `STUDIO_LAYOUT=legacy` to test the older German layout.
+Use a port from 8800 to 8879. The ports 8790 (Studio), 8884 (Enterprise) and 8886 (Offline) belong to the person's own Studio, 8887 to the smoke test of the portable build. An empty `STUDIO_HOME` gets the English folder layout; set `STUDIO_LAYOUT=legacy` to test the older German layout.
 
 ## Checks
 
@@ -43,6 +43,8 @@ An empty `STUDIO_HOME` gets the English folder layout; set `STUDIO_LAYOUT=legacy
 scripts/pre-commit.sh --all     # ruff, pytest, tsc, ESLint, Vitest
 ./mac-app/build.sh              # when mac-app/ changed
 ```
+
+A change to a Python file in `scripts/` runs the server tests too, because `test_modes.py` and `test_packaging.py` cover the security and packaging scripts. The hook does not build the Mac app or the desktop app: after a change in `mac-app/`, run `./mac-app/build.sh` yourself.
 
 The same checks run in GitHub Actions for pull requests, plus the Mac app build and integration tests against the real engines: llama.cpp (`llama-server` for chat and for knowledge embeddings) and stable-diffusion.cpp (`sd-cli`), on Linux and Windows runners. Those tests download pinned official builds and small models, all checked by sha256, so they run only in CI (locally they are skipped). The desktop app for Windows and Linux is built and unit-tested only in GitHub Actions (`.github/workflows/desktop.yml`); nobody needs Rust on their own computer.
 
@@ -60,6 +62,11 @@ Studio runs on macOS (Apple silicon), Windows and Linux. Where the code lives:
 | Knowledge embeddings | `knowledge.py` (`create_embed_backend`), `embedding_llamacpp.py` |
 | What runs on this computer (`/api/status` → `features`) | `app.py` |
 | Setup and start | `setup.sh`, `start.sh` (macOS, Linux), `setup.ps1`, `start.ps1` (Windows), sharing `studio_server.model_setup` |
+| Model search on Hugging Face | `hub.py` |
+| Video, guided pictures, editing sessions (Mac) | `creative.py`, `guided.py`, `native_media.py`, `flux_session.py`, `film.py` |
+| Speech, transcription, singing, songs | `audio_tools.py`, `audio_worker.py`, `singer.py`, `song_worker.py` |
+| Security modes | `enterprise.py` and `guard_*.py` in the server; `scripts/studio_modes.py`, `scripts/model_worker.py` and one backend per system (`enterprise_launcher.py`, `modes_linux.py`, `modes_windows.py`) around the packaged apps |
+| Portable server for the Mac app and the installers | `scripts/portable.py` |
 | Desktop app | `desktop/` (Tauri 2) |
 
 Rules:
@@ -68,7 +75,7 @@ Rules:
 - Never import `mlx`, `mlx_lm` and friends at module level outside the MLX worker modules: the server must import and start on Windows and Linux. `platform_support.mlx_supported()` says whether MLX can run.
 - Subprocesses: argument lists only (no `shell=True`), `platform_support.popen_group_kwargs()` for long-running children, `no_window_kwargs()` for short probes, `terminate_tree()` to stop them. Never `os.killpg`, `signal.SIGKILL` or `SIGINT` outside a POSIX branch.
 - Files: `pathlib`, `encoding="utf-8"` on every open, short generated names (Windows paths stop at 260 characters), paths only through `config.Settings`.
-- New engines or models only as catalog entries with pinned URL, size, sha256, license and `platforms`.
+- New engines only as catalog entries with pinned URL, size, sha256, license and `platforms`; for models see [below](#commits-and-pull-requests).
 
 **Testing without the other system.** You can test Windows and Linux behaviour on a Mac (and the other way round) without that system:
 
@@ -90,14 +97,14 @@ Nothing in this list needs a download. Do not install llama.cpp, stable-diffusio
 ## Commits and pull requests
 
 - Commit messages in English, subject in the form `Area: what changes`.
-- One pull request per topic. Update behavior in [SPEC.md](SPEC.md), design in [DESIGN.md](DESIGN.md), usage in the [manual](docs/MANUAL.md) and visible changes in the [changelog](CHANGELOG.md).
+- One pull request per topic. When behavior changes, replace the old statement in the documents instead of adding a new one below it. Update behavior in [SPEC.md](SPEC.md), design in [DESIGN.md](DESIGN.md), usage in the [manual](docs/MANUAL.md) and visible changes in the [changelog](CHANGELOG.md).
 - Do not rename internal identifiers (`studio_server`, `studio-server`, `STUDIO_*`, API routes, localStorage keys, JSON keys on disk, the legacy folder names): existing installations would lose data. English aliases for routes may be added, never replace the old ones.
 - Use `config.Settings` for every data path; never join folder names yourself.
-- New models, engines or downloads only as an entry in `server/src/studio_server/catalog.json`, with a pinned revision or release, size, sha256 and license. `setup.sh`, `setup.ps1` and the app pick them up from there.
+- Models, engines and other downloads that Studio offers come only from `server/src/studio_server/catalog.json`, with a pinned revision or release, size, sha256 and license. `setup.sh`, `setup.ps1` and the app pick them up from there. Add a row to [docs/LICENSES.md](docs/LICENSES.md); a test compares the two. The one other source is the model search: a person can add a model from Hugging Face, which `hub.py` pins to a revision, checks against its SHA-256 and stores in `data/hub-models.json`. Engines never come from there.
 - `setup.ps1` and `start.ps1` stay ASCII-only and must run on Windows PowerShell 5.1.
-- Dependencies: no new runtime dependency without a good reason (each one is code that runs on people's computers). Lockfiles (`server/uv.lock`, `web/package-lock.json`, `web/tools/eslint/package-lock.json`, `desktop/src-tauri/Cargo.lock`) are committed. Dependabot proposes updates once a week; CI's npm audit gate fails on moderate or higher advisories unless they are accepted with a reason and an expiry date (see [docs/CI.md](docs/CI.md#npm-audit-gate)).
-- GitHub Actions: pin every `uses:` to a full commit SHA with the version as a comment (`uses: actions/checkout@<sha> # v4.4.0`). What each workflow does and costs: [docs/CI.md](docs/CI.md).
-- Reports from real Windows and Linux PCs (which graphics card, which build setup picked, what worked) are very welcome as issues: no real PC has run the 2.0 path yet.
+- Dependencies: no new runtime dependency without a good reason (each one is code that runs on people's computers). Check its license, and that of the libraries inside its wheel; a GPL part needs a decision before it is added and a line in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Lockfiles (`server/uv.lock`, `web/package-lock.json`, `web/tools/eslint/package-lock.json`, `desktop/src-tauri/Cargo.lock`) are committed. Dependabot proposes updates once a week; CI's npm audit gate fails on moderate or higher advisories unless they are accepted with a reason and an expiry date (see [docs/CI.md](docs/CI.md#npm-audit-gate)).
+- GitHub Actions: pin every `uses:` to a full commit SHA with the version as a comment (`uses: actions/checkout@<sha> # v7.0.1`). What each workflow does: [docs/CI.md](docs/CI.md).
+- Reports from real Windows and Linux PCs (which graphics card, which build setup picked, what worked) are very welcome as issues: no real PC with a graphics card has run Studio yet.
 
 ## License of contributions
 

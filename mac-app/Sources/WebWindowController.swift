@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import WebKit
 
 /// The main window: first "starting …", then Studio in a WKWebView, and the recovery screen if the server
@@ -17,10 +18,34 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     private let config: AppConfig
     private let notifications: NotificationBridge
     private let languageBridge = LanguageBridge()
+    private let printBridge = PrintBridge()
+    private let blockedHint = BlockedHint()
     private var webView: WKWebView?
+    /// The content rules of the protected modes are in place.
+    private var fenced = false
+    private var tools: [ObjectIdentifier: NSWindow] = [:]
+    private var titles: [ObjectIdentifier: NSKeyValueObservation] = [:]
+
+    private func closeTools() {
+        for child in Array(tools.values) { child.close() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let child = notification.object as? NSWindow, child !== window else { return }
+        if let page = child.contentView as? WKWebView {
+            tools.removeValue(forKey: ObjectIdentifier(page))
+            titles.removeValue(forKey: ObjectIdentifier(page))
+            page.evaluateJavaScript("window.dispatchEvent(new Event('studio:dock'))")
+        }
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        tools[ObjectIdentifier(webView)]?.close()
+    }
     private let placeholder = PlaceholderView()
     private let recovery: RecoveryView
     private static let zoomKey = "CloudfreePageZoom"
+    private static let offlineStore = UUID(uuidString: "6C1D4B1E-3F0B-4B0E-9C55-0FF11E000001")!
 
     init(config: AppConfig, notifications: NotificationBridge) {
         self.config = config
@@ -52,6 +77,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     // ⌘W only hides the window; Studio keeps running, a click on the Dock icon brings it back.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender !== window { return true }
+        closeTools()
         sender.orderOut(nil)
         return false
     }
@@ -63,14 +90,52 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window?.contentView = placeholder
     }
 
+    /// Asks every open page to store what is not saved yet (`window.studioFlush`, set by the interface).
+    func flush() async {
+        _ = await askPages("if (window.studioFlush) await window.studioFlush()")
+    }
+
+    /// Does a page hold work that exists only there (layers of a picture, a timeline, a finished recording)?
+    func hasUnsavedWork() async -> Bool {
+        await askPages("return !!window.studioUnsaved && window.studioUnsaved()")
+    }
+
+    /// Runs a script in every open page; true if one of them answers true.
+    /// Waits at most two seconds: a page that hangs must not keep the workspace unlocked.
+    private func askPages(_ script: String) async -> Bool {
+        let pages = [webView].compactMap { $0 } + tools.values.compactMap { $0.contentView as? WKWebView }
+        guard !pages.isEmpty else { return false }
+        return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            var open = true
+            let finish = { @MainActor (answer: Bool) in
+                if open { open = false; done.resume(returning: answer) }
+            }
+            Task { @MainActor in
+                var answer = false
+                for page in pages {
+                    let value = try? await page.callAsyncJavaScript(script, contentWorld: .page)
+                    if value as? Bool == true { answer = true }
+                }
+                finish(answer)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                finish(false)
+            }
+        }
+    }
+
     func showStopping() {
+        closeTools()
         placeholder.show(.stopping)
         window?.contentView = placeholder
     }
 
     /// The recovery screen: what failed, the last 40 log lines and the ways out.
     func showError(_ failure: StartFailure, logTail: String) {
+        closeTools()
         recovery.show(failure, logTail: logTail)
+        closeTools()
         window?.contentView = recovery
         window?.makeFirstResponder(recovery.retryButton)
         let env = ProcessInfo.processInfo.environment
@@ -104,12 +169,68 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         webView = web
         window?.contentView = web
         if reload || web.url == nil || !config.isStudio(web.url!) {
-            web.load(URLRequest(url: config.studioURL))
+            Task { @MainActor in
+                do {
+                    if AppConfig.restricted { try await fence(web) }
+                    open(web)
+                } catch {
+                    showError(.launchFailed(reason: error.localizedDescription), logTail: "")
+                }
+            }
         }
     }
 
+    /// Protected modes: every page, frame and tool window may load only from Studio itself. A rule set that
+    /// WebKit does not accept stops the start instead of leaving the page without it.
+    private func fence(_ web: WKWebView) async throws {
+        guard !fenced else { return }
+        let own = NSRegularExpression.escapedPattern(for: "http://127.0.0.1:\(config.port)/").replacingOccurrences(of: "\\", with: "\\\\")
+        let allowed = ["^" + own, "^blob:", "^data:", "^about:"]
+            .map { #"{"trigger":{"url-filter":"\#($0)"},"action":{"type":"ignore-previous-rules"}}"# }
+        let rules = "[" + ([#"{"trigger":{"url-filter":".*"},"action":{"type":"block"}}"#] + allowed).joined(separator: ",") + "]"
+        guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "studio-\(config.port)", encodedContentRuleList: rules) else { throw CocoaError(.featureUnsupported) }
+        web.configuration.userContentController.add(list)
+        fenced = true
+    }
+
+    private func open(_ web: WKWebView) {
+        let request = URLRequest(url: config.studioURL)
+        guard AppConfig.restricted else {
+            web.load(request)
+            return
+        }
+        guard let cookie = HTTPCookie(properties: [
+            .name: "studio_session", .value: AppConfig.secret, .domain: "127.0.0.1", .path: "/",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE", HTTPCookiePropertyKey("SameSite"): "Strict"
+        ]) else { return }
+        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { web.load(request) }
+    }
+
     func reload() {
-        if let web = webView, window?.contentView === web { web.reload() } else { onRetry?() }
+        guard let web = webView, window?.contentView === web else {
+            closeTools()
+            onRetry?()
+            return
+        }
+        Task { @MainActor in
+            await flush()
+            // WebKit does not ask by itself (`beforeunload`) when the app reloads the page.
+            if await hasUnsavedWork(), !Self.confirm(Text.reloadAnywayTitle, Text.unsavedWork, Text.reload) { return }
+            guard window?.contentView === web else { return } // stopped or failed while the question was open
+            closeTools()
+            web.reload()
+        }
+    }
+
+    static func confirm(_ title: String, _ detail: String, _ button: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: Text.cancel)
+        alert.alertStyle = .warning
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func zoom(by delta: CGFloat) {
@@ -123,6 +244,11 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         UserDefaults.standard.removeObject(forKey: Self.zoomKey)
     }
 
+    /// Enterprise stopped a shortcut (`AppDelegate.protectSession`): say so in the window it was meant for.
+    func showBlocked(_ name: String, in window: NSWindow?) {
+        blockedHint.show(name, over: window ?? self.window)
+    }
+
     func notificationClicked(id: String) {
         let js = "window.__cloudfreeNotificationClick && window.__cloudfreeNotificationClick(\(jsString(id)))"
         webView?.evaluateJavaScript(js)
@@ -130,17 +256,56 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     private func makeWebView() -> WKWebView {
         let conf = WKWebViewConfiguration()
-        conf.websiteDataStore = .default() // localStorage (settings, drafts, language) is kept
+        // Standard and Offline each keep their own localStorage (settings, drafts, language). Enterprise leaves
+        // nothing outside the encrypted volume; the server keeps its saved content there.
+        conf.websiteDataStore = AppConfig.enterprise ? .nonPersistent()
+            : AppConfig.offline ? WKWebsiteDataStore(forIdentifier: Self.offlineStore) : .default()
+        if AppConfig.restricted {
+            // macOS does not apply the app's sandbox to the network process of WebKit. A proxy that does not
+            // exist, without a way round it, keeps every request and name lookup of the page on this Mac.
+            var nowhere = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: 9))
+            nowhere.allowFailover = false
+            nowhere.excludedDomains = ["127.0.0.1"]
+            conf.websiteDataStore.proxyConfigurations = [nowhere]
+            // Peer connections and WebTransport do not go through the proxy or the content rules.
+            let noPeers = """
+            for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','WebTransport']) {
+              try { delete window[name] } catch (_) {}
+              if (name in window) Object.defineProperty(window, name, { value: undefined })
+            }
+            """
+            conf.userContentController.addUserScript(
+                WKUserScript(source: noPeers, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            // Writing Tools can hand text to a service outside this Mac.
+            // The header hides this property from apps that also run on macOS 14, so it is set by name.
+            if #available(macOS 15.0, *), conf.responds(to: Selector(("setWritingToolsBehavior:"))) {
+                conf.setValue(NSWritingToolsBehavior.none.rawValue, forKey: "writingToolsBehavior")
+            }
+        }
         conf.applicationNameForUserAgent = "CloudfreeApp/1.0"
         conf.preferences.isElementFullscreenEnabled = true
-        notifications.install(into: conf.userContentController)
+        if !AppConfig.enterprise { notifications.install(into: conf.userContentController) }
         languageBridge.install(into: conf.userContentController)
-        let web = WKWebView(frame: .zero, configuration: conf)
+        if !AppConfig.enterprise { printBridge.install(into: conf.userContentController) }
+        if AppConfig.unified {
+            conf.userContentController.add(languageBridge, contentWorld: .page, name: "studioMode")
+        }
+        if AppConfig.enterprise {
+            conf.userContentController.add(blockedHint, contentWorld: .page, name: "studioBlocked")
+            let block = BlockedHint.script + """
+
+            for (const name of ['share','clipboard']) Object.defineProperty(navigator,name,{value:undefined})
+            window.print = () => {}
+            """
+            conf.userContentController.addUserScript(WKUserScript(source:block,injectionTime:.atDocumentStart,forMainFrameOnly:false))
+        }
+        let web = StudioWebView(frame: .zero, configuration: conf)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = false
         web.allowsMagnification = true
-        web.isInspectable = true
+        web.allowsLinkPreview = !AppConfig.restricted // a preview loads the page behind the link
+        web.isInspectable = !AppConfig.restricted
         web.underPageBackgroundColor = .white
         let zoom = UserDefaults.standard.double(forKey: Self.zoomKey)
         if zoom > 0 { web.pageZoom = zoom }
@@ -152,6 +317,12 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        if AppConfig.restricted {
+            guard let url = action.request.url, config.isStudio(url) || ["about", "blob", "data"].contains(url.scheme ?? "")
+            else { return decisionHandler(.cancel) }
+        }
+        // The Backspace key must not leave the page. Steps inside the page do not come through here.
+        if action.navigationType == .backForward { return decisionHandler(.cancel) }
         if action.shouldPerformDownload {
             decisionHandler(.download)
             return
@@ -186,6 +357,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     // Tests only: CLOUDFREE_SNAPSHOT=/path.png saves an image of the window content 4 s after loading.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
+        enterpriseRetry = false
         guard let path = ProcessInfo.processInfo.environment["CLOUDFREE_SNAPSHOT"], !path.isEmpty else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
@@ -196,17 +369,33 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         }
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if webView === self.webView { loadFailed(error) } else { webViewDidClose(webView) }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === self.webView { loadFailed(error) } else { webViewDidClose(webView) }
+    }
+
+    private var enterpriseRetry = false
 
     private func loadFailed(_ error: Error) {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
         if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return } // a download takes over
+        if AppConfig.restricted {
+            if enterpriseRetry {
+                showError(.launchFailed(reason: ns.localizedDescription), logTail: "")
+                return
+            }
+            enterpriseRetry = true
+        }
         onRetry?() // server gone? Reconnect or start it again.
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === self.webView { closeTools(); webView.reload() }
+        else { webViewDidClose(webView) }
+    }
 
     // MARK: Downloads
 
@@ -214,11 +403,21 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                   completionHandler: @escaping @MainActor @Sendable (URL?) -> Void) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = suggestedFilename
-        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.directoryURL = AppConfig.enterprise ? config.studioHome : FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         panel.canCreateDirectories = true
-        guard let window else { return completionHandler(nil) }
+        guard let window = download.webView?.window ?? self.window else { return completionHandler(nil) }
         panel.beginSheetModal(for: window) { result in
             guard result == .OK, let url = panel.url else { return completionHandler(nil) }
+            let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            let vault = self.config.studioHome.resolvingSymlinksInPath().standardizedFileURL
+            if AppConfig.enterprise && (parent.path != vault.path && !parent.path.hasPrefix(vault.path + "/")
+                || (try? parent.resourceValues(forKeys: [.volumeURLKey]).volume?.path) != vault.path
+                || (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true) {
+                let alert = NSAlert()
+                alert.messageText = Text.managedSave
+                alert.beginSheetModal(for: window)
+                return completionHandler(nil)
+            }
             // WKDownload does not overwrite an existing file: the old one goes to the Trash
             if FileManager.default.fileExists(atPath: url.path) {
                 try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -240,8 +439,38 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.request.url?.absoluteString == "about:blank",
+           action.sourceFrame.isMainFrame, webView === self.webView,
+           let origin = webView.url, config.isStudio(origin), tools.count < 4 {
+            let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 640),
+                                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                 backing: .buffered, defer: false)
+            let tool = StudioWebView(frame: .zero, configuration: configuration)
+            tool.uiDelegate = self
+            tool.navigationDelegate = self
+            tool.pageZoom = webView.pageZoom
+            child.contentView = tool
+            child.title = "Cloudfree Studio"
+            child.tabbingMode = .disallowed
+            child.minSize = NSSize(width: 350, height: 300)
+            child.isReleasedWhenClosed = false
+            child.delegate = self
+            child.center()
+            child.setFrameOrigin(NSPoint(x: child.frame.minX + CGFloat(tools.count * 24),
+                                         y: child.frame.minY - CGFloat(tools.count * 24)))
+            // The page names its tool, and names it again when the language changes
+            titles[ObjectIdentifier(tool)] = tool.observe(\.title) { [weak child] page, _ in
+                MainActor.assumeIsolated {
+                    if let title = page.title, !title.isEmpty { child?.title = title }
+                }
+            }
+            tools[ObjectIdentifier(tool)] = child
+            child.makeKeyAndOrderFront(nil)
+            return tool
+        }
         if let url = action.request.url {
-            if config.isStudio(url) { webView.load(action.request) } else { NSWorkspace.shared.open(url) }
+            if config.isStudio(url) { webView.load(action.request) }
+            else if !AppConfig.restricted && ["https", "http", "mailto"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
         }
         return nil
     }
@@ -252,8 +481,23 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = true
-        guard let window else { return completionHandler(nil) }
+        guard let window = webView.window ?? self.window else { return completionHandler(nil) }
         panel.beginSheetModal(for: window) { result in
+            if result == .OK && AppConfig.enterprise {
+                for url in panel.urls {
+                    let path = url.resolvingSymlinksInPath()
+                    let props = try? path.resourceValues(forKeys: [.volumeIsLocalKey,.volumeIsInternalKey,.isUbiquitousItemKey])
+                    let inVault = path.path.hasPrefix(self.config.studioHome.path + "/")
+                    let cloud = ["/Library/CloudStorage/","/Library/Mobile Documents/","/Dropbox/","/OneDrive/"].contains { path.path.contains($0) }
+                    if !inVault && (cloud || props?.isUbiquitousItem == true || props?.volumeIsLocal != true
+                        || props?.volumeIsInternal != true || AppConfig.policy["profile"] as? String == "high") {
+                        let alert=NSAlert()
+                        alert.messageText=Text.protectedFile
+                        alert.beginSheetModal(for: window)
+                        return completionHandler(nil)
+                    }
+                }
+            }
             completionHandler(result == .OK ? panel.urls : nil)
         }
     }
@@ -270,7 +514,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         let alert = NSAlert()
         alert.messageText = message
         alert.addButton(withTitle: Text.ok)
-        guard let window else { alert.runModal(); return completionHandler() }
+        guard let window = webView.window ?? self.window else { alert.runModal(); return completionHandler() }
         alert.beginSheetModal(for: window) { _ in completionHandler() }
     }
 
@@ -280,7 +524,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         alert.messageText = message
         alert.addButton(withTitle: Text.ok)
         alert.addButton(withTitle: Text.cancel)
-        guard let window else { return completionHandler(alert.runModal() == .alertFirstButtonReturn) }
+        guard let window = webView.window ?? self.window else { return completionHandler(alert.runModal() == .alertFirstButtonReturn) }
         alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
     }
 
@@ -312,10 +556,10 @@ final class PlaceholderView: NSView {
         title.textColor = NSColor(red: 0x1c / 255, green: 0x1c / 255, blue: 0x1e / 255, alpha: 1)
         title.alignment = .center
         detail.font = .systemFont(ofSize: 12)
-        detail.textColor = NSColor(red: 0x5c / 255, green: 0x5a / 255, blue: 0x55 / 255, alpha: 1)
+        detail.textColor = NSColor(red: 0x5a / 255, green: 0x5a / 255, blue: 0x5a / 255, alpha: 1)
         detail.alignment = .center
         detail.maximumNumberOfLines = 16
-        detail.isSelectable = true
+        detail.isSelectable = !AppConfig.restricted // a selection brings Look Up and Translate (see `StudioWebView`)
         spinner.style = .spinning
         spinner.controlSize = .small
 
@@ -375,6 +619,12 @@ final class LanguageBridge: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "studioMode" {
+            guard message.frameInfo.isMainFrame, let url=message.frameInfo.request.url,
+                  AppConfig.load().isStudio(url), let mode=message.body as? String else { return }
+            (NSApp.delegate as? AppDelegate)?.selectMode(mode)
+            return
+        }
         guard let lang = AppLanguage.parse(message.body as? String) else { return }
         onLanguage?(lang)
     }

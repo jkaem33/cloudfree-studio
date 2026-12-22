@@ -24,6 +24,12 @@ from test_image import draft, jpeg_with_gps, job_state, upload
 from test_jobs import make_manager, new_job, wait_until
 
 
+def edit_of(mgr, done):
+    """An order that needs the finished image of `done` as its source."""
+    return mgr.create(prompt="make it night", preset="entwurf", width=0, height=0, art="bearbeiten",
+                      source_image_id=done["image_id"], anweisung="make it night")
+
+
 # ---- Flow in the JobManager ----------------------------------------------------------
 @pytest.mark.anyio
 async def test_cancel_during_prepare_does_not_start_the_engine(settings, fake_llm, fake_engine, log):
@@ -31,7 +37,7 @@ async def test_cancel_during_prepare_does_not_start_the_engine(settings, fake_ll
     d = new_job(mgr, seed=7)
     await mgr.process(d)
     assert d["state"] == "fertig"
-    ref = mgr.promote(d["id"])
+    ref = edit_of(mgr, d)
     started = threading.Event()
     original = mgr._prepare_inputs
 
@@ -46,7 +52,7 @@ async def test_cancel_during_prepare_does_not_start_the_engine(settings, fake_ll
     mgr.cancel(ref["id"])
     await task
     assert ref["state"] == "abgebrochen" and ref.get("error") is None
-    assert log.count("engine.run") == 1  # only the draft
+    assert log.count("engine.run") == 1  # only the source image
     assert wb.state == "frei"
     assert not list(settings.arbeit_dir.glob("eingabe-*"))  # input folder cleaned up
 
@@ -56,7 +62,7 @@ async def test_cancel_while_prepare_fails_is_not_a_failure(settings, fake_llm, f
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
     d = new_job(mgr)
     await mgr.process(d)
-    ref = mgr.promote(d["id"])
+    ref = edit_of(mgr, d)
     started = threading.Event()
 
     def failing_prepare(job):
@@ -77,7 +83,7 @@ async def test_missing_source_fails_before_the_text_model_is_unloaded(settings, 
     mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
     d = new_job(mgr)
     await mgr.process(d)
-    ref = mgr.promote(d["id"])
+    ref = edit_of(mgr, d)
     assert mgr.images.delete(d["image_id"])  # source image into the Trash
     await llm.ensure_loaded()
     log.clear()
@@ -201,17 +207,13 @@ def test_retry_refuses_when_the_source_is_gone(client, fake_engine):
 
 
 # ---- Scene prompt for edits ---------------------------------------------------
-def test_edited_image_keeps_the_scene_prompt_for_final_and_retouch(client, fake_engine):
+def test_edited_image_keeps_the_scene_prompt_for_retouch(client, fake_engine):
     d = draft(client, prompt="a watchmaker in his workshop")
     job = client.post(f"/api/images/{d['image_id']}/aendern", json={"anweisung": "make it night"}).json()
     wait_for(lambda: job_state(client, job["id"]) == "fertig")
     edited_id = client.get(f"/api/jobs/{job['id']}").json()["image_id"]
     edited = client.get(f"/api/images/{edited_id}").json()
     assert edited["prompt_scene"] == "a watchmaker in his workshop" and edited["anweisung"] == "make it night"
-    # Final from the edit: the scene instead of the instruction as prompt, the image as the source
-    final = client.post(f"/api/jobs/{job['id']}/final").json()
-    assert final["art"] == "verfeinern" and final["prompt"] == "a watchmaker in his workshop"
-    assert final["source_image_id"] == edited_id
     # Edit of an edit: the scene stays that of the original
     again = client.post(f"/api/images/{edited_id}/aendern", json={"anweisung": "add snow"}).json()
     assert again["prompt_scene"] == "a watchmaker in his workshop"

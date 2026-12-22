@@ -1,0 +1,314 @@
+"""One offline inference job. Only pinned audio models enter this subprocess."""
+import io
+import json
+import sys
+import tarfile
+import tempfile
+import wave
+from pathlib import Path
+
+
+def voiced_part(x, rate):
+    """The part that is surely vowel: (samples before it, samples after it), or None."""
+    import numpy as np
+    size, step = round(rate*.04), round(rate*.01)
+    low, high = round(rate/400), round(rate/70)
+    hits = []
+    for pos in range(0, len(x)-size, step):
+        frame = x[pos:pos+size]-np.mean(x[pos:pos+size])
+        power = np.fft.irfft(np.abs(np.fft.rfft(frame, 2*size))**2)[:size]
+        # A periodic frame repeats itself after one vocal fold cycle
+        if power[0] > 1e-6*size and np.max(power[low:high]/(1-np.arange(low, high)/size)) > .6*power[0]:
+            hits.append(pos)
+    # The first and the last frame can still hold some of the consonant: leave it out of the held part,
+    # a few milliseconds of it would become a tenth of a second on a long note
+    if not hits or hits[-1] <= hits[0]+size:
+        return None
+    return hits[0]+size, len(x)-hits[-1]
+
+
+def stretch(x, rate, size):
+    """Sample in the spoken word for every sample of the note.
+
+    Consonants before and after the vowel keep their length, so the vowel starts on the beat and
+    only it is held. On a short note they shrink, but never more than the word as a whole.
+    """
+    import numpy as np
+    found = voiced_part(x, rate)
+    knots = ([0, size], [0, len(x)-1])
+    if found:
+        lead, tail = found
+        ratio = size/len(x)
+        first, last = (min(part, max(.3*size, part*ratio)) for part in (lead, tail))
+        if first+last < .9*size:
+            knots = ([0, first, size-last, size], [0, lead, len(x)-1-tail, len(x)-1])
+    return lambda pos: float(np.interp(pos, *knots))
+
+
+def pitched(samples, rate, size, midi, vibrato, breath, rng):
+    """Resynthesize the moving VITS spectral envelope with a score-driven excitation.
+
+    `midi`: one note, or the note of every sample when a syllable is held over several.
+    """
+    import numpy as np
+    x = np.asarray(samples, dtype=np.float64)
+    if not len(x) or not np.isfinite(x).all():
+        raise ValueError
+    live = np.flatnonzero(np.abs(x) > max(.0001, .02*np.max(np.abs(x))))
+    if not len(live):
+        raise ValueError
+    x = x[max(0, live[0]-rate//60):live[-1]+rate//60]
+    source = stretch(x, rate, size)
+    width = 2**int(np.ceil(np.log2(rate*.04)))
+    hop = width//4
+    window = np.hanning(width)
+    padded = np.pad(x, width)
+    t = np.arange(size+2*width)/rate
+    if np.ndim(midi):
+        # The excitation runs half a window ahead of the note
+        midi = np.asarray(midi, dtype=np.float64)[np.clip(np.arange(len(t))-width//2, 0, size-1)]
+    phase = np.cumsum(440*2**((midi-69+.35*vibrato*np.sin(t*34))/12)/rate)
+    excitation = np.diff(np.floor(phase), prepend=0)
+    excitation -= np.diff(phase, prepend=0)
+    excitation += rng.normal(0, 10**(breath/20)*.2, len(excitation))
+    out = np.zeros(size+width)
+    weights = np.zeros_like(out)
+    # Retain fricatives and consonant attacks. Smooth harmonic peaks in the cepstrum.
+    cutoff = max(4, round(rate*.0016))
+    for pos in range(0, size+hop, hop):
+        center = width+round(source(pos))
+        grain = padded[center-width//2:center+width//2]
+        if len(grain) != width:
+            continue
+        spec = np.abs(np.fft.rfft(grain*window))
+        cep = np.fft.irfft(np.log(spec+1e-6))
+        cep[cutoff:-cutoff] = 0
+        env = np.exp(np.fft.rfft(cep).real)
+        env[:max(1, round(55*width/rate))] = 0
+        singing = np.fft.irfft(np.fft.rfft(excitation[pos:pos+width]*window)*env)
+        singing *= np.linalg.norm(grain*window)/max(1e-6, np.linalg.norm(singing))
+        unvoiced = np.clip((spec[int(len(spec)*.32):].sum()/(spec.sum()+1e-6)-.12)*3, 0, 1)
+        n = min(width, len(out)-pos)
+        out[pos:pos+n] += ((singing*(1-unvoiced)+grain*window*unvoiced)*window)[:n]
+        weights[pos:pos+n] += window[:n]**2
+    result = (out/np.maximum(weights, .01))[width//2:width//2+size]
+    fade = np.linspace(0, 1, min(rate//120, size//2))
+    result[:len(fade)] *= fade
+    result[-len(fade):] *= fade[::-1]
+    return result
+
+
+def perform_score(voice, payload):
+    import numpy as np
+    cache = {}
+    rate = voice.sample_rate
+    notes = payload["notes"]
+    beat = 30*rate/payload["tempo"]
+    words = iter(payload["lyrics"].split()*len(notes) if len(payload["lyrics"].split()) == 1
+                 else payload["lyrics"].split())
+    rng = np.random.default_rng(payload["seed"])
+    ticks = payload.get("ticks") or [48]*len(notes)
+    # [word, start, [(end, note), ...]]; "-" holds the word before it over one more note
+    phrases = []
+    elapsed = start = end = 0
+    for i, midi in enumerate(notes):
+        delay = 14/48 if payload["swing"] and i%2 == 0 and i+1 < len(notes) else 0
+        elapsed += ticks[i]
+        end = round((elapsed/48+delay)*beat)
+        if midi:
+            word = next(words)
+            if word == "-":
+                if not phrases or phrases[-1][2][-1][0] != start:
+                    raise ValueError
+                phrases[-1][2].append((end, midi))
+            else:
+                phrases.append([word, start, [(end, midi)]])
+        start = end
+    out = np.zeros(end, dtype=np.float32)
+    for word, start, held in phrases:
+        if word not in cache:
+            audio = voice.generate(word, speed=.9)
+            if len(audio.samples) > rate*10 or audio.sample_rate != rate:
+                raise ValueError
+            cache[word] = np.asarray(audio.samples, dtype=np.float32)
+            if len(cache)>32:
+                del cache[next(iter(cache))]
+        stop, midi = held[-1]
+        if len(held) > 1:
+            borders = [start, *(end for end, _ in held)]
+            midi = np.repeat([float(note) for _, note in held], np.diff(borders))
+            # Glide for 40 ms between the notes: a jump inside a vowel clicks
+            glide = max(1, round(rate*.04))
+            midi = np.convolve(np.pad(midi, (glide//2, glide-1-glide//2), mode="edge"), np.ones(glide)/glide, "valid")
+        out[start:stop] = pitched(cache[word], rate, stop-start, midi, payload["vibrato"], payload["breath"], rng)
+    peak = np.max(np.abs(out))
+    if peak < 1e-6 or not np.isfinite(peak):
+        raise ValueError
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as target:
+        target.setparams((1, 2, rate, 0, "NONE", ""))
+        target.writeframes((out*(31000/peak)).astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def unpack(archive, folder):
+    with tarfile.open(archive, "r:bz2") as tar:
+        members = []
+        total = 0
+        for member in tar:
+            total += member.size
+            if len(members) >= 4000 or total > 300 * 1024**2 or not (member.isfile() or member.isdir()):
+                raise ValueError("Invalid voice archive")
+            members.append(member)
+        tar.extractall(folder, members=members, filter="data")
+
+
+def synthesize(s, archive, payload, work=None):
+    """`work`: folder of this job for the unpacked voice; the server removes it if this process is stopped.
+
+    `payload["unpacked"]`: the voice from an earlier job, checked by the server. Without it the voice
+    stays in `work/voice` for the server to keep (audio_tools.Voices).
+    """
+    import numpy as np
+
+    with tempfile.TemporaryDirectory(dir=work) as temp:
+        ready = payload.get("unpacked")
+        folder = Path(ready or Path(work or temp)/"voice")
+        if not ready and "digests" in payload:
+            import hashlib
+            with archive.open("rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() != payload["digests"][0]:
+                    raise ValueError
+        if not ready:
+            unpack(archive, folder)
+        model, = folder.rglob("*.onnx")
+        root = model.parent
+        vits = s.OfflineTtsVitsModelConfig(model=str(model), tokens=str(root / "tokens.txt"),
+                                            data_dir=str(root / "espeak-ng-data"))
+        config = s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(vits=vits, num_threads=2))
+        if not config.validate():
+            raise ValueError("Voice configuration")
+        voice = s.OfflineTts(config)
+        if "notes" in payload:
+            return perform_score(voice, payload)
+        output = voice.generate(payload["text"], speed=payload["speed"])
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setparams((1, 2, output.sample_rate, 0, "NONE", ""))
+            wav.writeframes((np.clip(output.samples, -1, 1) * 32767).astype("<i2").tobytes())
+        del voice
+        return buf.getvalue()
+
+
+def separate(s, files, samples):
+    """Split stereo 44.1 kHz PCM in bounded windows with context on both sides."""
+    import numpy as np
+    import zipfile
+
+    cfg = s.OfflineSourceSeparationSpleeterModelConfig(vocals=files[0], accompaniment=files[1])
+    model = s.OfflineSourceSeparationModelConfig(spleeter=cfg, num_threads=2)
+    config = s.OfflineSourceSeparationConfig(model=model)
+    if not config.validate():
+        raise ValueError("Invalid source separation model")
+    separator = s.OfflineSourceSeparation(config)
+    rate = 44100
+    total = samples.shape[1]
+    stems = [io.BytesIO(), io.BytesIO()]
+    for start in range(0, total, rate * 15):
+        end = min(start + rate * 15, total)
+        left = max(0, start - rate)
+        window = samples[:, left:end + rate]
+        window = np.pad(window, ((0, 0), (0, max(rate * 2 - window.shape[1], 0) + 4096)))
+        result = separator.process(sample_rate=rate, samples=np.ascontiguousarray(window))
+        if result.sample_rate != rate or len(result.stems) != 2:
+            raise ValueError("Unexpected output")
+        for stem, buf in zip(result.stems, stems):
+            chunk = np.asarray(stem.data)[:, start-left:end-left]
+            if chunk.shape != (2, end-start) or not np.isfinite(chunk).all():
+                raise ValueError("Invalid samples")
+            buf.write((np.clip(chunk.T, -1, 1) * 32767).astype("<i2").tobytes())
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, "w") as archive:
+        for name, buf in zip(("vocals.wav", "accompaniment.wav"), stems):
+            data = io.BytesIO()
+            with wave.open(data, "wb") as wav:
+                wav.setparams((2, 2, rate, 0, "NONE", ""))
+                wav.writeframes(buf.getvalue())
+            archive.writestr(name, data.getvalue())
+    return result.getvalue()
+
+
+def detect(s, files, samples, count):
+    seg = s.OfflineSpeakerSegmentationPyannoteModelConfig(model=files[0])
+    config = s.OfflineSpeakerDiarizationConfig(
+        segmentation=s.OfflineSpeakerSegmentationModelConfig(pyannote=seg, num_threads=2),
+        embedding=s.SpeakerEmbeddingExtractorConfig(model=files[1], num_threads=2),
+        clustering=s.FastClusteringConfig(num_clusters=count or -1, threshold=0.5))
+    if not config.validate():
+        raise ValueError("Speaker configuration")
+    diarizer = s.OfflineSpeakerDiarization(config)
+    result = diarizer.process(samples)
+    turns = []
+    for segment in result.sort_by_start_time():
+        start, end = max(0, round(segment.start * 16000)), min(len(samples), round(segment.end * 16000))
+        if end > start:
+            turns.append(dict(start=start, end=end, speaker=int(segment.speaker) + 1))
+    return {"turns": turns}
+
+
+def pauses(samples, rate=16000, limit=27, search=3):
+    """Cut a recording into windows Whisper can read (30 s at most), in pauses and not inside words.
+
+    In the last `search` seconds before the limit the quietest 0.2 s are taken, and in there the
+    quietest moment: a pause between two words can be shorter than that.
+    """
+    import numpy as np
+    start, windows = 0, []
+    hop, quiet = rate//100, 20
+    while len(samples)-start > limit*rate:
+        first = start+(limit-search)*rate
+        part = np.asarray(samples[first:start+limit*rate], dtype=np.float64)
+        energy = np.square(part[:len(part)//hop*hop]).reshape(-1, hop).sum(axis=1)
+        level = np.convolve(energy, np.ones(quiet), "valid")
+        calm = int(np.argmin(level))
+        moment = np.convolve(energy[calm:calm+quiet], np.ones(5), "valid")
+        cut = first+(calm+int(np.argmin(moment))+2)*hop + hop//2
+        windows.append((start, cut))
+        start = cut
+    return [*windows, (start, len(samples))]
+
+
+def transcribe(s, files, samples):
+    """`parts` are the texts of the windows: the server drops invented closing lines one by one."""
+    import numpy as np
+    recognizer = s.OfflineRecognizer.from_whisper(encoder=files[1], decoder=files[0], tokens=files[2],
+                                                 language="", task="transcribe", num_threads=2)
+    texts = []
+    for start, end in pauses(samples):
+        window = samples[start:end]
+        if not len(window) or np.max(np.abs(window)) < 330/32768:
+            continue  # like dictation.is_silent: Whisper invents text for silence
+        stream = recognizer.create_stream()
+        stream.accept_waveform(16000, window)
+        recognizer.decode_stream(stream)
+        texts.append(stream.result.text.strip())
+    return {"text": " ".join(texts).strip(), "parts": texts}
+
+
+if __name__ == "__main__":
+    import numpy as np
+    import sherpa_onnx as sherpa
+
+    action, count, *files = sys.argv[1:]
+    data = sys.stdin.buffer.read()
+    if action == "music":
+        samples = np.frombuffer(data, dtype="<i2").reshape(-1, 2).T.astype(np.float32) / 32768
+        result = separate(sherpa, files, samples)
+    elif action == "tts":
+        result = synthesize(sherpa, Path(files[0]), json.loads(data), Path.cwd())
+    else:
+        samples = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768
+        output = (detect(sherpa, files, samples, int(count)) if action == "diarization"
+                  else transcribe(sherpa, files, samples))
+        result = json.dumps(output).encode()
+    sys.stdout.buffer.write(result)

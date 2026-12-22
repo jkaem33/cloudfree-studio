@@ -1,18 +1,9 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
 import './styles/tokens.css'
 import './styles/app.css'
-import App from './App'
-import { useLang } from './i18n'
+import './styles/controls.css'
+import { hydrate } from './lib/persist'
+import { applyTheme } from './lib/theme'
 
-/** Re-renders the app when the UI language changes (memoised parts update through useT/useLang). */
-function I18nRoot() {
-  useLang()
-  return <App />
-}
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <I18nRoot />
-  </StrictMode>,
-)
+applyTheme()
+// The app reads its saved content (language included) while its modules load: they come after it
+void hydrate().then(async () => (await import('./Root')).start())

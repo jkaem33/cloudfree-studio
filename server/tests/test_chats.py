@@ -37,6 +37,24 @@ def test_chat_crud_and_persistence(client, settings):
     assert client.get("/api/chats/..%2F..%2Fjobs").status_code == 404
 
 
+def test_answer_keeps_the_name_of_the_model_that_wrote_it(client, fake_llm):
+    """Named above the answer and in exports, also after another chat model was chosen."""
+    from studio_server.export import chat_markdown
+
+    fake_llm.display_name = "Gemma 3 12B"
+    chat = client.post("/api/chats").json()
+    events = send(client, chat["id"], "Hallo")
+    assert events[0] == ("loading", {"model": "Gemma 3 12B"})
+    assert events[-1][1]["stats"]["model"] == "Gemma 3 12B"
+    fake_llm.display_name = "Ministral 8B"
+    events = send(client, chat["id"], "Und nun?")
+    saved = events[-1][1]["message"]
+    assert saved["stats"]["model"] == "Ministral 8B"
+    full = client.get(f"/api/chats/{chat['id']}").json()
+    md = chat_markdown(full)
+    assert "## Gemma 3 12B" in md and "## Ministral 8B" in md and "Qwen" not in md
+
+
 def test_message_stream_saves_user_and_answer(client, fake_llm, settings):
     chat = client.post("/api/chats").json()
     events = send(client, chat["id"], "Wie wird das Wetter morgen in Berlin, eher sonnig oder regnerisch?")
@@ -143,7 +161,8 @@ def test_load_error_is_reported_in_german(client, fake_llm):
     chat = client.post("/api/chats").json()
     events = send(client, chat["id"], "Hallo")
     assert events[-1][0] == "error"
-    assert "Textmodell nicht gefunden" in events[-1][1]["detail"]
+    # nothing is installed: the way to Models helps, the path of the missing folder does not
+    assert events[-1][1]["detail"] == "Noch kein Chatmodell installiert. Füg unter Einstellungen › Modelle eins hinzu."
     assert client.get("/api/status").json()["llm"]["state"] == "unloaded"
 
 

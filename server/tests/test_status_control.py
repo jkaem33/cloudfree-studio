@@ -172,7 +172,7 @@ def test_next_takes_later_job_back_into_queue(make_app, settings):
     with open_client(app) as client:
         client.patch("/api/warteschlange", json={"pausiert": True})
         first = client.post("/api/jobs", json=JOB).json()
-        later = client.post("/api/jobs", json={**JOB, "preset": "final", "spaeter": "netzteil"}).json()
+        later = client.post("/api/jobs", json={**JOB, "spaeter": "netzteil"}).json()
         r = client.post(f"/api/jobs/{later['id']}/als-naechstes").json()
         assert r["spaeter"] is None
         waiting = [j["id"] for j in client.get("/api/jobs").json() if j["state"] == "wartet"]

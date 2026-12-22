@@ -24,7 +24,8 @@ import {
 } from './platform'
 
 const ok: FeatureState = { supported: true, available: true, reason: null, detail: null }
-const macOnly: FeatureState = { supported: false, available: false, reason: 'platform', detail: 'Needs a Mac (server text)' }
+const notHere: FeatureState = { supported: false, available: false, reason: 'platform', detail: 'Not here (server text)' }
+const noModel: FeatureState = { supported: true, available: false, reason: 'model_missing', detail: 'srv' }
 
 /** A 32 GB Mac with everything installed: what the server sends there. */
 function macFeatures(): Features {
@@ -48,9 +49,9 @@ function windowsFeatures(over: Partial<Features> = {}): Features {
     images: { ...ok, engine: 'sdcpp', model: 'z-image-turbo-sdcpp', img2img: true, edit: false, inpaint: true, references: false },
     upscale: { supported: true, available: false, reason: 'model_missing', detail: 'srv', factors: { '2': false, '4': false } },
     knowledge: { supported: true, available: false, reason: 'model_missing', detail: 'srv', backend: null },
-    dictation: macOnly,
-    helper: macOnly,
-    describe: macOnly,
+    dictation: noModel,
+    helper: noModel,
+    describe: noModel,
     ...over,
   }
 }
@@ -122,6 +123,20 @@ describe('Mac stays as it was', () => {
     expect(dictationMode({ diktat: { model: 'w', state: 'unloaded', available: true } }, false)).toBe('hidden')
   })
 
+  it('a model the Enterprise policy leaves out is not approved, not missing', () => {
+    const off = { supported: true, available: false, reason: 'not_approved' as const, detail: null }
+    const features = { ...macFeatures(), dictation: off, helper: off, describe: off, images: { ...macFeatures().images, ...off } }
+    expect(dictationMode({ diktat: { model: 'w', state: 'fehlt', available: false }, features }, true)).toBe('notApproved')
+    for (const [lang, words, state] of [['en', 'not approved in the Enterprise mode', 'Not approved'], ['de', 'nicht freigegeben', 'Nicht freigegeben']] as const) {
+      setLang(lang, { persist: false })
+      for (const key of ['dictation', 'helper', 'describe', 'images'] as const) {
+        expect(featureReason(features, key)).toContain(words)
+        expect(featureStateText(features, key)).toBe(state)
+        expect(fixableOnModelsPage(features[key])).toBe(false)
+      }
+    }
+  })
+
   it('one build per engine program: the engine list stays flat', () => {
     expect(engineGroups([engine('llama.cpp-macos-arm64', 'llamacpp'), engine('drawthings-engine', 'drawthings')])).toBeNull()
   })
@@ -141,12 +156,23 @@ describe('Windows and Linux', () => {
     expect(osName({ platform: { os: 'other', arch: 'x64', key: 'other-x64', apple_silicon: false } })).toBe('diesem System')
   })
 
-  it('dictation: a dimmed chip that says why, never a dead button', () => {
-    const status = { diktat: { model: 'w', state: 'fehlt' as const, available: false }, features: windowsFeatures() }
+  it('dictation: ready with Whisper, hidden without, a dimmed chip where it does not exist', () => {
+    const missing = { model: 'w', state: 'fehlt' as const, available: false }
+    expect(dictationMode({ diktat: { model: 'w', state: 'unloaded', available: true }, features: windowsFeatures({ dictation: ok }) }, true)).toBe('ready')
+    expect(dictationMode({ diktat: missing, features: windowsFeatures() }, true)).toBe('hidden')
+    const status = { diktat: missing, features: windowsFeatures({ dictation: notHere }) }
     expect(dictationMode(status, true)).toBe('platform')
-    expect(featureReason(status.features, 'dictation')).toBe('Dictation needs a Mac with Apple silicon in this version of Cloudfree Studio.')
+    expect(featureReason(status.features, 'dictation')).toBe('Dictation is not available on Windows in this version.')
     setLang('de', { persist: false })
-    expect(featureReason(status.features, 'dictation')).toBe('Diktieren braucht in dieser Version von Cloudfree Studio einen Mac mit Apple-Chip.')
+    expect(featureReason(status.features, 'dictation')).toBe('Diktieren ist in dieser Version unter Windows nicht verfügbar.')
+  })
+
+  it('names the model that dictation, titles and image descriptions need', () => {
+    const f = windowsFeatures()
+    expect(featureReason(f, 'dictation')).toContain('“Whisper Small”')
+    expect(featureReason(f, 'helper')).toContain('“Qwen3.5 4B” (GGUF)')
+    expect(featureReason(f, 'describe')).toContain('“Qwen3.5 4B” (GGUF)')
+    expect(featureReason(windowsFeatures({ helper: { ...noModel, reason: 'engine_missing' } }), 'helper')).toContain('llama.cpp')
   })
 
   it('reasons per feature, with the OS where it matters; null when usable', () => {
@@ -154,11 +180,21 @@ describe('Windows and Linux', () => {
       images: { supported: true, available: false, reason: 'engine_missing', detail: 'srv', engine: 'sdcpp', model: null, img2img: true, edit: true, inpaint: true, references: true },
     })
     expect(featureReason(f, 'chat')).toBeNull()
-    expect(featureReason(f, 'images')).toBe('Images need the stable-diffusion.cpp engine. Download it on the Models page.')
-    expect(featureReason(f, 'knowledge')).toContain('embedding model')
+    expect(featureReason(f, 'images')).toBe('Images need the stable-diffusion.cpp engine, the program that runs the image model. Download it on the Models page.')
+    expect(featureReason(f, 'knowledge')).toContain('Qwen3 Embedding 0.6B')
     expect(featureReason(windowsFeatures({ chat: { supported: false, available: false, reason: 'platform', detail: null, backend: null } }), 'chat')).toBe(
       'Chat is not available on Windows in this version.',
     )
+  })
+
+  it('names a missing image model on the Mac without the engine of other systems', () => {
+    const f = macFeatures()
+    for (const reason of ['engine_missing', 'model_missing'] as const) {
+      const text = featureReason({ ...f, images: { ...f.images, available: false, reason, detail: '/a/path not found' } }, 'images')
+      expect(text).toBe('No image model is ready yet. Add one on the Models page, together with its engine.')
+    }
+    // a damaged or unchecked engine keeps its own reason
+    expect(featureReason({ ...f, images: { ...f.images, available: false, reason: 'not_ready', detail: 'Checksum' } }, 'images')).toBe('Checksum')
   })
 
   it('falls back to the server text, then to a generic sentence', () => {
@@ -172,7 +208,7 @@ describe('Windows and Linux', () => {
   })
 
   it('state words for the overview', () => {
-    const f = windowsFeatures()
+    const f = windowsFeatures({ dictation: notHere })
     expect(featureStateText(f, 'chat')).toBe('Ready')
     expect(featureStateText(f, 'dictation')).toBe('Not on Windows in this version')
     expect(featureStateText(f, 'knowledge')).toBe('Model not installed')
@@ -181,7 +217,7 @@ describe('Windows and Linux', () => {
   })
 
   it('only downloads count as fixable on the Models page', () => {
-    const f = windowsFeatures()
+    const f = windowsFeatures({ dictation: notHere })
     expect(fixableOnModelsPage(f.knowledge)).toBe(true)
     expect(fixableOnModelsPage(f.dictation)).toBe(false)
     expect(fixableOnModelsPage(f.chat)).toBe(false)
@@ -190,7 +226,8 @@ describe('Windows and Linux', () => {
   })
 
   it('lists what this version does not have here', () => {
-    const off = platformOff(windowsFeatures())
+    expect(platformOff(windowsFeatures())).toEqual([])
+    const off = platformOff(windowsFeatures({ dictation: notHere, helper: notHere, describe: notHere }))
     expect(off).toEqual(['dictation', 'helper', 'describe'])
     expect(featureList(off)).toBe('dictation, the helper model, and image descriptions')
     setLang('de', { persist: false })
@@ -202,7 +239,7 @@ describe('Windows and Linux', () => {
     expect(editMode(f)).toBe('mask')
     expect(imageAbilities(f).references).toBe(false)
     expect(editMode(windowsFeatures({ images: { ...f.images, edit: false, inpaint: false } }))).toBe('none')
-    expect(abilitiesText(imageAbilities(f))).toBe('refine and start from a photo and change a marked area')
+    expect(abilitiesText(imageAbilities(f))).toBe('start from a photo and change a marked area')
   })
 
   it('upscaling without the model: a reason per factor; a running check does not block', () => {

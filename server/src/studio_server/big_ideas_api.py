@@ -3,7 +3,7 @@
 Images in the chat (tool "bild_erzeugen", see chat_tool.py):
 - `Gross.image_tool()` gives Qwen the tool while the setting "bilder_im_chat" is on
   (default). Known characters are listed in the description.
-- `Gross.order_chat_image()` creates a draft from it (never a final, without asking).
+- `Gross.order_chat_image()` creates an image from it.
   If foreign text is in the context (documents, knowledge), calls only become proposals:
   `POST /api/chats/{id}/auftraege` {message_id, index, aktion: bestellen|verwerfen}.
   The job carries `chat_id`; the answer in the chat carries `auftraege` (job cards).
@@ -32,7 +32,7 @@ from sse_starlette import EventSourceResponse
 
 from . import chat_tool, i18n
 from .engine import SIZES
-from .jobs import ACTIVE_STATES, TERMINAL_STATES, WAITING, JobError
+from .jobs import ACTIVE_STATES, DONE, TERMINAL_STATES, WAITING, JobError
 from .storyboard import (
     FAILED,
     MAX_SHOTS,
@@ -66,10 +66,13 @@ i18n.register({
     "gross.chat_not_found": {"en": "Chat not found.", "de": "Chat nicht gefunden."},
     "gross.proposal_gone": {"en": "This proposal does not exist (anymore).", "de": "Diesen Vorschlag gibt es nicht (mehr)."},
     "gross.proposal_decided": {
-        "en": "This draft has already been ordered or discarded.",
-        "de": "Dieser Entwurf ist schon bestellt oder verworfen.",
+        "en": "This image has already been ordered or discarded.",
+        "de": "Dieses Bild ist schon bestellt oder verworfen.",
     },
-    "gross.still_planning": {"en": "Qwen is still planning this storyboard.", "de": "Qwen plant dieses Storyboard noch."},
+    "gross.still_planning": {
+        "en": "This storyboard is still being planned.",
+        "de": "Dieses Storyboard wird noch geplant.",
+    },
     "gross.no_shots": {"en": "There are no shots to render yet.", "de": "Es gibt noch keine Shots zum Rendern."},
     "gross.shot_gone": {"en": "This shot does not exist (anymore).", "de": "Diesen Shot gibt es nicht (mehr)."},
     "gross.storyboard_not_found": {
@@ -77,10 +80,13 @@ i18n.register({
         "de": "Dieses Storyboard gibt es nicht (mehr).",
     },
     "gross.not_planning": {
-        "en": "Qwen is not planning this storyboard right now.",
-        "de": "Qwen plant dieses Storyboard gerade nicht.",
+        "en": "This storyboard is not being planned right now.",
+        "de": "Dieses Storyboard wird gerade nicht geplant.",
     },
-    "gross.already_planning": {"en": "Qwen is already planning this storyboard.", "de": "Qwen plant dieses Storyboard schon."},
+    "gross.already_planning": {
+        "en": "This storyboard is already being planned.",
+        "de": "Dieses Storyboard wird schon geplant.",
+    },
 })
 
 # German text, kept for old imports; recover() uses the catalog
@@ -144,6 +150,7 @@ class Gross:
         studio.assistant.image_tool = self.image_tool
         studio.assistant.order_image = self.order_chat_image
         studio.jobs.watchers.append(self.on_job)
+        studio.chats.refresh = self.refresh_orders
         self.recover()
 
     # ---- Images in the chat -----------------------------------------------
@@ -194,6 +201,23 @@ class Gross:
         self.studio.chats.update_message(chat_id, message_id, {"auftraege": out})
         return new
 
+    def refresh_orders(self, chat: dict[str, Any]) -> None:
+        """Bring waiting image cards up to date whenever a chat is read.
+
+        `on_job` writes only to the chat that ordered the image; a branch made meanwhile holds
+        a copy of the card. The page, the exports and the model all read chats this way.
+        """
+        for message in chat.get("messages") or []:
+            for order in message.get("auftraege") or [] if isinstance(message, dict) else []:
+                if not isinstance(order, dict) or not order.get("job_id") or order.get("state") in TERMINAL_STATES:
+                    continue
+                job = self.studio.jobs.get(order["job_id"])
+                if job is None:  # the job list was cleaned up: the gallery still knows the image
+                    image = next((m for m in self.studio.images.all() if m.get("job_id") == order["job_id"]), None)
+                    job = {"state": DONE, "image_id": image["id"]} if image else None
+                if job is not None:
+                    order.update(state=job["state"], image_id=job.get("image_id"), error=job.get("error"))
+
     def on_job(self, job: dict[str, Any]) -> None:
         """Record the final state of a job in the chat card or storyboard shot."""
         if job.get("state") not in TERMINAL_STATES:
@@ -211,15 +235,9 @@ class Gross:
             auftraege = msg.get("auftraege") if msg.get("role") == "assistant" else None
             if not isinstance(auftraege, list) or not msg.get("id"):
                 continue
-            changed = False
-            out = []
-            for a in auftraege:
-                if isinstance(a, dict) and a.get("job_id") == job["id"] and a.get("state") != job["state"]:
-                    a = {**a, "state": job["state"], "image_id": job.get("image_id"), "error": job.get("error")}
-                    changed = True
-                out.append(a)
-            if changed:
-                self.studio.chats.update_message(chat_id, msg["id"], {"auftraege": out})
+            if any(isinstance(a, dict) and a.get("job_id") == job["id"] for a in auftraege):
+                # `get` has brought the card up to date (refresh_orders): keep that on disk
+                self.studio.chats.update_message(chat_id, msg["id"], {"auftraege": auftraege})
                 return
 
     def _update_storyboard(self, sb_id: str, job: dict[str, Any]) -> None:

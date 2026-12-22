@@ -1,22 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ImagePlus, MessageSquare } from 'lucide-react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
 import type { ChatImage, Job, StudioImage } from './api/types'
+import { IdleLock } from './components/IdleLock'
 import { NACHTSCHICHT_EVENT, StudioProvider, errorText, useStudio } from './state/studio'
-import { AkkuFinalDialog } from './components/Operations'
+import { AkkuDialog } from './components/Operations'
 import { useChats } from './state/chats'
 import { SIZES, basePrompt, isActive, jobProgress, queueCompare, type GalleryFilter } from './lib/format'
 import { Sidebar, type Mode } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
 import { Viewer } from './components/Viewer'
-import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useMediaQuery, useNow, useToast } from './components/ui'
+import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useAnnounce, useMediaQuery, useNow, useToast } from './components/ui'
 import { CommandPalette, ShortcutsDialog, isTypingTarget, modalOpen } from './components/Controls'
 import { SettingsPage } from './components/Settings'
 import { OPEN_IMAGE_EVENT, StoryboardPage, useStoryboards } from './components/BigIdeas'
 import { NachtschichtPage } from './components/NightShift'
 import { ModelsPage } from './components/Models'
 import { Onboarding } from './components/Onboarding'
+import { PersistNotice } from './components/PersistNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 import { t, useT } from './i18n'
@@ -27,7 +29,8 @@ export default function App() {
     <ToastProvider>
       <StudioProvider enabled>
         <Shell />
-        <AkkuFinalDialog />
+        <AkkuDialog />
+        <PersistNotice />
       </StudioProvider>
     </ToastProvider>
   )
@@ -84,19 +87,20 @@ function Shell() {
   const [initialRoute] = useState(() => parseRoute(window.location.pathname))
   const chats = useChats(true, initialRoute.mode === 'chat' ? initialRoute.chatId : undefined)
   const toast = useToast()
+  const [collapsed, setCollapsed] = useState(false)
   const mobile = useMediaQuery(PHONE_QUERY)
   const [route, setRoute] = useState<Route>(initialRoute)
   const [drawerOpen, setDrawerOpen] = useState(false)
   /** ⌘1/⌘2 jump the switch thumb; a click slides it. */
   const [instantSwitch, setInstantSwitch] = useState(false)
   const [viewerFrom, setViewerFrom] = useState<DOMRect | null>(null)
-  const [announce, setAnnounce] = useState('')
+  const announce = useAnnounce()
   /** ⌘K command palette and the "?" shortcut overview. */
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [keysOpen, setKeysOpen] = useState(false)
   /** The drawer was opened by keyboard: focus its first action (a tap focuses the panel itself). */
   const drawerByKey = useRef(false)
-  // gallery view (All images, Drafts, Finals, Favorites, Trash) lives in the studio state: the server filters
+  // gallery view (All images, Favorites, Trash) lives in the studio state: the server filters
   const filter = studio.view.filter
   const setFilter = useCallback((f: GalleryFilter) => studio.setView({ filter: f }), [studio])
   const [composerFocus, setComposerFocus] = useState(0)
@@ -150,18 +154,20 @@ function Shell() {
   }, [toast])
 
   // back / forward: the URL drives mode, chat and viewer
-  useEffect(() => {
-    const onPop = () => {
-      const r = parseRoute(window.location.pathname)
-      setRoute(r)
-      if (r.mode === 'chat' && r.chatId !== undefined && r.chatId !== activeIdRef.current) {
-        if (r.chatId) chats.selectChat(r.chatId)
-        else chats.newChat()
-      }
+  const onPop = useEffectEvent(() => {
+    const r = parseRoute(window.location.pathname)
+    setRoute(r)
+    if (r.mode === 'chat' && r.chatId !== undefined && r.chatId !== activeIdRef.current) {
+      if (r.chatId) chats.selectChat(r.chatId)
+      else chats.newChat()
     }
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [chats])
+  })
+  // Listens once: a listener that is replaced while the event runs (by another one that renders) misses it
+  useEffect(() => {
+    const listen = () => onPop()
+    window.addEventListener('popstate', listen)
+    return () => window.removeEventListener('popstate', listen)
+  }, [])
 
   // in Chat mode the URL follows the open chat (a new chat gets its id after the first message)
   useEffect(() => {
@@ -259,12 +265,12 @@ function Shell() {
   // the night shift is done (often while nobody looks): a toast, and a Mac notification when away
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent).detail as { id?: string; phase?: string; gesehen?: boolean; zahlen?: { finals_fertig?: number; fertig?: number } } | undefined
+      const d = (e as CustomEvent).detail as { id?: string; phase?: string; gesehen?: boolean; zahlen?: { auswahl?: number } } | undefined
       if (!d?.id || d.phase !== 'fertig' || d.gesehen) return
       const id = d.id
       if (parseRoute(window.location.pathname).mode === 'nachtschicht') return
-      const finals = d.zahlen?.finals_fertig ?? 0
-      const text = finals ? t('shell.app.nightShiftDoneFinals', { count: finals }) : t('shell.app.nightShiftDone')
+      const best = d.zahlen?.auswahl ?? 0
+      const text = best ? t('shell.app.nightShiftDoneBest', { count: best }) : t('shell.app.nightShiftDone')
       if (studioInBackground()) notifyMac(text, t('shell.app.nightShiftNotifyBody'), { tag: `ns-${id}`, onOpen: () => openNachtschicht(id) })
       toast(text, 'neutral', { label: t('shell.app.overview'), onClick: () => openNachtschicht(id) })
     }
@@ -301,7 +307,7 @@ function Shell() {
           ;(palette as HTMLDialogElement).dispatchEvent(new Event('cancel', { cancelable: true }))
           return
         }
-        // another modal (e.g. "Final abbrechen?") keeps the keyboard
+        // another modal (e.g. "Move to the Trash?") keeps the keyboard
         if (modalOpen()) return
         setKeysOpen(false)
         setPaletteOpen(true)
@@ -435,12 +441,14 @@ function Shell() {
     const offered = SIZES.some((x) => x.w === img.width && x.h === img.height)
     // edits: the original's scene, not the wrapped instruction; figures stay "@Name"
     const prompt = basePrompt(img)
+    // A picture from the image editor: an empty prompt must not replace the one being written
+    if (!prompt.trim()) return toast(t('shell.app.noPrompt'))
     const fromOriginal = (img.art === 'bearbeiten' || img.art === 'retusche') && prompt !== img.prompt
     studio.setDraft({
       prompt,
       negative: '',
       ...(offered ? { width: img.width, height: img.height } : {}),
-      seed: String(img.seed),
+      ...(Number.isInteger(img.seed) ? { seed: String(img.seed) } : {}),
     })
     toast(
       offered
@@ -493,12 +501,23 @@ function Shell() {
 
   /* ---------- drawer (phone) ---------- */
 
+  // the pressed button disappears with its side of the window: its counterpart gets the focus
+  const collapseSidebar = useCallback((next: boolean) => {
+    setCollapsed(next)
+    setDrawerOpen(false)
+    requestAnimationFrame(() => {
+      const buttons = document.querySelectorAll<HTMLElement>(next ? '.pane-head__menu' : '.sidebar-collapse')
+      Array.from(buttons).find((el) => el.getClientRects().length)?.focus()
+    })
+  }, [])
+
   const openDrawer = useCallback((e?: React.MouseEvent) => {
+    if (!mobile) return collapseSidebar(false)
     drawerOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     // click events from the keyboard (Enter/Space) carry detail 0
     drawerByKey.current = !!e && e.detail === 0
     setDrawerOpen(true)
-  }, [])
+  }, [mobile, collapseSidebar])
 
   // drawer: move focus in, keep the page behind it inert, give focus back on close
   const wasOpen = useRef(false)
@@ -574,10 +593,11 @@ function Shell() {
     }
   }, [])
 
-  // the engine popover lives in the sidebar: on the phone, "Details" opens the drawer with it
+  // the engine popover lives in the sidebar: "Details" brings a collapsed sidebar back, on the
+  // phone it opens the drawer
   useEffect(() => {
-    if (!mobile) return
     const onOpen = () => {
+      if (!mobile) return setCollapsed(false)
       // already open (footer warning inside the drawer): the popover handles focus itself
       if (wasOpen.current) return
       drawerOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -593,8 +613,8 @@ function Shell() {
     (id: string) => {
       setDrawerOpen(false)
       const job = studio.jobs.find((t) => t.job.id === id)?.job
-      // the job's tile sits in "Alle" (and in its own preset view): leave favourites, trash and search
-      if (job && ((filter !== 'alle' && filter !== job.preset) || studio.view.q)) studio.setView({ filter: 'alle', q: '' })
+      // the job's tile sits in "Alle": leave favourites, trash and search
+      if (job && (filter !== 'alle' || studio.view.q)) studio.setView({ filter: 'alle', q: '' })
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           const el = document.querySelector<HTMLElement>(`li[data-job-id="${CSS.escape(id)}"]`)
@@ -636,7 +656,7 @@ function Shell() {
         if (job.state !== 'fertig') return
         // spoken once: by this status line, or by the toast below (not both)
         if (!job.image_id) {
-          setAnnounce(t('shell.app.jobDone', { sheet: job.sheet }))
+          announce(t('shell.app.jobDone', { sheet: job.sheet }))
           return
         }
         const imageId = job.image_id
@@ -648,12 +668,12 @@ function Shell() {
           })
         }
         if (modeRef.current === 'bild' && !settingsRef.current && !viewerOpenRef.current && tileInSight(job)) {
-          setAnnounce(t('shell.app.jobDone', { sheet: job.sheet }))
+          announce(t('shell.app.jobDone', { sheet: job.sheet }))
           return
         }
         toast(t('shell.app.jobDone', { sheet: job.sheet }), 'neutral', { label: t('shell.app.view'), onClick: () => void open(imageId) })
       }),
-    [subscribeJobTransitions, toast, openImage, navigate],
+    [subscribeJobTransitions, announce, toast, openImage, navigate],
   )
 
   viewerOpenRef.current = !!viewerId
@@ -676,11 +696,14 @@ function Shell() {
             ? (viewer.list[viewer.index]?.sheet ?? tr('shell.word.image'))
             : tr('shell.title.gallery', { view: tr(`shell.view.${filter}`) })
 
-  const drawerMode = mobile
+  const [sidebarWidth, setSidebarWidth] = useState(260)
+  const drawerMode = mobile || collapsed
   const behindDrawer = drawerMode && drawerOpen ? true : undefined
 
   return (
-    <div className={cx('app', `app--${mode}`, drawerMode && 'app--drawer', drawerOpen && 'drawer-open')}>
+    <div style={drawerMode ? undefined : { gridTemplateColumns: `min(${sidebarWidth}px, 36vw) minmax(0, 1fr)` }}
+      className={cx('app', !mobile && collapsed && 'is-collapsed', `app--${mode}`, drawerMode && 'app--drawer', drawerOpen && 'drawer-open')}>
+      <IdleLock state={studio.status?.protection} />
       {/* first Tab stop: past the sidebar's rows straight into the input field */}
       {!settingsOpen && !modelsOpen && !storyboardOpen && !nachtschichtOpen && !behindDrawer && (
         <a
@@ -694,9 +717,6 @@ function Shell() {
           {tr('shell.app.skipToInput')}
         </a>
       )}
-      <p className="sr-only" role="status">
-        {announce}
-      </p>
       <TabTitle view={viewTitle} />
       {drawerMode && <div className="scrim" onClick={() => setDrawerOpen(false)} aria-hidden />}
       <div
@@ -713,6 +733,22 @@ function Shell() {
           settingsOpen={settingsOpen || modelsOpen}
           chats={chats}
           drawer={drawerMode}
+          edge={!drawerMode && <>
+            <div className="sidebar-resize" role="separator" aria-orientation="vertical"
+              aria-label={tr('models.library.width')} tabIndex={0} aria-valuenow={sidebarWidth} aria-valuemin={240} aria-valuemax={420}
+              onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerMove={e => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) setSidebarWidth(Math.min(420, Math.max(240, e.clientX)))
+              }}
+              onKeyDown={e => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault()
+                  setSidebarWidth(Math.min(420, Math.max(240, sidebarWidth + (e.key === 'ArrowLeft' ? -10 : 10))))
+                }
+              }} />
+            <button type="button" className="sidebar-collapse" aria-label={tr('look.sidebar.collapse')} title={tr('look.sidebar.collapse')}
+              onClick={() => collapseSidebar(true)}><ChevronLeft width={14} height={14} strokeWidth={2} aria-hidden /></button>
+          </>}
           showSwitch={!mobile}
           instantSwitch={instantSwitch}
           onShowJob={showJob}
@@ -807,7 +843,6 @@ function Shell() {
           onClose={() => setPaletteOpen(false)}
           mode={mode}
           chats={chats}
-          viewerImage={viewer ? (viewer.list[viewer.index] ?? null) : null}
           onNewChat={newChat}
           onNewImage={newImage}
           onMode={(m) => switchMode(m, true)}

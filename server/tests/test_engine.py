@@ -107,13 +107,10 @@ def test_remaining_uses_step_rate_after_two_steps():
 
 def test_preset_config_uses_enum_numbers():
     e = preset_config("entwurf")
-    f = preset_config("final")
     assert (e["steps"], e["shift"], e["resolutionDependentShift"]) == (8, 6.5, False)
-    assert (f["steps"], f["shift"], f["resolutionDependentShift"]) == (40, 1.0, True)
-    for cfg in (e, f):
-        assert cfg["sampler"] == 16 and cfg["seedMode"] == 2 and cfg["guidanceScale"] == 1
-        assert cfg["hiresFix"] is False and cfg["upscaler"] == "" and cfg["refinerModel"] == ""
-        assert cfg["batchCount"] == 1 and cfg["batchSize"] == 1 and cfg["loras"] == []
+    assert e["sampler"] == 16 and e["seedMode"] == 2 and e["guidanceScale"] == 1
+    assert e["hiresFix"] is False and e["upscaler"] == "" and e["refinerModel"] == ""
+    assert e["batchCount"] == 1 and e["batchSize"] == 1 and e["loras"] == []
 
 
 def test_build_argv_always_offline(tmp_path):
@@ -149,15 +146,15 @@ def test_check_ready_and_writes_custom_json(tmp_path):
 def test_custom_json_is_merged_not_replaced(tmp_path):
     engine = make_engine(tmp_path)
     own = {"name": "Eigenes", "file": "eigen.ckpt"}
-    (tmp_path / "modelle" / "custom.json").write_text(json.dumps([own, CUSTOM_MODELS[0]]))
+    (tmp_path / "modelle" / "custom.json").write_text(json.dumps([own]))
     assert engine.check().ready
     entries = json.loads((tmp_path / "modelle" / "custom.json").read_text())
-    assert [e["file"] for e in entries] == ["eigen.ckpt", CUSTOM_MODELS[0]["file"], CUSTOM_MODELS[1]["file"]]
+    assert [e["file"] for e in entries] == ["eigen.ckpt", CUSTOM_MODELS[0]["file"]]
 
 
 @posix_only  # chmod(0) does not make a file unreadable on Windows
 def test_check_reports_incomplete_unreadable_and_invalid_files(tmp_path):
-    engine = make_engine(tmp_path, sizes={"qwen_image_2.1_i8x.ckpt": 10_000})
+    engine = make_engine(tmp_path, sizes={"qwen_image_2.1_turbo_i8x.ckpt": 10_000})
     models = tmp_path / "modelle"
     (models / "qwen_image_2.1_vae_f16.ckpt").write_bytes(b"kaputt" * 10)
     te = models / "qwen_3_vl_8b_instruct_i8x.ckpt"
@@ -168,11 +165,11 @@ def test_check_reports_incomplete_unreadable_and_invalid_files(tmp_path):
         te.chmod(0o644)
     assert status.ready is False
     assert status.models_missing == [
-        "qwen_image_2.1_i8x.ckpt", "qwen_3_vl_8b_instruct_i8x.ckpt", "qwen_image_2.1_vae_f16.ckpt"]
+        "qwen_image_2.1_turbo_i8x.ckpt", "qwen_3_vl_8b_instruct_i8x.ckpt", "qwen_image_2.1_vae_f16.ckpt"]
     assert "unvollständig" in status.detail
     assert "nicht lesbar" in status.detail
     assert "keine gültige Modelldatei" in status.detail
-    assert status.blocking("entwurf") is not None  # The draft lacks the VAE and the text encoder too
+    assert status.blocking("entwurf") is not None  # Turbo itself is broken, and it lacks the VAE and the text encoder too
 
 
 def test_check_missing_binary_and_dir(tmp_path):

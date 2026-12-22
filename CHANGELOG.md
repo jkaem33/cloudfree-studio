@@ -4,6 +4,80 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.0.0] – not released yet
+
+A workspace for texts, pictures, video, sound and workflows, security modes in the packaged apps, a backup inside the app, and models from Hugging Face. New models are optional; none is downloaded by itself. The packages were tested on a MacBook Air M5 with 32 GB and in GitHub Actions; [docs/HARDWARE.md](docs/HARDWARE.md) says what was not tried on real hardware.
+
+### Added
+- **Workspace** with six areas: Overview, Texts and code, Image and video, Audio and music, Timeline, Workflows. Panels can float or open in a window of their own; layouts can be saved.
+- **Texts and code:** compare two texts without a model, edit up to 12 files and accept or reject the model's proposal for each, text recognition for images and scanned PDFs.
+- **Workflows:** steps one after another or a graph with branches, own tools, a team review with several roles, a planner with a fixed list of tools, schedules that run while Studio is open and idle.
+- **Pictures:** an editor with up to 12 layers (masks, curves, brush, clone stamp, text), comparison of two models, up to four seeds, expert settings for steps, guidance, detail and noise, borders added around a picture. On a Mac also FLUX.1 Schnell, FLUX.2 Klein and Z-Image Turbo, LoRA styles for Qwen Image 2.1, and editing with up to three reference pictures.
+- **Video on a Mac:** Wan 2.1 and 2.2, clips changed frame by frame with ControlNet or FLUX.2 Klein, SeedVR2 for detail, Real-ESRGAN for size, Wav2Lip for lips, MiniMax H3 for Macs with 64 GB of free memory. Interrupted clips can go on from saved frames.
+- **Video, guided pictures and LoRA styles on Windows and Linux (x64):** Wan 2.1 and 2.2, ControlNet Canny, Depth and OpenPose, editing clips with FLUX.2 klein, enlarging clips, comparing image models, and styles from `.safetensors` files, all with stable-diffusion.cpp. Not yet tested with the real models or on real PC hardware.
+- **Timeline:** up to 12 clips, sound mix, keyframes, transitions, captions (SRT, WebVTT), export as video, project files with the source media.
+- **Windows and Linux: dictation, chat titles, prompt helper and image descriptions.** They run on the processor, so that the graphics card stays free for chat and images. Dictation needs Whisper Small or Whisper Turbo; the rest uses Qwen3.5 4B (GGUF) if it is installed, titles and prompts also Qwen3.5 2B. Not yet tested on real PC hardware.
+- **Windows and Linux: text recognition, cut-outs, poses, depth maps and lip sync.** They use optional models on the processor (PP-OCRv6, BiRefNet lite, DWPose, Depth Anything V2 Small, YuNet); a Mac keeps Apple Vision. Tried with the real models on the processor of a Mac, not yet on a real PC.
+- **Sound:** Piper voices in seven languages, transcription with Whisper on the processor, speaker turns, separation of vocals and accompaniment, a note editor, singing with Piper or DiffSinger, hands-free conversation.
+- **Models from Hugging Face:** search or paste a link, see what this computer can use, accept the license, download with a checksum. Files you already have can be imported. The Models page shows after a check whether a model works here.
+- **Chat:** Word and Excel files, earlier answers of a question, branches, saved prompts, export as Word or Excel, choice of folders for a question.
+- **Security modes in the packaged apps** for macOS, Windows and Linux: Standard, Offline and Enterprise ([docs/MODES.md](docs/MODES.md)). On Windows and Linux they were not tried on a real PC yet.
+- **Backup in Settings:** back up, check and restore while Studio runs; the replaced content is kept. Also as `python -m studio_server.backup`.
+- **Packages with their own Python:** the release app for the Mac and the installers for Windows and Linux contain the server. They need no Git, uv or Node.js.
+- **Dark appearance:** light, dark or like the system.
+- **Local API:** `response_format` with `json_object` and `json_schema`; the answer is checked before it is sent ([docs/LOCAL-API.md](docs/LOCAL-API.md)).
+- `STUDIO_MODELS_DIR` puts the models on another drive. If the drive is missing, Studio says so and goes on when it is back.
+
+### Changed
+- **One way to make an image.** The choice between Draft and Final, "Refine as final" and the draft/final compare are gone. Every picture is made with the fast model (on the Mac Qwen Image 2.1 Turbo), which gives better results than the former Final. The base model is no longer downloaded (7.2 GB less) and can be removed on the Models page. Older finals stay in the gallery. A night shift picks the best images instead of rendering them again. `POST /api/jobs/{id}/final` answers 410; `preset: "final"` in older scripts means the same as `entwurf`.
+- The Models page shows the folder and the files of every installed model.
+- New logo, a cactus with a coral dot. The interface uses green for what is selected or can be used and orange for running work, instead of blue.
+- The Models page has five groups: chat, image, video, extras, engines.
+- On battery the chat model leaves memory after 3 minutes without use at the latest, and sooner when memory is critically short.
+- Choosing a model for workflow steps no longer changes the chat model.
+- Workflows, prompts, layouts and favorites are stored with your Studio data, not only in the browser.
+- The interface says "the chat model" instead of "Qwen" and shows the name of the model where it helps. Each answer keeps the name of the model that wrote it; exports name only that model, never the one that is active now.
+- The Models page shows installed and recommended models first and the rest behind one line per group.
+- File, download and disk sizes count like the Finder and Hugging Face (1 GB = 1000³ bytes). The same download no longer has two sizes in setup and in the app.
+- Without an image model, Image mode says so and leads to the Models page instead of showing file paths.
+- Files are chosen in one kind of field everywhere, also by dropping them on it.
+- Text you have not sent or saved yet survives a reload, a quit and a change of the mode, separately for each chat.
+- Dictation stops when you leave the page, and the text goes where you started it.
+- Studio asks before a new result replaces unsaved image layers.
+- One broken workspace tool no longer takes the others down.
+- An error in a page no longer leaves an empty window: it says what happened and offers **Reload** and **Open settings**.
+- A chat open in two windows stays in step. A window that missed newer messages can no longer replace them by a changed question or a new answer.
+- Attachments, error messages and a question you are changing stay with their chat when you open another one.
+- **Compare two texts** also opens Word and Excel files.
+- The workspace says when a run is done and leads to the result, takes several dropped files at once and names those it cannot take, and has a button to the Models page wherever a model is missing.
+- A waiting schedule notices a connected power adapter at once.
+- Files of Hugging Face models whose entry was lost can be moved to the Trash. The search says what to do when it fails, and downloads say when the drive is the problem.
+- The local API refuses `logprobs`, `top_logprobs`, `logit_bias` and audio output instead of ignoring them.
+- `setup.sh` and `setup.ps1` check the version of uv, before an update changes anything.
+- The packaged Mac app starts a crashed server again once; after a second crash it shows the log.
+
+### Fixed
+- The network self-test no longer reports the first moment of a model download as unexpected traffic.
+- A finished video is no longer lost when the connection breaks while it is handed over.
+- Timeline export: sound and picture stay within 40 ms, also in Chrome (up to 110 ms before).
+- Attachments of an unsent message, the reason of a failed answer, the layers of the image editor and the fields of an image style that is being imported survive a reload and a quit.
+- **Stop** works at once with many browser windows: all windows share one connection for live events.
+- A Piper voice is unpacked once, not for every text.
+- MiniMax H3 with a motion reference no longer works across cuts. Cuts are found with a shaking camera too.
+- New clips start at 832 × 512. At 640 × 384 Wan 2.2 gave washed-out colors and blocks; the small sizes are now marked as rough.
+- Wan 2.2 changes clips at 832 pixels on the long edge. At 512 pixels the result had a dot pattern; that size stays as a quick, rough look.
+- Pictures of any size from the image editor can be upscaled.
+- An unpacked engine no longer offers a check that compared nothing.
+- The size shown for clips with non-square pixels is right in the Mac app as well.
+- The licenses are listed completely: [docs/LICENSES.md](docs/LICENSES.md) has a row for every catalog entry, and a test compares it with the catalog. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) names the GPL libraries inside the PyAV, pillow-heif and sherpa-onnx packages (x264, x265, eSpeak NG).
+
+### Security
+- KaTeX 0.19.1 for every web package (GHSA-238p-pmpm-9mq7).
+- The pattern that finds sheet numbers no longer slows down on long input (CodeQL `py/polynomial-redos`).
+- Documents are read in a separate process that cannot load other code.
+- Offline and Enterprise: the context menu and the Services menu of macOS no longer lead to the web or to other apps.
+- Enterprise on the Mac: after a lock, a file that another program keeps open holds the volume for about 15 seconds at most.
+
 ## [2.2.0] – 2026-12-18
 
 Knowledge search without GPL: on the Mac it runs on llama.cpp like on Windows and Linux, and mlx-embeddings (GPL-3.0) is gone.
@@ -16,7 +90,7 @@ Knowledge search without GPL: on the Mac it runs on llama.cpp like on Windows an
 - The model catalog can mark an entry `retired`: never recommended or downloaded again, listed on the Models page only while it is on disk ("No longer used"), with "Move to Trash" as the only action. `setup.sh --list` marks it with `-`.
 
 ### Removed
-- **The `mlx-embeddings` dependency (GPL-3.0)** and the MLX embedding worker (`embedding_worker.py`). No Python package in the server environment is GPL-licensed now; the remaining MLX packages (mlx, mlx-lm, mlx-vlm, mlx-audio, mlx-whisper) are MIT.
+- **The `mlx-embeddings` dependency (GPL-3.0)** and the MLX embedding worker (`embedding_worker.py`). No Python package in the server environment is GPL-licensed now (*correction, December 2026:* this is not quite right: the published pillow-heif wheel contains the GPL library x265, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); the remaining MLX packages (mlx, mlx-lm, mlx-vlm, mlx-audio, mlx-whisper) are MIT.
 - The MLX embedding model `qwen3-embedding-0.6b-mlx` (`models/Qwen3-Embedding-0.6B-8bit`, 0.6 GB) is retired: Studio no longer uses or offers it. An existing copy shows up on the Models page as "No longer used" and can be moved to the Trash there.
 
 ## [2.1.0] – 2026-12-18
@@ -118,7 +192,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.2.0
 [2.1.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.1.0
 [2.0.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.0.0

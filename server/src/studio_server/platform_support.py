@@ -29,6 +29,8 @@ import logging
 import ntpath
 import os
 import platform
+import queue
+import select
 import shutil
 import signal
 import socket
@@ -41,6 +43,9 @@ from typing import Any, Callable, Iterator, Mapping, Protocol
 from urllib.parse import quote
 
 log = logging.getLogger("studio.platform")
+
+# "No space left": the drive is full, or the person's share of it (quota)
+DISK_FULL = tuple(getattr(errno, name) for name in ("ENOSPC", "EDQUOT") if hasattr(errno, name))
 
 GiB = 1024**3
 
@@ -89,8 +94,19 @@ def apple_silicon() -> bool:
 
 
 def mlx_supported() -> bool:
-    """Gate for everything MLX: chat on MLX, helper model, image descriptions, dictation (knowledge runs on llama.cpp)."""
+    """Gate for everything MLX: chat on MLX and, on the Mac, helper model, image descriptions and dictation."""
     return apple_silicon()
+
+
+def small_model_runtime() -> str | None:
+    """What runs the small models (helper, image descriptions, dictation) on this computer.
+
+    "mlx": Mac with Apple silicon. "cpu": Windows and Linux, llama.cpp and sherpa-onnx on the
+    processor, which leaves the graphics memory to chat and images. None: nowhere else.
+    """
+    if mlx_supported():
+        return "mlx"
+    return "cpu" if IS_WINDOWS or IS_LINUX else None
 
 
 def exe(name: str) -> str:
@@ -194,6 +210,47 @@ def popen_group_kwargs() -> dict[str, Any]:
     if IS_WINDOWS:
         return {"creationflags": CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW}
     return {"start_new_session": True}
+
+
+class PipeReader:
+    """Reads a pipe with a time limit, for the JSON lines between Studio and its worker processes.
+
+    POSIX: select(). Windows: select() takes only sockets there, so a thread reads the pipe. It
+    has its own copy of the file descriptor: closing the pipe never waits for it.
+    """
+
+    def __init__(self, fd: int) -> None:
+        self.fd = fd
+        self._chunks: queue.SimpleQueue[bytes] | None = None
+        self._ended = False
+        if IS_WINDOWS:
+            self._chunks = queue.SimpleQueue()
+            threading.Thread(target=self._pump, args=(os.dup(fd), self._chunks), name="studio-pipe", daemon=True).start()
+
+    @staticmethod
+    def _pump(fd: int, chunks: queue.SimpleQueue[bytes]) -> None:
+        try:
+            while chunk := os.read(fd, 65536):
+                chunks.put(chunk)
+        except OSError:
+            log.debug("The pipe broke", exc_info=True)
+        finally:
+            os.close(fd)
+            chunks.put(b"")
+
+    def read(self, timeout: float | None) -> bytes | None:
+        """The next bytes, b"" at the end, None if nothing came in time (`timeout=None`: wait)."""
+        if self._chunks is None:
+            ready, _, _ = select.select([self.fd], [], [], timeout)
+            return os.read(self.fd, 65536) if ready else None
+        if self._ended:
+            return b""
+        try:
+            chunk = self._chunks.get(timeout=timeout) if timeout is None or timeout > 0 else self._chunks.get_nowait()
+        except queue.Empty:
+            return None
+        self._ended = not chunk
+        return chunk
 
 
 def pid_alive(pid: int) -> bool:
@@ -542,6 +599,8 @@ def keep_awake_method() -> str | None:
     if IS_WINDOWS:
         return "windows"
     if IS_LINUX:
+        if os.getenv("STUDIO_MODE") in ("offline", "enterprise"):
+            return None  # the lock hides the system bus, so systemd-inhibit cannot ask for it
         return "systemd-inhibit" if shutil.which("systemd-inhibit") else None
     return None
 
@@ -802,9 +861,64 @@ def disk_free(path: Path) -> int | None:
     while not p.exists() and p != p.parent:
         p = p.parent
     try:
-        return int(shutil.disk_usage(p).free)
+        free = int(shutil.disk_usage(p).free)
+        from . import enterprise
+        if IS_MACOS and enterprise.managed():
+            # The encrypted volume reports the size it may grow to, not what the Mac still has room for.
+            free = min(free, int(shutil.disk_usage(Path.home()).free))
+        return free
     except OSError:
         return None
+
+
+def mount_point(path: Path) -> Path:
+    """The folder a drive is mounted on that holds `path` (the drive letter on Windows)."""
+    p = Path(path).resolve()
+    while not os.path.ismount(p) and p != p.parent:
+        p = p.parent
+    return p
+
+
+def unmounted(path: Path) -> bool:
+    """macOS: `path` is below /Volumes/<name>, but no drive is mounted there.
+
+    A leftover folder in /Volumes looks like the drive and lies on the internal disk. Other
+    systems have no fixed place for drives: always False.
+    """
+    parts = Path(path).parts
+    if not IS_MACOS or len(parts) < 3 or parts[1] != "Volumes":
+        return False
+    volume = Path(*parts[:3])
+    return not volume.is_symlink() and not os.path.ismount(volume)
+
+
+def _hidden_mounts() -> set[str]:
+    """macOS: volumes the Finder does not show (Recovery, the encrypted workspace)."""
+    out = subprocess.run(["/sbin/mount"], capture_output=True, text=True, timeout=5, check=False).stdout
+    lines = [line.partition(" on ")[2].rpartition(" (") for line in out.splitlines()]
+    return {place for place, _, options in lines if "nobrowse" in options}
+
+
+def external_drives() -> list[Path]:
+    """Mounted drives besides the one the system runs from, for choosing a backup folder."""
+    found: list[Path] = []
+    try:
+        if IS_MACOS:
+            # The system volume is a link here ("Macintosh HD" -> /) and is left out
+            hidden = _hidden_mounts()
+            found = [p for p in Path("/Volumes").iterdir()
+                     if not p.is_symlink() and not p.name.startswith(".") and str(p) not in hidden]
+        elif IS_LINUX:
+            user = Path.home().name
+            for base in (Path("/media") / user, Path("/run/media") / user, Path("/mnt")):
+                found += list(base.iterdir()) if base.is_dir() else []
+        elif IS_WINDOWS:
+            system = os.environ.get("SystemDrive", "C:").upper()
+            return [Path(f"{c}:\\") for c in "DEFGHIJKLMNOPQRSTUVWXYZABC" if f"{c}:" != system and os.path.isdir(f"{c}:\\")]
+        return sorted((p for p in found if os.path.ismount(p)), key=lambda p: p.name.casefold())
+    except (OSError, subprocess.SubprocessError):
+        log.debug("Drives not readable", exc_info=True)
+        return []
 
 
 # ---- Trash ---------------------------------------------------------------------------
@@ -855,6 +969,34 @@ def trash_dir_for(path: Path) -> Path | None:
         data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
         return data / "Trash"
     return path.parent / ".trash"
+
+
+def clone_file(source: Path, target: Path) -> bool:
+    """macOS on APFS: a copy that shares the blocks of the original and needs no space.
+
+    False where that is not possible (another volume, no APFS); the caller then copies the bytes.
+    Not `cp -c`: it falls back to a full copy without a word.
+    """
+    if not IS_MACOS:
+        return False
+    import ctypes
+
+    try:
+        clone = ctypes.CDLL(None).clonefile
+    except AttributeError:  # tests that only pretend to run on a Mac
+        return False
+    clone.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+    return clone(os.fsencode(source), os.fsencode(target), 0) == 0
+
+
+def read_past_cache(stream: Any) -> None:
+    """macOS: reading this file does not fill the file cache (large models before a render)."""
+    if not IS_MACOS:
+        return
+    import fcntl
+
+    with contextlib.suppress(OSError):
+        fcntl.fcntl(stream, fcntl.F_NOCACHE, 1)
 
 
 def _tree_size(path: Path, limit: int) -> int:
@@ -969,7 +1111,8 @@ def lock_instance(lock_file: Path) -> int:
 
     POSIX: flock on the file, our PID written at offset 0. Windows: msvcrt lock on one
     byte at 1 MiB (so the PID at offset 0 stays readable for the second instance).
-    The lock goes away with the process (also on kill -9 / TerminateProcess).
+    The lock goes away with the process (also on kill -9 / TerminateProcess). It needs no
+    free space once the file exists: on a full drive only the PID is missing.
     """
     path = Path(lock_file)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -987,8 +1130,11 @@ def lock_instance(lock_file: Path) -> int:
             other = ""
         os.close(fd)
         raise AlreadyRunning(other) from None
-    os.ftruncate(fd, 0)
-    os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
+    try:
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
+    except OSError as exc:
+        log.warning("Could not write the PID into the lock file: %s", exc)
     return fd
 
 
@@ -1007,9 +1153,12 @@ def _lock_windows(path: Path) -> int:
             other = ""
         os.close(fd)
         raise AlreadyRunning(other) from None
-    os.ftruncate(fd, 0)
-    os.lseek(fd, 0, os.SEEK_SET)
-    os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    except OSError as exc:
+        log.warning("Could not write the PID into the lock file: %s", exc)
     return fd
 
 
@@ -1394,15 +1543,192 @@ def _winapi() -> Any:
 
 
 __all__ = [
-    "OS", "IS_MACOS", "IS_LINUX", "IS_WINDOWS", "os_name", "simulate_os", "apple_silicon", "mlx_supported", "exe",
+    "OS", "IS_MACOS", "IS_LINUX", "IS_WINDOWS", "os_name", "simulate_os", "apple_silicon", "mlx_supported", "small_model_runtime", "exe",
     "LEGACY_HOME", "default_home",
-    "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "no_window_kwargs", "popen_group_kwargs", "pid_alive",
-    "process_identity", "same_process", "terminate_tree", "terminate_tree_async", "has_console", "kill_with_parent",
+    "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "no_window_kwargs", "popen_group_kwargs", "PipeReader", "pid_alive",
+    "process_identity", "same_process", "terminate_tree", "terminate_tree_async", "kill_group", "has_console", "kill_with_parent",
     "AwakeHandle", "keep_awake_method", "keep_awake_for_pid", "keep_awake_hold",
-    "read_power", "read_memory", "disk_free", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
+    "read_power", "read_memory", "disk_free", "mount_point", "unmounted", "external_drives", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
     "windows_memory",
     "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES",
     "AlreadyRunning", "lock_instance", "configure_listen_socket",
     "SHUTDOWN_TOKEN_ENV", "take_shutdown_token", "set_shutdown_handler", "request_shutdown", "ensure_utf8_stdio",
     "process_private_bytes",
 ]
+
+
+def _guard():
+    """What the locks of Windows and Linux need inside the server (docs/MODES.md)."""
+    if IS_WINDOWS:
+        from . import guard_windows as guard
+    else:
+        from . import guard_linux as guard
+    return guard
+
+
+def check_network_lock():
+    """Windows and Linux: the system must refuse connections to the outside, or this raises."""
+    _guard().check_sandbox()
+
+
+def encrypted_image(home):
+    if not IS_MACOS:
+        return _guard().encrypted_image(home)
+    import plistlib
+    data = subprocess.check_output(["/usr/bin/hdiutil", "info", "-plist"], timeout=12)
+    return any(image.get("image-encrypted") is True and image.get("owner-uid") == os.getuid()
+               and any(item.get("mount-point") == str(home.resolve()) for item in image["system-entities"])
+               for image in plistlib.loads(data)["images"])
+
+
+def shared_folder(home):
+    """Can other people of this computer read the folder? On Windows its access list says so (guard_windows)."""
+    return not IS_WINDOWS and bool(home.stat().st_mode & 0o077)
+
+
+def enterprise_sockets(root):
+    if not IS_MACOS:
+        return _guard().sockets(root)
+    from . import netwatch
+    if root <= 1:
+        root = os.getpid()
+    # ps is setuid on macOS and cannot be executed from a Seatbelt sandbox.
+    import ctypes
+    children = ctypes.CDLL("/usr/lib/libproc.dylib").proc_listchildpids
+    ids = {root, os.getpid()}
+    pending = list(ids)
+    while pending:
+        buf = (ctypes.c_int * 4096)()
+        n = children(pending.pop(), buf, ctypes.sizeof(buf))
+        if n < 0 or n >= len(buf):
+            raise RuntimeError("Incomplete process tree")
+        extra = set(buf[:n]) - ids - {0}
+        ids.update(extra)
+        pending.extend(extra)
+    # -w: a volume of somebody else that lsof cannot read is only a warning and says nothing about Studio.
+    result = subprocess.run(["/usr/sbin/lsof", "-w", "-nP", "-a", "-i", "-p", ",".join(map(str, sorted(ids))),
+                             "-F", "pcPnT"], capture_output=True, text=True, timeout=5)
+    if result.returncode not in (0, 1) or result.stderr:
+        raise RuntimeError("Socket audit unavailable")
+    return len(ids), [{"pid": s.pid, "protocol": s.protocol} for s in netwatch.parse_lsof(result.stdout)
+                      if netwatch.classify([s])]
+
+
+def kill_now(pid):
+    """End one child process at once (a program that opened a connection outside this Mac)."""
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def kill_group(proc):
+    """End a child started with popen_group_kwargs() and all that runs in its group at once: nothing to save.
+
+    Windows: only the child. What it started goes with it if it used kill_with_parent().
+    """
+    if proc.returncode is not None:
+        return
+    try:
+        if IS_WINDOWS:
+            proc.kill()
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+BROKER_BLOCK = 64 * 1024 * 1024  # same value as OFFSET_UNIT in scripts/studio_modes.py
+
+
+BROKER_OUTCOME = 0xFFFFFFFF  # same value as OUTCOME in scripts/studio_modes.py
+
+
+class TransferRefused(Exception):
+    """The transfer service got something else than the approved file. Trying again at once does not help."""
+
+    def __init__(self, reason, status=None):
+        super().__init__(reason)
+        self.reason, self.status = reason, status
+
+
+def _broker(digest, blocks):
+    from . import enterprise
+    if IS_MACOS:
+        channel = socket.socket(socket.AF_UNIX)
+    else:
+        channel = _guard().broker_connect(os.environ["STUDIO_BROKER"])
+    try:
+        channel.settimeout(3)
+        if IS_MACOS:
+            channel.connect(os.environ["STUDIO_BROKER"])
+        channel.sendall(enterprise.broker_key() + digest.encode("ascii") + blocks.to_bytes(4, "big"))
+        return channel
+    except BaseException:
+        channel.close()
+        raise
+
+
+def _broker_outcome(digest):
+    """Why a transfer ended early (exit codes of scripts/model_worker.py)."""
+    try:
+        with _broker(digest, BROKER_OUTCOME) as channel:
+            code = (channel.recv(1) or b"\x01")[0]
+    except OSError:
+        code = 1
+    if code == 10:
+        raise TransferRefused("checksum")
+    if code == 11:
+        raise TransferRefused("host_not_allowed")
+    if 50 <= code < 250:
+        raise TransferRefused("http", code - 50 + 400)
+    raise ConnectionError("Managed transfer interrupted")
+
+
+def broker_chunks(digest, start, size, check):
+    """The bytes from `start` (a whole block) to `size` of an approved catalog file.
+
+    Studio sends only the session secret, the catalog checksum and the number of blocks it already has:
+    never a URL, a path, a cookie or a prompt.
+    """
+    with _broker(digest, start // BROKER_BLOCK) as channel:
+        channel.settimeout(.5)
+        last = time.monotonic()
+        size -= start
+        while size:
+            check()
+            try:
+                chunk = channel.recv(min(size, 256 * 1024))
+            except TimeoutError:
+                if time.monotonic() - last > 240:
+                    raise
+                continue
+            if not chunk:
+                _broker_outcome(digest)
+            last = time.monotonic()
+            size -= len(chunk)
+            yield chunk
+
+
+def verify_mode_policy(mode, config):
+    """The packaged server checks the machine policy independently of the web and native controls."""
+    import runpy
+    if os.getenv("STUDIO_UNIFIED") != "1" or mode != os.getenv("STUDIO_MODE"):
+        raise PermissionError("Use the Studio launcher")
+    if IS_WINDOWS and mode != "standard":
+        # Inside the lock Windows hides the policy file. `modes_windows.py serve`, which starts this server,
+        # checks it outside, right before.
+        if os.getenv("STUDIO_POLICY_CHECKED") != "1":
+            raise PermissionError("Use the Studio launcher")
+        return
+    base = Path(sys.executable).resolve().parents[1 if IS_WINDOWS else 2]
+    runpy.run_path(str(base / "studio_modes.py"))["verify_policy"](mode, config)
+
+
+# ---- Video --------------------------------------------------------------------------------
+def h264_encoder() -> tuple[str, dict[str, str]]:
+    """(encoder, options) for MP4. The Mac encodes in hardware; elsewhere x264 in software, which
+    PyAV brings along on every system (Media Foundation is missing in the Windows N editions)."""
+    if IS_MACOS:
+        return "h264_videotoolbox", {"allow_sw": "1"}
+    return "libx264", {"preset": "veryfast"}

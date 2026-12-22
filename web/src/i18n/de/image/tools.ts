@@ -2,27 +2,12 @@ import type { Shape } from '../../types'
 import type { tools as en } from '../../en/image/tools'
 
 export const tools: Shape<typeof en> = {
-  final: {
-    later: '{sheet} · Final für später vorgemerkt',
-    queued: '{sheet} · Final in der Warteschlange',
-    failed: 'Final konnte nicht starten: {error}',
-    refine: 'Als Final verfeinern',
-    settings: 'Final-Einstellungen',
-    howFree: 'Wie frei?',
-    closeToDraft: 'Nah am Entwurf',
-    free: 'Frei',
-    valueClose: '{value}, nah am Entwurf',
-    valueFree: '{value}, freier, etwas körniger',
-    valueRecommended: '{value}, empfohlen',
-    note: 'Gleiche Komposition und Schrift, feineres Detail. {mid} ist der gemessene Mittelweg; ab {grainy} wird es leicht körnig.',
-    fresh: 'Lieber frei neu rechnen ({steps}, ~{time}, anderes Bild)',
-  },
   download: {
     label: 'Herunterladen',
     title: 'Herunterladen: mit oder ohne Prompt und Seed in der Datei',
-    withMeta: 'PNG mit Metadaten',
+    withMeta: 'PNG mit diesen Angaben',
     withMetaHint: 'Prompt, Seed, Modell',
-    withoutMeta: 'PNG ohne Metadaten',
+    withoutMeta: 'PNG ohne Angaben',
     withoutMetaHint: 'zum Teilen',
   },
   upscale: {
@@ -56,11 +41,5 @@ export const tools: Shape<typeof en> = {
     cancel: 'Abbrechen',
     changeArea: 'Stelle ändern',
     change: 'Ändern',
-  },
-  compare: {
-    draft: 'Entwurf',
-    final: 'Final',
-    label: 'Vergleich: links der Entwurf, rechts das Final',
-    value: '{percent} % Entwurf',
   },
 }

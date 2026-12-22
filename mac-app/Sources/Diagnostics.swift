@@ -31,8 +31,9 @@ struct DiagnosticsReport: Sendable {
 /// Runs the diagnostics for the recovery screen. Only 127.0.0.1 on the Studio port is contacted.
 @MainActor
 enum Diagnostics {
-    static func run(config: AppConfig) async -> DiagnosticsReport {
-        if let report = await fromServer(config: config) { return report }
+    /// `foreign`: the Studio on the port is not the one of this app, so its report says nothing about this one.
+    static func run(config: AppConfig, foreign: Bool = false) async -> DiagnosticsReport {
+        if !foreign, let report = await fromServer(config: config) { return report }
         return await local(config: config)
     }
 
@@ -44,7 +45,7 @@ enum Diagnostics {
         guard let url = URL(string: "http://127.0.0.1:\(config.port)/api/diagnose") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 3)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await AppConfig.send(request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let versions = json["versions"] as? [[String: Any]]
@@ -84,15 +85,17 @@ enum Diagnostics {
         }
         checks.append(scriptCheck)
 
-        let path = AppConfig.launchPath(inherited: ProcessInfo.processInfo.environment["PATH"])
-        let uv = findExecutable("uv", path: path)
-        checks.append(DiagnosticCheck(id: "uv", ok: uv != nil, label: Text.uvLabel,
-                                      detail: uv.map { Text.foundAt(tildePath($0)) } ?? Text.uvMissing))
+        if !config.hasRuntime {
+            let path = AppConfig.launchPath(inherited: ProcessInfo.processInfo.environment["PATH"])
+            let uv = findExecutable("uv", path: path)
+            checks.append(DiagnosticCheck(id: "uv", ok: uv != nil, label: Text.uvLabel,
+                                          detail: uv.map { Text.foundAt(tildePath($0)) } ?? Text.uvMissing))
 
-        let venv = config.repo.appending(path: "server/.venv", directoryHint: .isDirectory).path
-        let venvThere = fm.fileExists(atPath: venv, isDirectory: &isDir) && isDir.boolValue
-        checks.append(DiagnosticCheck(id: "venv", ok: venvThere, label: Text.venvLabel,
-                                      detail: venvThere ? Text.present : Text.venvMissing))
+            let venv = config.repo.appending(path: "server/.venv", directoryHint: .isDirectory).path
+            let venvThere = fm.fileExists(atPath: venv, isDirectory: &isDir) && isDir.boolValue
+            checks.append(DiagnosticCheck(id: "venv", ok: venvThere, label: Text.venvLabel,
+                                          detail: venvThere ? Text.present : Text.venvMissing))
+        }
 
         let index = config.staticDirectory.appending(path: "index.html").path
         let built = fm.fileExists(atPath: index)
@@ -126,12 +129,12 @@ enum Diagnostics {
         var request = URLRequest(url: url, timeoutInterval: 2)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await AppConfig.send(request)
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             if (response as? HTTPURLResponse)?.statusCode == 200, json?["engine"] != nil {
-                return DiagnosticCheck(id: "port", ok: true, label: label, detail: Text.portStudio)
+                return DiagnosticCheck(id: "port", ok: !AppConfig.unified, label: label, detail: AppConfig.unified ? Text.portOtherStudio : Text.portStudio)
             }
-            return DiagnosticCheck(id: "port", ok: false, label: label, detail: Text.portOther)
+            return DiagnosticCheck(id: "port", ok: false, label: label, detail: AppConfig.unified ? Text.portQuit : Text.portOther)
         } catch {
             let code = (error as NSError).code
             if code == NSURLErrorCannotConnectToHost {

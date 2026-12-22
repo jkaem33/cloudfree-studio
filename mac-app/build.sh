@@ -33,6 +33,33 @@ cp Resources/AppIcon.icns Resources/CloudfreeMenuTemplate*.png "$OUT/Contents/Re
 # InfoPlist.strings per language (microphone prompt, copyright); macOS picks one by its own language
 cp -R Resources/en.lproj Resources/de.lproj "$OUT/Contents/Resources/"
 
+if [ "${1:-}" = "--release" ] && [ -n "${STUDIO_PORTABLE_RUNTIME:-}" ]; then
+  test -x "$STUDIO_PORTABLE_RUNTIME/start.sh"
+  ditto "$STUDIO_PORTABLE_RUNTIME" "$OUT/Contents/Resources/Studio"
+  # The bundled libraries decide which macOS the app needs (scripts/portable.py)
+  if [ -f "$STUDIO_PORTABLE_RUNTIME/macos.txt" ]; then
+    plutil -replace LSMinimumSystemVersion -string "$(cat "$STUDIO_PORTABLE_RUNTIME/macos.txt")" "$OUT/Contents/Info.plist"
+  fi
+fi
+
+if [ "${STUDIO_MODES_BUILD:-1}" = "1" ] && [ "${STUDIO_ENTERPRISE_BUILD:-}" != "1" ] && [ "${1:-}" = "--release" ] && [ -n "${STUDIO_PORTABLE_RUNTIME:-}" ]; then
+  test "${1:-}" = "--release"
+  base="$OUT/Contents/Resources/Studio"
+  test -x "$base/runtime/bin/python3.13"
+  cp "$REPO/scripts/"{enterprise_launcher,model_worker,studio_modes}.py "$base/"
+  touch "$base/runtime/lib/python3.13/site-packages/studio_server/modes.lock"
+  plutil -insert StudioModes -bool YES "$OUT/Contents/Info.plist"
+elif [ "${STUDIO_ENTERPRISE_BUILD:-}" = "1" ]; then
+  test "${1:-}" = "--release"
+  base="$OUT/Contents/Resources/Studio"
+  test -x "$base/runtime/bin/python3.13"
+  cp "$REPO/scripts/enterprise_launcher.py" "$base/"
+  touch "$base/runtime/lib/python3.13/site-packages/studio_server/enterprise.lock"
+  plutil -insert StudioEnterprise -bool YES "$OUT/Contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string local.cloudfree.studio.enterprise "$OUT/Contents/Info.plist"
+  cp "$REPO/scripts/Enterprise.command" "$HERE/build/"
+fi
+
 # Ad-hoc signed: runs on this Mac without a warning, but is not meant for redistribution.
 codesign --force --sign - --timestamp=none "$OUT"
 codesign --verify --strict "$OUT"

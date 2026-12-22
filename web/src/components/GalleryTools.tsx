@@ -4,11 +4,10 @@
  * the trash keeps everything, and the toast offers "Undo" like in the viewer.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleCheck, FolderInput, Grid2x2, ImageIcon, Maximize2, PencilLine, Sparkles, Star, StarOff, Trash2, X } from 'lucide-react'
-import { api } from '../api/client'
+import { CircleCheck, FolderInput, Grid2x2, ImageIcon, PencilLine, Star, StarOff, Trash2, X } from 'lucide-react'
 import type { StudioImage } from '../api/types'
-import { FinalDeclined, errorText, useStudio } from '../state/studio'
-import { REFINE, SIZES, approx, expectedKind, isActive } from '../lib/format'
+import { errorText, useStudio } from '../state/studio'
+import { SIZES, basePrompt } from '../lib/format'
 import { IconButton, Kbd, Spinner, cx, modKey, undoHint, useToast } from './ui'
 import { useT } from '../i18n'
 import { ProjektPicker } from './Projects'
@@ -103,7 +102,7 @@ export function TileMenu({
 }) {
   const t = useT()
   const studio = useStudio()
-  const { deleteImage, restoreImage, toggleFavorite, finalFromImage, variantsFromImage, jobs, status, gallery } = studio
+  const { deleteImage, restoreImage, toggleFavorite, variantsFromImage, gallery } = studio
   const toast = useToast()
   const bulk = useBulkActions()
   const pop = useRef<HTMLDivElement>(null)
@@ -112,10 +111,6 @@ export function TileMenu({
 
   const offered = SIZES.some((x) => x.w === img.width && x.h === img.height)
   const edited = img.art === 'bearbeiten' || img.art === 'retusche'
-  const finalId = img.final_id ?? (img.job_id ? gallery.images.find((i) => i.parent_id === img.job_id && i.preset === 'final')?.id : undefined)
-  const runningFinal = img.job_id
-    ? jobs.find((t) => t.job.parent_id === img.job_id && t.job.preset === 'final' && isActive(t.job))?.job
-    : undefined
 
   const entries: Entry[] = []
   if (selection) {
@@ -159,37 +154,8 @@ export function TileMenu({
     )
   } else {
     entries.push({ key: 'open', label: t('image.gallery.open'), icon: <ImageIcon {...ICON} />, hint: <Kbd>↵</Kbd>, run: () => onOpen(img) })
-    if (img.preset === 'entwurf' && offered) {
-      if (finalId)
-        entries.push({
-          key: 'final',
-          label: t('image.gallery.viewFinal'),
-          icon: <Maximize2 {...ICON} />,
-          run: async () => onOpen(gallery.images.find((i) => i.id === finalId) ?? (await api.image(finalId))),
-        })
-      else
-        entries.push({
-          key: 'final',
-          label: t('image.gallery.refine'),
-          icon: <Sparkles {...ICON} />,
-          // disabled with a reason: the reason stays readable (ink-3), not faded like the label
-          hint: runningFinal ? (
-            <span className="menu__reason">{t('image.gallery.finalRunning', { sheet: runningFinal.sheet })}</span>
-          ) : (
-            <span className="menu__hint-text">~{approx(expectedKind('final-verfeinern', img.width, img.height, status))}</span>
-          ),
-          disabled: !!runningFinal,
-          run: async () => {
-            try {
-              const job = await finalFromImage(img, { art: 'verfeinern', strength: REFINE.strength })
-              toast(job.spaeter ? t('image.gallery.finalLater', { sheet: job.sheet }) : t('image.gallery.finalQueued', { sheet: job.sheet }))
-            } catch (err) {
-              if (!(err instanceof FinalDeclined)) toast(t('image.gallery.finalFailed', { error: errorText(err) }), 'error')
-            }
-          },
-        })
-    }
-    if (img.preset === 'entwurf' && offered && !edited)
+    // A picture from the image editor has no prompt
+    if (offered && !edited && basePrompt(img))
       entries.push({
         key: 'varianten',
         label: t('image.gallery.variants'),
@@ -203,8 +169,9 @@ export function TileMenu({
           }
         },
       })
+    if (basePrompt(img))
+      entries.push({ key: 'prompt', label: t('image.gallery.usePrompt'), icon: <PencilLine {...ICON} />, run: () => onUsePrompt(img) })
     entries.push(
-      { key: 'prompt', label: t('image.gallery.usePrompt'), icon: <PencilLine {...ICON} />, run: () => onUsePrompt(img) },
       {
         key: 'fav',
         label: img.favorit ? t('image.gallery.unmarkFavorite') : t('image.gallery.markFavorite'),

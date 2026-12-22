@@ -91,10 +91,10 @@ describe('i18n core', () => {
   })
 
   it('translates runtime keys only when they exist', () => {
-    expect(hasKey('format.preset.entwurf')).toBe(true)
-    expect(hasKey('format.preset.nope')).toBe(false)
-    expect(tDynamic('format.preset.entwurf')).toBe('Draft')
-    expect(tDynamic('format.preset.nope', undefined, 'nope')).toBe('nope')
+    expect(hasKey('format.size.quer')).toBe(true)
+    expect(hasKey('format.size.nope')).toBe(false)
+    expect(tDynamic('format.size.quer')).toBe('Landscape')
+    expect(tDynamic('format.size.nope', undefined, 'nope')).toBe('nope')
   })
 
   it('formats dates, relative times, numbers and lists per language', () => {

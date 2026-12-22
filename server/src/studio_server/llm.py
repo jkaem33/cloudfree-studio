@@ -43,7 +43,7 @@ import gc
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -59,19 +59,19 @@ log = logging.getLogger(__name__)
 
 i18n.register({
     "llm.busy": {
-        "en": "Qwen is busy right now. Unloading works as soon as the answer is finished.",
-        "de": "Qwen ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist.",
+        "en": "The chat model is busy right now. Unloading works as soon as the answer is finished.",
+        "de": "Das Chatmodell ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist.",
     },
-    "llm.unloading": {"en": "Qwen is being unloaded.", "de": "Qwen wird entladen."},
+    "llm.unloading": {"en": "The chat model is being unloaded.", "de": "Das Chatmodell wird entladen."},
     "llm.model_missing": {"en": "Model folder missing: {path}", "de": "Modellordner fehlt: {path}"},
     "llm.no_vision": {
-        "en": "This model cannot look at images (mlx-vlm or the image encoder is missing).",
-        "de": "Dieses Modell kann keine Bilder ansehen (mlx-vlm oder Bild-Encoder fehlt).",
+        "en": "This model cannot look at images (the part for images, mlx-vlm or its files, is missing).",
+        "de": "Dieses Modell kann keine Bilder ansehen (der Teil für Bilder fehlt: mlx-vlm oder seine Dateien).",
     },
     "llm.not_loaded": {"en": "Model not loaded", "de": "Modell nicht geladen"},
     "llm.images_need_vision": {
-        "en": "For images, Qwen must be loaded in image mode.",
-        "de": "Für Bilder muss Qwen im Bildmodus geladen sein.",
+        "en": "For images, the chat model must be loaded in image mode.",
+        "de": "Für Bilder muss das Chatmodell im Bildmodus geladen sein.",
     },
 })
 
@@ -86,6 +86,8 @@ CONTEXT_LIMIT = 65536
 # This much memory must be free before Studio loads Qwen3.6 in image mode unattended
 # (night shift rating): footprint 23.0 GB (lab, mlx-vlm) plus some headroom.
 VISION_MEMORY_NEEDED_BYTES = 24 * 1024**3
+# A borrowed model waits this long for the next step that uses it, then its memory is free again
+GUEST_SECONDS = 20
 # A text Qwen (mlx-lm) takes roughly this much; it is unloaded before image mode.
 TEXT_MEMORY_BYTES = 20 * 1024**3
 # From this share on, Studio suggests "Summarize and continue in a new chat"
@@ -176,6 +178,7 @@ class LLMBackend(Protocol):
     `display_name` (model name for the UI), `mode` ("text" | "vision" | None),
     `vision_available()`, `load(vision=True)`, `commit_cache(chat_id, key)`,
     `images_in_text_mode` (True: images work without reloading, see `ensure_loaded`),
+    `vision_only` (True: there is no text mode to reload into, see `text_reload`),
     `accepts_stop` (True: `stream(..., stop=threading.Event)` aborts promptly),
     `alive()` (False: the backend died while loaded, e.g. a crashed subprocess),
     `close()` (stop everything on server shutdown) and `pids()` (child processes).
@@ -226,6 +229,20 @@ class MlxBackend:
         # Prompt cache, for one chat only (the one used last)
         self.session: _Session | None = None
         self._vision: bool | None = None
+        self._vision_only: bool | None = None
+
+    @property
+    def vision_only(self) -> bool:
+        """A Hub model whose architecture has no MLX-LM text loader: it always runs in image mode."""
+        if self._vision_only is None:
+            if not self.model_dir.name.startswith("hf-") or not self.vision_available():
+                return False
+            import json
+
+            from .compatibility import mlx_architectures
+            arch = json.loads((self.model_dir / "config.json").read_text(encoding="utf-8")).get("model_type")
+            self._vision_only = arch not in mlx_architectures() or arch in ("llava", "idefics3", "mllama", "glm4v")
+        return self._vision_only
 
     def vision_available(self) -> bool:
         """Does the model have an image encoder and is mlx-vlm installed? (without loading)"""
@@ -245,6 +262,7 @@ class MlxBackend:
             raise RuntimeError(msg("platform.mlx_mac_only"))
         if not self.model_dir.is_dir():
             raise FileNotFoundError(msg("llm.model_missing", path=self.model_dir))
+        vision = vision or self.vision_only
         if vision:
             if self.model is not None and self.mode == "vision":
                 return
@@ -320,6 +338,14 @@ class MlxBackend:
 
     def _encode(self, text: str) -> list[int]:
         return list(self.tokenizer.encode(text, add_special_tokens=False))
+
+    def _continuation(self, prompt: str, tokens: list[int], cache: CacheUse) -> list[int] | None:
+        if self.model_dir.name.startswith("hf-"):
+            # A different chat template may rewrite earlier turns or omit reasoning.
+            # Only reuse a cache that is an exact prefix of the new token sequence.
+            full = self._encode(prompt)
+            return full[len(tokens):] if len(full) > len(tokens) and full[:len(tokens)] == tokens else None
+        return self._encode(append_suffix(cache.append_user or "", cache.thinking, self._closed(tokens)))
 
     def _closed(self, tokens: list[int]) -> bool:
         if not tokens:
@@ -406,10 +432,8 @@ class MlxBackend:
                 and session.key == cache.key
                 and cache.append_user is not None
             )
-            if warm:
-                assert session is not None
-                ids = self._encode(append_suffix(cache.append_user or "", cache.thinking, self._closed(session.tokens)))
-            else:
+            ids = self._continuation(prompt, session.tokens, cache) if warm and session is not None else None
+            if ids is None:
                 from mlx_lm.models.cache import make_prompt_cache
 
                 # Cold: drop the old cache (also another chat's), new one for this chat
@@ -600,8 +624,10 @@ class LLMService:
         idle_minutes: float = 0.0,
         workbench: Workbench | None = None,
     ) -> None:
+        self.resources = None
         self.backend = backend
         self.state = "unloaded"
+        self.on_output: Callable[[str], None] | None = None
         self._on_change = on_change
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio-mlx")
         self.workbench = workbench
@@ -614,9 +640,16 @@ class LLMService:
         self._holds = 0
         self._unloads = 0  # unloads running or triggered
         self._timer: asyncio.TimerHandle | None = None
+        self._idle_since = 0.0  # loop time of the end of the last use, set with the timer
         self._auto_task: asyncio.Task | None = None
         self._unload_lock = asyncio.Lock()
         self._closed = False
+        self._warm: tuple[MlxBackend, tuple] | None = None
+        self._expiry: asyncio.TimerHandle | None = None
+        # Another model, borrowed for single answers (a workflow step with its own model): id and
+        # backend. `backend` stays the model the person chose, so no answer, setting or restart
+        # can mistake the borrowed one for it.
+        self._guest: tuple[str, LLMBackend] | None = None
 
     def _notify(self) -> None:
         if self._on_change:
@@ -647,15 +680,92 @@ class LLMService:
             size = int(getattr(self.backend, "ctx_size", 0) or 0)
         except (TypeError, ValueError):
             size = 0
+        # Never lower because of the battery or free memory: next to a loaded 20 GB model a 32 GB
+        # Mac always has little memory free, and an open chat would suddenly count as full.
+        # The interface says when memory is short (LongChatNote), it does not block the chat.
         return min(size, CONTEXT_LIMIT) if size > 0 else CONTEXT_LIMIT
+
+    @property
+    def guest_id(self) -> str | None:
+        """Id of the borrowed model, None: the chosen model answers."""
+        return self._guest[0] if self._guest else None
+
+    @property
+    def _live(self) -> LLMBackend:
+        """The backend that loads and answers now: the borrowed one, else the chosen one."""
+        return self._guest[1] if self._guest else self.backend
+
+    async def borrow(self, guest: tuple[str, Callable[[], LLMBackend]] | None) -> None:
+        """Put the model for the next answer in place. Only the holder of the workbench calls this.
+
+        `guest`: id and factory of another model; None: the chosen one. A borrowed model stays
+        for the next step that wants it and goes with any unloading, at the latest after
+        GUEST_SECONDS without work.
+        """
+        if (guest[0] if guest else None) == self.guest_id:
+            return
+        await self.unload("wechsel")
+        if guest:
+            self._guest = (guest[0], await asyncio.to_thread(guest[1]))
+
+    async def _return_guest(self) -> None:
+        guest, self._guest = self._guest, None
+        close = getattr(guest[1], "close", None) if guest else None
+        if close is not None:
+            try:
+                await self._run(close)
+            except Exception:  # noqa: BLE001
+                log.exception("Closing the borrowed chat backend failed")
 
     def pids(self) -> list[int]:
         """Child processes of the backend (llama-server), e.g. for the network self-test."""
-        fn = getattr(self.backend, "pids", None)
+        fn = getattr(self._live, "pids", None)
         try:
             return [int(p) for p in fn()] if fn is not None else []
         except Exception:  # noqa: BLE001
             return []
+
+    @staticmethod
+    def _stamp(model):
+        if not isinstance(model, MlxBackend):
+            return None
+        try:
+            root = model.model_dir
+            if root.is_symlink():
+                return None
+            parts = []
+            for part in root.iterdir():
+                if part.is_symlink():
+                    return None
+                if part.is_file():
+                    st = part.stat()
+                    parts.append((part.name, st.st_ino, st.st_mtime_ns, st.st_size))
+            if parts and sum(p[-1] for p in parts) <= 6*1024**3:
+                return (root.resolve(), tuple(sorted(parts)))
+        except OSError:
+            pass
+        return None
+
+    def _can_keep(self):
+        return (self.resources is not None and not self.resources.on_battery
+                and self.resources.memory.get("pressure") not in ("kritisch", "erhoeht")
+                and (self.resources.memory.get("available") or 0) >= 14*1024**3)
+
+    @property
+    def parked(self) -> bool:
+        """A second small model is still in memory after a switch (state is about the active one)."""
+        return self._warm is not None
+
+    def expire_warm(self) -> Future | None:
+        """Free the parked model. Returns the running unload, None: nothing was parked."""
+        if self._expiry:
+            self._expiry.cancel()
+            self._expiry = None
+        if self._warm is None:
+            return None
+        worker, _ = self._warm
+        self._warm = None
+        return self._executor.submit(worker.unload)
 
     async def set_backend(self, backend: LLMBackend) -> None:
         """Use another backend/model (model manager). Unloads the current one first.
@@ -665,12 +775,31 @@ class LLMService:
         """
         if backend is self.backend:
             return
-        if self.busy:
+        if self.busy or self.unloading:
             raise LLMBusy()
-        if self.state != "unloaded":
+        if self._guest:
+            await self.unload("wechsel")
+        stamp = self._stamp(backend) if self._can_keep() else None
+        prior = self._stamp(self.backend) if stamp and self.state == "ready" and self.mode == "text" else None
+        if prior and stamp == prior:
+            return
+        hit = self._warm and self._warm[1] == stamp
+        if hit:
+            backend = self._warm[0]
+            self._warm = None
+        self.expire_warm()
+        if prior:
+            # Drop all user prompt state before parking a second, small MLX model.
+            self.backend.drop_cache()
+            self._warm = (self.backend, prior)
+            self._expiry = asyncio.get_running_loop().call_later(90, self.expire_warm)
+            self._set("unloaded")
+        elif self.state != "unloaded":
             await self.unload("wechsel")
         old = self.backend
         self.backend = backend
+        if hit:
+            self._set("ready")
         close = getattr(old, "close", None)
         if close is not None:
             try:
@@ -683,7 +812,7 @@ class LLMService:
         """A backend process that died while loaded (crash, killed): back to unloaded."""
         if self.state != "ready" or self._unloads:
             return
-        fn = getattr(self.backend, "alive", None)
+        fn = getattr(self._live, "alive", None)
         if fn is None:
             return
         try:
@@ -714,8 +843,13 @@ class LLMService:
             if self._reschedule():
                 self._notify()
 
+    @property
+    def unloading(self) -> bool:
+        return self._unloads > 0
+
     def _idle_due(self) -> bool:
-        return self.idle_minutes > 0 and self.state == "ready" and not self.busy and self._unloads == 0
+        return ((self.idle_minutes > 0 or self._guest is not None) and self.state == "ready"
+                and not self.busy and self._unloads == 0)
 
     def _cancel_timer(self) -> bool:
         if self._timer is not None:
@@ -736,7 +870,30 @@ class LLMService:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return False
-        seconds = self.idle_minutes * 60
+        self._idle_since = loop.time()
+        return self._arm(loop, self._idle_seconds())
+
+    def _idle_seconds(self) -> float:
+        seconds = GUEST_SECONDS if self._guest else self.idle_minutes * 60
+        if self.resources is not None:
+            if self.resources.on_battery:
+                seconds = min(seconds, 180)
+            if self.resources.memory.get("pressure") == "kritisch":
+                seconds = min(seconds, 30)
+        return seconds
+
+    def resources_changed(self) -> None:
+        """Now on battery, or memory became critical: a pause that already runs gets shorter, never longer."""
+        if self._timer is None or not self._idle_due():
+            return
+        loop = asyncio.get_running_loop()
+        end = max(loop.time(), self._idle_since + self._idle_seconds())
+        if end < self._timer.when() - 1:
+            self._cancel_timer()
+            self._arm(loop, end - loop.time())
+            self._notify()
+
+    def _arm(self, loop: asyncio.AbstractEventLoop, seconds: float) -> bool:
         # Time first: if the math fails, no armed timer is left behind
         unload_at = datetime.now(timezone.utc) + timedelta(seconds=seconds)
         self._timer = loop.call_later(seconds, self._fire)
@@ -796,7 +953,7 @@ class LLMService:
     async def unload_now(self) -> bool:
         """Unload by hand (button). False if already unloaded. LLMBusy while it works."""
         if self.state == "unloaded":
-            return False
+            return await self.unload()
         if self.busy:
             raise LLMBusy()
         acquired = True
@@ -842,7 +999,16 @@ class LLMService:
         """"text" or "vision" while loaded; otherwise None."""
         if not self.loaded:
             return None
-        return getattr(self.backend, "mode", None) or "text"
+        return getattr(self._live, "mode", None) or "text"
+
+    @property
+    def text_reload(self) -> bool:
+        """Loaded in image mode, and a reload would bring the text mode with its prompt cache.
+
+        False for models that only exist in image mode: reloading them changes nothing.
+        """
+        return (self.mode == "vision" and not getattr(self._live, "images_in_text_mode", False)
+                and not getattr(self._live, "vision_only", False))
 
     async def ensure_loaded(self, vision: bool = False, text: bool = False) -> bool:
         """Load the model if needed (with `vision` in image mode). True if it was loaded.
@@ -851,20 +1017,25 @@ class LLMService:
         Backends with `images_in_text_mode` (llama.cpp with an mmproj file) answer images
         without reloading.
         """
-        unified = bool(getattr(self.backend, "images_in_text_mode", False))
-        switch_to_text = text and not vision and self.loaded and self.mode == "vision" and not unified
+        if self._warm and (vision or not self._can_keep()):
+            self.expire_warm()
+        unified = bool(getattr(self._live, "images_in_text_mode", False))
+        switch_to_text = text and not vision and self.text_reload
         if self.loaded and (not vision or self.mode == "vision" or unified) and not switch_to_text:
             return False
         self._set("loading")
         try:
+            from . import enterprise
+            if enterprise.managed():
+                await asyncio.to_thread(enterprise.verify_chat,self._live)
             if switch_to_text:
                 # never two versions of Qwen in memory: drop the mlx-vlm one first
-                await self._run(self.backend.unload)
-                await self._run(self.backend.load)
+                await self._run(self._live.unload)
+                await self._run(self._live.load)
             elif vision:
-                await self._run(lambda: self.backend.load(vision=True))
+                await self._run(lambda: self._live.load(vision=True))
             else:
-                await self._run(self.backend.load)
+                await self._run(self._live.load)
         except BaseException:
             self._set("unloaded")
             raise
@@ -878,9 +1049,15 @@ class LLMService:
             self._notify()
         try:
             async with self._unload_lock:
+                parked = self.expire_warm()
+                if parked is not None:
+                    # Whoever unloads needs the memory now, so wait until the parked model is gone
+                    await asyncio.wrap_future(parked)
                 if self.state == "unloaded":
-                    return False
-                await self._run(self.backend.unload)
+                    await self._return_guest()
+                    return parked is not None
+                await self._run(self._live.unload)
+                await self._return_guest()
                 self.last_unload_reason = reason
                 self._set("unloaded")
                 return True
@@ -891,7 +1068,7 @@ class LLMService:
 
     async def commit_cache(self, chat_id: str, key: str) -> bool:
         """Confirm the prompt cache after a saved answer (in the worker thread)."""
-        fn = getattr(self.backend, "commit_cache", None)
+        fn = getattr(self._live, "commit_cache", None)
         if fn is None or not self.loaded:
             return False
         try:
@@ -921,12 +1098,13 @@ class LLMService:
         """
         loop = asyncio.get_running_loop()
         started = time.monotonic()
+        backend = self._live
         limit = max_tokens if max_tokens is not None else max_tokens_for(thinking)
         if tools and not images:
             # Tools (images in the chat) only work through the text template
-            prompt = await self._run(lambda: self.backend.render_prompt(messages, thinking, tools=tools))
+            prompt = await self._run(lambda: backend.render_prompt(messages, thinking, tools=tools))
         else:
-            prompt = await self._run(self.backend.render_prompt, messages, thinking)
+            prompt = await self._run(backend.render_prompt, messages, thinking)
         if prefix:
             prompt += prefix
             cache = None
@@ -939,7 +1117,7 @@ class LLMService:
             opts["images"] = list(images)
         if cache is not None:
             opts["cache"] = cache
-        if getattr(self.backend, "accepts_stop", False):
+        if getattr(backend, "accepts_stop", False):
             # The backend watches the stop flag itself (e.g. closes its HTTP stream),
             # so Stop works even while it is still reading a long prompt
             opts["stop"] = stop
@@ -949,12 +1127,12 @@ class LLMService:
 
         def open_stream():
             try:
-                return self.backend.stream(prompt, limit, **opts)
+                return backend.stream(prompt, limit, **opts)
             except TypeError:
                 if images:
                     raise
                 # Older backends (tests) know neither answer style nor cache
-                return self.backend.stream(prompt, limit)
+                return backend.stream(prompt, limit)
 
         def work() -> None:
             last: Chunk | None = None
@@ -1011,6 +1189,8 @@ class LLMService:
                 yield track(ev)
             seconds = time.monotonic() - started
             finish = "stopped" if stop.is_set() else ((last.finish_reason if last else None) or "stop")
+            if self.on_output and last and last.tokens > 0 and not stop.is_set():
+                self.on_output("chat")
             context = None
             if last is not None:
                 context = last.context_tokens if last.context_tokens is not None else last.prompt_tokens + last.tokens
@@ -1049,11 +1229,13 @@ class LLMService:
         self._cancel_timer()
         if self._auto_task is not None and not self._auto_task.done():
             self._auto_task.cancel()
+        self.expire_warm()
         self._executor.shutdown(wait=False, cancel_futures=True)
         # Backends with a child process (llama-server) must not outlive the server
-        close = getattr(self.backend, "close", None)
-        if close is not None:
-            try:
-                close()
-            except Exception:  # noqa: BLE001
-                log.exception("Closing the chat backend failed")
+        for backend in (self.backend, self._guest[1] if self._guest else None):
+            close = getattr(backend, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception:  # noqa: BLE001
+                    log.exception("Closing the chat backend failed")

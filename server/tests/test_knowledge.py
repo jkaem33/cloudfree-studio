@@ -394,13 +394,7 @@ def test_dictation_without_model_and_with_short_memory(make_app, settings):
     with open_client(app) as client:
         assert client.get("/api/status").json()["diktat"]["available"] is False
         r = client.post("/api/diktat", content=wav_bytes(1.0))
-        from studio_server import platform_support
-        from studio_server.i18n import all_langs
-
-        if platform_support.mlx_supported():
-            assert r.status_code == 409 and "Whisper" in r.json()["detail"]
-        else:  # Windows/Linux (2.0): dictation needs a Mac with Apple silicon
-            assert r.status_code == 409 and r.json()["detail"] in all_langs("platform.dictation_mac_only")
+        assert r.status_code == 409 and "Whisper" in r.json()["detail"]
     mem = {"available": 1 * GB, "total": 32 * GB, "pressure": "normal"}
     app = make_app(diktat_backend=FakeWhisper(), betrieb=quiet_betrieb(settings.home, memory_reader=lambda: dict(mem)))
     with open_client(app) as client:

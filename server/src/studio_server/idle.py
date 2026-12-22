@@ -35,7 +35,7 @@ i18n.register({
     "idle.engine_check": {"en": "Engine check running", "de": "Engine-Prüfung läuft"},
     "idle.engine_check_unclear": {"en": "Engine check unclear", "de": "Engine-Prüfung unklar"},
     "idle.image_job_running": {"en": "Image job running", "de": "Bildauftrag läuft"},
-    "idle.qwen_working": {"en": "Qwen is working", "de": "Qwen arbeitet"},
+    "idle.qwen_working": {"en": "The chat model is working", "de": "Das Chatmodell arbeitet"},
     "idle.work_waiting": {"en": "Work is waiting", "de": "Arbeit wartet"},
     "idle.image_job_waiting": {"en": "Image job waiting", "de": "Bildauftrag wartet"},
     "idle.small_model_working": {"en": "A small model is working", "de": "Ein kleines Modell arbeitet"},

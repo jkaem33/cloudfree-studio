@@ -37,6 +37,11 @@ export function offPlatform(f: Pick<FeatureState, 'supported' | 'reason'> | null
   return f.reason === 'platform' || f.supported === false
 }
 
+/** Can this computer run the workspace's picture and video tools at all? Always on the Mac; elsewhere where stable-diffusion.cpp exists. */
+export function canRender(status: Pick<Status, 'features'> | null | undefined): boolean {
+  return isMacUI(status) || !offPlatform(status?.features?.images)
+}
+
 /** Can a download on the Models page make this feature work? */
 export function fixableOnModelsPage(f: Pick<FeatureState, 'available' | 'reason'> | null | undefined): boolean {
   return !!f && !f.available && !!f.reason && FIXABLE.includes(f.reason)
@@ -50,6 +55,8 @@ export function featureReason(features: Features | null | undefined, key: Featur
   const f = features?.[key]
   if (!f || f.available) return null
   const reason = f.reason ?? (f.supported === false ? 'platform' : null)
+  if ((key === 'images' || key === 'upscale') && (reason === 'engine_missing' || reason === 'model_missing') && isMacUI({ features: features ?? undefined }))
+    return t(`platform.reason.mac.${key}`)
   if (reason) {
     const text = tDynamic(`platform.reason.${key}.${reason}`, { os: osName(features) }, '')
     if (text) return text
@@ -79,16 +86,18 @@ export function featureList(keys: readonly FeatureKey[]): string {
 
 /* ---------- the dictation chip ---------- */
 
-export type DictationMode = 'hidden' | 'ready' | 'platform'
+export type DictationMode = 'hidden' | 'ready' | 'platform' | 'notApproved'
 
 /**
  * How the composer shows the microphone: `ready` when Whisper is there and the browser can
- * record, `platform` (a disabled chip that says why) when dictation is Mac-only here, else
- * hidden as before (on a Mac without the Whisper model).
+ * record, `platform` and `notApproved` (a disabled chip that says why) when this version has no
+ * dictation on this system or the Enterprise policy does not list its model, else hidden (no
+ * Whisper model: the settings say so on Windows and Linux).
  */
 export function dictationMode(status: Pick<Status, 'features' | 'diktat'> | null | undefined, canRecord: boolean): DictationMode {
   if (status?.diktat?.available && canRecord) return 'ready'
   if (!isMacUI(status) && offPlatform(status?.features?.dictation)) return 'platform'
+  if (status?.features?.dictation?.reason === 'not_approved') return 'notApproved'
   return 'hidden'
 }
 
@@ -213,7 +222,7 @@ export function canUseForImages(m: Model): boolean {
   )
 }
 
-/** "refine and start from a photo, change a marked area" for the abilities a model has. */
+/** "start from a photo, change a marked area" for the abilities a model has. */
 export function abilitiesText(a: Partial<ImageAbilities>): string {
   const keys = (['img2img', 'edit', 'inpaint', 'references'] as const).filter((k) => a[k])
   return formatList(keys.map((k) => t(`platform.engine.ability.${k}`)))

@@ -41,6 +41,7 @@ mkdir -p "$STUBS"
 for tool in uv npm; do
   cat > "$STUBS/$tool" <<EOF
 #!/usr/bin/env bash
+if [ "\$*" = "--version" ]; then echo "$tool \${SMOKE_UV_VERSION:-0.13.7} (stub)"; exit 0; fi
 echo "$tool \$* (in \$(basename "\$(pwd)"))" >> "$CALLS"
 if [ -n "\${SMOKE_FAIL_TOOL:-}" ] && [ "\$SMOKE_FAIL_TOOL" = "$tool" ]; then echo "$tool failed (stub)" >&2; exit 1; fi
 exit 0
@@ -63,7 +64,9 @@ git -C "$SEED" add -A
 git -C "$SEED" commit -q -m "Release 1.0.0"
 git -C "$SEED" tag -a v1.0.0 -m v1.0.0
 echo "1.1.0" > "$SEED/VERSION"
-git -C "$SEED" commit -q -am "Release 1.1.0"
+printf '[tool.uv]\nrequired-version = ">=0.13"\n' > "$SEED/server/pyproject.toml"
+git -C "$SEED" add -A
+git -C "$SEED" commit -q -m "Release 1.1.0"
 git -C "$SEED" tag v1.1.0   # a lightweight tag counts too
 echo "1.2.0-dev" > "$SEED/VERSION"
 git -C "$SEED" commit -q -am "Work after 1.1.0"
@@ -135,6 +138,15 @@ echo "changed" >> "$CLONE/VERSION"
 run_update 3 --yes || true
 expect_line "::error 3"
 git -C "$CLONE" checkout -q -- VERSION
+expect_version "1.0.0"
+
+# uv is older than the new release needs -> 7 before anything is checked out.
+export SMOKE_UV_VERSION=0.12.9
+if run_update 7 --yes; then
+  expect_no_line "::step checkout"
+  grep -q "0.13.0 or later required (found 0.12.9)" "$OUT" || { echo "FAIL: the uv versions are not named"; FAILS=$((FAILS + 1)); }
+fi
+unset SMOKE_UV_VERSION
 expect_version "1.0.0"
 
 # A failing build step -> 7, with the way back printed.

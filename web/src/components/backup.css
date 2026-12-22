@@ -1,0 +1,142 @@
+/* Settings › Backup (BackupSection.tsx) and the notices about saved content (PersistNotice.tsx) */
+.bk__text {
+  margin: 0;
+  max-width: 62ch;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.bk__path {
+  overflow-wrap: anywhere;
+}
+.bk-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: var(--s-3) 0;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.bk-card p {
+  margin: 0;
+}
+.bk-card__title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+.bk-card__title:focus {
+  outline: none; /* focused only so that a screen reader reads on from here */
+}
+.bk-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-1);
+}
+.bk-list {
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.bk-list summary {
+  font-weight: 500;
+  cursor: pointer;
+}
+.bk-list h3 {
+  margin: var(--s-3) 0 var(--s-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.bk-list ul {
+  margin: 0;
+  padding-left: 1.3em;
+  list-style: disc;
+}
+.bk-list p {
+  margin: var(--s-3) 0 0;
+}
+.bk-kept {
+  padding: var(--s-4) 0 0;
+}
+.bk-kept h3 {
+  margin: 0;
+}
+.bk-kept ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bk-kept li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-2) 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.bk-badge {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.notice {
+  position: fixed;
+  z-index: 101;
+  top: var(--s-4);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  text-align: left;
+}
+.notice--warn {
+  border-color: var(--wait-line);
+}
+.notice__icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ok-ink);
+}
+.notice--warn .notice__icon {
+  color: var(--wait-ink);
+}
+.notice__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notice__text p {
+  margin: 0;
+}
+.notice .btn {
+  flex: none;
+}

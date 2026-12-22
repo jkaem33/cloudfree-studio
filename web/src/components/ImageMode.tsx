@@ -1,14 +1,12 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowUp, Check, ChevronDown, Clock, Dices, History, ImageOff, ImagePlus, Layers, Menu, Palette, RotateCcw, SlidersHorizontal, Square, Star, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Clock, Dices, History, ImageOff, ImagePlus, Menu, Palette, RotateCcw, SlidersHorizontal, Square, Star, WandSparkles, X } from 'lucide-react'
 import type { Job, StudioImage } from '../api/types'
-import { imageThumbUrl } from '../api/client'
-import { FinalDeclined, errorText, useStudio, type TrackedJob } from '../state/studio'
+import { request, imageThumbUrl } from '../api/client'
+import { RenderDeclined, errorText, useStudio, type TrackedJob } from '../state/studio'
 import type { StreamState } from '../state/chats'
 import {
-  MODEL_LABEL,
-  PRESET_LABEL,
-  PRESET_STEPS,
-  REFINE,
+  DEFAULT_STEPS,
+  IMAGE_MODEL,
   SIZES,
   approx,
   artLabel,
@@ -51,9 +49,10 @@ import { isTypingTarget } from './Controls'
 import { DictateChip } from './Dictation'
 import { nextSelection } from '../lib/palette'
 import { orphanBreak } from '../lib/gridRows'
-import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Segmented, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
+import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
 import { t, tDynamic, useLang, useT } from '../i18n'
-import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
+import { featureReason, fixableOnModelsPage } from '../lib/platform'
+import { chatModelName } from '../lib/models'
 import { openModelsPage, useImageModelName } from '../state/models'
 
 /** Example ideas on the first run, in the UI language (read at render time). */
@@ -89,7 +88,7 @@ function saveHistory(list: string[]) {
     /* private mode or full: the history just does not survive a reload */
   }
 }
-/** Failed jobs stay in the feed for a day (or until dismissed), so a Final that failed overnight is still there. */
+/** Failed jobs stay in the feed for a day (or until dismissed), so an image that failed overnight is still there. */
 const FAILED_WINDOW_MS = 24 * 3600e3
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -248,8 +247,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
   const compact = useMediaQuery(PHONE_QUERY)
   const { projekt } = useActiveProjekt()
   const searching = !!view.q.trim()
-  // "All images": the stacked count (drafts under their Final are no tiles), like the grid and the viewer
-  const viewCount = filter === 'alle' ? (gallery.counts?.gestapelt ?? gallery.counts?.alle) : gallery.counts?.[filter]
+  const viewCount = gallery.counts?.[filter]
   const count = filter === 'papierkorb' ? (trash.loaded ? trash.items.length : null) : searching ? gallery.total : (viewCount ?? gallery.total)
   // first run: nothing made, nothing in progress. The composer sits in the middle with the invitation.
   const firstRun =
@@ -348,7 +346,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
 /* ---------- feed ---------- */
 
 type Item =
-  /** under: the input picture its running tile showed (draft of a Final): the result fades in over it. */
+  /** under: the input picture its running tile showed (a photo, or the picture being changed): the result fades in over it. */
   | { kind: 'image'; key: string; img: StudioImage; fresh: boolean; under?: string }
   | { kind: 'running'; key: string; tracked: TrackedJob }
   | { kind: 'failed'; key: string; job: Job }
@@ -526,9 +524,9 @@ function Feed({
       return next
     })
 
-  // jobs show where their image will land: All images and their preset view, not in Favorites or a search
+  // jobs show where their image will land: in All images, not in Favorites or a search
   const searching = !!view.q.trim()
-  const matches = (preset: string) => !searching && (filter === 'alle' || preset === filter)
+  const showsJobs = !searching && filter === 'alle'
   // the server filtered and searched; variants of one group read 1, 2, 3, 4 from left to right
   const list = useMemo(() => orderGroups(gallery.images), [gallery.images])
 
@@ -536,18 +534,16 @@ function Feed({
     const byJob = new Map<string, StudioImage>()
     for (const img of gallery.images) if (img.job_id) byJob.set(img.job_id, img)
 
-    const active = jobs.filter((t) => isActive(t.job))
-    // the server's queue order (drag, "Next", "Later" last) over every waiting job, whatever the view shows
+    const active = showsJobs ? jobs.filter((t) => isActive(t.job)) : []
+    // the server's queue order (drag, "Next", "Later" last) over every waiting job
     const queue = active.filter((t) => t.job.state === 'wartet').sort((a, b) => queueCompare(a.job, b.job))
-    const waiting: Waiting[] = queue
-      .map((t, i) => ({ tracked: t, position: i + 1 }))
-      .filter((w) => matches(w.tracked.job.preset))
+    const waiting: Waiting[] = queue.map((t, i) => ({ tracked: t, position: i + 1 }))
     const since = Date.now() - FAILED_WINDOW_MS
     const failed = jobs
       .filter(
         (t) =>
           t.job.state === 'fehler' &&
-          matches(t.job.preset) &&
+          showsJobs &&
           !dismissed.includes(t.job.id) &&
           (parseDate(t.job.finished_at ?? t.job.created_at)?.getTime() ?? 0) >= since,
       )
@@ -557,7 +553,7 @@ function Feed({
     // the running job (oldest first if there were ever two); a result that arrived before the
     // job's own "done" already shows in its place
     const running: Item[] = active
-      .filter((t) => t.job.state !== 'wartet' && matches(t.job.preset))
+      .filter((t) => t.job.state !== 'wartet')
       .map((t): Item => {
         const done = byJob.get(t.job.id)
         if (done) {
@@ -661,13 +657,9 @@ function Feed({
                 ? t('image.mode.feed.emptyProjectTitle', { name: projekt.name })
                 : searching
                 ? t('image.mode.feed.emptySearchTitle', { query: view.q.trim() })
-                : filter === 'final'
-                  ? t('image.mode.feed.emptyFinalTitle')
-                  : filter === 'favoriten'
-                    ? t('image.mode.feed.emptyFavoritesTitle')
-                    : (gallery.counts?.final ?? 0) > 0
-                      ? t('image.mode.feed.noDraftsTitle')
-                      : t('image.mode.feed.emptyDraftsTitle')}
+                : filter === 'favoriten'
+                  ? t('image.mode.feed.emptyFavoritesTitle')
+                  : t('image.mode.feed.emptyTitle')}
             </h2>
             <p className="feed-empty__text">
               {inProject
@@ -676,15 +668,9 @@ function Feed({
                   : t('image.mode.feed.emptyProjectText')
                 : searching
                 ? t('image.mode.feed.emptySearchText')
-                : filter === 'final'
-                  ? t('image.mode.feed.emptyFinalText', {
-                      time: approx(expectedKind('final-verfeinern', studio.draft.width, studio.draft.height, studio.status)),
-                    })
-                  : filter === 'favoriten'
-                    ? t('image.mode.feed.emptyFavoritesText')
-                    : (gallery.counts?.final ?? 0) > 0
-                      ? t('image.mode.feed.allFinalsText')
-                      : t('image.mode.feed.emptyDraftsText')}
+                : filter === 'favoriten'
+                  ? t('image.mode.feed.emptyFavoritesText')
+                  : t('image.mode.feed.emptyText')}
             </p>
             {inProject && (
               <button type="button" className="btn btn--secondary btn--sm feed-empty__action" onClick={() => studio.setView({ projekt: null })}>
@@ -864,7 +850,6 @@ function ImageTile({
         under && 'has-under',
         loaded && 'is-loaded',
         missing && 'is-missing',
-        img.draft && 'is-pair',
         isSelected && 'is-selected',
       )}
       data-image-id={img.id}
@@ -926,32 +911,23 @@ function ImageTile({
         </span>
       )}
       <span className="sr-only">
-        {PRESET_LABEL[img.preset]} {img.sheet ?? ''}
+        {t('format.image')} {img.sheet ?? ''}
         {art ? `, ${art}` : ''}
         {variant ? t('image.mode.tile.variant', { variant }) : ''}
-        {img.favorit ? t('image.mode.tile.favorite') : ''}
-        {img.draft ? t('image.mode.tile.withDraft', { sheet: img.draft.sheet ?? '' }) : ''}:{' '}
+        {img.favorit ? t('image.mode.tile.favorite') : ''}:{' '}
         <span lang={promptLang(img.prompt) ?? undefined}>{shortPrompt(img.prompt, 80)}</span>
         {missing ? t('image.mode.tile.imageFileMissing') : ''}
       </span>
       <span className="tile__meta" aria-hidden>
-        {img.preset === 'final' && <span className="tag tag--final">{PRESET_LABEL.final}</span>}
         {art && <span className="tag tag--art">{art}</span>}
         {variant && <span className="tag tag--variant">{variant}</span>}
         {img.sheet && <span className="tag tag--sheet">{img.sheet}</span>}
       </span>
-      {(img.favorit || img.draft) && (
+      {img.favorit && (
         <span className="tile__flags" aria-hidden>
-          {img.draft && (
-            <span className="tile__flag" title={t('image.mode.tile.onDraft', { sheet: img.draft.sheet ?? '' })}>
-              <Layers width={13} height={13} strokeWidth={2} />
-            </span>
-          )}
-          {img.favorit && (
-            <span className="tile__flag tile__flag--fav">
-              <Star width={13} height={13} strokeWidth={2} />
-            </span>
-          )}
+          <span className="tile__flag tile__flag--fav">
+            <Star width={13} height={13} strokeWidth={2} />
+          </span>
         </span>
       )}
       <span className="tile__caption" aria-hidden>
@@ -964,7 +940,7 @@ function ImageTile({
 function FeedEmpty() {
   const t = useT()
   const { status, draft } = useStudio()
-  const est = expectedSeconds('entwurf', draft.width, draft.height, status)
+  const est = expectedSeconds(draft.width, draft.height, status)
   return (
     <div className="feed-empty">
       <h2 className="feed-empty__title">{t('image.mode.feed.firstTitle')}</h2>
@@ -993,6 +969,24 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const t = useT()
   const studio = useStudio()
   const { draft, setDraft, helper, status, connection, gallery } = studio
+  type Native = {name:string; label:string; license:string; sha256:string; kind:string; steps:number}
+  const [models,setModels] = useState<Native[]>([])
+  const [listError,setListError] = useState('')
+  const [listTry,setListTry] = useState(0)
+  const [target,setTarget] = useState('')
+  const [approved,setApproved] = useState('')
+  const native = models.find(m => m.name === target)
+  useEffect(() => {
+    if (!active || status?.engine?.id !== 'drawthings') return
+    const controller = new AbortController()
+    request('/api/workspace/render',{signal:controller.signal}).then(response => response.json())
+      .then((list:Native[]) => {
+        if (controller.signal.aborted) return
+        setModels(list.filter(item => item.kind === 'image'))
+        setListError('')
+      }).catch(err => { if (!controller.signal.aborted) setListError(errorText(err)) })
+    return () => controller.abort()
+  },[active,status?.engine?.id,listTry])
   const [submitting, setSubmitting] = useState(false)
   // prompt history: what this browser sent, then the gallery's prompts; ↑ in the field walks back
   const [stored, setStored] = useState<string[]>(loadHistory)
@@ -1164,9 +1158,9 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   }))
 
   const offline = connection === 'offline'
-  const canGenerate = !!draft.prompt.trim() && !helperRunning && !submitting && !offline && !photo.busy
-  // Variants only as drafts: four Finals would be ~17 minutes of full load
-  const variants = draft.variants === 4 && draft.preset === 'entwurf' ? 4 : 1
+  const canGenerate = !!(!target || (native && approved === native.sha256 && !draft.vorlage && draft.prompt.length <= 3000)) && !!draft.prompt.trim() && !helperRunning && !submitting && !offline && !photo.busy
+  // Another model always renders one picture: it can take minutes
+  const variants = !native && draft.variants === 4 ? 4 : 1
 
   // optimistic: the waiting tile is already in the feed, so there is no toast here
   const generate = async () => {
@@ -1175,7 +1169,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     setSubmitting(true)
     setSubmitError(null)
     try {
-      await studio.submitDraft()
+      await studio.submitDraft(native ? {name:native.name,sha256:native.sha256,license:native.license,consent:true} : undefined)
       setBrowse(null)
       setStored((list) => {
         const next = pushHistory(list, sent)
@@ -1183,8 +1177,8 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
         return next
       })
     } catch (err) {
-      // "Render the final on battery?" closed without a choice: nothing to report
-      if (!(err instanceof FinalDeclined)) setSubmitError(errorText(err))
+      // "Render on battery?" closed without a choice: nothing to report
+      if (!(err instanceof RenderDeclined)) setSubmitError(errorText(err))
     } finally {
       setSubmitting(false)
     }
@@ -1215,18 +1209,18 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const size = SIZES.find((x) => x.w === draft.width && x.h === draft.height)
   // with an own photo as starting picture the run is img2img: measured separately (LABOR.md b, e)
   const fromPhoto = draft.vorlage?.rolle === 'ausgang'
-  const estEntwurf = fromPhoto
+  const est = fromPhoto
     ? expectedKind('entwurf-bild', draft.width, draft.height, status)
-    : expectedSeconds('entwurf', draft.width, draft.height, status)
-  const estFinal = fromPhoto
-    ? expectedKind('final-verfeinern', draft.width, draft.height, status)
-    : expectedSeconds('final', draft.width, draft.height, status)
+    : expectedSeconds(draft.width, draft.height, status)
   const engine = status?.engine
-  const engineDown = !!status && !!engine && !engine.ready
+  const imagesReason = status?.features?.images?.reason
+  const notApproved = imagesReason === 'not_approved'
+  // Another model does not need the Qwen files, but it needs the engine itself
+  const engineDown = !!status && !!engine && (!engine.ready || notApproved) && !(native && (imagesReason === 'model_missing' || notApproved))
   const engineName = engine ? engineNameOf(engine) : null
-  // Windows/Linux: the engine or an image model is not downloaded yet: say so, offer the Models page
-  const imagesFix = !isMacUI(status) && fixableOnModelsPage(status?.features?.images)
-  const engineDetail = imagesFix ? featureReason(status?.features, 'images') : engineProblem(engine)
+  // The engine or an image model is not downloaded yet: say so without file paths, offer the Models page
+  const imagesFix = fixableOnModelsPage(status?.features?.images)
+  const engineDetail = imagesFix || notApproved ? featureReason(status?.features, 'images') : engineProblem(engine)
   const sdModelName = useImageModelName(status)
 
   // Qwen and the image model never run at once: while an image job holds the memory, the
@@ -1254,6 +1248,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
       : helper.phase === 'loading'
         ? loadingText(Math.max(0, Math.round((helperNow - (helper.loadingAt ?? helperNow)) / 1000)), {
             helper: helper.helperModel,
+            name: chatModelName(studio.status),
           })
         : helperQueued
           ? t(queuedEta ? 'image.mode.composer.queuedBehindAt' : 'image.mode.composer.queuedBehind', {
@@ -1330,33 +1325,46 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   )
 
   const optionsSummary = draft.seed ? t('image.mode.composer.seedSummary', { seed: draft.seed }) : ''
-  const stepsShown = fromPhoto && draft.preset === 'final' ? REFINE.steps : PRESET_STEPS[draft.preset]
-  // stable-diffusion.cpp (Windows/Linux): the chosen model and its own steps, not the Mac's fixed pair
+  // stable-diffusion.cpp (Windows/Linux): the chosen model and its own steps, not the Mac's fixed ones
   const sdcpp = engine?.id === 'sdcpp'
-  const modelLine = (p: 'entwurf' | 'final') =>
-    sdcpp ? (sdModelName ?? engineName ?? '') : t('image.mode.composer.presetTitle', { model: MODEL_LABEL[p], steps: t('common.unit.steps', { count: PRESET_STEPS[p] }) })
 
-  const hint: ReactNode = compact ? (
+  const hint: ReactNode = native ? <>{native.label} · {t('common.unit.steps',{count:native.steps})} · {draft.width} × {draft.height}</> : compact ? (
     <>
-      {variants === 4 ? t('image.mode.composer.fourDrafts') : PRESET_LABEL[draft.preset]} · ~{approx((draft.preset === 'final' ? estFinal : estEntwurf) * variants)} · {draft.width} ×{' '}
-      {draft.height}
+      {variants === 4 ? t('image.mode.composer.fourImages') : t('format.image')} · ~{approx(est * variants)} · {draft.width} × {draft.height}
     </>
   ) : (
     <>
-      {sdcpp ? (sdModelName ?? engineName) : <>{MODEL_LABEL[draft.preset]} · {t('common.unit.steps', { count: stepsShown })}</>}
+      {sdcpp ? (sdModelName ?? engineName) : <>{IMAGE_MODEL} · {t('common.unit.steps', { count: DEFAULT_STEPS })}</>}
       {fromPhoto && draft.vorlage && t('image.mode.composer.fromPhoto', { strength: strengthText(draft.vorlage.staerke) })}
       {draft.vorlage?.rolle === 'referenz' && t('image.mode.composer.photoAsReference')}
-      {variants === 4 && t('image.mode.composer.fourVariants', { time: approx(estEntwurf * 4) })}
+      {variants === 4 ? t('image.mode.composer.fourVariants', { time: approx(est * 4) }) : ` · ~${approx(est)}`}
     </>
   )
 
   return (
     <div className="composer-wrap composer-wrap--image" ref={wrapRef}>
+      {(models.length > 0 || target) && <div className="library-tools">
+        <label className="image-model">{t('models.workspace.imageModel')} <select value={target} onChange={event => {
+          setTarget(event.target.value); setApproved('')
+        }}>
+          <option value="">{IMAGE_MODEL}</option>
+          {models.map(m => <option key={m.name} value={m.name}>{m.label}</option>)}
+        </select></label>
+        {native && <label><input type="checkbox" checked={approved === native.sha256}
+          onChange={e => setApproved(e.target.checked ? native.sha256 : '')}/> {native.license} · {t('models.workspace.agree')}</label>}
+        {target && (!native || draft.vorlage || draft.prompt.length > 3000) && <span role="alert">{t(draft.vorlage ? 'creative.image.nativePhoto' : 'models.workspace.nativeLimit')}</span>}
+      </div>}
+      {listError && (
+        <div className="composer-warn" role="status">
+          <p className="composer-warn__text">{t('creative.image.listFailed', { reason: listError })}</p>
+          <button type="button" className="link-btn composer-warn__more" onClick={() => setListTry(n => n + 1)}>{t('creative.image.listRetry')}</button>
+        </div>
+      )}
       {engineDown && (
         <div className="composer-warn" role="status">
           <p className="composer-warn__text" title={engineDetail ?? undefined}>
-            <strong>{t('image.mode.composer.engineNotReady', { engine: engineName ?? t('image.mode.composer.imageEngine') })}</strong>{' '}
-            {t('image.mode.composer.jobsWait')}{' '}
+            {!imagesFix && !notApproved && <><strong>{t('image.mode.composer.engineNotReady', { engine: engineName ?? t('image.mode.composer.imageEngine') })}</strong>{' '}
+            {t('image.mode.composer.jobsWait')}{' '}</>}
             <span className="composer-warn__detail">{engineDetail}</span>
           </p>
           {imagesFix && (
@@ -1539,53 +1547,22 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
                 <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
               )}
               <span className="chip-label">
-                {queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfterShort') : t('image.mode.composer.improve')}
+                {queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfter') : t('image.mode.composer.improve')}
               </span>
             </button>
           )}
-          <Segmented
-            name="preset"
-            label={t('image.mode.composer.quality')}
-            size="sm"
-            value={draft.preset}
-            // Final has no variants: leave ×4 off, so it does not come back unnoticed later
-            onChange={(v) => setDraft(v === 'final' ? { preset: v, variants: 1 } : { preset: v })}
-            options={[
-              {
-                value: 'entwurf',
-                label: (
-                  <span title={modelLine('entwurf')}>
-                    {t('image.mode.composer.draft')} <span className="seg__inline">~{approx(estEntwurf)}</span>
-                  </span>
-                ),
-              },
-              {
-                value: 'final',
-                label: (
-                  <span title={modelLine('final')}>
-                    {t('image.mode.composer.final')} <span className="seg__inline">~{approx(estFinal)}</span>
-                  </span>
-                ),
-              },
-            ]}
-          />
           {!compact && sizeSelect}
-          <button
+          {!native && <button
             type="button"
             className={cx('chip chip--count', variants === 4 && 'is-on')}
             aria-pressed={variants === 4}
-            aria-label={draft.preset === 'final' ? t('image.mode.composer.variantsFinal') : t('image.mode.composer.variants')}
-            title={
-              draft.preset === 'final' ? t('image.mode.composer.variantsFinalTitle') : t('image.mode.composer.variantsTitle')
-            }
-            onClick={() =>
-              // in Final mode the chip switches to Draft with four variants (never a dead grey button)
-              setDraft(draft.preset === 'final' ? { preset: 'entwurf', variants: 4 } : { variants: draft.variants === 4 ? 1 : 4 })
-            }
+            aria-label={t('image.mode.composer.variants')}
+            title={t('image.mode.composer.variantsTitle')}
+            onClick={() => setDraft({ variants: draft.variants === 4 ? 1 : 4 })}
           >
             ×4
-          </button>
-          <PhotoChip onFile={(f) => void photo.upload(f)} disabled={offline || !!photo.busy} on={!!draft.vorlage} />
+          </button>}
+          {!native && <PhotoChip onFile={(f) => void photo.upload(f)} disabled={offline || !!photo.busy} on={!!draft.vorlage} />}
           <FigurenChip onInsert={insertFigure} onEdit={() => setFigurenOpen(true)} />
           <MenuButton
             label={
@@ -1608,7 +1585,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           </MenuButton>
           <DictateChip
             inputRef={promptRef}
-            onInsert={(prompt) => setDraft({ prompt })}
+            onInsert={(change) => setDraft({ prompt: change(promptRef.current?.value ?? '') })}
             disabled={helperRunning}
             label={t('image.mode.composer.dictate')}
           />
@@ -1645,7 +1622,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             <button type="submit" className="btn btn--primary composer__go" disabled={!canGenerate}>
               <span className="composer__go-label">
                 {slow ? <Spinner size={15} /> : null}
-                {variants === 4 ? t('image.mode.composer.fourDrafts') : t('image.mode.composer.generate')}
+                {variants === 4 ? t('image.mode.composer.fourImages') : t('image.mode.composer.generate')}
               </span>
               <span className="btn__kbd" aria-hidden>
                 <Kbd>{modKey()}</Kbd>

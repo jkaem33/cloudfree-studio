@@ -96,12 +96,12 @@ i18n.register({
     "prompt.storyboard.story": {"en": "Story:\n{story}", "de": "Geschichte:\n{story}"},
     # Errors (HTTP details, storyboard error)
     "storyboard.no_list": {
-        "en": "Qwen did not write a readable shot list. Try “Plan again”.",
-        "de": "Qwen hat keine lesbare Shotliste geschrieben. Versuch es mit „Neu planen“.",
+        "en": "The chat model did not write a readable shot list. Try “Plan again”.",
+        "de": "Das Chatmodell hat keine lesbare Shotliste geschrieben. Versuch es mit „Neu planen“.",
     },
     "storyboard.no_shots": {
-        "en": "Qwen did not write any shots with a prompt. Try “Plan again”.",
-        "de": "Qwen hat keine Shots mit Prompt geschrieben. Versuch es mit „Neu planen“.",
+        "en": "The chat model did not write any shots with a prompt. Try “Plan again”.",
+        "de": "Das Chatmodell hat keine Shots mit Prompt geschrieben. Versuch es mit „Neu planen“.",
     },
     "storyboard.story_needed": {"en": "Write down the story first.", "de": "Schreib zuerst die Geschichte auf."},
     "storyboard.story_too_long": {
@@ -123,8 +123,8 @@ i18n.register({
         "de": "Höchstens {max} Storyboards. Lösch ein altes.",
     },
     "storyboard.planning_now": {
-        "en": "Qwen is planning this storyboard right now. Wait a moment or stop the planning.",
-        "de": "Qwen plant dieses Storyboard gerade. Warte kurz oder stopp das Planen.",
+        "en": "This storyboard is being planned right now. Wait a moment or stop the planning.",
+        "de": "Dieses Storyboard wird gerade geplant. Warte kurz oder stopp das Planen.",
     },
     "storyboard.title_empty": {"en": "The title is empty.", "de": "Der Titel ist leer."},
     "storyboard.shots_missing": {"en": "The shot list is missing.", "de": "Die Shotliste fehlt."},

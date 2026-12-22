@@ -1,9 +1,9 @@
 """Gallery: images in the images folder of the media folder, each with a .json metadata file.
 
 Also (2026-12-16): favorite and stars in the .json (`update`), filter and search over
-the whole gallery (`list` with preset, favorit, sterne, q), draft and final as a pair
-(`decorate`: draft/final_id; `stapeln` hides drafts that have a final) and a trash
-with restore (`trash_list`, `restore`).
+the whole gallery (`list` with preset, favorit, sterne, q) and a trash
+with restore (`trash_list`, `restore`). Images from before 3.0 may be a pair of draft and
+final (`decorate`: draft/final_id; `stapeln` hides drafts that have a final); new ones never are.
 """
 
 from __future__ import annotations

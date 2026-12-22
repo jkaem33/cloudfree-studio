@@ -17,17 +17,17 @@ body:
   - type: input
     id: mac
     attributes:
-      label: Mac, chip, memory, macOS
-      placeholder: MacBook Pro M3, 16 GB, macOS 15.4
+      label: Computer, chip or graphics card, memory, system version
+      placeholder: MacBook Pro M3, 16 GB, macOS 15.4 – or PC, RTX 3060 12 GB, 32 GB, Windows 11
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: Version (git rev-parse --short HEAD)
+      label: Version (Settings › About & updates)
   - type: textarea
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: Settings → Diagnostics → copy (contains no prompts and no chats). Please don't paste anything private.
+      description: Click the "Operations" line at the bottom of the sidebar, then copy the diagnostics. They contain no prompts and no chats, but folder names. Please don't paste anything private.
       render: text

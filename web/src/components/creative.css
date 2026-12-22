@@ -1,0 +1,34 @@
+/* Image editor, timeline and the tools for music and video in the workspace */
+.editor-status {position:sticky;top:calc(-1 * clamp(16px,3vw,32px));z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;background:var(--bg-raised);padding-block:8px;min-height:2.6rem}
+.editor-status p {margin:0;overflow-wrap:anywhere;font-size:var(--fs-sm)}
+.editor-status p:empty {display:none}
+/* Orange: Studio is working on this */
+.workspace .is-working {color:var(--accent-2-ink)}
+.workspace .is-working::before {content:"";display:inline-block;width:8px;height:8px;margin-inline-end:8px;border-radius:50%;background:var(--accent-2)}
+/* WebKit gives a select inside a grid too little height for its text */
+.workspace :is(.layer-tools, .library-tools) select {min-height:2.25rem;line-height:1.4}
+
+.workspace canvas.timeline-view {display:block;height:auto;max-height:42dvh;margin-block:8px;border-radius:var(--r-sm)}
+.workspace canvas.timeline-view[hidden] {display:none}
+.timeline-transport {display:flex;flex-wrap:wrap;align-items:end;gap:8px 16px}
+.timeline-transport label {flex:1 1 16rem;font-variant-numeric:tabular-nums}
+.timeline-captions h3 {margin:8px 0 4px;font-size:var(--fs-md)}
+.timeline-cue {display:grid;grid-template-columns:7rem 7rem minmax(10rem,1fr) auto;gap:8px;align-items:end;margin-block:8px}
+.timeline-cue textarea {min-height:3rem}
+@media (max-width:640px) {.timeline-cue {grid-template-columns:1fr 1fr} .timeline-cue textarea {grid-column:1/-1}}
+.tool-run {position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;background:var(--bg-raised);padding-block:4px}
+.tool-run p {margin:0;overflow-wrap:anywhere}
+.tool-run p:empty {display:none}
+
+.lip-targets, .lip-passages {margin-block:12px}
+.lip-targets ul, .lip-passages ul {list-style:none;margin:8px 0;padding:0;display:grid;gap:6px}
+.lip-targets li, .lip-passages li {display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding-block:4px;border-top:1px solid var(--line)}
+.lip-targets li label {flex:1 1 20rem}
+.lip-passages span {font-variant-numeric:tabular-nums;min-width:9rem}
+.lip-passages strong {font-weight:500}
+.guided-warning {color:var(--wait-ink)}
+.workspace .lip-targets [aria-pressed=true] {background:var(--accent-soft);color:var(--accent-ink)}
+
+/* The status line stays in the page for screen readers, but takes no room while it is empty */
+.workspace p[role='status']:empty { margin: 0; }
+.lost-films { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; }

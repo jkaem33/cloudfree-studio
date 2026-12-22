@@ -114,7 +114,7 @@ def test_battery_pause_with_hysteresis(tmp_path):
 
 
 def test_disk_gate(tmp_path):
-    b = quiet_betrieb(tmp_path, disk_reader=lambda _p: {"free": 1 * GB, "total": 100 * GB})
+    b = quiet_betrieb(tmp_path, disk_reader=lambda _p: {"free": 1e9, "total": 100e9})  # disks count in decimal GB
     b.refresh()
     kind, text = b.queue_gate()
     assert kind == "platz" and "1,0 GB frei" in text and "2,0 GB" in text
@@ -147,10 +147,10 @@ def test_later_gate_rules(tmp_path):
 def test_memory_gate(tmp_path):
     mem = {"available": 6 * GB, "pressure": "normal"}
     b = quiet_betrieb(tmp_path, memory_reader=lambda: dict(mem))
-    kind, text = b.memory_gate("final")
-    assert kind == "speicher" and "6,0 GB frei, 11,0 GB nötig" in text
+    kind, text = b.memory_gate("entwurf")
+    assert kind == "speicher" and "6,0 GB frei, 10,0 GB nötig" in text
     mem["available"] = 12 * GB
-    assert b.memory_gate("final") is None
+    assert b.memory_gate("entwurf") is None
     mem["pressure"] = "kritisch"
     assert "kritisch" in b.memory_gate("entwurf")[1]
 
@@ -210,7 +210,7 @@ def test_engine_run_and_chat_keep_mac_awake(make_app, fake_caffeinate, fake_engi
             read_sse(r)
         # Engine: -w <engine PID> (ends with the process); chat: -w <server PID>, ended after the answer
         assert ka.spawned == [(engine_pid, "bild"), (os.getpid(), "chat")]
-        wait_for(lambda: f"-i -w {engine_pid}" in log.read_text())
+        wait_for(lambda: log.exists() and f"-i -w {engine_pid}" in log.read_text())
         wait_for(lambda: ka.active() == [])
 
 
@@ -258,11 +258,11 @@ def test_later_job_waits_for_others_and_power(make_app, fake_engine, settings):
     app = make_app(betrieb=betrieb)
     with open_client(app) as client:
         betrieb.refresh()
-        later = client.post("/api/jobs", json={**JOB, "preset": "final", "spaeter": "netzteil"}).json()
+        later = client.post("/api/jobs", json={**JOB, "spaeter": "netzteil"}).json()
         assert later["spaeter"] == "netzteil"
         wait_for(lambda: client.get(f"/api/jobs/{later['id']}").json()["hold_kind"] == "spaeter")
         assert "am Netzteil" in client.get(f"/api/jobs/{later['id']}").json()["hold"]
-        # a normal draft runs despite the battery
+        # a normal image runs despite the battery
         draft = client.post("/api/jobs", json=JOB).json()
         wait_for(lambda: client.get(f"/api/jobs/{draft['id']}").json()["state"] == "fertig")
         assert client.get(f"/api/jobs/{later['id']}").json()["state"] == "wartet"
@@ -273,7 +273,7 @@ def test_later_job_waits_for_others_and_power(make_app, fake_engine, settings):
         wait_for(lambda: client.get(f"/api/jobs/{later['id']}").json()["state"] == "fertig")
 
 
-def test_patch_later_and_promote_later(make_app, settings):
+def test_patch_later(make_app, settings):
     betrieb = quiet_betrieb(settings.home, power_reader=Power(**BATTERY))
     app = make_app(betrieb=betrieb)
     with open_client(app) as client:
@@ -285,10 +285,6 @@ def test_patch_later_and_promote_later(make_app, settings):
         assert r.status_code == 200 and r.json()["spaeter"] is None
         wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["state"] == "fertig")
         assert client.patch(f"/api/jobs/{job['id']}", json={"spaeter": "netzteil"}).status_code == 409
-        final = client.post(f"/api/jobs/{job['id']}/final", json={"spaeter": "netzteil"}).json()
-        assert final["preset"] == "final" and final["spaeter"] == "netzteil"
-        plain = client.post(f"/api/jobs/{job['id']}/final").json()
-        assert plain["spaeter"] is None
 
 
 def test_memory_watchdog_waits_then_runs(make_app, fake_engine, settings):

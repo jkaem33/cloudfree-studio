@@ -173,7 +173,7 @@ export function hasKey(key: string): key is MessageKey {
 }
 
 /**
- * Translate a key built at runtime ("format.preset." + preset). Returns `fallback` (default:
+ * Translate a key built at runtime ("format.size." + key). Returns `fallback` (default:
  * the key) when no dictionary has it. Prefer t() with a literal key wherever possible.
  */
 export function tDynamic(key: string, vars?: Vars, fallback?: string): string {

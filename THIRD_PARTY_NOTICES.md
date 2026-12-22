@@ -1,25 +1,27 @@
 # Third-party notices
 
-What Cloudfree Studio ships, builds or downloads from other projects, and under which licenses. Studio itself is licensed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). For the models and engines, [docs/LICENSES.md](docs/LICENSES.md) has the full table; this file explains what is **bundled** (redistributed by this project) and what is only **downloaded** on your computer. As of 18 Dec 2026; the linked originals and the license files inside each package are authoritative.
+Studio's own code is under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). This file names what the release files contain from other projects. Models and engines are not part of the release files; [docs/LICENSES.md](docs/LICENSES.md) lists them. As of 22 December 2026, for version 3.0.0. The license files inside each package decide.
+
+**Important for anyone who passes the release files on:** the packages for Mac, Windows and Linux contain libraries under the GNU General Public License (GPL). See [Libraries under the GPL](#libraries-under-the-gpl).
 
 ## Summary
 
-| What | How it reaches your computer | Redistributed by this project? |
+| What | In the release files | In a source install |
 |---|---|---|
-| Studio's own code, icons and logo | the repository, the release files | yes (Apache-2.0; logo see below) |
-| Rust crates of the desktop app | compiled into the Windows and Linux installers | **yes**, see [Desktop app](#desktop-app-windows-and-linux-installers) |
-| npm packages of the interface | `npm ci` downloads them; `npm run build` bundles them into `server/static` on your computer | no: you build the bundle yourself; their notices are in `web/node_modules/*/LICENSE*` |
-| Python packages of the server | `uv sync` downloads them from PyPI into `server/.venv` | no |
-| Engines and models (llama.cpp, stable-diffusion.cpp, the Draw Things engine, Real-ESRGAN, Qwen, Whisper and others) | downloaded from the catalog's hosts by setup or the model manager, checked by sha256 | **no**, see [docs/LICENSES.md](docs/LICENSES.md) |
-| Fonts | none: the interface uses the system fonts | no |
+| Studio's code, icons and logo | yes | yes, from the repository |
+| Rust crates of the desktop app | Windows and Linux only | no |
+| CPython 3.13 and the Python packages of the server | yes, under `runtime/` | downloaded from PyPI by `uv sync` |
+| npm packages of the interface | yes, built into `server/static`; their license files are in `notices/` | downloaded by `npm ci` |
+| Engines and models | no, downloaded when you ask for it | no, downloaded when you ask for it |
+| Fonts | only the KaTeX fonts for formulas; everything else uses the system fonts | the same |
 
-## Logo and the Instrument Sans font
+## Logo and the Bricolage Grotesque font
 
-The wordmark in the logo files (`docs/assets/logo-*.svg`, and the logo kit) was set in **Instrument Sans** © 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans), released under the [SIL Open Font License 1.1](https://openfontlicense.org). In the SVG files the letters are converted to outlines; no font file is part of the repository or of any release. The names "Cloudfree" and "Cloudfree Studio" and the logo are not licensed under Apache-2.0 (see [NOTICE](NOTICE)).
+The wordmark in the logo files (`docs/assets/logo-*.svg`, and the logo kit) was set in **Bricolage Grotesque** © 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage), released under the [SIL Open Font License 1.1](https://openfontlicense.org). In the SVG files the letters are converted to outlines; no font file is part of the repository or of any release. The names "Cloudfree" and "Cloudfree Studio" and the logo are not licensed under Apache-2.0 (see [NOTICE](NOTICE)).
 
 ## Desktop app (Windows and Linux installers)
 
-The installers (`.msi`, `.exe`, `.AppImage`, `.deb`) contain the Tauri shell from `desktop/`, compiled with the Rust crates pinned in `desktop/src-tauri/Cargo.lock`: 423 crates from crates.io besides the app itself. `Cargo.lock` lists the crates for every target system, so some of them (for example the `objc2-*` crates for macOS) are not part of the Windows or Linux builds. Licenses as declared by each crate on crates.io:
+Besides the shared parts below, the installers (`.msi`, `.exe`, `.AppImage`, `.deb`) contain the Tauri shell from `desktop/`, compiled with the Rust crates pinned in `desktop/src-tauri/Cargo.lock`: 423 crates from crates.io besides the app itself. `Cargo.lock` lists the crates for every target system, so some of them (for example the `objc2-*` crates for macOS) are not part of the Windows or Linux builds. Licenses as declared by each crate on crates.io:
 
 | License (as declared on crates.io) | Crates |
 |---|---|
@@ -50,11 +52,11 @@ The installers do not contain the system web view: on Windows the Microsoft Edge
 
 ## Mac app
 
-The Mac app (`mac-app/`, released as `Cloudfree-<version>-macOS-arm64.zip`) is written in Swift against Apple's system frameworks (AppKit, WebKit, Foundation, Network) and contains no third-party code.
+The Mac app (`Cloudfree-<version>-macOS-arm64.zip`) is written in Swift and uses only Apple's system frameworks. It also contains the Python runtime and the interface described below.
 
 ## Interface (npm)
 
-`web/package.json` names these runtime packages; with their dependencies they are 143 packages, all under permissive licenses (139 MIT, 3 ISC, 1 BSD-2-Clause, according to `web/package-lock.json` and the packages' own metadata):
+`web/package.json` names these runtime packages; with their dependencies they are 141 packages, all under permissive licenses (137 MIT, 3 ISC, 1 BSD-2-Clause, according to `web/package-lock.json`):
 
 | Package | License | Note |
 |---|---|---|
@@ -68,8 +70,56 @@ The development tools (TypeScript, Vite, Vitest, jsdom, ESLint) are only used to
 
 ## Server (Python)
 
-The server's dependencies are installed from PyPI by `uv sync --frozen` (exact versions in `server/uv.lock`). Main packages: FastAPI, Starlette, uvicorn, sse-starlette, httpx, Pydantic (MIT or BSD-3-Clause), NumPy (BSD-3-Clause), Pillow (MIT-CMU), pillow-heif and pypdf (BSD-3-Clause). On a Mac also MLX and mlx-lm, mlx-vlm (with mlx-audio), mlx-whisper (MIT) with Hugging Face transformers, tokenizers and safetensors (Apache-2.0). Knowledge embeddings run on llama.cpp (a separate program, MIT) on every system; mlx-embeddings (GPL-3.0), which the Mac used up to 2.1.0, is no longer a dependency, so no Python package in the environment is under the GPL. Other licenses in the environment include MPL-2.0 (certifi, parts of tqdm), PSF-2.0 (typing_extensions) and Apache-2.0 WITH LLVM-exception (llvmlite).
+The release files contain CPython 3.13 (PSF license) and the packages from `server/uv.lock` for the system they are built for. The metadata and license files of each package are in its `*.dist-info` folder under `runtime/`. Texts that a package leaves out are in `notices/python/`, with `LIST.txt` as the overview. The main ones:
+
+| Package | License of the package itself |
+|---|---|
+| FastAPI, uvicorn, sse-starlette, httpx, Pydantic, Starlette | MIT or BSD-3-Clause |
+| NumPy, SciPy, pypdf | BSD-3-Clause |
+| Windows and Linux only: pypdfium2 5.16 (pages of scanned PDFs) | Apache-2.0 or BSD-3-Clause; the wheel contains PDFium (BSD-3-Clause, Apache-2.0) and its libraries, with their license texts |
+| Pillow | MIT-CMU |
+| pillow-heif (HEIC photos) | BSD-3-Clause; the wheel contains GPL and LGPL libraries, see below |
+| ONNX Runtime | MIT |
+| sherpa-onnx, sherpa-onnx-core 1.13.8 (speech) | Apache-2.0; the library contains eSpeak NG, see below |
+| certifi, tqdm | MPL-2.0 (tqdm also MIT) |
+| Mac only: MLX, mlx-lm, mlx-vlm, mlx-audio, mlx-whisper | MIT |
+| tokenizers | Apache-2.0 |
+| Mac only: transformers, safetensors | Apache-2.0 |
+| PyAV 19.1 (video) | BSD-3-Clause; the wheel contains FFmpeg and GPL libraries, see below |
+| Mac only: OpenCV | Apache-2.0; the wheel contains FFmpeg under the LGPL |
+
+## Libraries under the GPL
+
+Checked on 22 December 2026 in the installed macOS packages with `otool`, `nm` and `strings`. The wheels for Windows and Linux were not checked one by one.
+
+| Library | Inside | License | What the check showed |
+|---|---|---|---|
+| x264 (`libx264.165.dylib`) | PyAV | GPL-2.0-or-later | FFmpeg's `libavcodec` in this wheel links it and was configured with `--enable-libx264` |
+| x265 (`libx265.217.dylib`) | PyAV and pillow-heif | GPL-2.0-or-later | `libavcodec` links it (`--enable-libx265`). pillow-heif states for its binary wheels on every system: "GPLv2, due to base library licenses" |
+| eSpeak NG | sherpa-onnx | GPL-3.0-or-later | its functions (`espeak_Initialize` and others) are compiled into `_sherpa_onnx` and `libsherpa-onnx-c-api`; the wheel's own license file does not mention them |
+
+FFmpeg itself reports "LGPL version 3 or later" in the PyAV wheel, although x264 and x265 are linked. libheif and libde265 in pillow-heif are under the LGPL-3.0.
+
+On a Mac, Studio does not need x264 or x265 for its own work: it writes H.264 with Apple's VideoToolbox and VP8 with libvpx. On Windows and Linux it writes H.264 with x264. x265 is there only because the published wheels contain it.
+
+**What this means**
+
+- **If you use Studio:** nothing changes. The GPL does not restrict use.
+- **If you build from source for yourself:** the packages come from PyPI to your computer. You pass nothing on.
+- **If you pass a release file on,** including this project's own releases: the GPL then applies at least to these libraries. You need to pass on the license texts and offer the matching source code. Sources: [x264](https://code.videolan.org/videolan/x264), [x265](https://github.com/Multicorewareinc/x265), [eSpeak NG](https://github.com/espeak-ng/espeak-ng), [FFmpeg](https://ffmpeg.org/), [libheif](https://github.com/strukturag/libheif), [libde265](https://github.com/strukturag/libde265).
+
+**Open, a question for a lawyer:** whether the GPL covers the whole package, because Studio's Python code loads these libraries in the same process, and whether GPL-2.0, GPL-3.0 and Apache-2.0 parts may be passed on together in this form. This project has not had it reviewed. Until then, treat the release files as containing GPL software. Building the packages without these libraries would be the other way out.
+
+Up to 2.2.0 this file said that no Python package was under the GPL. That was wrong: pillow-heif has contained x265 all along.
 
 ## Downloaded, not bundled
 
-The engines, upscalers and models in `server/src/studio_server/catalog.json` are never part of the repository or the release files. Setup and the model manager download them from the catalog's hosts (Hugging Face, GitHub releases, static.libnnc.org) only when you start a download, and check every file by sha256. Their licenses, including the GPL-3.0 of the Draw Things engine, the MIT license of llama.cpp and stable-diffusion.cpp, the BSD-3-Clause license of Real-ESRGAN and the *Qwen Research License* of Qwen Image 2.1, are listed in [docs/LICENSES.md](docs/LICENSES.md). The CI workflows also download pinned test builds and small test models; they never leave GitHub's runners.
+The engines and models in `server/src/studio_server/catalog.json` are never part of the repository or the release files. Setup and the Models page download them from Hugging Face, GitHub or static.libnnc.org when you ask for it, and check every file by sha256. Their licenses are in [docs/LICENSES.md](docs/LICENSES.md).
+
+Three packages build on work this file should credit:
+
+- **ACE-Step 1.5** uses the ONNX files by [shreyask](https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX) with data from [ACE-Step](https://huggingface.co/ACE-Step/Ace-Step1.5). The way Studio calls them was checked against [ai-music-js](https://github.com/Emb1ter/ai-music-js).
+- **Wav2Lip** uses the [96-pixel ONNX export](https://huggingface.co/facefusion/models-3.0.0/blob/main/wav2lip_96.onnx) by facefusion.
+- **MiniMax H3** © 2026 MiniMax. All rights reserved.
+
+The tests on GitHub also download pinned engine builds and small test models. They never leave GitHub's computers.

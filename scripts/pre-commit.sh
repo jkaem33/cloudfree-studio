@@ -5,7 +5,7 @@
 #   scripts/pre-commit.sh        # checks what the staged files touch
 #   scripts/pre-commit.sh --all  # checks server and web, whatever is staged
 #
-# Server (server/): ruff check, pytest -q
+# Server (server/, scripts/*.py): ruff check, pytest -q
 # Web (web/):       tsc, ESLint, Vitest
 #
 # Checks the working tree on disk, not just what is staged.
@@ -33,7 +33,7 @@ if [ "$ALL" = "1" ] || ! git rev-parse --verify -q HEAD >/dev/null; then
 else
   while IFS= read -r f; do
     case "$f" in
-      server/*) SERVER=1 ;;
+      server/*|scripts/*.py|docs/LICENSES.md|docs/MODES.md) SERVER=1 ;;
       web/*) WEB=1 ;;
       scripts/pre-commit.sh) SERVER=1; WEB=1 ;;
     esac
@@ -71,7 +71,7 @@ if [ "$SERVER" = "1" ]; then
     echo "  'uv' missing (brew install uv)." >&2
     exit 1
   fi
-  step "Server: ruff" bash -c 'cd server && uv run --quiet ruff check .'
+  step "Server: ruff" bash -c 'cd server && uv run --quiet ruff check . ../scripts'
   step "Server: pytest" bash -c 'cd server && uv run --quiet pytest -q -p no:cacheprovider'
 fi
 

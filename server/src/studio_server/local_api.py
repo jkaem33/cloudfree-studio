@@ -10,6 +10,10 @@ Continue or Zed, scripts with the `openai` client) can talk to the active chat m
   (`Assistant.start_api`): it waits for a running image job (workbench), loads the model
   under the usual rules (load gate, small models out first), keeps the computer awake and
   lets the model unload after the idle time. No chat is saved, no base instruction is added.
+  Structured output (`response_format` json_object or json_schema, without streaming): the
+  model is only asked for JSON, nothing forces it while it writes. The finished answer is
+  checked (json_schema.py), a wrong one goes back to the model once; what is still wrong is
+  an error 422. So a 200 always holds valid JSON that fits the schema.
 - `POST /v1/embeddings`: only if an embedding model for knowledge is installed.
 
 Protection, besides loopback binding and the Host check (security.py):
@@ -33,7 +37,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
+import re
 import secrets
 import time
 from collections import deque
@@ -44,7 +50,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, StrictBool
 
-from . import i18n
+from . import enterprise, i18n, json_schema
 from .config import MODEL_NAME
 from .documents import estimate_tokens
 from .i18n import msg
@@ -65,7 +71,7 @@ FAILED_AUTH_LIMIT = 10
 LOCKOUT_SECONDS = 60.0
 WINDOW_SECONDS = 60.0
 PING_SECONDS = 15.0
-DISCONNECT_POLL_SECONDS = 1.0
+DISCONNECT_POLL_SECONDS = 0.25
 MAX_EMBED_INPUTS = 64
 MAX_EMBED_CHARS = 8000
 LIMITS = {
@@ -77,6 +83,34 @@ LIMITS = {
 }
 
 i18n.register({
+    "localapi.format": {
+        "en": "“response_format” must be text, json_object or json_schema; JSON only without streaming.",
+        "de": "„response_format“ muss text, json_object oder json_schema sein; JSON nur ohne Streaming.",
+    },
+    "localapi.schema": {
+        "en": "This JSON schema cannot be checked here, because of: {place}",
+        "de": "Dieses JSON-Schema lässt sich hier nicht prüfen, wegen: {place}",
+    },
+    "localapi.tools": {
+        "en": "The local API cannot call tools. Send the request without “{name}”.",
+        "de": "Die lokale API kann keine Werkzeuge aufrufen. Schick die Anfrage ohne „{name}“.",
+    },
+    "localapi.cut_output": {
+        "en": "The answer reached max_tokens ({n}), so the JSON is incomplete. Raise max_tokens or ask for less.",
+        "de": "Die Antwort hat max_tokens ({n}) erreicht, das JSON ist deshalb unvollständig. Erhöhe max_tokens oder "
+              "frag nach weniger.",
+    },
+    "localapi.bad_schema_output": {
+        "en": "The model did not return JSON that fits the schema, not even in a second try ({detail}). "
+              "Retry or switch models.",
+        "de": "Das Modell hat auch im zweiten Versuch kein JSON geliefert, das zum Schema passt ({detail}). "
+              "Wiederhole die Anfrage oder wechsle das Modell.",
+    },
+    "localapi.bad_output": {
+        "en": "The model did not return a valid JSON object, not even in a second try. Retry or switch models.",
+        "de": "Das Modell hat auch im zweiten Versuch kein gültiges JSON-Objekt geliefert. Wiederhole die Anfrage "
+              "oder wechsle das Modell.",
+    },
     "localapi.no_token": {"en": "No token exists yet. Switch the local API on first.",
                           "de": "Es gibt noch keinen Token. Schalte die lokale API zuerst ein."},
     "localapi.invalid_key": {
@@ -111,13 +145,21 @@ i18n.register({
     },
     "localapi.no_model": {
         "en": "No chat model is installed. Add one in Settings › Models.",
-        "de": "Es ist kein Chat-Modell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+        "de": "Es ist kein Chatmodell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
     },
     "localapi.model_blocked": {
         "en": "The model cannot be loaded right now: {reason}",
         "de": "Das Modell lässt sich gerade nicht laden: {reason}",
     },
     "localapi.n_unsupported": {"en": "Only n = 1 is supported.", "de": "Nur n = 1 wird unterstützt."},
+    "localapi.unmet": {
+        "en": "“{name}” is not supported: Studio answers with plain text and gives no token probabilities.",
+        "de": "„{name}“ wird nicht unterstützt: Studio antwortet mit reinem Text und nennt keine Token-Wahrscheinlichkeiten.",
+    },
+    "localapi.unmet_bias": {
+        "en": "“{name}” is not supported: Studio cannot favor or forbid single tokens.",
+        "de": "„{name}“ wird nicht unterstützt: Studio kann einzelne Token nicht bevorzugen oder verbieten.",
+    },
     "localapi.context_too_long": {
         "en": "The messages and the answer do not fit into the model's context ({limit} tokens).",
         "de": "Nachrichten und Antwort passen nicht in den Kontext des Modells ({limit} Token).",
@@ -305,13 +347,29 @@ def parse_messages(raw: Any) -> list[dict[str, str]]:
     return out
 
 
+async def read_body(request: Request) -> Any:
+    raw = await request.body()
+    if len(raw) > MAX_BODY_BYTES:
+        raise ApiError(413, "too_large", msg("localapi.too_large"))
+    try:
+        return json.loads(raw.decode("utf-8")) if raw else None
+    except (ValueError, RecursionError):  # RecursionError: thousands of nested brackets
+        raise _invalid(msg("localapi.field.json")) from None
+
+
 def _number(body: dict[str, Any], name: str) -> float | None:
     value = body.get(name)
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _invalid(msg("localapi.field.number", name=name), name)
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an integer with hundreds of digits
+        number = math.inf
+    if not math.isfinite(number):
+        raise _invalid(msg("localapi.field.number", name=name), name)
+    return number
 
 
 def _flag(value: Any, name: str) -> bool | None:
@@ -333,6 +391,61 @@ def profile_for(temperature: float | None) -> str:
     return "normal"
 
 
+def parse_format(raw: Any) -> tuple[str, Any]:
+    """`response_format` -> (type, schema or None)."""
+    fmt = raw or {"type": "text"}
+    if fmt == {"type": "text"} or fmt == {"type": "json_object"}:
+        return fmt["type"], None
+    wrapper = fmt.get("json_schema") if isinstance(fmt, dict) and fmt.get("type") == "json_schema" else None
+    if not isinstance(wrapper, dict) or "schema" not in wrapper:
+        raise _invalid(msg("localapi.format"), "response_format")
+    schema = wrapper["schema"]
+    try:
+        json_schema.check(schema)
+    except json_schema.SchemaError as exc:
+        raise _invalid(msg("localapi.schema", place=str(exc)[:200]), "response_format") from None
+    return "json_schema", schema
+
+
+def check_no_tools(body: dict[str, Any]) -> None:
+    """Refuse what would need a tool call. Many clients always send an empty list or "none"."""
+    for name in ("tools", "functions"):
+        if body.get(name):
+            raise _invalid(msg("localapi.tools", name=name), name)
+    for name in ("tool_choice", "function_call"):
+        if body.get(name) not in (None, "none", "auto"):
+            raise _invalid(msg("localapi.tools", name=name), name)
+
+
+def check_no_unmet(body: dict[str, Any]) -> None:
+    """Refuse what the answer could not contain. An empty or switched-off value asks for nothing."""
+    for name in ("logprobs", "top_logprobs", "logit_bias", "audio"):
+        if body.get(name):
+            raise _invalid(msg("localapi.unmet_bias" if name == "logit_bias" else "localapi.unmet", name=name), name)
+    if body.get("modalities") not in (None, [], ["text"]):
+        raise _invalid(msg("localapi.unmet", name="modalities"), "modalities")
+
+
+def parse_json_answer(answer: str, kind: str, schema: Any) -> str:
+    """The answer as plain JSON text, without one code fence around it. ValueError says what is wrong."""
+    fenced = re.fullmatch(r"```[\w-]*[ \t]*\n(.*?)\n?[ \t]*```", answer.strip(), re.DOTALL)
+    text = fenced[1].strip() if fenced else answer.strip()
+
+    def constant(name: str) -> None:
+        raise ValueError(f"{name} is not JSON")
+
+    try:
+        parsed = json.loads(text, parse_constant=constant)
+        json.dumps(parsed, allow_nan=False)  # 1e999 becomes infinite
+        if kind == "json_schema":
+            json_schema.validate(parsed, schema)
+        elif not isinstance(parsed, dict):
+            raise ValueError("not a JSON object")
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    return text
+
+
 def parse_completion(body: Any) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise _invalid(msg("localapi.field.json"))
@@ -341,6 +454,20 @@ def parse_completion(body: Any) -> dict[str, Any]:
     if n is not None and n != 1:
         raise ApiError(400, "n_unsupported", msg("localapi.n_unsupported"), param="n")
     stream = _flag(body.get("stream"), "stream") or False
+    check_no_tools(body)
+    check_no_unmet(body)
+    fmt, schema = parse_format(body.get("response_format"))
+    if stream and fmt != "text":
+        raise _invalid(msg("localapi.format"), "response_format")
+    if fmt != "text":
+        instruction = "Return only a valid JSON object without markdown or commentary."
+        if fmt == "json_schema":
+            instruction = ("Return only JSON that fits this JSON Schema, without markdown or commentary:\n"
+                           + json.dumps(schema, ensure_ascii=False))
+        if messages[0]["role"] == "system":
+            messages[0]["content"] += "\n" + instruction
+        else:
+            messages.insert(0, {"role": "system", "content": instruction})
     options = body.get("stream_options")
     include_usage = bool(isinstance(options, dict) and options.get("include_usage") is True)
     limit = _number(body, "max_completion_tokens")
@@ -357,6 +484,8 @@ def parse_completion(body: Any) -> dict[str, Any]:
         "messages": messages,
         "stream": stream,
         "include_usage": include_usage,
+        "format": fmt,
+        "schema": schema,
         "max_tokens": int(min(limit, MAX_NEW_TOKENS)) if limit is not None else MAX_NEW_TOKENS,
         "thinking": bool(thinking),
         "profile": profile_for(temperature),
@@ -400,7 +529,8 @@ class LocalApi:
         }
 
     def status_view(self) -> dict[str, Any]:
-        return {"enabled": self.store.enabled, "active": self.active}
+        # Offline and Enterprise block /v1 (enterprise.blocked), whatever the switch says
+        return {"enabled": self.store.enabled and not enterprise.enabled(), "active": self.active}
 
     # -- checks --
     def authorize(self, request: Request) -> None:
@@ -430,7 +560,8 @@ class LocalApi:
         if updates is not None and updates.locked:
             raise ApiError(503, "update_pending", msg("update.locked"), headers={"Retry-After": "60"})
 
-    def check_model(self, messages: list[dict[str, str]], max_tokens: int) -> None:
+    def check_model(self, messages: list[dict[str, str]], max_tokens: int, borrowed: bool = False) -> None:
+        """`borrowed`: another model than the chosen one answers. The assistant asks the load gate for it."""
         self.check_update()
         studio = self.studio
         models = getattr(studio, "models", None)
@@ -441,7 +572,7 @@ class LocalApi:
             raise
         except Exception:  # noqa: BLE001
             log.exception("Model state not readable")
-        if not studio.llm.loaded:
+        if not studio.llm.loaded and not borrowed:
             blocked = studio._load_gate()
             if blocked:
                 raise ApiError(503, "model_blocked", msg("localapi.model_blocked", reason=blocked))
@@ -548,14 +679,7 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
         started = time.monotonic()
         try:
             api.authorize(request)
-            raw = await request.body()
-            if len(raw) > MAX_BODY_BYTES:
-                raise ApiError(413, "too_large", msg("localapi.too_large"))
-            try:
-                body = json.loads(raw.decode("utf-8")) if raw else None
-            except (UnicodeDecodeError, ValueError):
-                raise _invalid(msg("localapi.field.json")) from None
-            req = parse_completion(body)
+            req = parse_completion(await read_body(request))
             api.check_model(req["messages"], req["max_tokens"])
             api.slot()
         except ApiError as exc:
@@ -574,18 +698,22 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
                 studio.publish_status()
 
         studio.publish_status()
+
+        def start(messages: list[dict[str, str]]) -> tuple[Any, asyncio.Queue, asyncio.Task]:
+            run = studio.assistant.start_api(messages, req["thinking"], req["max_tokens"], req["profile"])
+            queue: asyncio.Queue = asyncio.Queue()
+            return run, queue, asyncio.create_task(_pump(run, queue))
+
         try:
-            run = studio.assistant.start_api(req["messages"], req["thinking"], req["max_tokens"], req["profile"])
+            run, queue, pump = start(req["messages"])
         except BaseException:
             release()
             raise
-        if run.task is not None:
+        if req["stream"] and run.task is not None:
             run.task.add_done_callback(lambda _t: release())
         model = api.model_name()
         completion_id = "chatcmpl-" + secrets.token_hex(12)
         created = int(time.time())
-        queue: asyncio.Queue = asyncio.Queue()
-        pump = asyncio.create_task(_pump(run, queue))
 
         if req["stream"]:
             logged(request, 200, started)
@@ -596,6 +724,8 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
             )
         try:
             result = await _collect(request, run, queue, pump)
+            if result is not None and req["format"] != "text":
+                result = await _structured(api, request, req, result, start)
         except ApiError as exc:
             logged(request, exc.status, started)
             return exc.response()
@@ -626,11 +756,7 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
             api.check_update()
             if not api.embeddings_available():
                 raise ApiError(404, "model_not_found", msg("localapi.no_embeddings"), param="model")
-            raw = await request.body()
-            try:
-                body = json.loads(raw.decode("utf-8")) if raw else None
-            except (UnicodeDecodeError, ValueError):
-                raise _invalid(msg("localapi.field.json")) from None
+            body = await read_body(request)
             if not isinstance(body, dict):
                 raise _invalid(msg("localapi.field.json"))
             texts = body.get("input")
@@ -693,19 +819,26 @@ async def _embed(studio: Any, texts: list[str]) -> list[Any]:
     return [list(row) for row in result]
 
 
-async def _collect(request: Request, run: Any, queue: asyncio.Queue, pump: asyncio.Task):
-    """Wait for the whole answer. None if the client went away (the run is stopped)."""
+async def _collect(request: Request, run: Any, queue: asyncio.Queue, pump: asyncio.Task, strip: bool = True):
+    """Wait for the whole answer. None if the client went away (the run is stopped).
+
+    `strip=False`: the text goes on after an earlier part, so the spaces between them count.
+    """
     answer: list[str] = []
     thought: list[str] = []
     stats: dict[str, Any] = {}
+    checked = 0.0
     try:
         while True:
-            try:
-                item = await asyncio.wait_for(queue.get(), DISCONNECT_POLL_SECONDS)
-            except asyncio.TimeoutError:
+            # By the clock, not only in a pause: a model that writes steadily leaves none
+            if time.monotonic() - checked >= DISCONNECT_POLL_SECONDS:
+                checked = time.monotonic()
                 if await request.is_disconnected():
                     run.request_stop()
                     return None
+            try:
+                item = await asyncio.wait_for(queue.get(), DISCONNECT_POLL_SECONDS)
+            except asyncio.TimeoutError:
                 continue
             if item is None:
                 break
@@ -722,7 +855,43 @@ async def _collect(request: Request, run: Any, queue: asyncio.Queue, pump: async
         if not run.finished:
             run.request_stop()
         pump.cancel()
-    return "".join(answer).strip(), "".join(thought).strip(), stats
+    text = "".join(answer)
+    return text.strip() if strip else text, "".join(thought).strip(), stats
+
+
+async def _structured(api: LocalApi, request: Request, req: dict[str, Any], result: tuple[str, str, dict[str, Any]],
+                      start: Callable[[list[dict[str, str]]], tuple[Any, asyncio.Queue, asyncio.Task]]):
+    """The answer as checked JSON; a wrong one goes back to the model once. None if the client went away."""
+    answer, thought, stats = result
+    for last in (False, True):
+        try:
+            return parse_json_answer(answer, req["format"], req["schema"]), thought, stats
+        except ValueError as exc:
+            problem = str(exc)[:300]
+        if stats.get("finish_reason") == "length":
+            # a second try would be cut off at the same place
+            raise ApiError(422, "output_truncated", msg("localapi.cut_output", n=req["max_tokens"]), param="max_tokens")
+        messages = [
+            *req["messages"],
+            {"role": "assistant", "content": answer},
+            {"role": "user", "content": f"This is not the JSON I asked for: {problem}. Return only the corrected JSON."},
+        ]
+        if last or not api.store.enabled:
+            break
+        try:
+            api.check_model(messages, req["max_tokens"])
+        except ApiError:
+            break  # no room for a second try
+        log.info("Local API: answer is not the requested JSON, asking once more")
+        run, queue, pump = start(messages)
+        again = await _collect(request, run, queue, pump)
+        if again is None:
+            return None
+        answer, thought, second = again
+        stats = {**second, **{k: int(stats.get(k) or 0) + int(second.get(k) or 0) for k in ("prompt_tokens", "tokens")}}
+    if req["format"] == "json_schema":
+        raise ApiError(422, "invalid_model_output", msg("localapi.bad_schema_output", detail=problem))
+    raise ApiError(422, "invalid_model_output", msg("localapi.bad_output"))
 
 
 def _chunk(completion_id: str, created: int, model: str, delta: dict[str, Any], finish: str | None = None,

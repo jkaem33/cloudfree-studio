@@ -16,14 +16,15 @@ import {
   isBusy,
   jobErrorText,
   jobFraction,
+  licenseNotice,
   setProgress,
   shouldOnboard,
   stateLabel,
 } from '../lib/models'
-import { BrandMark, ErrorNote, Segmented, Spinner, cx, useAnnounce } from './ui'
+import { BrandMark, ErrorNote, Segmented, Spinner, cx, useAnnounce, useToastHost } from './ui'
 import { LicenseLink } from './Models'
 import { getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
-import { featureList, isMacUI, osName, platformOff } from '../lib/platform'
+import { featureList, isMacUI, platformOff } from '../lib/platform'
 import '../styles/models.css'
 
 /** "Later" holds for this browser session; the next start asks again while no chat model exists. */
@@ -46,7 +47,7 @@ function setAsideNow(): boolean {
 /** `suppressed`: the Models page is open, so the person manages models there already. */
 export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => void; suppressed?: boolean }) {
   const { status, connection } = useStudio()
-  const needsSetup = !!status?.models?.needs_setup
+  const needsSetup = !status?.enterprise && !!status?.models?.needs_setup
   const [rec, setRec] = useState<Recommendations | null>(null)
   const [setAside, setSetAside] = useState(setAsideNow)
   const [open, setOpen] = useState(false)
@@ -69,6 +70,14 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
       cancelled = true
     }
   }, [needsSetup, setAside, open, suppressed, connection])
+
+  // The dialog opened on its own, so there is no control to give the focus back to: the input is next
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !open && focusIsNowhere())
+      (document.getElementById('composer-input') ?? document.getElementById('image-prompt'))?.focus()
+    wasOpen.current = open
+  }, [open])
 
   if (!open || !rec) return null
   return (
@@ -93,18 +102,22 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
   )
 }
 
+/** A control that disappeared leaves the focus on the page or, in WebKit, on the dialog. */
+const focusIsNowhere = () => document.activeElement === document.body || document.activeElement instanceof HTMLDialogElement
+
 function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendations; onLater: () => void; onDone: () => void }) {
   const tr = useT()
   const lang = useLang()
   const { patchSettings, connection, status } = useStudio()
   const announce = useAnnounce()
-  // Windows/Linux: name once what this version does not have here (dictation, helper, descriptions)
+  // Windows/Linux: name once what this version does not have here (images on an ARM processor)
   const notHere = isMacUI(status) ? [] : platformOff(status?.features)
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const leadId = useId()
   const licId = useId()
   const blockId = useId()
+  const licRef = useRef<HTMLInputElement>(null)
   const [rec, setRec] = useState(initial)
   const { list } = useModelList(true)
   const [preset, setPreset] = useState<PresetName>(() => firstFitting(initial))
@@ -112,6 +125,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
   const [started, setStarted] = useState<string[] | null>(null)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useToastHost(ref)
 
   // descriptions and texts come from the server in the UI language
   useEffect(() => {
@@ -127,7 +141,11 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
 
   useEffect(() => {
     const d = ref.current
-    if (d && !d.open) d.showModal()
+    if (d && !d.open) {
+      d.showModal()
+      // It would start on the first language, also when the other one is chosen: Space would change it
+      d.querySelector<HTMLElement>('[role=radio][aria-checked=true]')?.focus()
+    }
     return () => {
       if (d?.open) d.close()
     }
@@ -147,6 +165,14 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
   }, [started, p.ids, byId])
   const progress = runningIds ? setProgress(models, runningIds) : null
   const phase: 'choose' | 'progress' | 'ready' = progress?.done ? 'ready' : runningIds ? 'progress' : 'choose'
+
+  // "Download" goes away with its step: a keyboard and a screen reader go on at the new heading
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const shownPhase = useRef(phase)
+  useEffect(() => {
+    if (shownPhase.current !== phase && focusIsNowhere()) titleRef.current?.focus()
+    shownPhase.current = phase
+  }, [phase])
 
   // the chosen chat model becomes the chat model once it is there (a helper model that can
   // also chat, as in "Minimal", is not made active by the server on its own)
@@ -180,7 +206,14 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
   }
 
   const start = async () => {
-    if (blocked) return
+    if (blocked) {
+      // The license can lie below the edge of the list: go there instead of doing nothing
+      if (!starting && !lacksDisk && connection !== 'offline') {
+        licRef.current?.focus()
+        licRef.current?.scrollIntoView?.({ block: 'center' })
+      }
+      return
+    }
     setStarting(true)
     setError(null)
     try {
@@ -204,6 +237,8 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
         const m = byId.get(id)
         if (m && (m.state === 'paused' || m.state === 'failed' || m.state === 'partial' || m.state === 'not_installed')) await modelsApi.resume(id)
       }
+      // The button leaves as soon as the download runs and would take the focus along
+      titleRef.current?.focus()
     } catch (err) {
       setError(errorText(err))
     }
@@ -281,7 +316,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
           </h2>
           <p className="ob__total">{hwLine}</p>
           <p className="ob__note">{tr('models.hardware.backend', { backend: backendText(rec.backend) })}</p>
-          {notHere.length > 0 && <p className="ob__note">{tr('platform.onboarding.notHere', { os: osName(status?.features), features: featureList(notHere) })}</p>}
+          {notHere.length > 0 && <p className="ob__note">{tr('platform.onboarding.notHere', { features: featureList(notHere) })}</p>}
         </section>
 
         {phase === 'choose' && (
@@ -343,28 +378,18 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
                 {tr('models.onboarding.noFit')}
               </p>
             )}
-            {lacksDisk && free != null && (
-              <p className="mm-warn" role="note">
-                {tr('models.onboarding.diskShort', { need: formatBytes(p.missing_bytes + DISK_MARGIN_BYTES), free: formatBytes(free) })}
-              </p>
-            )}
             {licenseModels.length > 0 && (
               <label className="ob__check" id={licId}>
-                <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+                <input type="checkbox" ref={licRef} checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
                 <span>
                   {licenseModels.map((m) => (
                     <span key={m.id}>
-                      {tr('models.license.acceptOnly', { license: m.license.name })} ({m.name}).{' '}
+                      {tr('models.license.acceptOnly', { license: m.license.name })} ({m.name}). {licenseNotice(m)}{' '}
                       <LicenseLink license={m.license} />
                     </span>
                   ))}
                 </span>
               </label>
-            )}
-            {needsLicense && (
-              <p className="ob__note ob__note--wait" id={blockId}>
-                {tr('models.onboarding.licenseBlocked')}
-              </p>
             )}
           </section>
         )}
@@ -381,7 +406,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
               </div>
             ) : (
               <>
-                <h2 className="ob__h" id={`${titleId}-prog`}>
+                <h2 className="ob__h" id={`${titleId}-prog`} ref={titleRef} tabIndex={-1}>
                   {tr('models.onboarding.progressTitle')}
                 </h2>
                 <p className="ob__progress-line">
@@ -435,7 +460,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
                 )
               })}
             </ul>
-            {phase === 'progress' && progress.stopped && <p className="ob__note ob__note--wait">{tr('models.onboarding.failedNote')}</p>}
+            {phase === 'progress' && progress.stopped && <p className="ob__note ob__note--wait" role="alert">{tr('models.onboarding.failedNote')}</p>}
             {phase === 'progress' && <p className="ob__note">{tr('models.onboarding.keepOpen')}</p>}
           </section>
         )}
@@ -445,6 +470,12 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
       <div className="ob__foot">
         {phase === 'choose' && (
           <>
+            {/* why the button does nothing, always in sight next to it */}
+            <p className="ob__note ob__note--wait ob__foot-reason" role="status" id={blockId}>
+              {connection === 'offline' ? tr('models.onboarding.offline')
+                : lacksDisk ? tr('models.onboarding.diskShort', { need: formatBytes(p.missing_bytes + DISK_MARGIN_BYTES), free: formatBytes(free) })
+                  : needsLicense ? tr('models.onboarding.licenseBlocked') : ''}
+            </p>
             <button type="button" className="btn btn--ghost ob__foot-start" onClick={onLater} aria-describedby={`${titleId}-later`}>
               {tr('models.onboarding.later')}
             </button>
@@ -465,7 +496,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
               type="button"
               className="btn btn--primary"
               aria-disabled={blocked || nothingToDo || undefined}
-              aria-describedby={needsLicense ? blockId : undefined}
+              aria-describedby={blockId}
               onClick={() => {
                 if (nothingToDo) {
                   setStarted(p.ids)

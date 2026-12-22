@@ -13,8 +13,8 @@ with an image encoder). Then own messages may carry `images: [paths]`; Studio us
 the image descriptions when idle (gallery search). Without images the image mode answers
 like the text mode.
 
-stdin is read unbuffered through the file descriptor (own line buffer): so `select` sees a
-stop line even while the model writes.
+stdin is read unbuffered through the file descriptor (own line buffer, `PipeReader`): so a
+stop line is seen even while the model writes.
 
 Offline: the package `studio_server` sets HF_HUB_OFFLINE and friends on import; loading
 only happens from the given local folder. Without thinking (enable_thinking=False).
@@ -24,13 +24,12 @@ Error texts are plain English; the server puts a translated headline in front of
 from __future__ import annotations
 
 import json
-import os
-import select
 import sys
 from pathlib import Path
 from typing import Any
 
 import studio_server  # noqa: F401  - sets the offline variables before any HF import
+from studio_server.platform_support import PipeReader
 
 
 # protocol channel: the real stdout. Everything libraries print goes to stderr (main).
@@ -47,7 +46,7 @@ class LineReader:
     """JSON lines from a file descriptor, without Python's read buffer."""
 
     def __init__(self, fd: int) -> None:
-        self.fd = fd
+        self.pipe = PipeReader(fd)
         self.buf = b""
         self.eof = False
 
@@ -70,10 +69,9 @@ class LineReader:
                 return req
             if self.eof:
                 return None
-            ready, _, _ = select.select([self.fd], [], [], timeout)
-            if not ready:
+            chunk = self.pipe.read(timeout)
+            if chunk is None:
                 return None
-            chunk = os.read(self.fd, 65536)
             if not chunk:
                 self.eof = True
                 return None

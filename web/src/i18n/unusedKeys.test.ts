@@ -27,8 +27,15 @@ describe('dictionaries', () => {
     const prefixes = new Set<string>()
     for (const m of code.matchAll(/`([a-zA-Z0-9_.]+\.)\$\{/g)) prefixes.add(m[1])
     for (const m of code.matchAll(/['"]([a-zA-Z0-9_.]+\.)['"]\s*\+/g)) prefixes.add(m[1])
+    // These two groups hold hundreds of texts and a few built names: there the last part has to stand in the
+    // source too, or a computed name would excuse every dead text of the group.
+    const broad = ['models.workspace.', 'models.compatibility.']
+    const named = (key: string, prefix: string) =>
+      !broad.includes(prefix) || new RegExp(`\\b${key.slice(prefix.length)}\\b`).test(code)
+    for (const m of code.matchAll(/`(models\.workspace\.[a-z]+_)\$\{/g)) prefixes.add(m[1])
     const used = (key: string) =>
-      code.includes(`'${key}'`) || code.includes(`"${key}"`) || code.includes(`\`${key}\``) || [...prefixes].some((p) => key.startsWith(p))
+      code.includes(`'${key}'`) || code.includes(`"${key}"`) || code.includes(`\`${key}\``) ||
+      [...prefixes].some((p) => key.startsWith(p) && named(key, p))
     expect(leaves(DICTIONARIES.en).filter((k) => !used(k))).toEqual([])
   })
 })

@@ -1,12 +1,14 @@
+import { openEvents } from '../api/events'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, OfflineError, type BulkAction, type ImageQuery } from '../api/client'
 import { chunkText, detailText, postStream } from '../api/sse'
 import { createTextBatcher } from './chatStream'
-import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Preset, Settings, SettingsPatch, Status, StudioImage, TrashItem } from '../api/types'
+import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Settings, SettingsPatch, Status, StudioImage, TrashItem } from '../api/types'
 import { basePrompt, matchesView, sizeByKey, type GalleryFilter } from '../lib/format'
 import { inChunks } from '../lib/palette'
 import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/project'
 import { t } from '../i18n'
+import { setCopyOff } from '../components/ui'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -22,7 +24,6 @@ export interface Draft {
   prompt: string
   /** No effect at CFG 1 (LABOR.md a): never sent; kept so older saved drafts still parse. */
   negative: string
-  preset: Preset
   width: number
   height: number
   seed: string
@@ -40,12 +41,6 @@ export interface DraftVorlage {
   height: number
   rolle: 'ausgang' | 'referenz'
   staerke: number
-}
-
-/** Final from a draft: refined from its picture (img2img, default) or free (40 steps, new picture). */
-export interface FinalOptions {
-  art?: 'verfeinern' | 'text'
-  strength?: number
 }
 
 export type HelperTarget = 'draft' | 'chat'
@@ -75,17 +70,17 @@ export interface HelperState {
   parallel?: boolean
 }
 
-/** The owner closed the "Render the final on battery?" question without starting anything. */
-export class FinalDeclined extends Error {
+/** The owner closed the "Render on battery?" question without starting anything. */
+export class RenderDeclined extends Error {
   constructor() {
-    super(t('shell.error.finalDeclined'))
+    super(t('shell.error.renderDeclined'))
   }
 }
 
-/** Answer to "Render the final on battery?": start now, collect for later (on power), or nothing. */
+/** Answer to "Render on battery?": start now, collect for later (on power), or nothing. */
 export type AkkuChoice = 'jetzt' | 'spaeter' | null
 
-/** A pending "Render the final on battery?" question; the dialog calls `answer`. */
+/** A pending "Render on battery?" question; the dialog calls `answer`. */
 export interface AkkuAsk {
   percent: number | null
   /** Battery pause is active (below 20 %): nothing starts now, whatever the answer. */
@@ -145,12 +140,10 @@ interface StudioValue {
   /** Chat target: drop the finished prompt card. */
   dismissHelperResult: () => void
   /** Starts the composer's job(s); resolves with the first (variants: all four are queued). */
-  submitDraft: () => Promise<Job>
+  submitDraft: (native?: NewJob['native']) => Promise<Job>
   createJob: (job: NewJob) => Promise<Job>
   /** Resolves with the job state the server reports (do not assume 'abgebrochen'). */
   cancelJob: (id: string) => Promise<Job | null>
-  finalFromJob: (id: string, opts?: FinalOptions) => Promise<Job>
-  finalFromImage: (img: StudioImage, opts?: FinalOptions) => Promise<Job>
   /** Moves the image to the image trash (media/trash, legacy medien/papierkorb; no confirm; the caller offers "Undo"). */
   deleteImage: (id: string) => Promise<void>
   /** Back from the trash (trash entry id or the old image id). */
@@ -161,10 +154,10 @@ interface StudioValue {
   setStars: (img: StudioImage, sterne: number) => Promise<StudioImage>
   upscaleImage: (img: StudioImage, faktor: 2 | 4) => Promise<Job>
   /** "Change …": instruction on the picture; with a painted mask only there. */
-  editImage: (img: StudioImage, anweisung: string, mask?: Blob | null) => Promise<Job>
-  /** Four drafts with seeds s+1…s+4 from an image's prompt and size. */
+  editImage: (img: StudioImage, anweisung: string, mask?: Blob | 'outpaint' | null) => Promise<Job>
+  /** Four images with seeds s+1…s+4 from an image's prompt and size. */
   variantsFromImage: (img: StudioImage) => Promise<Job[]>
-  /** "Erneut" for a failed job, with its kind (refine, edit, upscale). */
+  /** "Erneut" for a failed job, with its kind (edit, retouch, upscale). */
   retryJob: (job: Job) => Promise<Job>
   view: GalleryView
   setView: (patch: Partial<GalleryView>) => void
@@ -184,7 +177,7 @@ interface StudioValue {
   /** Focus request counter for the image prompt (sidebar "Images", "Use prompt"). */
   promptFocus: number
   requestPromptFocus: () => void
-  /** Open "Render the final on battery?" question (null when none). */
+  /** Open "Render on battery?" question (null when none). */
   akkuAsk: AkkuAsk | null
   /** "Render later" on or off for a waiting job. */
   setJobLater: (id: string, spaeter: LaterMode | null) => Promise<Job>
@@ -220,7 +213,11 @@ export function useStudio(): StudioValue {
 
 function errorText(err: unknown): string {
   if (err instanceof ApiError || err instanceof OfflineError) return err.message
-  if (err instanceof Error && err.message) return err.message
+  // The browser words these itself, in English and for developers
+  const name = err instanceof Error || err instanceof DOMException ? err.name : ''
+  if (name === 'QuotaExceededError') return t('shell.error.storageFull')
+  if (name === 'SyntaxError') return t('shell.error.badAnswer')
+  if (err instanceof Error && err.message && !(err instanceof DOMException) && !(err instanceof TypeError)) return err.message
   return t('shell.error.generic')
 }
 
@@ -237,7 +234,6 @@ function loadDraft(): Draft {
   const fallback: Draft = {
     prompt: '',
     negative: '',
-    preset: 'entwurf',
     width: 1216,
     height: 896,
     seed: '',
@@ -247,12 +243,14 @@ function loadDraft(): Draft {
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
     if (!raw) return fallback
-    const d = JSON.parse(raw)
+    // `preset` is the quality an earlier version stored: there is only one way to render now
+    const { preset: _quality, ...d } = JSON.parse(raw)
     return {
       ...fallback,
       ...d,
       negative: '',
-      seed: typeof d.seed === 'string' ? d.seed : '',
+      // Earlier builds could store 'undefined' here, and nothing could be generated any more
+      seed: typeof d.seed === 'string' && /^\d+$/.test(d.seed) ? d.seed : '',
       variants: d.variants === 4 ? 4 : 1,
       // an uploaded photo is pruned on the server after a day: never restore it from storage
       vorlage: null,
@@ -262,12 +260,10 @@ function loadDraft(): Draft {
   }
 }
 
-/** Server query for a view: "Alle" stacks drafts under their Final. */
+/** Server query for a view. */
 function viewQuery(v: GalleryView): ImageQuery {
   const q: ImageQuery = { q: v.q }
-  if (v.filter === 'entwurf' || v.filter === 'final') q.preset = v.filter
   if (v.filter === 'favoriten') q.favorit = true
-  if (v.filter === 'alle' && !v.q.trim()) q.stapeln = true
   if (v.projekt) q.projekt = v.projekt
   return q
 }
@@ -299,7 +295,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   /** Every reload gets a number; an answer for an older view is dropped. */
   const gallerySeq = useRef(0)
   const [trash, setTrash] = useState<TrashState>({ items: [], loaded: false, loading: false, error: null })
-  /** Images opened by id that the current view does not list (a draft under its Final, an edit's source). */
+  /** Images opened by id that the current view does not list (an edit's source, a picture of another view). */
   const [extraImages, setExtraImages] = useState<Record<string, StudioImage>>({})
   const [draft, setDraftState] = useState<Draft>(loadDraft)
   /** No saved draft yet (first start): the default format from the settings applies once it loads. */
@@ -381,16 +377,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [commitJobs],
   )
 
-  /**
-   * A new (or restored) image: into the list when it fits the view, counts up either way.
-   * In "Alle" a Final takes its draft's place (the pair is stacked).
-   */
+  /** A new (or restored) image: into the list when it fits the view, counts up either way. */
   const addImage = useCallback((img: StudioImage, opts: { count?: boolean } = {}) => {
     if (!img || !img.id) return
     const v = viewRef.current
-    // the draft that now hides under its Final stays reachable (an open viewer keeps showing it)
-    const hidden = v.filter === 'alle' && !v.q.trim() && img.draft?.id ? galleryRef.current.images.find((i) => i.id === img.draft?.id) : undefined
-    if (hidden) setExtraImages((x) => ({ ...x, [hidden.id]: { ...hidden, final_id: img.id } }))
     setGallery((g) => {
       const known = g.images.some((i) => i.id === img.id)
       let images = g.images
@@ -399,19 +389,11 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         images = insertSorted(images, img)
         if (total != null) total += 1
       }
-      if (v.filter === 'alle' && !v.q.trim() && img.draft?.id) {
-        const before = images.length
-        images = images.filter((i) => i.id !== img.draft?.id)
-        if (total != null && images.length < before) total -= before - images.length
-      }
       const counts =
         g.counts && opts.count !== false && !known && (!v.projekt || img.projekt_id === v.projekt)
           ? {
               ...g.counts,
               alle: g.counts.alle + 1,
-              // a Final from a draft takes the draft's tile: the stacked count stays
-              ...(g.counts.gestapelt != null ? { gestapelt: g.counts.gestapelt + (img.draft?.id ? 0 : 1) } : {}),
-              [img.preset]: (g.counts[img.preset] ?? 0) + 1,
               favoriten: g.counts.favoriten + (img.favorit ? 1 : 0),
             }
           : g.counts
@@ -452,11 +434,6 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           ? {
               ...g.counts,
               alle: Math.max(0, g.counts.alle - 1),
-              // a Final's draft comes back into view: the stacked count stays
-              ...(g.counts.gestapelt != null
-                ? { gestapelt: Math.max(0, g.counts.gestapelt - (old.draft?.id || old.final_id ? 0 : 1)) }
-                : {}),
-              [old.preset]: Math.max(0, (g.counts[old.preset] ?? 1) - 1),
               favoriten: Math.max(0, g.counts.favoriten - (old.favorit ? 1 : 0)),
               papierkorb: g.counts.papierkorb + 1,
             }
@@ -667,9 +644,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   // --- live events ---
   useEffect(() => {
     if (!enabled || connection !== 'online' || typeof EventSource === 'undefined') return
-    const es = new EventSource('/api/events', { withCredentials: true })
+    const es = openEvents()
     everOpened.current = false
-    const parse = (e: MessageEvent) => {
+    const parse = (e: { data: string }) => {
       try {
         return JSON.parse(e.data)
       } catch {
@@ -684,13 +661,14 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         loadJobs()
         resyncImages()
       }
+      window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: { missed: true } }))
       everOpened.current = true
     }
     es.onerror = () => {
       esOpen.current = false
     }
     es.addEventListener('status', (e) => {
-      const s = parse(e as MessageEvent)
+      const s = parse(e)
       if (s && s.llm) {
         setStatus(s)
         if (s.queue?.running) upsertJob(s.queue.running)
@@ -699,39 +677,39 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     })
     es.addEventListener('gallery', (e) => {
       // e.g. the trash deadline removed old images: only the counts change
-      const d = parse(e as MessageEvent)
+      const d = parse(e)
       if (d && d.counts) setGallery((g) => ({ ...g, counts: d.counts as GalleryCounts }))
     })
     es.addEventListener('job', (e) => {
-      const j = parse(e as MessageEvent)
+      const j = parse(e)
       if (j) upsertJob(j.job ?? j)
     })
     es.addEventListener('projekt', (e) => {
       // a project changed, or chats/images moved into one: the project list reloads
-      const d = parse(e as MessageEvent)
+      const d = parse(e)
       window.dispatchEvent(new CustomEvent(PROJEKT_EVENT, { detail: d }))
     })
     es.addEventListener('nachtschicht', (e) => {
-      // the night shift moved on (rated, Finals queued, done): sidebar and page reload
-      const d = parse(e as MessageEvent)
+      // the night shift moved on (rated, best images picked, done): sidebar and page reload
+      const d = parse(e)
       window.dispatchEvent(new CustomEvent(NACHTSCHICHT_EVENT, { detail: d }))
     })
     es.addEventListener('storyboard', (e) => {
       // Qwen finished (or stopped) planning a storyboard: lists and the open page reload
-      const d = parse(e as MessageEvent)
+      const d = parse(e)
       window.dispatchEvent(new CustomEvent('studio:storyboard', { detail: d }))
     })
     es.addEventListener('models', (e) => {
       // model manager progress: the Models page and the onboarding listen
-      const d = parse(e as MessageEvent)
+      const d = parse(e)
       if (d) window.dispatchEvent(new CustomEvent(MODELS_EVENT, { detail: d }))
     })
     es.addEventListener('chat', (e) => {
-      const d = parse(e as MessageEvent)
+      const d = parse(e)
       if (d) window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: d }))
     })
     es.addEventListener('image', (e) => {
-      const i = parse(e as MessageEvent)
+      const i = parse(e)
       if (!i) return
       const img: StudioImage = i.image ?? i
       setMissingImages((m) => {
@@ -745,11 +723,11 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       if (viewRef.current.filter === 'papierkorb') void reloadTrash()
     })
     es.addEventListener('image_changed', (e) => {
-      const i = parse(e as MessageEvent)
+      const i = parse(e)
       if (i) changeImage(i)
     })
     es.addEventListener('image_deleted', (e) => {
-      const d = parse(e as MessageEvent)
+      const d = parse(e)
       const id = d?.id
       if (typeof id !== 'string') return
       markMissing(id)
@@ -813,15 +791,16 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [jobMap],
   )
 
-  // --- "Render the final on battery?" ---
+  // --- "Render on battery?" ---
   const [akkuAsk, setAkkuAsk] = useState<AkkuAsk | null>(null)
   const statusRef = useRef<Status | null>(null)
   statusRef.current = status
+  useEffect(() => setCopyOff(status?.protection?.mode === 'enterprise'), [status?.protection?.mode])
   /**
-   * Before a Final on battery: ask once (start now, later on power, or not at all).
-   * Resolves with the extra job fields; rejects with FinalDeclined when the owner backs out.
+   * Before a library model renders on battery (it can take minutes): ask once (start now, later on
+   * power, or not at all). Resolves with the extra job fields; rejects with RenderDeclined when the owner backs out.
    */
-  const guardFinal = useCallback(async (): Promise<{ spaeter?: LaterMode }> => {
+  const guardBattery = useCallback(async (): Promise<{ spaeter?: LaterMode }> => {
     const betrieb = statusRef.current?.betrieb
     const power = betrieb?.power
     if (!power || power.source !== 'akku') return {}
@@ -835,7 +814,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         },
       })
     })
-    if (choice === null) throw new FinalDeclined()
+    if (choice === null) throw new RenderDeclined()
     return choice === 'spaeter' ? { spaeter: 'netzteil' } : {}
   }, [])
 
@@ -849,15 +828,16 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [upsertJob],
   )
 
-  const submitDraft = useCallback(async () => {
+  const submitDraft = useCallback(async (native?: NewJob['native']) => {
     const seedNum = draft.seed.trim() === '' ? undefined : Number(draft.seed)
     if (seedNum !== undefined && (!Number.isInteger(seedNum) || seedNum < 0 || seedNum > 4294967295)) {
       throw new Error(t('shell.error.seed', { max: '4294967295' }))
     }
-    const extra = draft.preset === 'final' ? await guardFinal() : {}
+    const extra = native ? await guardBattery() : {}
     const payload: NewJob = {
       prompt: draft.prompt.trim(),
-      preset: draft.preset,
+      preset: 'entwurf',
+      native,
       width: draft.width,
       height: draft.height,
       ...extra,
@@ -870,7 +850,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           ? { id: draft.vorlage.id, rolle: 'ausgang', staerke: draft.vorlage.staerke }
           : { id: draft.vorlage.id, rolle: 'referenz' }
     }
-    const count = draft.variants === 4 ? 4 : 1
+    // Four variants are for the built-in model; another model always renders one picture
+    const count = draft.variants === 4 && !native ? 4 : 1
     // the tiles appear at once; the server's jobs replace them when the answer arrives
     const temps: string[] = []
     const stamp = Date.now()
@@ -883,7 +864,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           id: tempId,
           sheet: '…',
           prompt: payload.prompt,
-          preset: payload.preset,
+          preset: 'entwurf',
           width: payload.width,
           height: payload.height,
           seed: payload.seed ?? 0,
@@ -915,7 +896,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       dropTemps()
       throw err
     }
-  }, [draft, commitJobs, guardFinal])
+  }, [draft, commitJobs, guardBattery])
 
   const cancelJob = useCallback(
     async (id: string) => {
@@ -933,16 +914,6 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       }
     },
     [upsertJob, loadJobs],
-  )
-
-  const finalFromJob = useCallback(
-    async (id: string, opts: FinalOptions = {}) => {
-      const extra = await guardFinal()
-      const job = await api.finalFromJob(id, { spaeter: extra.spaeter, art: opts.art ?? 'verfeinern', strength: opts.strength })
-      upsertJob(job)
-      return job
-    },
-    [upsertJob, guardFinal],
   )
 
   /** Waiting jobs in this order: the listed jobs take each other's places (like the server). */
@@ -1024,28 +995,6 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       return job
     },
     [upsertJob],
-  )
-
-  const finalFromImage = useCallback(
-    async (img: StudioImage, opts: FinalOptions = {}) => {
-      const art = opts.art ?? 'verfeinern'
-      const payload: NewJob = {
-        prompt: basePrompt(img),
-        preset: 'final',
-        width: img.width,
-        height: img.height,
-        seed: img.seed,
-      }
-      if (img.job_id) payload.parent_id = img.job_id
-      if (art === 'verfeinern') {
-        payload.art = 'verfeinern'
-        payload.source_image_id = img.id
-        if (opts.strength != null) payload.strength = opts.strength
-      }
-      const extra = await guardFinal()
-      return createJob({ ...payload, ...extra })
-    },
-    [createJob, guardFinal],
   )
 
   const deleteImage = useCallback(
@@ -1132,9 +1081,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   )
 
   const editImage = useCallback(
-    async (img: StudioImage, anweisung: string, mask?: Blob | null) => {
+    async (img: StudioImage, anweisung: string, mask?: Blob | 'outpaint' | null) => {
       let maskId: string | null = null
-      if (mask) maskId = (await api.uploadVorlage(mask, 'maske.png', 'maske')).id
+      if (mask === 'outpaint') maskId = mask
+      else if (mask) maskId = (await api.uploadVorlage(mask, 'maske.png', 'maske')).id
       const job = await api.editImage(img.id, anweisung, maskId)
       upsertJob(job)
       return job
@@ -1368,8 +1318,6 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     submitDraft,
     createJob,
     cancelJob,
-    finalFromJob,
-    finalFromImage,
     deleteImage,
     restoreImage,
     toggleFavorite,

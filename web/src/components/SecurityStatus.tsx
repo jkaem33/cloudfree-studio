@@ -120,6 +120,8 @@ export function SecurityStatus() {
 
   const { label, tone } = connection === 'offline' ? { label: tr('shell.security.localOnly'), tone: 'idle' as Tone } : summary(security)
   const Icon = tone === 'warn' ? ShieldAlert : ShieldCheck
+  const modeName = status?.protection?.switchable ? tr(`models.workspace.mode_${status.protection.mode}`)
+    : status?.enterprise ? tr('models.workspace.enterprise') : null
 
   const verify = async () => {
     setBusy(true)
@@ -169,6 +171,12 @@ export function SecurityStatus() {
           <span className="sr-only">{tr('shell.security.srPrefix')}</span>
           {label}
         </span>
+        {modeName && (
+          <span className="engine-row__state engine-row__state--mode">
+            <span className="sr-only">, </span>
+            {modeName}
+          </span>
+        )}
         <Icon className="engine-row__icon" width={16} height={16} strokeWidth={1.75} aria-hidden />
       </button>
 

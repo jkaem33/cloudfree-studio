@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-17",
+  "updated": "2026-12-22",
   "hosts": [
     "huggingface.co",
     "github.com",
@@ -12,7 +12,2026 @@
     "release-assets.githubusercontent.com",
     "objects.githubusercontent.com"
   ],
+  "mlx_processors": {
+    "glm4v": {
+      "files": {
+        "chat_template.jinja": "847603d3ed14387a2b45c197f8d07ddee0f9938051549c727cbc894facfea78b",
+        "preprocessor_config.json": "d71bebc1307f2d1e38e87563b50faa78c72fd2e4093b5c69c756f12c444fec6a",
+        "processor_config.json": "4b17d1d1f7a25861b5e00d7c39e3242e033cbb9319529d4888db6e07ccc23e25",
+        "tokenizer.json": "bcc742fc44db1f0870d7320b495e6240cc40e202565fc96786220fa0d9ddb41c",
+        "tokenizer_config.json": "84d375da123d05f0e7bed4ea41202d6e833088398e58a7e90e155aef61fef38c",
+        "video_preprocessor_config.json": "85d5ca37836f20a5edd11800e4380e731612946f8c7b70fba4d8f532fe752932"
+      },
+      "repo": "mlx-community/GLM-4.1V-9B-Thinking-8bit",
+      "revision": "9677807f106500eb7690391c27645d59f6855cfb"
+    },
+    "idefics3": {
+      "files": {
+        "added_tokens.json": "26ea04161b0495f893c3dd0c124eb01da31de88c804dec7bae85cf539e02b3a5",
+        "chat_template.json": "c61c7d96900d5be257b4ea6ff79f78cf5ecd8143fa784dbb3822909ff21c814a",
+        "merges.txt": "0b54e8aa4e53d5383e2e4bc635a56b43f9647f7b13832d5d9ecd8f82dac4f510",
+        "preprocessor_config.json": "08fd6c57e2f65c5f9563f3d9539dd611110a783435876e128944fb7e656a381f",
+        "processor_config.json": "fdc9e4394763a2432bb837c33cbf4f5f9dacbbeb956744febc8395f8d6a43314",
+        "special_tokens_map.json": "b0eeed3b8bc70683d3ff71a87bf58915938fd18910e2b10b1f676642340ed1de",
+        "tokenizer.json": "cbfb7909eeb6746ad50a63a6fad2ba2aea041af5e0f9590667c62679f23b226e",
+        "tokenizer_config.json": "f7e141a48625c11b584b2878e6c861713b8d1f2240ee91882b1c2bab0f8b4aef",
+        "vocab.json": "82b84012e3add4d01d12ba14442026e49b8cbbaead1f79ecf3d919784f82dc79"
+      },
+      "repo": "mlx-community/SmolVLM-Instruct-4bit",
+      "revision": "1cefe9ed9d1971a6ea803dd367db858e0a7cd0d6"
+    },
+    "llava": {
+      "files": {
+        "added_tokens.json": "a94c56096001713e3eb9a34b1a545a8c1d5e8034ed2fb81f897c8cb54b420121",
+        "chat_template.json": "854445c0a45532ecbee1ae9aa31d4be19644060a156f2c88456f50f584261543",
+        "preprocessor_config.json": "a8d5e64ee5c07ff6d70142856d178ac39d0563da3612e32110fa824f5337b7a1",
+        "processor_config.json": "ad6763938cfa248703771e3ff808b5d565a6a8677a8e2832583faebeae3689d7",
+        "special_tokens_map.json": "358c249e2fb29060c6b73157d428853b0c48710deffc8ee670ab1013880946c9",
+        "tokenizer.json": "30e1294abd835edfebb24618fce6f47c21ffb2b2802520d150bdee0b808b47cb",
+        "tokenizer.model": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+        "tokenizer_config.json": "ef9621d2353ba3be6ce543b72c59ab76ca64481003c695c88959ed47dc603353"
+      },
+      "repo": "mlx-community/llava-1.5-7b-4bit",
+      "revision": "9c5dd50281d1abcf34ed128b5bf0013997f2af3f"
+    },
+    "mllama": {
+      "files": {
+        "chat_template.json": "7ac8a82e56f82b4fd6ccec16cb6a222b1d9434d5f8edcf09554a23dbe9f427c9",
+        "preprocessor_config.json": "5c6713b0e6bd4fd45fb3048615ca5446d30053986af73c7620d4103f91eb4784",
+        "special_tokens_map.json": "94e708c3f5e64acf85bbe5ad01467a1248faadb73e83b41793087ecced586e8f",
+        "tokenizer.json": "47be6519609d58a5f29b3497045b8a2798d0d0978955ea90a893ad80e2ecdd4d",
+        "tokenizer_config.json": "76ac89cdd99a36446ea7984deeab8c82fbd82e80f4aeeb33725e747a17846e23"
+      },
+      "repo": "mlx-community/Llama-3.2-11B-Vision-Instruct-4bit",
+      "revision": "82f31be9840fa0d4c7e99257fe2e28b59a46df97"
+    },
+    "mistral3": {
+      "repo": "mlx-community/Ministral-3-3B-Instruct-2512-4bit",
+      "revision": "a962dcb09eee4169c890e544c9eb938f1113fdee",
+      "files": {
+        "chat_template.jinja": "c101a09b4ff42e8ed714cb67cd7144176e169b7d7be45d62e1e13326a5d7afd7",
+        "processor_config.json": "ece2373c2ae391bce18785a1810543bc6173a1f28b6767cffab2c35dbea5f002",
+        "tokenizer.json": "286acad9b0e27fce778ac429763536accf618ccb6ed72963b6f94685e531c5c7",
+        "tokenizer_config.json": "54b6ee53caf87c338527472386b6adcc4253bf48b93cc9c27fe1d25db4ff36fc"
+      }
+    },
+    "qwen2_vl": {
+      "repo": "mlx-community/Qwen2-VL-2B-Instruct-4bit",
+      "revision": "01af461cdb9574acc09084a0ef94e216e142b085",
+      "files": {
+        "added_tokens.json": "7fa54985b58718a8fdb4f4d97484c4bd908db114847675e4bf3afe3e1d5d7bd4",
+        "chat_template.json": "94174d7176c52a7192f96fc34eb2cf23c7c2059d63cdbfadca1586ba89731fb7",
+        "merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+        "preprocessor_config.json": "56fd296c1d6dc1ae216c84b39b10381784a02ff42db425dbf02683b42a7e3f65",
+        "special_tokens_map.json": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+        "tokenizer.json": "091aa7594dc2fcfbfa06b9e3c22a5f0562ac14f30375c13af7309407a0e67b8a",
+        "tokenizer_config.json": "eb3c5a310899d7d65feec0dee4dff9067d7bc4ad2a17e2005bc9163f1ace0531",
+        "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    },
+    "qwen2_5_vl": {
+      "repo": "mlx-community/Qwen2.5-VL-7B-Instruct-4bit",
+      "revision": "fdcc572e8b05ba9daeaf71be8c9e4267c826ff9b",
+      "files": {
+        "added_tokens.json": "58b54bbe36fc752f79a24a271ef66a0a0830054b4dfad94bde757d851968060b",
+        "chat_template.json": "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+        "merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+        "preprocessor_config.json": "f2058c716eef96ccaed1cc1e2d0c08306b62586d535b28d9d08e691b2fab7ca0",
+        "special_tokens_map.json": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+        "tokenizer.json": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+        "tokenizer_config.json": "2f58f4bbd7bbce15d683f525954ef3a92cd82f5e06415a9c513859bf8ab72436",
+        "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    },
+    "qwen3_vl_moe": {
+      "repo": "mlx-community/Qwen3-VL-30B-A3B-Instruct-4bit",
+      "revision": "0555d34cb1ed80c0e61a5635194c70027b4c2ff3",
+      "files": {
+        "added_tokens.json": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680",
+        "chat_template.jinja": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4",
+        "chat_template.json": "5c72a170d2a4a1a3bc5adad2e689ae28138a9700e5b8c96c0266331e86c0acce",
+        "merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+        "preprocessor_config.json": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5",
+        "special_tokens_map.json": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+        "tokenizer.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "tokenizer_config.json": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5",
+        "video_preprocessor_config.json": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1",
+        "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    },
+    "gemma3n": {
+      "repo": "mlx-community/gemma-3n-E2B-it-4bit",
+      "revision": "66e7276cfc589073b4f92ebed58c05301f990222",
+      "files": {
+        "chat_template.jinja": "ac03dcb3b09726f1e50ac55ae58fc8d5930eadc3b3a12cb04286dc1d82ac8001",
+        "preprocessor_config.json": "7b1d969375e4566db26f8ac96e6c8bf72148a629c6e5f43ed979a3338b6c6a89",
+        "processor_config.json": "a9619bc49d78e910ce7f0fa723d461bb5f6088916b131bbb1d67c6631dc55f4a",
+        "special_tokens_map.json": "d0585986e1fa2764eb2ca29cd854da40478d804a9953ba2e2c1c682d1428adc6",
+        "tokenizer.json": "b6c35ee648c07754b44cd9e371c75d4caa05c4504910b7ad29b1847ee9d8ba5d",
+        "tokenizer.model": "ea5f0cc48abfbfc04d14562270a32e02149a3e7035f368cc5a462786f4a59961",
+        "tokenizer_config.json": "0579706d90acb1f4dfa057324b05e3fec18e77d285ced1dc7d617c61c77ef863"
+      }
+    },
+    "gemma4": {
+      "repo": "mlx-community/gemma-4-E2B-it-4bit",
+      "revision": "238767527555cb75a05732a84dff5d6ba0dd6809",
+      "files": {
+        "chat_template.jinja": "2f1b4d75d067bae3fe44e676721c7f077d243bc007156cb9c2f8b5836613d082",
+        "processor_config.json": "de3e580aebdc98272d4c4547daffe6525fcbae18a83a0e0bcf0d7444d4ee6f37",
+        "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+        "tokenizer_config.json": "080d9e1aff284e2f6043889cd05367966f7c7b80e025fbc0b06745e218158656"
+      }
+    },
+    "qwen3_vl": {
+      "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+      "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b",
+      "files": {
+        "added_tokens.json": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680",
+        "chat_template.jinja": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4",
+        "chat_template.json": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4",
+        "merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+        "preprocessor_config.json": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5",
+        "special_tokens_map.json": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+        "tokenizer.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "tokenizer_config.json": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5",
+        "video_preprocessor_config.json": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1",
+        "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    },
+    "gemma3": {
+      "repo": "mlx-community/gemma-3-4b-it-4bit",
+      "revision": "93724907d4ed1745d2fe50baadf3b0b01a65abf2",
+      "files": {
+        "added_tokens.json": "50b2f405ba56a26d4913fd772089992252d7f942123cc0a034d96424221ba946",
+        "chat_template.json": "fe16baf728db49457cde32802cd7efc0ac8a7a9877dbe22fe3322b2d9dc6ccd9",
+        "preprocessor_config.json": "f688d6bb20c5017601c4011de7ca656da8485b540b05013efdaf986c0fcc918d",
+        "processor_config.json": "3ffd5f11778dc73e2b69b3c00535e4121e1badf7018136263cd17b5b34fbaa53",
+        "special_tokens_map.json": "2f7b0adf4fb469770bb1490e3e35df87b1dc578246c5e7e6fc76ecf33213a397",
+        "tokenizer.json": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+        "tokenizer.model": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+        "tokenizer_config.json": "0d95398b39395e5cfb290683a78f3fb0551223c672d8b033333c1a5307473760"
+      }
+    }
+  },
   "models": [
+    {
+      "id": "sd15-controlnet-canny",
+      "name": "SD 1.5 · ControlNet Canny",
+      "role": "control",
+      "variant": "1.1 · F16",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "sd15-controlnet-canny",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "sd15-canny",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/lllyasviel/control_v11p_sd15_canny",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "sd_v1.5_f16.ckpt",
+          "size": 1721266176,
+          "sha256": "bf867591702e4c5d86cb126a3601d7e494180cce956b8dfaf90e5093d2e7c0f6",
+          "url": "https://static.libnnc.org/sd_v1.5_f16.ckpt"
+        },
+        {
+          "path": "clip_vit_l14_f16.ckpt",
+          "size": 246517760,
+          "sha256": "809bfd12c8d4b3d79c14e850b99130a70854f6fd8dedcacdf429417c02fa3007",
+          "url": "https://static.libnnc.org/clip_vit_l14_f16.ckpt"
+        },
+        {
+          "path": "vae_ft_mse_840000_f16.ckpt",
+          "size": 167538688,
+          "sha256": "3b35514e11dd2b913e0579089babc1dfbd36589a77044c2e9b8065187e2f4154",
+          "url": "https://static.libnnc.org/vae_ft_mse_840000_f16.ckpt"
+        },
+        {
+          "path": "controlnet_canny_1.x_v1.1_f16.ckpt",
+          "size": 723558400,
+          "sha256": "23a4d6415626e1ee6ae674e2ecf3f116b560f1b7f4fa9f71e78e010c153c2b5c",
+          "url": "https://static.libnnc.org/controlnet_canny_1.x_v1.1_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 6442450944,
+      "architecture": "sd15-controlnet-canny",
+      "description": {
+        "de": "Wandelt Bilder und ganze Videos im Arbeitsbereich um und behält die Umrisse der Vorlage (Stable Diffusion 1.5).",
+        "en": "Reworks images and whole video clips in the workspace and keeps the outlines of the source (Stable Diffusion 1.5)."
+      }
+    },
+    {
+      "id": "sd15-controlnet-tile",
+      "name": "SD 1.5 · ControlNet Tile",
+      "role": "control",
+      "variant": "1.1 · F16",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "sd15-controlnet-tile",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "sd15-tile",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/lllyasviel/control_v11f1e_sd15_tile",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "sd_v1.5_f16.ckpt",
+          "size": 1721266176,
+          "sha256": "bf867591702e4c5d86cb126a3601d7e494180cce956b8dfaf90e5093d2e7c0f6",
+          "url": "https://static.libnnc.org/sd_v1.5_f16.ckpt"
+        },
+        {
+          "path": "clip_vit_l14_f16.ckpt",
+          "size": 246517760,
+          "sha256": "809bfd12c8d4b3d79c14e850b99130a70854f6fd8dedcacdf429417c02fa3007",
+          "url": "https://static.libnnc.org/clip_vit_l14_f16.ckpt"
+        },
+        {
+          "path": "vae_ft_mse_840000_f16.ckpt",
+          "size": 167538688,
+          "sha256": "3b35514e11dd2b913e0579089babc1dfbd36589a77044c2e9b8065187e2f4154",
+          "url": "https://static.libnnc.org/vae_ft_mse_840000_f16.ckpt"
+        },
+        {
+          "path": "controlnet_tile_1.x_v1.1_f16.ckpt",
+          "size": 723558400,
+          "sha256": "e8af246b048b0b9a77ac934fb0a16f7875e3290adb587331658d5ff93bc4bf1e",
+          "url": "https://static.libnnc.org/controlnet_tile_1.x_v1.1_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 6442450944,
+      "architecture": "sd15-controlnet-tile",
+      "description": {
+        "de": "Überarbeitet Bilder und Videos im Arbeitsbereich, zeichnet Feinheiten nach und behält den Aufbau (Stable Diffusion 1.5).",
+        "en": "Reworks images and videos in the workspace, redraws fine details and keeps the layout (Stable Diffusion 1.5)."
+      }
+    },
+    {
+      "id": "sd15-controlnet-ip2p",
+      "name": "SD 1.5 · ControlNet Instruct Pix2Pix",
+      "role": "control",
+      "variant": "1.1 · F16",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "sd15-controlnet-ip2p",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "sd15-ip2p",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/lllyasviel/control_v11e_sd15_ip2p",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "sd_v1.5_f16.ckpt",
+          "size": 1721266176,
+          "sha256": "bf867591702e4c5d86cb126a3601d7e494180cce956b8dfaf90e5093d2e7c0f6",
+          "url": "https://static.libnnc.org/sd_v1.5_f16.ckpt"
+        },
+        {
+          "path": "clip_vit_l14_f16.ckpt",
+          "size": 246517760,
+          "sha256": "809bfd12c8d4b3d79c14e850b99130a70854f6fd8dedcacdf429417c02fa3007",
+          "url": "https://static.libnnc.org/clip_vit_l14_f16.ckpt"
+        },
+        {
+          "path": "vae_ft_mse_840000_f16.ckpt",
+          "size": 167538688,
+          "sha256": "3b35514e11dd2b913e0579089babc1dfbd36589a77044c2e9b8065187e2f4154",
+          "url": "https://static.libnnc.org/vae_ft_mse_840000_f16.ckpt"
+        },
+        {
+          "path": "controlnet_ip2p_1.x_v1.1_f16.ckpt",
+          "size": 723558400,
+          "sha256": "ed73edd4b9a742620456f40240e8ecf7b5aa7f87a464ab46cf933c79b2d36ff0",
+          "url": "https://static.libnnc.org/controlnet_ip2p_1.x_v1.1_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 6442450944,
+      "architecture": "sd15-controlnet-ip2p",
+      "description": {
+        "de": "Ändert Bilder und Videos nach einem Satz wie „mach daraus Winter“ (Stable Diffusion 1.5).",
+        "en": "Changes images and videos from a sentence such as “make it winter” (Stable Diffusion 1.5)."
+      }
+    },
+    {
+      "id": "sd15-controlnet-depth",
+      "name": "SD 1.5 · ControlNet Depth",
+      "role": "control",
+      "variant": "1.1 · F16",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "sd15-controlnet-depth",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "sd15-depth",
+        "name": "CreativeML OpenRAIL-M + Depth Anything V2 · CC BY-NC 4.0",
+        "url": "https://huggingface.co/lllyasviel/control_v11f1p_sd15_depth",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "Depth Anything V2 (CC BY-NC 4.0)",
+            "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Large"
+          }
+        ],
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "sd_v1.5_f16.ckpt",
+          "size": 1721266176,
+          "sha256": "bf867591702e4c5d86cb126a3601d7e494180cce956b8dfaf90e5093d2e7c0f6",
+          "url": "https://static.libnnc.org/sd_v1.5_f16.ckpt"
+        },
+        {
+          "path": "clip_vit_l14_f16.ckpt",
+          "size": 246517760,
+          "sha256": "809bfd12c8d4b3d79c14e850b99130a70854f6fd8dedcacdf429417c02fa3007",
+          "url": "https://static.libnnc.org/clip_vit_l14_f16.ckpt"
+        },
+        {
+          "path": "vae_ft_mse_840000_f16.ckpt",
+          "size": 167538688,
+          "sha256": "3b35514e11dd2b913e0579089babc1dfbd36589a77044c2e9b8065187e2f4154",
+          "url": "https://static.libnnc.org/vae_ft_mse_840000_f16.ckpt"
+        },
+        {
+          "path": "depth_anything_v2.0_f16.ckpt",
+          "size": 669720576,
+          "sha256": "6570605f408208f666268cbae81cc20f3d12aaa2224c271019daeac85b37a33b",
+          "url": "https://static.libnnc.org/depth_anything_v2.0_f16.ckpt"
+        },
+        {
+          "path": "controlnet_depth_1.x_v1.1_f16.ckpt",
+          "size": 723558400,
+          "sha256": "4bc2a430b78bff34ee6e6a042f564c10d07e36f98371a095383438299164b9ad",
+          "url": "https://static.libnnc.org/controlnet_depth_1.x_v1.1_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 7516192768,
+      "architecture": "sd15-controlnet-depth",
+      "description": {
+        "de": "Wandelt Bilder und Videos um und behält, was vorn und was hinten liegt (Stable Diffusion 1.5, mit Depth Anything V2 Large). Nur nichtkommerziell.",
+        "en": "Reworks images and videos and keeps what is near and what is far (Stable Diffusion 1.5, with Depth Anything V2 Large). Noncommercial only."
+      }
+    },
+    {
+      "id": "sd15-controlnet-openpose",
+      "name": "SD 1.5 · ControlNet OpenPose",
+      "role": "control",
+      "variant": "1.1 · F16",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "sd15-controlnet-openpose",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "sd15-openpose",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/lllyasviel/control_v11p_sd15_openpose",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "sd_v1.5_f16.ckpt",
+          "size": 1721266176,
+          "sha256": "bf867591702e4c5d86cb126a3601d7e494180cce956b8dfaf90e5093d2e7c0f6",
+          "url": "https://static.libnnc.org/sd_v1.5_f16.ckpt"
+        },
+        {
+          "path": "clip_vit_l14_f16.ckpt",
+          "size": 246517760,
+          "sha256": "809bfd12c8d4b3d79c14e850b99130a70854f6fd8dedcacdf429417c02fa3007",
+          "url": "https://static.libnnc.org/clip_vit_l14_f16.ckpt"
+        },
+        {
+          "path": "vae_ft_mse_840000_f16.ckpt",
+          "size": 167538688,
+          "sha256": "3b35514e11dd2b913e0579089babc1dfbd36589a77044c2e9b8065187e2f4154",
+          "url": "https://static.libnnc.org/vae_ft_mse_840000_f16.ckpt"
+        },
+        {
+          "path": "controlnet_openpose_1.x_v1.1_f16.ckpt",
+          "size": 723558400,
+          "sha256": "3b4e1e25aeed4c942c50219b1554ffa69aa6e1c52bfae9489a12b1905f78147e",
+          "url": "https://static.libnnc.org/controlnet_openpose_1.x_v1.1_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 6442450944,
+      "architecture": "sd15-controlnet-openpose",
+      "description": {
+        "de": "Wandelt Bilder und Videos um und behält die Körperhaltung. Erkennt sie selbst oder nimmt eine Strichfigur als Vorlage (Stable Diffusion 1.5).",
+        "en": "Reworks images and videos and keeps the body pose. Finds it itself or takes a stick figure as a guide (Stable Diffusion 1.5)."
+      }
+    },
+    {
+      "id": "sd15-controlnet-lineart",
+      "name": "SD 1.5 · ControlNet Lineart",
+      "role": "control",
+      "variant": "1.1 · F16",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "sd15-controlnet-lineart",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "sd15-lineart",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/lllyasviel/control_v11p_sd15_lineart",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "sd_v1.5_f16.ckpt",
+          "size": 1721266176,
+          "sha256": "bf867591702e4c5d86cb126a3601d7e494180cce956b8dfaf90e5093d2e7c0f6",
+          "url": "https://static.libnnc.org/sd_v1.5_f16.ckpt"
+        },
+        {
+          "path": "clip_vit_l14_f16.ckpt",
+          "size": 246517760,
+          "sha256": "809bfd12c8d4b3d79c14e850b99130a70854f6fd8dedcacdf429417c02fa3007",
+          "url": "https://static.libnnc.org/clip_vit_l14_f16.ckpt"
+        },
+        {
+          "path": "vae_ft_mse_840000_f16.ckpt",
+          "size": 167538688,
+          "sha256": "3b35514e11dd2b913e0579089babc1dfbd36589a77044c2e9b8065187e2f4154",
+          "url": "https://static.libnnc.org/vae_ft_mse_840000_f16.ckpt"
+        },
+        {
+          "path": "controlnet_lineart_1.x_v1.1_f16.ckpt",
+          "size": 723558400,
+          "sha256": "51b7216e4c2482fa8c04448199b82796be2de694ad3a6c87b614fca258eaf82e",
+          "url": "https://static.libnnc.org/controlnet_lineart_1.x_v1.1_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 6442450944,
+      "architecture": "sd15-controlnet-lineart",
+      "description": {
+        "de": "Macht aus Linien ein Bild oder Video: aus einer eigenen Zeichnung oder den Konturen einer Vorlage (Stable Diffusion 1.5).",
+        "en": "Turns lines into an image or video: from your own drawing or the outlines of a source (Stable Diffusion 1.5)."
+      }
+    },
+    {
+      "id": "seedvr2-3b",
+      "name": "SeedVR2 3B",
+      "role": "image",
+      "variant": "Q6P",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "seedvr2-3b",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "seedvr2-3b",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "seedvr2_3b_q6p.ckpt",
+          "size": 3999281152,
+          "sha256": "160a5daefec6292b50e41a8dd74e0c91702f5571f4f5e43f51c58eb01718e0ea",
+          "url": "https://static.libnnc.org/seedvr2_3b_q6p.ckpt"
+        },
+        {
+          "path": "seedvr2_vae_f16.ckpt",
+          "size": 502513664,
+          "sha256": "af2a4a8eeae04372667ba4d6f6dd1337af0b3685d0e335dfc5abf71374a24234",
+          "url": "https://static.libnnc.org/seedvr2_vae_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 10737418240,
+      "architecture": "seedvr2-3b",
+      "description": {
+        "en": "Brings back details in images and videos, in a single pass. Mac with Apple silicon only.",
+        "de": "Holt Details in Bildern und Videos zurück, in einem einzigen Durchgang. Nur für Macs mit Apple-Chip."
+      },
+      "workspace_profile": "seedvr2-3b"
+    },
+    {
+      "id": "minimax-h3-ref2va",
+      "name": "MiniMax H3 Ref2VA",
+      "role": "video",
+      "variant": "I4X",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "minimax-h3-ref2va",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "minimax-h3-ref2va",
+        "name": "MiniMax H3 Community License",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "minimax_h3_ref2va_i4x.ckpt",
+          "size": 25941047296,
+          "sha256": "171c6b724fa14fb6643c5ba6ed0e0369ea6575e3c5f864240cf5c83b06962239",
+          "url": "https://static.libnnc.org/minimax_h3_ref2va_i4x.ckpt"
+        },
+        {
+          "path": "qwen_3_vl_32b_50_i8x.ckpt",
+          "size": 26547669248,
+          "sha256": "8254699efb8009cc53fcdd6c95ae77eda66002e68d6da10a5f5054c760053527",
+          "url": "https://static.libnnc.org/qwen_3_vl_32b_50_i8x.ckpt"
+        },
+        {
+          "path": "minimax_h3_vae_f16.ckpt",
+          "size": 5511926272,
+          "sha256": "d77c20bb0e092eb25e11d7b711f87293217350f129fa49010e9ee309f83ad14d",
+          "url": "https://static.libnnc.org/minimax_h3_vae_f16.ckpt"
+        }
+      ],
+      "memory_bytes": 68719476736,
+      "architecture": "minimax-h3-ref2va",
+      "description": {
+        "en": "Makes a video in several parts that follow a movement or a sound you provide. Needs a lot of memory. Mac with Apple silicon only.",
+        "de": "Macht ein Video in mehreren Abschnitten, das einer vorgegebenen Bewegung oder einem Ton folgt. Braucht viel Speicher. Nur für Macs mit Apple-Chip."
+      },
+      "workspace_profile": "minimax-h3-ref2va",
+      "draw_spec": {
+        "name": "MiniMax H3 [ref2va] (4-bit S)",
+        "version": "minimax_h3",
+        "autoencoder": "minimax_h3_vae_f16.ckpt",
+        "prefix": "",
+        "modifier": "ref2va",
+        "default_scale": 12,
+        "file": "minimax_h3_ref2va_i4x.ckpt",
+        "upcast_attention": false,
+        "text_encoder": "qwen_3_vl_32b_50_i8x.ckpt",
+        "high_precision_autoencoder": false,
+        "objective": {
+          "u": {
+            "condition_scale": 1000
+          }
+        },
+        "frames_per_second": 24,
+        "copyright": "© 2026 MiniMax. All Rights Reserved.",
+        "hugging_face_link": "MiniMaxAI/MiniMax-H3"
+      }
+    },
+    {
+      "id": "ace-step-1.5-turbo",
+      "name": "ACE-Step 1.5 Turbo",
+      "role": "singing",
+      "variant": "FP16 · ONNX",
+      "architecture": "ace-step-1.5",
+      "format": "onnx",
+      "backend": "acestep",
+      "root": "models",
+      "path": "ace-step-1.5-turbo",
+      "bundle": "optional",
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "ace-step-1.5-turbo",
+        "name": "Apache-2.0 · MIT",
+        "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "text_encoder_q4.onnx",
+          "size": 4280307,
+          "sha256": "b142690fec0a1deaeb58af5d01ee1c934c346f9f2d0b12ad4f64f373659beb76",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/text_encoder_q4.onnx"
+        },
+        {
+          "path": "text_encoder_q4.onnx.data",
+          "size": 1684127744,
+          "sha256": "053ba2207ec10084ccbff980e825a1c18aadf032ca046c55efb25193ad197281",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/text_encoder_q4.onnx.data"
+        },
+        {
+          "path": "text_embed_tokens.onnx",
+          "size": 1952,
+          "sha256": "86bc60f06132d3774ae676bb293eede6cf5ffd3fcac6b25f31d8264465961b4c",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/text_embed_tokens.onnx"
+        },
+        {
+          "path": "text_embed_tokens.onnx.data",
+          "size": 621236224,
+          "sha256": "c7a027c062fb61cd505e046bc832345be155e1eb2fab629675cebe7973646c85",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/text_embed_tokens.onnx.data"
+        },
+        {
+          "path": "condition_encoder.onnx",
+          "size": 807778,
+          "sha256": "7792695d7422bbbeb036eb17803c9e1be19b0fc1c8a00f321e056b8599f2902c",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/condition_encoder.onnx"
+        },
+        {
+          "path": "condition_encoder.onnx.data",
+          "size": 2433449984,
+          "sha256": "d65a159200ef245d4c6def66d6d80e15772cf4b53274850ac18c3e0f5fe5ea78",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/condition_encoder.onnx.data"
+        },
+        {
+          "path": "dit_decoder_fp16_v2.onnx",
+          "size": 6092470,
+          "sha256": "c830a5671a79cfe0e3bb06af0ec20b5ee7b679b7e16a4644a3e9a3204f5047de",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/dit_decoder_fp16_v2.onnx"
+        },
+        {
+          "path": "dit_decoder_fp16_v2.onnx.data",
+          "size": 3150905344,
+          "sha256": "297fdafc530a25707d64ddfab60c7290802399333cd2f996de5e89d5d849533c",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/dit_decoder_fp16_v2.onnx.data"
+        },
+        {
+          "path": "vae_decoder.onnx",
+          "size": 69627,
+          "sha256": "b22fa59dd90bd623917dda0dc642dd908017884694636d74d0690f5ce23788ee",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/vae_decoder.onnx"
+        },
+        {
+          "path": "vae_decoder.onnx.data",
+          "size": 337641472,
+          "sha256": "77dfc7838c944aa444703660994d38ff325c20693f9c46183a7e25ec2bb2c46b",
+          "url": "https://huggingface.co/shreyask/ACE-Step-v1.5-ONNX/resolve/bdabfb5684fd70fcc76f98cbb51bb9ebc47ee342/onnx/vae_decoder.onnx.data"
+        },
+        {
+          "path": "tokenizer.json",
+          "size": 11423705,
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+          "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/tokenizer.json"
+        },
+        {
+          "path": "silence.zip",
+          "size": 3841215,
+          "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b",
+          "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/silence_latent.pt"
+        }
+      ],
+      "memory_bytes": 17179869184,
+      "description": {
+        "en": "Generate stereo music or singing directly from lyrics and a description. German and English. Experimental.",
+        "de": "Stereomusik oder Gesang direkt aus Text und Beschreibung erzeugen. Deutsch und Englisch. Experimentell."
+      },
+      "retired": true
+    },
+    {
+      "id": "wav2lip-96",
+      "name": "Wav2Lip",
+      "role": "video",
+      "variant": "96 · ONNX",
+      "architecture": "wav2lip-96",
+      "format": "onnx",
+      "backend": "wav2lip",
+      "root": "models",
+      "path": "wav2lip-96",
+      "bundle": "optional",
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "wav2lip-96",
+        "name": "Wav2Lip · Non-commercial research",
+        "url": "https://github.com/Rudrabha/Wav2Lip#disclaimer",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "wav2lip_96.onnx",
+          "size": 145175489,
+          "sha256": "96fd047e18094c91298c3843699f0b2e7473bd431231ce92ae316c7b8e36746c",
+          "url": "https://huggingface.co/facefusion/models-3.0.0/resolve/728b9659bd9691bf32cbf7f61af478d94b7ba81e/wav2lip_96.onnx"
+        }
+      ],
+      "memory_bytes": 2147483648,
+      "description": {
+        "en": "Synchronize a face with speech in your clip. Use only with permission for noncommercial research.",
+        "de": "Ein Gesicht mit der Tonspur des Clips synchronisieren. Nur mit Erlaubnis für nichtkommerzielle Forschung."
+      }
+    },
+    {
+      "id": "diffsinger-toki-1.5",
+      "name": "Hinase Toki 1.5",
+      "role": "singing",
+      "variant": "DiffSinger · JA",
+      "format": "onnx",
+      "backend": "diffsinger",
+      "root": "models",
+      "path": "diffsinger-toki-1.5",
+      "bundle": "optional",
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "source": {
+        "repo": "HinaseToki/toki-1.5",
+        "revision": "88342e3366ea926b0d9a6645e38fb23491d74e9a"
+      },
+      "license": {
+        "id": "diffsinger-toki-1.5",
+        "name": "CC BY-NC-SA 4.0",
+        "url": "https://huggingface.co/HinaseToki/toki-1.5",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "acoustic.onnx",
+          "size": 286041522,
+          "sha256": "b10db68639f4f1bb5176e6a8187a9b908f9cc6e0704494e3b45c1d191d720ece",
+          "url": "https://huggingface.co/HinaseToki/toki-1.5/resolve/88342e3366ea926b0d9a6645e38fb23491d74e9a/acoustic/toki_jadur1x_acoustic.self_ja_1.onnx"
+        },
+        {
+          "path": "vocoder.onnx",
+          "size": 56619116,
+          "sha256": "2a998c88f3c6c22dde9f6f9b6e562a0131e4af526ad03f0c2fc29865faeca4c2",
+          "url": "https://huggingface.co/HinaseToki/toki-1.5/resolve/88342e3366ea926b0d9a6645e38fb23491d74e9a/vocoder/vocoder.onnx"
+        }
+      ],
+      "memory_bytes": 2147483648,
+      "architecture": "diffsinger-toki",
+      "description": {
+        "de": "Japanische Gesangsstimme von Hinase Toki, mit allen nötigen Teilen. Nur nichtkommerziell, Namensnennung und Weitergabe unter gleichen Bedingungen.",
+        "en": "Japanese singing voice by Hinase Toki, with all the parts it needs. Noncommercial, attribution and share-alike."
+      }
+    },
+    {
+      "id": "flux-1-schnell-drawthings",
+      "workspace_profile": "flux1-schnell",
+      "name": "FLUX.1 Schnell",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "flux-1-schnell-drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "flux-1-schnell-drawthings",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "flux_1_schnell_q8p.ckpt",
+          "size": 12310405120,
+          "sha256": "26a38212290a928aad21d4d9a6e534cca6c06ddb7ce0a926ac31533500e39f64",
+          "url": "https://static.libnnc.org/flux_1_schnell_q8p.ckpt"
+        },
+        {
+          "path": "t5_xxl_encoder_q6p.ckpt",
+          "size": 3884990464,
+          "sha256": "8f8fa0acc618df6f225122b3d03b6f60034490d9f9fd3b8799e7faa3e08943b7",
+          "url": "https://static.libnnc.org/t5_xxl_encoder_q6p.ckpt"
+        },
+        {
+          "path": "clip_vit_l14_f16.ckpt",
+          "size": 246517760,
+          "sha256": "809bfd12c8d4b3d79c14e850b99130a70854f6fd8dedcacdf429417c02fa3007",
+          "url": "https://static.libnnc.org/clip_vit_l14_f16.ckpt"
+        },
+        {
+          "path": "flux_1_vae_f16.ckpt",
+          "size": 167870464,
+          "sha256": "453d09645419d1ffc2f641e4a4c6ccf75f69c7215938a285e474ece3762fe293",
+          "url": "https://static.libnnc.org/flux_1_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental four-step image generation in the workspace.",
+        "de": "Experimentelle Bilderzeugung in vier Schritten im Arbeitsbereich."
+      },
+      "memory_bytes": 23622320128,
+      "architecture": "flux1-schnell",
+      "variant": "Q8P"
+    },
+    {
+      "id": "wan-2.1-t2v-1.3b",
+      "name": "Wan 2.1 T2V 1.3B",
+      "role": "video",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "wan-2.1-t2v-1.3b",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "wan-2.1-t2v-1.3b",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "wan_v2.1_1.3b_480p_q8p.ckpt",
+          "size": 1526534144,
+          "sha256": "2aa588d0c001d190e8a3a6b176835e89c97800479b8fe5d1837fe4514f9bf805",
+          "url": "https://static.libnnc.org/wan_v2.1_1.3b_480p_q8p.ckpt"
+        },
+        {
+          "path": "umt5_xxl_encoder_q8p.ckpt",
+          "size": 6883270656,
+          "sha256": "72ef62d22c09a3b764ac9e6fe0100f4029619fb3ff8ccec3432e509487b29831",
+          "url": "https://static.libnnc.org/umt5_xxl_encoder_q8p.ckpt"
+        },
+        {
+          "path": "wan_v2.1_video_vae_f16.ckpt",
+          "size": 254189568,
+          "sha256": "4c518b128b3c1f2ea164aa46269d8875b4be3661d1fc0fba2709d03fa94e418b",
+          "url": "https://static.libnnc.org/wan_v2.1_video_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental video from text. No starting frame.",
+        "de": "Experimentelle Videogenerierung aus Text ohne Startbild."
+      },
+      "memory_bytes": 15032385536,
+      "architecture": "wan21-t2v",
+      "workspace_profile": "wan21-t2v",
+      "variant": "Q8P"
+    },
+    {
+      "id": "spleeter-2stems",
+      "name": "Spleeter · 2 stems",
+      "role": "music",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "spleeter-2stems",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "spleeter-2stems",
+        "name": "MIT",
+        "url": "https://github.com/deezer/spleeter",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "vocals.onnx",
+          "size": 39318336,
+          "sha256": "bdc16ab6bf6117ddd4842c19e80e40e2be188fc555295064d424616b0224ac97",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/7001ba316a615cacddb3f9ef3ec416661a277e26/vocals.onnx"
+        },
+        {
+          "path": "accompaniment.onnx",
+          "size": 39318343,
+          "sha256": "671ace17acd3720674a2bc14de32ac6292453dec20d9eb0ba4255d4ad8e3d8c0",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/7001ba316a615cacddb3f9ef3ec416661a277e26/accompaniment.onnx"
+        }
+      ],
+      "description": {
+        "en": "Separate vocals and accompaniment in the workspace.",
+        "de": "Gesang und Begleitung im Arbeitsbereich lokal trennen."
+      },
+      "memory_bytes": 2147483648,
+      "architecture": "Spleeter"
+    },
+    {
+      "id": "flux2-klein-4b-mlx",
+      "name": "FLUX.2 Klein 4B",
+      "role": "image",
+      "format": "mlx",
+      "backend": "mlx",
+      "variant": "BF16 · MLX",
+      "root": "models",
+      "path": "flux2-klein-4b-mlx",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "source": {
+        "repo": "black-forest-labs/FLUX.2-klein-4B",
+        "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294"
+      },
+      "workspace_profile": "flux2-klein-4b-mlx",
+      "memory_bytes": 21474836480,
+      "license": {
+        "id": "flux2-klein-4b-mlx",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/tree/e7b7dc27f91deacad38e78976d1f2b499d76a294",
+        "requires_acceptance": true
+      },
+      "description": {
+        "en": "Experimental. Edits images and clips from a source; the model stays loaded for the whole clip.",
+        "de": "Experimentell. Bearbeitet Bilder und Clips nach einer Vorlage; das Modell bleibt für den ganzen Clip geladen."
+      },
+      "files": [
+        {
+          "path": "text_encoder/config.json",
+          "size": 1536,
+          "sha256": "214b4c29a0d975e9fddf9994a5673f22cb2c4c5750352f9227c2c3251ebeab40",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/text_encoder/config.json"
+        },
+        {
+          "path": "text_encoder/generation_config.json",
+          "size": 214,
+          "sha256": "4347b1aeed2b2b78bc059920a0b7f5fec71482e1344952b76d7665d638d71f13",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/text_encoder/generation_config.json"
+        },
+        {
+          "path": "text_encoder/model-00001-of-00002.safetensors",
+          "size": 4967215360,
+          "sha256": "8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/text_encoder/model-00001-of-00002.safetensors"
+        },
+        {
+          "path": "text_encoder/model-00002-of-00002.safetensors",
+          "size": 3077766632,
+          "sha256": "82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/text_encoder/model-00002-of-00002.safetensors"
+        },
+        {
+          "path": "text_encoder/model.safetensors.index.json",
+          "size": 32855,
+          "sha256": "06b3d5319b6d76d1a4a2433419180016cfd54ed62d086a5e6567a809f8c82634",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/text_encoder/model.safetensors.index.json"
+        },
+        {
+          "path": "tokenizer/added_tokens.json",
+          "size": 707,
+          "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/tokenizer/added_tokens.json"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "size": 4168,
+          "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/tokenizer/chat_template.jinja"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "size": 1671853,
+          "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/tokenizer/merges.txt"
+        },
+        {
+          "path": "tokenizer/special_tokens_map.json",
+          "size": 613,
+          "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/tokenizer/special_tokens_map.json"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "size": 11422654,
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/tokenizer/tokenizer.json"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "size": 5404,
+          "sha256": "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/tokenizer/tokenizer_config.json"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "size": 2776833,
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/tokenizer/vocab.json"
+        },
+        {
+          "path": "transformer/config.json",
+          "size": 541,
+          "sha256": "09733c74a3da6d17dd0a0472a091a8950c7c6935889c32c16cc800ede05029de",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/transformer/config.json"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model.safetensors",
+          "size": 7751109744,
+          "sha256": "9f29f9edcfdae452a653ffb51a534ca4decd389952c225724ff3b94042612a6e",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/transformer/diffusion_pytorch_model.safetensors"
+        },
+        {
+          "path": "vae/config.json",
+          "size": 821,
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "size": 168120878,
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "flux2-klein-base-4b-mlx",
+      "name": "FLUX.2 Klein Base 4B",
+      "role": "image",
+      "format": "mlx",
+      "backend": "mlx",
+      "variant": "BF16 · MLX",
+      "root": "models",
+      "path": "flux2-klein-base-4b-mlx",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "source": {
+        "repo": "black-forest-labs/FLUX.2-klein-base-4B",
+        "revision": "a3b4f4849157f664bdbc776fd7453c2783562f4d"
+      },
+      "workspace_profile": "flux2-klein-base-4b-mlx",
+      "memory_bytes": 21474836480,
+      "license": {
+        "id": "flux2-klein-base-4b-mlx",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/tree/a3b4f4849157f664bdbc776fd7453c2783562f4d",
+        "requires_acceptance": true
+      },
+      "description": {
+        "en": "Experimental. Edits images and clips from a source; the model stays loaded for the whole clip.",
+        "de": "Experimentell. Bearbeitet Bilder und Clips nach einer Vorlage; das Modell bleibt für den ganzen Clip geladen."
+      },
+      "files": [
+        {
+          "path": "text_encoder/config.json",
+          "size": 1536,
+          "sha256": "214b4c29a0d975e9fddf9994a5673f22cb2c4c5750352f9227c2c3251ebeab40",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/text_encoder/config.json"
+        },
+        {
+          "path": "text_encoder/generation_config.json",
+          "size": 214,
+          "sha256": "4347b1aeed2b2b78bc059920a0b7f5fec71482e1344952b76d7665d638d71f13",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/text_encoder/generation_config.json"
+        },
+        {
+          "path": "text_encoder/model-00001-of-00002.safetensors",
+          "size": 4967215360,
+          "sha256": "8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/text_encoder/model-00001-of-00002.safetensors"
+        },
+        {
+          "path": "text_encoder/model-00002-of-00002.safetensors",
+          "size": 3077766632,
+          "sha256": "82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/text_encoder/model-00002-of-00002.safetensors"
+        },
+        {
+          "path": "text_encoder/model.safetensors.index.json",
+          "size": 32855,
+          "sha256": "06b3d5319b6d76d1a4a2433419180016cfd54ed62d086a5e6567a809f8c82634",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/text_encoder/model.safetensors.index.json"
+        },
+        {
+          "path": "tokenizer/added_tokens.json",
+          "size": 707,
+          "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/tokenizer/added_tokens.json"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "size": 4168,
+          "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/tokenizer/chat_template.jinja"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "size": 1671853,
+          "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/tokenizer/merges.txt"
+        },
+        {
+          "path": "tokenizer/special_tokens_map.json",
+          "size": 613,
+          "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/tokenizer/special_tokens_map.json"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "size": 11422654,
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/tokenizer/tokenizer.json"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "size": 5404,
+          "sha256": "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/tokenizer/tokenizer_config.json"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "size": 2776833,
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/tokenizer/vocab.json"
+        },
+        {
+          "path": "transformer/config.json",
+          "size": 531,
+          "sha256": "c8a88c1433f24e52c01f46766c9f519e76d91d1c00bfb43fe0db2e4ed3c84d70",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/transformer/config.json"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model.safetensors",
+          "size": 7751109744,
+          "sha256": "e109674697ffa1a3983126e32512f5428a9442bd8df59f9c95566ee90a473bb6",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/transformer/diffusion_pytorch_model.safetensors"
+        },
+        {
+          "path": "vae/config.json",
+          "size": 821,
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/vae/config.json"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "size": 168120878,
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/vae/diffusion_pytorch_model.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "flux-2-klein-4b-q8p-drawthings",
+      "name": "FLUX.2 Klein 4B",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "flux-2-klein-4b-q8p-drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "flux-2-klein-4b-q8p-drawthings",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "flux_2_klein_4b_q8p.ckpt",
+          "size": 4039196672,
+          "sha256": "430ba0f94ee0851a7f95c1383527f931afa6219898a51c5aa8e37979e9e4c86a",
+          "url": "https://static.libnnc.org/flux_2_klein_4b_q8p.ckpt"
+        },
+        {
+          "path": "qwen_3_4b_q8p.ckpt",
+          "size": 4535328768,
+          "sha256": "a24e3f832917aafe7f6186e6dfb96ab19a4a0729cdf60a875b5da20024333350",
+          "url": "https://static.libnnc.org/qwen_3_4b_q8p.ckpt"
+        },
+        {
+          "path": "flux_2_vae_f16.ckpt",
+          "size": 168534016,
+          "sha256": "48369d4b1495aec3df0579591f4bf9c199a73cc288130df2359c4a173c5ae864",
+          "url": "https://huggingface.co/drawthingsai/MOSS-Image-SFT/resolve/55d7bdb21604cba9ff35795b6b0e163f0d51802a/flux_2_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental. Generate or edit an image in the workspace. All parts it needs are included.",
+        "de": "Experimentell. Bilder im Arbeitsbereich erstellen oder bearbeiten. Alle nötigen Teile sind dabei."
+      },
+      "memory_bytes": 17179869184,
+      "variant": "Q8P",
+      "workspace_profile": "flux2-klein-4b"
+    },
+    {
+      "id": "flux-2-klein-4b-q6p-drawthings",
+      "name": "FLUX.2 Klein 4B",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "flux-2-klein-4b-q6p-drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "flux-2-klein-4b-q6p-drawthings",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "flux_2_klein_4b_q6p.ckpt",
+          "size": 3117088768,
+          "sha256": "ba42005a6d4e6c48430787db98ae8913aced4654682b59d0d0f1d9ccf820fe30",
+          "url": "https://static.libnnc.org/flux_2_klein_4b_q6p.ckpt"
+        },
+        {
+          "path": "qwen_3_4b_q8p.ckpt",
+          "size": 4535328768,
+          "sha256": "a24e3f832917aafe7f6186e6dfb96ab19a4a0729cdf60a875b5da20024333350",
+          "url": "https://static.libnnc.org/qwen_3_4b_q8p.ckpt"
+        },
+        {
+          "path": "flux_2_vae_f16.ckpt",
+          "size": 168534016,
+          "sha256": "48369d4b1495aec3df0579591f4bf9c199a73cc288130df2359c4a173c5ae864",
+          "url": "https://huggingface.co/drawthingsai/MOSS-Image-SFT/resolve/55d7bdb21604cba9ff35795b6b0e163f0d51802a/flux_2_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental. Generate or edit an image in the workspace. All parts it needs are included.",
+        "de": "Experimentell. Bilder im Arbeitsbereich erstellen oder bearbeiten. Alle nötigen Teile sind dabei."
+      },
+      "memory_bytes": 17179869184,
+      "variant": "Q6P",
+      "workspace_profile": "flux2-klein-4b"
+    },
+    {
+      "id": "flux-2-klein-4b-i8x-drawthings",
+      "name": "FLUX.2 Klein 4B",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "flux-2-klein-4b-i8x-drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "flux-2-klein-4b-i8x-drawthings",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "flux_2_klein_4b_i8x.ckpt",
+          "size": 3926003712,
+          "sha256": "19985019d78456d6de025a27f048ddc6aefd4e2e28e4ea1827126841932bb645",
+          "url": "https://static.libnnc.org/flux_2_klein_4b_i8x.ckpt"
+        },
+        {
+          "path": "qwen_3_4b_q8p.ckpt",
+          "size": 4535328768,
+          "sha256": "a24e3f832917aafe7f6186e6dfb96ab19a4a0729cdf60a875b5da20024333350",
+          "url": "https://static.libnnc.org/qwen_3_4b_q8p.ckpt"
+        },
+        {
+          "path": "flux_2_vae_f16.ckpt",
+          "size": 168534016,
+          "sha256": "48369d4b1495aec3df0579591f4bf9c199a73cc288130df2359c4a173c5ae864",
+          "url": "https://huggingface.co/drawthingsai/MOSS-Image-SFT/resolve/55d7bdb21604cba9ff35795b6b0e163f0d51802a/flux_2_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental. Generate or edit an image in the workspace. All parts it needs are included.",
+        "de": "Experimentell. Bilder im Arbeitsbereich erstellen oder bearbeiten. Alle nötigen Teile sind dabei."
+      },
+      "memory_bytes": 17179869184,
+      "variant": "I8X",
+      "workspace_profile": "flux2-klein-4b"
+    },
+    {
+      "id": "z-image-turbo-drawthings",
+      "workspace_profile": "z-image-turbo",
+      "name": "Z-Image Turbo · Q8P",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "z-image-turbo-drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "z-image-turbo-drawthings",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "z_image_turbo_1.0_q8p.ckpt",
+          "size": 6374330368,
+          "sha256": "fb2f636c4f310c092fd87b6c07aabb1f4549fd4d74b66b09a5d034c95da655e6",
+          "url": "https://static.libnnc.org/z_image_turbo_1.0_q8p.ckpt"
+        },
+        {
+          "path": "qwen_3_vl_4b_instruct_q8p.ckpt",
+          "size": 4535328768,
+          "sha256": "81bb4dfdeaa101a6948174ca827f7ebec0c8864f1f878f91231a7446ce96a9e2",
+          "url": "https://static.libnnc.org/qwen_3_vl_4b_instruct_q8p.ckpt"
+        },
+        {
+          "path": "flux_1_vae_f16.ckpt",
+          "size": 167870464,
+          "sha256": "453d09645419d1ffc2f641e4a4c6ccf75f69c7215938a285e474ece3762fe293",
+          "url": "https://static.libnnc.org/flux_1_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental. Can be chosen in the workspace once its files are checked. All parts it needs are included.",
+        "de": "Experimentell. Im Arbeitsbereich wählbar, sobald die Dateien geprüft sind. Alle nötigen Teile sind dabei."
+      },
+      "memory_bytes": 17179869184
+    },
+    {
+      "id": "z-image-turbo-q6p-drawthings",
+      "workspace_profile": "z-image-turbo",
+      "name": "Z-Image Turbo",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "z-image-turbo-q6p-drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "z-image-turbo-q6p-drawthings",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "z_image_turbo_1.0_q6p.ckpt",
+          "size": 4866932736,
+          "sha256": "252683bda4661be9c64d94e718c2a9c36a6217867464ca09d03db7013a45f20f",
+          "url": "https://static.libnnc.org/z_image_turbo_1.0_q6p.ckpt"
+        },
+        {
+          "path": "qwen_3_vl_4b_instruct_q8p.ckpt",
+          "size": 4535328768,
+          "sha256": "81bb4dfdeaa101a6948174ca827f7ebec0c8864f1f878f91231a7446ce96a9e2",
+          "url": "https://static.libnnc.org/qwen_3_vl_4b_instruct_q8p.ckpt"
+        },
+        {
+          "path": "flux_1_vae_f16.ckpt",
+          "size": 167870464,
+          "sha256": "453d09645419d1ffc2f641e4a4c6ccf75f69c7215938a285e474ece3762fe293",
+          "url": "https://static.libnnc.org/flux_1_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental. Can be chosen in the workspace once its files are checked. All parts it needs are included.",
+        "de": "Experimentell. Im Arbeitsbereich wählbar, sobald die Dateien geprüft sind. Alle nötigen Teile sind dabei."
+      },
+      "memory_bytes": 17179869184,
+      "variant": "Q6P"
+    },
+    {
+      "id": "z-image-turbo-i8x-drawthings",
+      "workspace_profile": "z-image-turbo",
+      "name": "Z-Image Turbo",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "z-image-turbo-i8x-drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "z-image-turbo-i8x-drawthings",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "z_image_turbo_1.0_i8x.ckpt",
+          "size": 6188580864,
+          "sha256": "1f12425e76cc525de20d8047aac681949d964c986c59dca8615b17ce7601ce29",
+          "url": "https://static.libnnc.org/z_image_turbo_1.0_i8x.ckpt"
+        },
+        {
+          "path": "qwen_3_vl_4b_instruct_q8p.ckpt",
+          "size": 4535328768,
+          "sha256": "81bb4dfdeaa101a6948174ca827f7ebec0c8864f1f878f91231a7446ce96a9e2",
+          "url": "https://static.libnnc.org/qwen_3_vl_4b_instruct_q8p.ckpt"
+        },
+        {
+          "path": "flux_1_vae_f16.ckpt",
+          "size": 167870464,
+          "sha256": "453d09645419d1ffc2f641e4a4c6ccf75f69c7215938a285e474ece3762fe293",
+          "url": "https://static.libnnc.org/flux_1_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Experimental. Can be chosen in the workspace once its files are checked. All parts it needs are included.",
+        "de": "Experimentell. Im Arbeitsbereich wählbar, sobald die Dateien geprüft sind. Alle nötigen Teile sind dabei."
+      },
+      "memory_bytes": 17179869184,
+      "variant": "I8X"
+    },
+    {
+      "id": "wan-2.2-ti2v-5b",
+      "name": "Wan 2.2 TI2V 5B",
+      "variant": "Q8P",
+      "role": "video",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "drawthings",
+      "bundle": "optional",
+      "requires": [
+        "engine:drawthings"
+      ],
+      "platforms": [
+        "macos-arm64"
+      ],
+      "license": {
+        "id": "wan-2.2-ti2v-5b",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "wan_v2.2_5b_ti2v_q8p.ckpt",
+          "size": 5392019456,
+          "sha256": "e01bc2a772e1a4c5bb577fb2a98a9070638c359ecaf2ac62e6a017f517b9ab9b",
+          "url": "https://static.libnnc.org/wan_v2.2_5b_ti2v_q8p.ckpt"
+        },
+        {
+          "path": "umt5_xxl_encoder_q8p.ckpt",
+          "size": 6883270656,
+          "sha256": "72ef62d22c09a3b764ac9e6fe0100f4029619fb3ff8ccec3432e509487b29831",
+          "url": "https://static.libnnc.org/umt5_xxl_encoder_q8p.ckpt"
+        },
+        {
+          "path": "wan_v2.2_video_vae_f16.ckpt",
+          "size": 1412681728,
+          "sha256": "5e4dc4638ff09ed3a0173f907a78d2dde90c56ef855070059b594dd0c7a75a1e",
+          "url": "https://static.libnnc.org/wan_v2.2_video_vae_f16.ckpt"
+        }
+      ],
+      "description": {
+        "en": "Video from a prompt or a first picture. All parts it needs are included.",
+        "de": "Video aus Text oder Startbild. Alle nötigen Teile sind dabei."
+      },
+      "memory_bytes": 17179869184
+    },
+    {
+      "id": "piper-thorsten",
+      "name": "Thorsten · Deutsch",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-thorsten",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-thorsten",
+        "name": "CC0 (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/thorsten/medium/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "vits-piper-de_DE-thorsten-medium.tar.bz2",
+          "size": 67214254,
+          "sha256": "50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2"
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV).",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV)."
+      },
+      "memory_bytes": 1073741824
+    },
+    {
+      "id": "piper-lessac",
+      "name": "Lessac · English",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-lessac",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-lessac",
+        "name": "Blizzard Challenge 2013, research only (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "Lessac dataset license",
+            "url": "https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html"
+          },
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ],
+        "restricted": true
+      },
+      "files": [
+        {
+          "path": "vits-piper-en_US-lessac-medium.tar.bz2",
+          "size": 67230653,
+          "sha256": "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV). Research only, no commercial use.",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV). Nur für Forschung, keine gewerbliche Nutzung."
+      },
+      "memory_bytes": 1073741824
+    },
+    {
+      "id": "piper-kerstin",
+      "name": "Kerstin · Deutsch",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-kerstin",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-kerstin",
+        "name": "CC0 (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/kerstin/low/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "vits-piper-de_DE-kerstin-low.tar.bz2",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-kerstin-low.tar.bz2",
+          "sha256": "4bfe121d5f690a3b87acecd7ae1e70b48f4589ce6ae9f45a1809e6eb19fad97b",
+          "size": 67107768
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV).",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV)."
+      },
+      "memory_bytes": 1073741824,
+      "architecture": "Piper VITS"
+    },
+    {
+      "id": "piper-siwis",
+      "name": "Siwis · Français",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-siwis",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-siwis",
+        "name": "CC BY 4.0 (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/fr/fr_FR/siwis/medium/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "vits-piper-fr_FR-siwis-medium.tar.bz2",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2",
+          "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b",
+          "size": 67207459
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV).",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV)."
+      },
+      "memory_bytes": 1073741824,
+      "architecture": "Piper VITS"
+    },
+    {
+      "id": "piper-paola",
+      "name": "Paola · Italiano",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-paola",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-paola",
+        "name": "CC0 (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/it/it_IT/paola/medium/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "vits-piper-it_IT-paola-medium.tar.bz2",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-it_IT-paola-medium.tar.bz2",
+          "sha256": "7541f75778afa164e44e34baaef63befad7698595df26a95ca944b63ef1a16b4",
+          "size": 67221173
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV).",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV)."
+      },
+      "memory_bytes": 1073741824,
+      "architecture": "Piper VITS"
+    },
+    {
+      "id": "piper-davefx",
+      "name": "Davefx · Español",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-davefx",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-davefx",
+        "name": "CC0 (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/es/es_ES/davefx/medium/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "vits-piper-es_ES-davefx-medium.tar.bz2",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2",
+          "sha256": "a3f6beb54a9cb893279f72978a22f807a4d9fc9c7848157b524d5cc7b7f58b22",
+          "size": 67184952
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV).",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV)."
+      },
+      "memory_bytes": 1073741824,
+      "architecture": "Piper VITS"
+    },
+    {
+      "id": "piper-pim",
+      "name": "Pim · Nederlands",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-pim",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-pim",
+        "name": "CC0 (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/nl/nl_NL/pim/medium/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "vits-piper-nl_NL-pim-medium.tar.bz2",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-nl_NL-pim-medium.tar.bz2",
+          "sha256": "e78ed301bf6fc66561a04c110754cd6928d772630a3b80b09a83f89410130171",
+          "size": 67240538
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV).",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV)."
+      },
+      "memory_bytes": 1073741824,
+      "architecture": "Piper VITS"
+    },
+    {
+      "id": "piper-faber",
+      "name": "Faber · Português",
+      "role": "tts",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "piper-faber",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "piper-faber",
+        "name": "CC0 (voice) · GPL-3.0 (eSpeak NG data)",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/pt/pt_BR/faber/medium/MODEL_CARD",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "eSpeak NG (GPL-3.0)",
+            "url": "https://github.com/espeak-ng/espeak-ng/blob/master/COPYING"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "vits-piper-pt_BR-faber-medium.tar.bz2",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2",
+          "sha256": "7add3f923ad6bc25ca8a192805fd1a64d1b3893e4611c4a9719545a825039a83",
+          "size": 67183065
+        }
+      ],
+      "description": {
+        "en": "Reads texts aloud on this computer and saves them as a sound file (WAV).",
+        "de": "Liest Texte auf diesem Computer vor und speichert sie als Tondatei (WAV)."
+      },
+      "memory_bytes": 1073741824,
+      "architecture": "Piper VITS"
+    },
+    {
+      "id": "speaker-turns",
+      "name": "Pyannote 3.0 + CAM++",
+      "role": "diarization",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "speaker-turns",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "speaker-turns",
+        "name": "MIT (pyannote segmentation) · Apache-2.0 (3D-Speaker)",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/blob/main/LICENSE",
+        "requires_acceptance": true,
+        "more": [
+          {
+            "name": "3D-Speaker (Apache-2.0)",
+            "url": "https://github.com/modelscope/3D-Speaker/blob/main/LICENSE"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "model.onnx",
+          "size": 5992913,
+          "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx"
+        },
+        {
+          "path": "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+          "size": 29596979,
+          "sha256": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+        }
+      ],
+      "description": {
+        "en": "Detect speaker changes in recordings locally.",
+        "de": "Sprecherwechsel in Aufnahmen lokal erkennen."
+      },
+      "memory_bytes": 1073741824
+    },
+    {
+      "id": "whisper-tiny-onnx",
+      "name": "Whisper Tiny · INT8",
+      "role": "asr",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "whisper-tiny-onnx",
+      "bundle": "optional",
+      "requires": [],
+      "platforms": [
+        "macos-arm64",
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "license": {
+        "id": "whisper-tiny-onnx",
+        "name": "MIT",
+        "url": "https://github.com/openai/whisper/blob/main/LICENSE",
+        "requires_acceptance": true
+      },
+      "files": [
+        {
+          "path": "tiny-decoder.int8.onnx",
+          "size": 89855401,
+          "sha256": "d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/65176e2deb88badc814a94058666cadccc29b61c/tiny-decoder.int8.onnx"
+        },
+        {
+          "path": "tiny-encoder.int8.onnx",
+          "size": 12937772,
+          "sha256": "d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/65176e2deb88badc814a94058666cadccc29b61c/tiny-encoder.int8.onnx"
+        },
+        {
+          "path": "tiny-tokens.txt",
+          "size": 816730,
+          "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/65176e2deb88badc814a94058666cadccc29b61c/tiny-tokens.txt"
+        }
+      ],
+      "description": {
+        "en": "Turns speech in many languages into text in the workspace, without a graphics card.",
+        "de": "Macht im Arbeitsbereich aus Sprache in vielen Sprachen Text, ohne Grafikkarte."
+      },
+      "memory_bytes": 1073741824
+    },
     {
       "id": "qwen3.6-35b-a3b-mlx",
       "name": "Qwen3.6 35B-A3B",
@@ -143,8 +2162,8 @@
     },
     {
       "id": "qwen-image-2.1",
-      "name": "Qwen Image 2.1",
-      "variant": {"en": "draft + final, 8-bit", "de": "Entwurf + Final, 8-bit"},
+      "name": "Qwen Image 2.1 Turbo",
+      "variant": "8-bit",
       "role": "image",
       "format": "drawthings",
       "backend": "drawthings",
@@ -160,12 +2179,6 @@
           "url": "https://static.libnnc.org/qwen_image_2.1_turbo_i8x.ckpt",
           "size": 7174447104,
           "sha256": "4957916ad1667db7a8fed7c9481fe39c17f4f6e8ffaba31fcf4c55e503f684d3"
-        },
-        {
-          "path": "qwen_image_2.1_i8x.ckpt",
-          "url": "https://static.libnnc.org/qwen_image_2.1_i8x.ckpt",
-          "size": 7174447104,
-          "sha256": "28a7b9509a9d136fa61b94a4fbe5c042eecac3141d3d0cb9d049a777b82d4b70"
         },
         {
           "path": "qwen_3_vl_8b_instruct_i8x.ckpt",
@@ -185,7 +2198,8 @@
         "id": "qwen-research",
         "name": "Qwen Research License",
         "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
-        "requires_acceptance": true
+        "requires_acceptance": true,
+        "restricted": true
       },
       "min_ram_gb": 32,
       "recommended_ram_gb": 32,
@@ -193,14 +2207,55 @@
         "macos-arm64"
       ],
       "description": {
-        "en": "Image generation and editing: a fast draft model and a detailed final model, with its text encoder (Qwen3-VL 8B, Apache-2.0) and VAE.",
-        "de": "Bilder erzeugen und bearbeiten: ein schnelles Entwurfsmodell und ein detailliertes Endmodell, mit Text-Encoder (Qwen3-VL 8B, Apache-2.0) und VAE."
+        "en": "Creates and edits images in about 45 seconds on an M5. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
+        "de": "Erzeugt und bearbeitet Bilder, auf einem M5 in etwa 45 Sekunden. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das den Prompt liest."
       },
       "roles": [
         "image"
       ],
       "vision": false,
       "required": true
+    },
+    {
+      "id": "qwen-image-2.1-base",
+      "name": "Qwen Image 2.1",
+      "variant": "8-bit",
+      "role": "image",
+      "format": "drawthings",
+      "backend": "drawthings",
+      "root": "models",
+      "path": "drawthings",
+      "license": {
+        "id": "qwen-research",
+        "name": "Qwen Research License",
+        "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
+        "requires_acceptance": true,
+        "restricted": true
+      },
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 32,
+      "platforms": [
+        "macos-arm64"
+      ],
+      "roles": [
+        "image"
+      ],
+      "vision": false,
+      "bundle": "optional",
+      "files": [
+        {
+          "path": "qwen_image_2.1_i8x.ckpt",
+          "url": "https://static.libnnc.org/qwen_image_2.1_i8x.ckpt",
+          "size": 7174447104,
+          "sha256": "28a7b9509a9d136fa61b94a4fbe5c042eecac3141d3d0cb9d049a777b82d4b70"
+        }
+      ],
+      "required": false,
+      "retired": true,
+      "description": {
+        "en": "No longer used: every image is now rendered with Qwen Image 2.1 Turbo.",
+        "de": "Wird nicht mehr verwendet: Jedes Bild entsteht jetzt mit Qwen Image 2.1 Turbo."
+      }
     },
     {
       "id": "drawthings-engine",
@@ -398,6 +2453,126 @@
       "required": false
     },
     {
+      "id": "whisper-small-onnx",
+      "name": "Whisper Small",
+      "variant": "INT8",
+      "role": "dictation",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "whisper-small-onnx",
+      "bundle": "extra",
+      "source": {
+        "repo": "csukuangfj/sherpa-onnx-whisper-small",
+        "revision": "8f3c18b358db4d1f2fc1eae49d75cd20989e4309"
+      },
+      "files": [
+        {
+          "path": "small-encoder.int8.onnx",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b358db4d1f2fc1eae49d75cd20989e4309/small-encoder.int8.onnx",
+          "size": 112442483,
+          "sha256": "4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9"
+        },
+        {
+          "path": "small-decoder.int8.onnx",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b358db4d1f2fc1eae49d75cd20989e4309/small-decoder.int8.onnx",
+          "size": 262226114,
+          "sha256": "acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee"
+        },
+        {
+          "path": "small-tokens.txt",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b358db4d1f2fc1eae49d75cd20989e4309/small-tokens.txt",
+          "size": 816730,
+          "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/openai/whisper/blob/main/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 4,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "Dictation: speak instead of typing. Runs on the processor.",
+        "de": "Diktat: sprechen statt tippen. Läuft auf dem Prozessor."
+      },
+      "roles": [
+        "dictation"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false,
+      "memory_bytes": 1368533606
+    },
+    {
+      "id": "whisper-turbo-onnx",
+      "name": "Whisper Turbo",
+      "variant": "INT8",
+      "role": "dictation",
+      "format": "onnx",
+      "backend": "sherpa",
+      "root": "models",
+      "path": "whisper-turbo-onnx",
+      "bundle": "optional",
+      "source": {
+        "repo": "csukuangfj/sherpa-onnx-whisper-turbo",
+        "revision": "2ca6ff69fc878651b770880507669577ac41c2ff"
+      },
+      "files": [
+        {
+          "path": "turbo-encoder.int8.onnx",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/turbo-encoder.int8.onnx",
+          "size": 674716297,
+          "sha256": "b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b"
+        },
+        {
+          "path": "turbo-decoder.int8.onnx",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/turbo-decoder.int8.onnx",
+          "size": 361080764,
+          "sha256": "20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547"
+        },
+        {
+          "path": "turbo-tokens.txt",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/turbo-tokens.txt",
+          "size": 816730,
+          "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/openai/whisper/blob/main/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "description": {
+        "en": "Dictation with fewer mistakes, for a strong processor. Slower than Whisper Small.",
+        "de": "Diktat mit weniger Fehlern, für einen starken Prozessor. Langsamer als Whisper Small."
+      },
+      "roles": [
+        "dictation"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false,
+      "memory_bytes": 2360226988
+    },
+    {
       "id": "qwen3-embedding-0.6b-mlx",
       "name": "Qwen3 Embedding 0.6B",
       "variant": "MLX 8-bit",
@@ -567,7 +2742,10 @@
     {
       "id": "realesrgan",
       "name": "Real-ESRGAN",
-      "variant": {"en": "2x and 4x", "de": "2x und 4x"},
+      "variant": {
+        "en": "2x and 4x",
+        "de": "2x und 4x"
+      },
       "role": "upscale",
       "format": "drawthings",
       "backend": "drawthings",
@@ -1667,8 +3845,8 @@
         "linux-x64"
       ],
       "description": {
-        "en": "Fast image generation (6B, 8 steps) with good text rendering, under a permissive license. Text encoder Qwen3 4B and FLUX VAE included.",
-        "de": "Schnelle Bilderzeugung (6B, 8 Schritte) mit guter Schrift im Bild, unter freier Lizenz. Mit Text-Encoder Qwen3 4B und FLUX-VAE."
+        "en": "Fast image generation (6B, 8 steps) with good text rendering, under a permissive license. All parts it needs are included, among them Qwen3 4B, which reads the prompt.",
+        "de": "Schnelle Bilderzeugung (6B, 8 Schritte) mit guter Schrift im Bild, unter freier Lizenz. Alle nötigen Teile sind dabei, darunter Qwen3 4B, das den Prompt liest."
       },
       "roles": [
         "image"
@@ -1687,18 +3865,6 @@
         "presets": {
           "entwurf": {
             "diffusion_model": "z_image_turbo-Q4_K.gguf",
-            "steps": 6,
-            "cfg_scale": 1.0,
-            "sampling_method": null,
-            "scheduler": null,
-            "sigmas": null,
-            "guide_seconds": {
-              "gpu": 20,
-              "cpu": 360
-            }
-          },
-          "final": {
-            "diffusion_model": "z_image_turbo-Q4_K.gguf",
             "steps": 9,
             "cfg_scale": 1.0,
             "sampling_method": null,
@@ -1716,17 +3882,15 @@
           "inpaint": true,
           "references": false
         },
-        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Turbo is distilled for about 8 steps: draft 6, final 9 (the 8-NFE setting of the model card)."
+        "family": "z-image",
+        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. 9 steps are the 8-NFE setting of the model card."
       },
       "required": true
     },
     {
       "id": "qwen-image-2.1-sdcpp",
-      "name": "Qwen Image 2.1",
-      "variant": {
-        "en": "draft + final, GGUF 4-bit",
-        "de": "Entwurf + Final, GGUF 4-bit"
-      },
+      "name": "Qwen Image 2.1 Turbo",
+      "variant": "GGUF 4-bit",
       "role": "image",
       "format": "sdcpp",
       "backend": "sdcpp",
@@ -1742,12 +3906,6 @@
           "url": "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q4_K_M.gguf",
           "size": 4199565120,
           "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20"
-        },
-        {
-          "path": "qwen_image_2.1-Q4_K.gguf",
-          "url": "https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/0bca76da6edd8a18211e9717454615c1bbaaf6ed/qwen_image_2.1-Q4_K.gguf",
-          "size": 4197494816,
-          "sha256": "29f9c83c249ff0292fb2943fceddfa2319b446601866c82a4f8be062abea72c2"
         },
         {
           "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
@@ -1774,7 +3932,8 @@
         "id": "qwen-research",
         "name": "Qwen Research License",
         "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
-        "requires_acceptance": true
+        "requires_acceptance": true,
+        "restricted": true
       },
       "min_ram_gb": 16,
       "recommended_ram_gb": 32,
@@ -1783,17 +3942,13 @@
         "linux-x64"
       ],
       "description": {
-        "en": "Image generation and editing: a fast draft model (Turbo) and a detailed final model, with its text encoder (Qwen3-VL 8B, Apache-2.0) and VAE.",
-        "de": "Bilder erzeugen und bearbeiten: ein schnelles Entwurfsmodell (Turbo) und ein detailliertes Endmodell, mit Text-Encoder (Qwen3-VL 8B, Apache-2.0) und VAE."
+        "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
+        "de": "Erzeugt und bearbeitet Bilder in 8 Schritten. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das den Prompt liest."
       },
       "roles": [
         "image"
       ],
       "vision": false,
-      "source": {
-        "repo": "leejet/Qwen-Image-2.1-GGUF",
-        "revision": "0bca76da6edd8a18211e9717454615c1bbaaf6ed"
-      },
       "sdcpp": {
         "components": {
           "llm": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
@@ -1812,18 +3967,6 @@
               "gpu": 60,
               "cpu": 1500
             }
-          },
-          "final": {
-            "diffusion_model": "qwen_image_2.1-Q4_K.gguf",
-            "steps": 30,
-            "cfg_scale": 6.0,
-            "sampling_method": "euler",
-            "scheduler": null,
-            "sigmas": null,
-            "guide_seconds": {
-              "gpu": 300,
-              "cpu": 7000
-            }
           }
         },
         "capabilities": {
@@ -1832,17 +3975,15 @@
           "inpaint": true,
           "references": true
         },
-        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Draft = Turbo with its fixed 8-step sigma schedule; final = base model with CFG 6."
+        "family": "qwen-image-2.1",
+        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Turbo with its fixed 8-step sigma schedule."
       },
       "required": false
     },
     {
       "id": "qwen-image-2.1-sdcpp-q8",
-      "name": "Qwen Image 2.1",
-      "variant": {
-        "en": "draft + final, GGUF 8-bit",
-        "de": "Entwurf + Final, GGUF 8-bit"
-      },
+      "name": "Qwen Image 2.1 Turbo",
+      "variant": "GGUF 8-bit",
       "role": "image",
       "format": "sdcpp",
       "backend": "sdcpp",
@@ -1858,12 +3999,6 @@
           "url": "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q8_0.gguf",
           "size": 7640860480,
           "sha256": "399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712"
-        },
-        {
-          "path": "qwen_image_2.1-Q8_0.gguf",
-          "url": "https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/0bca76da6edd8a18211e9717454615c1bbaaf6ed/qwen_image_2.1-Q8_0.gguf",
-          "size": 7687155744,
-          "sha256": "f8b244b00937f0e444a40dbf7866460871b89b30142594973b6012d1b471dc0a"
         },
         {
           "path": "Qwen3VL-8B-Instruct-Q8_0.gguf",
@@ -1890,7 +4025,8 @@
         "id": "qwen-research",
         "name": "Qwen Research License",
         "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
-        "requires_acceptance": true
+        "requires_acceptance": true,
+        "restricted": true
       },
       "min_ram_gb": 32,
       "recommended_ram_gb": 48,
@@ -1899,17 +4035,13 @@
         "linux-x64"
       ],
       "description": {
-        "en": "Image generation and editing: a fast draft model (Turbo) and a detailed final model, with its text encoder (Qwen3-VL 8B, Apache-2.0) and VAE.",
-        "de": "Bilder erzeugen und bearbeiten: ein schnelles Entwurfsmodell (Turbo) und ein detailliertes Endmodell, mit Text-Encoder (Qwen3-VL 8B, Apache-2.0) und VAE."
+        "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
+        "de": "Erzeugt und bearbeitet Bilder in 8 Schritten. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das den Prompt liest."
       },
       "roles": [
         "image"
       ],
       "vision": false,
-      "source": {
-        "repo": "leejet/Qwen-Image-2.1-GGUF",
-        "revision": "0bca76da6edd8a18211e9717454615c1bbaaf6ed"
-      },
       "sdcpp": {
         "components": {
           "llm": "Qwen3VL-8B-Instruct-Q8_0.gguf",
@@ -1928,18 +4060,6 @@
               "gpu": 50,
               "cpu": 1500
             }
-          },
-          "final": {
-            "diffusion_model": "qwen_image_2.1-Q8_0.gguf",
-            "steps": 30,
-            "cfg_scale": 6.0,
-            "sampling_method": "euler",
-            "scheduler": null,
-            "sigmas": null,
-            "guide_seconds": {
-              "gpu": 280,
-              "cpu": 7000
-            }
           }
         },
         "capabilities": {
@@ -1948,7 +4068,8 @@
           "inpaint": true,
           "references": true
         },
-        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Draft = Turbo with its fixed 8-step sigma schedule; final = base model with CFG 6."
+        "family": "qwen-image-2.1",
+        "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Turbo with its fixed 8-step sigma schedule."
       },
       "required": false
     },
@@ -2029,18 +4150,6 @@
               "gpu": 15,
               "cpu": 240
             }
-          },
-          "final": {
-            "diffusion_model": "flux-2-klein-4b-Q8_0.gguf",
-            "steps": 6,
-            "cfg_scale": 1.0,
-            "sampling_method": null,
-            "scheduler": null,
-            "sigmas": null,
-            "guide_seconds": {
-              "gpu": 20,
-              "cpu": 360
-            }
           }
         },
         "capabilities": {
@@ -2049,6 +4158,7 @@
           "inpaint": true,
           "references": true
         },
+        "family": "flux2-klein-4b",
         "note": "Steps, CFG and guide times follow the stable-diffusion.cpp docs and the model card; not yet measured on real PC hardware. Editing and references go through -r (FLUX.2 Kontext-style)."
       },
       "required": false
@@ -2108,6 +4218,794 @@
         "note": "sd.cpp's ESRGAN loader takes the x4plus architecture; 2x = 4x followed by a Lanczos downscale."
       },
       "required": false
+    },
+    {
+      "id": "wan-2.2-ti2v-5b-sdcpp",
+      "name": "Wan 2.2 TI2V 5B",
+      "variant": "GGUF 4-bit",
+      "role": "video",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/wan-2.2-ti2v-5b-q4",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "Wan2.2-TI2V-5B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/57437632ddd08bdcbd1508c866aa22e126ed51d2/Wan2.2-TI2V-5B-Q4_K_M.gguf",
+          "size": 3433116000,
+          "sha256": "95b19697b7f98e65b0a543640e9ca7b4dfec32e2a6e3731e8e10708be52655e2"
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "size": 3655145312,
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40"
+        },
+        {
+          "path": "wan2.2_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan2.2_vae.safetensors",
+          "size": 1409400960,
+          "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+        }
+      ],
+      "memory_bytes": 8497662272,
+      "vram_bytes": 8000000000,
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 32,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Short videos from a prompt or a first picture. For 8 GB of graphics memory or more; without a graphics card a clip takes hours.",
+        "de": "Kurze Videos aus Text oder Startbild. Ab 8 GB Grafikspeicher; ohne Grafikkarte dauert ein Clip Stunden."
+      },
+      "roles": [
+        "video"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "QuantStack/Wan2.2-TI2V-5B-GGUF",
+        "revision": "57437632ddd08bdcbd1508c866aa22e126ed51d2"
+      },
+      "sdcpp": {
+        "components": {
+          "t5xxl": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "vae": "wan2.2_vae.safetensors"
+        },
+        "presets": {
+          "entwurf": {
+            "diffusion_model": "Wan2.2-TI2V-5B-Q4_K_M.gguf",
+            "steps": 20,
+            "cfg_scale": 6.0,
+            "sampling_method": "euler",
+            "scheduler": null,
+            "sigmas": null,
+            "flow_shift": 3.0,
+            "guide_seconds": {
+              "gpu": 300,
+              "cpu": 10800
+            }
+          }
+        },
+        "video": {
+          "fps": 24,
+          "text_only": false
+        },
+        "family": "wan-2.2-5b",
+        "note": "Settings follow the stable-diffusion.cpp docs for Wan (CFG 6, euler, flow shift 3). Guide times are estimates for 17 frames at 832 x 512; not yet measured with real weights on real PC hardware."
+      },
+      "required": false
+    },
+    {
+      "id": "wan-2.2-ti2v-5b-sdcpp-q8",
+      "name": "Wan 2.2 TI2V 5B",
+      "variant": "GGUF 8-bit",
+      "role": "video",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/wan-2.2-ti2v-5b-q8",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "Wan2.2-TI2V-5B-Q8_0.gguf",
+          "url": "https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/57437632ddd08bdcbd1508c866aa22e126ed51d2/Wan2.2-TI2V-5B-Q8_0.gguf",
+          "size": 5400179040,
+          "sha256": "57bece983817ab2f957546683bb670f13be7d99022d45674840cd999a050ea8f"
+        },
+        {
+          "path": "umt5-xxl-encoder-Q8_0.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q8_0.gguf",
+          "size": 6043068256,
+          "sha256": "2521d4de0bf9e1cc6549866463ceae85e4ec3239bc6063f7488810be39033bbc"
+        },
+        {
+          "path": "wan2.2_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan2.2_vae.safetensors",
+          "size": 1409400960,
+          "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+        }
+      ],
+      "memory_bytes": 12852648256,
+      "vram_bytes": 10000000000,
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 24,
+      "recommended_ram_gb": 32,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Short videos from a prompt or a first picture, closer to the original weights. For 12 GB of graphics memory or more.",
+        "de": "Kurze Videos aus Text oder Startbild, näher an den Originalgewichten. Ab 12 GB Grafikspeicher."
+      },
+      "roles": [
+        "video"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "QuantStack/Wan2.2-TI2V-5B-GGUF",
+        "revision": "57437632ddd08bdcbd1508c866aa22e126ed51d2"
+      },
+      "sdcpp": {
+        "components": {
+          "t5xxl": "umt5-xxl-encoder-Q8_0.gguf",
+          "vae": "wan2.2_vae.safetensors"
+        },
+        "presets": {
+          "entwurf": {
+            "diffusion_model": "Wan2.2-TI2V-5B-Q8_0.gguf",
+            "steps": 20,
+            "cfg_scale": 6.0,
+            "sampling_method": "euler",
+            "scheduler": null,
+            "sigmas": null,
+            "flow_shift": 3.0,
+            "guide_seconds": {
+              "gpu": 360,
+              "cpu": 14400
+            }
+          }
+        },
+        "video": {
+          "fps": 24,
+          "text_only": false
+        },
+        "family": "wan-2.2-5b",
+        "note": "Settings follow the stable-diffusion.cpp docs for Wan (CFG 6, euler, flow shift 3). Guide times are estimates for 17 frames at 832 x 512; not yet measured with real weights on real PC hardware."
+      },
+      "required": false
+    },
+    {
+      "id": "wan-2.1-t2v-1.3b-sdcpp",
+      "name": "Wan 2.1 T2V 1.3B",
+      "variant": "FP16",
+      "role": "video",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/wan-2.1-t2v-1.3b",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "wan2.1_t2v_1.3B_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/ddc3310a3aea914622253a6ef0f14b114ef62f3d/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+          "size": 2838303560,
+          "sha256": "be531024cd9018cb5b48c40cfbb6a6191645b1c792eb8bf4f8c1c6e10f924dc5"
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "size": 3655145312,
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40"
+        },
+        {
+          "path": "wan_2.1_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/ddc3310a3aea914622253a6ef0f14b114ef62f3d/split_files/vae/wan_2.1_vae.safetensors",
+          "size": 253815318,
+          "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"
+        }
+      ],
+      "memory_bytes": 6747264190,
+      "vram_bytes": 6500000000,
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Small video model: short clips from text, no first picture. For 6 to 8 GB of graphics memory.",
+        "de": "Kleines Videomodell: kurze Clips aus Text, ohne Startbild. Für 6 bis 8 GB Grafikspeicher."
+      },
+      "roles": [
+        "video"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "Comfy-Org/Wan-2.1",
+        "revision": "ddc3310a3aea914622253a6ef0f14b114ef62f3d"
+      },
+      "sdcpp": {
+        "components": {
+          "t5xxl": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "vae": "wan_2.1_vae.safetensors"
+        },
+        "presets": {
+          "entwurf": {
+            "diffusion_model": "wan2.1_t2v_1.3B_fp16.safetensors",
+            "steps": 20,
+            "cfg_scale": 6.0,
+            "sampling_method": "euler",
+            "scheduler": null,
+            "sigmas": null,
+            "flow_shift": 3.0,
+            "guide_seconds": {
+              "gpu": 240,
+              "cpu": 7200
+            }
+          }
+        },
+        "video": {
+          "fps": 16,
+          "text_only": true
+        },
+        "family": "wan-2.1-1.3b",
+        "note": "Settings follow the stable-diffusion.cpp docs for Wan (CFG 6, euler, flow shift 3). Guide times are estimates for 17 frames at 832 x 512; not yet measured with real weights on real PC hardware."
+      },
+      "required": false
+    },
+    {
+      "id": "sd15-controlnet-canny-sdcpp",
+      "name": "SD 1.5 · ControlNet Canny",
+      "variant": "1.1",
+      "role": "control",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/sd15-controlnet-canny",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "v1-5-pruned-emaonly.safetensors",
+          "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/451f4fe16113bff5a5d2269ed5ad43b0592e9a14/v1-5-pruned-emaonly.safetensors",
+          "size": 4265146304,
+          "sha256": "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa"
+        },
+        {
+          "path": "control_v11p_sd15_canny.pth",
+          "url": "https://huggingface.co/lllyasviel/ControlNet-v1-1/resolve/69fc48b9cbd98661f6d0288dc59b59a5ccb32a6b/control_v11p_sd15_canny.pth",
+          "size": 1445234681,
+          "sha256": "f99cfe4c70910e38e3fece9918a4979ed7d3dcf9b81cee293e1755363af5406a"
+        }
+      ],
+      "memory_bytes": 5710380985,
+      "vram_bytes": 4500000000,
+      "license": {
+        "id": "creativeml-openrail-m",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5",
+        "requires_acceptance": true,
+        "restricted": true,
+        "more": [
+          {
+            "name": "ControlNet 1.1 (OpenRAIL)",
+            "url": "https://huggingface.co/lllyasviel/ControlNet-v1-1"
+          }
+        ]
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Reworks pictures and short clips and keeps the outlines of the source (Stable Diffusion 1.5).",
+        "de": "Wandelt Bilder und kurze Clips um und behält die Umrisse der Vorlage (Stable Diffusion 1.5)."
+      },
+      "roles": [
+        "control"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "lllyasviel/ControlNet-v1-1",
+        "revision": "69fc48b9cbd98661f6d0288dc59b59a5ccb32a6b"
+      },
+      "architecture": "sd15-controlnet-canny",
+      "sdcpp": {
+        "components": {
+          "control_net": "control_v11p_sd15_canny.pth"
+        },
+        "presets": {
+          "entwurf": {
+            "model": "v1-5-pruned-emaonly.safetensors",
+            "steps": 20,
+            "cfg_scale": 7.0,
+            "sampling_method": "euler_a",
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 10,
+              "cpu": 300
+            }
+          }
+        },
+        "capabilities": {
+          "img2img": true,
+          "edit": false,
+          "inpaint": false,
+          "references": false
+        },
+        "family": "sd15",
+        "note": "ControlNet in the original layout (.pth): at the pinned build sd.cpp converts the Diffusers names only for SDXL. Guide times are estimates for 512 pixels; not yet measured with real weights on real PC hardware."
+      },
+      "required": false
+    },
+    {
+      "id": "sd15-controlnet-depth-sdcpp",
+      "name": "SD 1.5 · ControlNet Depth",
+      "variant": "1.1",
+      "role": "control",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/sd15-controlnet-depth",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "v1-5-pruned-emaonly.safetensors",
+          "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/451f4fe16113bff5a5d2269ed5ad43b0592e9a14/v1-5-pruned-emaonly.safetensors",
+          "size": 4265146304,
+          "sha256": "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa"
+        },
+        {
+          "path": "control_v11f1p_sd15_depth.pth",
+          "url": "https://huggingface.co/lllyasviel/ControlNet-v1-1/resolve/69fc48b9cbd98661f6d0288dc59b59a5ccb32a6b/control_v11f1p_sd15_depth.pth",
+          "size": 1445235365,
+          "sha256": "761077ffe369fe8cf16ae353f8226bd4ca29805b161052f82c0170c7b50f1d99"
+        }
+      ],
+      "memory_bytes": 5710381669,
+      "vram_bytes": 4500000000,
+      "license": {
+        "id": "creativeml-openrail-m",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5",
+        "requires_acceptance": true,
+        "restricted": true,
+        "more": [
+          {
+            "name": "ControlNet 1.1 (OpenRAIL)",
+            "url": "https://huggingface.co/lllyasviel/ControlNet-v1-1"
+          }
+        ]
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Reworks pictures and short clips and keeps what is near and what is far (Stable Diffusion 1.5). Studio draws the depth map with Depth Anything V2, or takes a finished one.",
+        "de": "Wandelt Bilder und kurze Clips um und behält, was vorn und was hinten liegt (Stable Diffusion 1.5). Die Tiefenkarte zeichnet Studio mit Depth Anything V2, oder du gibst eine fertige vor."
+      },
+      "roles": [
+        "control"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "lllyasviel/ControlNet-v1-1",
+        "revision": "69fc48b9cbd98661f6d0288dc59b59a5ccb32a6b"
+      },
+      "architecture": "sd15-controlnet-depth",
+      "sdcpp": {
+        "components": {
+          "control_net": "control_v11f1p_sd15_depth.pth"
+        },
+        "presets": {
+          "entwurf": {
+            "model": "v1-5-pruned-emaonly.safetensors",
+            "steps": 20,
+            "cfg_scale": 7.0,
+            "sampling_method": "euler_a",
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 10,
+              "cpu": 300
+            }
+          }
+        },
+        "capabilities": {
+          "img2img": true,
+          "edit": false,
+          "inpaint": false,
+          "references": false
+        },
+        "family": "sd15",
+        "note": "ControlNet in the original layout (.pth): at the pinned build sd.cpp converts the Diffusers names only for SDXL. Guide times are estimates for 512 pixels; not yet measured with real weights on real PC hardware."
+      },
+      "required": false
+    },
+    {
+      "id": "sd15-controlnet-openpose-sdcpp",
+      "name": "SD 1.5 · ControlNet OpenPose",
+      "variant": "1.1",
+      "role": "control",
+      "format": "sdcpp",
+      "backend": "sdcpp",
+      "root": "models",
+      "path": "sdcpp/sd15-controlnet-openpose",
+      "bundle": "optional",
+      "requires": [
+        "engine:sdcpp"
+      ],
+      "files": [
+        {
+          "path": "v1-5-pruned-emaonly.safetensors",
+          "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/451f4fe16113bff5a5d2269ed5ad43b0592e9a14/v1-5-pruned-emaonly.safetensors",
+          "size": 4265146304,
+          "sha256": "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa"
+        },
+        {
+          "path": "control_v11p_sd15_openpose.pth",
+          "url": "https://huggingface.co/lllyasviel/ControlNet-v1-1/resolve/69fc48b9cbd98661f6d0288dc59b59a5ccb32a6b/control_v11p_sd15_openpose.pth",
+          "size": 1445235707,
+          "sha256": "db97becd92cd19aff71352a60e93c2508decba3dee64f01f686727b9b406a9dd"
+        }
+      ],
+      "memory_bytes": 5710382011,
+      "vram_bytes": 4500000000,
+      "license": {
+        "id": "creativeml-openrail-m",
+        "name": "CreativeML OpenRAIL-M",
+        "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5",
+        "requires_acceptance": true,
+        "restricted": true,
+        "more": [
+          {
+            "name": "ControlNet 1.1 (OpenRAIL)",
+            "url": "https://huggingface.co/lllyasviel/ControlNet-v1-1"
+          }
+        ]
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "windows-x64",
+        "linux-x64"
+      ],
+      "description": {
+        "en": "Makes pictures and short clips that keep the poses of the people (Stable Diffusion 1.5). Studio finds the poses with DWPose, or takes a finished stick figure.",
+        "de": "Macht Bilder und kurze Clips, die die Haltung der Personen behalten (Stable Diffusion 1.5). Die Haltung erkennt Studio mit DWPose, oder du gibst eine fertige Strichfigur vor."
+      },
+      "roles": [
+        "control"
+      ],
+      "vision": false,
+      "source": {
+        "repo": "lllyasviel/ControlNet-v1-1",
+        "revision": "69fc48b9cbd98661f6d0288dc59b59a5ccb32a6b"
+      },
+      "architecture": "sd15-controlnet-openpose",
+      "sdcpp": {
+        "components": {
+          "control_net": "control_v11p_sd15_openpose.pth"
+        },
+        "presets": {
+          "entwurf": {
+            "model": "v1-5-pruned-emaonly.safetensors",
+            "steps": 20,
+            "cfg_scale": 7.0,
+            "sampling_method": "euler_a",
+            "scheduler": null,
+            "sigmas": null,
+            "guide_seconds": {
+              "gpu": 10,
+              "cpu": 300
+            }
+          }
+        },
+        "capabilities": {
+          "img2img": true,
+          "edit": false,
+          "inpaint": false,
+          "references": false
+        },
+        "family": "sd15",
+        "note": "ControlNet in the original layout (.pth): at the pinned build sd.cpp converts the Diffusers names only for SDXL. Guide times are estimates for 512 pixels; not yet measured with real weights on real PC hardware."
+      },
+      "required": false
+    },
+    {
+      "id": "pp-ocrv6-small",
+      "name": "PP-OCRv6",
+      "variant": {
+        "en": "small · text recognition",
+        "de": "small · Texterkennung"
+      },
+      "role": "vision",
+      "format": "onnx",
+      "backend": "vision",
+      "root": "models",
+      "path": "pp-ocrv6-small",
+      "bundle": "optional",
+      "requires": [],
+      "files": [
+        {
+          "path": "text_detection.onnx",
+          "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+          "size": 9880512,
+          "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+        },
+        {
+          "path": "text_recognition.onnx",
+          "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+          "size": 21159378,
+          "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+        },
+        {
+          "path": "text_recognition.yml",
+          "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+          "size": 150579,
+          "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "memory_bytes": 1073741824,
+      "source": {
+        "repo": "PaddlePaddle/PP-OCRv6_small_rec_onnx",
+        "revision": "b8f84f0b80c529de40b4fbb3544b84fa7233a513"
+      },
+      "description": {
+        "en": "Reads the text in pictures and scanned PDFs in the workspace, on the processor.",
+        "de": "Liest im Arbeitsbereich Text aus Bildern und gescannten PDFs, auf dem Prozessor."
+      }
+    },
+    {
+      "id": "birefnet-lite",
+      "name": "BiRefNet lite",
+      "variant": {
+        "en": "16-bit · cut-outs",
+        "de": "16 Bit · Freistellen"
+      },
+      "role": "vision",
+      "format": "onnx",
+      "backend": "vision",
+      "root": "models",
+      "path": "birefnet-lite",
+      "bundle": "optional",
+      "requires": [],
+      "files": [
+        {
+          "path": "model_fp16.onnx",
+          "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+          "size": 114538221,
+          "sha256": "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "platforms": [
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "memory_bytes": 11811160064,
+      "source": {
+        "repo": "onnx-community/BiRefNet_lite-ONNX",
+        "revision": "de15b22ba131738a16dff04aab8bdf8dc32e3ac1"
+      },
+      "description": {
+        "en": "Cuts out the main subject of a picture in the image editor, on the processor.",
+        "de": "Stellt im Bildeditor das Hauptmotiv eines Bildes frei, auf dem Prozessor."
+      }
+    },
+    {
+      "id": "dwpose-384",
+      "name": "DWPose",
+      "variant": {
+        "en": "384 · body poses",
+        "de": "384 · Körperhaltung"
+      },
+      "role": "vision",
+      "format": "onnx",
+      "backend": "vision",
+      "root": "models",
+      "path": "dwpose-384",
+      "bundle": "optional",
+      "requires": [],
+      "files": [
+        {
+          "path": "yolox_l.onnx",
+          "url": "https://huggingface.co/yzd-v/DWPose/resolve/1a7144101628d69ee7a3768d1ee3a094070dc388/yolox_l.onnx",
+          "size": 216746733,
+          "sha256": "7860ae79de6c89a3c1eb72ae9a2756c0ccfbe04b7791bb5880afabd97855a411"
+        },
+        {
+          "path": "dw-ll_ucoco_384.onnx",
+          "url": "https://huggingface.co/yzd-v/DWPose/resolve/1a7144101628d69ee7a3768d1ee3a094070dc388/dw-ll_ucoco_384.onnx",
+          "size": 134399116,
+          "sha256": "724f4ff2439ed61afb86fb8a1951ec39c6220682803b4a8bd4f598cd913b1843"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://github.com/IDEA-Research/DWPose/blob/onnx/LICENSE",
+        "requires_acceptance": false,
+        "more": [
+          {
+            "name": "YOLOX (Apache-2.0)",
+            "url": "https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE"
+          }
+        ]
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "memory_bytes": 2147483648,
+      "source": {
+        "repo": "yzd-v/DWPose",
+        "revision": "1a7144101628d69ee7a3768d1ee3a094070dc388"
+      },
+      "description": {
+        "en": "Recognizes the poses of people in a picture, for ControlNet OpenPose.",
+        "de": "Erkennt die Haltung von Personen in einem Bild, für ControlNet OpenPose."
+      }
+    },
+    {
+      "id": "depth-anything-v2-small",
+      "name": "Depth Anything V2 Small",
+      "variant": {
+        "en": "16-bit · depth",
+        "de": "16 Bit · Tiefe"
+      },
+      "role": "vision",
+      "format": "onnx",
+      "backend": "vision",
+      "root": "models",
+      "path": "depth-anything-v2-small",
+      "bundle": "optional",
+      "requires": [],
+      "files": [
+        {
+          "path": "model_fp16.onnx",
+          "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_fp16.onnx",
+          "size": 49642442,
+          "sha256": "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04"
+        }
+      ],
+      "license": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "memory_bytes": 2147483648,
+      "source": {
+        "repo": "onnx-community/depth-anything-v2-small",
+        "revision": "4472b7362082ad9968fee890ca0f1e5aca36b93d"
+      },
+      "description": {
+        "en": "Estimates how far away everything in a picture is, for ControlNet Depth.",
+        "de": "Schätzt, wie weit alles in einem Bild entfernt ist, für ControlNet Depth."
+      }
+    },
+    {
+      "id": "yunet-face",
+      "name": "YuNet",
+      "variant": {
+        "en": "2023 · face detection",
+        "de": "2023 · Gesichtserkennung"
+      },
+      "role": "vision",
+      "format": "onnx",
+      "backend": "vision",
+      "root": "models",
+      "path": "yunet-face",
+      "bundle": "optional",
+      "requires": [],
+      "files": [
+        {
+          "path": "face_detection_yunet_2023mar.onnx",
+          "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
+          "size": 232589,
+          "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://huggingface.co/opencv/face_detection_yunet/blob/main/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 8,
+      "platforms": [
+        "linux-x64",
+        "windows-x64",
+        "linux-arm64",
+        "windows-arm64"
+      ],
+      "memory_bytes": 536870912,
+      "source": {
+        "repo": "opencv/face_detection_yunet",
+        "revision": "3cc26e7f1014a5ee5d74a42acee58bafc9d0a310"
+      },
+      "description": {
+        "en": "Finds the faces in a clip for lip sync with Wav2Lip. It does not recognize who somebody is.",
+        "de": "Findet die Gesichter in einem Clip für die Lippensynchronisation mit Wav2Lip. Wer jemand ist, erkennt es nicht."
+      }
     }
   ]
 }

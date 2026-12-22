@@ -8,7 +8,7 @@
 #   ./setup.sh --models none         runtime only; choose the models later in the app (Models)
 #   ./setup.sh --models ID,ID        exactly these catalog entries (see --list), plus their engines
 #   ./setup.sh --no-extras           without helper model, dictation, knowledge and upscaling
-#   ./setup.sh --accept-licenses     licenses that need consent (Qwen Image) count as read and accepted
+#   ./setup.sh --accept-licenses     all licenses of the chosen models count as read and accepted (see --plan)
 #   ./setup.sh --list                show the catalog for this computer (* = recommended)
 #   ./setup.sh --verify              download nothing, verify what is installed (sha256 of every file)
 #   ./setup.sh --update              update a git install to the latest release (asks first; see below)
@@ -117,6 +117,15 @@ version_cmp() {
   done
   echo 0
 }
+# uv_too_old TEXT-OF-pyproject.toml: prints "MINIMUM (found VERSION)" if uv is older than required-version asks for.
+uv_too_old() {
+  local need have
+  need="$(printf '%s\n' "$1" | sed -n 's/^required-version = ">=\([0-9.]*\)".*/\1/p')"
+  have="$(uv --version 2>/dev/null | sed -n 's/^uv \([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p')"
+  [ -n "$need" ] && [ -n "$have" ] || return 0
+  case "$need" in *.*.*) ;; *) need="$need.0" ;; esac
+  if [ "$(version_cmp "$have" "$need")" = -1 ]; then echo "$need or later required (found $have)"; fi
+}
 # The highest release tag among the arguments read from stdin (one per line), or nothing.
 highest_release() {
   grep -E "$RELEASE_TAG_RE" | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^/v/'
@@ -179,6 +188,10 @@ run_update() {
     esac
   fi
 
+  # uv refuses an older version only after the checkout, and Studio would then not start
+  answer="$(uv_too_old "$(git -C "$REPO" show "$target:server/pyproject.toml" 2>/dev/null || true)")"
+  [ -z "$answer" ] || update_fail 7 "uv $answer. Nothing was changed. Update uv first: brew upgrade uv, or uv self update."
+
   # 4. check out the release (fails without touching anything if untracked files are in the way)
   marker "::step checkout"
   git -C "$REPO" -c advice.detachedHead=false checkout --quiet "$target" \
@@ -221,6 +234,7 @@ case "$OS" in
     MACOS="$(sw_vers -productVersion)"
     [ "${MACOS%%.*}" -ge 14 ] || die_with "macOS 14 (Sonoma) or later required, found: $MACOS."
     ok "macOS $MACOS on Apple silicon"
+    [ "${MACOS%%.*}" -ge 15 ] || echo "  Note: one library (OpenCV) has no ready-made package for macOS 14. It is built here, which takes long and may fail. macOS 15 avoids that."
     RAM_GB=$(( $(sysctl -n hw.memsize) / 1073741824 ))
     ;;
   Linux)
@@ -228,10 +242,10 @@ case "$OS" in
     RAM_GB=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1048576 ))
     case "$ARCH" in
       x86_64|amd64)
-        note "On Linux, chat and knowledge run on llama.cpp and images on stable-diffusion.cpp. Dictation needs a Mac in this version."
+        note "On Linux, chat and knowledge run on llama.cpp, images on stable-diffusion.cpp and dictation on the processor."
         note "Graphics cards use the Vulkan builds (they need libvulkan1 and a GPU driver). The stable-diffusion.cpp builds probably need glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+); check with: ldd --version"
         ;;
-      *) note "On Linux $ARCH, chat and knowledge run on llama.cpp (processor). Images need an x64 PC, dictation a Mac in this version." ;;
+      *) note "On Linux $ARCH, chat, knowledge and dictation run on the processor. Images need an x64 PC in this version." ;;
     esac
     ;;
   MINGW*|MSYS*|CYGWIN*)
@@ -254,7 +268,10 @@ if [ "$OS" = "Darwin" ]; then
   if xcode-select -p >/dev/null 2>&1; then ok "Xcode Command Line Tools"; else fail "Xcode Command Line Tools missing: xcode-select --install"; missing=1; fi
 fi
 if [ "$OS" = "Darwin" ]; then UV_HINT="brew install uv (or https://docs.astral.sh/uv/)"; else UV_HINT="see https://docs.astral.sh/uv/getting-started/installation/"; fi
-if command -v uv >/dev/null 2>&1; then ok "uv $(uv --version | cut -d' ' -f2)"; else fail "uv missing: $UV_HINT"; missing=1; fi
+if command -v uv >/dev/null 2>&1; then
+  UV_OLD="$(uv_too_old "$(cat "$REPO/server/pyproject.toml")")"
+  if [ -z "$UV_OLD" ]; then ok "uv $(uv --version | cut -d' ' -f2)"; else fail "uv $UV_OLD: brew upgrade uv, or uv self update"; missing=1; fi
+else fail "uv missing: $UV_HINT"; missing=1; fi
 if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   NODE_MAJOR="$(node --version | sed 's/^v//; s/\..*//')"
   if [ "$NODE_MAJOR" -ge 20 ]; then ok "Node.js $(node --version)"; else fail "Node.js 20 or later required (found $(node --version)): brew install node"; missing=1; fi
