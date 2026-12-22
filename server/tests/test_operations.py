@@ -9,6 +9,7 @@ import logging
 import os
 import socket
 import sys
+import threading
 import time
 import zipfile
 from datetime import datetime
@@ -376,8 +377,18 @@ def test_broken_chat_is_copied_to_defekt_and_reported(client, settings):
 
 
 def test_partial_answer_is_saved_while_generating(make_app, fake_llm, settings):
-    fake_llm.script = ["Teil eins", " und zwei", " und drei"]
-    fake_llm.token_delay = 0.15
+    read = threading.Event()
+
+    class Pieces(list):
+        """The model writes on only after the first piece was seen on disk, however slow the computer is."""
+
+        def __iter__(self):
+            for i, text in enumerate(super().__iter__()):
+                if i:
+                    read.wait(20)
+                yield text
+
+    fake_llm.script = Pieces(["Teil eins", " und zwei", " und drei"])
     app = make_app()
     app.state.studio.assistant.partial_save_seconds = 0.0
     with open_client(app) as client:
@@ -399,7 +410,10 @@ def test_partial_answer_is_saved_while_generating(make_app, fake_llm, settings):
             for line in it:
                 if line.startswith("event: token"):
                     break
-            wait_for(on_disk, timeout=3)
+            try:
+                wait_for(on_disk, timeout=15)
+            finally:
+                read.set()
             for _ in it:
                 pass
         final = json.loads(path.read_text())["messages"]
