@@ -202,16 +202,16 @@ def test_a_changed_source_archive_is_refused(tmp_path):
 
 def test_the_system_libraries_of_the_appimage_have_a_package(tmp_path):
     module = runpy.run_path(str(ROOT / "scripts/ci/appimage_sources.py"))
-    for name, start in (("usr/lib/libgtk-3.so.0", b"\x7fELF"), ("usr/lib/x.txt", b"text"), ("usr/bin/cloudfree-studio", b"\x7fELF"),
+    for name, start in (("usr/lib/libgtk-3.so.0", b"\x7fELF"), ("usr/lib/x.txt", b"text"), ("usr/lib/a.so", b"\x7fELF"), ("usr/bin/cloudfree-studio", b"\x7fELF"),
                         ("usr/lib/Cloudfree Studio/Studio/runtime/a.so", b"\x7fELF")):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes(start)
-    names = module["libraries"](tmp_path)
-    assert names == {"libgtk-3.so.0"}
+    names, own = module["libraries"](tmp_path)  # linuxdeploy copies the libraries of the server too
+    assert names == {"libgtk-3.so.0", "a.so"} and "a.so" in own
     search = "libgtk-3-0:amd64: /usr/lib/x86_64-linux-gnu/libgtk-3.so.0\nother: /opt/other/libgtk-3.so.0\n"
-    assert module["owners"](names, search) == {"libgtk-3-0:amd64"}
+    assert module["owners"](names, own, search) == {"libgtk-3-0:amd64"}
     with pytest.raises(RuntimeError, match=r"libnew\.so"):
-        module["owners"]({"libnew.so"}, search)
+        module["owners"]({"libnew.so"}, own, search)
 
 
 def test_the_license_of_the_package_names_its_files():
