@@ -126,6 +126,17 @@ it('takes over from a window that went silent, but not from a slow one', async (
   expect([first.log.at(-1), second.log.at(-1)]).toEqual(['c', 'c'])
 })
 
+it('does not ask without a pause when the page is being left', async () => {
+  let asked = 0
+  const request = () => (++asked > 50 ? new Promise(() => {}) : Promise.reject(Error('InvalidStateError')))
+  vi.stubGlobal('navigator', { locks: { request } })
+  open()
+  for (let i = 0; i < 300; i++) await Promise.resolve()
+  expect(asked).toBe(1)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(asked).toBe(2)
+})
+
 it('works in a browser without locks', async () => {
   vi.stubGlobal('navigator', {})
   const [a, b] = [open(), open()]

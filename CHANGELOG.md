@@ -4,7 +4,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
-## [3.0.0] – not released yet
+## [3.0.0] – 2026-12-23
 
 A workspace for texts, pictures, video, sound and workflows, security modes in the packaged apps, a backup inside the app, and models from Hugging Face. New models are optional; none is downloaded by itself. The packages were tested on a MacBook Air M5 with 32 GB and in GitHub Actions; [docs/HARDWARE.md](docs/HARDWARE.md) says what was not tried on real hardware.
 

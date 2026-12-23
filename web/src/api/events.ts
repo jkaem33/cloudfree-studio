@@ -13,6 +13,7 @@ const PATH = '/api/events'
 /** Hidden windows may run a timer only once a minute. */
 const ALIVE_MS = 20_000
 const SILENT_MS = 150_000
+const RETRY_MS = 1000
 
 type Message = { type: 'open' | 'error' | 'ask' } | { type: 'alive'; open: boolean } | { type: 'event'; name: string; data: string }
 type Listener = (event: { data: string }) => void
@@ -89,7 +90,9 @@ export function openEvents() {
         if (ended.signal.aborted) return
         disconnect()
         heard = Date.now()
-        lead()
+        // Never at once: a page that is being left gets no lock any more. Asking again without a pause
+        // keeps it busy for ever, and the page that should follow (Reload) never comes.
+        setTimeout(() => { if (!ended.signal.aborted) lead() }, RETRY_MS)
       })
   }
   const timer = channel && setInterval(() => {
