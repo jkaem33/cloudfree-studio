@@ -70,6 +70,7 @@ A workspace for texts, pictures, video, sound and workflows, security modes in t
 - An unpacked engine no longer offers a check that compared nothing.
 - The size shown for clips with non-square pixels is right in the Mac app as well.
 - The licenses are listed completely: [docs/LICENSES.md](docs/LICENSES.md) has a row for every catalog entry, and a test compares it with the catalog. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) names the GPL libraries inside the PyAV, pillow-heif and sherpa-onnx packages (x264, x265, eSpeak NG).
+- **License of the packages:** because of these libraries, each release package as a whole is passed on under the GPL-3.0, with the source code in the same release. Studio's own code stays under the Apache License 2.0. Nothing changes for using it.
 
 ### Security
 - KaTeX 0.19.1 for every web package (GHSA-238p-pmpm-9mq7).

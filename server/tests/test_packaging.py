@@ -1,5 +1,6 @@
 """Release scripts, checked without a build: signing commands and the macOS version a package needs."""
 
+import json
 import plistlib
 import re
 import runpy
@@ -170,3 +171,51 @@ def test_a_package_does_not_start_without_the_launcher_of_the_modes(tmp_path, mo
     (tmp_path / "modes.lock").touch()
     with pytest.raises((RuntimeError, PermissionError, SystemExit)):
         enterprise.initialize()
+
+
+def test_the_source_code_belongs_to_the_locked_packages():
+    """An update of one of these wheels needs a look at what the new version contains (docs/RELEASING.md)."""
+    archives = runpy.run_path(str(ROOT / "scripts/source_bundle.py"))["archives"]
+    sources = json.loads((ROOT / "scripts/sources.json").read_text(encoding="utf-8"))
+    lock = tomllib.loads((ROOT / "server/uv.lock").read_text(encoding="utf-8"))
+    found = archives(sources, lock)
+    assert len({a["path"] for a in found}) == len(found)
+    assert all(a["url"].startswith("https://") and re.fullmatch("[0-9a-f]{64}", a["sha256"]) and a["license"] for a in found)
+    assert {a["inside"] for a in found} == set(sources["wheels"])
+    assert set(runpy.run_path(str(ROOT / "scripts/portable.py"))["GNU_TEXTS"]) <= set(sources["wheels"])
+    for name in ("x264", "x265", "espeak-ng", "ffmpeg", "libheif", "libde265"):
+        assert any(a["name"] == name for a in found), name
+    sources["wheels"]["av"] = "0.1"
+    with pytest.raises(ValueError, match="av: sources.json is for 0.1"):
+        archives(sources, lock)
+
+
+def test_a_changed_source_archive_is_refused(tmp_path):
+    fetch = runpy.run_path(str(ROOT / "scripts/source_bundle.py"))["fetch"]
+    (tmp_path / "a").write_bytes(b"source")
+    url = (tmp_path / "a").as_uri()
+    fetch(url, tmp_path / "b", "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d")
+    assert (tmp_path / "b").read_bytes() == b"source"
+    with pytest.raises(RuntimeError, match="expected 0000"):
+        fetch(url, tmp_path / "c", "0" * 64)
+
+
+def test_the_system_libraries_of_the_appimage_have_a_package(tmp_path):
+    module = runpy.run_path(str(ROOT / "scripts/ci/appimage_sources.py"))
+    for name, start in (("usr/lib/libgtk-3.so.0", b"\x7fELF"), ("usr/lib/x.txt", b"text"), ("usr/bin/cloudfree-studio", b"\x7fELF"),
+                        ("usr/lib/Cloudfree Studio/Studio/runtime/a.so", b"\x7fELF")):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(start)
+    names = module["libraries"](tmp_path)
+    assert names == {"libgtk-3.so.0"}
+    search = "libgtk-3-0:amd64: /usr/lib/x86_64-linux-gnu/libgtk-3.so.0\nother: /opt/other/libgtk-3.so.0\n"
+    assert module["owners"](names, search) == {"libgtk-3-0:amd64"}
+    with pytest.raises(RuntimeError, match=r"libnew\.so"):
+        module["owners"]({"libnew.so"}, search)
+
+
+def test_the_license_of_the_package_names_its_files():
+    text = (ROOT / "scripts/licenses/PACKAGE.md").read_text(encoding="utf-8")
+    release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    for name in ("source.tar", "appimage-source.tar"):
+        assert f"`Cloudfree-Studio-<version>-{name}`" in text and f'"Cloudfree-Studio-$VERSION-{name}"' in release

@@ -42,12 +42,13 @@ To fix a failure: update the dependency (`npm update <pkg>` or `npm audit fix` i
 
 ## desktop.yml – "Desktop app"
 
-Triggers: pull requests that change `desktop/**`, this workflow, `start.ps1`, `start.sh`, `scripts/portable.py`, the files of the security modes in `scripts/` and `server/src/studio_server/`, `server/pyproject.toml` or `server/uv.lock`; `workflow_dispatch`; `workflow_call` from the release.
+Triggers: pull requests that change `desktop/**`, this workflow, `start.ps1`, `start.sh`, `scripts/portable.py`, the scripts and lists for the source code, the files of the security modes in `scripts/` and `server/src/studio_server/`, `server/pyproject.toml` or `server/uv.lock`; `workflow_dispatch`; `workflow_call` from the release.
 
 | Job | Runner | What it does |
 |---|---|---|
 | Desktop (static checks) (`check`) | Linux | Versions of `tauri.conf.json` and `Cargo.toml` match, icons exist, the updater stays off, no remote URL in the bundled UI, every crate pinned exactly (`=x.y.z`), the files of the `.deb` exist, shell syntax. |
 | Desktop (windows-x64 / linux-x64) (`build`) | Windows, Linux | Pinned Rust toolchain and Tauri CLI, `cargo tauri build --locked` (`.msi` and `.exe`; `.AppImage` and `.deb`), `cargo test`, on Linux a smoke test of the built app under Xvfb against a fake Studio (`desktop/tests/smoke_linux.sh`), also as the window of Offline and Enterprise (`smoke_modes.sh`). Before that, the locks of the security modes are proven on the real kernel with the Python of the package: `scripts/ci/modes_linux_check.py` (refused without the AppArmor profile, then the lock, the transfer worker and an encrypted workspace) and `scripts/ci/modes_windows_check.py`. The `.deb` is installed and removed. Uploads the installers as artifacts `installers-*`. |
+| Desktop (source code of the packages) (`sources`) | Linux | Collects Studio and the source code of the GPL and LGPL libraries (`scripts/source_bundle.py`), every file checked by SHA-256. The Linux build does the same for the system libraries in the AppImage (`scripts/ci/appimage_sources.py`). |
 | Desktop (.deb on Ubuntu 24.04) (`ubuntu-24`) | Linux | Offline and Enterprise are refused without the AppArmor profile, work with the installed package, and the profile is gone after the removal. |
 
 No job opens a window on Windows: the WebView2 settings and the dialogs there need a person.

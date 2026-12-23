@@ -157,4 +157,4 @@ For developers:
 
 ## License
 
-Studio's own code is under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). The names "Cloudfree" and "Cloudfree Studio" and the logo are not covered by it. The release files also contain libraries of other projects, some of them under the GPL: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Models and engines have their own licenses: [docs/LICENSES.md](docs/LICENSES.md).
+Studio's own code is under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). The names "Cloudfree" and "Cloudfree Studio" and the logo are not covered by it. The release files also contain libraries of other projects, some of them under the GPL. From 3.0 on, each package as a whole is therefore passed on under the GPL-3.0, with its source code next to it: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Using it has no conditions. Models and engines have their own licenses: [docs/LICENSES.md](docs/LICENSES.md).

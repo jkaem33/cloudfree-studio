@@ -12,6 +12,11 @@ on:
       - "start.ps1"   # the app starts the server with it on Windows
       - "start.sh"    # ... and with this on Linux
       - "scripts/portable.py"   # stages the server and the interface that the installers contain
+      # the source code that is published with the packages
+      - "scripts/source_bundle.py"
+      - "scripts/sources.json"
+      - "scripts/licenses/**"
+      - "scripts/ci/appimage_sources.py"
       # the security modes: supervisor, locks, approved downloads and their proofs on a real system
       - "scripts/studio_modes.py"
       - "scripts/modes_linux.py"
@@ -262,9 +267,36 @@ jobs:
           if [ "$found" -eq 0 ]; then echo "::error::no installers were built"; exit 1; fi
           (cd "$GITHUB_WORKSPACE/dist" && ls -l && sha256sum *)
 
+      # The AppImage contains system libraries under the LGPL: their source code is published with it.
+      - name: Source code of the libraries in the AppImage
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          cp "$GITHUB_WORKSPACE"/dist/*.AppImage "$RUNNER_TEMP/studio.AppImage"
+          chmod +x "$RUNNER_TEMP/studio.AppImage"
+          (cd "$RUNNER_TEMP" && ./studio.AppImage --appimage-extract > /dev/null)
+          VERSION="$(python3 -c 'import json; print(json.load(open("tauri.conf.json"))["version"])')"
+          python3 ../../scripts/ci/appimage_sources.py "$RUNNER_TEMP/squashfs-root" \
+            "$GITHUB_WORKSPACE/dist/Cloudfree-Studio-$VERSION-appimage-source.tar"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+  # The packages are passed on under the GPL, so a release needs the matching source code (scripts/source_bundle.py).
+  sources:
+    name: Desktop (source code of the packages)
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/source_bundle.py dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-source
           path: dist/*
           if-no-files-found: error
 

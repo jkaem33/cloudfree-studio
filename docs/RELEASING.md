@@ -22,10 +22,10 @@ A release is published by one thing only: pushing a version tag. `.github/workfl
 |---|---|
 | `versions` | the tag is `vX.Y.Z` and matches every version above; the changelog section and the release notes exist (`scripts/release_check.py`) |
 | `checks` | all of `ci.yml` (server on macOS, Linux and Windows, web, Mac app, real llama.cpp and stable-diffusion.cpp jobs, embeddings, installers) on the tagged commit |
-| `desktop` | all of `desktop.yml`: the Windows (`.msi`, `.exe`) and Linux (`.AppImage`, `.deb`) installers |
+| `desktop` | all of `desktop.yml`: the Windows (`.msi`, `.exe`) and Linux (`.AppImage`, `.deb`) installers and the two archives with the source code |
 | `mac-app` | the Mac app zip: builds the interface, stages the portable server, builds with `mac-app/build.sh --release` (no machine path inside, version checked), starts the finished app once in Standard and once in Offline (`scripts/app_smoke.py`). It runs on macOS 15, so the app needs macOS 15 or later. uv, Node.js and Xcode have exact versions there; raise them on purpose and check the result. |
 | `gate` | passes only if every job above **succeeded**; failed, cancelled and skipped jobs all stop the release |
-| `publish` | collects the files, writes `SHA256SUMS.txt`, creates the release as a draft, uploads, downloads everything again and checks it against the checksums, then publishes it. It never overwrites an existing release. |
+| `publish` | collects the files (it stops if an installer or a source archive is missing), writes `SHA256SUMS.txt`, creates the release as a draft, uploads, downloads everything again and checks it against the checksums, then publishes it. It never overwrites an existing release. |
 
 ## When something fails
 
@@ -45,7 +45,12 @@ STUDIO_PORTABLE_RUNTIME="$PWD/build/Studio" ./mac-app/build.sh --release   # Mac
 
 `portable.py` copies CPython, the frozen packages, the interface and the license files into the new folder. On a Mac it writes the macOS version that the native libraries need to `macos.txt`; `build.sh` puts it into `Info.plist`. `--smoke` checks the imports and starts the server on port 8887. License texts that a Python package does not bring along come from `scripts/licenses/` into `notices/python/`; `LIST.txt` there names every package and the ones whose text is still missing.
 
-**Before you publish,** read [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#libraries-under-the-gpl). The packages contain libraries under the GPL, and the question what that means for the whole package is open.
+**License of the packages.** Each package as a whole is passed on under the GPL-3.0, because the server loads GPL libraries ([THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#libraries-under-the-gpl)). `portable.py` puts `PACKAGE-LICENSE.md` and `GPL-3.0.txt` into every package. The source code goes into the same release:
+
+- `scripts/source_bundle.py OUT` writes `Cloudfree-Studio-<version>-source.tar` (about 420 MB) from this commit, `server/uv.lock` and `scripts/sources.json`.
+- `scripts/ci/appimage_sources.py` writes `Cloudfree-Studio-<version>-appimage-source.tar` on the runner that builds the AppImage.
+
+**After an update of PyAV, pillow-heif, sherpa-onnx, OpenCV or SciPy** a test and `source_bundle.py` stop, because `sources.json` belongs to the old version. Compare the list with the build scripts of the new version (PyAV: `scripts/ffmpeg-latest.json`, then `scripts/pkg.py` of pyav-ffmpeg at that tag; pillow-heif: `libheif/build_libs.py`; sherpa-onnx: `cmake/*.cmake`), and only then change the version there. As long as a release can be downloaded, its source files stay too.
 
 ## Signing (optional)
 

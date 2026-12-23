@@ -159,4 +159,4 @@ Zum Entwickeln:
 
 ## Lizenz
 
-Studios eigener Code steht unter der [Apache License 2.0](LICENSE); siehe auch [NOTICE](NOTICE). Die Namen „Cloudfree“ und „Cloudfree Studio“ und das Logo gehören nicht dazu. Die Release-Dateien enthalten auch Bibliotheken anderer Projekte, einige davon unter der GPL: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Modelle und Engines haben eigene Lizenzen: [docs/LICENSES.md](docs/LICENSES.md). Rechtlich maßgeblich sind die englischen Lizenztexte.
+Studios eigener Code steht unter der [Apache License 2.0](LICENSE); siehe auch [NOTICE](NOTICE). Die Namen „Cloudfree“ und „Cloudfree Studio“ und das Logo gehören nicht dazu. Die Release-Dateien enthalten auch Bibliotheken anderer Projekte, einige davon unter der GPL. Ab 3.0 wird deshalb jedes Paket als Ganzes unter der GPL-3.0 weitergegeben, mit dem Quelltext daneben: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Für die Nutzung gibt es keine Bedingungen. Modelle und Engines haben eigene Lizenzen: [docs/LICENSES.md](docs/LICENSES.md). Rechtlich maßgeblich sind die englischen Lizenztexte.

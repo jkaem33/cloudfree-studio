@@ -163,6 +163,9 @@ def package(out):
             (packages / "studio_server/modes.lock").touch()
         for doc in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
             shutil.copy2(ROOT / doc, stage)
+        # The package as a whole is under the GPL: the server loads GPL libraries in its own process
+        shutil.copy2(ROOT / "scripts/licenses/PACKAGE.md", stage / "PACKAGE-LICENSE.md")
+        shutil.copy2(ROOT / "scripts/licenses/GPL-3.0.txt", stage)
         # Settings and the notices point to these
         shutil.copytree(ROOT / "docs", stage / "docs", ignore=shutil.ignore_patterns("assets", "release-notes", "CI.md", "RELEASING.md"))
         web = ROOT / "web"

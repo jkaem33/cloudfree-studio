@@ -8,7 +8,7 @@ name: Release
 #   3. "mac-app" builds the Mac app zip (without any machine path inside).
 #   4. "gate" passes only if every one of these jobs succeeded. Failed, cancelled (for example when GitHub
 #      found no macOS runner) and skipped jobs all stop the release.
-#   5. "publish" collects the Mac zip and the Windows/Linux installers, writes SHA256SUMS.txt, creates the
+#   5. "publish" collects the Mac zip, the Windows/Linux installers and their source code, writes SHA256SUMS.txt, creates the
 #      release as a draft, uploads everything, checks the uploaded files against the checksums and only
 #      then publishes it.
 # The tools that build the release files have exact versions (uv, Node.js, Xcode, Python, Rust), so building the
@@ -165,6 +165,10 @@ jobs:
           for kind in mac msi exe img deb; do
             declare -n arr="$kind"
             if [ "${#arr[@]}" -ne 1 ]; then echo "::error::expected exactly one $kind file, found ${#arr[@]}"; exit 1; fi
+          done
+          # The GPL asks for the source code next to the packages.
+          for file in "Cloudfree-Studio-$VERSION-source.tar" "Cloudfree-Studio-$VERSION-appimage-source.tar"; do
+            if [ ! -s "$file" ]; then echo "::error::$file is missing"; exit 1; fi
           done
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt

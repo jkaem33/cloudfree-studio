@@ -2,7 +2,7 @@
 
 Studio's own code is under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). This file names what the release files contain from other projects. Models and engines are not part of the release files; [docs/LICENSES.md](docs/LICENSES.md) lists them. As of 22 December 2026, for version 3.0.0. The license files inside each package decide.
 
-**Important for anyone who passes the release files on:** the packages for Mac, Windows and Linux contain libraries under the GNU General Public License (GPL). See [Libraries under the GPL](#libraries-under-the-gpl).
+**Important for anyone who passes the release files on:** the packages for Mac, Windows and Linux contain libraries under the GNU General Public License (GPL). From 3.0.0 on, each package as a whole is passed on under the GPL, version 3. See [Libraries under the GPL](#libraries-under-the-gpl).
 
 ## Summary
 
@@ -90,7 +90,7 @@ The release files contain CPython 3.13 (PSF license) and the packages from `serv
 
 ## Libraries under the GPL
 
-Checked on 22 December 2026 in the installed macOS packages with `otool`, `nm` and `strings`. The wheels for Windows and Linux were not checked one by one.
+Checked on 22 and 23 December 2026 in the packages for macOS, Windows and Linux (x64) that `server/uv.lock` names: file lists and version texts, on the Mac also `otool` and `nm`. The file names are those of the Mac.
 
 | Library | Inside | License | What the check showed |
 |---|---|---|---|
@@ -98,7 +98,7 @@ Checked on 22 December 2026 in the installed macOS packages with `otool`, `nm` a
 | x265 (`libx265.217.dylib`) | PyAV and pillow-heif | GPL-2.0-or-later | `libavcodec` links it (`--enable-libx265`). pillow-heif states for its binary wheels on every system: "GPLv2, due to base library licenses" |
 | eSpeak NG | sherpa-onnx | GPL-3.0-or-later | its functions (`espeak_Initialize` and others) are compiled into `_sherpa_onnx` and `libsherpa-onnx-c-api`; the wheel's own license file does not mention them |
 
-FFmpeg itself reports "LGPL version 3 or later" in the PyAV wheel, although x264 and x265 are linked. libheif and libde265 in pillow-heif are under the LGPL-3.0.
+FFmpeg itself reports "LGPL version 3 or later" in the PyAV wheel, although x264 and x265 are linked. libheif and libde265 in pillow-heif are under the LGPL-3.0. Also under the LGPL: LAME, FriBidi, alsa-lib and GnuTLS with its libraries inside PyAV (some only on Linux), libiconv (Windows), alsa-lib inside sherpa-onnx (Linux), FFmpeg inside OpenCV and libquadmath inside SciPy (both only on a Mac).
 
 On a Mac, Studio does not need x264 or x265 for its own work: it writes H.264 with Apple's VideoToolbox and VP8 with libvpx. On Windows and Linux it writes H.264 with x264. x265 is there only because the published wheels contain it.
 
@@ -106,9 +106,12 @@ On a Mac, Studio does not need x264 or x265 for its own work: it writes H.264 wi
 
 - **If you use Studio:** nothing changes. The GPL does not restrict use.
 - **If you build from source for yourself:** the packages come from PyPI to your computer. You pass nothing on.
-- **If you pass a release file on,** including this project's own releases: the GPL then applies at least to these libraries. You need to pass on the license texts and offer the matching source code. Sources: [x264](https://code.videolan.org/videolan/x264), [x265](https://github.com/Multicorewareinc/x265), [eSpeak NG](https://github.com/espeak-ng/espeak-ng), [FFmpeg](https://ffmpeg.org/), [libheif](https://github.com/strukturag/libheif), [libde265](https://github.com/strukturag/libde265).
+- **If you pass a release file on:** the package as a whole is under the GPL-3.0. That is the license all parts fit under: x264 and x265 allow version 3 as well, eSpeak NG asks for it, and Apache-2.0, MIT, BSD, LGPL and MPL parts may be part of such a work. Every package contains `PACKAGE-LICENSE.md` and the text of the license. Pass them on too, and give access to the source code.
+- **If you use only Studio's own code** from the repository, the Apache License 2.0 applies, without the GPL.
 
-**Open, a question for a lawyer:** whether the GPL covers the whole package, because Studio's Python code loads these libraries in the same process, and whether GPL-2.0, GPL-3.0 and Apache-2.0 parts may be passed on together in this form. This project has not had it reviewed. Until then, treat the release files as containing GPL software. Building the packages without these libraries would be the other way out.
+**Source code.** Each release from 3.0.0 on has two more files: `Cloudfree-Studio-<version>-source.tar` with Studio, its build scripts and the source code of the GPL and LGPL libraries above, and `Cloudfree-Studio-<version>-appimage-source.tar` with the system libraries inside the AppImage. The exact archives with their checksums are in [scripts/sources.json](scripts/sources.json); they come from the build scripts of each wheel. The small program at the start of the AppImage is the [type2 runtime](https://github.com/AppImage/type2-runtime) (MIT, with libfuse under the LGPL-2.1).
+
+**Not reviewed by a lawyer.** One point stays open: `regex` (Mac only) also names the old CNRI license of Python 1.6, which the Free Software Foundation counts as not compatible with the GPL in one of its versions. The same code is part of Python itself, whose license is compatible.
 
 Up to 2.2.0 this file said that no Python package was under the GPL. That was wrong: pillow-heif has contained x265 all along.
 
