@@ -60,7 +60,7 @@ def test_parse_and_clean_calls():
     spec = chat_tool.tool_spec(["Mia"])
     assert spec["function"]["name"] == "bild_erzeugen" and "@Mia" in spec["function"]["description"]
     assert chat_tool.tool_result({"sheet": "B-0001", "state": "fertig", "width": 1, "height": 2}).startswith(
-        "Entwurf B-0001 ist fertig"
+        "Bild B-0001 ist fertig"
     )
 
 
@@ -415,7 +415,7 @@ def test_documents_in_context_turn_calls_into_proposals(client, fake_llm, fake_e
     saved = client.get(f"/api/chats/{chat['id']}").json()["messages"][-1]["auftraege"][0]
     assert saved["job_id"] == ordered["job_id"]
     assert client.post(url, json={"message_id": msg["id"], "index": 0, "aktion": "verwerfen"}).status_code == 409
-    assert chat_tool.tool_result({"state": "vorschlag"}).startswith("Entwurf vorgeschlagen")
+    assert chat_tool.tool_result({"state": "vorschlag"}).startswith("Bild vorgeschlagen")
 
 
 def test_summary_never_orders_and_keeps_its_instruction(client, fake_llm):
@@ -491,3 +491,34 @@ def test_random_seed_mode_beats_the_figure_seed(client, fake_llm, fake_engine):
     sb = client.post(f"/api/storyboards/{sb['id']}/rendern", json={}).json()["storyboard"]
     seeds = {job(client, s["job_id"])["seed"] for s in sb["shots"]}
     assert len(seeds) == 3
+
+
+def test_a_branch_gets_the_image_ordered_before_it(client, fake_llm, fake_engine):
+    """The card in a branch is a copy: it follows the job, for the page and for the model."""
+    studio = client.app.state.studio
+    chat = client.post("/api/chats").json()["id"]
+    fake_llm.script = ["Gern.", CALL]
+    order = send(client, chat, "Mal mir einen Fuchs")[-1][1]["message"]["auftraege"][0]
+    wait_for(lambda: job(client, order["job_id"])["state"] == "fertig")
+    source = client.get(f"/api/chats/{chat}").json()
+    branch = client.post(f"/api/chats/{chat}/branch/{source['messages'][-1]['id']}").json()["id"]
+    # as if the branch had been made while the order was still waiting
+    path = studio.settings.chats_dir / f"{branch}.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["messages"][-1]["auftraege"][0].update(state="wartet", image_id=None)
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    def card():
+        return client.get(f"/api/chats/{branch}").json()["messages"][-1]["auftraege"][0]
+
+    done = source["messages"][-1]["auftraege"][0]
+    assert (card()["state"], card()["image_id"]) == ("fertig", done["image_id"])
+    fake_llm.script = ["Schön."]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    send(client, branch, "Und?")
+    told = json.dumps(fake_llm.messages[-1], ensure_ascii=False)
+    assert "ist fertig" in told and "gerade gerendert" not in told
+    # the job list was cleaned up: the gallery still knows the image
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    studio.jobs.jobs.pop(order["job_id"])
+    assert card()["image_id"] == done["image_id"]

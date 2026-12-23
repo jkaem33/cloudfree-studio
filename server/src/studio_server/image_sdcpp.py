@@ -33,6 +33,17 @@ How a job kind becomes a command (see SPEC.md and the contract):
 - hochskalieren: `-M upscale --upscale-model <file> -i <canvas> -o`; 2x with only an x4
   model = x4, then a Lanczos downscale to exactly 2x
 
+The workspace tools (creative.py, sdcpp_session.py) do not go through `generate` but describe one
+run as a `Shot`; `shot_command` turns it into arguments and `shoot` runs it:
+
+- a picture with a chosen catalog model, a first picture, references and styles (LoRA:
+  `--lora-model-dir <folder>` plus `<lora:name:weight>` at the end of the prompt file)
+- a guided picture: `-m <SD 1.5> --control-net <file> --control-image <map> --control-strength`
+- a clip: `-M vid_gen` with `--t5xxl`, `--flow-shift`, `--video-frames`, `--fps`. sd-cli writes the
+  frames as numbered PNG files into the folder of the run (lossless, no video codec of the build
+  needed); creative.py encodes the MP4
+- one enlarged picture: `-M upscale`
+
 Offline: `offline_problem` refuses every option that could reach the network (`--autodl`,
 `--allow-download-*`, `--download-threads`, `--rpc-servers`, DGL mode, previews written
 elsewhere) and the child gets a filtered environment (no HF_*, no proxies, no SSL config).
@@ -121,6 +132,23 @@ POSIX_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 # Progress bar of sd-cli: "  |=====>    | 3/8 - 2.15s/it - ETA 00:12" ("#" bars: loading weights)
 BAR_RE = re.compile(r"\|([^|]*)\|\s*(\d+)\s*/\s*(\d+)(?:\s*-\s*(.*))?$")
 SAVED_RE = re.compile(r"save result image \d+ to '(.+)' \((success|failure)\)")
+# sd-cli reads `<lora:name:weight>` anywhere in a prompt, even with an absolute path as the name
+LORA_TAG_RE = re.compile(r"<\s*lora\s*:[^<>]*>?", re.IGNORECASE)
+# A video keeps every latent frame in graphics memory and decodes them together (estimates)
+VIDEO_RESERVE_BYTES = 4 * GiB
+VIDEO_TILING_BELOW_BYTES = 16 * GiB
+# A clip on the processor, or on a card that has to swap the parts, can take hours (at least this, see `shoot`)
+VIDEO_TIMEOUT_SECONDS = 6 * 60 * 60
+# Name of the frames of a clip in the folder of the run, and the pattern sd-cli gets (from 0)
+FRAME = "bild-{:04d}.png"
+FRAME_PATTERN = "bild-%04d.png"
+# Options whose value is a model file: checked against the approved list in Enterprise
+MODEL_FLAGS = ("--diffusion-model", "-m", "--llm", "--vae", "--llm_vision", "--t5xxl", "--control-net",
+               "--upscale-model")
+# The negative prompt Wan was trained with (Wan-Video, Apache-2.0; docs/models/wan.md of sd.cpp)
+WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，"
+                "丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，"
+                "杂乱的背景，三条腿，背景人很多，倒着走")
 LOG_TAG_RE = re.compile(r"^\[[DVIWE?]\]\s*")
 LOG_ORIGIN_RE = re.compile(r"\s+---\s+[\w.\-]+:\d+\s*$")
 # Windows exit codes (NTSTATUS) of a crash
@@ -181,6 +209,21 @@ i18n.register({
               "smaller image model under Settings › Models.",
         "de": "Nicht genug Grafikspeicher oder Arbeitsspeicher für dieses Bildmodell. Andere Programme "
               "schließen oder unter Einstellungen › Modelle ein kleineres Bildmodell wählen.",
+    },
+    "sdcpp.install": {
+        "en": "Install {name} under Models.",
+        "de": "Unter Modelle {name} installieren.",
+    },
+    "sdcpp.no_build": {
+        "en": "There is no official stable-diffusion.cpp build for this processor (ARM), so pictures and videos "
+              "cannot be made on this computer.",
+        "de": "Für diesen Prozessor (ARM) gibt es keinen offiziellen Build von stable-diffusion.cpp. Bilder und "
+              "Videos lassen sich auf diesem Computer deshalb nicht erstellen.",
+    },
+    "sdcpp.frames_missing": {
+        "en": "stable-diffusion.cpp wrote {got} of {wanted} frames. Try a smaller size or fewer frames.",
+        "de": "stable-diffusion.cpp hat {got} von {wanted} Bildern geschrieben. Versuche es mit einer kleineren "
+              "Größe oder weniger Bildern.",
     },
     "sdcpp.crashed_code": {
         "en": "stable-diffusion.cpp crashed (code {code}).",
@@ -306,6 +349,8 @@ class SdCppProgress(EngineProgress):
 
     bar_total: int | None = None
     bar_done: int = 0
+    # Only a bar with this many steps counts: a first picture is encoded in tiles, with bars of its own
+    only: int | None = None
 
     def update(self, line: str, now: float) -> bool:
         self.lines += 1
@@ -314,7 +359,7 @@ class SdCppProgress(EngineProgress):
             bar, done, total = m.group(1), int(m.group(2)), int(m.group(3))
             if "#" in bar or "MB/s" in line or "GB/s" in line:
                 return False  # loading weights (bytes progress): still the loading phase
-            if self.phase == PHASE_SAVING or total <= 0:
+            if self.phase == PHASE_SAVING or total <= 0 or self.only not in (None, total):
                 return False
             if self.bar_total is not None and (total != self.bar_total or done < self.bar_done):
                 # A new bar (e.g. tiles before sampling): the step times start again
@@ -353,6 +398,40 @@ class RunPlan:
     upscale_factor: int = 1
     output: Path | None = None
     downscale_to: tuple[int, int] | None = None
+
+
+def plain_prompt(text: str) -> str:
+    """`text` without LoRA tags. A typed tag would load any file by its path: only chosen styles count.
+
+    Repeated, because taking out one tag can join the parts of another; a tag without its end goes
+    too, because the tag of a chosen style that follows would close it.
+    """
+    while (rest := LORA_TAG_RE.sub("", text)) != text:
+        text = rest
+    return text
+
+
+@dataclass(frozen=True)
+class Shot:
+    """One run of sd-cli for a workspace tool. Files are absolute paths; None leaves an option out."""
+
+    entry: Entry
+    output: Path
+    width: int = 0
+    height: int = 0
+    prompt: str = ""
+    negative: str | None = None
+    seed: int = 42
+    steps: int | None = None
+    init: Path | None = None
+    strength: float | None = None
+    references: tuple[Path, ...] = ()
+    control: Path | None = None
+    control_strength: float = 1.0
+    styles: tuple[tuple[Path, float], ...] = ()
+    frames: int = 0
+    # Upscaling: the native factor of the file
+    upscale: int = 0
 
 
 class SdCppEngine(ImageEngine):
@@ -434,8 +513,12 @@ class SdCppEngine(ImageEngine):
     @property
     def catalog(self) -> Catalog:
         if self._cat is None:
-            self._cat = catalog_mod.load()
+            from .hub import combined
+            self._cat = combined(self.settings)
         return self._cat
+
+    def set_catalog(self, value: Catalog) -> None:
+        self._cat = value
 
     def _dirs(self):
         from .model_download import Dirs
@@ -446,6 +529,12 @@ class SdCppEngine(ImageEngine):
     def _installed(self, e: Entry) -> bool:
         from .model_download import install_state
 
+        if e.id.startswith("hf-"):
+            from .models import ModelState
+
+            state = ModelState(self.settings.data_path(STATE_NAME))
+            if not state.hub_ready(e, self._dirs(), self.settings):
+                return False
         return install_state(e, self._dirs())[0] == "complete"
 
     def image_entries(self) -> list[Entry]:
@@ -489,7 +578,7 @@ class SdCppEngine(ImageEngine):
                 if e.id == chosen and self._installed(e):
                     return e
         for e in entries:
-            if self._installed(e):
+            if not e.id.startswith("hf-") and self._installed(e):
                 return e
         return None
 
@@ -547,12 +636,10 @@ class SdCppEngine(ImageEngine):
             value = (self._preset(entry, preset).get("guide_seconds") or {}).get(kind)
             return float(value) if isinstance(value, (int, float)) and value > 0 else None
 
-        draft, final = guide("entwurf"), guide("final")
+        text = guide("entwurf")
         table: dict[str, float] = {}
-        if draft:
-            table.update({"entwurf": draft, "entwurf-bild": round(draft * 1.2, 1)})
-        if final:
-            table.update({"final": final, "final-verfeinern": round(final * 0.6, 1)})
+        if text:
+            table.update({"entwurf": text, "entwurf-bild": round(text * 1.2, 1)})
         table.update({"hochskalieren-x2": 60.0, "hochskalieren-x4": 90.0} if kind == "cpu"
                      else {"hochskalieren-x2": 10.0, "hochskalieren-x4": 15.0})
         register_guides(SDCPP_ID, table)
@@ -650,13 +737,32 @@ class SdCppEngine(ImageEngine):
             vision = self._component(entry, "llm_vision")
             if vision is not None:
                 weights += {f.path: f.size for f in entry.files}.get(vision.name, 0)
+        return self._ram_for(weights, COMPUTE_RESERVE_BYTES, probe)
+
+    def _ram_for(self, weights: int, reserve: int, probe: bool) -> int:
         need = int(weights * 1.1) + RUN_OVERHEAD_BYTES
         hw = self._hardware(probe=probe)
         if hw is not None and self.variant() not in (None, "cpu"):
             budget = hardware.memory_budget(hw)
-            if budget.kind == "discrete" and budget.gpu_bytes >= weights + COMPUTE_RESERVE_BYTES:
+            if budget.kind == "discrete" and budget.gpu_bytes >= weights + reserve:
                 return min(need, GPU_RUN_RAM_BYTES)
         return need
+
+    def shot_memory(self, entry: Entry, extra: int = 0) -> int:
+        """RAM one `Shot` with this entry needs; `extra`: bytes of styles. May probe the hardware (thread)."""
+        weights = sum(f.size for f in entry.files) + extra
+        return self._ram_for(weights, VIDEO_RESERVE_BYTES if entry.role == "video" else COMPUTE_RESERVE_BYTES, True)
+
+    def shot_seconds(self, entry: Entry, factor: int = 0) -> float:
+        """Guide time of one run from the catalog (an estimate, not measured on this computer)."""
+        kind = "cpu" if self.variant() == "cpu" else "gpu"
+        if factor:
+            return 90.0 if kind == "cpu" else 15.0
+        return float((self._preset(entry, "entwurf").get("guide_seconds") or {}).get(kind) or 60)
+
+    def clip_seconds(self, entry: Entry, width: int, height: int, frames: int) -> float:
+        """Guide time of a clip. The catalog's value is for 17 frames of 832 x 512."""
+        return self.shot_seconds(entry) * frames / 17 * width * height / (832 * 512)
 
     def describe(self, preset: str) -> dict[str, Any]:
         entry = self.active_model()
@@ -673,6 +779,14 @@ class SdCppEngine(ImageEngine):
             return f"{e.name} Turbo"
         return e.name
 
+    def _render_preset(self, entry, preset, opts):
+        settings = dict(self._preset(entry, preset))
+        if "steps" in opts.tuning:
+            settings["steps"] = opts.tuning["steps"]
+        if "guidance" in opts.tuning:
+            settings["cfg_scale"] = opts.tuning["guidance"]
+        return settings
+
     def metadata(self, preset: str, options: RunOptions | None = None) -> dict[str, Any]:
         base = super().metadata(preset, options)
         opts = options or RunOptions()
@@ -686,7 +800,7 @@ class SdCppEngine(ImageEngine):
         entry = self.active_model()
         if entry is None:
             return base
-        p = self._preset(entry, preset)
+        p = self._render_preset(entry, preset, opts)
         method = p.get("sampling_method")
         out = {
             **base,
@@ -773,7 +887,8 @@ class SdCppEngine(ImageEngine):
         images = [Path(p) for p in opts.images]
         return images[1:] if self._canvas(opts, kind) is not None else images
 
-    def _memory_flags(self, weights: int) -> list[str]:
+    def _memory_flags(self, weights: int, reserve: int = COMPUTE_RESERVE_BYTES,
+                      tiling_below: int = VAE_TILING_BELOW_BYTES) -> list[str]:
         variant = self.variant()
         if variant in (None, "cpu"):
             return []  # CPU build: everything in RAM; sd.cpp picks the threads itself
@@ -783,9 +898,9 @@ class SdCppEngine(ImageEngine):
         budget = hardware.memory_budget(hw)
         flags: list[str] = []
         if budget.kind == "discrete":
-            if budget.gpu_bytes < weights + COMPUTE_RESERVE_BYTES:
+            if budget.gpu_bytes < weights + reserve:
                 flags.append("--offload-to-cpu")
-            if (hw.best_vram or 0) < VAE_TILING_BELOW_BYTES:
+            if (hw.best_vram or 0) < tiling_below:
                 flags.append("--vae-tiling")
         elif not budget.unified:
             # A GPU without known graphics memory (integrated, Vulkan): decode in tiles
@@ -808,7 +923,7 @@ class SdCppEngine(ImageEngine):
         entry = self.active_model()
         if entry is None:
             raise EngineError(msg("sdcpp.no_model"))
-        p = self._preset(entry, preset)
+        p = self._render_preset(entry, preset, opts)
         caps = self._caps(entry)
         refs = self._references(opts, kind)
         steps = int(p["steps"])
@@ -911,6 +1026,102 @@ class SdCppEngine(ImageEngine):
             return msg("engine.error_code_detail", code=str(code), detail=errors[0][:300])
         return _error_message(code, tail)
 
+    # ---- one run for a workspace tool -------------------------------------------------------------
+    def verify_models(self, argv: list[str], options: RunOptions) -> None:
+        from . import enterprise
+
+        if not enterprise.managed():
+            return
+        try:
+            for flag, value in zip(argv, argv[1:]):
+                if flag in MODEL_FLAGS:
+                    enterprise.verify_component(value)
+        except PermissionError as exc:
+            raise EngineError(str(exc)) from exc
+
+    def shot_command(self, shot: Shot) -> list[str]:
+        """Arguments for `shot`. Writes the prompt files next to its output, so no prompt is in argv."""
+        entry, folder, work = shot.entry, self._model_dir(shot.entry), shot.output.parent
+        argv = [str(self.binary)]
+        if shot.upscale:
+            name = entry.sdcpp["upscalers"][str(shot.upscale)]
+            argv += ["-M", "upscale", "--upscale-model", str(folder / name), "-i", str(shot.init),
+                     "--disable-image-metadata", "-o", str(shot.output), *self._extra_args()]
+            self._planned_steps = 0
+            return argv
+        p = self._preset(entry, "entwurf")
+        video = entry.sdcpp.get("video")
+        if video:
+            argv += ["-M", "vid_gen"]
+        argv += (["--diffusion-model", str(folder / p["diffusion_model"])] if p.get("diffusion_model")
+                 else ["-m", str(folder / p["model"])])
+        for key, flag in (("llm", "--llm"), ("vae", "--vae"), ("t5xxl", "--t5xxl"), ("control_net", "--control-net")):
+            comp = self._component(entry, key)
+            if comp is not None and (key != "control_net" or shot.control is not None):
+                argv += [flag, str(comp)]
+        vision = self._component(entry, "llm_vision")
+        if vision is not None and shot.references:
+            argv += ["--llm_vision", str(vision)]
+        prompt = plain_prompt(shot.prompt).strip()
+        if shot.styles:
+            # The names are `style-<sha256>` (creative.py), so they cannot break out of the tag
+            prompt += "".join(f"<lora:{path.stem}:{_num(weight)}>" for path, weight in shot.styles)
+            argv += ["--lora-model-dir", str(shot.styles[0][0].parent)]
+        (work / "prompt.txt").write_text(prompt, encoding="utf-8")
+        argv += ["--prompt-file", str(work / "prompt.txt")]
+        if shot.negative:
+            (work / "negativ.txt").write_text(plain_prompt(shot.negative), encoding="utf-8")
+            argv += ["--negative-prompt-file", str(work / "negativ.txt")]
+        steps = int(shot.steps or p["steps"])
+        argv += ["-W", str(shot.width), "-H", str(shot.height), "--seed", str(int(shot.seed) & 0xFFFFFFFF),
+                 "--steps", str(steps), "--cfg-scale", _num(p["cfg_scale"])]
+        for key, flag in (("sampling_method", "--sampling-method"), ("scheduler", "--scheduler"),
+                          ("sigmas", "--sigmas")):
+            if p.get(key):
+                argv += [flag, str(p[key])]
+        if p.get("flow_shift"):
+            argv += ["--flow-shift", _num(p["flow_shift"])]
+        if video:
+            argv += ["--video-frames", str(shot.frames), "--fps", str(video["fps"])]
+        if shot.init is not None:
+            argv += ["--init-img", str(shot.init)]
+            if not video and shot.strength is not None:
+                argv += ["--strength", f"{shot.strength:.2f}"]
+                steps = max(1, int(steps * shot.strength))
+        for ref in shot.references:
+            argv += ["-r", str(ref)]
+        if shot.control is not None:
+            argv += ["--control-image", str(shot.control), "--control-strength", f"{shot.control_strength:.2f}"]
+        # The frames of a clip: a pattern without a folder, because sd-cli reads every % of a path
+        argv += ["--disable-image-metadata", "-o", FRAME_PATTERN if video else str(shot.output)]
+        weights = sum(f.size for f in entry.files)
+        argv += (self._memory_flags(weights, VIDEO_RESERVE_BYTES, VIDEO_TILING_BELOW_BYTES) if video
+                 else self._memory_flags(weights))
+        self._planned_steps = steps
+        return argv + self._extra_args()
+
+    async def shoot(self, shot: Shot, on_progress=None, cancel=None) -> float:
+        """Run one `Shot` in the folder of its output. Returns the seconds; the picture is at `shot.output`."""
+        if self.variant() not in (None, "cpu"):
+            await asyncio.to_thread(self._hardware)  # the first detection is slow: never on the event loop
+        argv = await asyncio.to_thread(self.shot_command, shot)
+        await asyncio.to_thread(self.verify_models, argv, RunOptions())
+        progress = self.new_progress("entwurf", shot.width, shot.height, 0 if shot.upscale else None)
+        if shot.strength is None and not shot.upscale:
+            progress.only = self._planned_steps
+        if on_progress is not None:
+            on_progress(progress)
+        usual = self.timeout_seconds
+        if shot.frames and self._fixed_timeout is None:
+            guide = self.clip_seconds(shot.entry, shot.width, shot.height, shot.frames)
+            self.timeout_seconds = max(VIDEO_TIMEOUT_SECONDS, 3 * guide)
+        try:
+            seconds, _ = await self._run(argv, shot.output.parent, shot.output, progress, on_progress, cancel)
+        finally:
+            self.timeout_seconds = usual
+            self._planned_steps = None
+        return seconds
+
     # ---- run ------------------------------------------------------------------------------------
     async def generate(self, *, preset, prompt, negative_prompt, width, height, seed, on_progress=None,
                        cancel=None, options=None):
@@ -929,7 +1140,8 @@ class SdCppEngine(ImageEngine):
         self._run_kind = kind
         self._planned_steps = None
         try:
-            return await super().generate(preset=preset, prompt=prompt, negative_prompt=negative_prompt,
+            return await super().generate(preset=preset, prompt=plain_prompt(prompt),
+                                          negative_prompt=negative_prompt and plain_prompt(negative_prompt),
                                           width=width, height=height, seed=seed, on_progress=on_progress,
                                           cancel=cancel, options=opts)
         finally:

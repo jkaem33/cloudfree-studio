@@ -193,7 +193,7 @@ def test_extract_text_and_markdown():
 @pytest.mark.parametrize(
     "name,data,status,needle",
     [
-        ("bild.png", b"\x89PNG\r\n\x1a\nxx", 415, "PDF, TXT und Markdown"),
+        ("bild.png", b"\x89PNG\r\n\x1a\nxx", 415, "TXT und Markdown"),
         ("falsch.pdf", b"kein pdf", 422, "kein PDF"),
         ("leer.txt", b"", 422, "leer"),
         ("leer.txt", b"   \n\n ", 422, "kein Text"),
@@ -322,7 +322,7 @@ def test_document_only_message_gets_a_default_question(client, fake_llm):
 
 def test_upload_errors_and_missing_documents(client):
     r = upload(client, "bild.png", b"\x89PNG\r\n\x1a\nxx")
-    assert r.status_code == 415 and "PDF, TXT und Markdown" in r.json()["detail"]
+    assert r.status_code == 415 and "TXT und Markdown" in r.json()["detail"]
     assert client.post("/api/dokumente", content=b"x").status_code == 422  # name missing
     chat = client.post("/api/chats").json()
     r = client.post(f"/api/chats/{chat['id']}/messages", json={"content": "x", "documents": ["ffffffffffffffff"]})
@@ -353,7 +353,7 @@ def test_documents_that_do_not_fit_the_context_are_refused(client, fake_llm, mon
     meta = upload(client, "lang.txt", ("Wort " * 9000).encode()).json()
     chat = client.post("/api/chats").json()
     r = client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Und?", "documents": [meta["id"]]})
-    assert r.status_code == 409 and "neuen Chat" in r.json()["detail"]
+    assert r.status_code == 409 and "Anhänge" in r.json()["detail"] and "neuen Chat" not in r.json()["detail"]
     # the storage stays so that it works in a new chat
     assert client.get(f"/api/chats/{chat['id']}").json()["messages"] == []
     other = client.post("/api/chats").json()

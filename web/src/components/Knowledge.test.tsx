@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { Settings } from '../api/types'
+import { KnowledgeSection } from './Knowledge'
+import { LocalApiSection } from './LocalApiSection'
+import { ToastProvider } from './ui'
+
+/* Settings › Knowledge and Local API: what a mode forbids is off with a reason, skipped files are named. */
+
+const studio = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
+vi.mock('../state/studio', async (original) => ({ ...(await original<typeof import('../state/studio')>()), useStudio: () => studio.value }))
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let host: HTMLDivElement
+let root: Root
+const folder = { id: 'f1', name: 'Contracts', pfad: '/Users/x/Contracts', hinzugefuegt: '', dateien: 5000, abschnitte: 9, fehler: 0, fehlt: false }
+let fetched: string[]
+
+async function show(node: ReactNode, mode: string, more = {}) {
+  studio.value = { connection: 'live', status: { platform: { os: 'macos' }, protection: { mode }, leerlauf: null } }
+  vi.stubGlobal('fetch', async (path: string) => {
+    fetched.push(path)
+    return new Response(JSON.stringify({ ordner: [{ ...folder, ...more }], fehler: [], schnellwahl: [], status: {} }), { headers: { 'content-type': 'application/json' } })
+  })
+  act(() => root.render(<ToastProvider>{node}</ToastProvider>))
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+}
+const section = <KnowledgeSection settings={{} as Settings} save={async () => true} row={() => ({ busy: false, saved: false, error: null })} />
+const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!
+
+beforeEach(() => {
+  fetched = []
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+})
+
+it('switches the folder controls off in Enterprise and says why', async () => {
+  await show(section, 'enterprise')
+  for (const b of [button('Add folder'), button('Look through again')]) {
+    expect(b.disabled).toBe(true)
+    expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toContain('Enterprise mode')
+  }
+})
+
+it('names skipped files, other formats and missing access per folder', async () => {
+  await show(section, 'standard', { uebersprungen: 2200, andere: 1, gesperrt: true })
+  expect(button('Add folder').disabled).toBe(false)
+  expect(host.textContent).toContain('2,200 more files are not searched')
+  expect(host.textContent).toContain('1 file in another format')
+  expect(host.textContent).toContain('No access to this folder')
+})
+
+it.each(['offline', 'enterprise'] as const)('keeps the local API section in %s with the reason', async (mode) => {
+  await show(<LocalApiSection active blocked={mode} />, mode)
+  expect(host.querySelector('h2, h3')?.textContent).toBe('Local API')
+  expect(host.textContent).toContain(mode === 'offline' ? 'Off in the Offline mode' : 'Not available in the Enterprise mode')
+  expect(host.querySelector('button, [role=switch]')).toBeNull()
+  expect(fetched.filter((p) => p.includes('local-api'))).toEqual([])
+})

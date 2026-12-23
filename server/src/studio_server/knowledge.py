@@ -4,7 +4,7 @@
   `daten/wissen/`), and only below your home folder. Studio's own data (`data/`, `media/`,
   `models/`, `engine/` and the legacy German names) always stays out, as do hidden folders
   and symbolic links.
-- PDF (text, no scans), TXT and Markdown are read. As in the chat, PDFs are read by a
+- PDF (text, no scans), Word, Excel, TXT and Markdown are read. As in the chat, they are read by a
   separate process with a time limit (`dokumente.extract_isolated`).
 - The text is split into chunks of about `CHUNK_TARGET` characters (PDF with page, text
   with line) and turned into vectors with Qwen3-Embedding-0.6B: the GGUF Q8_0 on its own
@@ -44,6 +44,7 @@ from typing import Any, Awaitable, Callable, Protocol
 from .documents import (
     EXTRACT_TIMEOUT,
     MAX_UPLOAD_BYTES as PDF_MAX_BYTES,
+    OFFICE_EXTENSIONS,
     TEXT_EXTENSIONS,
     DocumentError,
     _decode_text,
@@ -60,12 +61,15 @@ log = logging.getLogger("studio.knowledge")
 
 i18n.register({
     # Embedding model (own llama-server, embedding_llamacpp)
-    "embedding.not_running": {"en": "The embedding model is not running.", "de": "Das Embedding-Modell läuft nicht."},
+    "embedding.not_running": {"en": "The model for the knowledge search is not running.", "de": "Das Modell für die Wissenssuche läuft nicht."},
     "embedding.timeout": {
-        "en": "The embedding model did not answer in time.",
-        "de": "Das Embedding-Modell hat nicht rechtzeitig geantwortet.",
+        "en": "The model for the knowledge search did not answer in time.",
+        "de": "Das Modell für die Wissenssuche hat nicht rechtzeitig geantwortet.",
     },
-    "embedding.missing": {"en": "Embedding model missing: {name}", "de": "Embedding-Modell fehlt: {name}"},
+    "embedding.missing": {
+        "en": "Model for the knowledge search missing: {name}",
+        "de": "Modell für die Wissenssuche fehlt: {name}",
+    },
     # Folders
     "wissen.choose_folder": {"en": "Choose a folder.", "de": "Wähle einen Ordner."},
     "wissen.folder_missing": {"en": "This folder does not exist.", "de": "Diesen Ordner gibt es nicht."},
@@ -142,11 +146,14 @@ i18n.register({
     # Status reasons
     "wissen.status.describing": {"en": "Image descriptions running", "de": "Bildbeschreibung läuft"},
     "wissen.status.embed_failed": {
-        "en": "The embedding model could not be started",
-        "de": "Das Embedding-Modell ließ sich nicht starten",
+        "en": "The model for the knowledge search could not be started",
+        "de": "Das Modell für die Wissenssuche ließ sich nicht starten",
     },
     # Search
-    "wissen.no_embed_model": {"en": "The embedding model is missing.", "de": "Das Embedding-Modell fehlt."},
+    "wissen.no_embed_model": {
+        "en": "The model for the knowledge search is missing.",
+        "de": "Das Modell für die Wissenssuche fehlt.",
+    },
     "wissen.search_blocked": {
         "en": "Searching your folders is not possible right now: {reason}.",
         "de": "Gerade keine Suche in deinen Ordnern möglich: {reason}.",
@@ -154,6 +161,16 @@ i18n.register({
     "wissen.search_failed": {
         "en": "Searching your folders did not work: {error}",
         "de": "Die Suche in deinen Ordnern ging nicht: {error}",
+    },
+    "wissen.search_broken": {
+        "en": "Searching your folders did not work, so the answer comes without them.",
+        "de": "Die Suche in deinen Ordnern hat nicht geklappt, die Antwort kommt deshalb ohne sie.",
+    },
+    "wissen.folders_gone": {
+        "en": "The chosen folders are no longer shared, so nothing was searched. "
+              "Choose others, or share them again under Settings › Knowledge.",
+        "de": "Die gewählten Ordner sind nicht mehr freigegeben, deshalb wurde nichts durchsucht. "
+              "Wähle andere oder gib sie unter Einstellungen › Wissen wieder frei.",
     },
     # Passages for Qwen (model-facing; [W1] stays the same in every language)
     "wissen.where.page": {"en": "p. {n}", "de": "S. {n}"},
@@ -190,11 +207,15 @@ EMBED_IDLE_SECONDS = 120.0
 EMBED_TIMEOUT = 120.0
 EMBED_BATCH = 16
 
-SUFFIXES = {".pdf": "pdf", **TEXT_EXTENSIONS}
+SUFFIXES = {".pdf": "pdf", **OFFICE_EXTENSIONS, **TEXT_EXTENSIONS}
+# read in a separate process (extract_isolated); everything else is plain text
+ISOLATED = {"pdf", *OFFICE_EXTENSIONS.values()}
 TEXT_MAX_BYTES = 5 * 1024 * 1024
 # this much text per file goes into the index (≈ 300k tokens, on the M5 about 40 s)
 FILE_MAX_CHARS = 1_000_000
 MAX_FILES_PER_FOLDER = 5000
+# files beyond that are still counted (so the page can say how many are missing), up to here
+COUNT_MAX = 200_000
 MAX_FOLDERS = 20
 SKIP_DIRS = {"node_modules", "__pycache__", "venv", "site-packages", "Library", "Photos Library.photoslibrary"}
 # Windows: program data in the home folder (like ~/Library on the Mac)
@@ -266,6 +287,10 @@ _REASON_KEYS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("wissen.file.unreadable", {}),
     ("wissen.file.index_error", {}),
     ("docs.scan", {}),
+    ("docs.scan_mac", {}),
+    ("docs.scan_pc", {}),
+    ("docs.office_locked", {}),
+    ("docs.broken_office", {}),
     ("docs.not_pdf", {}),
     ("docs.not_text", {}),
     ("docs.password", {}),
@@ -529,6 +554,9 @@ class Folders:
 
     def label(self, path: Path) -> str:
         """Name of a folder as Finder shows it."""
+        path = Path(path)
+        if not _within(path, self._root()):
+            return path.name or str(path)  # another drive: "D:\\" has no name
         shown = self.display(path)
         return shown.rsplit("/", 1)[-1] if shown != "~" else msg("wissen.home_folder")
 
@@ -606,7 +634,11 @@ class Folders:
                 raise _err(409, "wissen.inside_shared", name=other.name)
             if _within(other, p):
                 raise _err(409, "wissen.contains_shared", name=other.name)
-        item = {"id": "o-" + secrets.token_hex(4), "pfad": str(p), "name": self.label(p), "hinzugefuegt": now_iso()}
+        # the same folder gets the same id again: saved collections and schedules keep it
+        folder_id = "o-" + hashlib.sha256(_fold(p).encode("utf-8")).hexdigest()[:8]
+        if self.get(folder_id) is not None:
+            folder_id = "o-" + secrets.token_hex(4)
+        item = {"id": folder_id, "pfad": str(p), "name": self.label(p), "hinzugefuegt": now_iso()}
         self.items.append(item)
         self._save()
         return item
@@ -797,7 +829,7 @@ def chunk_text(text: str, seite: int | None = None, track_lines: bool = False) -
 
 
 def _too_big(kind: str, size: int) -> str | None:
-    if kind == "pdf":
+    if kind in ISOLATED:
         return msg("wissen.file.too_big", mb=_MB) if size > PDF_MAX_BYTES else None
     return msg("wissen.file.too_big", mb=_TEXT_MB) if size > TEXT_MAX_BYTES else None
 
@@ -827,10 +859,10 @@ def read_text_file(path: Path) -> list[dict[str, Any]]:
 
 
 async def read_file(path: Path, kind: str) -> list[dict[str, Any]]:
-    """Chunks of a file; PDFs in a separate process with a time limit."""
-    if kind != "pdf":
+    """Chunks of a file; PDF and Office files in a separate process with a time limit."""
+    if kind not in ISOLATED:
         return await asyncio.to_thread(read_text_file, path)
-    await asyncio.to_thread(_check_before_read, path, "pdf")
+    await asyncio.to_thread(_check_before_read, path, kind)
     data = await asyncio.to_thread(path.read_bytes)
     if len(data) > PDF_MAX_BYTES:
         raise _err(413, "wissen.file.too_big", mb=_MB)
@@ -842,7 +874,8 @@ async def read_file(path: Path, kind: str) -> list[dict[str, Any]]:
     for page in doc.get("pages") or []:
         text = str(page.get("text") or "")
         if text.strip():
-            chunks.extend(chunk_text(text, int(page.get("n") or 0) or None))
+            # Word and Excel files name no pages
+            chunks.extend(chunk_text(text, (int(page.get("n") or 0) or None) if kind == "pdf" else None))
     return chunks
 
 
@@ -897,6 +930,8 @@ class WissenIndex:
         # (matrix float16 (n, d), key per row, row in the file) for the model in _matrix_model
         self._matrix: tuple[Any, list[str], Any] | None = None
         self._matrix_model: str | None = None
+        # a search found damaged vectors: their files must be scanned and embedded again
+        self.damaged = False
 
     @staticmethod
     def _head(meta: dict[str, Any]) -> dict[str, Any]:
@@ -917,11 +952,20 @@ class WissenIndex:
                     meta = read_json(meta_path)
                     if not isinstance(meta, dict) or not isinstance(meta.get("chunks"), list):
                         continue
-                    if meta["chunks"] and not (self.dir / f"{key}.npy").is_file():
-                        continue
+                    if meta["chunks"] and not self._complete(key, meta):
+                        continue  # not in the index: the next scan embeds the file again
                     self.entries[key] = self._head(meta)
             self._loaded = True
             self._matrix = None
+
+    def _complete(self, key: str, meta: dict[str, Any]) -> bool:
+        """The vector file is there and not cut off (float16 = 2 bytes per number)."""
+        try:
+            size = (self.dir / f"{key}.npy").stat().st_size
+        except OSError:
+            return False
+        dims = meta.get("dims")
+        return size > len(meta["chunks"]) * 2 * (dims if isinstance(dims, int) else 1)
 
     def put(self, key: str, meta: dict[str, Any], vectors: Any | None) -> None:
         import numpy as np
@@ -932,6 +976,8 @@ class WissenIndex:
             tmp = self.dir / f".{key}.{secrets.token_hex(4)}.npy"
             with open(tmp, "wb") as f:
                 np.save(f, np.asarray(vectors, dtype=np.float16), allow_pickle=False)
+                f.flush()
+                os.fsync(f.fileno())  # as in storage.write_json: else a power cut can leave an empty file
             os.chmod(tmp, 0o600)
             os.replace(tmp, self.dir / f"{key}.npy")
         else:
@@ -990,6 +1036,7 @@ class WissenIndex:
         parts = []
         keys: list[str] = []
         rows = []
+        bad: list[str] = []
         for key, head in self.entries.items():
             n = int(head.get("n_chunks") or 0)
             if not n or head.get("fehler"):
@@ -998,15 +1045,22 @@ class WissenIndex:
                 continue  # vectors of another model are not comparable (embedded again soon)
             try:
                 vec = np.load(self.dir / f"{key}.npy", allow_pickle=False)
-            except (OSError, ValueError):
+            except Exception:  # noqa: BLE001 - a damaged file can raise nearly anything
+                bad.append(key)
                 continue
-            if vec.ndim != 2 or vec.shape[0] != n:
+            if vec.ndim != 2 or vec.shape != (n, head.get("dims", vec.shape[-1])):
+                bad.append(key)
                 continue
             if parts and vec.shape[1] != parts[0].shape[1]:
                 continue
             parts.append(vec.astype(np.float16, copy=False))
             keys.extend([key] * n)
             rows.append(np.arange(n, dtype=np.int32))
+        if bad:
+            log.warning("Knowledge: %d damaged vector file(s), indexing them again", len(bad))
+            for key in bad:
+                del self.entries[key]
+            self.damaged = True
         if not parts:
             return None
         mat = np.concatenate(parts, axis=0)
@@ -1020,7 +1074,8 @@ class WissenIndex:
         chunks = (meta or {}).get("chunks") or []
         return chunks[i] if 0 <= i < len(chunks) and isinstance(chunks[i], dict) else None
 
-    def top(self, query: Any, k: int = TOP_K, min_score: float | None = None, model: str | None = None) -> list[dict[str, Any]]:
+    def top(self, query: Any, k: int = TOP_K, min_score: float | None = None, model: str | None = None,
+            folder: str | list[str] | None = None) -> list[dict[str, Any]]:
         """Best chunks for a query vector; with `model` only files embedded by that model."""
         import numpy as np
 
@@ -1044,6 +1099,11 @@ class WissenIndex:
         for start in range(0, mat.shape[0], SCORE_BLOCK):
             block = mat[start : start + SCORE_BLOCK]
             scores[start : start + block.shape[0]] = block.astype(np.float32) @ q
+        if folder is not None:
+            allowed = {folder} if isinstance(folder, str) else set(folder)
+            for index, key in enumerate(keys):
+                if entries.get(key, {}).get("ordner") not in allowed:
+                    scores[index] = -np.inf
         want = max(1, k) * 3
         if scores.shape[0] > want:
             cand = np.argpartition(-scores, want - 1)[:want]
@@ -1121,6 +1181,10 @@ class Wissen:
         # a step that is embedding a file right now keeps working with its list (otherwise
         # `todo.pop` on None).
         self._rescan = False
+        # "Look through again": also try the files that failed before
+        self._retry = False
+        # last scan per folder: files over the limit, files in other formats, no access
+        self.scanned: dict[str, dict[str, Any]] = {}
         self._next_scan = 0.0
         # model of the last scan: another backend (model installed, removed) means a new scan
         self._scanned_model: str | None = None
@@ -1139,9 +1203,11 @@ class Wissen:
         """Name the index stores per file (`model`); `EMBED_NAME` if the backend tells none."""
         return str(getattr(self.embed_backend, "model_name", None) or EMBED_NAME)
 
-    def wake(self, rescan: bool = False) -> None:
+    def wake(self, rescan: bool = False, retry: bool = False) -> None:
         if rescan:
             self._rescan = True
+        if retry:
+            self._retry = True
         self.waker.wake()
 
     def _folder_ids(self) -> set[str]:
@@ -1190,7 +1256,8 @@ class Wissen:
                 "dateien": files,
                 "abschnitte": chunks,
                 "fehler": errors,
-                "fehlt": not Path(item["pfad"]).is_dir(),
+                "fehlt": not os.path.isdir(item["pfad"]),
+                **{"uebersprungen": 0, "andere": 0, "gesperrt": False, **self.scanned.get(item["id"], {})},
             })
         return out
 
@@ -1215,7 +1282,13 @@ class Wissen:
         return True
 
     # ---- Scanning the folders (in a thread) -----------------------------------------------------
-    def scan(self) -> tuple[list[dict[str, Any]], list[str]]:
+    def _again(self, old: dict[str, Any], retry: bool) -> bool:
+        """Read an unchanged file that failed before? One without permission on every scan, the rest on request."""
+        if not old.get("fehler") or old.get("dataless"):
+            return False
+        return retry or old["fehler"] in i18n.all_langs("wissen.file.unreadable")
+
+    def scan(self, retry: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
         """(files to index, keys to remove). Files embedded by another model are indexed again."""
         model = self.embed_model_name
         entries = self.index.snapshot()
@@ -1224,12 +1297,18 @@ class Wissen:
         configured = {i["id"] for i in self.folders.items}
         for item in list(self.folders.items):
             base = Path(item["pfad"])
-            if not base.is_dir():
+            if not os.path.isdir(base):
                 # folder not there right now (external disk, for example): keep the index
                 seen.update(k for k, e in entries.items() if e.get("ordner") == item["id"])
                 continue
-            count = 0
-            for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+            count = other = 0
+            blocked: list[Path] = []
+
+            def no_access(exc: OSError) -> None:
+                if not isinstance(exc, FileNotFoundError):
+                    blocked.append(Path(exc.filename or base))  # noqa: B023 - used within this round
+
+            for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=no_access):
                 d = Path(dirpath)
                 dirnames[:] = sorted(
                     n for n in dirnames
@@ -1237,21 +1316,24 @@ class Wissen:
                     and not self.folders.is_excluded(d / n) and not _win_hidden(d / n)
                 )
                 for name in sorted(filenames):
-                    if _hidden(name) or _win_hidden(d / name):
+                    # "~$Letter.docx": lock file of Word or Excel while the document is open
+                    if _hidden(name) or name.startswith("~$") or _win_hidden(d / name):
                         continue
                     kind = SUFFIXES.get(os.path.splitext(name)[1].lower())
                     if kind is None:
+                        other += 1
                         continue
                     path = d / name
                     try:
                         st = path.lstat()
-                    except OSError:
+                    except OSError as exc:
+                        no_access(exc)
                         continue
                     if not os.path.isfile(path) or os.path.islink(path):
                         continue
                     count += 1
                     if count > MAX_FILES_PER_FOLDER:
-                        break
+                        continue
                     key = file_key(path)
                     seen.add(key)
                     # never read iCloud placeholders (that would download the file)
@@ -1263,6 +1345,7 @@ class Wissen:
                         and old.get("size") == st.st_size
                         and old.get("ordner") == item["id"]
                         and bool(old.get("dataless")) == dataless
+                        and not self._again(old, retry)
                         and (old.get("fehler") or not old.get("n_chunks") or index_model(old) == model)
                     ):
                         continue
@@ -1277,9 +1360,19 @@ class Wissen:
                         "size": st.st_size,
                         "dataless": dataless,
                     })
-                if count > MAX_FILES_PER_FOLDER:
-                    log.warning("Folder %s: more than %d files, the rest is skipped", base.name, MAX_FILES_PER_FOLDER)
+                if count + other > COUNT_MAX:
                     break
+            if count > MAX_FILES_PER_FOLDER:
+                log.warning("Folder %s: more than %d files, the rest is skipped", base.name, MAX_FILES_PER_FOLDER)
+            if blocked:
+                # not readable right now (permission withdrawn): keep what the index has of it
+                seen.update(
+                    k for k, e in entries.items()
+                    if e.get("ordner") == item["id"] and any(_within(Path(str(e.get("pfad"))), b) for b in blocked)
+                )
+            self.scanned[item["id"]] = {
+                "uebersprungen": max(0, count - MAX_FILES_PER_FOLDER), "andere": other, "gesperrt": bool(blocked),
+            }
         gone = [k for k, e in entries.items() if k not in seen or e.get("ordner") not in configured]
         # small files first: a usable index quickly
         todo.sort(key=lambda t: t["size"])
@@ -1329,7 +1422,8 @@ class Wissen:
         if self.todo is None or (not self.todo and now >= self._next_scan):
             self._scanned_model = model
             self._set("prueft", None, None)
-            todo, gone = await asyncio.to_thread(self.scan)
+            retry, self._retry = self._retry, False
+            todo, gone = await asyncio.to_thread(self.scan, retry)
             if gone:
                 await asyncio.to_thread(self.index.drop, gone)
             self.todo = todo
@@ -1453,7 +1547,7 @@ class Wissen:
         """Is there anything to search?"""
         return self.available and bool(self.folders.items) and self.index.stats()["chunks"] > 0
 
-    async def search(self, question: str, k: int = TOP_K) -> list[dict[str, Any]]:
+    async def search(self, question: str, k: int = TOP_K, folder: str | list[str] | None = None) -> list[dict[str, Any]]:
         """Best chunks for the question. Raises WissenError (503) if the model may not run right now."""
         q = " ".join((question or "").split())[:2000]
         if not q:
@@ -1474,8 +1568,21 @@ class Wissen:
             vec = await self.service.call("embed", [q], True)
         except HelperError as exc:
             raise _err(503, "wissen.search_failed", error=str(exc)) from exc
-        hits = await asyncio.to_thread(self.index.top, vec[0], k, None, self.embed_model_name)
-        return hits
+        hits = await asyncio.to_thread(self.index.top, vec[0], k * 3, None, self.embed_model_name, folder)
+        if self.index.damaged:
+            self.index.damaged = False
+            self.wake(rescan=True)
+        # Re-rank only semantically relevant chunks, including exact terms in the filename.
+        terms = set(re.findall(r"\w{4,}", q.casefold()))
+        if terms:
+            def relevance(hit):
+                words = set(re.findall(r"\w+", (hit["rel"] + " " + hit["text"]).casefold()))
+                return hit["score"] + 0.12 * len(words & terms) / len(terms)
+
+            hits.sort(key=relevance, reverse=True)
+        for n, hit in enumerate(hits[:k], 1):
+            hit["n"] = n
+        return hits[:k]
 
 
 def public_passage(p: dict[str, Any]) -> dict[str, Any]:

@@ -1,0 +1,112 @@
+/** Differences between two texts, line by line and inside a changed line word by word. */
+export type Part = { text: string; changed: boolean }
+export type Row =
+  | { kind: 'same'; left: number; right: number; text: string }
+  | { kind: 'removed'; left: number; text: string }
+  | { kind: 'added'; right: number; text: string }
+  | { kind: 'changed'; left: number; right: number; before: Part[]; after: Part[] }
+
+type Step = { kind: 'same' | 'removed' | 'added'; a: number; b: number }
+
+/** Myers' shortest edit script. The work grows with the differences, not with the length. */
+function script(a: string[], b: string[]): Step[] {
+  let start = 0
+  while (start < a.length && start < b.length && a[start] === b[start]) start++
+  let end = 0
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  const n = a.length - start - end, m = b.length - start - end
+  const middle: Step[] = []
+  // Two texts with next to nothing in common: comparing on would only cost time and memory
+  const limit = Math.min(n + m, 3000)
+  // ends[k]: how far down the first text each diagonal k gets with d differences
+  const trace: Int32Array[] = []
+  const ends = new Int32Array(2 * limit + 3)
+  let found = -1
+  search: for (let d = 0; d <= limit; d++) {
+    trace.push(ends.slice(limit - d, limit + d + 3))
+    for (let k = -d; k <= d; k += 2) {
+      const at = limit + 1 + k
+      let x = k === -d || (k !== d && ends[at - 1] < ends[at + 1]) ? ends[at + 1] : ends[at - 1] + 1
+      while (x < n && x - k < m && a[start + x] === b[start + x - k]) x++
+      ends[at] = x
+      if (x >= n && x - k >= m) { found = d; break search }
+    }
+  }
+  if (found < 0) {
+    for (let i = 0; i < n; i++) middle.push({ kind: 'removed', a: start + i, b: start })
+    for (let i = 0; i < m; i++) middle.push({ kind: 'added', a: start + n, b: start + i })
+  } else {
+    let x = n, y = m
+    for (let d = found; d > 0; d--) {
+      const before = trace[d], mid = d + 1, k = x - y
+      const down = k === -d || (k !== d && before[mid + k - 1] < before[mid + k + 1])
+      const from = down ? before[mid + k + 1] : before[mid + k - 1] + 1
+      while (x > from) middle.push({ kind: 'same', a: start + --x, b: start + --y })
+      if (down) middle.push({ kind: 'added', a: start + x, b: start + --y })
+      else middle.push({ kind: 'removed', a: start + --x, b: start + y })
+    }
+    while (x > 0 && y > 0) middle.push({ kind: 'same', a: start + --x, b: start + --y })
+    middle.reverse()
+  }
+  return [
+    ...Array.from({ length: start }, (_, i): Step => ({ kind: 'same', a: i, b: i })),
+    ...middle,
+    ...Array.from({ length: end }, (_, i): Step => ({ kind: 'same', a: a.length - end + i, b: b.length - end + i })),
+  ]
+}
+
+const words = (line: string) => line.match(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu) ?? []
+
+function inside(before: string, after: string): { before: Part[]; after: Part[]; alike: number } {
+  const a = words(before), b = words(after)
+  const left: Part[] = [], right: Part[] = []
+  const put = (parts: Part[], text: string, changed: boolean) => {
+    const last = parts.at(-1)
+    if (last?.changed === changed) last.text += text
+    else parts.push({ text, changed })
+  }
+  let same = 0
+  for (const step of script(a, b)) {
+    if (step.kind !== 'added') put(left, a[step.a], step.kind === 'removed')
+    if (step.kind !== 'removed') put(right, b[step.b], step.kind === 'added')
+    if (step.kind === 'same') same += a[step.a].trim().length
+  }
+  const length = Math.max(before.replace(/\s/g, '').length, after.replace(/\s/g, '').length)
+  return { before: left, after: right, alike: length ? same / length : 1 }
+}
+
+const lines = (text: string) => (text ? text.replace(/\r\n?/g, '\n').split('\n') : [])
+
+export function diffLines(before: string, after: string): Row[] {
+  const a = lines(before), b = lines(after)
+  const rows: Row[] = []
+  const steps = script(a, b)
+  for (let i = 0; i < steps.length;) {
+    if (steps[i].kind === 'same') {
+      const { a: left, b: right } = steps[i++]
+      rows.push({ kind: 'same', left: left + 1, right: right + 1, text: a[left] })
+      continue
+    }
+    const removed: number[] = [], added: number[] = []
+    for (; i < steps.length && steps[i].kind !== 'same'; i++) {
+      if (steps[i].kind === 'removed') removed.push(steps[i].a)
+      else added.push(steps[i].b)
+    }
+    // A removed and an added line in the same place that share much are one changed line
+    let n = 0
+    for (; n < removed.length && n < added.length; n++) {
+      const parts = inside(a[removed[n]], b[added[n]])
+      if (parts.alike < 0.4) break
+      rows.push({ kind: 'changed', left: removed[n] + 1, right: added[n] + 1, before: parts.before, after: parts.after })
+    }
+    for (const at of removed.slice(n)) rows.push({ kind: 'removed', left: at + 1, text: a[at] })
+    for (const at of added.slice(n)) rows.push({ kind: 'added', right: at + 1, text: b[at] })
+  }
+  return rows
+}
+
+export interface DiffCount { added: number; removed: number; changed: number }
+export function countDiff(rows: Row[]): DiffCount {
+  const count = (kind: Row['kind']) => rows.filter(row => row.kind === kind).length
+  return { added: count('added'), removed: count('removed'), changed: count('changed') }
+}

@@ -128,6 +128,12 @@ i18n.register({
         "en": "Error: Could not create the lock file in {folder} ({reason}).",
         "de": "Fehler: Sperrdatei in {folder} ließ sich nicht anlegen ({reason}).",
     },
+    "startup.disk_full": {
+        "en": "Error: The drive with the Studio folder is full ({folder}). Free up some space, then start Studio again. "
+              "Your content is still there.",
+        "de": "Fehler: Die Platte mit dem Studio-Ordner ist voll ({folder}). Schaff etwas Platz und starte Studio dann noch einmal. "
+              "Deine Inhalte sind noch da.",
+    },
     "startup.port_answers": {
         "en": "Error: A server already answers on port {port} (is Cloudfree Studio still running?). Quit it first.",
         "de": "Fehler: Auf Port {port} antwortet schon ein Server (läuft Cloudfree Studio noch?). Erst beenden.",
@@ -155,19 +161,23 @@ i18n.register({
         "en": "                Chat works; image jobs wait until the engine is ready.",
         "de": "                Chat funktioniert, Bildaufträge warten, bis die Engine bereit ist.",
     },
+    "startup.log_damaged": {
+        "en": "Studio did not start, because its security log was changed. {detail}\n"
+              "Keep the file for your IT, then move it out of the folder. The next start begins a new log.",
+        "de": "Studio ist nicht gestartet, weil sein Sicherheitsprotokoll verändert wurde. {detail}\n"
+              "Bewahr die Datei für deine IT auf und leg sie dann aus dem Ordner heraus. Der nächste Start beginnt ein neues Protokoll.",
+    },
+    "startup.models_missing": {
+        "en": "\n  The drive with the models is not connected: {path}\n"
+              "  Studio starts without models. Connect the drive and they are back, without a restart.",
+        "de": "\n  Die Platte mit den Modellen ist nicht verbunden: {path}\n"
+              "  Studio startet ohne Modelle. Verbinde die Platte, dann sind sie wieder da, ohne Neustart.",
+    },
     "startup.stopped": {"en": "\n  Cloudfree Studio stopped.", "de": "\n  Cloudfree Studio beendet."},
-    # Platform support (2.0): features that need a Mac with Apple silicon
+    # What does not run on every computer
     "platform.mlx_mac_only": {
         "en": "This model is in MLX format and runs only on a Mac with Apple silicon. Choose a GGUF model in Settings › Models.",
         "de": "Dieses Modell ist im MLX-Format und läuft nur auf einem Mac mit Apple silicon. Wähl unter Einstellungen › Modelle ein GGUF-Modell.",
-    },
-    "platform.dictation_mac_only": {
-        "en": "Dictation needs a Mac with Apple silicon in this version.",
-        "de": "Diktieren braucht in dieser Version einen Mac mit Apple silicon.",
-    },
-    "platform.mac_only": {
-        "en": "Needs a Mac with Apple silicon in this version.",
-        "de": "Braucht in dieser Version einen Mac mit Apple silicon.",
     },
     "platform.not_supported": {
         "en": "Not available on this computer in this version.",
@@ -176,7 +186,11 @@ i18n.register({
     # Feature report in /api/status (features.*.detail)
     "features.chat_model_missing": {
         "en": "No chat model installed yet. Add one in Settings › Models.",
-        "de": "Noch kein Chat-Modell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+        "de": "Noch kein Chatmodell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+    },
+    "features.chat_not_approved": {
+        "en": "No chat model is approved in the Enterprise mode. Ask your IT to approve one.",
+        "de": "Im Enterprise-Modus ist kein Chatmodell freigegeben. Bitte deine IT, eines freizugeben.",
     },
     "features.engine_missing": {
         "en": "The image engine is not installed yet. Add it in Settings › Models.",
@@ -185,6 +199,23 @@ i18n.register({
     "features.model_missing": {
         "en": "No model installed for this yet. Add one in Settings › Models.",
         "de": "Dafür ist noch kein Modell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+    },
+    # Windows and Linux: which model these functions use
+    "features.dictation_model_missing": {
+        "en": "Dictation needs a Whisper model. Add Whisper Small in Settings › Models.",
+        "de": "Diktieren braucht ein Whisper-Modell. Füg unter Einstellungen › Modelle Whisper Small hinzu.",
+    },
+    "features.helper_model_missing": {
+        "en": "Needs a small chat model. Add Qwen3.5 4B (GGUF) in Settings › Models.",
+        "de": "Braucht ein kleines Chatmodell. Füg unter Einstellungen › Modelle Qwen3.5 4B (GGUF) hinzu.",
+    },
+    "features.describe_model_missing": {
+        "en": "Needs a small chat model that can look at images. Add Qwen3.5 4B (GGUF) in Settings › Models.",
+        "de": "Braucht ein kleines Chatmodell, das Bilder ansehen kann. Füg unter Einstellungen › Modelle Qwen3.5 4B (GGUF) hinzu.",
+    },
+    "features.helper_engine_missing": {
+        "en": "Needs the llama.cpp engine. Add it in Settings › Models.",
+        "de": "Braucht die llama.cpp-Engine. Füg sie unter Einstellungen › Modelle hinzu.",
     },
     "features.knowledge_engine_missing": {
         "en": "Knowledge needs the llama.cpp engine. Add it in Settings › Models.",
@@ -210,10 +241,24 @@ def main() -> None:
     import logging
     import sys
 
+    from . import enterprise
+    try:
+        enterprise.initialize()
+    except enterprise.DamagedLog as exc:
+        print(msg("startup.log_damaged", "de" if os.getenv("LANG", "").startswith("de") else "en", detail=exc), file=sys.stderr)
+        raise SystemExit(2) from None
+    except OSError as exc:
+        if exc.errno not in platform_support.DISK_FULL:
+            raise
+        # Offline and Enterprise do not run without their security log
+        print(msg("startup.disk_full", "de" if os.getenv("LANG", "").startswith("de") else "en",
+                  folder=os.getenv("STUDIO_HOME", "")), file=sys.stderr)
+        raise SystemExit(1) from None
     import uvicorn
 
+    from . import backup
     from .app import create_app
-    from .config import load_settings
+    from .config import ConfigError, load_settings, remember_models_drive
     from .preferences import read_language
     from .logs import reattach_uvicorn, setup_logging
     from .security import BindError, check_bind_host
@@ -223,7 +268,11 @@ def main() -> None:
     # Desktop shell (Windows/Linux): token for POST /api/app/shutdown, removed from the
     # environment before any child process starts
     shutdown_token = platform_support.take_shutdown_token()
-    settings = load_settings()
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(2) from None
     # Terminal output follows the stored UI language (English until the person picks German)
     lang = read_language(settings.settings_file)
     i18n.set_fallback(lambda: lang)
@@ -243,7 +292,10 @@ def main() -> None:
         print(msg("startup.already_running", pid=pid), file=sys.stderr)
         raise SystemExit(1) from None
     except OSError as exc:
-        print(msg("startup.lock_failed", folder=settings.data_dir, reason=exc.strerror), file=sys.stderr)
+        if exc.errno in platform_support.DISK_FULL:
+            print(msg("startup.disk_full", folder=settings.home), file=sys.stderr)
+        else:
+            print(msg("startup.lock_failed", folder=settings.data_dir, reason=exc.strerror), file=sys.stderr)
         raise SystemExit(1) from None
     if port_answers(port):
         print(msg("startup.port_answers", port=port), file=sys.stderr)
@@ -258,6 +310,20 @@ def main() -> None:
 
         port = sockets[0].getsockname()[1]
         settings = dataclasses.replace(settings, port=port)
+
+    # A restore waits until nothing has opened the data yet
+    try:
+        backup.apply_pending(settings)
+    except backup.BackupError as exc:
+        print(msg("startup.error", detail=exc), file=sys.stderr)
+        raise SystemExit(1) from None
+    if settings.models_missing:
+        print(msg("startup.models_missing", path=settings.models_dir), file=sys.stderr)
+    else:
+        try:
+            remember_models_drive(settings)
+        except OSError:  # a full drive: the next start notes it
+            logging.getLogger("studio").warning("Could not note the drive of the models folder")
 
     # Rotating log file data/logs/studio.log (no secrets, no prompts)
     log_file = setup_logging(settings.logs_dir)
@@ -317,6 +383,9 @@ def main() -> None:
     print(msg("startup.stopped"), flush=True)
     from .update_check import RESTART_EXIT_CODE, restart_requested
 
+    if enterprise.stop_code:
+        # The offline check stopped the server: the Mac app shows the reason for this code
+        raise SystemExit(enterprise.stop_code)
     if restart_requested():
         # After an update (POST /api/update/restart): the Mac app and the desktop shell start the
         # server again on this exit code; start.sh in a terminal just ends (see update_check.py)

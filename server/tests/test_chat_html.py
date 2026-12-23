@@ -68,7 +68,7 @@ CHAT = {
          "wissen": [{"n": 1, "rel": "Docs/a.md", "name": "a.md"}]},
         {"id": "m2", "role": "assistant", "content": "# Answer\n\n```py\nx = 1 < 2\n```\n\n[docs](https://example.org)",
          "thinking": "SECRET THOUGHTS", "created_at": "2026-12-01T09:32:00+00:00",
-         "stats": {"finish_reason": "length", "tokens": 5},
+         "stats": {"finish_reason": "length", "tokens": 5, "model": "Qwen3.6 35B-A3B"},
          "auftraege": [{"job_id": "j1", "sheet": "B-0001", "prompt": "a red square", "image_id": "g1", "state": "fertig"},
                        {"job_id": "j2", "sheet": "B-0002", "prompt": "never made", "image_id": None}]},
         {"id": "m3", "role": "user", "content": "stop", "created_at": "2026-12-01T09:33:00+00:00"},
@@ -97,7 +97,7 @@ def loaders(calls):
 def test_document_is_complete_and_self_contained():
     calls: list = []
     chat_image, gallery = loaders(calls)
-    html = chat_html(CHAT, lang="en", version="2.1.0", model="Qwen3.6 35B-A3B", persona="Coder",
+    html = chat_html(CHAT, lang="en", version="2.1.0", persona="Coder",
                      chat_image=chat_image, gallery_image=gallery, now=datetime(2026, 12, 18, 12, 0))
     assert html.startswith("<!doctype html>\n<html lang=\"en\">")
     assert f'<meta http-equiv="Content-Security-Policy" content="{CSP}">' in html
@@ -127,10 +127,34 @@ def test_document_is_complete_and_self_contained():
     assert html.count("<article") == 4
 
 
+def test_each_answer_names_the_model_that_wrote_it():
+    chat = {"title": "x", "messages": [
+        {"role": "assistant", "content": "a", "stats": {"model": "Gemma 3 12B"}},
+        {"role": "assistant", "content": "b"},
+    ]}
+    html = chat_html(chat, lang="en")
+    assert "<span>Gemma 3 12B</span>" in html and "<span>Answer</span>" in html
+    assert "Model: Gemma 3 12B<" in html
+
+
+def test_an_old_chat_is_not_credited_to_the_model_that_is_active_now(client):
+    """Chats up to 2.2 do not say which model answered."""
+    studio = client.app.state.studio
+    chat = client.post("/api/chats").json()
+    path = studio.chats.dir / f"{chat['id']}.json"
+    saved = json.loads(path.read_text())
+    saved["messages"] = [{"id": "a" * 16, "role": "user", "content": "Hi"},
+                         {"id": "b" * 16, "role": "assistant", "content": "Hello"}]
+    path.write_text(json.dumps(saved))
+    html = client.get(f"/api/chats/{chat['id']}/export.html?lang=en").text
+    active = studio.llm_view()["model"]
+    assert active and active not in html and "<span>Answer</span>" in html
+
+
 def test_german_labels_and_image_budget():
     calls: list = []
     chat_image, gallery = loaders(calls)
-    html = chat_html(CHAT, lang="de", version="2.1.0", model="Qwen", chat_image=chat_image, gallery_image=gallery,
+    html = chat_html(CHAT, lang="de", version="2.1.0", chat_image=chat_image, gallery_image=gallery,
                      image_budget=100)
     assert '<html lang="de">' in html and ">Du<" in html and "Modell: Qwen" in html
     assert "(Antwort gekürzt)" in html and "(Abgebrochen)" in html and "Exportiert am" in html

@@ -2,7 +2,8 @@
 
 A small native shell (Tauri 2: WebView2 on Windows, WebKitGTK on Linux) for Cloudfree Studio, the
 counterpart of the Mac app in [`mac-app/`](../mac-app/README.md). It only talks to the Studio server
-on the same computer (`localhost`) and never loads anything from the network.
+on the same computer (`localhost`) and loads nothing from the network itself. The installers contain the server,
+Python and the interface (`scripts/portable.py`); a repo and setup are not needed.
 
 ## What it does
 - **Open:** starts the server with `start.ps1` (Windows: Windows PowerShell 5.1, no console window)
@@ -37,20 +38,52 @@ on the same computer (`localhost`) and never loads anything from the network.
   free disk space. Each result says "OK" or "Problem" in words. Copy Details copies app version,
   system, processor, port, paths (home folder as `~`), the failure, the diagnostics and the log
   lines; if the web view does not allow the clipboard, the text is shown to select and copy by hand.
-- **Restart after an update:** when the server the app started exits with code **75** (Settings ›
+- **Restart after an update** (every mode): when the server the app started exits with code **75** (Settings ›
   About & updates › Restart), the app starts it again (within 5 s) and loads Studio anew. `start.ps1`
   passes the server's exit code on. Any other exit keeps the usual behaviour.
-- Not in this version: dictation (Mac only), web notifications, autostart, self-updating of the
+- Not tried yet: dictation in this app. The server supports it; whether the web view lets the page use
+  the microphone was not checked. In a browser at `http://localhost:8790` recording is available.
+- Not in this version: web notifications, autostart, self-updating of the
   app itself, code signing. A new app version comes as a new installer from the release page.
+
+## Security modes (Offline, Enterprise)
+What the modes promise is in [docs/MODES.md](../docs/MODES.md); this is the part of the window.
+- **Start:** a packaged app hands over to the mode supervisor that came with it (`Studio/studio_modes.py`, run by
+  `Studio/runtime`). On Linux the process becomes the supervisor, on Windows it starts it and ends. The supervisor
+  locks the network, opens the encrypted workspace and starts the app again with `STUDIO_UNIFIED=1`, `STUDIO_MODE`,
+  `STUDIO_HOME`, `STUDIO_PINNED` and `STUDIO_POLICY`. If a packaged app misses its supervisor, or the mode is unknown,
+  it says so and ends; it never opens as Standard instead. `CLOUDFREE_REPO` or a build without a server skips the
+  supervisor and runs as Standard (`src/modes.rs`).
+- **Dialogs:** `--studio-dialog <kind> [details]` shows one dialog of the supervisor (passphrase, mode, backup,
+  notices), writes the answer to stdout and ends with 0, 2 (cancelled) or 1 (`src/dialog.rs`, `ui/dialog.html`). A
+  passphrase goes from the page to that pipe and nowhere else. `--studio-auth` ends with 3: no fingerprint reader or
+  face camera is used here. `CLOUDFREE_FOCUS=1` brings the open window to the front and ends.
+- **Two pipes** (`src/channel.rs`): the window writes at most one line, `switch:<mode or action>`, and then ends with 0;
+  it reads `lock` and `policy`. The end of that pipe means that the supervisor is gone, and the window ends too.
+  The page asks for a change through the server, which the app polls every second (`GET /api/app/pending`).
+- **Offline and Enterprise:** the ports are 8886 and 8884. The app makes a session key for every server it starts, sets
+  it as an HttpOnly cookie for `http://127.0.0.1:<port>` and sends it only to a server that proved it knows it. It never
+  attaches to a server it did not start, opens no browser and does not start a crashed server again by itself.
+  On Windows the server runs in an AppContainer (`modes_windows.py serve`) and the web view, which stays outside, gets
+  a proxy that does not exist, with Studio's address as the only exception. On Linux the whole app is inside the lock.
+- **Enterprise:** private web view, downloads go into the workspace, and copy, drag and drop, print and the context menu
+  are off (`scripts/enterprise.js`). Studio's page locks after `idle_minutes` without input. If it cannot (the server
+  ended, the page hangs), the app locks 30 s later by itself (`watch_idle` in `src/shell.rs`). It does not see input
+  inside the preview of a chat, except the click that goes into it.
+- **Exit codes:** 0 as asked, 78 if Windows refused the lock (the supervisor shows why).
+- **The .deb** installs an AppArmor profile (`linux/cloudfree-studio.apparmor`) where the system knows
+  `/etc/apparmor.d/abi/4.0`, and removes it again (`deb/`). Ubuntu 24.04 needs it for the lock. An AppImage cannot bring
+  it, so Offline and Enterprise do not start from one there. The package recommends `gocryptfs`, `fuse3` and `pkexec`.
 
 ## Where things are
 - **STUDIO_HOME** (the same rule as the server, `setup.sh` and `setup.ps1`): `STUDIO_HOME` if set;
   Windows `%LOCALAPPDATA%\CloudfreeStudio`; Linux `~/Projekte/studio` if it already holds
   `data/`, `daten/`, `models/` or `modelle/` (v1.0 installs), else
   `${XDG_DATA_HOME:-~/.local/share}/cloudfree-studio`.
-- **Which repo and port:** `<STUDIO_HOME>/desktop.json` = `{"repo": "<absolute repo path>", "port": 8790}`,
-  written by setup. A `desktop.json` next to the executable works as well (portable copy).
-  `CLOUDFREE_REPO` and `STUDIO_PORT` override both. Without a usable repo the app shows a first-run
+- **Which server and port:** the app uses the server from its own resources (`Studio/`). Only `CLOUDFREE_REPO`
+  is stronger. A build without that folder reads `<STUDIO_HOME>/desktop.json` =
+  `{"repo": "<absolute repo path>", "port": 8790}`, written by setup. A `desktop.json` next to the executable works as well (portable copy).
+  `STUDIO_PORT` overrides the port. Without a server the app shows a first-run
   page with "Choose Folder …" and writes `desktop.json` itself.
 - **Log:** `app.log` in the server's log folder (`data/logs/`, or `daten/logs/` in installs with the
   German folder layout): the app's own lines and the server output. Rotated at start above 1 MB
@@ -68,17 +101,18 @@ them from the app (`get_view`), it has no dictionary of its own.
 
 ## Security
 - Only the bundled page (`ui/`) may use the app's commands (`get_view`, `retry`, `open_log`,
-  `open_log_folder`, `run_diagnostics`, `copy_details`, `choose_repo`); the capability file has no
+  `open_log_folder`, `run_diagnostics`, `copy_details`, `choose_repo`, and those of `ui/dialog.html` in the dialog process); the capability file has no
   remote section, and each command also checks the caller's URL. Studio itself runs as a normal web page without IPC access.
 - CSP of the bundled page: `default-src 'self'` and IPC only; no remote URL anywhere (the CI check
   fails on one). Studio keeps the server's own CSP.
 - No updater, no telemetry. The HTTP client in the app connects only to `127.0.0.1` / `::1`.
 
 ## Build (GitHub Actions only)
-`.github/workflows/desktop.yml` builds on `windows-latest` (MSI and NSIS installer) and
+`.github/workflows/desktop.yml` stages the portable server and builds on `windows-latest` (MSI and NSIS installer) and
 `ubuntu-22.04` (AppImage and .deb) with a pinned Rust toolchain, a pinned Tauri CLI and the committed
-`Cargo.lock` (`--locked`), runs the unit tests and uploads the installers as artifacts. It never
-creates or publishes a release: for a version tag, `.github/workflows/release.yml` calls it and
+`Cargo.lock` (`--locked`), runs the unit tests, proves the locks of the security modes on both systems
+(`scripts/ci/modes_*_check.py`), installs and removes the .deb on Ubuntu 22.04 and 24.04 and uploads the installers as
+artifacts. It never creates or publishes a release: for a version tag, `.github/workflows/release.yml` calls it and
 attaches the installers only after every check has passed (see [docs/RELEASING.md](../docs/RELEASING.md)).
 
 Nothing here is built on a developer Mac (no Rust, no Tauri CLI there). To build locally on Windows
@@ -95,12 +129,12 @@ The installers are not code-signed.
   MSI installs for all users. WebView2 is part of Windows 11 and current Windows 10; where it is
   missing, the installer downloads Microsoft's WebView2 bootstrapper (this needs the network once).
 - **Linux:** the AppImage needs `chmod +x` before the first start; the .deb installs with
-  `sudo apt install ./Cloudfree-Studio_2.0.0_amd64.deb`.
+  `sudo apt install ./cloudfree-studio_<version>_amd64.deb`.
 - Compare the files with `SHA256SUMS.txt` from the release.
 
 ## Limits
-- Untested on real Windows and Linux PC hardware so far: CI builds the installers and runs the unit
-  tests, but no window is opened there.
+- Untested on real Windows and Linux PC hardware so far. CI opens the window only on Linux, without a real screen and
+  with a fake Studio (`tests/smoke_linux.sh`, `tests/smoke_modes.sh`); on Windows it opens none.
 - Linux with NVIDIA drivers: WebKitGTK can show a blank window; the app sets
   `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless it is already set.
 - On Linux the server keeps running if the app is killed hard (it runs in its own process group);
@@ -110,6 +144,7 @@ The installers are not code-signed.
 
 ## Testing without the real Studio
 Start the app with `STUDIO_HOME=<test home>`, `STUDIO_PORT=<free port>` and
-`CLOUDFREE_REPO=<repo>`; it then never touches the person's Studio on 8790.
+`CLOUDFREE_REPO=<repo>`; it then never touches the person's Studio on 8790. With `STUDIO_UNIFIED=1` and `STUDIO_MODE=offline`
+it opens as the window of that mode, but without the lock, which only the supervisor makes.
 `CLOUDFREE_LANG=en|de` sets the language the app starts with (Studio's setting still wins once it
 answers).

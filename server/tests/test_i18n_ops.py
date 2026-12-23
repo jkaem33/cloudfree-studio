@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from studio_server import preferences, i18n
 from studio_server.app import create_app
-from studio_server.operations import GB, KeepAwake
+from studio_server.operations import KeepAwake
 from studio_server.config import load_settings
 from studio_server.engine import EngineStatus, _error_message, _model_problem
 from studio_server.engine_check import stored_language, verdict_text
@@ -64,7 +64,7 @@ def test_job_errors_in_request_language(en_client):
     r = en_client.delete("/api/jobs/does-not-exist", headers={"X-Cloudfree-Lang": "de"})
     assert r.json()["detail"] == "Auftrag nicht gefunden."
     r = en_client.post("/api/jobs", json={"prompt": "a cat", "art": "verfeinern"})
-    assert r.status_code == 422 and r.json()["detail"] == "The source image is missing."
+    assert r.status_code == 410 and r.json()["detail"].startswith("Finals no longer exist")
 
 
 def test_feature_errors_in_request_language(en_client):
@@ -119,8 +119,8 @@ def test_engine_check_cli_texts(english, tmp_path: Path):
 # ---- Operations (betrieb) ---------------------------------------------------------------------
 def test_operation_gates_use_the_language_and_its_decimal_separator(english, tmp_path: Path):
     ops = quiet_betrieb(tmp_path)
-    ops.disk = {"free": int(1.5 * GB), "total": 100 * GB}
-    ops.disk_min_free = 2 * GB
+    ops.disk = {"free": 1.5e9, "total": 100e9}
+    ops.disk_min_free = 2e9
     kind, text = ops.queue_gate()
     assert kind == "platz"
     assert text == "Not enough storage: 1.5 GB free, at least 2.0 GB needed. Free up some space, then it continues."
@@ -165,6 +165,8 @@ def test_chat_markdown_labels_follow_the_language(english):
     de = chat_markdown(CHAT, "de")
     assert "## Du" in de and "_Angehängt: lease.pdf (1 Seite)_" in de and "_Bilder: a.png, b.png_" in de
     assert "Hi" in de and "Hello" in de  # what was written stays as it is
+    # an answer stored without its model (before 3.0) is "Answer", never a guessed name
+    assert "## Answer" in md and "## Antwort" in de
 
 
 def test_export_readme_and_folder_follow_the_language(english):
@@ -181,7 +183,7 @@ def test_nightshift_rating_asks_for_the_ui_language(english):
     system = rate_messages("a cat", "/x.png")[0]["content"]
     assert '"reason": "one short English sentence"' in system
     assert "deutscher Satz" in rate_messages("a cat", "/x.png", "de")[0]["content"]
-    assert rate_messages("a cat", "/x.png")[1]["content"].endswith("Rate this draft.")
+    assert rate_messages("a cat", "/x.png")[1]["content"].endswith("Rate this image.")
     assert parse_rating('{"score": 8, "reason": "Sharp and clean."}') == (8, "Sharp and clean.")
     assert parse_rating("I give it 7 out of 10.")[0] == 7
     assert parse_rating('{"punkte": 6, "grund": "Gut."}') == (6, "Gut.")

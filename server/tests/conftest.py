@@ -20,15 +20,24 @@ from studio_server.config import load_settings
 from studio_server.engine import REQUIRED_MODELS, SQLITE_MAGIC, Engine
 from studio_server.llm import Chunk
 
+
+@pytest.fixture(autouse=True)
+def _no_stop_code(monkeypatch):
+    """The reason why the server stopped itself is a module value: one test must not end the next one."""
+    from studio_server import enterprise
+
+    monkeypatch.setattr(enterprise, "stop_code", 0)
+
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-data"
 
 # ---- Portability (the suite runs on macOS, Linux and Windows in CI) -------------------------------
 POSIX = os.name == "posix"
 # Tests that need POSIX itself: signals, sessions, `#!` scripts started directly, chmod bits
 posix_only = pytest.mark.skipif(not POSIX, reason="POSIX only (signals, sessions, #! scripts or chmod bits)")
-# The MLX helper processes (helper, dictation, embeddings) talk over pipes with select(), which
-# Windows has only for sockets; they run only on a Mac (platform_support.mlx_supported)
-helper_pipes = pytest.mark.skipif(not POSIX, reason="MLX helper protocol: select() on pipes, POSIX only (Mac feature)")
+# The helper process of the Mac (MLX). Windows and Linux use llama-server for it; what they share,
+# the pipe reader and the dictation process, is tested in test_small_models_pc.py everywhere
+helper_pipes = pytest.mark.skipif(not POSIX, reason="the Mac's helper process (MLX), tested on POSIX only")
 
 
 def process_gone(pid: int) -> bool:
@@ -172,7 +181,7 @@ if mode == "unresolved":
     sys.stderr.write("Error: Could not resolve --model '" + arg("--model") + "'.\n")
     sys.exit(64)
 if mode == "missing":
-    sys.stderr.write("Error: Missing model files:\n  - qwen_image_2.1_i8x.ckpt\n")
+    sys.stderr.write("Error: Missing model files:\n  - qwen_image_2.1_turbo_i8x.ckpt\n")
     sys.exit(1)
 
 emit("Backend: local\nModels directory: " + str(arg("--models-dir")) + "\n\n")
@@ -369,6 +378,28 @@ def quiet_betrieb(home: Path, **kw: Any) -> Betrieb:
     kw.setdefault("disk_reader", None)
     kw.setdefault("poll_seconds", 3600)
     return Betrieb(home=home, **kw)
+
+
+@pytest.fixture
+def on_mac(monkeypatch):
+    """A Mac with Apple silicon, on every system: for tests of what only a Mac uses (MLX, Draw Things).
+
+    The programs are fakes anyway. The hardware encoder of macOS is the one thing they really use,
+    so elsewhere the film is written with x264.
+    """
+    import av
+
+    from studio_server import enterprise, hardware, models, platform_support
+
+    monkeypatch.setattr(platform_support, "apple_silicon", lambda: True)
+    monkeypatch.setattr(models, "local_platform", lambda: "macos-arm64")
+    monkeypatch.setattr(enterprise, "_platform", lambda: "macos-arm64")
+    if hardware.detect().os != "macos":
+        monkeypatch.setattr(hardware, "_cache", hardware.Hardware(
+            os="macos", os_version="15.0", arch="arm64", cpu="Apple M", cpu_cores=10, ram_bytes=32 * 1024**3,
+            apple_silicon=True, unified_memory=True, gpus=[hardware.Gpu(name="Apple M", vendor="apple", metal="metal4")]))
+    if "h264_videotoolbox" not in av.codecs_available:
+        monkeypatch.setattr(platform_support, "h264_encoder", lambda: ("libx264", {"preset": "veryfast"}))
 
 
 @pytest.fixture

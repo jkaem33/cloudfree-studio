@@ -90,7 +90,7 @@ def make_catalog(server: FakeServer) -> catalog_mod.Catalog:
              "license": lic, "platforms": plat, "min_ram_gb": 8, "recommended_ram_gb": 16,
              "description": {"en": "x", "de": "x"},
              "sdcpp": {"components": {"llm": "te.gguf", "vae": "ae.safetensors"},
-                       "presets": {"entwurf": preset, "final": {**preset, "steps": 9}},
+                       "presets": {"entwurf": preset},
                        "capabilities": {"img2img": True, "edit": False, "inpaint": True, "references": False}}},
             {"id": "tiny-up", "name": "Real-ESRGAN", "variant": "4x", "role": "upscale", "format": "sdcpp",
              "backend": "sdcpp", "root": "models", "path": "sdcpp/upscale", "bundle": "extra",

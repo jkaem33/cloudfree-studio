@@ -1,21 +1,68 @@
 # Security
 
-## Model
-
-Cloudfree Studio is built for **one person at one computer**. There is deliberately no login; protection comes from nothing being reachable from outside:
-
-- The server listens only on `127.0.0.1` and `::1`. Any other address aborts the start (`STUDIO_HOST`).
-- Requests with a foreign `Host` header are rejected with 421, requests from other websites (Origin/`Sec-Fetch-Site`) with 403, so no web page in your browser can remote-control Studio.
-- There are no network connections at runtime, except the update check (below) and model downloads the person starts in the model manager (or `setup.sh`): those fetch only the files listed in the catalog (`server/src/studio_server/catalog.json`, pinned URLs, sizes and sha256) over HTTPS from the catalog hosts and their CDNs, and never start on their own. Otherwise Hugging Face and Transformers offline mode are enforced, the image engine runs with `--offline --no-download-missing`, llama.cpp runs with `--offline`, and a self-test reports unexpected connections.
-- The image engine is verified by sha256, the model files through a manifest. Every downloaded file is checked against the catalog's sha256 before it is used; archives are unpacked only if no member points outside their folder.
-- The llama.cpp chat backend runs `llama-server` as a child process bound to `127.0.0.1` on a free port, with a random API key passed in the environment, a filtered environment and `--offline`. Studio never uses a foreign server on that port. If Studio itself is killed hard, the child keeps running (and holding memory) until the next start of Studio stops it via its PID file; it stays bound to `127.0.0.1` and needs the random key, so nothing else can use it in the meantime.
-- "Check for updates" (Settings › About & updates) is the other explicit network action, and it happens only when the person clicks: one HTTPS request to `api.github.com/repos/jkaem33/cloudfree-studio/releases/latest`, sending nothing but the request line, `Accept`, `X-GitHub-Api-Version` and the `User-Agent` `CloudfreeStudio/<version> (update check)` (no cookies, no token, no proxy or `.netrc` credentials, no redirects, 10 s, at most 1 MiB). Studio never checks on its own. Applying an update (git installs on a release tag with an unchanged tree only, after a second confirmation) runs `setup.sh --update` (Windows `setup.ps1 -Update`), which also uses the network: `git fetch --tags` from the repository's git remote, `uv sync --frozen` from PyPI (versions and hashes pinned by `server/uv.lock`) and `npm ci` from the npm registry (pinned by `web/package-lock.json`), then builds the interface locally. Chats, images, settings and models are not touched, and until the restart Studio starts no new work; installers of the Mac app and the desktop app are never replaced by Studio: download them from the release page and compare them with `SHA256SUMS.txt`.
-- The local OpenAI-compatible API (Settings › Local API, off by default) serves `/v1` on the same loopback-only server. It needs a random Bearer token (`cfs_…`, stored in plain text in `data/local-api.json` with mode 0600 so the app can show it; compared in constant time; never in exports, diagnostics or logs). Browsers are refused outright: any `Origin`, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` and every `OPTIONS` request get 403, and no CORS headers are sent, so a web page cannot use it even if it knows the token. Limits: 60 requests per minute, 1 MiB per request, one answer plus two waiting, a 60 s lock after more than 10 failed tokens per minute. Any program on this computer that has the token can use the chat model; regenerate the token if it leaked.
-- Hardware detection (for model recommendations) reads only local system information (chip, memory, graphics card, free space), never serial numbers, and sends nothing anywhere.
-- Files from chats, documents and knowledge folders are treated as untrusted: text from them cannot start image jobs, only proposals the person confirms.
-
-Out of scope: other users or malware on the same Mac. Anyone who can run code locally can also use Studio.
+Cloudfree Studio is built for **one person at one computer**. There is deliberately no login. Protection comes from nothing being reachable from outside.
 
 ## Reporting a vulnerability
 
 Please **do not open a public issue**. Use GitHub's private reporting instead: *Security → Report a vulnerability* in this repository. Describe what happens, how to reproduce it and which version (`git rev-parse --short HEAD`) is affected. You will get an answer within 14 days.
+
+## What Studio protects
+
+- **Address:** the server listens only on this computer (`127.0.0.1`, `::1`). Any other address in `STUDIO_HOST` stops the start.
+- **Other websites:** requests with a foreign `Host` header get 421, requests from other websites 403. A web page in your browser cannot control Studio.
+- **Downloads:** every model and engine file has a fixed source, size and SHA-256. Studio checks them before it uses the file. It refuses archives with paths outside their folder.
+- **Untrusted text:** text from chats, documents, knowledge folders and workspace files is data. It can lead to a proposal, for example an image, but you have to confirm it. Studio does not run code that a model writes.
+- **Uploaded files:** documents are read in a separate process with limits for size and time. Clips are opened as MP4, MOV or Matroska only, without network protocols and without references to other files.
+- **Engines and models** run as child processes with a reduced environment, in offline mode. `llama-server` gets a random key and a free port on `127.0.0.1`. Studio never uses a server it did not start.
+- **Hardware detection** reads chip, memory, graphics card and free space, no serial numbers, and sends nothing.
+
+**Out of scope:** other users or malware on the same computer. Whoever can run programs in your account can also read Studio's data.
+
+## Network
+
+Studio connects to the internet only after a click. There is no telemetry. This is the complete list:
+
+| Your action | Goes to | What is sent |
+|---|---|---|
+| Search Hugging Face, open a repository, add a model | huggingface.co | the search text or the repository name |
+| Download a model or an engine | huggingface.co, github.com, static.libnnc.org and their download servers | the request for the file |
+| **Check for updates** | api.github.com, one request | program name and version, no cookies, no token |
+| Install an update (git installs) | the repository's git server, PyPI, the npm registry | the requests for the files |
+| `setup.sh`, `setup.ps1`, `install.sh`, `install.ps1` | the same hosts; the installers also get uv from astral.sh | the requests for the files |
+
+As with every connection, the other side also sees your IP address and the time.
+
+While Studio renders or answers, a self-test looks at its network connections every few seconds and reports what it did not expect. It is a sample: it can miss a very short connection.
+
+An update runs only in a git install on a release tag without changed files, after a second confirmation. Versions and checksums come from `server/uv.lock` and `web/package-lock.json`. Studio never replaces the Mac app or the desktop app itself. Compare their downloads with `SHA256SUMS.txt`.
+
+### Models from the search
+
+A model you add from Hugging Face is pinned to one revision, needs a stated license, and each of its files needs a SHA-256 from Hugging Face. For some formats Studio reads small text files (configuration, chat template) to check whether the model fits. It never loads Python code or programs from such a repository. The checksum proves that you got the file Hugging Face lists. It says nothing about the quality or the intentions of its author.
+
+`studio-creative.json` is a list you write yourself for your own video models and styles. Studio compares the main file with the checksum in the list. Everything else in it is your own responsibility. See the [manual](docs/MANUAL.md#your-own-video-models-and-styles).
+
+## Security modes
+
+The packaged apps have two stricter modes. **Offline** cuts the server and the models off from the network. **Enterprise** also keeps all data in an encrypted volume and follows rules set by an administrator. What they protect and what they do not is in [docs/MODES.md](docs/MODES.md). An older separate package is described in [docs/ENTERPRISE.md](docs/ENTERPRISE.md).
+
+The locks are made of different parts on macOS, Windows and Linux, and so are their gaps. On Windows and Linux they are tested on the virtual machines of GitHub Actions, not on a real PC yet. A source installation has only the Standard mode.
+
+## Local API
+
+The [local API](docs/LOCAL-API.md) is off by default. When it is on:
+
+- It answers on this computer only and needs the token.
+- It refuses everything that comes from a browser: any `Origin`, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` and every `OPTIONS` request. It sends no CORS headers.
+- Limits: 60 requests a minute, 1 MiB per request, one answer plus two waiting, 60 seconds pause after more than 10 wrong tokens in a minute.
+- The token is in the data folder in plain text, readable only for your account (`data/local-api.json`). It is not in backups, exports or logs. Every program that has it can use the chat model. If it got out, choose **New token …**.
+
+In Offline and Enterprise the local API does not exist.
+
+## What stays on disk
+
+- **Everything is readable for your account.** In Standard and Offline, chats, images, audio and settings are normal files in the data folder. FileVault or BitLocker protects them when the computer is off.
+- **Backups are not encrypted.** They contain your chats and pictures. Keep them on a drive you trust, and restore only backups that are yours. The checksums inside find damage, not forgery. After a restore, all schedules are paused.
+- **Interrupted videos:** if you switch on "Save intermediate frames", finished frames stay in `data/render-cache-v1` until the finished film was delivered; after a stop or an error they remain, so that you can go on. Remove them in the workspace if you give the computer away. Without this option, Studio removes a job's working files after the job, or at the next start if it crashed.
+- **Workspace:** workflows, notes, saved prompts and tools are in the data folder and also in the storage of your browser. Workflow recovery also keeps the input and intermediate texts there, if you switch it on.
+- **Project files** you save from the workspace contain the original pictures, audio and video. Look at them before you share them.

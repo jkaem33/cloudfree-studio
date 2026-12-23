@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { StudioImage } from '../api/types'
 import { setLang } from '../i18n'
-import { SIZES, artAction, artLabel, basePrompt, expectedKind, foldSearch, matchesView, shownPrompt, sizeName, strengthText } from './format'
+import { SIZES, artAction, artLabel, basePrompt, expectedKind, foldSearch, matchesView, modelOf, shownPrompt, sizeName, strengthText } from './format'
 
 const img = (patch: Partial<StudioImage> = {}): StudioImage => ({
   id: '20261216-120000-B-0001',
@@ -16,9 +16,9 @@ const img = (patch: Partial<StudioImage> = {}): StudioImage => ({
 })
 
 describe('gallery views on the client (mirror of the server filters)', () => {
-  it('matches preset, favourites and the trash', () => {
+  it('matches favourites and the trash, whatever quality an old image has', () => {
     expect(matchesView(img(), 'alle')).toBe(true)
-    expect(matchesView(img(), 'final')).toBe(false)
+    expect(matchesView(img({ preset: 'final' }), 'alle')).toBe(true)
     expect(matchesView(img({ favorit: true }), 'favoriten')).toBe(true)
     expect(matchesView(img(), 'favoriten')).toBe(false)
     expect(matchesView(img(), 'papierkorb')).toBe(false)
@@ -44,7 +44,7 @@ describe('gallery views on the client (mirror of the server filters)', () => {
 describe('image kinds', () => {
   afterEach(() => setLang('en', { persist: false }))
   it('labels and running lines (English default)', () => {
-    expect(artLabel('verfeinern')).toBe('Refined')
+    expect(artLabel('verfeinern')).toBeNull()
     expect(artLabel('hochskalieren', 4)).toBe('4×')
     expect(artLabel('text')).toBeNull()
     expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Upscaling B-0012 2×')
@@ -52,9 +52,14 @@ describe('image kinds', () => {
   })
   it('labels and running lines in German', () => {
     setLang('de', { persist: false })
-    expect(artLabel('verfeinern')).toBe('Verfeinert')
+    expect(artLabel('verfeinern')).toBeNull()
     expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Skaliert B-0012 2× hoch')
     expect(artAction({ art: 'retusche', source_sheet: null })).toBe('Retuschiert')
+  })
+  it('names the model of an image, also of one from before there was only one', () => {
+    expect(modelOf(img())).toBe('Qwen Image 2.1 Turbo')
+    expect(modelOf(img({ preset: 'final' }))).toBe('Qwen Image 2.1')
+    expect(modelOf(img({ preset: 'final', model_name: 'Z-Image' }))).toBe('Z-Image')
   })
   it('strength keeps two decimals and sizes have names', () => {
     expect(strengthText(0.55)).toBe('0.55')
@@ -69,7 +74,7 @@ describe('image kinds', () => {
     expect(sizeName(1216, 896)).toBe('Quer')
   })
   it('estimates for runs with an input picture scale with the size', () => {
-    expect(Math.round(expectedKind('final-verfeinern', 1216, 896))).toBe(71)
+    expect(Math.round(expectedKind('entwurf-bild', 1216, 896, { estimates: { 'entwurf-bild': 40 } } as never))).toBe(40)
     expect(Math.round(expectedKind('hochskalieren-x2', 1216, 896, { estimates: { 'hochskalieren-x2': 18 } } as never))).toBe(18)
   })
 })

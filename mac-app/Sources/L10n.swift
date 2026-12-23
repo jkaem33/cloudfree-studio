@@ -56,7 +56,236 @@ enum L10n {
 /// Every text the app shows, in English and German. Brand and model names stay as they are.
 @MainActor
 enum Text {
+    static var verifyIdentity: String { t("Unlock Cloudfree Studio", "Cloudfree Studio entsperren") }
+    static var protectedFile: String { t("Choose a local file outside cloud folders and removable drives.",
+                                         "Wähle eine lokale Datei außerhalb von Cloud-Ordnern und Wechseldatenträgern.") }
+    static var managedSave: String { t("Save inside the encrypted Studio volume.", "Speichere auf dem verschlüsselten Studio-Volume.") }
+    static var managedLaunch: String { t("Start with Enterprise.command to unlock the encrypted volume.",
+                                         "Starte über Enterprise.command, um das verschlüsselte Volume zu entsperren.") }
     private static func t(_ en: String, _ de: String) -> String { L10n.pick(en, de) }
+
+    // MARK: Security modes
+    static var securityMode: String { t("Security Mode", "Sicherheitsmodus") }
+    static func lockWarning(_ seconds: Int) -> String {
+        t("Studio locks in \(seconds) seconds", "Studio sperrt in \(seconds) Sekunden")
+    }
+    static var lockWarningDetail: String { t("Nothing was entered for a while. Move the pointer or press a key to stay in the workspace.",
+                                             "Es gab länger keine Eingabe. Bewege den Zeiger oder drück eine Taste, um im Arbeitsbereich zu bleiben.") }
+    static func lockInterrupts(_ busy: String) -> String { t("\(busy) Locking stops this work.", "\(busy) Das Sperren bricht diese Arbeit ab.") }
+    static var stayUnlocked: String { t("Stay Unlocked", "Entsperrt bleiben") }
+    static var lockNow: String { t("Lock Now", "Jetzt sperren") }
+    static var backupWorkspace: String { t("Save Encrypted Backup …", "Verschlüsselte Sicherung anlegen …") }
+    static var restoreWorkspace: String { t("Restore Encrypted Backup …", "Verschlüsselte Sicherung einspielen …") }
+    static var switchTitle: String { t("Restart Studio?", "Studio neu starten?") }
+    static var restart: String { t("Restart", "Neu starten") }
+
+    static func modeName(_ mode: String) -> String {
+        switch mode {
+        case "offline": return t("Offline", "Offline")
+        case "enterprise": return t("Enterprise", "Enterprise")
+        default: return t("Standard", "Standard")
+        }
+    }
+
+    /// What a switch to `target` means, for the confirmation.
+    static func switchDetail(_ target: String, from current: String) -> String {
+        let start: String
+        switch target {
+        case "offline":
+            start = t("Offline uses the same chats and files. Studio cannot reach the network: no model search, downloads or updates.",
+                      "Offline nutzt dieselben Chats und Dateien. Studio erreicht das Netzwerk nicht: keine Modellsuche, keine Downloads, keine Updates.")
+        case "enterprise":
+            start = t("Enterprise has its own encrypted workspace. Your present chats and files stay in the regular folder and are not visible there.",
+                      "Enterprise hat einen eigenen verschlüsselten Arbeitsbereich. Deine jetzigen Chats und Dateien bleiben im normalen Ordner und sind dort nicht sichtbar.")
+        case "backup":
+            start = t("Studio locks the workspace, asks for a folder and an administrator, and saves an encrypted copy.",
+                      "Studio sperrt den Arbeitsbereich, fragt nach einem Ordner und einem Administrator und legt eine verschlüsselte Kopie an.")
+        case "restore":
+            start = t("Studio locks the workspace and replaces it with a backup of your choice. The present workspace is kept next to it.",
+                      "Studio sperrt den Arbeitsbereich und ersetzt ihn durch eine Sicherung deiner Wahl. Der jetzige Arbeitsbereich bleibt daneben erhalten.")
+        default:
+            start = t("Standard uses the regular folder and allows model search, downloads and updates when you start them.",
+                      "Standard nutzt den normalen Ordner und erlaubt Modellsuche, Downloads und Updates, wenn du sie startest.")
+        }
+        let leave = current == "enterprise" && ["standard", "offline"].contains(target)
+            ? " " + t("Leaving Enterprise needs an administrator.", "Zum Verlassen von Enterprise ist ein Administrator nötig.") : ""
+        return start + leave
+    }
+
+    /// Why Enterprise stopped something: an event of the page or "print".
+    static func blocked(_ name: String) -> String? {
+        switch name {
+        case "copy", "cut":
+            return t("Copying is off in Enterprise, so that nothing leaves the encrypted workspace. Pasting works.",
+                     "Kopieren ist in Enterprise aus, damit nichts den verschlüsselten Arbeitsbereich verlässt. Einsetzen geht.")
+        case "print": return t("Printing is off in Enterprise.", "Drucken ist in Enterprise aus.")
+        case "drop":
+            return t("Dropping files is off in Enterprise. Use the button for choosing a file.",
+                     "Dateien ablegen ist in Enterprise aus. Nimm den Knopf zum Auswählen einer Datei.")
+        case "dragstart": return t("Dragging is off in Enterprise.", "Ziehen ist in Enterprise aus.")
+        case "contextmenu":
+            return t("The context menu is off in Enterprise. You can paste with ⌘V.",
+                     "Das Kontextmenü ist in Enterprise aus. Einsetzen geht mit ⌘V.")
+        default: return nil
+        }
+    }
+
+    static var policyChangedTitle: String { t("Your organization changed the security policy", "Deine Organisation hat die Sicherheitsrichtlinie geändert") }
+    static var policyChangedDetail: String { t("Studio restarts to apply it.", "Studio startet neu, damit sie gilt.") }
+
+    // MARK: Dialogs of the mode supervisor
+    static var passphrase: String { t("Passphrase", "Passphrase") }
+    static var unlock: String { t("Unlock", "Entsperren") }
+    static var unlockTitle: String { t("Unlock the encrypted workspace", "Verschlüsselten Arbeitsbereich entsperren") }
+    static var unlockDetail: String { t("Enter the passphrase of your Enterprise workspace.", "Gib die Passphrase deines Enterprise-Arbeitsbereichs ein.") }
+    static var unlockWrong: String { t("That passphrase is not correct. After three wrong entries Studio pauses for a while.",
+                                       "Diese Passphrase stimmt nicht. Nach drei falschen Eingaben macht Studio eine Pause.") }
+    static var createTitle: String { t("Create your encrypted workspace", "Verschlüsselten Arbeitsbereich anlegen") }
+    static var createDetail: String { t("Enterprise keeps its chats and files in an encrypted volume. Without the passphrase nobody can open it, and nobody can reset it. Keep it in a safe place.",
+                                        "Enterprise speichert Chats und Dateien in einem verschlüsselten Volume. Ohne die Passphrase kann es niemand öffnen, und niemand kann sie zurücksetzen. Bewahre sie sicher auf.") }
+    static var createWorkspace: String { t("Create", "Anlegen") }
+    static var passphraseNew: String { t("New passphrase", "Neue Passphrase") }
+    static var passphraseRepeat: String { t("Repeat passphrase", "Passphrase wiederholen") }
+    static func passphraseShort(_ count: Int) -> String {
+        t("At least 16 characters. A few unrelated words work well. (\(count) of 16)",
+          "Mindestens 16 Zeichen. Gut sind mehrere Wörter ohne Zusammenhang. (\(count) von 16)")
+    }
+    static var passphraseRepeatHint: String { t("Enter the passphrase again.", "Gib die Passphrase noch einmal ein.") }
+    static var passphraseMismatch: String { t("The two entries differ.", "Die beiden Eingaben unterscheiden sich.") }
+    static var passphraseReady: String { t("Both entries match.", "Beide Eingaben stimmen überein.") }
+    static var lockedTitle: String { t("Too many wrong passphrases", "Zu viele falsche Passphrasen") }
+    static func lockedDetail(_ seconds: Int) -> String {
+        if seconds <= 0 { return t("You can try again now.", "Du kannst es jetzt wieder versuchen.") }
+        let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        return t("You can try again in \(time) minutes.", "Du kannst es in \(time) Minuten wieder versuchen.")
+    }
+    static var continueButton: String { t("Continue", "Weiter") }
+    static var chooseModeTitle: String { t("Which security mode should Studio use?", "Welchen Sicherheitsmodus soll Studio nutzen?") }
+    static var chooseModeDetail: String { t("The saved mode could not be read. Your chats and files are not affected.",
+                                            "Der gespeicherte Modus war nicht lesbar. Deine Chats und Dateien sind davon nicht betroffen.") }
+    static var backupFolder: String { t("Where should the encrypted backup go?", "Wohin soll die verschlüsselte Sicherung?") }
+    static var saveBackup: String { t("Save Backup", "Sicherung anlegen") }
+    static var restoreFile: String { t("Choose an encrypted backup (.sparsebundle).", "Wähle eine verschlüsselte Sicherung (.sparsebundle).") }
+    static var restoreBackup: String { t("Restore Backup …", "Sicherung einspielen …") }
+    static var restoreBackupShort: String { t("Restore", "Einspielen") }
+    static var startAgain: String { t("Start Again", "Neu starten") }
+    static var volumeBusyTitle: String { t("The encrypted volume is still in use", "Das verschlüsselte Volume wird noch benutzt") }
+    static var volumeBusyDetail: String { t("Close other apps that show files from it, then try again. Studio stays closed until the volume is ejected.",
+                                            "Schließe andere Apps, die Dateien daraus zeigen, und versuche es dann erneut. Studio bleibt geschlossen, bis das Volume ausgeworfen ist.") }
+    static func volumeBusyLocked(_ seconds: Int) -> String {
+        t("Close other apps that show files from it. Studio locked the workspace, so it ejects the volume by force in \(seconds) seconds. Unsaved changes in other apps would be lost.",
+          "Schließe andere Apps, die Dateien daraus zeigen. Studio hat den Arbeitsbereich gesperrt und wirft das Volume deshalb in \(seconds) Sekunden zwangsweise aus. Ungesicherte Änderungen in anderen Apps gingen dabei verloren.")
+    }
+    static var ejectAnyway: String { t("Eject Anyway", "Trotzdem auswerfen") }
+    static var leaveTitle: String { t("The encrypted workspace stays closed", "Der verschlüsselte Arbeitsbereich bleibt geschlossen") }
+    static var leaveDetail: String { t("You can go on in Standard with your regular chats and files. That needs an administrator. The encrypted workspace is kept as it is and opens only with its passphrase.",
+                                       "Du kannst in Standard mit deinen normalen Chats und Dateien weiterarbeiten. Dafür ist ein Administrator nötig. Der verschlüsselte Arbeitsbereich bleibt unverändert und öffnet sich nur mit seiner Passphrase.") }
+    static var leaveStandard: String { t("Open Standard …", "Standard öffnen …") }
+    static var damagedTitle: String { t("macOS could not open the encrypted workspace", "macOS konnte den verschlüsselten Arbeitsbereich nicht öffnen") }
+    static func damagedDetail(_ reason: String) -> String {
+        t("The passphrase is not the cause. macOS reports: \(reason)", "An der Passphrase liegt es nicht. macOS meldet: \(reason)")
+    }
+    static var crashedTitle: String { t("Studio closed unexpectedly", "Studio wurde unerwartet beendet") }
+    static func crashedDetail(_ code: String) -> String {
+        t("Your saved chats and files are not affected. (Code \(code))", "Deine gespeicherten Chats und Dateien sind nicht betroffen. (Code \(code))")
+    }
+
+    /// The texts for `Problem` and `notice` in `scripts/studio_modes.py`, by key.
+    static func problem(_ key: String, _ detail: String) -> (title: String, detail: String, isError: Bool) {
+        let policy = t("The security policy of your organization cannot be used", "Die Sicherheitsrichtlinie deiner Organisation ist nicht verwendbar")
+        let contact = t("Please contact your IT department.", "Bitte wende dich an deine IT-Abteilung.")
+        switch key {
+        case "running":
+            return (t("Studio is already running", "Studio läuft bereits"),
+                    t("Close the other window or a waiting passphrase dialog first.", "Schließe zuerst das andere Fenster oder einen wartenden Passphrasen-Dialog."), false)
+        case "signature":
+            return (t("The app was changed or is incomplete", "Die App wurde verändert oder ist unvollständig"),
+                    t("Studio does not start in this state. Replace the app with a fresh copy. \(detail)",
+                      "In diesem Zustand startet Studio nicht. Ersetze die App durch eine frische Kopie. \(detail)"), true)
+        case "folder":
+            return (t("A Studio folder has unsafe permissions", "Ein Studio-Ordner hat unsichere Zugriffsrechte"),
+                    t("Only your account may access it, and it must not be a link: \(detail)",
+                      "Nur dein Benutzerkonto darf darauf zugreifen, und er darf kein Verweis sein: \(detail)"), true)
+        case "biometrics":
+            return (t("Touch ID is required", "Touch ID ist erforderlich"),
+                    t("Your organization requires Touch ID, but it is not set up or not available on this Mac.",
+                      "Deine Organisation verlangt Touch ID. Auf diesem Mac ist es nicht eingerichtet oder nicht verfügbar."), true)
+        case "create":
+            return (t("The encrypted workspace could not be created", "Der verschlüsselte Arbeitsbereich konnte nicht angelegt werden"), detail, true)
+        case "volume":
+            return (t("The encrypted volume is still open", "Das verschlüsselte Volume ist noch geöffnet"),
+                    t("Eject it in the Finder before you leave the Mac: \(detail)", "Wirf es im Finder aus, bevor du den Mac verlässt: \(detail)"), true)
+        case "policy_owner":
+            return (policy, t("The file or one of its folders does not belong to the system or can be changed by others. \(contact) (\(detail))",
+                              "Die Datei oder einer ihrer Ordner gehört nicht dem System oder ist für andere änderbar. \(contact) (\(detail))"), true)
+        case "policy_json":
+            return (policy, t("The file is not valid JSON. \(contact) (\(detail))", "Die Datei ist kein gültiges JSON. \(contact) (\(detail))"), true)
+        case "policy_value":
+            return (policy, t("This entry is not valid: \(detail). \(contact)", "Dieser Eintrag ist ungültig: \(detail). \(contact)"), true)
+        case "policy_unknown":
+            return (policy, t("Studio does not know this entry, perhaps because of a typing error: \(detail). \(contact)",
+                              "Diesen Eintrag kennt Studio nicht, vielleicht wegen eines Tippfehlers: \(detail). \(contact)"), true)
+        case "policy_needs":
+            return (policy, t("In “tools”, these two belong together, but the second one is missing: \(detail). \(contact)",
+                              "Unter „tools“ gehören diese beiden zusammen, aber der zweite Eintrag fehlt: \(detail). \(contact)"), true)
+        case "policy_downloads":
+            return (policy, t("“downloads” names models that are missing in “models”: \(detail). \(contact)",
+                              "„downloads“ nennt Modelle, die unter „models“ fehlen: \(detail). \(contact)"), true)
+        case "unknown_models":
+            return (t("Some approved models are not available", "Einige freigegebene Modelle sind nicht verfügbar"),
+                    t("This version does not offer: \(detail). Everything else works.", "Diese Version bietet sie nicht an: \(detail). Alles andere funktioniert."), false)
+        case "needs_engine":
+            return (t("Some approved models cannot run", "Einige freigegebene Modelle können nicht laufen"),
+                    t("The policy leaves out the engine they need. Your IT can add: \(detail)",
+                      "In der Richtlinie fehlt die Engine, die sie brauchen. Deine IT kann ergänzen: \(detail)"), false)
+        case "high_ignores":
+            return (t("Part of the security policy has no effect", "Ein Teil der Sicherheitsrichtlinie bleibt ohne Wirkung"),
+                    t("The profile “high” always blocks downloads and tools, so these entries are ignored: \(detail)",
+                      "Das Profil „high“ sperrt Downloads und Werkzeuge immer. Diese Einträge werden deshalb ignoriert: \(detail)"), false)
+        case "pinned":
+            return (t("Your organization requires the Enterprise mode", "Deine Organisation verlangt den Enterprise-Modus"), contact, false)
+        case "space":
+            return (t("Not enough free space", "Nicht genug freier Speicher"),
+                    t("Nothing was changed. Free some space or choose another place: \(detail)",
+                      "Es wurde nichts verändert. Schaffe Platz oder wähle einen anderen Ort: \(detail)"), true)
+        case "copy":
+            return (t("The copy failed", "Die Kopie ist fehlgeschlagen"),
+                    t("The unfinished copy was removed and your workspace is unchanged. (\(detail))",
+                      "Die unfertige Kopie wurde entfernt, dein Arbeitsbereich ist unverändert. (\(detail))"), true)
+        case "backup_invalid":
+            return (t("This is not a Studio backup", "Das ist keine Studio-Sicherung"), detail, true)
+        case "backup_changed":
+            return (t("The backup was changed after it was made", "Die Sicherung wurde nachträglich verändert"),
+                    t("Its checksum does not match, so Studio did not use it. Your workspace is unchanged. (\(detail))",
+                      "Die Prüfsumme stimmt nicht, deshalb wurde sie nicht verwendet. Dein Arbeitsbereich ist unverändert. (\(detail))"), true)
+        case "backup_expired":
+            return (t("This backup is older than your organization allows", "Diese Sicherung ist älter, als deine Organisation erlaubt"),
+                    t("Workspaces are kept for \(detail) days. This one would be removed at the next start, so Studio did not use it. Your workspace is unchanged.",
+                      "Arbeitsbereiche werden \(detail) Tage aufbewahrt. Dieser würde beim nächsten Start entfernt, deshalb wurde er nicht verwendet. Dein Arbeitsbereich ist unverändert."), true)
+        case "backup_done":
+            return (t("Backup saved", "Sicherung angelegt"),
+                    t("It opens only with your present passphrase. Keep the .sha256 file next to it. \(detail)",
+                      "Sie lässt sich nur mit deiner jetzigen Passphrase öffnen. Lass die .sha256-Datei daneben liegen. \(detail)"), false)
+        case "restore_done":
+            return (t("Backup restored", "Sicherung eingespielt"),
+                    detail.isEmpty ? t("Unlock it with the passphrase of the backup.", "Entsperre sie mit der Passphrase der Sicherung.")
+                        : t("Unlock it with the passphrase of the backup. The replaced workspace is still there: \(detail)",
+                            "Entsperre sie mit der Passphrase der Sicherung. Der ersetzte Arbeitsbereich ist noch da: \(detail)"), false)
+        case "expires":
+            let days = Int(detail) ?? 0
+            let en = days == 0 ? "in less than a day" : days == 1 ? "in 1 day" : "in \(days) days"
+            let de = days == 0 ? "in weniger als einem Tag" : days == 1 ? "in 1 Tag" : "in \(days) Tagen"
+            return (t("Your encrypted workspace expires \(en)", "Dein verschlüsselter Arbeitsbereich läuft \(de) ab"),
+                    t("Your organization limits how long it is kept. After that Studio moves the whole workspace to the Trash. Save what you still need.",
+                      "Deine Organisation begrenzt die Aufbewahrung. Danach legt Studio den ganzen Arbeitsbereich in den Papierkorb. Sichere, was du noch brauchst."), false)
+        case "expired":
+            return (t("Your encrypted workspace has expired", "Dein verschlüsselter Arbeitsbereich ist abgelaufen"),
+                    t("After \(detail) days Studio moved it to the Trash, still encrypted. You can now create a new one.",
+                      "Nach \(detail) Tagen hat Studio ihn in den Papierkorb gelegt, weiterhin verschlüsselt. Du kannst jetzt einen neuen anlegen."), false)
+        default:
+            return (t("Studio stopped", "Studio wurde beendet"), "\(key) \(detail)", true)
+        }
+    }
 
     // MARK: App menu
     static var aboutApp: String { t("About Cloudfree Studio", "Über Cloudfree Studio") }
@@ -66,6 +295,10 @@ enum Text {
     static var showAll: String { t("Show All", "Alle einblenden") }
     static var quitApp: String { t("Quit Cloudfree", "Cloudfree beenden") }
     static var copyright: String { t("Cloudfree Studio · runs only on this Mac", "Cloudfree Studio · läuft nur auf diesem Mac") }
+
+    // MARK: File menu
+    static var fileMenu: String { t("File", "Ablage") }
+    static var print: String { t("Print…", "Drucken …") }
 
     // MARK: Edit menu
     static var editMenu: String { t("Edit", "Bearbeiten") }
@@ -116,6 +349,10 @@ enum Text {
         }
     }
 
+    static var mediaRunning: String { t("A tool of the workspace is still working.", "Ein Werkzeug im Arbeitsbereich arbeitet noch.") }
+
+    static var downloadRunning: String { t("A model is downloading.", "Ein Modell wird geladen.") }
+
     /// Plain words if quitting would interrupt something; otherwise nil.
     static func busyDescription(llmState: String, model: String?, imageRunning: Bool, jobsWaiting: Int) -> String? {
         if imageRunning && jobsWaiting == 1 {
@@ -140,6 +377,11 @@ enum Text {
     static func quitAnywayDetail(_ busy: String) -> String {
         t("\(busy) Quitting stops the server and cancels this work.",
           "\(busy) Beim Beenden wird der Server gestoppt und die Arbeit abgebrochen.")
+    }
+    static var reloadAnywayTitle: String { t("Reload the page anyway?", "Seite trotzdem neu laden?") }
+    static var unsavedWork: String {
+        t("Something you made or typed is not saved yet, for example layers, a timeline, a recording or a form you have open. It will be lost.",
+          "Etwas, das du gemacht oder eingegeben hast, ist noch nicht gesichert, zum Beispiel Ebenen, eine Timeline, eine Aufnahme oder ein offenes Formular. Es geht verloren.")
     }
     static var quit: String { t("Quit", "Beenden") }
     static var cancel: String { t("Cancel", "Abbrechen") }
@@ -169,8 +411,29 @@ enum Text {
     static func exitedAtStart(code: Int32) -> String {
         t("Cloudfree Studio quit while starting (code \(code)).", "Cloudfree Studio hat sich beim Start beendet (Code \(code)).")
     }
-    static func portBusy(_ port: Int) -> String {
-        t("Port \(port) is in use.", "Der Port \(port) ist belegt.")
+    static func portBusy(_ port: Int, owner: String) -> String {
+        owner.isEmpty
+            ? t("Another program uses port \(port), which Studio needs. Quit it, then try again.",
+                "Ein anderes Programm belegt den Port \(port), den Studio braucht. Beende es und versuche es dann erneut.")
+            : t("The program “\(owner)” uses port \(port), which Studio needs. Quit it, then try again.",
+                "Das Programm „\(owner)“ belegt den Port \(port), den Studio braucht. Beende es und versuche es dann erneut.")
+    }
+    static func otherStudio(_ port: Int) -> String {
+        t("Another Cloudfree Studio is already running and uses port \(port). Quit the other app, or press Control-C in the Terminal window where it was started. Then try again.",
+          "Ein anderes Cloudfree Studio läuft schon und belegt den Port \(port). Beende die andere App oder drücke Control-C in dem Terminal-Fenster, in dem es gestartet wurde. Versuche es dann erneut.")
+    }
+    /// Codes 76 and 77: `STOP_NETWORK` and `STOP_CHECK` in enterprise.py.
+    static func serverEnded(code: Int32) -> String {
+        if code == 76 {
+            return t("Studio stopped itself: one of its programs had a connection outside this Mac. That program was ended at once and the event is in the security log. Tell your IT before you go on.",
+                     "Studio hat sich selbst beendet: Eines seiner Programme hatte eine Verbindung nach außerhalb dieses Macs. Es wurde sofort beendet, der Vorfall steht im Sicherheitsprotokoll. Sag deiner IT Bescheid, bevor du weiterarbeitest.")
+        }
+        if code == 77 {
+            return t("Studio stopped itself because it could not check its network connections several times in a row. Try again. If it happens again, tell your IT.",
+                     "Studio hat sich selbst beendet, weil es seine Netzverbindungen mehrmals hintereinander nicht prüfen konnte. Versuche es erneut. Passiert es wieder, sag deiner IT Bescheid.")
+        }
+        return t("Cloudfree Studio stopped unexpectedly (code \(code)). Chats and files that were saved are kept.",
+          "Cloudfree Studio hat sich unerwartet beendet (Code \(code)). Gespeicherte Chats und Dateien sind erhalten.")
     }
     static var startTimeout: String {
         t("Cloudfree Studio did not answer within 4 minutes. The log has the details.",
@@ -182,6 +445,7 @@ enum Text {
 
     // MARK: Recovery screen (the server did not start)
     static var recoveryTitle: String { t("Cloudfree Studio did not start", "Cloudfree Studio ist nicht gestartet") }
+    static var endedTitle: String { t("Cloudfree Studio has stopped", "Cloudfree Studio wurde beendet") }
     static var whatFailed: String { t("What failed", "Was schiefging") }
     static var logTailLabel: String { t("Last lines of the server log", "Letzte Zeilen des Server-Protokolls") }
     static var logEmpty: String { t("The log is empty.", "Das Protokoll ist leer.") }
@@ -191,15 +455,12 @@ enum Text {
     static var diagnosticsTitle: String { t("Diagnostics", "Diagnose") }
     static var diagnosticsRunning: String { t("Running diagnostics …", "Diagnose läuft …") }
     static var detailsCopied: String { t("Details copied to the clipboard.", "Details in die Zwischenablage kopiert.") }
-    static func recoveryAnnouncement(_ message: String) -> String {
-        t("Cloudfree Studio did not start. \(message)", "Cloudfree Studio ist nicht gestartet. \(message)")
-    }
     static func diagnosticsFromServer(_ port: Int) -> String {
         t("Reported by the Cloudfree Studio that answers on port \(port):",
           "Vom Cloudfree Studio gemeldet, das auf Port \(port) antwortet:")
     }
     static var diagnosticsLocal: String {
-        t("Checks on this Mac (no Cloudfree Studio answers):", "Prüfungen auf diesem Mac (kein Cloudfree Studio antwortet):")
+        t("Checks on this Mac:", "Prüfungen auf diesem Mac:")
     }
     static func diagnosticsDone(problems: Int) -> String {
         switch problems {
@@ -222,6 +483,11 @@ enum Text {
         t("used by another program: quit it or choose another port",
           "von einem anderen Programm belegt: beende es oder wähle einen anderen Port")
     }
+    static var portOtherStudio: String {
+        t("another Cloudfree Studio answers there: quit it, then try again",
+          "dort antwortet ein anderes Cloudfree Studio: beende es und versuche es dann erneut")
+    }
+    static var portQuit: String { t("used by another program: quit it", "von einem anderen Programm belegt: beende es") }
     static var portNoAnswer: String {
         t("something listens there but does not answer", "dort lauscht etwas, antwortet aber nicht")
     }

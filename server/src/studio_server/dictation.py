@@ -1,14 +1,15 @@
-"""Dictation with local Whisper (large-v3-turbo, 4 bit, ~1.6 GB), only on this Mac (MLX).
+"""Dictation with local Whisper: on the Mac large-v3-turbo with MLX (4 bit, ~1.6 GB), on Windows
+and Linux Whisper Small or Turbo with sherpa-onnx on the processor (`ONNX_MODELS`).
 
-Flow: the browser records on the Mac (localhost is a secure context), decodes the recording
+Flow: the browser records (localhost is a secure context), decodes the recording
 itself, converts it to 16 kHz mono and sends a WAV (16 bit PCM) to `POST /api/diktat`.
 Studio checks the WAV, detects silence, and has the text written in a process of its own
 (`dictation_worker`). The recording is never stored: it only lives in memory and goes through
 the pipe to the process.
 
 Memory rule: like the helper model, "small may run in parallel" (no workbench, own
-process, fresh memory measurement before loading). A dictation takes fractions of a second
-to a few seconds (lab: 0.5 s for 26 s of speech). After `DIKTAT_IDLE_SECONDS` the process
+process, fresh memory measurement before loading). On the Mac a dictation takes fractions of a
+second to a few seconds (lab: 0.5 s for 26 s of speech); on a PC the processor decides (not measured). After `DIKTAT_IDLE_SECONDS` the process
 ends. Error texts come from the catalog (`dictation.*`).
 """
 
@@ -23,7 +24,7 @@ import wave
 from pathlib import Path
 from typing import Any
 
-from . import i18n
+from . import enterprise, i18n, platform_support
 from .helper import HelperError, SubprocessHelper, _with_detail
 from .i18n import msg
 
@@ -69,6 +70,9 @@ DIKTAT_MODEL_FOLDER = "whisper-large-v3-turbo-q4"
 DIKTAT_NAME = "Whisper large-v3-turbo"
 # lab: footprint 1.6 GB; plus reserve
 DIKTAT_MEMORY_BYTES = int(2.5 * 1024**3)
+# Windows and Linux: folder of the catalog model -> name. The first installed one is used until the
+# person chooses: Small comes first, because it keeps up on an ordinary processor.
+ONNX_MODELS = {"whisper-small-onnx": "Whisper Small", "whisper-turbo-onnx": "Whisper Turbo"}
 DIKTAT_IDLE_SECONDS = 120.0
 SAMPLE_RATE = 16_000
 MAX_SECONDS = 120
@@ -76,6 +80,8 @@ MIN_SECONDS = 0.3
 # WAV header + 2 min × 16 kHz × 16 bit, some room
 MAX_UPLOAD_BYTES = 44 + MAX_SECONDS * SAMPLE_RATE * 2 + 4096
 TRANSCRIBE_TIMEOUT = 120.0
+# Two minutes of speech with the large model on a slow processor
+ONNX_TRANSCRIBE_TIMEOUT = 300.0
 # below this peak level (≈ −40 dBFS) it is silence: send nothing, let nothing be invented
 SILENCE_PEAK = 330
 SPRACHEN = ("de", "en")
@@ -104,10 +110,10 @@ class DiktatError(Exception):
         self.detail = detail
 
 
-def read_wav(data: bytes) -> tuple[bytes, float]:
+def read_wav(data: bytes, *, max_seconds: int = MAX_SECONDS) -> tuple[bytes, float]:
     """WAV (16 bit, 16 kHz, mono) -> (PCM bytes, seconds). DiktatError 413/415/422 otherwise."""
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise DiktatError(413, msg("dictation.too_long", minutes=MAX_SECONDS // 60))
+    if len(data) > 44 + max_seconds * SAMPLE_RATE * 2 + 4096:
+        raise DiktatError(413, msg("dictation.too_long", minutes=max_seconds // 60))
     if not data:
         raise DiktatError(422, msg("dictation.empty"))
     try:
@@ -121,8 +127,8 @@ def read_wav(data: bytes) -> tuple[bytes, float]:
     except (wave.Error, EOFError, OSError, ValueError) as exc:
         raise DiktatError(415, msg("dictation.unreadable")) from exc
     seconds = len(pcm) / (SAMPLE_RATE * 2)
-    if seconds > MAX_SECONDS + 1:
-        raise DiktatError(413, msg("dictation.too_long", minutes=MAX_SECONDS // 60))
+    if seconds > max_seconds + 1:
+        raise DiktatError(413, msg("dictation.too_long", minutes=max_seconds // 60))
     if seconds < MIN_SECONDS:
         raise DiktatError(422, msg("dictation.too_short"))
     return pcm, round(seconds, 2)
@@ -153,8 +159,31 @@ def clean_transcript(text: str) -> str:
     return t
 
 
+def onnx_files(folder: Path) -> tuple[Path, Path, Path] | None:
+    """(encoder, decoder, tokens) of a Whisper model for sherpa-onnx; None if the folder holds none."""
+    found = [next(iter(sorted(Path(folder).glob(pattern))), None)
+             for pattern in ("*-encoder.int8.onnx", "*-decoder.int8.onnx", "*-tokens.txt")]
+    return tuple(found) if all(found) else None  # type: ignore[return-value]
+
+
+def whisper_folder(models_dir: Path) -> Path | None:
+    """The installed dictation model this computer can run, or None."""
+    runtime = platform_support.small_model_runtime()
+    if runtime == "mlx":
+        folder = Path(models_dir) / DIKTAT_MODEL_FOLDER
+        return folder if folder.is_dir() and enterprise.usable(folder) else None
+    if runtime == "cpu":
+        for name in ONNX_MODELS:
+            folder = Path(models_dir) / name
+            if onnx_files(folder) and enterprise.usable(folder):
+                return folder
+    return None
+
+
 class SubprocessWhisper(SubprocessHelper):
-    """Like the helper model: own process, JSON lines, unload = end the process."""
+    """Like the helper model: own process, JSON lines, unload = end the process.
+
+    The worker sees from the files in the folder whether it needs MLX or sherpa-onnx."""
 
     MSG_PREFIX = "dictation"
 
@@ -164,6 +193,16 @@ class SubprocessWhisper(SubprocessHelper):
             argv or [sys.executable, "-m", "studio_server.dictation_worker", str(Path(model_dir))],
             env,
         )
+        files = onnx_files(self.model_dir)
+        self.onnx = files is not None
+        self.model_name = ONNX_MODELS.get(self.model_dir.name, DIKTAT_NAME)
+        # sherpa-onnx: the weights, half of them again while computing, and a reserve
+        self.memory_bytes = (int(sum(f.stat().st_size for f in files) * 1.5 + 0.75 * 1024**3) if files
+                             else DIKTAT_MEMORY_BYTES)
+
+    def pids(self) -> list[int]:
+        """For the network self-test: the process on Windows and Linux."""
+        return [self.proc.pid] if self.onnx and self.proc is not None and self.proc.poll() is None else []
 
     def generate(self, messages: list[dict[str, str]], max_tokens: int) -> str:  # pragma: no cover
         raise HelperError(msg("dictation.no_answers"))
@@ -171,7 +210,11 @@ class SubprocessWhisper(SubprocessHelper):
     def transcribe(self, pcm: bytes, language: str | None) -> dict[str, Any]:
         self.load()
         payload = {"cmd": "transcribe", "pcm": base64.b64encode(pcm).decode("ascii"), "language": language}
-        answer = self._request(payload, TRANSCRIBE_TIMEOUT)
+        answer = self._request(payload, ONNX_TRANSCRIBE_TIMEOUT if self.onnx else TRANSCRIBE_TIMEOUT)
         if "text" not in answer:
             raise HelperError(_with_detail("dictation.no_text", answer.get("error")))
-        return {"text": str(answer["text"]), "seconds": answer.get("seconds")}
+        text = str(answer["text"])
+        if isinstance(answer.get("parts"), list):
+            # sherpa-onnx reads window by window: an invented closing line can stand in any of them
+            text = " ".join(filter(None, (clean_transcript(str(part)) for part in answer["parts"])))
+        return {"text": text, "seconds": answer.get("seconds")}

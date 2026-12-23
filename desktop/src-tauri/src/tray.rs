@@ -2,14 +2,20 @@
 //!
 //! Shortcuts: Ctrl+R reload, Ctrl+= / Ctrl+- / Ctrl+0 zoom, F11 full screen, Ctrl+Q quit.
 //! Studio's own shortcuts (Ctrl+K, Ctrl+1, Ctrl+2, Ctrl+,) are never bound here.
+//!
+//! Under the mode supervisor the File menu has a submenu for the security mode: it also works when the server did not
+//! start. Offline and Enterprise have no entry that opens a browser, Enterprise none that opens its folder of logs.
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry};
 
 use crate::l10n;
+use crate::modes::{self, Mode};
 
 pub mod ids {
+    /// Followed by the name of the mode or the action, see `switch_target`.
+    pub const SWITCH: &str = "switch:";
     pub const OPEN_BROWSER: &str = "open-browser";
     pub const SHOW_LOGS: &str = "show-logs";
     pub const QUIT: &str = "quit";
@@ -24,6 +30,55 @@ pub mod ids {
     pub const TRAY_BROWSER: &str = "tray-open-browser";
     pub const TRAY_LOGS: &str = "tray-show-logs";
     pub const TRAY_QUIT: &str = "tray-quit";
+}
+
+/// `switch:offline` -> `offline`
+pub fn switch_target(id: &str) -> Option<&'static str> {
+    const TARGETS: [&str; 6] = ["standard", "offline", "enterprise", "lock", "backup", "restore"];
+    let name = id.strip_prefix(ids::SWITCH)?;
+    TARGETS.into_iter().find(|target| *target == name)
+}
+
+/// The submenu for the security mode.
+struct Security {
+    menu: Submenu<Wry>,
+    modes: Vec<(Mode, CheckMenuItem<Wry>)>,
+    actions: Vec<(&'static str, MenuItem<Wry>)>,
+}
+
+fn action_text(action: &str) -> String {
+    match action {
+        "backup" => l10n::backup_workspace(),
+        "restore" => l10n::restore_workspace(),
+        _ => l10n::lock_now(),
+    }
+}
+
+fn security(app: &AppHandle) -> tauri::Result<Security> {
+    let menu = Submenu::with_items(app, l10n::security_mode(), true, &[])?;
+    let mut items = Vec::new();
+    for mode in Mode::ALL {
+        let id = format!("{}{}", ids::SWITCH, mode.name());
+        let enabled = !modes::pinned() || mode == Mode::Enterprise;
+        let checked = mode == modes::current();
+        let item = CheckMenuItem::with_id(app, id, l10n::mode_name(mode), enabled, checked, None::<&str>)?;
+        menu.append(&item)?;
+        items.push((mode, item));
+    }
+    let mut actions = Vec::new();
+    if modes::enterprise() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        for action in ["lock", "backup", "restore"] {
+            if action == "backup" && !modes::backup_allowed() {
+                continue;
+            }
+            let id = format!("{}{}", ids::SWITCH, action);
+            let item = MenuItem::with_id(app, id, action_text(action), true, None::<&str>)?;
+            menu.append(&item)?;
+            actions.push((action, item));
+        }
+    }
+    Ok(Security { menu, modes: items, actions })
 }
 
 /// Handles to every item whose text follows the language.
@@ -44,6 +99,8 @@ pub struct Menus {
     tray_browser: MenuItem<Wry>,
     tray_logs: MenuItem<Wry>,
     tray_quit: MenuItem<Wry>,
+    tray_lock: MenuItem<Wry>,
+    security: Option<Security>,
     _tray: Option<TrayIcon<Wry>>,
 }
 
@@ -54,12 +111,22 @@ pub fn build(app: &AppHandle) -> tauri::Result<(Menus, Menu<Wry>)> {
     let open_browser = item(ids::OPEN_BROWSER, l10n::open_in_browser(), None)?;
     let show_logs = item(ids::SHOW_LOGS, l10n::show_logs(), None)?;
     let quit = item(ids::QUIT, l10n::quit_app(), Some("CmdOrCtrl+Q"))?;
-    let file = Submenu::with_items(
-        app,
-        l10n::menu_file(),
-        true,
-        &[&open_browser, &show_logs, &PredefinedMenuItem::separator(app)?, &quit],
-    )?;
+    let security = if modes::unified() { Some(security(app)?) } else { None };
+    let (line_1, line_2) = (PredefinedMenuItem::separator(app)?, PredefinedMenuItem::separator(app)?);
+    let mut entries: Vec<&dyn IsMenuItem<Wry>> = Vec::new();
+    if !modes::restricted() {
+        entries.push(&open_browser);
+    }
+    if !modes::enterprise() {
+        entries.push(&show_logs);
+        entries.push(&line_1);
+    }
+    if let Some(security) = &security {
+        entries.push(&security.menu);
+        entries.push(&line_2);
+    }
+    entries.push(&quit);
+    let file = Submenu::with_items(app, l10n::menu_file(), true, &entries)?;
 
     let reload = item(ids::RELOAD, l10n::reload(), Some("CmdOrCtrl+R"))?;
     let zoom_in = item(ids::ZOOM_IN, l10n::zoom_in(), Some("CmdOrCtrl+="))?;
@@ -88,19 +155,24 @@ pub fn build(app: &AppHandle) -> tauri::Result<(Menus, Menu<Wry>)> {
     let tray_browser = item(ids::TRAY_BROWSER, l10n::open_in_browser(), None)?;
     let tray_logs = item(ids::TRAY_LOGS, l10n::show_logs(), None)?;
     let tray_quit = item(ids::TRAY_QUIT, l10n::quit_app(), None)?;
-    let tray_menu = Menu::with_items(
-        app,
-        &[
-            &tray_status,
-            &PredefinedMenuItem::separator(app)?,
-            &tray_open,
-            &tray_unload,
-            &tray_browser,
-            &tray_logs,
-            &PredefinedMenuItem::separator(app)?,
-            &tray_quit,
-        ],
-    )?;
+    let tray_lock = item("switch:lock", l10n::lock_now(), None)?;
+    let (line_3, line_4) = (PredefinedMenuItem::separator(app)?, PredefinedMenuItem::separator(app)?);
+    let mut entries: Vec<&dyn IsMenuItem<Wry>> = Vec::new();
+    entries.push(&tray_status);
+    entries.push(&line_3);
+    entries.push(&tray_open);
+    entries.push(&tray_unload);
+    if !modes::restricted() {
+        entries.push(&tray_browser);
+    }
+    if modes::enterprise() {
+        entries.push(&tray_lock);
+    } else {
+        entries.push(&tray_logs);
+    }
+    entries.push(&line_4);
+    entries.push(&tray_quit);
+    let tray_menu = Menu::with_items(app, &entries)?;
 
     // Linux needs libayatana-appindicator for the tray; without it the app still works (window + menu).
     let tray = TrayIconBuilder::with_id("main")
@@ -139,6 +211,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<(Menus, Menu<Wry>)> {
         tray_browser,
         tray_logs,
         tray_quit,
+        tray_lock,
+        security,
         _tray: tray,
     };
     Ok((menus, window_menu))
@@ -162,11 +236,42 @@ impl Menus {
         let _ = self.tray_browser.set_text(l10n::open_in_browser());
         let _ = self.tray_logs.set_text(l10n::show_logs());
         let _ = self.tray_quit.set_text(l10n::quit_app());
+        let _ = self.tray_lock.set_text(l10n::lock_now());
+        if let Some(security) = &self.security {
+            let _ = security.menu.set_text(l10n::security_mode());
+            for (mode, item) in &security.modes {
+                let _ = item.set_text(l10n::mode_name(*mode));
+            }
+            for (action, item) in &security.actions {
+                let _ = item.set_text(action_text(action));
+            }
+        }
+    }
+
+    /// A click on a mode changes its check mark at once. It has to show the mode that is really on.
+    pub fn check_current_mode(&self) {
+        if let Some(security) = &self.security {
+            for (mode, item) in &security.modes {
+                let _ = item.set_checked(*mode == modes::current());
+            }
+        }
     }
 
     /// The disabled status line and whether "Unload Chat Model" can be used.
     pub fn set_status(&self, line: &str, can_unload: bool) {
         let _ = self.tray_status.set_text(line);
         let _ = self.tray_unload.set_enabled(can_unload);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_targets() {
+        assert_eq!(switch_target("switch:offline"), Some("offline"));
+        assert_eq!(switch_target("switch:policy"), None);
+        assert_eq!(switch_target("quit"), None);
     }
 }

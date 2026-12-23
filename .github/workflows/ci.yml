@@ -62,6 +62,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run ruff check
@@ -89,6 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - run: uv sync --frozen
       - name: No MLX off the Mac
@@ -124,18 +126,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - run: uv sync --frozen
       - name: No MLX off the Mac
         run: |
           uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper') if u.find_spec(m)]; sys.exit(f'MLX installed on Windows: {found}' if found else 0)"
       - run: uv run ruff check
-      - name: Tests written for Windows (platform layer, sd.cpp, catalog, embeddings)
-        run: uv run pytest -q -rs tests/test_platform_support.py tests/test_platform_server.py tests/test_catalog_platforms.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_embedding_llamacpp.py
+      - name: Tests written for Windows (platform layer, sd.cpp, catalog, embeddings, security modes)
+        run: uv run pytest -q -rs tests/test_platform_support.py tests/test_platform_server.py tests/test_catalog_platforms.py tests/test_sdcpp.py tests/test_sdcpp_models.py tests/test_embedding_llamacpp.py tests/test_modes_windows.py tests/test_modes_pc.py
       - name: Real server start, features and shutdown (tests/ci_smoke.py)
         run: uv run python tests/ci_smoke.py --port 8899 --home "$env:RUNNER_TEMP\smoke-home" --expect-os windows
       - name: Full suite
-        run: uv run pytest -q -rs
+        run: uv run pytest -q -rs --durations=15 -o faulthandler_timeout=300  # a test that hangs shows where
 
   web:
     name: Web (tsc, ESLint, Vitest, Build)
@@ -190,6 +193,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - run: uv sync --frozen
       - name: Install llama.cpp-macos-arm64 through the catalog and start llama-server --version
@@ -227,6 +231,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - name: Cache downloads (keyed by checksum)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -291,6 +296,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - name: Cache the test model (keyed by checksum)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -341,6 +347,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - name: Cache the catalog downloads (sha256 is checked again on install)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -389,6 +396,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - name: Cache the CI model (keyed by checksum)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -448,6 +456,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - name: Cache the CI model (keyed by checksum)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -512,6 +521,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -559,6 +569,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.7"
           enable-cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -6,6 +6,8 @@ import os
 
 import pytest
 
+from studio_server import jobs as jobs_module
+from studio_server.engine import TURBO_MODEL
 from studio_server.events import EventBus
 from studio_server.images import ImageStore
 from studio_server.jobs import JobError, JobManager
@@ -114,14 +116,14 @@ async def test_image_job_unloads_text_model_first(settings, fake_llm, fake_engin
 
 async def test_engine_argv_is_offline_and_exact(settings, fake_llm, fake_engine):
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
-    job = new_job(mgr, preset="final", width=896, height=1216, seed=7, prompt="-starts with dash \"quoted\"")
+    job = new_job(mgr, width=896, height=1216, seed=7, prompt="-starts with dash \"quoted\"")
     await mgr.process(job)
     assert job["state"] == "fertig", job["error"]
     call = fake_engine.calls[0]
     argv = call["argv"]
     assert argv[:4] == ["generate", "--local", "--offline", "--no-download-missing"]
     assert argv[argv.index("--models-dir") + 1] == str(fake_engine.models_dir)
-    assert argv[argv.index("--model") + 1] == "qwen_image_2.1_i8x.ckpt"
+    assert argv[argv.index("--model") + 1] == TURBO_MODEL
     assert (argv[argv.index("--width") + 1], argv[argv.index("--height") + 1]) == ("896", "1216")
     assert argv[argv.index("--seed") + 1] == "7"
     assert argv[argv.index("--negative-prompt") + 1] == ""
@@ -133,8 +135,8 @@ async def test_engine_argv_is_offline_and_exact(settings, fake_llm, fake_engine)
     assert call["own_session"] is True or not POSIX  # Windows: CREATE_NEW_PROCESS_GROUP, no sessions
     assert not any(k.startswith("DRAWTHINGS") for k in call["env"])
     cfg = json.loads(argv[argv.index("--config-json") + 1])
-    assert cfg["steps"] == 40 and cfg["guidanceScale"] == 1 and cfg["sampler"] == 16
-    assert cfg["shift"] == 1.0 and cfg["resolutionDependentShift"] is True and cfg["seedMode"] == 2
+    assert cfg["steps"] == 8 and cfg["guidanceScale"] == 1 and cfg["sampler"] == 16
+    assert cfg["shift"] == 6.5 and cfg["resolutionDependentShift"] is False and cfg["seedMode"] == 2
     assert cfg["hiresFix"] is False and cfg["upscaler"] == "" and cfg["tiledDiffusion"] is False
     out = argv[argv.index("-o") + 1]
     assert out.startswith(str(settings.arbeit_dir))
@@ -169,7 +171,7 @@ async def test_no_unload_step_when_model_not_loaded(settings, fake_llm, fake_eng
 async def test_worker_runs_jobs_one_after_another(settings, fake_llm, fake_engine):
     fake_engine.configure(hold_at=1)
     mgr, bus, wb, llm = make_manager(settings, fake_llm, fake_engine)
-    a, b = new_job(mgr), new_job(mgr, preset="final")
+    a, b = new_job(mgr), new_job(mgr, tuning={"steps": 40})
     worker = asyncio.create_task(mgr.run_worker())
     try:
         await wait_until(lambda: fake_engine.holding)
@@ -246,22 +248,29 @@ async def test_cancel_during_text_model_unload(settings, fake_llm, fake_engine, 
     assert wb.state == "frei"
 
 
-async def test_promote_to_final_keeps_prompt_seed_size(settings, fake_llm, fake_engine):
+async def test_orders_of_an_older_version_run_with_turbo(settings, fake_llm, fake_engine):
+    """jobs.json from before 3.0: waiting finals run with Turbo, a refinement is cancelled with a reason."""
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
-    draft = new_job(mgr, width=768, height=1344, seed=1234)
-    # Refining needs the finished draft image
+    text, refine, done = (new_job(mgr, seed=n) for n in (1, 2, 3))
+    text.update(preset="final", steps=40, tuning={"steps": 40, "guidance": 3.0, "detail": 20})
+    refine.update(preset="final", art="verfeinern", steps=24, strength=0.55)
+    done.update(preset="final", steps=40, state="abgebrochen")
+    mgr._save()
+    again, *_ = make_manager(settings, fake_llm, fake_engine)
+    text, refine, done = (again.jobs[j["id"]] for j in (text, refine, done))
+    assert (text["preset"], text["steps"], text["tuning"]) == ("entwurf", 8, {"detail": 20})
+    assert text["state"] == "wartet" and text["expected_seconds"] == 45
+    assert refine["state"] == "abgebrochen" and "Turbo" in refine["note"]
+    assert done["preset"] == "final" and again.view(done)["steps"] == 40  # the past stays as it was
+    # "Again" on both: the text one renders with Turbo, the refinement says why not
+    assert again.retry(done["id"])["preset"] == "entwurf"
     with pytest.raises(JobError) as err:
-        mgr.promote(draft["id"])
-    assert err.value.status == 409
-    final = mgr.promote(draft["id"], art="text")
-    assert final["preset"] == "final"
-    assert (final["prompt"], final["seed"], final["width"], final["height"]) == (
-        draft["prompt"], 1234, 768, 1344)
-    assert final["parent_id"] == draft["id"]
-    assert final["steps"] == 40
+        again.retry(refine["id"])
+    assert err.value.status == 410
+    await again.process(text)
+    assert text["state"] == "fertig", text["error"]
+    assert fake_engine.calls[-1]["argv"][fake_engine.calls[-1]["argv"].index("--model") + 1] == TURBO_MODEL
 
-
-# ---- Engine not ready / errors -------------------------------------------
 
 async def test_missing_models_keep_job_waiting_and_retry(settings, fake_llm, fake_engine):
     turbo = fake_engine.models_dir / "qwen_image_2.1_turbo_i8x.ckpt"
@@ -286,29 +295,23 @@ async def test_missing_models_keep_job_waiting_and_retry(settings, fake_llm, fak
         worker.cancel()
 
 
-async def test_final_missing_does_not_block_entwurf(settings, fake_llm, fake_engine):
-    # Final queued first, draft behind it: the worker must not get stuck on the final
-    final_model = fake_engine.models_dir / "qwen_image_2.1_i8x.ckpt"
-    hidden = final_model.with_name("kopiert-noch")
-    final_model.rename(hidden)
+async def test_a_missing_model_blocks_only_its_own_jobs(settings, fake_llm, fake_engine):
+    # An upscale without its upscaler is first in the queue: the image behind it must not wait for it
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
-    mgr.retry_seconds = 30.0  # waiting for the final must not slow down the drafts
-    final = new_job(mgr, preset="final")
-    draft = new_job(mgr)
-    later = new_job(mgr)
-    worker = asyncio.create_task(mgr.run_worker())
+    mgr.retry_seconds = 30.0
+    blocked, image = new_job(mgr), new_job(mgr)
+    real = jobs_module._blocking
     try:
-        await wait_until(lambda: draft["state"] == "fertig" and later["state"] == "fertig", timeout=5)
-        assert final["state"] == "wartet" and "qwen_image_2.1_i8x.ckpt" in final["note"]
-        assert [c["argv"][c["argv"].index("--model") + 1] for c in fake_engine.calls] == [
-            "qwen_image_2.1_turbo_i8x.ckpt", "qwen_image_2.1_turbo_i8x.ckpt"]
-        # The model is there: a new job wakes the worker, the final runs first
-        hidden.rename(final_model)
-        nxt = new_job(mgr)
-        await wait_until(lambda: final["state"] == "fertig" and nxt["state"] == "fertig", timeout=5)
-        assert final["note"] is None
-        assert final["finished_at"] <= nxt["finished_at"]
+        jobs_module._blocking = lambda status, job: "x.ckpt fehlt" if job["id"] == blocked["id"] else real(status, job)
+        worker = asyncio.create_task(mgr.run_worker())
+        await wait_until(lambda: image["state"] == "fertig", timeout=5)
+        assert blocked["state"] == "wartet" and "x.ckpt" in blocked["note"]
+        jobs_module._blocking = real
+        nxt = new_job(mgr)  # the model is there: a new job wakes the worker, the waiting one runs first
+        await wait_until(lambda: blocked["state"] == "fertig" and nxt["state"] == "fertig", timeout=5)
+        assert blocked["note"] is None and blocked["finished_at"] <= nxt["finished_at"]
     finally:
+        jobs_module._blocking = real
         worker.cancel()
 
 
@@ -383,7 +386,7 @@ async def test_failure_exit_code_marks_job_failed(settings, fake_llm, fake_engin
     ("mode", "expected"),
     [
         ("unresolved", "findet das Modell nicht"),
-        ("missing", "Modelldateien fehlen: qwen_image_2.1_i8x.ckpt."),
+        ("missing", "Modelldateien fehlen: qwen_image_2.1_turbo_i8x.ckpt."),
         ("crash", "ist abgestürzt (SIGTRAP)"),
         ("no_output", "hat kein Bild geschrieben"),
         ("gray", "graues Rauschen"),
@@ -497,8 +500,7 @@ async def test_timing_start_values_scale_with_pixels(settings):
     settings.ensure_dirs()
     t = Timing(settings.timing_file)
     assert t.expected("entwurf", 1216, 896) == pytest.approx(45.0)
-    assert t.expected("final", 1216, 896) == pytest.approx(257.0)
-    assert t.expected("final", 1024, 1024) == pytest.approx(257.0 * 1024 * 1024 / (1216 * 896))
+    assert t.expected("entwurf", 1024, 1024) == pytest.approx(45.0 * 1024 * 1024 / (1216 * 896))
 
 
 async def test_timing_learns_exponential_mean_and_persists(settings):
@@ -530,12 +532,12 @@ async def test_timing_migrates_prior_seeded_entries_to_their_last_run(settings):
     settings.ensure_dirs()
     settings.timing_file.write_text(json.dumps({
         "drawthings:entwurf@1.09": {"seconds": 47.01, "count": 9, "last": 44.1},
-        "drawthings:final@1.09": {"seconds": 218.35, "count": 2},  # without a pure measurement
+        "drawthings:entwurf-bild@1.09": {"seconds": 218.35, "count": 2},  # without a pure measurement
         "kaputt": "x",
     }))
     t = Timing(settings.timing_file)
     assert t.estimate("entwurf", 1216, 896) == {"seconds": 44, "count": 1, "source": "gemessen"}
-    assert t.estimate("final", 1216, 896) == {"seconds": 257, "count": 0, "source": "Richtwert"}
+    assert t.estimate("entwurf-bild", 1216, 896) == {"seconds": 70, "count": 0, "source": "Richtwert"}
     assert t.record("entwurf", 1216, 896, 50.0) == pytest.approx(0.3 * 50 + 0.7 * 44.1)
 
 
@@ -563,7 +565,7 @@ async def test_real_progress_is_published_while_running(settings, fake_llm, fake
     fake_engine.configure(hold_at=4)
     clock = Clock()
     mgr, bus, *_ = make_manager(settings, fake_llm, fake_engine, clock=clock)
-    job = new_job(mgr, preset="final")
+    job = new_job(mgr, tuning={"steps": 40})
     with bus.subscribe() as q:
         task = asyncio.create_task(mgr.process(job))
         await wait_until(lambda: fake_engine.holding)

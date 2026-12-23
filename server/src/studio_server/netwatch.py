@@ -276,6 +276,7 @@ class NetWatch:
         extra_pids: Callable[[], list[int]] | None = None,
         download_hosts: Callable[[], set[str]] | None = None,
         update_active: Callable[[], bool] | None = None,
+        settle: float = 0.5,
     ) -> None:
         self.holder_kind = holder_kind
         self.engine_pid_file = engine_pid_file
@@ -292,6 +293,8 @@ class NetWatch:
         self.download_hosts = download_hosts or (lambda: set())
         # an update check the person started is running (update_check.UPDATE_REMOTES)
         self.update_active = update_active or (lambda: False)
+        # Seconds to wait before a connection counts as unknown
+        self.settle = settle
         self._session: _Session | None = None
         self.results: dict[str, dict[str, Any]] = {}
         self.on_change: Callable[[], None] | None = None
@@ -308,6 +311,12 @@ class NetWatch:
             return []
         return self.group_members(pid)
 
+    def _downloads(self) -> set[str]:
+        try:
+            return {h.lower() for h in self.download_hosts()}
+        except Exception:  # noqa: BLE001
+            return set()
+
     def sample_once(self) -> None:
         """One sample (blocking, call it in a thread)."""
         session = self._session
@@ -321,18 +330,22 @@ class NetWatch:
                 pids += [int(p) for p in self.extra_pids()]
             except Exception:  # noqa: BLE001
                 pass
+        before = self._downloads()
         try:
             sockets = self.sampler(pids)
         except (OSError, subprocess.SubprocessError) as exc:
             log.warning("Network self-test: lsof failed: %s", exc)
             return
         session.samples += 1
-        try:
-            downloads = {h.lower() for h in self.download_hosts()}
-        except Exception:  # noqa: BLE001
-            downloads = set()
+        # A download can end while lsof looks, so the addresses from before count too
+        downloads = before | self._downloads()
+        findings = classify(sockets)
+        if any(f.kind == "verbindung" and _host(f.address).lower() not in downloads for f in findings):
+            # A connection still being set up is known a moment later
+            time.sleep(self.settle)
+            downloads |= self._downloads()
         seen_download = False
-        for f in classify(sockets):
+        for f in findings:
             if f.kind == "verbindung" and _host(f.address).lower() in downloads:
                 # The model download the person started (catalog hosts only, see models.py)
                 seen_download = True

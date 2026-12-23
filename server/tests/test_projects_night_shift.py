@@ -110,12 +110,11 @@ def test_project_jobs_get_the_style_and_images_the_project(client):
     assert [i["id"] for i in page["items"]] == [finished["image_id"]]
     assert page["counts"]["alle"] == 1 and page["total_all"] == 2
     assert client.get("/api/images").json()["counts"]["alle"] == 2
-    # the final inherits project and style (prompt as typed + current style), Again keeps it
-    final = client.post(f"/api/jobs/{job['id']}/final", json={}).json()
-    assert final["projekt_id"] == p["id"] and final["prompt"].endswith(STIL) and final["prompt"].count(STIL) == 1
-    client.delete(f"/api/jobs/{final['id']}")
-    again = client.post(f"/api/jobs/{final['id']}/erneut").json()
-    assert again["projekt_id"] == p["id"] and again["prompt"].count(STIL) == 1
+    # Again keeps project and style (prompt as typed + current style)
+    stopped = client.post("/api/jobs", json={**JOB, "projekt_id": p["id"]}).json()
+    client.delete(f"/api/jobs/{stopped['id']}")
+    again = client.post(f"/api/jobs/{stopped['id']}/erneut").json()
+    assert again["projekt_id"] == p["id"] and again["prompt"].endswith(STIL) and again["prompt"].count(STIL) == 1
     # variants carry the project too
     vs = client.post("/api/jobs/varianten", json={**JOB, "projekt_id": p["id"], "anzahl": 2}).json()["jobs"]
     assert all(v["projekt_id"] == p["id"] and v["prompt"].endswith(STIL) for v in vs)
@@ -209,7 +208,7 @@ def phase(client, ns_id):
     return client.get(f"/api/nachtschicht/{ns_id}").json()["phase"]
 
 
-def test_night_shift_drafts_rates_and_makes_the_best_finals(night_app, settings):
+def test_night_shift_renders_rates_and_picks_the_best(night_app, settings):
     app = night_app()
     scores = iter(["8", "6", "9", "7"])
 
@@ -230,14 +229,15 @@ def test_night_shift_drafts_rates_and_makes_the_best_finals(night_app, settings)
         assert client.post("/api/nachtschicht", json={"prompts": [{"prompt": "x"}]}).status_code == 409
         wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
         view = client.get(f"/api/nachtschicht/{ns['id']}").json()
-        assert view["zahlen"]["bewertet"] == 4 and view["zahlen"]["finals_fertig"] == 3
-        # finals spread out: the best of each prompt (9 owl, 8 fox), then the next best (7)
-        assert [f["punkte"] for f in view["finals_auftraege"]] == [9, 8, 7]
-        finals = [f["image"] for f in view["finals_auftraege"]]
-        assert all(i["preset"] == "final" and i["art"] == "verfeinern" and i["nachtschicht_id"] == ns["id"] for i in finals)
-        assert all(i["projekt_id"] == p["id"] for i in finals)
+        assert view["zahlen"]["bewertet"] == 4 and view["zahlen"]["auswahl"] == 3
+        # picks spread out: the best of each prompt (9 owl, 8 fox), then the next best (7)
+        picked = [d for d in view["entwuerfe"] if d.get("auswahl")]
+        assert sorted(d["punkte"] for d in picked) == [7, 8, 9]
+        assert all(d["image"]["nachtschicht_id"] == ns["id"] and d["image"]["projekt_id"] == p["id"] for d in picked)
+        # nothing is rendered a second time
+        assert view["finals_auftraege"] == [] and client.get("/api/images").json()["total_all"] == 4
         assert view["hinweis"] is None and view["finished_at"] and view["gesehen"] is False
-        # Qwen saw every draft in image mode
+        # Qwen saw every image in image mode
         assert "llm.load.vision" in app.llm.log
         assert sum(1 for c in app.llm.calls if c.get("images")) == 4
         assert mode_is(settings.daten_dir / "nachtschicht" / f"{ns['id']}.json", 0o600)
@@ -249,7 +249,7 @@ def test_night_shift_drafts_rates_and_makes_the_best_finals(night_app, settings)
         assert client.delete(f"/api/nachtschicht/{ns['id']}").status_code == 204
 
 
-def test_night_shift_without_vision_makes_no_finals(night_app):
+def test_night_shift_without_vision_picks_nothing(night_app):
     app = night_app(vision=False)
     with open_client(app) as client:
         ns = nacht(client, prompts=[{"prompt": "A red fox", "anzahl": 2}])
@@ -259,7 +259,22 @@ def test_night_shift_without_vision_makes_no_finals(night_app):
         assert "keine Bewertung" in view["hinweis"] and view["bewertung"]["modus"] == "keine"
 
 
-def test_night_shift_unreadable_ratings_end_without_finals(night_app):
+def test_a_night_shift_of_an_older_version_that_rendered_finals_ends_cleanly(night_app, settings):
+    app = night_app()
+    with open_client(app) as client:
+        ns = nacht(client, prompts=[{"prompt": "A red fox", "anzahl": 1}], finals=0)
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        api = app.state.studio.nachtschicht
+        old = api.store.get(ns["id"])
+        old.update(phase="finals", finished_at=None, final_auftraege=[{"nummer": 1, "job_id": "j-gone", "state": "wartet"}])
+        api.store.save(old)
+        api.wake()
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        view = client.get(f"/api/nachtschicht/{ns['id']}").json()
+        assert view["phase"] == "fertig" and len(view["finals_auftraege"]) == 1
+
+
+def test_night_shift_unreadable_ratings_end_without_a_pick(night_app):
     app = night_app()
     app.llm.script = ["Schönes Bild!"]
     with open_client(app) as client:
@@ -270,7 +285,7 @@ def test_night_shift_unreadable_ratings_end_without_finals(night_app):
         assert all(d["bewertung_fehler"] for d in view["entwuerfe"])
 
 
-def test_night_shift_low_scores_make_no_finals(night_app):
+def test_night_shift_low_scores_pick_nothing(night_app):
     app = night_app()
     app.llm.script = ['{"punkte": 3, "grund": "Schrift falsch."}']
     with open_client(app) as client:
@@ -364,7 +379,7 @@ def test_rating_waits_for_memory_before_loading_qwen(night_app, settings, monkey
         assert "llm.load.vision" in app.llm.log
 
 
-def test_cancel_during_rating_orders_no_finals(night_app):
+def test_cancel_during_rating_picks_nothing(night_app):
     app = night_app()
     app.llm.script = ['{"punkte": ', "9", ', "grund": "Schön."}']
     app.llm.token_delay = 0.3
@@ -379,4 +394,4 @@ def test_cancel_during_rating_orders_no_finals(night_app):
         view = client.get(f"/api/nachtschicht/{ns['id']}").json()
         assert view["phase"] == "abgebrochen" and view["finals_auftraege"] == []
         jobs = client.get("/api/jobs").json()
-        assert not [j for j in jobs if j.get("nachtschicht_id") == ns["id"] and j["preset"] == "final"]
+        assert len([j for j in jobs if j.get("nachtschicht_id") == ns["id"]]) == 2 and not view["zahlen"]["auswahl"]

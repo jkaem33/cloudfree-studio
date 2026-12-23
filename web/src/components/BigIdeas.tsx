@@ -11,7 +11,6 @@ import {
   Menu,
   Plus,
   RotateCw,
-  Sparkles,
   Square,
   Trash2,
   WandSparkles,
@@ -19,8 +18,11 @@ import {
 import { api, ApiError } from '../api/client'
 import { getStream } from '../api/sse'
 import type { ChatAuftrag, Job, Storyboard, StoryboardShot, StoryboardSummary, StudioImage } from '../api/types'
-import { FinalDeclined, errorText, useStudio } from '../state/studio'
-import { SIZES, approx, chatDate, expectedKind, integer, jobProgress, progressLine, remainingLine } from '../lib/format'
+import { errorText, useStudio } from '../state/studio'
+import { useDraft } from '../lib/drafts'
+import { chatModelName } from '../lib/models'
+import { useUnsaved } from '../lib/unsaved'
+import { SIZES, approx, chatDate, integer, jobProgress, progressLine, remainingLine } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
 import { t as tr, useT } from '../i18n'
@@ -70,7 +72,7 @@ export function ChatAuftraege({
   auftraege: ChatAuftrag[]
   chatId?: string | null
   messageId?: string
-  /** Qwen asked for more drafts than Studio orders per answer (4): how many were dropped. */
+  /** Qwen asked for more images than Studio orders per answer (4): how many were dropped. */
   zuViele?: number | null
 }) {
   const t = useT()
@@ -121,7 +123,6 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
   const gone = state === 'fertig' && !!imageId && studio.missingImages.has(imageId)
   const now = useNow(!!job && ACTIVE.has(job.state), 1000)
   const [busy, setBusy] = useState<string | null>(null)
-  const [finalQueued, setFinalQueued] = useState(false)
   const w = job?.width ?? a.width ?? 1216
   const h = job?.height ?? a.height ?? 896
   const sheet = job?.sheet ?? a.sheet
@@ -153,21 +154,6 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
       },
       aktion === 'bestellen' ? t('image.storyboard.chat.queued') : undefined,
     )
-  const makeFinal = async () => {
-    if (!a.job_id) return
-    setBusy('final')
-    try {
-      await studio.finalFromJob(a.job_id)
-      setFinalQueued(true)
-      toast(t('image.storyboard.chat.finalQueued'))
-    } catch (err) {
-      // backing out of the battery question is not an error
-      if (!(err instanceof FinalDeclined)) toast(errorText(err), 'error')
-    } finally {
-      setBusy(null)
-    }
-  }
-
   let body: React.ReactNode
   let line: string
   if (proposal) {
@@ -185,13 +171,13 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
       </span>
     )
   } else if (state === 'fertig' && img) {
-    line = t('image.storyboard.chat.draftDone')
+    line = t('image.storyboard.chat.imageDone')
     body = (
       <button
         type="button"
         className="auftrag__open"
         onClick={() => openImage(img.id)}
-        aria-label={t('image.storyboard.chat.viewLarge', { sheet: sheet ?? t('image.storyboard.chat.draft') })}
+        aria-label={t('image.storyboard.chat.viewLarge', { sheet: sheet ?? t('image.storyboard.chat.image') })}
       >
         <img src={img.thumb_url ?? img.url} alt="" loading="lazy" draggable={false} />
       </button>
@@ -205,7 +191,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
     )
   } else if (state === 'fertig') {
     // done, the picture itself is still on its way (e.g. reopening an older chat)
-    line = imageId ? t('image.storyboard.chat.draftDoneLoading') : t('image.storyboard.chat.draftDone')
+    line = imageId ? t('image.storyboard.chat.imageDoneLoading') : t('image.storyboard.chat.imageDone')
     body = <span className="auftrag__empty auftrag__empty--loading" aria-hidden />
   } else if (state === 'fehler' || state === 'abgebrochen' || !state) {
     line = state === 'abgebrochen' ? t('image.storyboard.chat.cancelled') : t('image.storyboard.chat.failed')
@@ -248,11 +234,11 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
       </div>
       <figcaption className="auftrag__cap">
         <span className="auftrag__head">
-          <span className="auftrag__sheet">{sheet ?? t('image.storyboard.chat.draft')}</span>
+          <span className="auftrag__sheet">{sheet ?? t('image.storyboard.chat.image')}</span>
           <span className={cx('auftrag__state', (state === 'fehler' || !state) && 'is-err')}>{line}</span>
         </span>
         <span className="sr-only" aria-live="polite">
-          {`${sheet ?? t('image.storyboard.chat.draft')} ${coarseState(state, !!img)}`}
+          {`${sheet ?? t('image.storyboard.chat.image')} ${coarseState(state, !!img)}`}
         </span>
         <span className="auftrag__prompt" lang="en" title={a.prompt}>
           {a.prompt}
@@ -280,29 +266,11 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
               <button
                 type="button"
                 className="btn btn--secondary btn--xs"
-                aria-label={t('image.storyboard.chat.viewLabel', { sheet: sheet ?? t('image.storyboard.chat.draft') })}
+                aria-label={t('image.storyboard.chat.viewLabel', { sheet: sheet ?? t('image.storyboard.chat.image') })}
                 onClick={() => openImage(img.id)}
               >
                 {t('image.storyboard.chat.view')}
               </button>
-              {a.job_id && (
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--xs"
-                  disabled={busy === 'final' || finalQueued}
-                  title={
-                    finalQueued
-                      ? t('image.storyboard.chat.finalInQueue')
-                      : t('image.storyboard.chat.finalTitle', {
-                          time: approx(expectedKind('final-verfeinern', img.width, img.height, studio.status)),
-                        })
-                  }
-                  onClick={() => void makeFinal()}
-                >
-                  {busy === 'final' ? <Spinner size={12} /> : <Sparkles width={13} height={13} aria-hidden />}
-                  {finalQueued ? t('image.storyboard.chat.finalQueued') : t('image.storyboard.chat.refine')}
-                </button>
-              )}
             </>
           )}
           {active && a.job_id && (
@@ -426,8 +394,8 @@ const formatLabel = (key: string) => {
   return s ? `${s.label}${ratio[key] && s.label !== ratio[key] ? ` · ${ratio[key]}` : ''}` : key
 }
 const SHOT_COUNTS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-/** One draft ≈ 45 s on the M5 (Draft, Turbo 8 steps). */
-const DRAFT_SECONDS = 45
+/** One image ≈ 45 s on the M5 (Turbo, 8 steps). */
+const IMAGE_SECONDS = 45
 
 type ShotDraft = {
   key: string
@@ -652,10 +620,10 @@ function EllipsisIcon() {
 function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
   const t = useT()
   const { connection } = useStudio()
-  const [story, setStory] = useState('')
+  const [story, setStory] = useDraft('storyboard')
   const [count, setCount] = useState(6)
   const [format, setFormat] = useState<string>('breit')
-  const [stil, setStil] = useState('')
+  const [stil, setStil] = useDraft('storyboard.style')
   const [sameSeed, setSameSeed] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -674,15 +642,16 @@ function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
     setBusy(true)
     setError(null)
     try {
-      onCreated(
-        await api.createStoryboard({
-          geschichte: story.trim(),
-          anzahl: count,
-          format,
-          stil: stil.trim() || undefined,
-          seed_modus: sameSeed ? 'gleich' : 'zufall',
-        }),
-      )
+      const made = await api.createStoryboard({
+        geschichte: story.trim(),
+        anzahl: count,
+        format,
+        stil: stil.trim() || undefined,
+        seed_modus: sameSeed ? 'gleich' : 'zufall',
+      })
+      setStory('')
+      setStil('')
+      onCreated(made)
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -845,6 +814,7 @@ function usePlanning(sb: Storyboard, reload: () => Promise<void>) {
 
 function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (sb: Storyboard) => void; reload: () => Promise<void> }) {
   const t = useT()
+  const modelName = chatModelName(useStudio().status) ?? t('format.loading.noName')
   const planning = sb.state === 'plant'
   const hasJobs = sb.shots.some((s) => s.job_id || s.image)
   const [tab, setTab] = useState<'liste' | 'bogen'>(hasJobs ? 'bogen' : 'liste')
@@ -872,7 +842,7 @@ function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (s
       phase.kind === 'waiting'
         ? t('image.storyboard.planning.waiting')
         : phase.kind === 'loading'
-          ? t('image.storyboard.planning.loading')
+          ? t('image.storyboard.planning.loading', { name: modelName })
           : phase.kind === 'writing'
             ? t('image.storyboard.planning.shotOf', { n: shotNow, total: sb.anzahl })
             : t('image.storyboard.planning.starting')
@@ -880,7 +850,7 @@ function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (s
       phase.kind === 'waiting'
         ? (phase.note ?? t('image.storyboard.planning.waitingLine'))
         : phase.kind === 'loading'
-          ? t('image.storyboard.planning.loadingLine', { seconds: secs })
+          ? t('image.storyboard.planning.loadingLine', { name: modelName, seconds: secs })
           : phase.kind === 'writing'
             ? t('image.storyboard.planning.shotOfLine', { n: shotNow, total: sb.anzahl })
             : t('image.storyboard.planning.startingLine')
@@ -1047,9 +1017,9 @@ function RenderBar({
         </p>
         <p className="sb-render__hint">
           {missing > 0
-            ? `${t(missing === all ? 'image.storyboard.render.allAsDraft' : 'image.storyboard.render.missingShots', {
+            ? `${t(missing === all ? 'image.storyboard.render.allShots' : 'image.storyboard.render.missingShots', {
                 count: missing,
-                time: approx(missing * DRAFT_SECONDS),
+                time: approx(missing * IMAGE_SECONDS),
               })}${status?.llm && status.llm.state !== 'unloaded' ? t('image.storyboard.render.unloadQwen') : ''}`
             : running > 0
               ? t('image.storyboard.render.running')
@@ -1215,6 +1185,9 @@ function ShotEditor({
     })
   }
 
+  // for a moment after typing, after a failed save, and as long as a new shot has no prompt
+  useUnsaved(drafts.some((d) => !d.id && !!(d.titel || d.beschreibung || d.prompt)) || !sameShots(drafts.filter((d) => d.id), sb.shots))
+
   const byId = useMemo(() => new Map(sb.shots.map((s) => [s.id, s])), [sb.shots])
   const missingAt = drafts.findIndex((d) => !d.prompt.trim() && touched.has(d.key))
   const missingShown = missingAt >= 0
@@ -1351,16 +1324,12 @@ function ContactSheet({ sb, onChange }: { sb: Storyboard; onChange: (sb: Storybo
 
 function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardShot; onChange: (sb: Storyboard) => void }) {
   const t = useT()
-  const studio = useStudio()
   const toast = useToast()
   const { job, at } = useLiveJob(shot.job_id)
   const state = job?.state ?? shot.state
   const img = useImage(state === 'fertig' ? (job?.image_id ?? shot.image_id) : null, shot.image)
   const now = useNow(!!job && ACTIVE.has(job.state), 1000)
   const [busy, setBusy] = useState(false)
-  // one Final per shot image from here; a re-roll gives a new image (and a new chance)
-  const [finalQueued, setFinalQueued] = useState(false)
-  useEffect(() => setFinalQueued(false), [shot.job_id])
 
   const rerender = async () => {
     setBusy(true)
@@ -1429,37 +1398,8 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
 
   const titleId = useId()
   const descId = useId()
-  const items: MenuEntry[] = [
-    {
-      key: 'neu',
-      label: t('image.storyboard.tile.reroll'),
-      hint: t('image.storyboard.tile.rerollHint'),
-      icon: <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      disabled: busy || (!!state && ACTIVE.has(state)),
-      onSelect: () => void rerender(),
-    },
-    ...(img && shot.job_id
-      ? [
-          {
-            key: 'final',
-            label: finalQueued ? t('image.storyboard.tile.finalQueued') : t('image.storyboard.tile.refine'),
-            disabled: finalQueued,
-            icon: <Sparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
-            onSelect: async () => {
-              try {
-                await studio.finalFromJob(job?.id ?? (shot.job_id as string))
-                setFinalQueued(true)
-                toast(t('image.storyboard.tile.finalQueued'))
-              } catch (err) {
-                if (!(err instanceof FinalDeclined)) toast(errorText(err), 'error')
-              }
-            },
-          } satisfies MenuEntry,
-        ]
-      : []),
-  ]
   return (
-    // named by title and description only: the "…" menu inside the caption is not part of the name
+    // named by title and description only: the button inside the caption is not part of the name
     <figure className="sb-tile" aria-labelledby={titleId} aria-describedby={shot.beschreibung ? descId : undefined}>
       <div className="sb-tile__frame" style={{ aspectRatio: `${sb.width} / ${sb.height}` }}>
         {body}
@@ -1474,9 +1414,16 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
           <span className="sb-tile__title" id={titleId}>
             {shot.titel || t('image.storyboard.tile.shot', { n: shot.nummer })}
           </span>
-          <MenuButton label={t('image.storyboard.tile.actions', { n: shot.nummer })} className="icon-btn icon-btn--sm sb-tile__menu" items={items}>
-            <EllipsisIcon />
-          </MenuButton>
+          <IconButton
+            label={t('image.storyboard.tile.reroll', { n: shot.nummer })}
+            title={t('image.storyboard.tile.rerollHint')}
+            size="sm"
+            className="sb-tile__menu"
+            disabled={busy || (!!state && ACTIVE.has(state))}
+            onClick={() => void rerender()}
+          >
+            {busy ? <Spinner size={13} /> : <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />}
+          </IconButton>
         </span>
         {shot.beschreibung && (
           <span className="sb-tile__desc" id={descId}>

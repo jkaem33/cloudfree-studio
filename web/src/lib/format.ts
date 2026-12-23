@@ -1,4 +1,4 @@
-import type { EstimateKind, Job, JobArt, Preset, Status, StudioImage } from '../api/types'
+import type { EstimateKind, Job, JobArt, Status, StudioImage } from '../api/types'
 import { dateFormat, getLang, numberFormat, t, type MessageKey } from '../i18n'
 
 /*
@@ -26,24 +26,19 @@ const fullFmt = () =>
     minute: '2-digit',
   })
 
-/** Preset names in the UI language ("Draft", "Final"); read at render time. */
-export const PRESET_LABEL: Readonly<Record<Preset, string>> = {
-  get entwurf() {
-    return t('format.preset.entwurf')
-  },
-  get final() {
-    return t('format.preset.final')
-  },
-}
-export const PRESET_STEPS: Record<Preset, number> = { entwurf: 8, final: 40 }
-/** The image model behind each preset (measured choice, see PRODUCT.md). */
-export const MODEL_LABEL: Record<Preset, string> = { entwurf: 'Qwen Image 2.1 Turbo', final: 'Qwen Image 2.1' }
+/** Steps of an image from text when the job or image does not say (the preset's own number). */
+export const DEFAULT_STEPS = 8
+/** The image model (measured choice, see PRODUCT.md). */
+export const IMAGE_MODEL = 'Qwen Image 2.1 Turbo'
+/** The model of an image: as stored with it. Old images without one came from the full model when their preset is "final". */
+export const modelOf = (img: Pick<StudioImage, 'model_name' | 'preset'>): string =>
+  img.model_name || (img.preset === 'final' ? 'Qwen Image 2.1' : IMAGE_MODEL)
 
 /**
- * Measured with the Draw Things Engine on 2026-12-16 at 1216×896 (docs/MANUAL.md), the same seeds the
+ * Measured with the Draw Things Engine on 2026-12-16 at 1216×896 (docs/MANUAL.md), the same value the
  * server starts its timing table with. Used only when the server reports no learned value.
  */
-const BASE_SECONDS: Record<Preset, number> = { entwurf: 45, final: 257 }
+const BASE_SECONDS = 45
 const BASE_PIXELS = 1216 * 896
 
 /** A size whose `label` is translated when read ("Landscape" / "Quer"). */
@@ -88,27 +83,24 @@ export function sizeName(w: number, h: number): string {
 
 /* ---------- image kinds (LABOR.md 16.12.2026) ---------- */
 
-/** Final as a refinement of the draft: default strength and range of "close to the draft ↔ free". */
-export const REFINE = { strength: 0.55, min: 0.35, max: 0.75, steps: 24 } as const
 /** Own photo as starting picture: strength range (1.0 = Qwen takes it as a template). */
 export const VORLAGE = { strength: 0.8, min: 0.3, max: 1 } as const
 
 /** Measured guide values at 1216×896 for runs with an input picture (server: RUN_KIND_SECONDS). */
 const KIND_SECONDS: Record<EstimateKind, number> = {
-  'final-verfeinern': 71,
   'entwurf-bild': 70,
   'hochskalieren-x2': 15,
   'hochskalieren-x4': 25,
 }
 
-/** Expected seconds of a run with an input picture, scaled by size like the presets. */
+/** Expected seconds of a run with an input picture, scaled by size like an image from text. */
 export function expectedKind(kind: EstimateKind, w: number, h: number, status?: Status | null): number {
   const base = status?.estimates?.[kind] ?? KIND_SECONDS[kind]
   return base * ((w * h) / BASE_PIXELS)
 }
 
 /**
- * The prompt to reuse for new pictures (variants, Final, "Use prompt"): with "@Name"
+ * The prompt to reuse for new pictures (variants, "Use prompt"): with "@Name"
  * so the server attaches the figure's photo again, and for edits the original scene, never the
  * wrapped instruction ("… Keep everything else …").
  */
@@ -122,13 +114,13 @@ export function shownPrompt(x: Pick<Job, 'prompt' | 'art' | 'anweisung' | 'promp
   return x.prompt_raw || x.prompt
 }
 
-/** Short label for what a job or image is ("Refined", "Edited", "2×"). Null for plain text. */
+/** Short label for what a job or image is ("Edited", "2×"). Null for a plain image. */
 export function artLabel(art: JobArt | null | undefined, upscale?: number | null): string | null {
   switch (art) {
-    case 'verfeinern':
     case 'bearbeiten':
     case 'retusche':
     case 'vorlage':
+    case 'werkzeug':
       return t(`format.art.${art}`)
     case 'hochskalieren':
       return t('format.art.hochskalieren', { factor: upscale ?? 2 })
@@ -137,11 +129,10 @@ export function artLabel(art: JobArt | null | undefined, upscale?: number | null
   }
 }
 
-/** What a running job of this kind is doing, for its tile ("Refining B-0012"). */
+/** What a running job of this kind is doing, for its tile ("Editing B-0012"). */
 export function artAction(job: Pick<Job, 'art' | 'upscale' | 'source_sheet'>): string | null {
   const from = job.source_sheet ? ` ${job.source_sheet}` : ''
   switch (job.art) {
-    case 'verfeinern':
     case 'bearbeiten':
     case 'retusche':
       return t(`format.action.${job.art}`, { from })
@@ -222,9 +213,9 @@ export function sizeLabel(w: number, h: number): string {
   return `${w} × ${h}`
 }
 
-/** Expected seconds for a preset and size: learned value from the server if given, else the measured base. */
-export function expectedSeconds(preset: Preset, w: number, h: number, status?: Status | null): number {
-  const base = status?.estimates?.[preset] ?? BASE_SECONDS[preset]
+/** Expected seconds of an image from text at a size: learned value from the server if given, else the measured base. */
+export function expectedSeconds(w: number, h: number, status?: Status | null): number {
+  const base = status?.estimates?.entwurf ?? BASE_SECONDS
   return base * ((w * h) / BASE_PIXELS)
 }
 
@@ -255,7 +246,7 @@ export interface JobProgress {
  * so client and server clocks never need to agree.
  */
 export function jobProgress(job: Job, receivedAt: number, now: number): JobProgress {
-  const steps = job.steps ?? PRESET_STEPS[job.preset]
+  const steps = job.steps ?? DEFAULT_STEPS
   const sinceUpdate = Math.max(0, (now - receivedAt) / 1000)
   // whole seconds, so every place that shows this job counts down in step
   const left = job.remaining_seconds != null ? Math.max(0, job.remaining_seconds - Math.floor(sinceUpdate)) : null
@@ -285,7 +276,7 @@ export function jobProgress(job: Job, receivedAt: number, now: number): JobProgr
     }
   }
 
-  const expected = job.expected_seconds ?? expectedSeconds(job.preset, job.width, job.height)
+  const expected = job.expected_seconds ?? expectedSeconds(job.width, job.height)
   let base = job.progress ?? null
   if (base == null) {
     const started = parseDate(job.started_at)
@@ -372,7 +363,7 @@ export function queueSchedule(runningLeft: number, waiting: Job[], status?: Stat
   let any = false
   for (const job of [...waiting].sort(queueCompare)) {
     if (job.spaeter) continue
-    t += job.expected_seconds ?? expectedSeconds(job.preset, job.width, job.height, status)
+    t += job.expected_seconds ?? expectedSeconds(job.width, job.height, status)
     finishIn.set(job.id, t)
     any = true
   }
@@ -380,14 +371,13 @@ export function queueSchedule(runningLeft: number, waiting: Job[], status?: Stat
 }
 
 /** Gallery views in the sidebar. Filtering happens on the server, over the whole gallery. */
-export type GalleryFilter = 'alle' | Preset | 'favoriten' | 'papierkorb'
+export type GalleryFilter = 'alle' | 'favoriten' | 'papierkorb'
 
 /** Does a (live-arriving) image belong into the view? Mirrors the server's filters. */
 export function matchesView(img: StudioImage, f: GalleryFilter, q = '', projekt: string | null = null): boolean {
   if (f === 'papierkorb') return false
   if (projekt && img.projekt_id !== projekt) return false
   if (f === 'favoriten' && !img.favorit) return false
-  if ((f === 'entwurf' || f === 'final') && img.preset !== f) return false
   const terms = foldSearch(q).split(/\s+/).filter(Boolean)
   if (!terms.length) return true
   const text = [img.prompt, img.sheet ?? '', img.anweisung ?? '', ...(img.figuren ?? [])].join(' ')
@@ -427,14 +417,16 @@ export function randomSeed(): number {
 }
 
 /**
- * "Loading Qwen3.6 · 23 s (up to ~1 min the first time)" – chat and prompt helper.
- * vision: Qwen3.6 loads with its image encoder (mlx-vlm) because the chat has images.
- * helper: the small helper model (Qwen3.5 4B) loads in about a second.
+ * "Gemma 3 is loading · 23 s (up to ~1 min the first time)" – chat and prompt helper.
+ * name: the chat model (null: "The chat model").
+ * vision: it loads with its image encoder because the chat has images.
+ * helper: the small helper model loads in about a second.
  */
-export function loadingText(seconds: number, opts: { vision?: boolean; helper?: string | null } = {}): string {
+export function loadingText(seconds: number, opts: { name?: string | null; vision?: boolean; helper?: string | null } = {}): string {
   if (opts.helper) return t('format.loading.helper', { name: opts.helper, seconds })
-  if (opts.vision) return t('format.loading.vision', { seconds })
-  return t('format.loading.chat', { seconds })
+  const name = opts.name || t('format.loading.noName')
+  if (opts.vision) return t('format.loading.vision', { name, seconds })
+  return t('format.loading.chat', { name, seconds })
 }
 
 /** Compact step line for tight rows: "5/8", "loading model", "saving". */

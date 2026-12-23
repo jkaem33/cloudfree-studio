@@ -4,7 +4,7 @@ Everything here is plain Pillow or byte work and runs in a thread (never on the
 event loop for large images). Measured and explained in the lab notes
 (`labor-2026-12-16/LABOR.md` in the media folder):
 
-- **Source image** (img2img, final as refinement, editing): width and height must
+- **Source image** (img2img, editing): width and height must
   match the output exactly, otherwise the image only becomes a reference.
   `fit_cover` therefore crops to the center and scales to exactly that size.
 - **Reference image** (characters, photo as reference): it must have a *different*
@@ -51,6 +51,10 @@ i18n.register({
     "bildwerk.too_small": {
         "en": "The image is too small (at least 64 × 64 pixels).",
         "de": "Das Bild ist zu klein (mindestens 64 × 64 Pixel).",
+    },
+    "bildwerk.animated": {
+        "en": "Animated pictures do not work here. Use a still picture or a video.",
+        "de": "Animierte Bilder gehen hier nicht. Nimm ein Einzelbild oder ein Video.",
     },
     "bildwerk.cannot_read": {"en": "The image cannot be read.", "de": "Das Bild lässt sich nicht lesen."},
     "bildwerk.mask_png": {"en": "The mask must be a PNG.", "de": "Die Maske muss ein PNG sein."},
@@ -146,6 +150,38 @@ def clean_png_from_image(data: bytes) -> bytes:
     return strip_png_metadata(buf.getvalue())
 
 
+def enhance_details(rgb, detail: int, denoise: int):
+    """Edge-aware luminance adjustment with no RGB clipping or new local extrema."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    if not (detail or denoise):
+        return rgb
+    lum = rgb.convert("L")
+    y = np.asarray(lum, dtype=np.float32)
+    smooth = np.asarray(lum.filter(ImageFilter.GaussianBlur(1.05)), dtype=np.float32)
+    low = np.asarray(lum.filter(ImageFilter.MinFilter(3)), dtype=np.float32)
+    high = np.asarray(lum.filter(ImageFilter.MaxFilter(3)), dtype=np.float32)
+    # Smooth low-contrast textures only. Do not push noise or hard edges into halos.
+    edge = np.clip((high - low - 8) / 32, 0, 1)
+    delta = (y - smooth) * (edge * detail * 0.011 - (1 - edge) * denoise * 0.01)
+    delta = np.clip(delta, np.maximum(low - y, -10), np.minimum(high - y, 10))
+    pixels = np.asarray(rgb, dtype=np.int16)
+    offset = np.clip(np.rint(delta), -pixels.min(axis=2), 255 - pixels.max(axis=2))
+    return Image.fromarray((pixels + offset.astype(np.int16)[:, :, None]).astype(np.uint8))
+
+
+def finish_details(path, tuning):
+    from PIL import Image
+
+    if not (tuning.get("detail") or tuning.get("denoise")):
+        return
+    with Image.open(path) as im:
+        rgb = im.convert("RGB")
+    enhanced = enhance_details(rgb, tuning.get("detail", 0), tuning.get("denoise", 0))
+    enhanced.save(path, "PNG")
+
+
 def add_png_text(data: bytes, items: dict[str, str]) -> bytes:
     """Replace existing text chunks and insert `items` as iTXt right after IHDR."""
     chunks = [(k, b) for k, b in png_chunks(data) if k not in METADATA_CHUNKS]
@@ -198,7 +234,7 @@ def metadata_items(meta: dict[str, Any]) -> dict[str, str]:
     summary = {
         k: meta.get(k)
         for k in ("sheet", "preset", "art", "seed", "width", "height", "model_name", "steps", "strength",
-                  "upscale", "created_at")
+                  "upscale", "created_at", "tuning")
         if meta.get(k) is not None
     }
     return {
@@ -275,18 +311,60 @@ def _register_heif() -> None:
     _heif_registered = True
 
 
-def normalize_photo(data: bytes, max_side: int = PHOTO_MAX_SIDE, out_format: str = "PNG") -> tuple[bytes, int, int]:
-    """Photo (PNG, JPEG, WebP, HEIC) -> PNG (or JPEG) without metadata (no EXIF, no GPS), rotated by EXIF.
+def _photo_srgb(im):
+    """Convert before stripping the source profile. Preserve alpha for compositing."""
+    from PIL import ImageCms
 
-    Largest side at most `max_side` (templates 4096, chat images for Qwen 1024). Transparency goes onto white.
+    profile = im.info.get("icc_profile")
+    if not isinstance(profile, bytes) or len(profile) > 4 * 1024**2:
+        return im
+    try:
+        src = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        alpha = im.convert("RGBA").getchannel("A") if im.has_transparency_data else None
+        colors = im if im.mode in ("CMYK", "L", "RGB") else im.convert("L" if im.mode == "LA" else "RGB")
+        result = ImageCms.profileToProfile(colors, src, ImageCms.createProfile("sRGB"), outputMode="RGB")
+        if alpha is not None:
+            result.putalpha(alpha)
+        return result
+    except (OSError, ValueError, ImageCms.PyCMSError):
+        return im
+
+
+def flat_rgb(im):
+    """A decoded picture as plain sRGB: profile converted, transparency on white, 16-bit gray scaled."""
+    from PIL import Image
+
+    if im.mode.startswith("I"):
+        # convert() would clip every 16-bit value above 255 to white
+        import numpy as np
+
+        gray = Image.fromarray(np.clip(np.asarray(im, dtype=np.float64) / 257 + 0.5, 0, 255).astype(np.uint8))
+        gray.info = {k: v for k, v in im.info.items() if k == "icc_profile"}
+        im = gray
+    im = _photo_srgb(im)
+    if im.has_transparency_data:
+        rgba = im.convert("RGBA")
+        rgb = Image.new("RGB", rgba.size, (255, 255, 255))
+        rgb.paste(rgba, mask=rgba.getchannel("A"))
+    else:
+        rgb = im.convert("RGB")
+    rgb.info = {}  # no EXIF, no GPS, no ICC profile, no comments
+    return rgb
+
+
+def read_photo(source: bytes | Path, max_side: int, *, min_side: int = 1, still: bool = False):
+    """Photo (PNG, JPEG, WebP, HEIC) -> sRGB image without metadata, rotated by EXIF, at most `max_side`.
+
+    A JPEG may carry a second picture (MPO: HDR gain map, depth); the first one is the photo.
+    `still`: refuse animated PNG and WebP instead of taking their first frame.
     """
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     _register_heif()
-    if not data:
+    if not source:
         raise BildwerkError(msg("bildwerk.file_empty"))
     try:
-        im = Image.open(io.BytesIO(data))
+        im = Image.open(io.BytesIO(source) if isinstance(source, bytes) else source)
     except Image.DecompressionBombError as exc:  # above ~179 MP: Pillow refuses already when opening
         raise BildwerkError(msg("bildwerk.too_large")) from exc
     except (UnidentifiedImageError, OSError, ValueError) as exc:
@@ -296,10 +374,12 @@ def normalize_photo(data: bytes, max_side: int = PHOTO_MAX_SIDE, out_format: str
         if fmt not in PHOTO_FORMATS:
             raise BildwerkError(msg("bildwerk.format_not_allowed"))
         w, h = im.size
-        if w < 64 or h < 64:
+        if min(w, h) < min_side:
             raise BildwerkError(msg("bildwerk.too_small"))
         if w * h > PHOTO_MAX_PIXELS:
             raise BildwerkError(msg("bildwerk.too_large"))
+        if still and fmt in ("PNG", "WEBP") and getattr(im, "is_animated", False):
+            raise BildwerkError(msg("bildwerk.animated"))
         try:
             if fmt in ("JPEG", "MPO"):
                 # DCT scaling: decode large JPEGs already scaled down (saves memory)
@@ -308,14 +388,17 @@ def normalize_photo(data: bytes, max_side: int = PHOTO_MAX_SIDE, out_format: str
             ImageOps.exif_transpose(im, in_place=True)
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
             raise BildwerkError(msg("bildwerk.cannot_read")) from exc
-        if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
-            rgba = im.convert("RGBA")
-            rgb = Image.new("RGB", rgba.size, (255, 255, 255))
-            rgb.paste(rgba, mask=rgba.getchannel("A"))
-        else:
-            rgb = im.convert("RGB")
+        rgb = flat_rgb(im)
     rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-    rgb.info = {}  # no EXIF, no GPS, no ICC profile, no comments
+    return rgb
+
+
+def normalize_photo(data: bytes, max_side: int = PHOTO_MAX_SIDE, out_format: str = "PNG") -> tuple[bytes, int, int]:
+    """Photo (PNG, JPEG, WebP, HEIC) -> PNG (or JPEG) without metadata (no EXIF, no GPS), rotated by EXIF.
+
+    Largest side at most `max_side` (templates 4096, chat images for Qwen 1024). Transparency goes onto white.
+    """
+    rgb = read_photo(data, max_side, min_side=64)
     buf = io.BytesIO()
     if out_format == "JPEG":
         rgb.save(buf, "JPEG", quality=90, optimize=True)
@@ -387,6 +470,22 @@ def reference_crop(src: Path, width: int, height: int, dest: Path) -> tuple[int,
     return size
 
 
+def outpaint_canvas(src: Path, width: int, height: int, prep: Path) -> None:
+    """Preserve the engine's supported resolution and reserve the outer eighth on each edge."""
+    from PIL import Image
+
+    dx, dy = width // 8, height // 8
+    center = (dx, dy, width - dx, height - dy)
+    with Image.open(src) as source:
+        small = source.convert("RGB").resize((width - 2 * dx, height - 2 * dy), Image.Resampling.LANCZOS)
+    original = Image.new("RGB", (width, height))
+    original.paste(small, center)
+    mask = Image.new("L", (width, height), 255)
+    mask.paste(0, center)
+    _save_png(original, prep / "original.png")
+    _save_png(mask, prep / "maske.png")
+
+
 def masked_canvas(src: Path, mask_png: Path, dest: Path) -> None:
     """Source image with alpha 0 where it was painted over (for retouching at strength 1.0)."""
     from PIL import Image
@@ -402,8 +501,12 @@ def masked_canvas(src: Path, mask_png: Path, dest: Path) -> None:
 
 
 def blend_back(original: Path, result: Path, mask_png: Path, dest: Path,
-               dilate: int = MASK_DILATE_PX, blur: int = MASK_BLUR_PX) -> None:
-    """Mix the original back outside the mask: the result only inside the (soft) mask."""
+               dilate: int = MASK_DILATE_PX, blur: int = MASK_BLUR_PX, *, empty_outside: bool = False) -> None:
+    """Mix the original back outside the mask: the result only inside the (soft) mask.
+
+    `empty_outside` (outpainting): the original has nothing under the mask but black. The soft edge
+    would mix that black into the new border, so the result fills it first.
+    """
     from PIL import Image, ImageFilter
 
     with Image.open(original) as a:
@@ -413,6 +516,8 @@ def blend_back(original: Path, result: Path, mask_png: Path, dest: Path,
     if new.size != orig.size:
         raise BildwerkError(msg("bildwerk.size_changed"))
     mask = _load_mask(mask_png, orig.size)
+    if empty_outside:
+        orig.paste(new, mask=mask)
     if dilate > 0:
         mask = mask.filter(ImageFilter.MaxFilter(2 * dilate + 1))
     if blur > 0:

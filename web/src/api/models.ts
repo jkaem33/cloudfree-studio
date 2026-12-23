@@ -4,8 +4,8 @@
 
 import { request } from './client'
 
-export type ModelRole = 'chat' | 'image' | 'helper' | 'dictation' | 'embedding' | 'upscale' | 'engine'
-export type ModelBackend = 'mlx' | 'llamacpp' | 'drawthings' | 'sdcpp'
+export type ModelRole = 'singing' | 'control' | 'music' | 'video' | 'tts' | 'asr' | 'diarization' | 'lora' | 'chat' | 'image' | 'helper' | 'dictation' | 'embedding' | 'upscale' | 'vision' | 'engine'
+export type ModelBackend = 'mlx' | 'llamacpp' | 'drawthings' | 'sdcpp' | 'sherpa' | 'diffsinger' | 'acestep' | 'wav2lip' | 'vision'
 export type ModelState =
   | 'not_installed'
   | 'partial'
@@ -35,6 +35,8 @@ export type JobErrorCode =
   | 'host_not_allowed'
   | 'redirect_not_allowed'
   | 'disk_full'
+  | 'not_writable'
+  | 'drive_error'
   | 'unsafe_archive'
   | 'verify_failed'
   | 'too_large'
@@ -47,6 +49,10 @@ export interface ModelLicense {
   requires_acceptance: boolean
   accepted: boolean
   accepted_at: string | null
+  /** The terms limit what the model may be used for (catalog entries only). */
+  restricted?: boolean
+  /** Parts of the entry with terms of their own. */
+  more?: { name: string; url: string }[]
 }
 
 export interface ModelFit {
@@ -76,6 +82,8 @@ export interface ModelJob {
   speed_bps: number | null
   eta_seconds: number | null
   error: ModelJobError | null
+  /** A file arrives from the own drive: it can be canceled, not paused. */
+  importing?: boolean
   started_at: string | null
   finished_at: string | null
 }
@@ -88,7 +96,22 @@ export interface ModelFile {
   verified: boolean
 }
 
+export type Compatibility = {
+  level: 'tested' | 'compatible' | 'experimental' | 'limited' | 'incompatible'
+  reason: 'architecture' | 'ready' | 'platform' | 'invalid' | 'space' | 'memory' | 'failed' | 'passed' | 'verify' | 'resources' | 'experimental'
+  check?: 'checked' | 'mapped' | 'deferred' | 'passed' | 'failed' | 'invalid' | null
+  engine: string
+  architecture?: string
+  download_bytes: number
+  dependencies: string[]
+}
+export interface HubResults { repos: string[]; files: HubFile[]; issue?: 'license' | 'components' | 'format' | 'private' | 'not_chat' | 'revision' }
+
 export interface Model {
+  render_target?: string | null
+  /** stable-diffusion.cpp: this image model can follow an instruction about a picture. */
+  edits?: boolean
+  compatibility?: Compatibility
   id: string
   name: string
   variant: string
@@ -117,10 +140,15 @@ export interface Model {
   job: ModelJob | null
   active: boolean
   files: ModelFile[]
+  /** False for an unpacked archive: nothing is left to compare with the checksum. */
+  checkable?: boolean
   path: string
+  /** The full folder on this computer. */
+  folder?: string
   source: { repo?: string; revision?: string } | null
   /** No longer used by Studio (catalog `retired`): listed only while on disk, can only be removed. */
   retired?: boolean
+  can_import?: boolean
 }
 
 export interface ActiveModels {
@@ -138,6 +166,10 @@ export interface ModelList {
   active: ActiveModels
   disk_free_bytes: number | null
   models: Model[]
+  /** Ids of added community models this version cannot use. */
+  unusable?: string[]
+  /** Files of added community models that stand in no list any more (it was damaged). */
+  unlisted?: { id: string; size_bytes: number }[]
 }
 
 export interface Preset {
@@ -227,6 +259,10 @@ export interface ModelsStatus {
   }[]
   network: boolean
   needs_setup: boolean
+  /** A chat model is installed, but the active one is missing or incomplete (community models are never picked automatically). */
+  choose_chat?: boolean
+  /** Folder of the models while its drive is not connected, else null (missing on older servers). */
+  drive_missing?: string | null
 }
 
 /** SSE event "models" */
@@ -247,7 +283,26 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
 const post = (data?: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(data ?? {}) })
 const path = (id: string, action = '') => `/api/models/${encodeURIComponent(id)}${action ? `/${action}` : ''}`
 
+export interface HubFile {
+  compatibility?: Compatibility
+  components?: { filename: string; size: number; sha256: string }[]
+  weight_size?: number
+  shards?: { filename: string; size: number; sha256: string }[]
+  parts?: { filename: string; size: number; sha256: string }[]
+  projector?: { filename: string; size: number; sha256: string } | null
+  repo: string
+  filename: string
+  revision: string
+  sha256: string
+  size: number
+  license: string
+}
+
 export const modelsApi = {
+  setEmbedding: (id: string) => json<{ model: Model }>('/api/models/active', post({ role: 'embedding', id })),
+  setDictation: (id: string) => json<{ model: Model }>('/api/models/active', post({ role: 'dictation', id })),
+  searchHub: (query: string, format: string) => json<HubResults>('/api/models/hub/search', post({ query, format })),
+  registerHub: (file: HubFile) => json<{ id: string }>('/api/models/hub/register', post(file)),
   list: () => json<ModelList>('/api/models'),
   get: (id: string) => json<Model>(path(id)),
   recommendations: () => json<Recommendations>('/api/models/recommendations'),
@@ -263,6 +318,8 @@ export const modelsApi = {
   /** Moves the files to the Trash. 409 active_model | job_running | in_use | not_installed. */
   remove: (id: string) =>
     json<{ id: string; trashed: string[]; notice?: string | null; model: Model }>(path(id), { method: 'DELETE' }),
+  /** Takes an added community model off the list. 409 files_left: its files have to go first. */
+  unregister: (id: string) => json<{ id: string }>(path(id, 'registration'), { method: 'DELETE' }),
   setActiveChat: (id: string) => json<{ active: ActiveModels; model: Model }>('/api/models/active', post({ role: 'chat', id })),
   /** sd.cpp image model (Windows/Linux). 422 not_image, 409 not_installed. */
   setActiveImage: (id: string) => json<{ active: ActiveModels; model: Model }>('/api/models/active', post({ role: 'image', id })),

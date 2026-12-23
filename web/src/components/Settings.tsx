@@ -1,14 +1,17 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { SecurityModes } from './SecurityModes'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronDown, Menu } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
+import { onTheme, setTheme, themePreference, type Theme } from '../lib/theme'
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
-import { MODEL_LABEL, PRESET_STEPS, REFINE, SIZES, decimal, engineName, parseDate, strengthText } from '../lib/format'
+import { DEFAULT_STEPS, IMAGE_MODEL, SIZES, decimal, engineName, parseDate } from '../lib/format'
 import { askNotifyPermission, notifyPermission, useNotifyPrefs, type Permission } from '../lib/notify'
 import { ChatSettings, type SettingsTab } from './ChatSettings'
 import { KnowledgeSection } from './Knowledge'
 import { PlatformSection, SdCppEngineSection } from './PlatformInfo'
 import { isMacUI } from '../lib/platform'
+import { BackupSection } from './BackupSection'
 import { LocalApiSection } from './LocalApiSection'
 import { UpdateSection } from './UpdateSection'
 import { openModelsPage } from '../state/models'
@@ -34,6 +37,18 @@ export function SettingsPage({
   const { settings, reloadSettings, patchSettings, connection, status } = useStudio()
   const toast = useToast()
   const tr = useT()
+  const [filter, setFilter] = useState('')
+  const settingsBody = useRef<HTMLDivElement>(null)
+  const [noMatch, setNoMatch] = useState(false)
+  useEffect(() => {
+    let shown = 0
+    settingsBody.current?.querySelectorAll<HTMLElement>('.set-sec').forEach(section => {
+      section.hidden = !(section.textContent || '').toLowerCase().includes(filter.trim().toLowerCase())
+      if (!section.hidden) shown++
+    })
+    setNoMatch(shown === 0)
+    // the texts searched change with the language, the settings and the state of this computer
+  }, [filter, settings, status, tr])
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
@@ -120,13 +135,33 @@ export function SettingsPage({
         </h1>
       </header>
       <div className="settings__scroll">
-        <div className="settings__body">
+        <div className="settings__body" ref={settingsBody}>
+          <div className="library-tools">
+            <input type="search" value={filter} onChange={e => setFilter(e.target.value)}
+              placeholder={tr('models.library.settings')} aria-label={tr('models.library.settings')} />
+          </div>
+          <div role="status" className={noMatch ? 'settings__none' : 'sr-only'}>
+            {noMatch && <p>{tr('look.settings.none', { query: filter.trim() })}</p>}
+          </div>
+          {noMatch && <button type="button" className="btn btn--secondary btn--sm settings__clear" onClick={() => setFilter('')}>{tr('look.settings.clear')}</button>}
+          {status?.protection?.switchable && <SecurityModes state={status.protection} />}
+          <details className="set-sec">
+            <summary>{tr('models.library.help')}</summary>
+            <p>{tr('models.library.guide')}</p>
+            {status?.enterprise ? <p>{tr(status.protection?.mode === 'offline' ? 'models.workspace.hint_offline' : 'models.workspace.managedInfo')}</p> :
+              <><h3>{tr('models.library.hub')}</h3><p>{tr('models.workspace.helpHub')}</p></>}
+            <h3>{tr('models.workspace.title')}</h3><p>{tr('models.workspace.helpSteps')}</p>
+            <h3>{tr('models.workspace.editor')}</h3><p>{tr('models.workspace.helpLayers')}</p>
+          </details>
           <LanguageSection />
+          <AppearanceSection />
           <Section title={tr('models.settings.title')}>
             <ActionRow
               label={tr('models.settings.row')}
               hint={
-                status?.models && !status.models.active_chat && status.models.needs_setup
+                status?.models?.drive_missing
+                  ? tr('backup.drive.text', { path: status.models.drive_missing })
+                  : status?.models && !status.models.active_chat && status.models.needs_setup
                   ? tr('models.settings.hintNone')
                   : tr('models.settings.hint', { name: status?.llm.model ?? '–' })
               }
@@ -254,9 +289,22 @@ export function SettingsPage({
               )}
             </>
           )}
-          {/* both need the server, not the settings file: shown even if settings did not load */}
-          {connection !== 'offline' && <LocalApiSection active={active} />}
-          <UpdateSection active={active} version={status?.version} applyState={status?.update?.apply} />
+          {/* these need the server, not the settings file: shown even if settings did not load */}
+          {connection !== 'offline' && <BackupSection active={active} />}
+          {connection !== 'offline' && <LocalApiSection active={active} blocked={status?.enterprise ? (status.protection?.mode === 'offline' ? 'offline' : 'enterprise') : undefined} />}
+          {status?.enterprise ? (
+            <Section title={tr('shell.settings.about.title')}>
+              <div className="set-row">
+                <div className="set-row__text">
+                  <span className="set-row__label">Cloudfree Studio {status.version}</span>
+                  <p className="set-row__hint">
+                    {tr(status.protection?.mode === 'offline' ? 'models.workspace.mode_offline' : 'models.workspace.enterprise')}. {tr('look.settings.noUpdates')}
+                  </p>
+                </div>
+              </div>
+            </Section>
+          ) :
+            <UpdateSection active={active} version={status?.version} applyState={status?.update?.apply} />}
         </div>
       </div>
 
@@ -356,6 +404,23 @@ function LanguageSection() {
           />
         </div>
       </div>
+    </Section>
+  )
+}
+
+/** Light, dark or like the system: applies at once, and the workspace state keeps it on the server. */
+function AppearanceSection() {
+  const tr = useT()
+  const theme = useSyncExternalStore(onTheme, themePreference)
+  return (
+    <Section title={tr('look.appearance.title')}>
+      <SelectRow
+        label={tr('look.appearance.label')}
+        hint={tr('look.appearance.hint')}
+        value={theme}
+        options={(['light', 'dark', 'system'] as const).map((value) => ({ value, label: tr(`look.appearance.${value}`) }))}
+        onChange={(value) => setTheme(value as Theme)}
+      />
     </Section>
   )
 }
@@ -684,18 +749,9 @@ function EngineSection({
           </dd>
         </div>
         <div>
-          <dt>{tr('shell.settings.engine.draft')}</dt>
-          <dd>{tr('shell.settings.engine.draftLine', { model: MODEL_LABEL.entwurf, steps: PRESET_STEPS.entwurf })}</dd>
-        </div>
-        <div>
-          <dt>{tr('shell.settings.engine.final')}</dt>
+          <dt>{tr('shell.settings.engine.model')}</dt>
           <dd>
-            {tr('shell.settings.engine.finalLine', {
-              model: MODEL_LABEL.final,
-              steps: REFINE.steps,
-              strength: strengthText(REFINE.strength),
-              free: PRESET_STEPS.final,
-            })}
+            {IMAGE_MODEL} · {tr('common.unit.steps', { count: DEFAULT_STEPS })}
           </dd>
         </div>
         <div>

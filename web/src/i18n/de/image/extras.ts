@@ -21,7 +21,7 @@ export const extras: Shape<typeof en> = {
     loadFailed: 'Papierkorb nicht geladen. {error}',
     emptyTitle: 'Der Papierkorb ist leer',
     emptyText: 'Bilder, die du in den Papierkorb legst, landen hier und lassen sich zurückholen.',
-    note: 'Bilder hier liegen im Papierkorb-Ordner von Studio. Cloudfree Studio löscht nichts endgültig; das geht nur im Finder.',
+    note: 'Bilder hier liegen im Papierkorb-Ordner von Studio. Studio löscht sie nur dann endgültig, wenn du unter Einstellungen eine Frist gesetzt hast. Ohne Frist geht das nur im Finder.',
     tile: '{sheet} im Papierkorb',
     image: 'Bild',
     fileMissing: 'Datei fehlt',

@@ -136,10 +136,12 @@ fn local(s: &Shared) -> Report {
             let detail = if ok { l10n::present() } else { l10n::missing(&shown(start.as_path())) };
             checks.push(Check::new("start_script", ok, l10n::start_script_label(script), detail));
 
-            let venv = repo.join("server").join(".venv");
-            let ok = venv.is_dir();
-            let detail = if ok { l10n::present() } else { l10n::venv_missing(setup_command()) };
-            checks.push(Check::new("venv", ok, l10n::venv_label(), detail));
+            if !repo.join("runtime").is_dir() {
+                let venv = repo.join("server").join(".venv");
+                let ok = venv.is_dir();
+                let detail = if ok { l10n::present() } else { l10n::venv_missing(setup_command()) };
+                checks.push(Check::new("venv", ok, l10n::venv_label(), detail));
+            }
 
             let web = static_dir(repo);
             let ok = web.join("index.html").is_file();
@@ -148,11 +150,13 @@ fn local(s: &Shared) -> Report {
         }
     }
 
-    let uv = find_in_path(if cfg!(windows) { "uv.exe" } else { "uv" }, paths::child_path());
-    checks.push(match uv {
-        Some(path) => Check::new("uv", true, l10n::uv_label(), l10n::found_at(&shown(path.as_path()))),
-        None => Check::new("uv", false, l10n::uv_label(), l10n::uv_missing()),
-    });
+    if !repo.as_ref().is_some_and(|p| p.join("runtime").is_dir()) {
+        let uv = find_in_path(if cfg!(windows) { "uv.exe" } else { "uv" }, paths::child_path());
+        checks.push(match uv {
+            Some(path) => Check::new("uv", true, l10n::uv_label(), l10n::found_at(&shown(path.as_path()))),
+            None => Check::new("uv", false, l10n::uv_label(), l10n::uv_missing()),
+        });
+    }
 
     let (ok, state) = if s.home.is_dir() {
         let ok = dir_writable(&s.home);

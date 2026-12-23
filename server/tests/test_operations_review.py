@@ -4,6 +4,7 @@ log permissions and diagnostics."""
 
 from __future__ import annotations
 
+import errno
 import http.server
 import io
 import json
@@ -13,6 +14,7 @@ import socket
 import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -109,6 +111,25 @@ def test_main_refuses_second_instance_with_same_home(monkeypatch, tmp_path, quie
     os.close(again)
 
 
+@pytest.mark.parametrize("lang,words", [("en", "drive with the Studio folder is full"), ("de", "Platte mit dem Studio-Ordner ist voll")])
+def test_main_names_a_full_drive_and_the_way_out(monkeypatch, tmp_path, quiet_main, capsys, lang, words):
+    home = tmp_path / "studio"
+    (home / "daten").mkdir(parents=True)
+    (home / "daten" / "einstellungen.json").write_text(json.dumps({"language": lang}))
+    monkeypatch.setenv("STUDIO_HOME", str(home))
+    monkeypatch.delenv("STUDIO_HOST", raising=False)
+    monkeypatch.setenv("STUDIO_PORT", str(_free_port()))
+
+    def full(*_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(studio_server, "acquire_instance_lock", full)
+    with pytest.raises(SystemExit) as exc:
+        studio_server.main()
+    said = capsys.readouterr().err
+    assert exc.value.code == 1 and words in said and str(home) in said and "lock" not in said.lower()
+
+
 # ---- Cancelling during the pre-check -----------------------------------------------------------
 class GatedMemory:
     """memory_reader that, after `arm()`, blocks on the next call until `release()`."""
@@ -171,7 +192,7 @@ def test_later_set_during_memory_wait_requeues(make_app, fake_engine, settings):
     app = make_app(betrieb=betrieb)
     with open_client(app) as client:
         betrieb.refresh()
-        job = client.post("/api/jobs", json={**JOB, "preset": "final"}).json()
+        job = client.post("/api/jobs", json=JOB).json()
         wait_for(lambda: client.get(f"/api/jobs/{job['id']}").json()["hold_kind"] == "speicher")
         r = client.patch(f"/api/jobs/{job['id']}", json={"spaeter": "netzteil"})
         assert r.status_code == 200
@@ -399,12 +420,11 @@ def test_wrong_shaped_chat_gives_note_not_500(client, settings):
 
 # ---- Measurements: first token with load time ------------------------------------------------------------
 def test_first_token_with_load_includes_load_time(make_app, fake_llm, settings):
-    gate = threading.Event()
-    fake_llm.load_gate = gate
+    # The 0.4 s count from the moment the model loads: a timer started before the request is too short on a busy computer
+    fake_llm.load_gate = SimpleNamespace(wait=lambda *_: time.sleep(0.4) or True)
     app = make_app()
     with open_client(app) as client:
         chat = client.post("/api/chats").json()
-        threading.Timer(0.4, gate.set).start()
         with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Hallo"}) as r:
             read_sse(r)
         fake_llm.load_gate = None
@@ -416,7 +436,7 @@ def test_first_token_with_load_includes_load_time(make_app, fake_llm, settings):
     warm = [c for c in runs if not c["loaded"]]
     assert cold and warm
     assert cold[0]["first_token_seconds"] >= 0.35 and cold[0]["load_seconds"] >= 0.35
-    assert warm[0]["first_token_seconds"] < 0.35
+    assert warm[0]["first_token_seconds"] < cold[0]["first_token_seconds"]
     assert d["median_first_token_seconds_with_load"] >= 0.35
 
 

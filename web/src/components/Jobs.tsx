@@ -4,7 +4,6 @@ import { ApiError } from '../api/client'
 import type { Job } from '../api/types'
 import { errorText, useStudio, type TrackedJob } from '../state/studio'
 import {
-  PRESET_LABEL,
   approx,
   artAction,
   artLabel,
@@ -60,9 +59,12 @@ export function useJobProgress(tracked: TrackedJob): JobProgress {
   return jobProgress(tracked.job, tracked.at, now)
 }
 
+/** From here on a running job asks before it is cancelled. */
+const LONG_RUN_SECONDS = 120
+
 /**
- * Cancel for waiting and running jobs. A waiting job and a running draft go at once;
- * a running Final asks first, because it may already hold minutes of work.
+ * Cancel for waiting and running jobs. A waiting job and a short run go at once; a run of
+ * minutes asks first, because it may already hold minutes of work.
  */
 export function CancelJob({ job, className }: { job: Job; className?: string }) {
   const t = useT()
@@ -72,7 +74,8 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const running = job.state !== 'wartet'
-  const needsConfirm = running && job.preset === 'final'
+  // another model or a slow computer: minutes of work are not lost to one stray click
+  const needsConfirm = running && (job.expected_seconds ?? 0) >= LONG_RUN_SECONDS
 
   const run = async () => {
     setBusy(true)
@@ -169,7 +172,7 @@ function SideRunning({ tracked, onShow }: { tracked: TrackedJob; onShow: (id: st
         className="side-job"
         onClick={() => onShow(job.id)}
         title={shownPrompt(job)}
-        aria-label={`${job.sheet} ${PRESET_LABEL[job.preset]}: ${progressLine(p)}${left ? `, ${left}` : ''}${chipLine(job) ? `, ${chipLine(job)}` : ''}${t('image.jobs.side.showInFeed')}`}
+        aria-label={`${job.sheet}: ${progressLine(p)}${left ? `, ${left}` : ''}${chipLine(job) ? `, ${chipLine(job)}` : ''}${t('image.jobs.side.showInFeed')}`}
       >
         <span className="side-job__row">
           <span className="side-job__name">{shortPrompt(shownPrompt(job), 60)}</span>
@@ -251,7 +254,7 @@ export function QueuePauseButton({ compact }: { compact?: boolean }) {
     setBusy(true)
     try {
       await setQueuePaused(!paused)
-      toast(paused ? t('image.jobs.pause.resumed') : t('image.jobs.pause.paused'))
+      toast(paused ? t('image.jobs.pause.resumed') : status?.queue?.running ? t('image.jobs.pause.paused') : t('image.jobs.side.queuePaused'))
     } catch (err) {
       toast(errorText(err), 'error')
     } finally {
@@ -275,10 +278,10 @@ export function QueuePauseButton({ compact }: { compact?: boolean }) {
 
 /* ---------- feed tiles: placeholders the shape of the image they become ---------- */
 
-/** Tag of a job: its kind when it has an input picture ("Verfeinert", "2×"), else the preset. */
+/** Tag of a job: its kind when it has an input picture ("Edited", "2×"); a plain image needs none. */
 function JobTag({ job }: { job: Job }) {
   const art = artLabel(job.art, job.upscale)
-  return <span className={cx('tag', job.preset === 'final' && 'tag--final')}>{art && job.art !== 'verfeinern' ? art : PRESET_LABEL[job.preset]}</span>
+  return art ? <span className="tag">{art}</span> : null
 }
 
 export function RunningTile({ tracked }: { tracked: TrackedJob }) {
@@ -367,7 +370,7 @@ export function WaitingRow({
   const t = useT()
   const { status } = useStudio()
   const { job } = tracked
-  const est = job.expected_seconds ?? expectedSeconds(job.preset, job.width, job.height, status)
+  const est = job.expected_seconds ?? expectedSeconds(job.width, job.height, status)
   const engine = status?.engine
   const engineDown = engine ? !engine.ready : false
   // short on purpose: the composer warning and the footer already say which engine and why
@@ -414,7 +417,7 @@ export function WaitingRow({
           <ArrowUpToLine width={15} height={15} strokeWidth={1.75} aria-hidden />
         </IconButton>
       )}
-      {job.preset === 'final' && !tracked.optimistic && <LaterToggle job={job} />}
+      {!tracked.optimistic && <LaterToggle job={job} />}
       {tracked.optimistic ? (
         <span className="tile__dismiss tile__dismiss--idle qrow__x" aria-hidden>
           <Spinner size={14} />
@@ -440,7 +443,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
   const t = useT()
   const { reorderJobs, moveJobNext } = useStudio()
   const toast = useToast()
-  const { finishIn, allIn, now, paused } = useQueueSchedule()
+  const { running, finishIn, allIn, now, paused } = useQueueSchedule()
   const collapse = waiting.length > QUEUE_SHOWN + 1
   const shown = collapse && !open ? waiting.slice(0, QUEUE_SHOWN) : waiting
   const hidden = collapse ? waiting.slice(QUEUE_SHOWN) : []
@@ -592,7 +595,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
         <h3 className="queue-head__title">{t('image.jobs.queue.title')}</h3>
         <span className="queue-head__eta">
           {paused
-            ? t('image.jobs.queue.paused')
+            ? running.length ? t('image.jobs.queue.paused') : t('image.jobs.side.paused')
             : allIn != null && waiting.length > 0
               ? t('image.jobs.queue.allDoneAt', { time: clockAt(allIn, now) })
               : null}
@@ -660,7 +663,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
 }
 
 /**
- * "Render later" for a waiting Final: it then starts only when nothing else waits, on
+ * "Render later" for a waiting job: it then starts only when nothing else waits, on
  * power, after a cool-down. Pressed again, it goes back into the normal queue.
  */
 function LaterToggle({ job }: { job: Job }) {
@@ -752,7 +755,8 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
           {message}
         </p>
         <div className="tile__job-foot">
-          <button
+          {/* the server no longer renders an image a second time as a "final" (old jobs only) */}
+          {job.art !== 'verfeinern' && <button
             type="button"
             className="btn btn--secondary btn--xs"
             disabled={busy}
@@ -772,7 +776,7 @@ export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void
           >
             {busy ? <Spinner size={13} /> : <RotateCw width={13} height={13} aria-hidden />}
             {t('image.jobs.failed.retry')}
-          </button>
+          </button>}
           <button
             type="button"
             className="link-btn tile__more"

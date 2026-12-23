@@ -1,6 +1,11 @@
 # Cloudfree – Mac app
 
-A small native shell (AppKit + WKWebView) for Cloudfree Studio. It needs macOS and only talks to the Studio server on the same Mac (`localhost`). On Linux, use Studio in the browser instead.
+A small native shell (AppKit + WKWebView) for Cloudfree Studio. It only talks to the Studio server on the same Mac (`localhost`).
+
+There are two builds of it:
+
+- **From your repo** (`./mac-app/build.sh`, below): starts the server from the repo it was built in. It has no security modes.
+- **The packaged app** from the release page: contains its own Python, the server and the interface, and starts through `scripts/studio_modes.py` in one of three [security modes](../docs/MODES.md). It needs macOS 15 or later. How it is built: [docs/RELEASING.md](../docs/RELEASING.md#portable-build).
 
 ## What it does
 - **Open:** starts the server with `../start.sh` (just like the terminal) and shows `http://localhost:8790`
@@ -19,9 +24,10 @@ A small native shell (AppKit + WKWebView) for Cloudfree Studio. It needs macOS a
   writable and at least 1 GB of free disk space. Every result says "OK" or "Problem" in words. Copy Details puts
   app version, macOS, chip, port, paths (home folder as `~`), the failure, the diagnostics and the log lines on
   the clipboard for a bug report. VoiceOver announces the failure and each result.
-- **Restart after an update:** when a server the app started exits with code **75** (Settings › About & updates
-  › Restart), the app starts it again at once and reloads the page when it answers. Any other exit keeps the
-  usual behaviour (logged; the page reconnects or shows the recovery screen on the next start).
+- **Restart:** when a server the app started exits with code **75** (after an update or a restore), the app
+  starts it again at once and reloads the page when it answers. If the server ends unexpectedly, the Standard
+  mode starts it again once within five minutes. In Offline and Enterprise, code **76** (a connection to the
+  outside was found) and **77** (the check failed three times) end in a message instead.
 - **Menu bar:** an icon with the current state (ready, chat model loaded, rendering), "Unload Chat Model" and Quit.
 - Provides what a browser does on its own: file pickers, downloads (save dialog), microphone access for
   dictation, JavaScript dialogs, external links (opened in the default browser) and web notifications

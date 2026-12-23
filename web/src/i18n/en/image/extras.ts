@@ -19,7 +19,7 @@ export const extras = {
     loadFailed: 'Trash not loaded. {error}',
     emptyTitle: 'The Trash is empty',
     emptyText: 'Images you move to the Trash land here and can be restored.',
-    note: 'Images here stay in Studio’s trash folder. Cloudfree Studio never deletes anything for good; only you can, in the Finder.',
+    note: 'Images here stay in Studio’s trash folder. Studio deletes them for good only after the deadline you set under Settings. Without a deadline, only you can, in the Finder.',
     tile: '{sheet} in the Trash',
     image: 'Image',
     fileMissing: 'File missing',

@@ -1,9 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Settings, Sparkles, SquarePen, Star, Trash2, X, Zap } from 'lucide-react'
+import { CircleAlert, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
-import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, engineName, engineProblem, integer, isActive, type GalleryFilter } from '../lib/format'
+import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, integer, isActive, type GalleryFilter } from '../lib/format'
 import { SideJobs } from './Jobs'
+import { openModelsPage } from '../state/models'
+import { Workspace } from './Workspace'
 import { EngineSettings } from './EngineSettings'
 import { SecurityStatus } from './SecurityStatus'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
@@ -11,7 +13,7 @@ import { BetriebRow } from './Operations'
 import { StoryboardNav } from './BigIdeas'
 import { NachtschichtNav } from './NightShift'
 import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projects'
-import { BrandMark, ConfirmDialog, IconButton, Kbd, cx, modKey, openEngineSettings, openPalette, openSettings, usePresence, useToast } from './ui'
+import { BrandMark, ConfirmDialog, IconButton, Kbd, cx, modKey, openPalette, openSettings, usePresence, useToast } from './ui'
 import { useT } from '../i18n'
 
 export type Mode = 'chat' | 'bild'
@@ -22,6 +24,8 @@ interface Props {
   settingsOpen?: boolean
   chats: ChatsApi
   drawer: boolean
+  /** The handles on the sidebar's edge (width, hide). They belong to its landmark. */
+  edge?: React.ReactNode
   /** The phone shows the mode switch as a tab bar; the drawer leaves it out. */
   showSwitch: boolean
   /** The last mode change came from the keyboard (⌘1/⌘2): the thumb jumps instead of sliding. */
@@ -81,11 +85,16 @@ export function Sidebar(props: Props) {
       </div>
       {mode === 'chat' ? <ChatNav {...props} /> : <ImageNav {...props} />}
       <div className="sidebar__foot">
-        <SystemStatus mode={mode} />
+        <SystemStatus />
+        <Workspace />
+        <button className="sys sys--button sys--nav" onClick={openModelsPage}>
+          <FolderInput size={16} aria-hidden /><span>{tr('models.page.title')}</span>
+        </button>
         <EngineSettings />
         <BetriebRow />
         <SecurityStatus />
       </div>
+      {props.edge}
     </nav>
   )
 }
@@ -388,18 +397,13 @@ function ImageNav({
   // counts come from the server over the whole gallery (not only the loaded pages)
   const c = gallery.counts
   const counts: Record<GalleryFilter, number | null> = {
-    // drafts under their Final are no tiles in "Alle": count like the grid
-    alle: c?.gestapelt ?? c?.alle ?? status?.images_total ?? null,
-    entwurf: c?.entwurf ?? null,
-    final: c?.final ?? null,
+    alle: c?.alle ?? status?.images_total ?? null,
     favoriten: c?.favoriten ?? null,
     papierkorb: c?.papierkorb ?? null,
   }
   const icon = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
   const views: { value: GalleryFilter; label: string; icon: React.ReactNode }[] = [
     { value: 'alle', label: tr('shell.view.alle'), icon: <Images {...icon} /> },
-    { value: 'entwurf', label: tr('shell.view.entwurf'), icon: <Zap {...icon} /> },
-    { value: 'final', label: tr('shell.view.final'), icon: <Sparkles {...icon} /> },
     { value: 'favoriten', label: tr('shell.view.favoriten'), icon: <Star {...icon} /> },
     { value: 'papierkorb', label: tr('shell.view.papierkorb'), icon: <Trash2 {...icon} /> },
   ]
@@ -654,11 +658,10 @@ function copyFolder(broken: { copy?: string | null }[]): string | null {
 }
 
 /**
- * Only speaks when something is wrong: offline, connecting, or (in Image mode) the image engine not
- * ready. The engine problem is two lines at most and opens the engine popover with the full text;
- * in Chat it stays quiet, because the image engine does not block the chat.
+ * Only speaks when something is wrong with the server: offline or connecting. An image engine that is
+ * not ready says so in its own row below, and in Image mode above the prompt field.
  */
-function SystemStatus({ mode }: { mode: Mode }) {
+function SystemStatus() {
   const { connection, status, retryConnection } = useStudio()
   const tr = useT()
   if (connection === 'offline')
@@ -674,7 +677,6 @@ function SystemStatus({ mode }: { mode: Mode }) {
         </button>
       </div>
     )
-  const engine = status?.engine
   if (!status)
     return (
       <div className="sys" role="status">
@@ -684,17 +686,5 @@ function SystemStatus({ mode }: { mode: Mode }) {
         </div>
       </div>
     )
-  if (!engine || engine.ready || mode !== 'bild') return <span className="sr-only" role="status" />
-  const problem = engineProblem(engine) ?? tr('shell.sidebar.engineWaiting')
-  return (
-    <div role="status">
-      <button type="button" className="sys sys--warn sys--button" onClick={openEngineSettings} title={problem}>
-        <span className="sys__row">
-          <span className="dot dot--warn" aria-hidden />
-          <span className="sys__name">{tr('shell.sidebar.engineNotReady', { name: engineName(engine) })}</span>
-        </span>
-        <span className="sys__hint">{problem}</span>
-      </button>
-    </div>
-  )
+  return <span className="sr-only" role="status" />
 }

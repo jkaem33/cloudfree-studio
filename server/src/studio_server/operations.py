@@ -68,12 +68,20 @@ i18n.register({
         "de": "Später rechnen: startet heute Nacht ab {hour} Uhr.",
     },
     "betrieb.cooldown": {
-        "en": "Cool-down pause until {time}, then the final starts.",
-        "de": "Abkühlpause bis {time}, dann startet das Final.",
+        "en": "Cool-down pause until {time}, then the image starts.",
+        "de": "Abkühlpause bis {time}, dann startet das Bild.",
     },
     "betrieb.memory_critical": {
         "en": "Waiting for memory: memory pressure is critical. Close other apps.",
         "de": "Wartet auf Arbeitsspeicher: Der Speicherdruck ist kritisch. Schließ andere Apps.",
+    },
+    "betrieb.no_memory_critical": {
+        "en": "Not enough memory right now: memory pressure is critical. Close other apps and try again.",
+        "de": "Gerade ist zu wenig Arbeitsspeicher frei: Der Speicherdruck ist kritisch. Schließ andere Apps und versuch es noch einmal.",
+    },
+    "betrieb.no_memory_low": {
+        "en": "Not enough free memory: {free} free, {needed} needed. Close other apps and try again.",
+        "de": "Zu wenig freier Arbeitsspeicher: {free} frei, {needed} nötig. Schließ andere Apps und versuch es noch einmal.",
     },
     "betrieb.memory_low": {
         "en": "Waiting for memory: {free} free, {needed} needed. Other apps are using a lot right now.",
@@ -84,6 +92,7 @@ i18n.register({
 log = logging.getLogger("studio.operations")
 
 GB = 1024**3
+DISK_GB = 1000**3  # as the Finder and the interface count disk space
 
 CAFFEINATE = Path("/usr/bin/caffeinate")
 PMSET = Path("/usr/bin/pmset")
@@ -95,10 +104,10 @@ BATTERY_PAUSE_BELOW = 20
 BATTERY_RESUME_AT = 25
 
 # Disk space: this much must be free before a render
-DISK_MIN_FREE_BYTES = 2 * GB
+DISK_MIN_FREE_BYTES = 2 * DISK_GB
 
 # Memory guard: this much must be free before the engine starts (lab: RSS up to 8.8 GB)
-MEMORY_NEEDED_BYTES = {"entwurf": 10 * GB, "final": 11 * GB}
+MEMORY_NEEDED_BYTES = {"entwurf": 10 * GB}
 MEMORY_WAIT_MAX_SECONDS = 10 * 60
 MEMORY_POLL_SECONDS = 5.0
 
@@ -119,11 +128,11 @@ _VM_LINE_RE = re.compile(r'^"?([A-Za-z][A-Za-z \-]+?)"?:\s+(\d+)\.?\s*$')
 _SWAP_RE = re.compile(r"(total|used|free)\s*=\s*([\d.,]+)([KMG])")
 
 
-def _gb(n: float | int | None) -> str:
-    """Bytes as "7.9 GB" / "7,9 GB" (one decimal, separator of the current language)."""
+def _gb(n: float | int | None, unit: int = GB) -> str:
+    """Bytes as "7.9 GB" / "7,9 GB" (one decimal, separator of the current language). Memory is binary, disks are not."""
     if n is None:
         return "?"
-    return i18n.fmt_decimal(n / GB, 1) + " GB"
+    return i18n.fmt_decimal(n / unit, 1) + " GB"
 
 
 ENGINE_CHECK_LOCK = ".pruefung.lock"
@@ -267,7 +276,7 @@ def read_disk(path: Path) -> dict[str, Any]:
         usage = shutil.disk_usage(p)
     except OSError:
         return {"free": None, "total": None}
-    return {"free": usage.free, "total": usage.total}
+    return {"free": platform_support.disk_free(p), "total": usage.total}
 
 
 def folder_size(path: Path) -> int:
@@ -431,8 +440,7 @@ class Betrieb:
     # ---- Measure ------------------------------------------------------------
     def refresh(self) -> bool:
         """Read battery, memory and space again. True if the rules changed."""
-        before = (self.power.get("source"), self.power.get("percent"), self.paused, self._disk_low(),
-                  self.engine_check_pid() is not None)
+        before = self._rules()
         if self.power_reader:
             try:
                 self.power = self.power_reader()
@@ -449,18 +457,22 @@ class Betrieb:
             except Exception:  # noqa: BLE001
                 log.exception("Disk space not readable")
         self._update_pause()
-        after = (self.power.get("source"), self.power.get("percent"), self.paused, self._disk_low(),
-                 self.engine_check_pid() is not None)
-        return before != after
+        return before != self._rules()
+
+    def _rules(self) -> tuple[Any, ...]:
+        return (self.power.get("source"), self.power.get("percent"), self.paused, self._disk_low(),
+                self.engine_check_pid() is not None, self.memory.get("pressure"))
 
     async def run(self) -> None:
+        # what was told last, not what this read changed: a schedule that is due reads the state as well
+        told = self._rules()
         while True:
             try:
-                changed = await asyncio.to_thread(self.refresh)
+                await asyncio.to_thread(self.refresh)
             except Exception:  # noqa: BLE001
                 log.exception("Operating state not readable")
-                changed = False
-            if changed:
+            if (now := self._rules()) != told:
+                told = now
                 if self.on_change:
                     self.on_change()
                 if self.on_resume:
@@ -509,7 +521,7 @@ class Betrieb:
     def _disk_gate(self) -> tuple[str, str] | None:
         if not self._disk_low():
             return None
-        return ("platz", msg("betrieb.disk_low", free=_gb(self.disk.get("free")), needed=_gb(self.disk_min_free)))
+        return ("platz", msg("betrieb.disk_low", free=_gb(self.disk.get("free"), DISK_GB), needed=_gb(self.disk_min_free, DISK_GB)))
 
     def disk_check_now(self) -> tuple[str, str] | None:
         """Check the space right before the render (the last value may be up to 30 s old)."""
@@ -549,11 +561,12 @@ class Betrieb:
         self.last_engine_end = self.clock()
 
     # ---- Memory guard ---------------------------------------------------------------
-    def memory_gate(self, preset: str, needed: int | None = None) -> tuple[str, str] | None:
+    def memory_gate(self, preset: str, needed: int | None = None, waits: bool = True) -> tuple[str, str] | None:
         """Measure afresh: is enough memory free for the image engine?
 
         `needed` (bytes) overrides the value of the preset (an engine that knows its
-        model's size, e.g. stable-diffusion.cpp).
+        model's size, e.g. stable-diffusion.cpp). `waits`: False for a request that is refused
+        now and does not start by itself later; the text then does not promise that.
         """
         if self.memory_reader:
             try:
@@ -566,9 +579,9 @@ class Betrieb:
             need = self.memory_needed.get(preset, max(self.memory_needed.values(), default=0))
         free = self.memory.get("available")
         if self.memory.get("pressure") == "kritisch":
-            return ("speicher", msg("betrieb.memory_critical"))
+            return ("speicher", msg("betrieb.memory_critical" if waits else "betrieb.no_memory_critical"))
         if free is not None and need and free < need:
-            return ("speicher", msg("betrieb.memory_low", free=_gb(free), needed=_gb(need)))
+            return ("speicher", msg("betrieb.memory_low" if waits else "betrieb.no_memory_low", free=_gb(free), needed=_gb(need)))
         return None
 
     # ---- View -----------------------------------------------------------------------
