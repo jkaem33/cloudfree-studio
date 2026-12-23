@@ -107,7 +107,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         guard !pages.isEmpty else { return false }
         return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             var open = true
-            let finish = { @MainActor (answer: Bool) in
+            // With the type in front: Xcode 16 does not read `{ @MainActor (answer: Bool) in`
+            let finish: @MainActor (Bool) -> Void = { answer in
                 if open { open = false; done.resume(returning: answer) }
             }
             Task { @MainActor in
