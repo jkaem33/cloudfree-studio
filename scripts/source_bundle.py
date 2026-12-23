@@ -13,6 +13,7 @@ Needs git and the network. Standard library only.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import subprocess
 import sys
@@ -25,6 +26,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Not every server answers GitHub's computers (ftp.gnu.org did not on 23 December 2026).
+MIRRORS = {
+    "https://ftp.gnu.org/gnu/": ["https://ftpmirror.gnu.org/", "https://mirrors.kernel.org/gnu/"],
+    "https://www.gnupg.org/ftp/gcrypt/": ["https://mirrors.dotsrc.org/gcrypt/"],
+    "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0": [
+        "https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0"],
+    "https://repo.msys2.org/": ["https://mirror.msys2.org/"],
+}
 
 README = """Source code of the Cloudfree Studio {version} packages
 
@@ -62,22 +72,34 @@ def archives(sources: dict, lock: dict) -> list[dict]:
     return found
 
 
-def fetch(url: str, target: Path, sha256: str) -> None:
-    for attempt in range(4):
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "source-bundle"})
+def addresses(url: str) -> list[str]:
+    """The original first, then the mirrors. The SHA-256 decides, wherever a file comes from."""
+    return [url, *(mirror + url.removeprefix(start) for start, mirrors in MIRRORS.items() if url.startswith(start)
+                   for mirror in mirrors)]
+
+
+def fetch(url: str, target: Path, sha256: str) -> str | None:
+    """Loads one file. Returns what went wrong, or None."""
+    problems = []
+    for attempt in range(3):
+        if attempt:
+            time.sleep(5 * 3 ** (attempt - 1))
+        for address in addresses(url):
             digest = hashlib.sha256()
-            with urllib.request.urlopen(request, timeout=60) as answer, target.open("wb") as out:
-                while block := answer.read(1 << 20):
-                    digest.update(block)
-                    out.write(block)
-            break
-        except OSError as error:
-            if attempt == 3:
-                raise RuntimeError(f"{url}: {error}") from error
-            time.sleep(5 * 3 ** attempt)
-    if digest.hexdigest() != sha256:
-        raise RuntimeError(f"{url}: SHA-256 is {digest.hexdigest()}, expected {sha256}")
+            try:
+                request = urllib.request.Request(address, headers={"User-Agent": "source-bundle"})
+                with urllib.request.urlopen(request, timeout=20) as answer, target.open("wb") as out:
+                    while block := answer.read(1 << 20):
+                        digest.update(block)
+                        out.write(block)
+            except (OSError, http.client.HTTPException) as error:
+                problems.append(f"{address}: {error}")
+                continue
+            if digest.hexdigest() == sha256:
+                return None
+            target.unlink()
+            problems.append(f"{address}: SHA-256 is {digest.hexdigest()}, expected {sha256}")
+    return "\n  ".join(dict.fromkeys(problems))
 
 
 def pack(folder: Path, out: Path, prefix: str) -> None:
@@ -112,7 +134,10 @@ def main() -> int:
         for a in wanted:
             (folder / a["path"]).parent.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(8) as pool:
-            list(pool.map(lambda a: fetch(a["url"], folder / a["path"], a["sha256"]), wanted))
+            failed = [p for p in pool.map(lambda a: fetch(a["url"], folder / a["path"], a["sha256"]), wanted) if p]
+        if failed:
+            print("Not loaded:", *failed, sep="\n  ", file=sys.stderr)
+            return 1
         for a in wanted:
             text += f"{a['path']}\n    {a['name']}, {a['license']}\n    {a['url']}\n    sha256 {a['sha256']}\n"
             print(f"ok  {a['path']}", flush=True)

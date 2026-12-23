@@ -190,14 +190,19 @@ def test_the_source_code_belongs_to_the_locked_packages():
         archives(sources, lock)
 
 
-def test_a_changed_source_archive_is_refused(tmp_path):
+def test_a_changed_source_archive_is_refused(tmp_path, monkeypatch):
     fetch = runpy.run_path(str(ROOT / "scripts/source_bundle.py"))["fetch"]
+    monkeypatch.setitem(fetch.__globals__, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
     (tmp_path / "a").write_bytes(b"source")
     url = (tmp_path / "a").as_uri()
-    fetch(url, tmp_path / "b", "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d")
+    right = "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"
+    assert fetch(url, tmp_path / "b", right) is None
     assert (tmp_path / "b").read_bytes() == b"source"
-    with pytest.raises(RuntimeError, match="expected 0000"):
-        fetch(url, tmp_path / "c", "0" * 64)
+    assert "expected 0000" in fetch(url, tmp_path / "c", "0" * 64) and not (tmp_path / "c").exists()
+    gone = (tmp_path / "gone").as_uri()  # the server does not answer: the mirror does
+    monkeypatch.setitem(fetch.__globals__, "MIRRORS", {gone: [url]})
+    assert fetch(gone, tmp_path / "d", right) is None
+    assert (tmp_path / "d").read_bytes() == b"source"
 
 
 def test_the_system_libraries_of_the_appimage_have_a_package(tmp_path):
