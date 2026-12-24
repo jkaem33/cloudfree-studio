@@ -26,7 +26,7 @@ dependencies = [
     # Draws the pages of scanned PDFs for the text recognition (onnx_vision_worker.py); a Mac uses PDFKit
     "pypdfium2>=5.0.0; sys_platform != 'darwin'",
     "sherpa-onnx==1.13.8",
-    "sherpa-onnx-core==1.13.8",
+    "sherpa-onnx-core==2.0.4",
     "sse-starlette>=4.0.1",
     # Texts for the songs (song_worker.py); on a Mac also part of MLX
     "tokenizers>=0.22,<1",
