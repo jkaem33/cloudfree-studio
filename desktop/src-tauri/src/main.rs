@@ -4,15 +4,22 @@
 //! one that already runs, and shows http://localhost:<port> in its own window. Closing the window or
 //! Quit stops the server again, but only if the shell started it. The shell's own texts follow the
 //! Studio language (English by default, German optional). Built only in GitHub Actions.
+//!
+//! A packaged app hands over to the mode supervisor first (`modes.rs`), which starts this program again: as the window
+//! of a security mode, as one of its dialogs (`dialog.rs`) or to bring the open window to the front.
 
 // No console window next to the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod channel;
 mod diag;
+mod dialog;
 mod l10n;
 mod log;
+mod modes;
 mod paths;
 mod server;
+mod sha256;
 mod shell;
 mod status;
 mod tray;
@@ -21,14 +28,14 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use modes::{Bundle, Launch, Mode};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Webview, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use shell::{Shared, MAIN};
 
-/// Linux only: WebKitGTK has no built-in F5 (Windows' WebView2 has it). Runs in every page of the
-/// window, but uses no IPC: it only reloads the page.
-#[cfg(target_os = "linux")]
+/// WebKitGTK has no built-in F5. WebView2 has it, but not in Enterprise, where its own shortcuts are off (Ctrl+S,
+/// Ctrl+P). Runs in every page of the window, but uses no IPC: it only reloads the page.
 const F5_RELOAD: &str = "window.addEventListener('keydown', function (e) { if (e.key === 'F5' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); window.location.reload(); } }, true);";
 
 /// Commands are for the bundled page only; Studio (a remote origin for Tauri) has no IPC access by
@@ -85,6 +92,9 @@ async fn run_diagnostics(webview: Webview, state: tauri::State<'_, Arc<Shared>>)
 #[tauri::command]
 async fn copy_details(webview: Webview, state: tauri::State<'_, Arc<Shared>>) -> Result<String, String> {
     local_only(&webview)?;
+    if modes::enterprise() {
+        return Err("not allowed".to_string());
+    }
     let shared = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || diag::details(&shared))
         .await
@@ -113,7 +123,11 @@ fn on_menu(app: &AppHandle, id: &str) {
         tray::ids::ZOOM_OUT => shell::zoom(&app, Some(-0.1)),
         tray::ids::ZOOM_RESET => shell::zoom(&app, None),
         tray::ids::FULL_SCREEN => shell::toggle_full_screen(&app),
-        _ => {}
+        other => {
+            if let Some(target) = tray::switch_target(other) {
+                shell::request_switch(&app, target);
+            }
+        }
     });
 }
 
@@ -122,37 +136,45 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let home = paths::studio_home();
     let app_log = log::AppLog::new(paths::log_dir(&home));
     app_log.line(&format!(
-        "Cloudfree Studio desktop {} starting (STUDIO_HOME {}).",
+        "Cloudfree Studio desktop {} starting (STUDIO_HOME {}, mode {}).",
         env!("CARGO_PKG_VERSION"),
-        home.display()
+        home.display(),
+        modes::current().name()
     ));
 
-    let ui_file = handle.path().app_config_dir().ok().map(|dir| dir.join("state.json"));
-    let ui = ui_file.as_deref().map(paths::read_ui_state).unwrap_or_default();
+    let (ui_file, ui) = shell::load_ui(&handle);
 
-    // Language before the server answers: test switch, last seen, then the system.
-    let initial = std::env::var("CLOUDFREE_LANG")
-        .ok()
-        .and_then(|v| l10n::Lang::parse(&v))
-        .or_else(|| ui.language.as_deref().and_then(l10n::Lang::parse))
-        .unwrap_or_else(l10n::system);
-    l10n::set(initial);
+    let downloads = if modes::enterprise() {
+        home.join("Downloads") // nothing leaves the encrypted workspace
+    } else {
+        handle
+            .path()
+            .download_dir()
+            .ok()
+            .or_else(|| paths::home_dir().map(|h| h.join("Downloads")))
+            .unwrap_or_else(|| home.clone())
+    };
 
-    let downloads = handle
-        .path()
-        .download_dir()
-        .ok()
-        .or_else(|| paths::home_dir().map(|h| h.join("Downloads")))
-        .unwrap_or_else(|| home.clone());
-
+    let bundled = handle.path().resource_dir().ok().map(|dir| dir.join("Studio"));
+    let source = if modes::restricted() {
+        // Never a folder that a file in STUDIO_HOME names: only the server that came with the app.
+        paths::env_repo().or(bundled.map(paths::RepoSource::Guess))
+    } else {
+        match (paths::find_repo(&home), bundled) {
+            (Some(explicit @ paths::RepoSource::Env(_)), _) => Some(explicit),
+            (_, Some(dir)) if paths::repo_valid(&dir) => Some(paths::RepoSource::Guess(dir)),
+            (source, _) => source,
+        }
+    };
     let shared = Arc::new(Shared {
-        port: AtomicU16::new(paths::find_port(&home)),
-        repo: Mutex::new(paths::find_repo(&home)),
-        home,
+        port: AtomicU16::new(paths::find_port(&home, modes::current().port())),
+        repo: Mutex::new(source),
+        home: home.clone(),
         log: app_log,
         owned: Mutex::new(None),
         view: Mutex::new(shell::View::Starting),
         quitting: AtomicBool::new(false),
+        ending: AtomicBool::new(false),
         starting: AtomicBool::new(false),
         choosing: AtomicBool::new(false),
         ui: Mutex::new(ui.clone()),
@@ -171,7 +193,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let nav = (handle.clone(), shared.clone());
     let popup = (handle.clone(), shared.clone());
     let downloads = (handle.clone(), shared.clone());
-    #[allow(unused_mut)]
     let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Cloudfree Studio")
         .inner_size(ui.width, ui.height)
@@ -185,9 +206,29 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             NewWindowResponse::Deny
         })
         .on_download(move |_webview, event| shell::on_download(&downloads.0, &downloads.1, event));
-    #[cfg(target_os = "linux")]
-    {
+    if cfg!(target_os = "linux") || modes::enterprise() {
         builder = builder.initialization_script(F5_RELOAD);
+    }
+    if modes::restricted() {
+        builder = builder
+            .initialization_script_for_all_frames(modes::NO_PEERS)
+            .on_permission_request(|_webview, kind| shell::on_permission_request(kind))
+            .general_autofill_enabled(false)
+            .devtools(false);
+        let app_data = handle.path().app_local_data_dir()?;
+        if let Some(dir) = modes::web_data(modes::current(), &app_data, &home) {
+            builder = builder.data_directory(dir);
+        }
+        // Windows: the web view is outside the lock of the server. On Linux the whole app is inside it.
+        if cfg!(windows) {
+            builder = builder.additional_browser_args(&modes::browser_args(shared.port()));
+        }
+    }
+    if modes::enterprise() {
+        builder = builder
+            .incognito(true)
+            .initialization_script_for_all_frames(modes::enterprise_script())
+            .browser_accelerator_keys(false);
     }
     let window = builder.build()?;
     if (ui.zoom - 1.0).abs() > 0.01 {
@@ -197,6 +238,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     shell::refresh_tray(&shared);
     shell::start(&handle);
     shell::spawn_status_poller(handle.clone());
+    if modes::unified() {
+        shell::watch_mode(handle.clone());
+        if modes::enterprise() {
+            shell::watch_idle(handle.clone());
+        }
+        thread::spawn(move || match channel::input() {
+            Some(input) => channel::read_orders(input, |order| shell::obey(&handle, order)),
+            None => shell::obey(&handle, channel::Order::Orphaned),
+        });
+    }
     Ok(())
 }
 
@@ -209,6 +260,54 @@ fn main() {
         }
     }
 
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    let context: tauri::Context = tauri::generate_context!();
+    let studio = tauri::utils::platform::resource_dir(context.package_info(), &tauri::utils::Env::default())
+        .ok()
+        .map(|dir| dir.join("Studio"));
+    let bundle = studio.as_deref().map(modes::bundle).unwrap_or(Bundle::None);
+    let refuse = |key: &str, detail: String| dialog::Kind::Notice { key: key.to_string(), detail };
+
+    match modes::decide(&args, &modes::environment(), bundle) {
+        Launch::Auth => std::process::exit(3),
+        Launch::Dialog(name, details) => {
+            let Some(kind) = dialog::Kind::parse(&name, &details) else {
+                eprintln!("Unknown dialog: {name}");
+                std::process::exit(1);
+            };
+            channel::prepare();
+            dialog::run(context, kind, dialog::Reason::Asked);
+        }
+        Launch::Focus => {
+            dialog::run(context, refuse("running", String::new()), dialog::Reason::Focus);
+        }
+        Launch::Refuse(key, detail) => {
+            dialog::run(context, refuse(key, detail), dialog::Reason::Failure);
+        }
+        Launch::Supervisor => {
+            // On Linux this process becomes the supervisor, so the line after it runs only on Windows or on an error.
+            let started = studio.as_deref().map(modes::hand_over).unwrap_or_else(|| Err(String::new()));
+            if let Err(reason) = started {
+                dialog::run(context, refuse("supervisor", reason), dialog::Reason::Failure);
+            }
+        }
+        Launch::Window(mode) => {
+            if let Some(mode) = mode {
+                channel::prepare();
+                begin(mode);
+            }
+            window(context);
+        }
+    }
+}
+
+fn begin(mode: Mode) {
+    let pinned = std::env::var("STUDIO_PINNED").map(|v| v == "1").unwrap_or(false);
+    let policy = std::env::var("STUDIO_POLICY").ok();
+    modes::begin(mode, pinned, policy.as_deref());
+}
+
+fn window(context: tauri::Context) {
     let app = tauri::Builder::default()
         // must be the first plugin: a second launch only brings the existing window to the front
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -234,7 +333,7 @@ fn main() {
             }
         })
         .setup(setup)
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Cloudfree Studio");
 
     app.run(|handle, event| match event {

@@ -48,7 +48,7 @@ import subprocess
 import tempfile
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -193,22 +193,22 @@ DRAWTHINGS_LABEL = "Draw Things Engine"
 TEXT_ENCODER = "qwen_3_vl_8b_instruct_i8x.ckpt"
 AUTOENCODER = "qwen_image_2.1_vae_f16.ckpt"
 TURBO_MODEL = "qwen_image_2.1_turbo_i8x.ckpt"
-BASE_MODEL = "qwen_image_2.1_i8x.ckpt"
 
 # Expected file sizes (bytes). Smaller = incomplete (e.g. still being copied).
 MODEL_SIZES: dict[str, int] = {
     TURBO_MODEL: 7_174_447_104,
-    BASE_MODEL: 7_174_447_104,
     TEXT_ENCODER: 8_778_221_824,
     AUTOENCODER: 662_470_656,
 }
-REQUIRED_MODELS = [TURBO_MODEL, BASE_MODEL, TEXT_ENCODER, AUTOENCODER]
+REQUIRED_MODELS = [TURBO_MODEL, TEXT_ENCODER, AUTOENCODER]
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
-# Presets of the Draw Things Engine.
+# How the Draw Things Engine renders. There is one way only: Qwen Image 2.1 Turbo. The key
+# "entwurf" is the technical id in the API and in stored jobs and images, never a visible word.
+# Up to 3.0 previews there was a second one, "final" (Qwen Image 2.1, 40 steps): see `preset_id`.
 PRESETS: dict[str, dict[str, Any]] = {
     "entwurf": {
-        "label": "Entwurf",
+        "label": "Turbo",
         "model": TURBO_MODEL,
         "model_name": "Qwen Image 2.1 Turbo",
         "steps": 8,
@@ -217,17 +217,14 @@ PRESETS: dict[str, dict[str, Any]] = {
         # measured 2026-12-16, 1216x896: 40.9–47.2 s warm, 54.3 s after load
         "measured_seconds": 45.0,
     },
-    "final": {
-        "label": "Final",
-        "model": BASE_MODEL,
-        "model_name": "Qwen Image 2.1",
-        "steps": 40,
-        "shift": 1.0,
-        "resolution_dependent_shift": True,
-        # measured 2026-12-16, 1216x896: 256.9–257.7 s (sustained, fanless Air)
-        "measured_seconds": 257.0,
-    },
 }
+DEFAULT_PRESET = "entwurf"
+
+
+def preset_id(value: Any) -> str:
+    """The preset that renders now. Clients and stored jobs may still say "final"."""
+    return value if value in PRESETS else DEFAULT_PRESET
+
 
 # Size the start values were measured at
 REFERENCE_PIXELS = 1216 * 896
@@ -248,13 +245,6 @@ SIZES: dict[str, tuple[int, int]] = {
 ALLOWED_SIZES = set(SIZES.values())
 
 # ---- Image to image (lab 2026-12-16, LABOR.md b, e, f, g) ---------------------------
-# Final as a refinement of the draft: base model, draft as --image at the same
-# size. Strength 0.55 with 24 steps (the CLI renders only ~10 of them) takes ~70 s
-# instead of ~257 s; composition and lettering stay. The slider goes from 0.35 to 0.75.
-REFINE_STRENGTH = 0.55
-REFINE_STRENGTH_MIN = 0.35
-REFINE_STRENGTH_MAX = 0.75
-REFINE_STEPS = 24
 # Editing by instruction and retouching: Turbo, strength 1.0, same size (~70 s)
 EDIT_STRENGTH = 1.0
 # Own photo as the source image: strength slider (1.0 = Qwen takes the photo as a template
@@ -266,7 +256,6 @@ VORLAGE_STRENGTH_MAX = 1.0
 UPSCALERS: dict[int, str] = {2: "realesrgan_x2plus_f16.ckpt", 4: "realesrgan_x4plus_f16.ckpt"}
 # Guide values at 1216x896 for runs with an input image (measured in the lab, see LABOR.md)
 RUN_KIND_SECONDS: dict[str, float] = {
-    "final-verfeinern": 71.0,  # strength 0.55, 24 steps (measured 69.5 s)
     "entwurf-bild": 70.0,  # Turbo with an input image, strength 1.0 (measured 68.5–70.9 s)
     "hochskalieren-x2": 15.0,  # ESRGAN x2 of a finished image (measured 15.0 s)
     "hochskalieren-x4": 25.0,  # x4: not measured, estimated
@@ -299,24 +288,6 @@ CUSTOM_MODELS: list[dict[str, Any]] = [
         "objective": {"u": {"condition_scale": 1000}},
         "noise_discretization": {"rf": {"_0": {"sigma_min": 0, "sigma_max": 1, "condition_scale": 1000}}},
         "hugging_face_link": "Qwen/Qwen-Image-2.1-Turbo",
-    },
-    {
-        "name": "Qwen Image 2.1 (8-bit S)",
-        "version": "qwen_image_2.1",
-        "autoencoder": AUTOENCODER,
-        "prefix": "",
-        "modifier": "kontext",
-        "default_scale": 24,
-        "hires_fix_scale": 40,
-        "file": BASE_MODEL,
-        "upcast_attention": False,
-        "text_encoder": TEXT_ENCODER,
-        "high_precision_autoencoder": True,
-        "objective": {"u": {"condition_scale": 1000}},
-        "noise_discretization": {
-            "rf": {"_0": {"sigma_min": 0, "sigma_max": 1, "condition_scale": 1000, "shift_terminal": 0.02}}
-        },
-        "hugging_face_link": "Qwen/Qwen-Image-2.1",
     },
 ]
 
@@ -366,6 +337,8 @@ NOT_READY = f"{ENGINE_LABEL} nicht bereit – "
 class EngineError(Exception):
     """The run failed (job -> fehler)."""
 
+    code: int | None = None  # exit code, if the engine itself ended with an error
+
 
 class EngineUnavailable(EngineError):
     """Engine or models are missing (the job waits and is tried again later)."""
@@ -385,7 +358,7 @@ def preset_config(
 ) -> dict[str, Any]:
     """Complete override for `--config-json` (JSGenerationConfiguration).
 
-    `steps` overrides the step count (final as a refinement: 24). `upscaler` with
+    `steps` overrides the step count (expert settings). `upscaler` with
     `upscale_factor` adds an ESRGAN upscaler (file in the model folder).
     """
     p = PRESETS[preset]
@@ -431,13 +404,12 @@ class RunOptions:
     - `images`: paths for `--image`. The first one is the canvas if it has exactly
       the output size; more (or one in a different aspect ratio) act as references.
     - `strength`: `--strength` (only with an input image). 1.0 = edit/fill,
-      0.55 = refine, 0 = upscale only.
+      0 = upscale only.
     - `steps`: step count instead of the preset's (with strength < 1 the CLI renders
       only part of it; progress reads N from "Sampling... k / N").
     - `model`: a different model than the preset's.
     - `upscaler`/`upscale_factor`: ESRGAN; the output is then `upscale_factor` times as large.
-    - `kind`: the job's kind (`art`: text, verfeinern, bearbeiten, retusche, hochskalieren,
-      vorlage). Engines that map kinds to their own options read it (stable-diffusion.cpp);
+    - `kind`: the job's kind (`art`: text, bearbeiten, retusche, hochskalieren, vorlage). Engines that map kinds to their own options read it (stable-diffusion.cpp);
       Draw Things ignores it (it reads everything from the images and the strength).
     - `mask`: the retouch mask (white = change) next to the canvas; Draw Things ignores it
       (it reads the transparent spots of the canvas).
@@ -451,6 +423,7 @@ class RunOptions:
     upscale_factor: int = 1
     kind: str | None = None
     mask: Path | None = None
+    tuning: dict[str, Any] = field(default_factory=dict)
 
     def output_size(self, width: int, height: int) -> tuple[int, int]:
         f = self.upscale_factor if self.upscaler else 1
@@ -491,6 +464,8 @@ def build_argv(
     else:
         argv += ["--negative-prompt", ""]
     config = preset_config(preset, steps=opts.steps, upscaler=opts.upscaler, upscale_factor=opts.upscale_factor)
+    if "guidance" in opts.tuning:
+        config["guidanceScale"] = opts.tuning["guidance"]
     argv += [
         "--config-json",
         json.dumps(config, separators=(",", ":")),
@@ -798,7 +773,17 @@ def _model_problem(path: Path, expected_size: int | None) -> str | None:
     return None
 
 
-def is_degenerate(path: Path) -> bool:
+def _as_rgb(source):
+    """RGB copy of an open picture or of an image file."""
+    from PIL import Image
+
+    if isinstance(source, Image.Image):
+        return source.convert("RGB")
+    with Image.open(source) as im:
+        return im.convert("RGB")
+
+
+def is_degenerate(path) -> bool:
     """Gray noise that the engine returns for unreadable weights.
 
     Measured: mean of all channels ~126-128, spread of the coarse structure (scaled
@@ -807,15 +792,14 @@ def is_degenerate(path: Path) -> bool:
     """
     from PIL import Image, ImageStat
 
-    with Image.open(path) as im:
-        small = im.convert("RGB").resize((32, 32), Image.Resampling.BOX)
+    small = _as_rgb(path).resize((32, 32), Image.Resampling.BOX)
     stat = ImageStat.Stat(small)
     flat = max(stat.stddev) < 6.0
     mid_gray = all(abs(m - 127.5) < 14 for m in stat.mean)
     return flat and mid_gray
 
 
-def is_blank(path: Path) -> bool:
+def is_blank(path) -> bool:
     """An area without content at any brightness (black, white, dark gray …).
 
     E.g. black from NaN latents: the engine still ends with exit 0. The coarse
@@ -825,8 +809,7 @@ def is_blank(path: Path) -> bool:
     """
     from PIL import Image, ImageStat
 
-    with Image.open(path) as im:
-        rgb = im.convert("RGB")
+    rgb = _as_rgb(path)
     small = rgb.resize((32, 32), Image.Resampling.BOX)
     coarse_flat = max(ImageStat.Stat(small).stddev) < 1.5
     return coarse_flat and max(ImageStat.Stat(rgb).stddev) < 3.0
@@ -964,6 +947,9 @@ class ImageEngine:
         """RAM a run of this preset (and job kind) needs (memory gate); None = the gate's own table."""
         return None
 
+    def verify_models(self, argv: list[str], options: RunOptions) -> None:
+        """Enterprise: only approved, unchanged model files (EngineError otherwise). The other modes check nothing here."""
+
     def message_label(self) -> str:
         """Short name for messages: a subclass's own name, else "Image engine" in the UI language."""
         return msg("engine.label") if self.short_label == ENGINE_LABEL else self.short_label
@@ -982,7 +968,8 @@ class ImageEngine:
         except FileNotFoundError:
             return
         for entry in entries:
-            if entry.is_dir() and entry.name.startswith(("lauf-", "eingabe-")):
+            # tmp: folders of 3.0 builds that did not name them; they can hold a video and its voice
+            if entry.is_dir() and not entry.is_symlink() and entry.name.startswith(("lauf-", "eingabe-", "tmp")):
                 shutil.rmtree(entry, ignore_errors=True)
 
     # ---- Orphaned engine (server stopped hard) --------------------------------
@@ -1084,9 +1071,13 @@ class ImageEngine:
         """Render one image. Raises EngineError, EngineUnavailable or EngineCancelled."""
         if preset not in PRESETS:
             raise EngineError(msg("engine.unknown_quality"))
-        if (width % 64) or (height % 64):
-            raise EngineError(msg("engine.size_multiple_64"))
         opts = options or RunOptions()
+        # The engines work in steps of 64 pixels. A picture that is only enlarged may have any
+        # size (one from the image editor): its edges are repeated for the run and cut off again
+        run_w, run_h = -(-width // 64) * 64, -(-height // 64) * 64
+        padded = (run_w, run_h) != (width, height)
+        if padded and not (opts.upscaler and opts.strength == 0 and opts.images):
+            raise EngineError(msg("engine.size_multiple_64"))
         status = await asyncio.to_thread(self.check)
         hint = status.blocking(preset)
         if hint:
@@ -1108,19 +1099,24 @@ class ImageEngine:
             if negative_prompt and self.uses_negative_prompt:
                 neg_file = _private_file(workdir / "negativ.txt", negative_prompt)
             raw = workdir / "roh.png"
+            if padded:
+                canvas = workdir / "canvas.png"
+                await asyncio.to_thread(_pad_canvas, Path(opts.images[0]), canvas, run_w, run_h)
+                opts = replace(opts, images=[canvas, *opts.images[1:]])
             argv = self.build_command(
                 preset=preset,
-                width=width,
-                height=height,
+                width=run_w,
+                height=run_h,
                 seed=seed,
                 prompt_file=prompt_file,
                 negative_prompt_file=neg_file,
                 output=raw,
                 options=opts,
             )
+            await asyncio.to_thread(self.verify_models, argv, opts)
             # Upscaling without sampling: no step (progress: loading, then saving)
             steps = 0 if (opts.upscaler and opts.strength == 0) else opts.steps
-            progress = self.new_progress(preset, width, height, steps)
+            progress = self.new_progress(preset, run_w, run_h, steps)
             if on_progress:
                 on_progress(progress)
             seconds, produced = await self._run(argv, workdir, raw, progress, on_progress, cancel)
@@ -1128,7 +1124,8 @@ class ImageEngine:
                 raise EngineError(msg("engine.no_image_written"))
             final = workdir / "bild.png"
             out_w, out_h = opts.output_size(width, height)
-            await asyncio.to_thread(_finalize_png, produced, final, out_w, out_h)
+            await asyncio.to_thread(_finalize_png, produced, final, *opts.output_size(run_w, run_h),
+                                    crop=(out_w, out_h))
             ok = True
             return EngineResult(path=final, seconds=seconds, workdir=workdir, engine=self.id)
         finally:
@@ -1151,6 +1148,9 @@ class ImageEngine:
         if violation:
             # Never to the network: rather let the job fail
             raise EngineError(msg("engine.not_offline", violation=violation))
+        from . import enterprise
+        if enterprise.managed():
+            await asyncio.to_thread(enterprise.verify_engine, argv[0])
         hook_state = self._before_run()
         started = self.clock()
         try:
@@ -1209,7 +1209,9 @@ class ImageEngine:
             code = proc.returncode
             normal_exit = code == 0
             if code != 0:
-                raise EngineError(self.error_message(code, list(tail)))
+                failure = EngineError(self.error_message(code, list(tail)))
+                failure.code = code
+                raise failure
             produced = self.output_path(progress, workdir, output)
         finally:
             if proc.returncode is None:
@@ -1533,6 +1535,17 @@ class DrawThingsEngine(ImageEngine):
             options=options,
         )
 
+    def verify_models(self, argv: list[str], options: RunOptions) -> None:
+        from . import enterprise
+        names = [argv[argv.index("--model") + 1], TEXT_ENCODER, AUTOENCODER]
+        if options.upscaler:
+            names.append(options.upscaler)
+        try:
+            for name in names:
+                enterprise.verify_component(self.models_dir / name)
+        except PermissionError as exc:
+            raise EngineError(str(exc)) from exc
+
     def upscaler_problem(self, factor: int) -> str | None:
         name = UPSCALERS.get(int(factor))
         if name is None:
@@ -1550,7 +1563,7 @@ class DrawThingsEngine(ImageEngine):
         p = PRESETS[preset]
         opts = options or RunOptions()
         model = opts.model or p["model"]
-        names = {TURBO_MODEL: "Qwen Image 2.1 Turbo", BASE_MODEL: "Qwen Image 2.1"}
+        names = {TURBO_MODEL: "Qwen Image 2.1 Turbo"}
         return {
             **super().metadata(preset, options),
             "model": model,
@@ -1560,7 +1573,7 @@ class DrawThingsEngine(ImageEngine):
             "shift": p["shift"],
             "resolution_dependent_shift": p["resolution_dependent_shift"],
             "sampler": SAMPLER_NAME,
-            "guidance_scale": GUIDANCE_SCALE,
+            "guidance_scale": opts.tuning.get("guidance", GUIDANCE_SCALE),
         }
 
     # ---- Clean up after cancelling -----------------------------------------
@@ -1734,6 +1747,13 @@ def _error_message(code: int, stderr: list[str]) -> str:
     return msg("engine.error_code", code=str(code))
 
 
+def log_reason(exc: BaseException) -> str:
+    """What went wrong, for the log: never a line the engine wrote, it can quote the prompt."""
+    if isinstance(exc, EngineError):
+        return f"exit code {exc.code}" if exc.code is not None else str(exc)
+    return type(exc).__name__
+
+
 def _degenerate_message(kind: str) -> str:
     """Error text for an unusable result: "noise" (gray noise) or "blank" (single color).
 
@@ -1742,11 +1762,43 @@ def _degenerate_message(kind: str) -> str:
     return msg("engine.degenerate_noise" if kind == "noise" else "engine.degenerate_blank")
 
 
+def result_problem(source) -> str | None:
+    """"noise" or "blank" for a picture the engine returns when it cannot read the weights, else None."""
+    return "noise" if is_degenerate(source) else "blank" if is_blank(source) else None
+
+
+def check_result(result, source=None) -> None:
+    """Refuse an unusable result. A plain input (white page, black film frame) may give a plain result."""
+    kind = result_problem(result)
+    if kind and (source is None or result_problem(source) is None):
+        raise EngineError(_degenerate_message(kind))
+
+
+def _pad_canvas(source: Path, target: Path, width: int, height: int) -> None:
+    """The picture in the top left corner; its last column and row fill the rest."""
+    from PIL import Image
+
+    try:
+        with Image.open(source) as im:
+            picture = im.convert("RGB")
+    except Exception as exc:  # noqa: BLE001
+        raise EngineError(msg("engine.input_missing")) from exc
+    w, h = picture.size
+    canvas = Image.new("RGB", (width, height))
+    canvas.paste(picture, (0, 0))
+    if width > w:
+        canvas.paste(picture.crop((w - 1, 0, w, h)).resize((width - w, h)), (w, 0))
+    if height > h:
+        canvas.paste(canvas.crop((0, h - 1, width, h)).resize((width, height - h)), (0, h))
+    canvas.save(target, "PNG")
+
+
 def _finalize_png(
     raw: Path,
     final: Path,
     width: int,
     height: int,
+    crop: tuple[int, int] | None = None,
 ) -> None:
     """Check the result and store it as an RGB PNG (the engine writes alpha).
 
@@ -1765,9 +1817,9 @@ def _finalize_png(
         raise EngineError(msg("engine.result_unreadable")) from exc
     if size != (width, height):
         raise EngineError(msg("engine.wrong_size", width=str(size[0]), height=str(size[1])))
-    kind = "noise" if is_degenerate(raw) else "blank" if is_blank(raw) else None
-    if kind:
-        raise EngineError(_degenerate_message(kind))
+    check_result(raw)
+    if crop and crop != size:
+        rgb = rgb.crop((0, 0, *crop))
     tmp = final.with_name(f".{final.name}.tmp")
     with open(tmp, "wb") as f:
         rgb.save(f, "PNG")

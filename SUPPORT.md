@@ -7,6 +7,7 @@ Cloudfree Studio is a small open-source project without paid support. Help happe
 - **Installation, storage location, updating, uninstalling:** [docs/INSTALL.md](docs/INSTALL.md), including its [troubleshooting section](docs/INSTALL.md#troubleshooting).
 - **What runs on which computer:** [docs/HARDWARE.md](docs/HARDWARE.md).
 - **Using Studio:** [docs/MANUAL.md](docs/MANUAL.md).
+- **Offline and Enterprise mode:** [docs/MODES.md](docs/MODES.md).
 - **The local OpenAI-compatible API:** [docs/LOCAL-API.md](docs/LOCAL-API.md).
 - **Known problems and fixed bugs:** [open issues](https://github.com/jkaem33/cloudfree-studio/issues) and the [changelog](CHANGELOG.md).
 
@@ -32,6 +33,6 @@ Before you post diagnostics or logs, read them: they contain no chat texts or pr
 
 ## What to expect
 
-Answers come when the maintainers have time, usually within a few days. Windows and Linux have not yet been tested on real PC hardware with a graphics card (see [docs/HARDWARE.md](docs/HARDWARE.md)); reports from such computers are especially welcome.
+Answers come when the maintainers have time. Windows and Linux have not yet been tested on real PC hardware with a graphics card (see [docs/HARDWARE.md](docs/HARDWARE.md)); reports from such computers are especially welcome.
 
-Studio runs only on your computer and sends nothing anywhere, so the project cannot see your installation. Everything we know comes from what you write in the report.
+Studio sends no usage data, so the project cannot see your installation. Everything we know comes from what you write in the report.

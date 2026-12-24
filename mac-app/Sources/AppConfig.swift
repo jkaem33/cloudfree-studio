@@ -1,19 +1,61 @@
 import Foundation
+import CryptoKit
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
 
 /// Set at build time (Info.plist): where the repo lives and which port Studio runs on.
 struct AppConfig: Sendable {
+    static let enterprise = Bundle.main.object(forInfoDictionaryKey: "StudioEnterprise") as? Bool == true
+        || ProcessInfo.processInfo.environment["STUDIO_ENTERPRISE"] == "1"
+    static let unified = Bundle.main.object(forInfoDictionaryKey: "StudioModes") as? Bool == true
+    static let offline = ProcessInfo.processInfo.environment["STUDIO_MODE"] == "offline"
+    static let restricted = enterprise || offline
+    static let mode = enterprise ? "enterprise" : offline ? "offline" : "standard"
+    /// The organization requires the Enterprise mode (`force_enterprise`).
+    static let pinned = ProcessInfo.processInfo.environment["STUDIO_PINNED"] == "1"
+    /// Same file as `POLICY` in `scripts/enterprise_launcher.py`.
+    static let policyURL = URL(filePath: "/Library/Application Support/Cloudfree Studio/policy.json")
+    @MainActor static let policy = (try? JSONSerialization.jsonObject(with: Data((ProcessInfo.processInfo.environment["STUDIO_POLICY"] ?? "{}").utf8)) as? [String:Any]) ?? [:]
+    static let secret = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
+    private static let privateSession = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+
+    static func send(_ input: URLRequest) async throws -> (Data, URLResponse) {
+        guard restricted else { return try await URLSession.shared.data(for: input) }
+        guard let url = input.url, url.host == "127.0.0.1", url.scheme == "http" else { throw URLError(.badURL) }
+        let proof = url.deletingLastPathComponent().absoluteURL
+        guard let endpoint = URL(string: "/api/enterprise/proof", relativeTo: proof) else { throw URLError(.badURL) }
+        let (body, response) = try await privateSession.data(for: URLRequest(url: endpoint, timeoutInterval: input.timeoutInterval))
+        let expected = SHA256.hash(data: Data(secret.utf8)).map { String(format: "%02x", $0) }.joined()
+        guard (response as? HTTPURLResponse)?.statusCode == 200, body == Data(expected.utf8) else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        var request = input
+        request.setValue(secret, forHTTPHeaderField: "X-Studio-Session")
+        return try await privateSession.data(for: request)
+    }
+
+    var serverHost: String { Self.restricted ? "127.0.0.1" : "localhost" }
     let repo: URL
     let port: Int
 
-    var studioURL: URL { URL(string: "http://localhost:\(port)/")! }
-    var statusURL: URL { URL(string: "http://localhost:\(port)/api/status")! }
-    var unloadURL: URL { URL(string: "http://localhost:\(port)/api/llm/unload")! }
+    var studioURL: URL { URL(string: "http://\(serverHost):\(port)/")! }
+    var statusURL: URL { URL(string: "http://\(serverHost):\(port)/api/status")! }
+    var unloadURL: URL { URL(string: "http://\(serverHost):\(port)/api/llm/unload")! }
     var startScript: URL { repo.appending(path: "start.sh") }
 
-    /// STUDIO_HOME, or the folder next to the repo (`~/Projekte/studio`).
+    var hasRuntime: Bool {
+        FileManager.default.isExecutableFile(atPath: repo.appending(path: "runtime/bin/python3.13").path)
+    }
+
+    /// STUDIO_HOME, or the server's own default (`platform_support.default_home()`), wherever the repo lies.
     var studioHome: URL {
         ProcessInfo.processInfo.environment["STUDIO_HOME"].map { URL(filePath: ($0 as NSString).expandingTildeInPath) }
-            ?? repo.deletingLastPathComponent()
+            ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Projekte/studio")
     }
 
     /// The log folder of the server: `daten/logs` in existing installs (German layout), `data/logs` in new ones.
@@ -63,8 +105,12 @@ struct AppConfig: Sendable {
     static func load() -> AppConfig {
         let info = Bundle.main.infoDictionary ?? [:]
         let fallback = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Projekte/studio/website").path
-        let repoPath = (info["CloudfreeRepoPath"] as? String) ?? fallback
-        let port = Int(info["CloudfreePort"] as? String ?? "") ?? 8790
+        let embedded = Bundle.main.resourceURL?.appending(path: "Studio")
+        let bundledPath = embedded.flatMap {
+            FileManager.default.isExecutableFile(atPath: $0.appending(path: "start.sh").path) ? $0.path : nil
+        }
+        let repoPath = (info["CloudfreeRepoPath"] as? String) ?? bundledPath ?? fallback
+        let port = enterprise ? 8884 : offline ? 8886 : Int(info["CloudfreePort"] as? String ?? "") ?? 8790
         return AppConfig(repo: URL(filePath: repoPath, directoryHint: .isDirectory), port: port)
     }
 }
@@ -76,22 +122,31 @@ struct StudioStatus: Sendable {
     let model: String?
     let jobRunning: Bool
     let jobsWaiting: Int
+    /// A tool of the workspace is working (film, voice, song, picture tool). It is not in the image queue.
+    let mediaRunning: Bool
+    /// A model or engine is being downloaded or checked.
+    let downloading: Bool
     /// The Studio language setting (`language`), if the server reports one.
     let language: AppLanguage?
 
     /// Plain words if quitting would interrupt something; otherwise nil.
     @MainActor var busyDescription: String? {
         Text.busyDescription(llmState: llmState, model: model, imageRunning: jobRunning, jobsWaiting: jobsWaiting)
+            ?? (mediaRunning ? Text.mediaRunning : downloading ? Text.downloadRunning : nil)
     }
 
     @MainActor var summary: String {
-        Text.statusSummary(llmState: llmState, model: model, imageRunning: jobRunning)
+        if !jobRunning && !["generating", "loading"].contains(llmState) {
+            if mediaRunning { return Text.mediaRunning }
+            if downloading { return Text.downloadRunning }
+        }
+        return Text.statusSummary(llmState: llmState, model: model, imageRunning: jobRunning)
     }
 
     static func fetch(config: AppConfig, timeout: TimeInterval = 1.5) async -> StudioStatus? {
         var request = URLRequest(url: config.statusURL, timeoutInterval: timeout)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await AppConfig.send(request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               json["engine"] != nil // really Cloudfree Studio, not some other service on the port
@@ -100,9 +155,14 @@ struct StudioStatus: Sendable {
         let state = llm["state"] as? String ?? "unloaded"
         let model = (llm["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let queue = json["queue"] as? [String: Any] ?? [:]
+        let models = json["models"] as? [String: Any]
+        let transfers = models?["downloads"] as? [[String: Any]] ?? []
         let running = !(queue["running"] is NSNull) && queue["running"] != nil
+        let media = !(json["media_job"] is NSNull) && json["media_job"] != nil
+        let downloading = transfers.contains { ["queued","running"].contains($0["state"] as? String ?? "") }
         let waiting = (queue["waiting"] as? Int ?? 0) + (queue["later"] as? Int ?? 0)
         let language = AppLanguage.parse(json["language"] as? String)
-        return StudioStatus(llmState: state, model: model, jobRunning: running, jobsWaiting: waiting, language: language)
+        return StudioStatus(llmState: state, model: model, jobRunning: running, jobsWaiting: waiting, mediaRunning: media,
+                            downloading: downloading, language: language)
     }
 }

@@ -76,7 +76,7 @@ def _catalog(model: Path | None, upscaler: Path | None) -> catalog_mod.Catalog:
             "id": "ci-sdxs", "name": "SDXS", "role": "image", "format": "sdcpp", "backend": "sdcpp", "root": "models",
             "path": "sdcpp/ci-sdxs", "bundle": "core", "files": [file(model)], "license": lic,
             "platforms": ["linux-x64", "windows-x64"], "description": {"en": "CI", "de": "CI"},
-            "sdcpp": {"presets": {"entwurf": preset, "final": preset},
+            "sdcpp": {"presets": {"entwurf": preset},
                       "capabilities": {"img2img": True, "edit": False, "inpaint": True, "references": False}},
         })
     if upscaler is not None:

@@ -1,19 +1,19 @@
 /* Start, error and first-run page of the desktop shell. Colours from DESIGN.md (light only).
-   Contrast: ink #1c1c1e and #3a3936 on white > 10:1; control outline #7f7c74 and focus #2f6bff
+   Contrast: ink #1c1c1e and #393939 on white > 10:1; control outline #7c7c7c and focus #0c6b4a
    on white >= 3:1. No remote fonts: the system font stacks of DESIGN.md. */
 
 :root {
   color-scheme: only light;
   --paper: #ffffff;
-  --paper-inset: #f5f4f1;
-  --hairline: #e5e3dd;
-  --control-outline: #7f7c74;
+  --paper-inset: #f5f5f5;
+  --hairline: #e3e3e3;
+  --control-outline: #7c7c7c;
   --graphite: #1c1c1e;
   --graphite-hover: #2e2e31;
   --ink: #1c1c1e;
-  --ink-secondary: #3a3936;
-  --signal-blue: #2f6bff;
-  --focus: #2f6bff;
+  --ink-secondary: #393939;
+  --accent-2: #d4500c;
+  --focus: #0c6b4a;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   font-size: 15px;
   line-height: 1.5;
@@ -81,7 +81,7 @@ h1:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-
   inset: 0 auto 0 0;
   width: 40%;
   border-radius: 2px;
-  background: var(--signal-blue);
+  background: var(--accent-2);
   animation: slide 1.4s ease-in-out infinite;
 }
 
@@ -174,7 +174,7 @@ button:focus-visible,
 }
 
 /* Recovery screen: diagnostics, notes and the details fallback. The result of each check is a
-   word ("OK" / "Problem"); colour only repeats it. #8a1c12 and #1f5f2a on #f5f4f1 > 7:1. */
+   word ("OK" / "Problem"); colour only repeats it. #8a1c12 and #1f5f2a on #f5f5f5 > 7:1. */
 
 .diag-source {
   margin: 0 0 6px;

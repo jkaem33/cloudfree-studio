@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
-import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, KnowledgePassage, SamplerProfile } from '../api/types'
+import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, InterruptedEdit, KnowledgePassage, SamplerProfile } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
+import { chatDraft, forgetChatDrafts, setDraft } from '../lib/drafts'
 import { storedProjekt } from '../lib/project'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 
@@ -27,6 +28,7 @@ export interface ChatMeta {
   summary: string | null
   summary_of: { id: string; title: string } | null
   continued_in: { id: string; title: string } | null
+  interrupted_edit: InterruptedEdit | null
 }
 
 export interface Conversation {
@@ -36,12 +38,14 @@ export interface Conversation {
   error: string | null
   /** The server is still writing an answer that this client does not stream; polled until done. */
   remote: boolean
+  /** Another window deleted this chat while it was open here. */
+  deleted?: boolean
   meta: ChatMeta
 }
 
 /** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Continue". */
 export type SendMode =
-  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean }
+  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean; folders?: string[]; /** The new chat for this message exists now. */ created?: (id: string) => void }
   | { kind: 'regenerate' }
   | { kind: 'edit'; messageId: string }
   | { kind: 'continue' }
@@ -70,6 +74,8 @@ export const remoteNote = (): string => t('chat.answer.remote')
 /** Under an answer whose live text this view follows again (after a reload or a lost stream). */
 export const liveNote = (): string => t('chat.answer.live')
 export const busyNote = (): string => t('chat.answer.busy')
+/** Model name in a `loading` event; "The chat model" when the server sends none. */
+const modelOf = (data: unknown): string => (data as { model?: string } | null)?.model || t('format.loading.noName')
 
 /** Sending was refused because an answer is still being written in this chat (server 409). */
 export class BusyError extends Error {
@@ -80,6 +86,8 @@ export class BusyError extends Error {
 
 const POLL_MS = 3000
 const POLL_OFFLINE_MS = 5000
+/** Held by the one window that follows a foreign answer live, see `attachRemote`. */
+const FOLLOW_LOCK = 'studio-follow'
 const STOP_FALLBACK_MS = 4000
 /** Pauses before each attempt to resume a dropped answer stream (Mac woke up, tab came back). */
 const RESUME_DELAYS_MS = [0, 500, 1500, 3000]
@@ -130,7 +138,46 @@ function toUi(m: ChatMessage): UiMessage {
   }
 }
 
-const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, meter: null, summary: null, summary_of: null, continued_in: null })
+/** Messages as the server has them. The ones shown here keep their key: an open edit box, the selection and the place stay. */
+function fromServer(saved: ChatMessage[] | undefined, shown: UiMessage[], running = false): UiMessage[] {
+  const keys = new Map(shown.map((m) => [m.id, m.key]))
+  const messages = (saved ?? []).map(toUi).map((m) => ({ ...m, key: (m.id && keys.get(m.id)) || m.key }))
+  // An answer that failed without a word has no message of its own; its question holds the reason
+  const last = messages.at(-1)
+  if (last?.role === 'user' && last.answer_error && !running)
+    messages.push({ ...toUi({ role: 'assistant', content: '', error: last.answer_error }), key: `${last.key}:failed` })
+  return messages
+}
+
+/** The last message with an id: up to there this page knows the chat. */
+const lastKnown = (messages: ChatMessage[] | undefined) => messages?.findLast((m) => m.id)
+const lastId = (messages: ChatMessage[] | undefined) => lastKnown(messages)?.id
+
+/** Does this page show the chat as the server has it? "Continue" makes an answer longer under the same id. */
+function upToDate(saved: ChatMessage[] | undefined, shown: ChatMessage[] | undefined): boolean {
+  const [there, here] = [lastKnown(saved), lastKnown(shown)]
+  return there?.id === here?.id && (there?.role !== 'assistant' || there.content?.trim() === here?.content?.trim())
+}
+
+/** Ids for what was sent here. A failed answer exists only on this page, so places do not match:
+ *  the newest messages without an id get the newest unknown ones, role by role. */
+function withIds(shown: UiMessage[], saved: ChatMessage[]): UiMessage[] {
+  const known = new Set(shown.map((m) => m.id))
+  const unknown = saved.filter((m) => m.id && !known.has(m.id))
+  return shown
+    .toReversed()
+    .map((m) => (!m.id && unknown.at(-1)?.role === m.role ? { ...m, id: unknown.pop()!.id } : m))
+    .toReversed()
+}
+
+/** Previous answers of the question at `at` once the answers right after it make way (like the server). */
+function withVersions(messages: UiMessage[], at: number): string[] | undefined {
+  const next = messages.findIndex((m, i) => i > at && m.role === 'user')
+  const answers = messages.slice(at + 1, next < 0 ? undefined : next).map((m) => m.content).filter(Boolean)
+  return answers.length ? [...(messages[at].answer_versions ?? []), ...answers].slice(-10) : messages[at].answer_versions
+}
+
+const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, meter: null, summary: null, summary_of: null, continued_in: null, interrupted_edit: null })
 const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: false, error: null, remote: false, meta: emptyMeta() })
 
 function metaOf(chat: Chat): ChatMeta {
@@ -141,6 +188,7 @@ function metaOf(chat: Chat): ChatMeta {
     summary: chat.summary ?? null,
     summary_of: chat.summary_of ?? null,
     continued_in: chat.continued_in ?? null,
+    interrupted_edit: chat.interrupted_edit ?? null,
   }
 }
 
@@ -176,7 +224,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const [conversations, setConversations] = useState<Record<string, Conversation>>({})
   const convRef = useRef(conversations)
   convRef.current = conversations
+  const activeRef = useRef(activeId)
+  activeRef.current = activeId
   const [stream, setStream] = useState<StreamState | null>(null)
+  /** How the last answer streamed here ended; null: the server is still writing it. */
+  const [outcome, setOutcome] = useState<'done' | 'stopped' | 'failed' | null>(null)
   const [thinking, setThinkingState] = useState<boolean>(() => {
     try {
       return localStorage.getItem(THINK_KEY) === '1'
@@ -205,8 +257,12 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const stopRetry = useRef<AbortController | null>(null)
   /** Chats whose answer the server is still writing without a live stream here. */
   const remoteChats = useRef(new Set<string>())
+  /** Chats deleted in this window: its own news about them is no news. */
+  const ownDeletes = useRef(new Set<string>())
   const pollTimers = useRef<Record<string, number>>({})
-  const syncRef = useRef<(id: string, showLoading?: boolean) => Promise<void>>(async () => {})
+  const syncRef = useRef<(id: string, showLoading?: boolean, onlyNews?: boolean) => Promise<void>>(async () => {})
+  /** Answers streamed here from start to end: the status stream tells nothing new about them. */
+  const ownRuns = useRef(new Set<string>())
   const attachRef = useRef<(id: string) => Promise<void>>(async () => {})
   /** Live attachments to answers this client did not start (or whose stream it lost). */
   const attachments = useRef(new Map<string, AbortController>())
@@ -253,6 +309,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const list = await api.chats()
       list.sort((a, b) => dateValue(b.updated_at) - dateValue(a.updated_at))
       setChats(list)
+      // a chat this page knows can be newer than the list
+      forgetChatDrafts((id) => list.some((c) => c.id === id) || id in convRef.current)
       setChatsError(null)
       setChatsLoaded(true)
       return list
@@ -278,9 +336,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   /**
    * Fetch a chat from the server and show it. While the server is still writing an answer
    * (`generating`), show a pending bubble and poll until the saved answer is there.
+   * `onlyNews`: leave everything as it is unless the server has other messages than this page
+   * (a failed answer, for example, exists only here).
    */
   const syncConversation = useCallback(
-    async (id: string, showLoading = false) => {
+    async (id: string, showLoading = false, onlyNews = false) => {
       clearPoll(id)
       if (streamRef.current?.chatId === id) return // the live stream is the truth
       if (showLoading) patchConv(id, (c) => ({ ...c, loading: true, error: null }))
@@ -296,6 +356,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         patchConv(id, (c) => ({
           ...c,
           loading: false,
+          deleted: gone,
           remote: gone ? false : c.remote,
           error: c.loaded ? c.error : errorText(err),
         }))
@@ -305,7 +366,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         patchConv(id, (c) => ({ ...c, loading: false }))
         return
       }
-      const server = (chat.messages ?? []).map(toUi)
+      if (onlyNews && !chat.generating && upToDate(chat.messages, convRef.current[id]?.messages)) return
       if (chat.generating) {
         remoteChats.current.add(id)
         patchConv(id, (c) => {
@@ -315,13 +376,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           const pending: UiMessage = keep
             ? { ...keep, error: null, note: keep.note ?? remoteNote() }
             : { key: nextKey(), role: 'assistant', content: '', thinking: '', pending: true, note: remoteNote() }
-          return { messages: [...server, pending], loading: false, loaded: true, error: null, remote: true, meta: metaOf(chat) }
+          return { messages: [...fromServer(chat.messages, c.messages, true), pending], loading: false, loaded: true, error: null, remote: true, meta: metaOf(chat) }
         })
         // follow the live text instead of polling (falls back to polling if that fails)
         attachRef.current(id)
       } else {
         const wasRemote = remoteChats.current.delete(id)
-        patchConv(id, () => ({ messages: server, loading: false, loaded: true, error: null, remote: false, meta: metaOf(chat) }))
+        patchConv(id, (c) => ({ messages: fromServer(chat.messages, c.messages), loading: false, loaded: true, error: null, remote: false, meta: metaOf(chat) }))
         if (wasRemote) reloadChats()
       }
     },
@@ -334,7 +395,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
    * another tab, or once a dropped stream could not be resumed in place. The text streams into
    * the pending bubble (one write per frame); afterwards the saved chat is fetched.
    */
-  const attachRemote = useCallback(
+  const follow = useCallback(
     async (id: string) => {
       if (attachments.current.has(id) || streamRef.current?.chatId === id) return
       const ctrl = new AbortController()
@@ -371,10 +432,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 patchPending((m) => ({ ...m, note: detailText(ev.data, remoteNote()) }))
                 break
               case 'loading':
-                patchPending((m) => ({ ...m, note: t('chat.answer.loadingModel') }))
+                patchPending((m) => ({ ...m, note: t('chat.answer.loadingModel', { name: modelOf(ev.data) }) }))
                 break
               case 'werkzeug':
-                patchPending((m) => ({ ...m, note: t('chat.answer.orderingDraft') }))
+                patchPending((m) => ({ ...m, note: t('chat.answer.orderingImage') }))
                 break
               case 'thinking':
                 batcher.push('thinking', chunkText(ev.data))
@@ -413,9 +474,34 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     },
     [patchConv, schedulePoll],
   )
+  /**
+   * Only for the open chat, and in one window at a time: a browser allows six connections to the
+   * server for all windows together. With one more per window none is left, and Stop has to wait
+   * until the answer is written. The others show that an answer is coming and load it at its end.
+   */
+  const attachRemote = useCallback(
+    async (id: string) => {
+      if (attachments.current.has(id) || streamRef.current?.chatId === id) return
+      if (id !== activeRef.current) schedulePoll(id, POLL_MS)
+      else if (!navigator.locks) await follow(id)
+      else await navigator.locks.request(FOLLOW_LOCK, { ifAvailable: true }, (lock) => (lock ? follow(id) : schedulePoll(id, POLL_MS)))
+    },
+    [follow, schedulePoll],
+  )
   attachRef.current = attachRemote
 
   const loadConversation = useCallback((id: string) => syncConversation(id, true), [syncConversation])
+
+  /** Another window may have written in a chat that is loaded here. */
+  const catchUp = useCallback((id: string | null) => {
+    if (id && convRef.current[id]?.loaded && !remoteChats.current.has(id)) void syncRef.current(id, false, true)
+  }, [])
+  // opened again: the news about it may have been missed
+  useEffect(() => {
+    if (!enabled) return
+    if (activeId && remoteChats.current.has(activeId)) void syncRef.current(activeId) // from now on live
+    else catchUp(activeId)
+  }, [enabled, activeId, catchUp])
 
   // iPhone unlocked, Safari back in front, Wi-Fi back: check pending answers right away
   useEffect(() => {
@@ -423,6 +509,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     const kick = () => {
       if (document.visibilityState !== 'visible') return
       for (const id of remoteChats.current) syncRef.current(id)
+      catchUp(activeId)
     }
     document.addEventListener('visibilitychange', kick)
     window.addEventListener('online', kick)
@@ -430,7 +517,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       document.removeEventListener('visibilitychange', kick)
       window.removeEventListener('online', kick)
     }
-  }, [enabled])
+  }, [enabled, activeId, catchUp])
 
   useEffect(() => {
     const timers = pollTimers.current
@@ -469,6 +556,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
    * Send a message, or (mode) answer the last own message again ("Regenerate": the server
    * drops the answers after it), edit an own message (it changes, everything after it is
    * answered anew, no branches), or continue an answer cut at the length limit ("Continue").
+   *
+   * Rejects when the server refused it (BusyError: an answer is running; else the server's
+   * reason, for example that another window wrote on in this chat and nothing was replaced) and when a new answer for "Regenerate" or "Edit" failed. The conversation is then
+   * what it was before, and the caller keeps text and attachments. Resolves with false when
+   * nothing was sent, or when an edit was stopped before the first word.
    */
   const send = useCallback(
     async (text: string, mode: SendMode = { kind: 'message' }) => {
@@ -488,6 +580,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const pendingStream: StreamState = { chatId: id ?? '', phase: 'sending', note: withKnowledge ? KNOWLEDGE_NOTE : null, waitSeconds: null, waitAt: Date.now(), stopping: false }
       streamRef.current = pendingStream
       setStream(pendingStream)
+      setOutcome(null)
       const endStream = () => {
         if (abortRef.current === ctrl) abortRef.current = null
         if (stopRetry.current === ctrl) stopRetry.current = null
@@ -507,6 +600,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           ])
           setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true, meta: metaOf(chat) } }))
           setDraftPersona(null)
+          if (mode.kind === 'message') mode.created?.(chat.id)
           rememberActive(chat.id)
         } catch (err) {
           endStream()
@@ -519,6 +613,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         }
       }
       const chatId = id
+      /** The conversation before this request, to put back if the server refuses it. */
+      const before = convRef.current[chatId]?.messages ?? []
       const started: StreamState = { ...pendingStream, chatId, stopping: streamRef.current?.stopping ?? false }
       streamRef.current = started
       setStream(started)
@@ -531,6 +627,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         profile,
         ...(docs.length ? { documents: docs } : {}),
         ...(images.length ? { images } : {}),
+        ...(mode.kind === 'message' && withKnowledge ? { knowledge_folders: mode.folders } : {}),
       }
       /** "Continue": the answer as it was, to put back if nothing new arrives. */
       const lastNow = convRef.current[chatId]?.messages.at(-1)
@@ -548,7 +645,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           c.messages.forEach((m, i) => {
             if (m.role === 'user') last = i
           })
-          return { ...c, messages: [...c.messages.slice(0, last + 1), assistant] }
+          const kept = c.messages.slice(0, last + 1)
+          if (last >= 0) kept[last] = { ...kept[last], answer_versions: withVersions(c.messages, last) }
+          return { ...c, messages: [...kept, assistant] }
         })
       } else if (mode.kind === 'edit') {
         // the edited message changes in place; everything after it makes way for the new answer
@@ -558,9 +657,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           const edited: UiMessage = {
             ...c.messages[at],
             content,
+            answer_versions: withVersions(c.messages, at),
             edited_at: content !== c.messages[at].content ? new Date().toISOString() : c.messages[at].edited_at,
           }
-          return { ...c, messages: [...c.messages.slice(0, at), edited, assistant] }
+          return { ...c, messages: [...c.messages.slice(0, at), edited, assistant], meta: { ...c.meta, interrupted_edit: null } }
         })
       } else if (mode.kind === 'continue') {
         // the cut answer streams on in place
@@ -592,8 +692,14 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       let ended = false // a done or error event arrived
       let resync = false // ask the server what really happened once the stream is gone
       let busy = false
+      /** Refused, or failed with the old messages back in place: the caller shows the reason. */
+      let refused: Error | null = null
+      /** "Regenerate" and "Edit" without a new answer: the server put the old messages back. */
+      let putBack = false
+      const replaces = mode.kind === 'regenerate' || mode.kind === 'edit'
       const onEvent = (ev: SseEvent) => {
         if (!gate.accept(ev.id)) return
+        if (gate.run) ownRuns.current.add(gate.run)
         if (stopRetry.current === ctrl) {
           // the server has the answer registered now: the first Stop came too early
           stopRetry.current = null
@@ -630,7 +736,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             break
           }
           case 'werkzeug':
-            // Qwen writes a tool call (hidden): "Ordering a draft …" until the answer ends
+            // Qwen writes a tool call (hidden): "Ordering an image …" until the answer ends
             setStream((s) => s && { ...s, note: TOOL_NOTE })
             break
           case 'thinking':
@@ -648,6 +754,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             batcher.flush()
             endThinking()
             const info = parseDone(ev.data, streamRef.current?.stopping === true)
+            setOutcome(info.stopped ? 'stopped' : 'done')
+            putBack = replaces && !info.id
             if (mode.kind === 'continue' && !info.id && continued) {
               const before: UiMessage = continued
               patchAssistant(() => ({ ...before, pending: false }))
@@ -669,6 +777,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           case 'error':
             ended = true
             batcher.flush()
+            setOutcome('failed')
+            putBack = replaces
+            if (replaces) refused = new Error(detailText(ev.data, t('chat.answer.failed')))
             patchAssistant((m) => ({ ...m, pending: false, error: detailText(ev.data, t('chat.answer.failed')) }))
             break
         }
@@ -695,6 +806,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       /** Fall back to the server's saved state (and the remote view) for this answer. */
       const handOver = () => {
         batcher.flush()
+        setOutcome(null)
         resync = true
         remoteChats.current.add(chatId)
         patchConv(chatId, (c) => ({ ...c, remote: true }))
@@ -705,13 +817,15 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       try {
         let dropped = false
         try {
+          // newer messages this page has not seen must not disappear with the ones it replaces
+          const seen = { last_message_id: lastId(before) }
           const target =
             mode.kind === 'regenerate'
-              ? ['regenerate', {}]
+              ? ['regenerate', seen]
               : mode.kind === 'continue'
                 ? ['continue', {}]
                 : mode.kind === 'edit'
-                  ? [`messages/${encodeURIComponent(mode.messageId)}/edit`, { content, thinking, profile }]
+                  ? [`messages/${encodeURIComponent(mode.messageId)}/edit`, { content, thinking, profile, ...seen }]
                   : [
                       'messages',
                       {
@@ -720,7 +834,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                         profile,
                         ...(docs.length ? { documents: docs.map((d) => d.id) } : {}),
                         ...(images.length ? { images: images.map((im) => im.id) } : {}),
-                        ...(withKnowledge ? { wissen: true } : {}),
+                        ...(withKnowledge ? { wissen: true, folders: mode.folders } : {}),
                       },
                     ]
           await postStream(`/api/chats/${encodeURIComponent(chatId)}/${target[0]}`, target[1], onEvent, ctrl.signal)
@@ -735,17 +849,20 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         if (isAbort(err, ctrl.signal)) {
           // Stop fallback: the fetch is gone, the server may still finish and save
           resync = true
+          setOutcome('stopped')
           patchAssistant((m) => ({ ...m, pending: false, stopped: true }))
-        } else if (err instanceof ApiError && err.status === 409) {
+        } else if (err instanceof ApiError && err.code === 'busy') {
           // an answer is already running in this chat (e.g. after a dropped connection)
           busy = true
           resync = true
-          if (mode.kind === 'continue' && continued) {
-            const before: UiMessage = continued
-            patchAssistant(() => ({ ...before, pending: false }))
-          } else patchConv(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.key !== aKey && m.key !== userMsg.key) }))
+          setOutcome('failed')
+          patchConv(chatId, (c) => ({ ...c, messages: before }))
         } else if (err instanceof ApiError || err instanceof OfflineError) {
-          patchAssistant((m) => ({ ...m, pending: false, error: errorText(err) }))
+          // nothing was saved: back to what was there. Not reachable: once it is, look again
+          refused = err
+          setOutcome('failed')
+          if (err instanceof OfflineError) remoteChats.current.add(chatId)
+          patchConv(chatId, (c) => ({ ...c, messages: before }))
         } else {
           // the connection broke before the first event. The Mac keeps writing.
           handOver()
@@ -759,30 +876,43 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         remoteChats.current.add(chatId)
         patchConv(chatId, (c) => ({ ...c, remote: true }))
         syncRef.current(chatId)
+      } else if (refused || putBack) {
+        // show what the server really has, not what this page assumed
+        syncRef.current(chatId)
       } else if (ended) {
         // ids of the messages sent here (edit, "Merken") and the server's context count
         api
           .chat(chatId)
           .then((chat) => {
             if (streamRef.current?.chatId === chatId) return
+            // another window already asked the next question
+            if (chat.generating) return void syncRef.current(chatId)
             const saved = chat.messages ?? []
             patchConv(chatId, (c) => ({
               ...c,
               meta: metaOf(chat),
-              messages: c.messages.map((m, i) => (m.id || saved[i]?.role !== m.role || !saved[i]?.id ? m : { ...m, id: saved[i].id })),
+              // more than this page knew: the server put messages back that a full disk had held up
+              messages: saved.length > c.messages.length ? fromServer(saved, c.messages) : withIds(c.messages, saved),
             }))
           })
           .catch(() => {})
       }
       if (busy) throw new BusyError()
-      return true
+      if (refused) throw refused
+      return !(putBack && mode.kind === 'edit')
     },
     [activeId, thinking, profile, draftPersona, patchConv, rememberActive, reloadChats],
   )
 
   const stop = useCallback(async () => {
     const s = streamRef.current
-    if (!s) return
+    if (!s) {
+      // an answer started in another window or before a reload: the server writes it
+      if (!activeId || !remoteChats.current.has(activeId)) return
+      await api.stopChat(activeId)
+      await syncRef.current(activeId)
+      return
+    }
     const ctrl = abortRef.current
     setStream((cur) => cur && { ...cur, stopping: true })
     if (streamRef.current) streamRef.current = { ...streamRef.current, stopping: true }
@@ -801,7 +931,29 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     } catch {
       if (ctrl && abortRef.current === ctrl) ctrl.abort()
     }
-  }, [])
+  }, [activeId])
+
+  /** "Use this answer": a previous answer of an own message takes the place of the current one. */
+  const chooseVersion = useCallback(
+    async (messageId: string, index: number) => {
+      if (!activeId) return
+      try {
+        const chat = await api.chooseAnswer(activeId, messageId, index)
+        patchConv(activeId, (c) => ({ ...c, messages: fromServer(chat.messages, c.messages), meta: metaOf(chat) }))
+      } catch (err) {
+        void syncRef.current(activeId) // refused: show what the server really has
+        throw err
+      }
+    },
+    [activeId, patchConv],
+  )
+
+  /** "Discard" for an edit that broke off. */
+  const discardEdit = useCallback(async () => {
+    if (!activeId) return
+    await api.discardEdit(activeId)
+    patchConv(activeId, (c) => ({ ...c, meta: { ...c.meta, interrupted_edit: null } }))
+  }, [activeId, patchConv])
 
   /** Persona of the open chat (or of the next new chat); null = Standard. */
   const setChatPersona = useCallback(
@@ -822,6 +974,31 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     },
     [activeId, patchConv],
   )
+
+  // over the status stream: an answer started or ended in some window. `missed`: the stream was
+  // interrupted, so there may have been news
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ id?: unknown; generating?: unknown; run?: unknown; last_message_id?: unknown; missed?: unknown; deleted?: unknown }>).detail
+      if (d?.missed) return catchUp(activeId)
+      if (typeof d?.id !== 'string') return
+      if (d.deleted === true && !ownDeletes.current.has(d.id)) {
+        // the chat stays readable where it is open, and the page says why nothing can be sent
+        const id = d.id
+        setChats((list) => list.filter((c) => c.id !== id))
+        if (convRef.current[id]) patchConv(id, (c) => ({ ...c, deleted: true }))
+        return
+      }
+      if (typeof d.generating !== 'boolean') return
+      // answers this page streams or follows itself end here on their own
+      if (ownRuns.current.has(String(d.run)) || streamRef.current?.chatId === d.id || attachments.current.has(d.id)) return
+      if (remoteChats.current.has(d.id)) return d.generating ? undefined : void syncRef.current(d.id)
+      if (d.generating || (d.last_message_id ?? undefined) !== lastId(convRef.current[d.id]?.messages)) catchUp(d.id)
+      if (!d.generating) void reloadChats()
+    }
+    window.addEventListener(CHAT_EVENT, on)
+    return () => window.removeEventListener(CHAT_EVENT, on)
+  }, [activeId, catchUp, reloadChats, patchConv])
 
   // a new AI title (helper model) arrives over the status stream
   useEffect(() => {
@@ -888,6 +1065,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const created: string = newId
       setSummary(null)
       patchConv(chatId, (c) => ({ ...c, meta: { ...c.meta, continued_in: { id: created, title: newTitle } } }))
+      void syncRef.current(chatId)
       await reloadChats()
       rememberActive(created)
       return created
@@ -940,7 +1118,14 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
 
   const remove = useCallback(
     async (id: string) => {
-      await api.deleteChat(id)
+      ownDeletes.current.add(id)
+      try {
+        await api.deleteChat(id)
+      } catch (err) {
+        ownDeletes.current.delete(id)
+        throw err
+      }
+      setDraft(chatDraft(id), '')
       remoteChats.current.delete(id)
       attachments.current.get(id)?.abort()
       resumeAt.current.delete(id)
@@ -972,7 +1157,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     newChat,
     send,
     stop,
+    chooseVersion,
+    discardEdit,
     stream,
+    outcome,
     thinking,
     setThinking,
     profile,

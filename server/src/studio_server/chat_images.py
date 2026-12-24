@@ -20,7 +20,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Collection
 
 from . import image_tools, i18n
 from .i18n import msg
@@ -174,8 +174,8 @@ class ChatImageStore:
                 pass
         return found
 
-    def prune(self, now: float | None = None, max_age: float = PRUNE_AGE_SECONDS) -> int:
-        """Remove never-sent images older than `max_age`."""
+    def prune(self, now: float | None = None, max_age: float = PRUNE_AGE_SECONDS, keep: Collection[str] = ()) -> int:
+        """Remove never-sent images older than `max_age`, except `keep`."""
         now = time.time() if now is None else now
         removed = 0
         try:
@@ -184,7 +184,7 @@ class ChatImageStore:
             return 0
         for meta_path in entries:
             image_id = meta_path.stem
-            if not ID_RE.match(image_id):
+            if not ID_RE.match(image_id) or image_id in keep:
                 continue
             meta = read_json(meta_path)
             if isinstance(meta, dict) and meta.get("sent"):

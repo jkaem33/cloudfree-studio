@@ -2,9 +2,10 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Brain, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Note, Persona, SamplerProfile, SystemPrompt } from '../api/types'
+import { useUnsaved } from '../lib/unsaved'
 import { errorText } from '../state/studio'
 import { t as translate, useLang, useT, type MessageKey } from '../i18n'
-import { ErrorNote, IconButton, Segmented, Spinner, cx } from './ui'
+import { ErrorNote, IconButton, Segmented, Spinner, cx, useToastHost } from './ui'
 
 export type SettingsTab = 'personas' | 'notizen' | 'grundanweisung'
 
@@ -43,11 +44,13 @@ export function ChatSettings({
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref, open)
   const titleId = useId()
   const discardId = useId()
   const [dirty, setDirty] = useState<Record<SettingsTab, boolean>>(CLEAN)
   const [askDiscard, setAskDiscard] = useState(false)
   const anyDirty = dirty.personas || dirty.notizen || dirty.grundanweisung
+  useUnsaved(open && anyDirty)
 
   useEffect(() => {
     const d = ref.current

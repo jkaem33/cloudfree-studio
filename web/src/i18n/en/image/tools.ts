@@ -1,26 +1,11 @@
-/** Viewer tools (ViewerTools.tsx): final from a draft, download, upscale, edit with a mask, compare. */
+/** Viewer tools (ViewerTools.tsx): download, upscale, edit with a mask. */
 export const tools = {
-  final: {
-    later: '{sheet} · final saved for later',
-    queued: '{sheet} · final in the queue',
-    failed: 'The final could not start: {error}',
-    refine: 'Refine as final',
-    settings: 'Final settings',
-    howFree: 'How free?',
-    closeToDraft: 'Close to the draft',
-    free: 'Free',
-    valueClose: '{value}, close to the draft',
-    valueFree: '{value}, freer, a little grainier',
-    valueRecommended: '{value}, recommended',
-    note: 'Same composition and lettering, finer detail. {mid} is the measured middle ground; from {grainy} on it gets slightly grainy.',
-    fresh: 'Rather render from scratch ({steps}, ~{time}, a different image)',
-  },
   download: {
     label: 'Download',
     title: 'Download: with or without prompt and seed in the file',
-    withMeta: 'PNG with metadata',
+    withMeta: 'PNG with these details',
     withMetaHint: 'Prompt, seed, model',
-    withoutMeta: 'PNG without metadata',
+    withoutMeta: 'PNG without details',
     withoutMetaHint: 'for sharing',
   },
   upscale: {
@@ -54,11 +39,5 @@ export const tools = {
     cancel: 'Cancel',
     changeArea: 'Change area',
     change: 'Change',
-  },
-  compare: {
-    draft: 'Draft',
-    final: 'Final',
-    label: 'Compare: draft on the left, final on the right',
-    value: '{percent} % draft',
   },
 }

@@ -3,11 +3,13 @@ import { AtSign, Dices, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Tras
 import { api } from '../api/client'
 import type { Figur, StudioImage, TrashItem } from '../api/types'
 import { errorText, useStudio, type DraftVorlage } from '../state/studio'
-import { PRESET_LABEL, VORLAGE, chatDate, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
+import { VORLAGE, chatDate, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
-import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast } from './ui'
+import { FileField } from './FileField'
+import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
 import { imageAbilities } from '../lib/platform'
+import { useUnsaved } from '../lib/unsaved'
 
 /* ---------- search over the whole gallery (header of the Image pane) ---------- */
 
@@ -229,7 +231,7 @@ function TrashTile({ item, busy, onRestore }: { item: TrashItem; busy: boolean; 
             className="trash__when"
             title={item.trashed_at ? t('image.extras.trash.trashedAt', { date: chatDate(item.trashed_at) }) : undefined}
           >
-            {item.trashed_at ? chatDate(item.trashed_at) : PRESET_LABEL[item.preset]}
+            {item.trashed_at ? chatDate(item.trashed_at) : `${item.width} × ${item.height}`}
           </span>
         </span>
         <button type="button" className="btn btn--secondary btn--xs" onClick={onRestore} disabled={busy} data-restore={item.id}>
@@ -402,32 +404,19 @@ export function VorlageCard({
 /** The photo chip in the composer bar: opens the file picker. */
 export function PhotoChip({ onFile, disabled, on }: { onFile: (f: File) => void; disabled?: boolean; on?: boolean }) {
   const t = useT()
-  const input = useRef<HTMLInputElement>(null)
   return (
-    <>
-      <button
-        type="button"
-        className={cx('chip chip--icon', on && 'is-on')}
-        aria-label={on ? t('image.extras.photo.another') : t('image.extras.photo.own')}
-        title={t('image.extras.photo.chipTitle')}
-        disabled={disabled}
-        onClick={() => input.current?.click()}
-      >
-        <ImageUp width={15} height={15} strokeWidth={1.75} aria-hidden />
-        <span className="chip-label">{t('image.extras.photo.chip')}</span>
-      </button>
-      <input
-        ref={input}
-        type="file"
-        accept={PHOTO_ACCEPT}
-        hidden
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          e.target.value = ''
-          if (f) onFile(f)
-        }}
-      />
-    </>
+    <FileField
+      className={cx('chip chip--icon', on && 'is-on')}
+      label={t('image.extras.photo.chip')}
+      name={on ? t('image.extras.photo.another') : t('image.extras.photo.own')}
+      title={t('image.extras.photo.chipTitle')}
+      disabled={disabled}
+      accept={PHOTO_ACCEPT}
+      onFiles={([file]) => onFile(file)}
+    >
+      <ImageUp width={15} height={15} strokeWidth={1.75} aria-hidden />
+      <span className="chip-label">{t('image.extras.photo.chip')}</span>
+    </FileField>
   )
 }
 
@@ -497,13 +486,14 @@ type FigurDraft = {
 export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref, open)
   const titleId = useId()
   const { list, error, reload } = useFiguren(open)
   const [edit, setEdit] = useState<FigurDraft | null>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [askDelete, setAskDelete] = useState<string | null>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const toast = useToast()
   useEffect(() => {
     const d = ref.current
@@ -564,9 +554,10 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
     try {
       await api.deleteFigur(id)
       setAskDelete(null)
+      setDeleteError(null)
       await reload()
     } catch (err) {
-      toast(errorText(err), 'error')
+      setDeleteError(errorText(err))
     }
   }
 
@@ -604,6 +595,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
               {introAfter}
             </p>
             {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
+            {deleteError && <ErrorNote>{deleteError}</ErrorNote>}
             {list === null && !error && (
               <p className="cs-loading">
                 <Spinner size={14} /> {t('image.extras.figures.loading')}
@@ -619,7 +611,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                         busy={busy}
                         error={formError}
                         onChange={setEdit}
-                        onPhoto={() => fileRef.current?.click()}
+                        onPhoto={(file) => void photo(file)}
                         onSave={save}
                         onCancel={() => setEdit(null)}
                       />
@@ -687,7 +679,7 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                       busy={busy}
                       error={formError}
                       onChange={setEdit}
-                      onPhoto={() => fileRef.current?.click()}
+                      onPhoto={(file) => void photo(file)}
                       onSave={save}
                       onCancel={() => setEdit(null)}
                     />
@@ -707,17 +699,6 @@ export function FigurenDialog({ open, onClose }: { open: boolean; onClose: () =>
                 </button>
               </div>
             )}
-            <input
-              ref={fileRef}
-              type="file"
-              accept={PHOTO_ACCEPT}
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                e.target.value = ''
-                if (f) void photo(f)
-              }}
-            />
           </div>
         </div>
       </div>
@@ -738,11 +719,13 @@ function FigurForm({
   busy: boolean
   error: string | null
   onChange: (v: FigurDraft) => void
-  onPhoto: () => void
+  onPhoto: (file: File) => void
   onSave: () => void
   onCancel: () => void
 }) {
   const t = useT()
+  const [before] = useState(value)
+  useUnsaved(value.name !== before.name || value.beschreibung !== before.beschreibung)
   const name = value.name.trim()
   const nameOk = /^@?[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_-]{0,31}$/.test(name)
   const seedId = useId()
@@ -783,13 +766,13 @@ function FigurForm({
       }}
     >
       <div className="fig-form">
-        <button type="button" className="fig-form__photo" onClick={onPhoto} disabled={busy} aria-label={value.bild_url ? t('image.extras.form.otherPhoto') : t('image.extras.form.choosePhoto')}
-        >
+        <FileField className="fig-form__photo" label={t('image.extras.form.photo')} accept={PHOTO_ACCEPT} disabled={busy}
+          name={value.bild_url ? t('image.extras.form.otherPhoto') : t('image.extras.form.choosePhoto')} onFiles={([file]) => onPhoto(file)}>
           {value.bild_url ? <img src={value.bild_url} alt="" /> : <ImageUp width={20} height={20} strokeWidth={1.75} aria-hidden />}
           <span className="fig-form__photo-label">
             {value.bild_url ? t('image.extras.form.changePhoto') : t('image.extras.form.photo')}
           </span>
-        </button>
+        </FileField>
         <div className="fig-form__fields">
           <div className="cs-field">
             <label className="field__label" htmlFor={nameId}>

@@ -19,8 +19,18 @@ STUDIO_HOME stays `~/Projekte/studio` for compatibility with existing installs,
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import i18n
+
+i18n.register({
+    "config.models_dir": {
+        "en": "STUDIO_MODELS_DIR must be the full path of a folder, for example /Volumes/Drive/models. Now it is: {path}",
+        "de": "STUDIO_MODELS_DIR muss der vollständige Pfad eines Ordners sein, zum Beispiel /Volumes/Platte/modelle. Jetzt steht dort: {path}",
+    },
+})
 
 MODEL_NAME = "Qwen3.6 35B-A3B"
 DEFAULT_MODEL_FOLDER = "Qwen3.6-35B-A3B-4bit"
@@ -77,6 +87,24 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "model_state": ("modelle.json", "models.json"),
     # Local OpenAI-compatible API (local_api.py): on/off and the token (0600)
     "local_api": ("lokale-api.json", "local-api.json"),
+    # Saved content of the workspace, mirrored from the browser (workspace_state.py)
+    "workspace": ("arbeitsbereich.json", "workspace.json"),
+    # Unfinished layers of the image editor (layers.py)
+    "layers": ("ebenen", "layers"),
+    "schedules": ("schedules.json", "schedules.json"),
+    # Shared folders of the knowledge (the index next to it can be built again)
+    "knowledge_folders": ("wissen/ordner.json", "knowledge/ordner.json"),
+    "adapters": ("local-adapters.json", "local-adapters.json"),
+    "hub_models": ("hub-models.json", "hub-models.json"),
+    "projects_trash": ("projekte-papierkorb.json", "projects-papierkorb.json"),
+    "render_cache": ("render-cache-v1", "render-cache-v1"),
+    # Finished films that no window has received yet (films.py)
+    "films": ("finished-films", "finished-films"),
+    "heat": ("waerme.json", "waerme.json"),
+    # Drive of the own models folder (remember_models_drive)
+    "models_drive": ("models-drive.json", "models-drive.json"),
+    # Result of the last restore, shown until the person closes it (backup.py)
+    "restored": ("wiederherstellung.json", "restore.json"),
 }
 # Files and folders inside media/ (medien/)
 MEDIA_NAMES: dict[str, tuple[str, str]] = {
@@ -85,6 +113,11 @@ MEDIA_NAMES: dict[str, tuple[str, str]] = {
     "trash": ("papierkorb", "trash"),
     "work": (".arbeit", ".work"),
 }
+
+
+class ConfigError(ValueError):
+    """A setting that prevents the start. The text is one sentence for the person."""
+
 
 # server/src/studio_server/config.py -> server/
 SERVER_DIR = Path(__file__).resolve().parents[2]
@@ -136,6 +169,7 @@ class Settings:
     engine_released: bool = True
     # "legacy" (daten/, medien/, modelle/) or "en" (data/, media/, models/); see detect_layout
     layout: str = LAYOUT_LEGACY
+    models_root: Path | None = None
 
     # ---- generic path resolution ------------------------------------------------
     @property
@@ -171,7 +205,15 @@ class Settings:
 
     @property
     def models_dir(self) -> Path:
-        return self.top("models")
+        return self.models_root or self.top("models")
+
+    @property
+    def models_missing(self) -> bool:
+        """The own models folder (STUDIO_MODELS_DIR) is on a drive that is not connected now.
+
+        Asked again on every use, so Studio works on as soon as the drive is back.
+        """
+        return self.models_root is not None and _drive_missing(self.models_root, self.data_path("models_drive"))
 
     @property
     def engine_root(self) -> Path:
@@ -338,17 +380,62 @@ def default_home() -> Path:
     return _platform_home()
 
 
+def models_location(home: Path, layout: str) -> Path:
+    custom = os.environ.get("STUDIO_MODELS_DIR")
+    if not custom:
+        return top_dir(home, "models", layout)
+    root = Path(custom).expanduser()
+    if not root.is_absolute() or root.exists() and not root.is_dir():
+        from .preferences import read_language
+
+        lang = read_language(top_dir(home, "data", layout) / _pick(DATA_NAMES["settings"], layout))
+        raise ConfigError(i18n.msg("config.models_dir", lang, path=custom))
+    return root
+
+
+def _drive_missing(root: Path, record: Path) -> bool:
+    """`root` is not there, or it is only the empty folder its drive is mounted on otherwise.
+
+    Models written into such a folder would fill the internal disk and disappear from view as
+    soon as the drive is back.
+    """
+    from .platform_support import unmounted
+    from .storage import read_json
+
+    if not root.is_dir() or unmounted(root):
+        return True
+    known = read_json(record, {})
+    if not isinstance(known, dict) or known.get("path") != str(root) or not known.get("mount"):
+        return False
+    return not os.path.ismount(known["mount"])
+
+
+def remember_models_drive(settings: Settings) -> None:
+    """Note on which drive the own models folder lives while the drive is there (_drive_missing)."""
+    from .platform_support import mount_point
+    from .storage import read_json, write_json
+
+    if settings.models_root is None or settings.models_missing:
+        return
+    mount = mount_point(settings.models_root)
+    note = {"path": str(settings.models_root),
+            "mount": None if mount == mount_point(settings.home) else str(mount)}
+    if read_json(settings.data_path("models_drive")) != note:
+        write_json(settings.data_path("models_drive"), note)
+
+
 def load_settings(**overrides) -> Settings:
     home = Path(overrides.get("home") or default_home()).expanduser()
     layout = overrides.get("layout") or detect_layout(home)
     if layout not in LAYOUTS:
         raise ValueError(f"Unknown layout {layout!r} (expected legacy or en)")
-    models = home / _pick(TOP_DIRS["models"], layout)
+    models = models_location(home, layout)
     model_dir = Path(os.environ.get("STUDIO_MODEL_DIR", str(models / DEFAULT_MODEL_FOLDER))).expanduser()
     values = dict(
         home=home,
         layout=layout,
         model_dir=model_dir,
+        models_root=models if os.environ.get("STUDIO_MODELS_DIR") else None,
         **_engine_choice(home / _pick(TOP_DIRS["engine"], layout)),
         engine_models_dir=Path(
             os.environ.get("STUDIO_ENGINE_MODELS", str(models / ENGINE_MODELS_SUBDIR))
@@ -384,12 +471,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     home = default_home()
     layout = detect_layout(home)
+    try:
+        models = models_location(home, layout)
+    except ConfigError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     values = {
         "STUDIO_HOME": str(home),
         "STUDIO_LAYOUT": layout,
         "STUDIO_DATA_DIR": str(top_dir(home, "data", layout)),
         "STUDIO_MEDIA_DIR": str(top_dir(home, "media", layout)),
-        "STUDIO_MODELS_DIR": str(top_dir(home, "models", layout)),
+        "STUDIO_MODELS_DIR": str(models),
         "STUDIO_ENGINE_ROOT": str(top_dir(home, "engine", layout)),
         "STUDIO_ENGINE_LINK": engine_link_name(layout),
     }

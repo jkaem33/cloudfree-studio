@@ -29,9 +29,11 @@ export function canDictate(): boolean {
   )
 }
 
-/** Float samples (−1…1, mono) as a 16-bit PCM WAV. */
-export function encodeWav(samples: Float32Array, rate = DIKTAT_RATE): Blob {
-  const bytes = samples.length * 2
+/** Float samples (−1…1, mono or stereo) as a 16-bit PCM WAV. */
+export function encodeWav(samples: Float32Array, rate = DIKTAT_RATE, right?: Float32Array): Blob {
+  if (right && samples.length !== right.length) throw RangeError()
+  const channels = right ? [samples, right] : [samples]
+  const bytes = samples.length * 2 * channels.length
   const buf = new ArrayBuffer(44 + bytes)
   const v = new DataView(buf)
   const text = (at: number, s: string) => {
@@ -43,17 +45,18 @@ export function encodeWav(samples: Float32Array, rate = DIKTAT_RATE): Blob {
   text(12, 'fmt ')
   v.setUint32(16, 16, true) // fmt chunk size
   v.setUint16(20, 1, true) // PCM
-  v.setUint16(22, 1, true) // mono
+  v.setUint16(22, channels.length, true)
   v.setUint32(24, rate, true)
-  v.setUint32(28, rate * 2, true) // byte rate
-  v.setUint16(32, 2, true) // block align
+  v.setUint32(28, rate * 2 * channels.length, true) // byte rate
+  v.setUint16(32, 2 * channels.length, true) // block align
   v.setUint16(34, 16, true) // bits
   text(36, 'data')
   v.setUint32(40, bytes, true)
   let at = 44
-  for (let i = 0; i < samples.length; i++, at += 2) {
-    const x = Math.max(-1, Math.min(1, samples[i]))
+  for (let i = 0; i < samples.length; i++) for (const channel of channels) {
+    const x = Math.max(-1, Math.min(1, channel[i]))
     v.setInt16(at, x < 0 ? Math.round(x * 0x8000) : Math.round(x * 0x7fff), true)
+    at += 2
   }
   return new Blob([buf], { type: 'audio/wav' })
 }

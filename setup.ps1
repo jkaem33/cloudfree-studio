@@ -12,7 +12,7 @@ by sha256. Safe to run again: anything present is skipped, interrupted downloads
   .\setup.ps1 -Models ID,ID          exactly these catalog entries (see -List), plus their engines
   .\setup.ps1 -Models all            everything in the catalog that runs here
   .\setup.ps1 -NoExtras              without knowledge and upscaling
-  .\setup.ps1 -AcceptLicenses        licenses that need consent (Qwen Image) count as read and accepted
+  .\setup.ps1 -AcceptLicenses        all licenses of the chosen models count as read and accepted
   .\setup.ps1 -List                  show the catalog for this computer (* = recommended)
   .\setup.ps1 -Verify                download nothing, verify what is installed (sha256 of every file)
   .\setup.ps1 -Update                update a git install to the latest release (asks first)
@@ -58,7 +58,7 @@ Set up Cloudfree Studio on Windows (PowerShell 5.1 or later, no admin rights nee
   .\setup.ps1 -Models ID,ID          exactly these catalog entries (see -List), plus their engines
   .\setup.ps1 -Models all            everything in the catalog that runs here
   .\setup.ps1 -NoExtras              without knowledge and upscaling
-  .\setup.ps1 -AcceptLicenses        licenses that need consent (Qwen Image) count as read and accepted
+  .\setup.ps1 -AcceptLicenses        all licenses of the chosen models count as read and accepted
   .\setup.ps1 -List                  show the catalog for this computer (* = recommended)
   .\setup.ps1 -Verify                download nothing, verify what is installed (sha256 of every file)
   .\setup.ps1 -Update                update a git install to the latest release (asks first)
@@ -294,6 +294,18 @@ function Get-ReleaseVersion([string]$TagName) {
     return $null
 }
 
+function Get-UvProblem([string]$UvExe, [string]$Project) {
+    # The text of a pyproject.toml -> 'MINIMUM or later required (found VERSION)' if uv is older, else ''
+    if ($Project -notmatch '(?m)^required-version = ">=(\d+\.\d+(\.\d+)?)"') { return '' }
+    $need = $Matches[1]
+    if (($need -split '\.').Count -eq 2) { $need = "$need.0" }
+    $line = @(Get-ToolOutput $UvExe @('--version'))
+    if ($line.Count -eq 0 -or $line[0] -notmatch '^uv (\d+\.\d+\.\d+)') { return '' }
+    $have = $Matches[1]
+    if ([version]$have -lt [version]$need) { return "$need or later required (found $have)" }
+    return ''
+}
+
 function Get-HighestRelease([string[]]$Tags) {
     $best = $null
     $bestVersion = $null
@@ -372,6 +384,13 @@ function Invoke-Update {
         }
     }
 
+    # uv refuses an older version only after the checkout, and Studio would then not start
+    $uvExe = Find-Tool 'uv.exe' @((Join-Path $HOME '.local\bin\uv.exe'), (Join-Path $HOME '.cargo\bin\uv.exe'))
+    if ($uvExe) {
+        $uvProblem = Get-UvProblem $uvExe ((Invoke-Git @('show', "${target}:server/pyproject.toml")) -join "`n")
+        if ($uvProblem) { Stop-Update 7 "uv $uvProblem. Nothing was changed. Update uv first: winget upgrade --id=astral-sh.uv -e, or uv self update." }
+    }
+
     # 4. check out the release (fails without touching anything if untracked files are in the way)
     Write-Marker '::step checkout'
     $checkoutOut = @(Invoke-Git @('-c', 'advice.detachedHead=false', 'checkout', '--quiet', $target))
@@ -383,7 +402,6 @@ function Invoke-Update {
 
     # 5. dependencies and the interface, exactly as the release pins them
     $back = "To go back: .\setup.ps1 -Update -Tag $previous -Yes (or: git checkout $previous)"
-    $uvExe = Find-Tool 'uv.exe' @((Join-Path $HOME '.local\bin\uv.exe'), (Join-Path $HOME '.cargo\bin\uv.exe'))
     $npmExe = Find-Tool 'npm.cmd' @((Join-EnvPath 'ProgramFiles' 'nodejs\npm.cmd'))
     Write-Marker '::step python'
     if (-not $uvExe) { Stop-Update 7 "uv is missing. $back" }
@@ -444,9 +462,11 @@ if ($build -lt 19045) {
     Write-Note 'Windows 10 before 22H2 (build 19045) has not been tested. Windows Update brings it to 22H2.'
 }
 if ($archKey -eq 'arm64') {
-    Write-Note 'Windows on arm64: chat and knowledge run on the processor (llama.cpp). Images need an x64 PC in this version.'
+    Write-Note 'Windows on arm64: chat, knowledge and dictation run on the processor. Images and video need an x64 PC in this version.'
 }
-Write-Note 'Dictation needs a Mac with Apple silicon in this version; everything else works on Windows (see docs\HARDWARE.md).'
+else {
+    Write-Note 'Video and guided pictures are not yet tested on a real PC (see docs\HARDWARE.md).'
+}
 
 $ramGB = 0
 try {
@@ -509,7 +529,11 @@ if ($uv) {
     $uvVersion = @(Get-ToolOutput $uv @('--version'))
     $uvText = 'uv'
     if ($uvVersion.Count -gt 0) { $uvText = $uvVersion[0] }
-    Write-Ok $uvText
+    $uvProblem = Get-UvProblem $uv ([IO.File]::ReadAllText((Join-Path $Repo 'server\pyproject.toml')))
+    if ($uvProblem) {
+        Write-Fail "uv ${uvProblem}: winget upgrade --id=astral-sh.uv -e, or uv self update"
+        $missing = $true
+    } else { Write-Ok $uvText }
     if (-not (Get-Command -Name 'uv.exe' -CommandType Application -ErrorAction SilentlyContinue)) {
         Write-Note "uv is not on PATH yet (found $uv). Open a new PowerShell window later so that start.ps1 finds it."
     }

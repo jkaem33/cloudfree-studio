@@ -17,13 +17,33 @@ export const common = {
     search: 'Search',
     undo: 'Undo',
   },
+  /** The file field (FileField.tsx): instead of the browser's own words, which follow the system language. */
+  file: {
+    choose: 'Choose file',
+    chooseMany: 'Choose files',
+    drop: 'or drop it here',
+    dropMany: 'or drop them here',
+    remove: 'Remove {name}',
+    wrong: '“{name}” does not fit here. Choose another type of file.',
+  },
+  /** An error while drawing the page (Crash.tsx). */
+  crash: {
+    title: 'This page stopped because of an error',
+    text: 'What you saved is still on this computer, and a running answer or image goes on. Reload the page. If that does not help, open the settings: from there you can go to another chat or make a backup.',
+    reload: 'Reload',
+    settings: 'Open settings',
+    details: 'Details for a bug report',
+    tool: '{name} stopped because of an error',
+    toolText: 'The other tools go on, and what is open there stays. Start this tool again: saved text comes back, anything else that was open in it does not.',
+    again: 'Start again',
+  },
   state: {
     copied: 'Copied',
     loading: 'Loading …',
     saved: 'Saved',
   },
   error: {
-    offline: 'Cannot reach the Cloudfree Studio server. Is ./start.sh running on this computer?',
+    offline: 'Studio is not running at the moment. Quit the app and open it again, or run ./start.sh if you use the terminal.',
     localOnly: 'Cloudfree Studio can only be reached on this computer, at localhost.',
     notFound: 'Not found.',
     internal: 'Cloudfree Studio ran into an internal error. Try again; details are under Operations › Recent errors.',

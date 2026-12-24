@@ -38,10 +38,18 @@ import json
 from typing import Iterable
 from urllib.parse import urlsplit
 
-from . import i18n
+from . import enterprise, i18n
 from .i18n import msg
 
 i18n.register({
+    "security.enterprise": {
+        "en": "This is not available in the Enterprise mode or not allowed by its policy.",
+        "de": "Das gibt es im Modus Enterprise nicht, oder seine Richtlinie erlaubt es nicht.",
+    },
+    "security.offline": {
+        "en": "This is not available in the Offline mode. You can change the mode under Settings › Security & privacy.",
+        "de": "Das gibt es im Modus Offline nicht. Den Modus wechselst du unter Einstellungen › Sicherheit & Datenschutz.",
+    },
     "security.bind_not_allowed": {
         "en": "STUDIO_HOST={host} is not allowed. Cloudfree Studio runs only on this computer (127.0.0.1 or ::1).",
         "de": "STUDIO_HOST={host} ist nicht erlaubt. Cloudfree Studio läuft nur auf diesem Computer (127.0.0.1 oder ::1).",
@@ -242,6 +250,19 @@ class LocalOnlyMiddleware:
         if not host_allowed(headers.get("host"), port):
             return await _reject(send, 421, msg("security.wrong_host", port=port), path, "wrong_host")
 
+        # A route also matches before a line break at the end, a comparison with the path does not.
+        if any(ord(c) < 32 or ord(c) == 127 for c in path):
+            return await _reject(send, 400, msg("security.bad_request"), "/", "bad_path")
+
+        if enterprise.enabled():
+            if path == "/api/enterprise/proof" and method == "GET":
+                await send({"type": "http.response.start", "status": 200,
+                            "headers": _with_security_headers([(b"cache-control", b"no-store")])})
+                return await send({"type": "http.response.body", "body": enterprise.proof().encode()})
+            if not enterprise.authorized(headers) or enterprise.blocked(method, path):
+                enterprise.audit("access_denied")
+                return await _reject(send, 403, msg(enterprise.denied()), path, "enterprise")
+
         site = headers.get("sec-fetch-site")
         if is_api_path(path) and (
             method == "OPTIONS"
@@ -264,7 +285,9 @@ class LocalOnlyMiddleware:
                 return await _reject(send, 403, msg("security.foreign_origin"), path)
 
             # Limit the size before FastAPI reads the body.
-            limit = body_limit(path)
+            empty = method == "DELETE" and (path.startswith("/api/workspace/adapter/")
+                                                 or path == "/api/workspace/transform/cache")
+            limit = 0 if empty else body_limit(path)
             length = headers.get("content-length")
             if length is not None:
                 try:
@@ -274,6 +297,8 @@ class LocalOnlyMiddleware:
                 if declared > limit:
                     return await _reject(send, 413, msg("security.too_large"), path, "too_large")
             else:
+                if limit and path.startswith(("/api/workspace/adapter", "/api/workspace/transform", "/api/models/import/")):
+                    return await _reject(send, 411, msg("security.bad_request"), path)
                 # without Content-Length (chunked): count along and buffer within the limit
                 body = await _read_limited(receive, limit)
                 if body is None:
@@ -283,6 +308,9 @@ class LocalOnlyMiddleware:
         async def send_secure(message):
             if message["type"] == "http.response.start":
                 message = {**message, "headers": _with_security_headers(message.get("headers", []))}
+                if enterprise.enabled():
+                    message["headers"] = [(k,v) for k,v in message["headers"] if k.lower()!=b"cache-control"]
+                    message["headers"].append((b"cache-control", b"no-store"))
             await send(message)
 
         return await self.app(scope, receive, send_secure)

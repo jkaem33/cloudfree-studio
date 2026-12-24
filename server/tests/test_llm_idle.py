@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -167,7 +168,7 @@ async def test_race_chat_starts_right_after_timer_fired(tmp_path):
     assistant = Assistant(llm=svc, workbench=wb, chats=ChatStore(tmp_path / "c", tmp_path / "t"))
     await svc.ensure_loaded()
     svc._fire()  # the clock runs out: workbench taken at once
-    assert wb.state == "text" and wb.holder.label == "Qwen wird entladen."
+    assert wb.state == "text" and wb.holder.label == "Das Chatmodell wird entladen."
     run = assistant.start_prompt_helper("Ein Fuchs")  # at the same moment
     events = await drain(run)
     kinds = [e for e, _ in events]
@@ -379,7 +380,7 @@ def test_api_manual_unload_while_generating_is_409(client, fake_llm):
     wait_for(lambda: llm_status(client)["state"] == "generating")
     r = client.post("/api/llm/unload")
     assert r.status_code == 409
-    assert r.json() == {"detail": "Qwen ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist."}
+    assert r.json() == {"detail": "Das Chatmodell ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist."}
     t.join(10)
     assert result["events"][-1][0] == "done"
     assert llm_status(client)["state"] == "ready"
@@ -447,3 +448,30 @@ def test_api_unload_needs_same_origin(client):
     assert client.post("/api/llm/unload", headers={"Origin": "http://evil.example"}).status_code == 403
     assert client.post("/api/llm/unload", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert client.post("/api/llm/unload", headers={"Origin": "http://localhost:8790"}).status_code == 200
+
+@pytest.mark.anyio
+async def test_a_running_pause_gets_shorter_when_memory_runs_low_or_the_power_goes():
+    svc, _, _, snapshots = make_service(idle=30)
+    svc.resources = SimpleNamespace(on_battery=False, memory={"pressure": "normal"})
+    await svc.ensure_loaded()
+
+    def left():
+        return (parse_iso(svc.status()["unload_at"])-datetime.now(timezone.utc)).total_seconds()
+    assert left() > 1700
+    svc.resources.on_battery = True
+    svc.resources_changed()
+    assert 170 < left() < 181 and snapshots[-1]["unload_at"] == svc.status()["unload_at"]
+    svc.resources.memory["pressure"] = "kritisch"
+    svc.resources_changed()
+    assert 20 < left() < 31
+    # Never longer again: the rest of the pause stays short
+    svc.resources = SimpleNamespace(on_battery=False, memory={"pressure": "normal"})
+    svc.resources_changed()
+    assert left() < 31
+    # Measured from the last use: a pause that already took that long ends now
+    svc._idle_since -= 60
+    svc.resources.memory["pressure"] = "kritisch"
+    svc.resources_changed()
+    await until(lambda: svc.state == "unloaded")
+    svc.resources_changed()  # nothing runs any more
+    svc.shutdown()

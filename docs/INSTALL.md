@@ -1,64 +1,103 @@
 # Installation
 
-This guide sets up Cloudfree Studio on a Mac, on Windows or on Linux.
+You can install Cloudfree Studio in two ways:
 
-**One line** (installs uv if missing, gets the latest release into the data folder and installs the runtime; you then pick the models in the app):
+| | Ready-made app | From source |
+|---|---|---|
+| For | everyone who wants to use Studio | people who want to change the code, use a browser, or update with one command |
+| You need | nothing else | git, uv, Node.js; on a Mac also the Command Line Tools |
+| Mac | [Mac app](#mac-app) from version 3.0 on | [setup](#from-source) |
+| Windows, Linux | [desktop app](#desktop-app-windows-and-linux) from version 3.0 on | [setup](#from-source) |
+| Security modes Offline and Enterprise | yes | no |
+| Updates | download the new file | `setup.sh --update` or the button in Settings |
+
+Models and engines are always a separate download that you start yourself. What runs on which computer is in [HARDWARE.md](HARDWARE.md).
+
+To let an AI coding agent do the source installation for you, give it the repository and point it at [AGENTS.md](../AGENTS.md).
+
+## Mac app
+
+**You need** a Mac with Apple silicon (M1 or later) and macOS 15 or later. The app brings its own Python and everything else except models.
+
+1. Download `Cloudfree-<version>-macOS-arm64.zip` and `SHA256SUMS.txt` from the [release page](https://github.com/jkaem33/cloudfree-studio/releases).
+2. Compare the checksum: `shasum -a 256 Cloudfree-*-macOS-arm64.zip` must print the value from `SHA256SUMS.txt`.
+3. Unpack the zip and move **Cloudfree** to your Applications folder.
+4. Open it. macOS refuses the first time, because the app is not notarized by Apple. Go to **System Settings › Privacy & Security**, scroll down and click **Open Anyway**.
+5. The welcome screen offers sets of models for your Mac. See [First start](#first-start).
+
+Your chats, images and models are in `~/Projekte/studio`. A source installation on the same Mac uses the same folder, so both show the same data. Only one of them can run at a time. The app does not start while another Studio uses the same folder or port 8790, and says so; quit that one first.
+
+The app has three security modes: Standard, Offline and Enterprise. [MODES.md](MODES.md) explains them.
+
+**To try the app without touching your data,** quit every other Studio and start it from Terminal with a folder of its own:
+
+```bash
+STUDIO_HOME="$HOME/StudioTrial" /Applications/Cloudfree.app/Contents/MacOS/Cloudfree
+```
+
+This separates chats, images, settings and models. It does not separate the chosen security mode and the Enterprise volume; they stay in `~/Library/Application Support/Cloudfree Studio Enterprise`. If you open the app from the Finder, it uses the normal folder again, because the Finder does not pass on variables from Terminal.
+
+## Desktop app (Windows and Linux)
+
+A window around Studio with a tray icon. The installers contain the server, Python and the interface; you need neither the repository nor `setup`.
+
+**You need** an x64 computer. There are no installers for arm64.
+
+Download the file for your system and `SHA256SUMS.txt` from the [release page](https://github.com/jkaem33/cloudfree-studio/releases). The file names follow this pattern:
+
+| System | File | Install |
+|---|---|---|
+| Windows | `Cloudfree-Studio_<version>_x64-setup.exe` | for your user account, no admin rights; without the Enterprise mode |
+| Windows | `Cloudfree-Studio_<version>_x64_en-US.msi` | for all users (needs admin rights); needed for the Enterprise mode |
+| Linux | `Cloudfree-Studio_<version>_amd64.AppImage` | `chmod +x` the file, then start it |
+| Linux (Debian, Ubuntu) | `Cloudfree-Studio_<version>_amd64.deb` | `sudo apt install ./Cloudfree-Studio_<version>_amd64.deb` |
+
+Check a download against `SHA256SUMS.txt` (Windows: `Get-FileHash <file>`; Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`).
+
+**The installers are not code-signed.**
+- **Windows:** SmartScreen shows "Windows protected your PC" for a new, unsigned download. Click "More info", then "Run anyway". The app needs Microsoft's WebView2 runtime, which is part of Windows 11 and current Windows 10; where it is missing, the installer downloads it from Microsoft once (this needs the network during installation).
+- **Linux:** the packages are built on Ubuntu 22.04 and need glibc 2.35 or newer and WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 36 or newer). The .deb depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0` and `libayatana-appindicator3-1`; without the appindicator library the app runs without a tray icon.
+
+Compare the checksum first (Windows: `Get-FileHash <file>`; Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`).
+
+Nobody has tested the desktop app on a real PC yet. GitHub Actions builds the installers and runs the tests. If the app does not start, install from source and use a browser. Details: [desktop/README.md](../desktop/README.md).
+
+## From source
+
+**One line.** It installs uv if it is missing, gets the latest release and installs the runtime. You then choose the models in the app.
+
+Mac and Linux:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh
 ```
 
+Windows (PowerShell):
+
 ```powershell
 irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1 | iex
 ```
 
-The first is for Mac and Linux, the second for Windows PowerShell. Read a script before you pipe it into a shell: [install.sh](../install.sh), [install.ps1](../install.ps1). Node.js 20 or later must be installed first (and on a Mac the Xcode Command Line Tools).
+Read a script before you run it like this: [install.sh](../install.sh), [install.ps1](../install.ps1). [Node.js](#2-install-the-tools) must already be there, and on a Mac the Command Line Tools.
 
-**Or step by step**, after cloning:
+The program goes to `STUDIO_HOME/website` (Mac `~/Projekte/studio/website`, Windows `%LOCALAPPDATA%\CloudfreeStudio\website`, Linux `~/.local/share/cloudfree-studio/website`). Options for setup go after `sh -s --`, for example `| sh -s -- --models recommended`. On Windows: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1))) -Models recommended`.
 
-It installs into `STUDIO_HOME/website` (Mac `~/Projekte/studio/website`, Windows `%LOCALAPPDATA%\CloudfreeStudio\website`, Linux `~/.local/share/cloudfree-studio/website`), where the Mac app and the desktop app look for it. Options for setup go after `sh -s --` (for example `| sh -s -- --models recommended`) or, on Windows, `& ([scriptblock]::Create((irm …/install.ps1))) -Models recommended`. Running it again updates a git install to the latest release; `./setup.sh --update` / `.\setup.ps1 -Update` does the same without the installer (see [Updating](#updating)).
-
-The same with a clone of your own:
-
-**Mac and Linux** (Terminal):
-
-```bash
-git clone https://github.com/jkaem33/cloudfree-studio.git && cd cloudfree-studio && ./setup.sh && ./start.sh
-```
-
-**Windows** (PowerShell, no admin rights needed):
-
-```powershell
-git clone https://github.com/jkaem33/cloudfree-studio.git; cd cloudfree-studio; powershell -ExecutionPolicy Bypass -File .\setup.ps1; powershell -ExecutionPolicy Bypass -File .\start.ps1
-```
-
-Then open `http://localhost:8790`. The rest of this page explains what these commands do, the options, the desktop app for Windows and Linux, and what to do when something goes wrong. You need a network connection only for setup and for model downloads you start in the app; afterwards Studio runs offline.
-
-To let an AI coding agent (Claude Code, Codex, Cursor …) do all of this for you, give it the repository and point it at [AGENTS.md](../AGENTS.md).
-
-Which features run on which computer, and which graphics cards are used how: **[HARDWARE.md](HARDWARE.md)**.
+Or go step by step:
 
 ## 1. Check the requirements
 
-**Mac (supported, tested on a real Mac):**
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| System | macOS 15 or later | Windows 10 22H2 or Windows 11, 64-bit | for images: Ubuntu 24.04, Debian 13, Fedora 40 or newer |
+| Processor | Apple silicon | x64; arm64 without images | x64; arm64 without images |
+| Memory | 32 GB for the full set; 8–24 GB with smaller models | 8 GB for a small chat model, better 16 GB or more | as Windows |
+| Graphics card | built in | NVIDIA, AMD or Intel makes it fast; it also works without | the same, plus the Vulkan loader (`libvulkan1` / `vulkan-loader`) |
+| Free disk space | about 60 GB for the full set, a few GB for a small one | about 20 GB with images, a few GB without | as Windows |
 
-- A Mac with **Apple silicon** (M1 or later) and **macOS 14** or later. Intel Macs are not supported.
-- **Memory:** 32 GB for the full setup (chat with Qwen3.6 35B-A3B and images with Qwen Image 2.1; Studio never keeps both loaded at once). With 8–24 GB, setup and the app pick smaller chat models; the image model needs ~17 GB while rendering, so the app only recommends it when it fits.
-- **Disk space:** ~60 GB free for the full setup on the drive that holds `STUDIO_HOME` (see step 4). A minimal setup needs a few GB.
-
-**Windows (new in 2.0, not yet tested on real PC hardware):**
-
-- **Windows 10** (22H2, build 19045) or **Windows 11**, 64-bit. x64 PCs get chat, images, upscaling and knowledge; arm64 PCs get chat and knowledge on the processor.
-- **Memory:** 16 GB or more is a good start; 8 GB runs a small chat model. A graphics card from NVIDIA, AMD or Intel makes images and larger chat models fast; without one, everything runs on the processor (slow for images).
-- **Disk space:** ~20 GB for the recommended set on a PC with a graphics card, a few GB for a minimal setup.
-
-**Linux (new in 2.0 for images and knowledge, not yet tested on real PC hardware):**
-
-- x64 with an NVIDIA, AMD or Intel graphics card, or only the processor. arm64 gets chat and knowledge on the processor.
-- For images: Ubuntu 24.04, Debian 13, Fedora 40 or newer (the official stable-diffusion.cpp builds need a recent glibc), and the Vulkan loader (`libvulkan1` / `vulkan-loader`) for graphics cards.
-- Memory and disk space as on Windows.
-
-**Dictation** (Whisper) and the **helper model** need a Mac with Apple silicon in this version. Details and the reasons: [HARDWARE.md](HARDWARE.md).
+- **Tested on real hardware:** a MacBook Air M5 with 32 GB. Windows and Linux are tested only in GitHub Actions, without a graphics card.
+- **macOS 14:** setup accepts it, but one Python package (OpenCV) has no ready-made file for macOS 14, so your Mac would have to compile it. We have not tried that.
+- Intel Macs and 32-bit Windows are not supported.
+- Video and guided pictures need a Mac with Apple silicon or an x64 PC. On a PC, these two, dictation, chat titles and image descriptions are not yet tested on real hardware. The full list is in [HARDWARE.md](HARDWARE.md#features-per-system).
 
 ## 2. Install the tools
 
@@ -97,49 +136,52 @@ git clone https://github.com/jkaem33/cloudfree-studio.git
 cd cloudfree-studio
 ```
 
+This gives you the development state. For the latest release, run `git checkout` with its tag, for example `git checkout v3.0.0`. Only an install on a release tag can update itself.
+
 ## 4. Choose a storage location (optional)
 
-Models, engines, chats and images live **outside** the repo in `STUDIO_HOME`. The default depends on the system:
+Models, engines, chats and images live **outside** the repo in `STUDIO_HOME`:
 
 | System | Default `STUDIO_HOME` |
 |---|---|
 | macOS | `~/Projekte/studio` |
-| Windows | `%LOCALAPPDATA%\CloudfreeStudio` (for example `C:\Users\you\AppData\Local\CloudfreeStudio`) |
-| Linux | `~/Projekte/studio` if an install from version 1.0 is already there, otherwise `~/.local/share/cloudfree-studio` (or `$XDG_DATA_HOME/cloudfree-studio`) |
+| Windows | `%LOCALAPPDATA%\CloudfreeStudio` |
+| Linux | `~/.local/share/cloudfree-studio` (or `$XDG_DATA_HOME/cloudfree-studio`); `~/Projekte/studio` if an install from version 1.0 is there |
 
-To use another place (an external SSD, a second drive), set the variable **before** setup and keep it for every start.
+To use another place, set the variable **before** setup and keep it for every start.
 
-Mac (zsh) and Linux (bash: `~/.bashrc` instead of `~/.zprofile`):
+Mac (Linux with bash: `~/.bashrc` instead of `~/.zprofile`):
 
 ```bash
 echo 'export STUDIO_HOME="$HOME/CloudfreeStudio"' >> ~/.zprofile
 source ~/.zprofile
 ```
 
-Windows (for your user account, then open a new PowerShell window):
+Windows (then open a new PowerShell window):
 
 ```powershell
 [Environment]::SetEnvironmentVariable('STUDIO_HOME', 'D:\CloudfreeStudio', 'User')
 ```
 
-On Windows, keep the path short: many Windows programs stop at 260 characters per path, and model files have long names. `setup.ps1` warns above 100 characters.
+On Windows, keep the path short: many programs stop at 260 characters per path. `setup.ps1` warns above 100 characters.
 
-The Mac app does not read this variable from your shell. With a custom `STUDIO_HOME` on a Mac, start Studio with `./start.sh`, or keep the default location. The desktop app for Windows and Linux reads `STUDIO_HOME` from the environment.
+An app that you open from the Finder does not see variables from `~/.zprofile`. With another `STUDIO_HOME` on a Mac, start Studio with `./start.sh` or start the app from Terminal as shown under [Mac app](#mac-app).
 
-**Folder layout.** A new install gets English folder names:
+**Only the models on another drive:** set `STUDIO_MODELS_DIR` to the full path of an existing folder. If the drive is missing at the start, Studio says so and continues when it is back.
+
+**Folders.** A new install gets English names:
 
 ```
 STUDIO_HOME/
-  data/      chats, settings, logs, model state (data/models.json)
-  media/     your images (media/images/), previews, trash
-  models/    chat, helper, dictation and knowledge models; image models in models/drawthings/ (Mac)
-             or models/sdcpp/ (Windows, Linux)
-  engine/    the Draw Things engine (Mac: engine/<version>/, engine/current), llama.cpp
-             (engine/llama.cpp/<build>/) and stable-diffusion.cpp (engine/sd.cpp/<build>/)
+  data/      chats, settings, logs, lists of models
+  media/     your images, videos and audio, previews, Studio's trash
+  models/    chat, helper, dictation, knowledge and voice models; image and video models in
+             models/drawthings/ (Mac) or models/sdcpp/ (Windows, Linux)
+  engine/    draw-things-cli (engine/<version>/, engine/current), llama.cpp, stable-diffusion.cpp
   desktop.json   Windows and Linux: tells the desktop app where the repo is
 ```
 
-An install from before December 2026 has the German names `daten/`, `medien/`, `modelle/` and `engine/aktuell`. Studio and setup detect that layout (if `daten/` or `modelle/` exists) and keep using it. Nothing is renamed or moved. `STUDIO_LAYOUT=en|legacy` forces one.
+Installs from before December 2026 have the German names `daten/`, `medien/`, `modelle/` and `engine/aktuell`. Studio detects them, keeps them and renames nothing.
 
 ## 5. Set up
 
@@ -155,25 +197,23 @@ Windows:
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-(`-ExecutionPolicy Bypass` applies only to this one run and changes no system setting. If your PowerShell already allows local scripts, `.\setup.ps1` is enough.)
+`-ExecutionPolicy Bypass` applies only to this one run.
 
-Both scripts do the same:
+Setup
 
-1. check the system (OS, processor, memory, graphics card, free space) and the tools,
-2. install the Python environment (`server/.venv`, via `uv sync --frozen`) and the npm packages, and build the interface (on Mac and Linux also the git hook for the code checks),
-3. on Windows and Linux, write `STUDIO_HOME/desktop.json`, so the desktop app finds this repo,
-4. detect the hardware and pick the **recommended** engines and models for it from the model catalog (`server/src/studio_server/catalog.json`),
-5. ask you to accept licenses that need it (the Qwen Research License of Qwen Image 2.1),
-6. download the engines and models and verify every file by sha256.
+1. checks the system and the tools,
+2. installs the Python environment and the npm packages and builds the interface (on Mac and Linux also the git hook for the code checks),
+3. on Windows and Linux, writes `STUDIO_HOME/desktop.json`,
+4. picks the **recommended** engines and models for your hardware,
+5. asks you to accept each license that needs it,
+6. downloads the files and checks each one by sha256.
 
-Steps 4 to 6 are the same Python code on every system and in the app (`studio_server.model_setup`), so setup and the app always agree on what fits.
-
-**On a Mac with 32 GB**, "recommended" is the full setup (~49 GB):
+**On a Mac with 32 GB**, "recommended" is the full setup (~42 GB):
 
 | Model | Purpose | Source | Size |
 |---|---|---|---|
 | Qwen3.6-35B-A3B 4-bit (MLX) | chat | Hugging Face `mlx-community/Qwen3.6-35B-A3B-4bit` | 20.4 GB |
-| Qwen Image 2.1, Turbo, text encoder and VAE (8-bit) | images (draft and final) | static.libnnc.org (the engine's model server) | 23.8 GB |
+| Qwen Image 2.1 Turbo with text encoder and VAE (8-bit) | images | static.libnnc.org (the engine's model server) | 16.6 GB |
 | draw-things-cli v26.1128.0 | image engine | GitHub releases of the Draw Things community | 0.3 GB |
 | *Extra:* Qwen3.5-4B 4-bit (MLX) | prompt helper, chat titles, image descriptions | Hugging Face `mlx-community/Qwen3.5-4B-4bit` | 3.1 GB |
 | *Extra:* Whisper large-v3-turbo q4 (MLX) | dictation | Hugging Face `mlx-community/whisper-large-v3-turbo-q4` | 0.5 GB |
@@ -188,134 +228,117 @@ Steps 4 to 6 are the same Python code on every system and in the app (`studio_se
 | llama.cpp b13368 (CUDA, Vulkan or CPU build) | chat and knowledge engine | GitHub releases of ggml-org/llama.cpp | 0.02–0.8 GB |
 | Qwen3.5 9B Q4_K_M (GGUF) | chat | Hugging Face `unsloth/Qwen3.5-9B-GGUF` | 6.6 GB |
 | stable-diffusion.cpp master-1257 (CUDA 12, Vulkan or CPU build) | image engine | GitHub releases of leejet/stable-diffusion.cpp | 0.02–1.0 GB |
-| Z-Image Turbo (GGUF 4-bit, with Qwen3-4B text encoder and FLUX VAE) | images (draft and final) | Hugging Face (leejet, unsloth, Comfy-Org) | 6.7 GB |
+| Z-Image Turbo (GGUF 4-bit, with Qwen3-4B text encoder and FLUX VAE) | images | Hugging Face (leejet, unsloth, Comfy-Org) | 6.7 GB |
 | *Extra:* Qwen3-Embedding 0.6B (GGUF Q8_0) | knowledge from your folders | Hugging Face `Qwen/Qwen3-Embedding-0.6B-GGUF` | 0.6 GB |
+| *Extra:* Whisper Small INT8 (ONNX) | dictation | Hugging Face `csukuangfj/sherpa-onnx-whisper-small` | 0.4 GB |
 | *Extra:* Real-ESRGAN ×4 | upscaling | Hugging Face `Comfy-Org/Real-ESRGAN` | 67 MB |
 
-Smaller PCs get a smaller chat model; PCs without a graphics card get no image model by default (an image takes minutes on the processor), but you can add one on the Models page. FLUX.2 klein 4B (can edit images) and Qwen Image 2.1 in 4-bit and 8-bit are optional image models for PCs; Qwen Image needs your consent to its license. Examples per hardware: [HARDWARE.md](HARDWARE.md#examples-what-setup-recommends).
+Smaller computers get smaller models. On a PC, chat titles, the prompt helper and image descriptions use Qwen3.5 4B (GGUF); where setup chose another chat model, add it on the Models page if you want them. A PC without a graphics card gets no image model, because one image takes minutes on the processor; you can add one later. More examples: [HARDWARE.md](HARDWARE.md#examples-what-setup-recommends). Video, voices, music and more image models are never part of the recommended set; you add them on the Models page.
 
-The catalog also lists GGUF chat models for llama.cpp on a Mac (Qwen3.5 2B, 4B and 9B, Qwen3.6 35B-A3B). `./setup.sh --list` / `.\setup.ps1 -List` shows the catalog for this computer, with the fit and a `*` for the recommended entries (it needs the Python environment, so on a fresh clone run setup with `--models none` / `-Models none` first).
+`./setup.sh --list` / `.\setup.ps1 -List` shows the catalog for this computer, with a `*` for recommended entries. On a fresh clone, run setup with `--models none` / `-Models none` first.
 
-Hugging Face files are pinned to a fixed revision, GitHub files to a release; any change shows up as a checksum mismatch. No account is needed.
+Every download is pinned to one revision or release. You need no account.
 
 ### Options
 
 | `setup.sh` (Mac, Linux) | `setup.ps1` (Windows) | Effect |
 |---|---|---|
-| `./setup.sh` | `.\setup.ps1` | recommended models for this computer |
-| `--models minimal` | `-Models minimal` | only the smallest chat model that runs here |
+| no option | no option | recommended models for this computer |
+| `--models minimal` | `-Models minimal` | only a small chat model |
 | `--models none` | `-Models none` | runtime only; choose the models in the app |
-| `--models ID,ID` | `-Models ID,ID` | exactly these catalog entries (see the list), plus the engines they need |
-| `--models all` | `-Models all` | everything in the catalog that runs here |
-| `--no-extras` | `-NoExtras` | without the extras (helper model, dictation, knowledge, upscaling) |
-| `--accept-licenses` | `-AcceptLicenses` | count licenses that need consent as read and accepted |
-| `--list` | `-List` | show the catalog for this computer (`*` = recommended) |
-| `--verify` | `-Verify` | download nothing, verify every installed file by sha256 |
+| `--models ID,ID` | `-Models ID,ID` | exactly these entries, plus the engines they need. The ids are in the list and in [LICENSES.md](LICENSES.md) |
+| `--models all` | `-Models all` | everything in the catalog that runs here (about 300 GB on a Mac) |
+| `--no-extras` | `-NoExtras` | without helper model, dictation, knowledge and upscaling |
+| `--accept-licenses` | `-AcceptLicenses` | counts **every** license of the chosen models as read and accepted |
+| `--list` | `-List` | show the catalog |
+| `--verify` | `-Verify` | download nothing, check every installed file by sha256 |
+| `--update` | `-Update` | update, see [Updating](#updating) |
 | `--help` | `-Help` | the help text |
 
-`setup.ps1` also understands the `setup.sh` spelling (`--models minimal`, `--no-extras` …).
+`setup.ps1` also understands the spelling of `setup.sh`.
 
-Use `--accept-licenses` only after you have read the license yourself: [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE). Without it, setup asks on the terminal; in a non-interactive run it skips models whose license is not accepted and tells you.
+Use `--accept-licenses` only after you have read the licenses. They are linked in [LICENSES.md](LICENSES.md). Without the option, setup asks. If it cannot ask, it skips those models and says so.
 
-You can run the script again at any time: finished work is skipped and interrupted downloads resume. A file with a wrong checksum is never installed.
+You can run setup again at any time. It skips finished work and resumes downloads. It never installs a file with a wrong checksum.
 
 ## 6. Start
 
-**From the terminal** (Mac, Linux):
+Mac and Linux:
 
 ```bash
 ./start.sh
 ```
 
-**From PowerShell** (Windows):
+Windows:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-Then open `http://localhost:8790` in your browser. Stop it with `Ctrl+C`. The first start may build the interface, which takes a minute.
+Then open `http://localhost:8790`. `Ctrl+C` stops Studio.
 
-**As a Mac app (optional):**
-
-```bash
-./mac-app/build.sh --install
-```
-
-**Cloudfree** is then in `/Applications`. Opening it starts the server and shows Studio in its own window; ⌘Q stops the server again. Details: [mac-app/README.md](../mac-app/README.md).
-
-**As a desktop app on Windows and Linux (optional):** see [Desktop app](#desktop-app-windows-and-linux) below.
+**Your own Mac app from source (optional):** `./mac-app/build.sh --install` builds **Cloudfree** and puts it into `/Applications`. This app starts the server from your repo. It has no security modes. Details: [mac-app/README.md](../mac-app/README.md).
 
 ### First start
 
-On first start Studio creates its data folders in `STUDIO_HOME`. The interface is in English; you can switch to German at the top of Settings (⌘, on a Mac, Ctrl+, elsewhere) under "Language / Sprache".
+The interface is in English. You can switch to German at the top of Settings, under "Language / Sprache".
 
-If no chat model is installed yet (for example after `--models none`), a **welcome screen** opens. It shows this computer's hardware and three sets: *Recommended*, *Without extras* and *Minimal*, each with its models, download size and how well they fit. If a set includes a model whose license needs your consent, you tick a checkbox first. "Download" starts the downloads and shows their progress; when they are done, "Start" opens the chat. "Choose models individually" opens the Models page instead, and "Later" closes the screen for this session.
+Without a chat model, a **welcome screen** opens. It shows your hardware and three sets: *Recommended*, *Without extras* and *Minimal*, each with its models, size and fit. Where a license needs your consent, you tick a box first. **Download** starts and shows the progress; **Start** then opens the chat. **Choose models individually** opens the Models page, and **Later** closes the screen.
 
-### The Models page
+**Models** in the sidebar lists everything you can add, in five groups: chat, images, video, extras and engines. The [manual](MANUAL.md#models) explains it.
 
-Settings › Models (also in the command palette, ⌘K / Ctrl+K, and in the model pill's popover) lists every catalog entry for this computer, grouped as chat, image, extras and engines. For each one you see the size, the license, how well it fits this hardware and whether it is installed and checked. You can download (with pause, resume and cancel), check the files again, choose which chat model and (on Windows and Linux) which image model is active, and move a model to the Trash. Studio checks the free disk space before every download and verifies every file by sha256 before it uses it.
+### When Studio uses the network
 
-The model manager is the only part of Studio that uses the network, and only after you click Download. It connects only to the catalog's hosts (huggingface.co, github.com, static.libnnc.org and their download servers).
+Only after a click, and never in the Offline mode:
+
+- downloads and the model search (huggingface.co, github.com, static.libnnc.org),
+- **Check for updates**, and an update you start (github.com).
+
+[SECURITY.md](../SECURITY.md#network) has the details.
 
 ## 7. Check that everything works
 
-- Bottom of the sidebar: the image engine (**Draw Things Engine** on a Mac, **stable-diffusion.cpp** on Windows and Linux) with a green dot, and **"Only on this computer"** in green (in the security section of the engine popover).
-- Chat: send a message. The first time, the chat model loads (~20 s for Qwen3.6 35B-A3B on a Mac); afterwards it writes ~50 tokens/s on an M5.
-- Images: create a draft (~45 s on a fanless MacBook Air M5; on a PC it depends on the graphics card, see [HARDWARE.md](HARDWARE.md#speed-classes)).
-- Dictation (Mac), notifications and knowledge folders are switched on in Settings.
-- `./setup.sh --verify` / `.\setup.ps1 -Verify` checks every installed file by sha256 and changes nothing.
+- The bottom of the sidebar shows the image engine with a green dot.
+- Send a chat message. The first answer takes longer, because the model loads first.
+- Create an image.
+- `./setup.sh --verify` / `.\setup.ps1 -Verify` checks every installed file and changes nothing.
 
-## Desktop app (Windows and Linux)
+## Environment variables
 
-The desktop app is a small window around Studio, the counterpart of the Mac app: it starts the server (with `start.ps1` or `start.sh` from your repo), shows Studio in its own window, has a tray icon with the status, "Unload Chat Model", "Open in Browser" and "Show Logs", and stops the server cleanly when you quit. It follows the Studio language. Details: [desktop/README.md](../desktop/README.md).
+You need none of them for normal use.
 
-It needs the repo and setup from above: run `setup.ps1` / `setup.sh` first. Setup writes `STUDIO_HOME/desktop.json` with the repo path, so the app finds it; otherwise the app asks for the folder on first start.
-
-**Download:** the installers are attached to each [GitHub release](https://github.com/jkaem33/cloudfree-studio/releases) from 2.0 on, together with `SHA256SUMS.txt`. They are built only by GitHub Actions (`.github/workflows/desktop.yml`), never on a developer's computer.
-
-| System | File | Install |
-|---|---|---|
-| Windows | `Cloudfree-Studio_<version>_x64-setup.exe` | for your user account, no admin rights |
-| Windows | `Cloudfree-Studio_<version>_x64_en-US.msi` | for all users (needs admin rights) |
-| Linux | `Cloudfree-Studio_<version>_amd64.AppImage` | `chmod +x` the file, then start it |
-| Linux (Debian, Ubuntu) | `cloudfree-studio_<version>_amd64.deb` | `sudo apt install ./cloudfree-studio_<version>_amd64.deb` |
-
-Check a download against `SHA256SUMS.txt` (Windows: `Get-FileHash <file>`; Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`).
-
-**The installers are not code-signed.**
-- **Windows:** SmartScreen shows "Windows protected your PC" for a new, unsigned download. Click "More info", then "Run anyway". The app needs Microsoft's WebView2 runtime, which is part of Windows 11 and current Windows 10; where it is missing, the installer downloads it from Microsoft once (this needs the network during installation).
-- **Linux:** the packages are built on Ubuntu 22.04 and need glibc 2.35 or newer and WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 36 or newer). The .deb depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0` and `libayatana-appindicator3-1`; without the appindicator library the app runs without a tray icon.
-
-The desktop app has not been tested on a real PC yet; CI builds it and runs its unit tests. If it does not start, `start.ps1` / `./start.sh` plus a browser always work.
-
-## Other hardware and environment variables
-
-**Intel Macs** are not supported. **32-bit Windows** is not supported. **WSL2** is no longer needed on Windows: use `setup.ps1`. Running the Linux path inside WSL2 may work but is not tested.
-
-### Environment variables
+They work when you start Studio with `./start.sh` or `start.ps1`. The ready-made Mac app reads only the first three, and only in Standard and Offline; it ignores the others, and in Enterprise it ignores all of them. The app for Windows and Linux reads all of them in Standard, `STUDIO_MODELS_DIR` and `STUDIO_LAYOUT` in Offline, and none in Enterprise.
 
 | Variable | Effect |
 |---|---|
-| `STUDIO_HOME` | data folder (see step 4) |
+| `STUDIO_HOME` | data folder, see [step 4](#4-choose-a-storage-location-optional) |
+| `STUDIO_MODELS_DIR` | another folder for the models; a full path that must exist |
+| `STUDIO_LAYOUT` | `en` or `legacy`: forces the English or the German folder names |
 | `STUDIO_PORT` | port of the server (default `8790`) |
-| `STUDIO_LLM_BACKEND` | `mlx`, `llamacpp` or `auto` (default): which backend runs the chat model |
-| `STUDIO_MODEL_DIR` | use this model folder or `.gguf` file instead of the one chosen in the app |
-| `STUDIO_LLAMA_SERVER` | path to a `llama-server` binary (otherwise the build in `engine/llama.cpp/`) |
+| `STUDIO_HOST` | address of the server; only this computer is allowed (default `127.0.0.1`) |
+| `STUDIO_LLM_IDLE_MINUTES` | default for unloading an idle chat model (15; `0` = never). The setting in the app wins |
+| `STUDIO_LLM_BACKEND` | `mlx`, `llamacpp` or `auto` (default) for the chat |
+| `STUDIO_MODEL_DIR` | use this model folder or `.gguf` file for the chat instead of the one chosen in the app |
+| `STUDIO_LLAMA_SERVER` | path to a `llama-server` of your own |
 | `STUDIO_LLAMA_GPU_LAYERS` | layers on the graphics card (default all; `0` = processor only) |
-| `STUDIO_LLAMA_ARGS` | extra `llama-server` flags |
-| `STUDIO_LLM_MMPROJ` | `none` turns off image input for GGUF models with a vision projector |
-| `STUDIO_IMAGE_ENGINE` | `drawthings`, `sdcpp` or `auto` (default: Draw Things on a Mac with Apple silicon, stable-diffusion.cpp elsewhere) |
-| `STUDIO_SDCPP_BIN` | path to an `sd-cli` binary (otherwise the build in `engine/sd.cpp/`) |
-| `STUDIO_SDCPP_ARGS` | extra `sd-cli` flags (network options are refused) |
-| `STUDIO_EMBED_BACKEND` | `llamacpp` or `auto` (default); both use llama.cpp, the only knowledge backend. The old value `mlx` (up to 2.1.0) counts as `auto` and logs a warning |
-| `STUDIO_EMBED_GPU_LAYERS` | layers of the embedding model on the graphics card (default: like `STUDIO_LLAMA_GPU_LAYERS`) |
-| `STUDIO_TRASH_DIR` | where "Move to Trash" moves models (default: the system's Trash or Recycle Bin) |
+| `STUDIO_LLAMA_ARGS` | extra `llama-server` options |
+| `STUDIO_LLM_MMPROJ` | `none` turns off image input for GGUF models |
+| `STUDIO_IMAGE_ENGINE` | `drawthings`, `sdcpp` or `auto` (default: Draw Things on a Mac, stable-diffusion.cpp elsewhere) |
+| `STUDIO_SDCPP_BIN` | path to an `sd-cli` of your own |
+| `STUDIO_SDCPP_ARGS` | extra `sd-cli` options (network options are refused) |
+| `STUDIO_EMBED_BACKEND` | `llamacpp` or `auto` (default), both the same |
+| `STUDIO_EMBED_GPU_LAYERS` | layers of the knowledge model on the graphics card (default: like `STUDIO_LLAMA_GPU_LAYERS`) |
+| `STUDIO_TRASH_DIR` | where "Move to Trash" puts models (default: the system's Trash) |
 
-A `llama-server` or `sd-cli` on your `PATH` is never used automatically.
+Studio never uses a `llama-server` or `sd-cli` from your `PATH` by itself.
 
 ## Updating
 
-Studio never looks for updates by itself. **Settings › About & updates › Check for updates** asks GitHub once, only when you click it, for the latest release and shows its notes. Nothing else is sent than an ordinary request for that public page (see [SECURITY.md](../SECURITY.md)).
+Studio never looks for updates by itself. **Settings › About & updates › Check for updates** asks GitHub once and shows the notes of the latest release.
+
+### Mac app and desktop app
+
+They do not update themselves. Make a [backup](MANUAL.md#backup) first. Then quit Studio, download the new file, check it against `SHA256SUMS.txt`, and replace the app or run the new installer. Your data stays where it is.
 
 ### Git installs (the one-line installer, or a clone on a release)
 
@@ -352,7 +375,7 @@ Chats, images, settings, models, engines and `desktop.json` are never touched, a
 | 4 | not a git checkout, git missing, or not exactly on a release tag (a development checkout: update it with git yourself) |
 | 5 | `git fetch` failed (offline?) |
 | 6 | the release tag does not exist |
-| 7 | `uv sync`, `npm ci` or the interface build failed |
+| 7 | uv is older than the release needs (nothing was changed), or `uv sync`, `npm ci` or the interface build failed |
 
 The script also prints marker lines such as `::step fetch` and `::done v2.1.0`; the app reads them to show the progress.
 
@@ -368,18 +391,16 @@ git pull
 
 A copy from a release archive (no `.git`) cannot update itself: download the new release from the [release page](https://github.com/jkaem33/cloudfree-studio/releases), or run the one-line installer again.
 
-### The Mac app and the desktop app
-
-They do not update themselves. The Mac app is built from your repo (`./mac-app/build.sh --install` after an update that changed `mac-app/`). A new desktop app version comes as a new installer from the [release page](https://github.com/jkaem33/cloudfree-studio/releases); compare it with `SHA256SUMS.txt` from the same release before you install it.
-
 ## Uninstalling
 
-1. Quit Studio (⌘Q in the Mac app, Quit in the desktop app's tray, or `Ctrl+C` in the terminal).
-2. Remove the app: Mac: move `/Applications/Cloudfree.app` to the Trash. Windows: Settings › Apps › Cloudfree Studio › Uninstall. Linux: delete the AppImage, or `sudo apt remove cloudfree-studio`.
-3. Move `STUDIO_HOME` to the Trash (Mac: `~/Projekte/studio`; Windows: `%LOCALAPPDATA%\CloudfreeStudio`; Linux: see step 4). **It contains your chats and images**, so back up what you want to keep first.
-4. Delete the repo folder.
+1. Quit Studio (⌘Q in the Mac app, Quit in the desktop app's tray, `Ctrl+C` in the terminal).
+2. Remove the app. Mac: move Cloudfree to the Trash. Windows: Settings › Apps › Cloudfree Studio › Uninstall. Linux: delete the AppImage, or `sudo apt remove cloudfree-studio`.
+3. Move `STUDIO_HOME` to the Trash. **It contains your chats and images**, so save what you want to keep first.
+4. Mac app only: move `~/Library/Application Support/Cloudfree Studio Enterprise` to the Trash. **If you used Enterprise, the encrypted volume with all its data is in there.** Linux, if you used Enterprise: the same for `~/.local/share/cloudfree-studio-enterprise`. Windows, if you used Enterprise: open PowerShell as administrator in the program folder and run `powershell -ExecutionPolicy Bypass -File enterprise-setup.ps1 -Action Remove`. It removes the scheduled tasks, keeps the encrypted drive and prints where it is. Do this before you uninstall the app.
+5. If you set `STUDIO_MODELS_DIR`, delete that folder too.
+6. Delete the repo folder, if you have one outside `STUDIO_HOME`.
 
-To remove only a model, use Move to Trash on the Models page. On Windows, large items (over 1 GB, which includes most models) go into a `.trash` folder next to them instead of the Recycle Bin, because Windows would delete them for good. That frees no space until you delete the folder yourself when you are sure; the Models page names it after the move.
+To remove only a model, use **Move to Trash** on the Models page. On Windows, items over 1 GB go into a `.trash` folder next to them, because Windows would delete them for good. That frees no space until you delete the folder yourself; the Models page names it.
 
 ## Troubleshooting
 
@@ -397,6 +418,6 @@ To remove only a model, use Move to Trash on the Models page. On Windows, large 
 | Linux: images or chat run on the processor despite a graphics card | install the Vulkan loader (`libvulkan1`) and the GPU driver; for CUDA chat also the CUDA runtime (see [HARDWARE.md](HARDWARE.md#which-engine-build-studio-picks)). Then delete the engine on the Models page and download it again |
 | Windows: "DLL not found" from an engine | update the graphics driver; for NVIDIA CUDA builds, Studio installs the CUDA runtime next to the engine itself |
 | memory display "elevated", the computer gets slow | close other large apps; unload the chat model from the model pill |
-| "No chat model installed" | open Settings › Models and download one, or run setup |
+| "No chat model installed" | open **Models** and download one, or run setup |
 
 More in the [manual](MANUAL.md#troubleshooting-image-engine).

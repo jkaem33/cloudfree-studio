@@ -28,8 +28,8 @@ i18n.register({
     "wissen_api.folder_gone": {"en": "This folder does not exist (any more).", "de": "Diesen Ordner gibt es nicht (mehr)."},
     "wissen_api.image_not_found": {"en": "Image not found.", "de": "Bild nicht gefunden."},
     "wissen_api.no_vision": {
-        "en": "Qwen cannot look at images here: the image part of the model or mlx-vlm is missing.",
-        "de": "Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells oder mlx-vlm fehlt.",
+        "en": "The chat model cannot look at images here: its image part is missing.",
+        "de": "Das Chatmodell kann hier keine Bilder ansehen: Sein Bild-Teil fehlt.",
     },
     "wissen_api.image_name": {"en": "Image", "de": "Bild"},
     # Image critique: the question the person sends to Qwen (visible in the chat)
@@ -71,6 +71,8 @@ class FolderIn(BaseModel):
 
 
 class ProbeIn(BaseModel):
+    folder: str | None = Field(default=None, max_length=100)
+    folders: list[str] | None = Field(default=None, min_length=1, max_length=20)
     frage: str = Field(min_length=1, max_length=2000)
 
 
@@ -130,12 +132,12 @@ def register(app: FastAPI, studio: "Studio") -> None:
 
     @app.post("/api/wissen/neu-indizieren", status_code=202)
     async def wissen_rescan():
-        wissen.wake(rescan=True)
+        wissen.wake(rescan=True, retry=True)
         return {"ok": True}
 
     @app.post("/api/wissen/suche")
     async def wissen_probe(body: ProbeIn):
-        hits = await wissen.search(body.frage)
+        hits = await wissen.search(body.frage, folder=body.folders or body.folder)
         return {"treffer": [public_passage(h) for h in hits]}
 
     # ---- Image descriptions ------------------------------------------------------------------

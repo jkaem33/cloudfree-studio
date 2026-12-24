@@ -4,8 +4,18 @@ import Foundation
 enum StartFailure: Sendable {
     case startScriptMissing(path: String)
     case launchFailed(reason: String)
-    case exited(code: Int32, portBusy: Bool, port: Int, logTail: String)
+    /// `portOwner`: the program that holds the port, "" if it has no name we may see, nil if the port is not the cause.
+    case exited(code: Int32, portOwner: String?, port: Int, logTail: String)
+    /// Another Studio answers on the port. The unified app does not show it.
+    case otherStudio(port: Int)
     case timeout
+    /// It ran and then ended without being asked to.
+    case ended(code: Int32)
+
+    @MainActor var title: String {
+        if case .ended = self { return Text.endedTitle }
+        return Text.recoveryTitle
+    }
 
     /// What failed, without the log lines (the recovery screen shows those separately).
     @MainActor var summary: String {
@@ -14,12 +24,15 @@ enum StartFailure: Sendable {
             return Text.couldNotStart(Text.startScriptMissing(path))
         case .launchFailed(let reason):
             return Text.couldNotStart(reason)
-        case .exited(let code, let portBusy, let port, _):
-            var text = Text.exitedAtStart(code: code)
-            if portBusy { text += " " + Text.portBusy(port) }
-            return text
+        case .exited(let code, let owner, let port, _):
+            if code == 76 || code == 77 { return Text.serverEnded(code: code) }
+            return owner.map { Text.portBusy(port, owner: $0) } ?? Text.exitedAtStart(code: code)
+        case .otherStudio(let port):
+            return Text.otherStudio(port)
         case .timeout:
             return Text.startTimeout
+        case .ended(let code):
+            return Text.serverEnded(code: code)
         }
     }
 
@@ -36,7 +49,8 @@ enum StartFailure: Sendable {
 ///   and does not stop it when quitting (`ownsServer == false`).
 /// - Otherwise it runs `start.sh` like the terminal does and waits until /api/status answers. On the first start
 ///   `start.sh` may still build the interface, so the wait is generous.
-/// - Stopping: SIGINT (like Ctrl+C), the server shuts down cleanly and unloads the chat model. SIGTERM only after 15 s.
+/// - Stopping: SIGINT (like Ctrl+C), the server shuts down cleanly and unloads the chat model. SIGTERM only after 15 s,
+///   SIGKILL after another 5 s.
 @MainActor
 final class ServerController {
     enum StartResult { case success, failure(StartFailure) }
@@ -50,17 +64,27 @@ final class ServerController {
     private(set) var ownsServer = false
     /// The server this app started has answered /api/status (so an exit now is not a start failure).
     private var serverUp = false
+    /// It has answered at least once, even if it has ended since.
+    private var answered = false
     /// Set while quitting: an exit is expected then.
     private var stopping = false
     /// A server the app started exited with code 75: start it again.
     var onRestartRequested: (() -> Void)?
+    /// A server the app started ended by itself although it had answered.
+    var onEnded: ((Int32) -> Void)?
 
     init(config: AppConfig) { self.config = config }
 
     func ensureRunning(_ done: @escaping @MainActor (StartResult) -> Void) {
         Task { @MainActor in
             if await StudioStatus.fetch(config: config) != nil {
-                ownsServer = false
+                // The unified app shows only a server of its own: another one may use other data or another mode.
+                guard !AppConfig.unified || ownsServer else {
+                    log("Another Studio answers on port \(config.port).")
+                    done(.failure(.otherStudio(port: config.port)))
+                    return
+                }
+                if !AppConfig.unified && !AppConfig.restricted { ownsServer = false }
                 log("Studio was already running – the app attaches to it.")
                 done(.success)
                 return
@@ -77,13 +101,15 @@ final class ServerController {
             let deadline = Date().addingTimeInterval(240)
             while Date() < deadline {
                 try? await Task.sleep(for: .milliseconds(500))
-                if await StudioStatus.fetch(config: config) != nil {
-                    serverUp = true
-                    done(.success)
-                    return
-                }
+                // First the own process: if it has ended, an answer comes from somebody else.
                 if let p = process, !p.isRunning {
                     done(.failure(exitFailure(exitCode: p.terminationStatus)))
+                    return
+                }
+                if await StudioStatus.fetch(config: config) != nil {
+                    serverUp = true
+                    answered = true
+                    done(.success)
                     return
                 }
             }
@@ -111,7 +137,14 @@ final class ServerController {
         // Started from the Finder, the terminal PATH is missing: add Homebrew (uv, npm) and ~/.local/bin.
         env["PATH"] = AppConfig.launchPath(inherited: env["PATH"])
         env["CLOUDFREE_APP"] = "1"
+        env["CLOUDFREE_APP_PID"] = String(ProcessInfo.processInfo.processIdentifier) // the server ends when the app is gone
+        // A server from the repo finds its data folder itself, as in 2.2.
+        if config.hasRuntime { env["STUDIO_HOME"] = config.studioHome.path }
         env["STUDIO_PORT"] = String(config.port)
+        if AppConfig.restricted {
+            env["STUDIO_ENTERPRISE_KEY"] = AppConfig.secret
+            env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        }
         p.environment = env
         p.standardOutput = handle
         p.standardError = handle
@@ -124,6 +157,7 @@ final class ServerController {
         log("Starting Cloudfree Studio (\(config.startScript.path)) …")
         try p.run()
         process = p
+        answered = false
         ownsServer = true
     }
 
@@ -134,10 +168,14 @@ final class ServerController {
         guard let current = process, current.processIdentifier == pid else { return }
         let wasUp = serverUp
         serverUp = false
-        guard code == Self.restartExitCode, wasUp, !stopping else { return }
-        log("Server asked for a restart (exit code 75, after an update) – starting it again.")
+        guard wasUp, !stopping else { return }
         process = nil
         ownsServer = false
+        guard code == Self.restartExitCode else {
+            onEnded?(code)
+            return
+        }
+        log("Server asked for a restart (exit code 75, after an update) – starting it again.")
         onRestartRequested?()
     }
 
@@ -145,17 +183,23 @@ final class ServerController {
     func stop() async {
         stopping = true
         guard ownsServer, let p = process else { return }
-        if p.isRunning {
+        let running = p.isRunning
+        if running {
             log("Stopping server (SIGINT) …")
             p.interrupt()
             if await waitForExit(of: p, seconds: 15) == false {
                 log("Server does not respond – SIGTERM.")
                 p.terminate()
-                _ = await waitForExit(of: p, seconds: 5)
+                if await waitForExit(of: p, seconds: 5) == false {
+                    log("Server still does not respond – SIGKILL.")
+                    kill(p.processIdentifier, SIGKILL)
+                    _ = await waitForExit(of: p, seconds: 2)
+                }
             }
         }
-        // Safety net: if uv did not pass the signal on, the Python server is still running.
-        stopOrphanedServer()
+        // Safety net: if uv did not pass the signal on, the Python server is still running. A process that ended
+        // by itself without an answer never had the port, so a server there belongs to somebody else.
+        if running || answered { stopOrphanedServer() }
         ownsServer = false
         process = nil
         try? logHandle?.close()
@@ -170,16 +214,25 @@ final class ServerController {
         return !p.isRunning
     }
 
-    /// Only processes that listen on the Studio port AND are called studio-server get a SIGINT.
+    /// Only processes that listen on the Studio port AND are the Studio server get a SIGINT
+    /// (`studio-server` in a repo, `-m studio_server` in the packaged app).
     private func stopOrphanedServer() {
         guard let pids = run("/usr/sbin/lsof", ["-nP", "-tiTCP:\(config.port)", "-sTCP:LISTEN"]) else { return }
         for line in pids.split(separator: "\n") {
             guard let pid = Int32(line.trimmingCharacters(in: .whitespaces)),
                   let cmd = run("/bin/ps", ["-o", "command=", "-p", String(pid)]),
-                  cmd.contains("studio-server") else { continue }
+                  cmd.contains("studio-server") || cmd.contains("-m studio_server") else { continue }
             log("Server process \(pid) was still running – SIGINT.")
             kill(pid, SIGINT)
         }
+    }
+
+    /// Name of the program that listens on the port, "" if macOS does not tell.
+    private func portOwner() -> String {
+        guard let out = run("/usr/sbin/lsof", ["-w", "-nP", "-iTCP:\(config.port)", "-sTCP:LISTEN", "-t"]),
+              let pid = out.split(separator: "\n").first,
+              let path = run("/bin/ps", ["-o", "comm=", "-p", String(pid)]) else { return "" }
+        return URL(filePath: path.trimmingCharacters(in: .whitespacesAndNewlines)).lastPathComponent
     }
 
     private func run(_ tool: String, _ args: [String]) -> String? {
@@ -201,7 +254,7 @@ final class ServerController {
         // The server prints these in English or German (startup.port_busy / startup.port_answers).
         let portBusy = lower.contains("port") && ["not free", "already answers", "nicht frei", "antwortet schon", "belegt"]
             .contains { lower.contains($0) }
-        return .exited(code: exitCode, portBusy: portBusy, port: config.port, logTail: tail)
+        return .exited(code: exitCode, portOwner: portBusy ? portOwner() : nil, port: config.port, logTail: tail)
     }
 
     private func lastLogLines(_ n: Int) -> String {

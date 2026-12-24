@@ -3,10 +3,9 @@
 Steps for a new draw-things-cli version (e.g. v27.0101.0):
 
 1. Put the program at `<STUDIO_HOME>/engine/v27.0101.0/draw-things-cli`.
-2. `scripts/verify-engine.sh v27.0101.0` renders the draft with Studio's own
+2. `scripts/verify-engine.sh v27.0101.0` renders the test image with Studio's own
    recipe (seed 42, 1216 × 896, prompt from `engine/referenz/prompt.txt`) and
    compares it pixel by pixel with `engine/referenz/entwurf-s42.png`.
-   With `--final` it also renders the final (~4 min) against `final-s42.png`.
 3. Result: "identical", "within noise" (at most 2/255 in at most 0.5 % of the
    pixels; two runs of the same version differ that much in the lab) or
    "different" (with PSNR and share of changed pixels).
@@ -48,6 +47,7 @@ from typing import Any, Callable, Iterator
 
 from . import i18n
 from .engine import (
+    DEFAULT_PRESET,
     ENGINE_BINARY_NAME,
     ENGINE_RELEASES_FILE,
     ENGINE_VERSION,
@@ -79,8 +79,8 @@ i18n.register({
         "de": "Auf Port {port} antwortet etwas, das nicht Cloudfree Studio ist.",
     },
     "enginecheck.busy.qwen_loaded": {
-        "en": "Qwen is loaded in Cloudfree Studio. Unload it first (model pill → Unload now).",
-        "de": "Qwen ist in Cloudfree Studio geladen. Erst entladen (Modell-Pille → Jetzt entladen).",
+        "en": "The chat model is loaded in Cloudfree Studio. Unload it first (model pill → Unload now).",
+        "de": "Das Chatmodell ist in Cloudfree Studio geladen. Erst entladen (Modell-Pille → Jetzt entladen).",
     },
     "enginecheck.busy.jobs": {
         "en": "Image jobs are running or waiting in Cloudfree Studio.",
@@ -491,9 +491,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("version", nargs="?",
                         help=f"folder below engine/ (default: the current one, else {ENGINE_VERSION})")
-    parser.add_argument("--final", action="store_true", help="also check the final (~4 min)")
-    parser.add_argument("--final-only", "--nur-final", dest="nur_final", action="store_true",
-                        help="check only the final")
     parser.add_argument("--release", "--freigeben", dest="freigeben", action="store_true",
                         help="on success release it and switch engine/current")
     parser.add_argument("--force", "--trotzdem", dest="trotzdem", action="store_true",
@@ -505,10 +502,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     lang = stored_language(Path(args.home))
     i18n.set_fallback(lambda: lang)
-    presets = ["final"] if args.nur_final else (["entwurf", "final"] if args.final else ["entwurf"])
     try:
         report = run_check(
-            home=Path(args.home), version=args.version, presets=presets, release=args.freigeben,
+            home=Path(args.home), version=args.version, presets=[DEFAULT_PRESET], release=args.freigeben,
             force=args.trotzdem, make_reference=args.referenz_anlegen, studio_port=args.studio_port,
         )
     except CheckError as exc:

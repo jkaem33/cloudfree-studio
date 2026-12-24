@@ -11,6 +11,24 @@ on:
       - ".github/workflows/desktop.yml"
       - "start.ps1"   # the app starts the server with it on Windows
       - "start.sh"    # ... and with this on Linux
+      - "scripts/portable.py"   # stages the server and the interface that the installers contain
+      # the source code that is published with the packages
+      - "scripts/source_bundle.py"
+      - "scripts/sources.json"
+      - "scripts/licenses/**"
+      - "scripts/ci/appimage_sources.py"
+      # the security modes: supervisor, locks, approved downloads and their proofs on a real system
+      - "scripts/studio_modes.py"
+      - "scripts/modes_linux.py"
+      - "scripts/modes_windows.py"
+      - "scripts/enterprise-setup.ps1"
+      - "scripts/model_worker.py"
+      - "scripts/ci/modes_linux_check.py"
+      - "scripts/ci/modes_windows_check.py"
+      - "server/src/studio_server/guard*.py"
+      - "server/src/studio_server/enterprise.py"
+      - "server/pyproject.toml"
+      - "server/uv.lock"
   workflow_dispatch:
   workflow_call:
 
@@ -49,6 +67,14 @@ jobs:
           for icon in conf["bundle"]["icon"]:
               if not (root / "src-tauri" / icon).is_file():
                   problems.append(f"missing icon {icon}")
+          deb = conf["bundle"]["linux"]["deb"]
+          for source in [*deb["files"].values(), deb["postInstallScript"], deb["postRemoveScript"]]:
+              if not (root / "src-tauri" / source).is_file():
+                  problems.append(f"missing file for the .deb: {source}")
+          # The profile has to name the interpreter where the .deb puts it.
+          profile = (root / "linux/cloudfree-studio.apparmor").read_text(encoding="utf-8")
+          if f'"/usr/lib/{conf["productName"]}/Studio/runtime/bin/python3.13"' not in profile:
+              problems.append("the AppArmor profile does not name the bundled Python")
           if conf["bundle"].get("createUpdaterArtifacts") not in (False, None):
               problems.append("the updater must stay off")
           # The shell loads nothing from the network: no remote URL in the bundled page or the config.
@@ -67,6 +93,12 @@ jobs:
               sys.exit(1)
           print(f"desktop {version}: config ok")
           EOF
+      - name: Shell scripts of the package and the tests
+        run: |
+          sh -n desktop/deb/postinst.sh
+          sh -n desktop/deb/postrm.sh
+          bash -n desktop/tests/smoke_linux.sh
+          bash -n desktop/tests/smoke_modes.sh
 
   build:
     name: Desktop (${{ matrix.label }})
@@ -122,24 +154,102 @@ jobs:
         if: steps.tauri-cli.outputs.cache-hit != 'true'
         run: cargo install tauri-cli --version "${TAURI_CLI_VERSION}" --locked
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+      - name: Stage and smoke-test bundled Python server
+        working-directory: .
+        shell: bash
+        run: |
+          npm --prefix web ci --no-fund --no-audit
+          npm --prefix web run build
+          uv run --no-project --python 3.13 python scripts/portable.py desktop/src-tauri/Studio --smoke
+
+      # The locks of Offline and Enterprise on a real kernel, with the Python and the modules the installers contain.
+      - name: Prove the lock and the encrypted workspace (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        working-directory: .
+        run: |
+          PYTHON="$PWD/desktop/src-tauri/Studio/runtime/bin/python3.13"
+          sudo apt-get install -y --no-install-recommends gocryptfs fuse3
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            # First without the profile: Studio must refuse, not open with fewer rules.
+            "$PYTHON" -B scripts/ci/modes_linux_check.py --denied
+            # Then the shipped profile, with the path of this interpreter in place of the installed one.
+            sed "s|\"/usr/lib/Cloudfree Studio/Studio/runtime/bin/python3.13\"|\"$PYTHON\"|" \
+              desktop/linux/cloudfree-studio.apparmor > "$RUNNER_TEMP/cloudfree-studio.apparmor"
+            grep -qF "\"$PYTHON\"" "$RUNNER_TEMP/cloudfree-studio.apparmor"
+            sudo apparmor_parser -r -T "$RUNNER_TEMP/cloudfree-studio.apparmor"
+          fi
+          "$PYTHON" -B scripts/ci/modes_linux_check.py --workspace
+      - name: Prove the lock (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        working-directory: .
+        run: desktop/src-tauri/Studio/runtime/python.exe -B scripts/ci/modes_windows_check.py
+
       - name: Build installers
         # NO_STRIP: linuxdeploy's bundled strip fails on some newer system libraries (AppImage only).
         env:
           NO_STRIP: "true"
-        run: cargo tauri build --ci --bundles ${{ matrix.bundles }} -- --locked
+        run: cargo tauri build --ci --config '{"bundle":{"resources":["Studio/"]}}' --bundles ${{ matrix.bundles }} -- --locked
 
       - name: Unit tests
         run: cargo test --locked
 
-      # Starts the built app under Xvfb with a fake Studio (desktop/tests/fake_studio.py) and checks
-      # repo discovery, the server environment, app.log and the language.
+      # Starts the built app under Xvfb with a fake Studio (desktop/tests/fake_studio.py) and checks repo discovery,
+      # the server environment, app.log and the language, then Offline as the mode supervisor starts it: session key,
+      # change of the mode, lock, end of the supervisor, dialogs. Two runs wait 90 s each for the lock without input.
       - name: Smoke test (Linux, fake Studio)
         if: runner.os == 'Linux'
-        timeout-minutes: 5
+        timeout-minutes: 15
         run: |
           BIN="$PWD/target/release/cloudfree-studio"
           [ -x "$BIN" ] || BIN="$(find "$PWD/target/release" -maxdepth 1 -type f -executable -iname '*cloudfree*' | head -n 1)"
           bash ../tests/smoke_linux.sh "$BIN"
+
+      # Files, recommended packages and maintainer scripts of the .deb, and a real installation with removal.
+      - name: Check the .deb
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          DEB="$(find "$PWD/target/release/bundle/deb" -name '*.deb' | head -n 1)"
+          PACKAGE="$(dpkg-deb -f "$DEB" Package)"
+          RECOMMENDS="$(dpkg-deb -f "$DEB" Recommends)"
+          echo "Recommends: $RECOMMENDS"
+          [[ "$RECOMMENDS" == *gocryptfs* ]]
+          dpkg-deb -c "$DEB" > "$RUNNER_TEMP/deb-files"   # Tauri writes the paths without a slash in front
+          head -n 5 "$RUNNER_TEMP/deb-files"
+          grep -F "usr/share/cloudfree-studio/cloudfree-studio.apparmor" "$RUNNER_TEMP/deb-files"
+          grep -F "usr/lib/Cloudfree Studio/Studio/runtime/bin/python3.13" "$RUNNER_TEMP/deb-files"
+          grep -F "usr/lib/Cloudfree Studio/Studio/studio_modes.py" "$RUNNER_TEMP/deb-files"
+          cp "$DEB" "$RUNNER_TEMP/studio.deb"   # without the space in the name
+          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/studio.deb"
+          if [ -e /etc/apparmor.d/abi/4.0 ]; then
+            test -f /etc/apparmor.d/cloudfree-studio
+          else
+            test ! -e /etc/apparmor.d/cloudfree-studio
+          fi
+          sudo apt-get remove -y "$PACKAGE"
+          test ! -e /etc/apparmor.d/cloudfree-studio
+
+      # Enterprise starts its setup script as administrator only if nobody else can change the installed file.
+      - name: Check the .msi
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: powershell
+        run: |
+          $msi = (Get-ChildItem target\release\bundle\msi\*.msi | Select-Object -First 1).FullName
+          $done = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          if ($done.ExitCode -ne 0) { throw "msiexec: $($done.ExitCode)" }
+          $script = @(Get-ChildItem "$env:ProgramFiles\Cloudfree Studio" -Recurse -Filter enterprise-setup.ps1)
+          if ($script.Count -ne 1) { throw 'enterprise-setup.ps1 is not installed' }
+          & Studio\runtime\python.exe -B ..\..\scripts\ci\modes_windows_check.py --installed $script[0].FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Collect installers
         id: collect
@@ -157,9 +267,71 @@ jobs:
           if [ "$found" -eq 0 ]; then echo "::error::no installers were built"; exit 1; fi
           (cd "$GITHUB_WORKSPACE/dist" && ls -l && sha256sum *)
 
+      # The AppImage contains system libraries under the LGPL: their source code is published with it.
+      - name: Source code of the libraries in the AppImage
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          cp "$GITHUB_WORKSPACE"/dist/*.AppImage "$RUNNER_TEMP/studio.AppImage"
+          chmod +x "$RUNNER_TEMP/studio.AppImage"
+          (cd "$RUNNER_TEMP" && ./studio.AppImage --appimage-extract > /dev/null)
+          VERSION="$(python3 -c 'import json; print(json.load(open("tauri.conf.json"))["version"])')"
+          python3 ../../scripts/ci/appimage_sources.py "$RUNNER_TEMP/squashfs-root" \
+            "$GITHUB_WORKSPACE/dist/Cloudfree-Studio-$VERSION-appimage-source.tar"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-${{ matrix.label }}
           path: dist/*
           if-no-files-found: error
 
+  # The packages are passed on under the GPL, so a release needs the matching source code (scripts/source_bundle.py).
+  sources:
+    name: Desktop (source code of the packages)
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/source_bundle.py dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-source
+          path: dist/*
+          if-no-files-found: error
+
+  # Ubuntu from 23.10 on lets only programs with an AppArmor profile make a network of their own. Here the unchanged
+  # .deb is installed as a person would do it: refused without its profile, proven with it, gone after the removal.
+  ubuntu-24:
+    name: Desktop (.deb on Ubuntu 24.04)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installers-linux-x64
+          path: dist
+      - name: Without the profile the lock is refused
+        run: |
+          # The default of Ubuntu, in case the runner image switched it off.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          cp dist/*.deb "$RUNNER_TEMP/studio.deb"
+          dpkg-deb -x "$RUNNER_TEMP/studio.deb" "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/unpacked/usr/lib/Cloudfree Studio/Studio/runtime/bin/python3.13" -B \
+            scripts/ci/modes_linux_check.py --denied
+      - name: The installed package brings the permission
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y "$RUNNER_TEMP/studio.deb"   # with the recommended packages
+          command -v gocryptfs
+          command -v fusermount3
+          command -v pkexec
+          sudo grep -F "cloudfree-studio " /sys/kernel/security/apparmor/profiles
+          "/usr/lib/Cloudfree Studio/Studio/runtime/bin/python3.13" -B scripts/ci/modes_linux_check.py --workspace
+      - name: The removal takes it back
+        run: |
+          sudo apt-get remove -y "$(dpkg-deb -f "$RUNNER_TEMP/studio.deb" Package)"
+          test ! -e /etc/apparmor.d/cloudfree-studio
+          if sudo grep -F "cloudfree-studio " /sys/kernel/security/apparmor/profiles; then exit 1; fi

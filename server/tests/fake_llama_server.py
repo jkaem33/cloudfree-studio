@@ -7,6 +7,7 @@ starts llama-server with a filtered environment. Keys (all optional):
 - script: list of text pieces streamed by /completion (default: thinking + answer)
 - load_seconds: /health answers 503 "Loading model" this long after start
 - token_delay: seconds between streamed pieces
+- prompt_seconds: /completion sends nothing at all this long (reading the prompt or a picture)
 - crash_after: exit the whole process (code 3) after this many pieces
 - fail_start: print this text and exit 1 before binding
 - model_path_override: /props reports this model path (a "foreign" server)
@@ -278,6 +279,7 @@ class Handler(BaseHTTPRequestHandler):
         if 0 <= limit < len(script):
             script = script[:limit]
             stop_type = "limit"
+        time.sleep(float(CONFIG.get("prompt_seconds") or 0))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")

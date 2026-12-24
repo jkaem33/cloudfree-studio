@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
 import { Check, ChevronDown, Copy, Eye, FileText, ImagePlus } from 'lucide-react'
-import { copyText, cx, useAnnounce } from './ui'
+import { copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
 import { splitMarkdownBlocks } from '../lib/markdownBlocks'
 import { cachedHighlight, highlight } from '../lib/highlight'
@@ -89,6 +89,7 @@ function CodeBlock({
 }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
+  const mayCopy = useCopyAllowed()
   const announce = useAnnounce()
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -104,6 +105,7 @@ function CodeBlock({
   const lineCount = code ? code.split('\n').length : 0
   const foldable = !live && lineCount > COLLAPSE_AT
   const folded = foldable && !open
+  const scroll = useSideScroll<HTMLPreElement>(t('chat.md.code'), `${preview} ${!!lines}`)
   const canPreview =
     !live && !!lang && (PREVIEW_LANGS.has(lang.toLowerCase()) || (lang.toLowerCase() === 'xml' && /<svg[\s>]/i.test(code)))
 
@@ -133,28 +135,30 @@ function CodeBlock({
               {t('chat.md.preview')}
             </button>
           )}
-          <button
-            type="button"
-            className="md-code__btn"
-            aria-label={t('chat.md.copyCode')}
-            onClick={async () => {
-              if (await copyText(code)) {
-                announce(t('chat.md.codeCopied'))
-                setCopied(true)
-                window.setTimeout(() => setCopied(false), 1600)
-              }
-            }}
-          >
-            {copied ? <Check width={14} height={14} aria-hidden /> : <Copy width={14} height={14} strokeWidth={1.75} aria-hidden />}
-            {copied ? t('common.state.copied') : t('common.action.copy')}
-          </button>
+          {mayCopy && (
+            <button
+              type="button"
+              className="md-code__btn"
+              aria-label={t('chat.md.copyCode')}
+              onClick={async () => {
+                if (await copyText(code)) {
+                  announce(t('chat.md.codeCopied'))
+                  setCopied(true)
+                  window.setTimeout(() => setCopied(false), 1600)
+                }
+              }}
+            >
+              {copied ? <Check width={14} height={14} aria-hidden /> : <Copy width={14} height={14} strokeWidth={1.75} aria-hidden />}
+              {copied ? t('common.state.copied') : t('common.action.copy')}
+            </button>
+          )}
         </span>
       </div>
       {preview && canPreview ? (
         <HtmlPreview code={code} />
       ) : (
         <>
-          <pre id={foldable ? bodyId : undefined}>
+          <pre {...scroll} id={foldable ? bodyId : undefined}>
             {lines ? (
               <code className={cx(className, 'md-code__hl')}>
                 {lines.map((line, i) => (
@@ -194,33 +198,37 @@ function CodeBlock({
   )
 }
 
-/** A table wider than the answer scrolls sideways: then it says so (edge shadow), takes keyboard
- *  focus (Safari does not focus scrollers by itself) and is named for the screen reader. */
-function TableWrap({ children }: { children: ReactNode }) {
-  const t = useT()
-  const ref = useRef<HTMLDivElement>(null)
+/** Something wider than the answer scrolls sideways: then it takes keyboard focus (Safari does not
+ *  focus scrollers by itself), arrows scroll it, and the screen reader hears its name.
+ *  `content` changes when the element or its first child is a new one. */
+function useSideScroll<T extends HTMLElement>(label: string, content = '') {
+  const ref = useRef<T>(null)
   const [wide, setWide] = useState(false)
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const ro = new ResizeObserver(() => setWide(el.scrollWidth > el.clientWidth + 1))
     ro.observe(el)
-    // the table grows while the answer streams in, the wrapper keeps its width
+    // the content grows while the answer streams in, the wrapper keeps its width
     if (el.firstElementChild) ro.observe(el.firstElementChild)
     return () => ro.disconnect()
-  }, [])
+  }, [content])
+  return {
+    ref,
+    ...(wide ? { tabIndex: 0, role: 'region', 'aria-label': label } : {}),
+    onKeyDown(e: React.KeyboardEvent<T>) {
+      if (!wide || e.target !== e.currentTarget || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+      e.preventDefault()
+      e.currentTarget.scrollBy({ left: e.key === 'ArrowRight' ? 60 : -60 })
+    },
+  }
+}
+
+function TableWrap({ children }: { children: ReactNode }) {
+  const t = useT()
+  const scroll = useSideScroll<HTMLDivElement>(t('chat.md.table'))
   return (
-    <div
-      ref={ref}
-      className={cx('md-table', wide && 'is-wide')}
-      {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': t('chat.md.table') } : {})}
-      onKeyDown={(e) => {
-        // arrows scroll it in every browser (Safari leaves a focused scroller alone)
-        if (!wide || e.target !== e.currentTarget || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
-        e.preventDefault()
-        e.currentTarget.scrollBy({ left: e.key === 'ArrowRight' ? 60 : -60 })
-      }}
-    >
+    <div {...scroll} className={cx('md-table', 'role' in scroll && 'is-wide')}>
       <table>{children}</table>
     </div>
   )

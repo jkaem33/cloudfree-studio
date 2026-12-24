@@ -1,7 +1,8 @@
-/* Cloudfree Studio design tokens. Own world: a bright white ground (#ffffff), a warm off-white
-   sidebar, graphite ink and primary buttons (#1c1c1e), warm hairlines, one signal blue accent
-   (#2f6bff) for focus, selection and progress; emerald ready, amber waiting, red errors.
-   Always light, whatever the system appearance is (owner's decision, 2026-12-15). */
+/* Cloudfree Studio design tokens. Own world: a bright white ground (#ffffff), a neutral light grey
+   sidebar, graphite ink and primary buttons (#1c1c1e), neutral hairlines, two accents from
+   the logo: cactus green for what the person chose or can operate, bloom orange for what Studio is working on or
+   where to look. Emerald ready, ochre waiting, crimson errors.
+   Light default with optional dark and system appearance. */
 
 :root {
   color-scheme: only light;
@@ -60,32 +61,37 @@
   --dur-slow: 420ms;
 
   /* Palette (2026-12-16): primary graphite #1c1c1e, secondary white #ffffff (a bright ground, at the owner's request
-     instead of paper #f4f3ef; paper lives on in the app icon), accent signal blue #2f6bff.
+     instead of paper #f4f3ef; paper lives on in the app icon), accents cactus green #0c6b4a and bloom orange #d4500c (2026-12-22, from the logo;
+     they replaced signal blue).
      Contrast ratios below are WCAG 2.x, measured against the surfaces they sit on. */
 
-  /* Secondary: a bright white ground; the steps above it are warm-neutral greys, never slate */
+  /* Secondary: a bright white ground; the steps above it are pure greys without a tint (2026-12-22, the owner wants no cream) */
   --bg: #ffffff;
   /* the sidebar sits one quiet step off the white */
-  --bg-side: #f7f7f5;
-  --bg-muted: #f1f0ec;
-  --bg-hover: #ebeae5;
-  --bg-selected: #e3e1db;
+  --bg-side: #f7f7f7;
+  --bg-muted: #f0f0f0;
+  --bg-hover: #eaeaea;
+  --bg-selected: #e1e1e1;
   /* composer, popovers, cards, dialogs: white sheets, set off by line and shadow */
   --bg-raised: #ffffff;
-  --bg-inset: #f5f4f1;
-  --line: #e5e3dd;
-  --line-strong: #d1cec6;
+  /* the raised thumb of a segmented control on --bg-muted: always lighter than its track */
+  --bg-thumb: #ffffff;
+  /* the knob of a switch that is off; on, it takes --on-accent */
+  --knob: #ffffff;
+  --bg-inset: #f5f5f5;
+  --line: #e3e3e3;
+  --line-strong: #cecece;
   /* outline of an off control (switch, field): 3.5:1 on the sidebar, 3.75:1 on paper, 4.2:1 on white */
-  --line-control: #7f7c74;
+  --line-control: #7c7c7c;
 
   /* Primary: graphite ink. --ink 15.3:1 on paper, --ink-2 10.4:1 */
   --ink: #1c1c1e;
-  --ink-2: #3a3936;
-  /* warm graphite for secondary text: 6.2:1 on paper, 5.3:1 on hover, 4.8:1 on selected, 6.9:1 on white */
-  --ink-3: #5c5a55;
+  --ink-2: #393939;
+  /* grey for secondary text: 6.2:1 on paper, 5.3:1 on hover, 4.8:1 on selected, 6.9:1 on white */
+  --ink-3: #5a5a5a;
   /* disabled and decorative only (dots, idle bars), never for text that must be read */
-  --ink-4: #9a978f;
-  --placeholder: #5c5a55;
+  --ink-4: #979797;
+  --placeholder: #5a5a5a;
 
   /* Primary as action: the main buttons (Send, Generate, primary dialog buttons) and the mark */
   --primary: #1c1c1e;
@@ -94,35 +100,43 @@
   /* 17:1 on graphite, 4.8:1 on the error red of the danger button */
   --on-primary: #ffffff;
 
-  /* Accent: signal blue, used sparingly (~10 %): focus, selection, active states, progress, links.
-     As a fill or outline it clears 3:1 everywhere it sits (4.05:1 on paper, 3.8:1 on the sidebar).
-     Blue text uses --accent-ink (6.1:1 on paper, 6.8:1 on white, 4.8:1 on selected, 5.3:1 on accent-soft-2). */
-  --accent: #2f6bff;
-  --accent-ink: #1f4fd1;
-  /* fill under white text (badges): 6.8:1, where #2f6bff would only reach 4.5:1 */
-  --accent-strong: #1f4fd1;
-  --accent-soft: #e6edff;
-  --accent-soft-2: #d9e4ff;
+  /* Brand mark only (logo kit 2026-12-21), never for controls or status */
+  --brand: #0c6b4a;
+  --brand-bloom: #f4502f;
+
+  /* First accent: cactus green = what the person chose or can operate (focus, selection, switches, active states, links).
+     As a fill or outline 6.5:1 on white, 5:1 on selected. Green text uses --accent-ink (5.9:1 or more on every ground). */
+  --accent: #0c6b4a;
+  --accent-ink: #0a5f42;
+  /* fill under white text (badges): 6.5:1 */
+  --accent-strong: #0c6b4a;
+  --accent-soft: #e2f1e9;
+  --accent-soft-2: #cde6d9;
   --on-accent: #ffffff;
-  /* focus ring: 4.05:1 on paper, 3.8:1 on the sidebar, 3.2:1 on selected */
-  --focus: #2f6bff;
+  /* Second accent: bloom orange = what Studio is working on, or where to look (caret, progress, counts, search hits, mask).
+     Never for errors, warnings, links or buttons. 3:1 or more as a fill, text only with --accent-2-ink (4.5:1 or more). */
+  --accent-2: #d4500c;
+  --accent-2-ink: #a34208;
+  --accent-2-soft: #fdebdd;
+  --on-accent-2: #ffffff;
+  --focus: #0c6b4a;
 
   /* status inks are tuned for the paper: each clears 4.5:1 on paper, sidebar and its soft tone */
-  /* dots and bars: --ok 3.15:1 and --wait 3.4:1 on the sidebar, so a lone dot still reads */
-  --ok: #059669;
+  /* dots and bars: --ok and --wait clear 3:1 on every ground, so a lone dot still reads */
+  --ok: #05885f;
   --ok-ink: #036c4e;
-  /* soft tones are warm and paper-near: ok-ink 5.6:1, wait-ink 5.1:1, err-ink 5.55:1 on them */
+  /* Warnings are ochre and errors crimson, so that neither looks like the coral accent; every ink clears 4.5:1 on its soft tone */
   --ok-soft: #e8f1ea;
-  --wait: #c2650a;
-  --wait-ink: #a34a06;
-  --wait-soft: #f7eedb;
-  --wait-line: #e8cf9c;
-  --err: #dc2626;
-  --err-ink: #b91c1c;
-  --err-soft: #f8ebe7;
-  --err-line: #ecc4ba;
+  --wait: #a07000;
+  --wait-ink: #7a5400;
+  --wait-soft: #f7f0d9;
+  --wait-line: #e0cd95;
+  --err: #cb1f48;
+  --err-ink: #ab1639;
+  --err-soft: #f9e9ec;
+  --err-line: #ecc0ca;
   /* error icon on the graphite toast */
-  --err-on-ink: #fca5a5;
+  --err-on-ink: #fda4b8;
 
   /* shadows in graphite, never slate */
   --shadow-xs: 0 1px 2px rgba(28, 28, 30, 0.05);
@@ -134,6 +148,9 @@
   --shadow-btn: 0 1px 2px rgba(28, 28, 30, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   /* scroll hint at the edge of a wide table */
   --edge-hint: rgba(28, 28, 30, 0.12);
+
+  /* chevron of a native select: a background image cannot read currentColor, so each theme has its own (--ink-3) */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a5a5a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
   --scrim: rgba(28, 28, 30, 0.36);
   /* legibility over photos: tags and captions on image tiles */
@@ -148,44 +165,150 @@
   /* action button on the graphite toast */
   --on-ink-fill: rgba(255, 255, 255, 0.14);
   --on-ink-fill-hover: rgba(255, 255, 255, 0.22);
-  --viewer-bg: #f1f0ec;
-  --skeleton: #e6e4dd;
+  --viewer-bg: #f0f0f0;
+  --skeleton: #e4e4e4;
   /* code sits on a lighter sheet than the paper */
-  --code-bg: #faf9f6;
+  --code-bg: #f9f9f9;
   /* Code colours (Shiki CSS-variables theme). Content, not interface: they only ever appear
      inside code blocks. Each passes 4.5:1 on the code background (lowest: keywords 5.4:1). */
   --code-foreground: #1c1c1e;
   --code-background: transparent;
-  --code-token-comment: #5c5a55;
-  --code-token-keyword: #7c3aed;
-  --code-token-function: #0550ae;
-  --code-token-string: #0a3069;
-  --code-token-string-expression: #116329;
-  --code-token-constant: #953800;
-  --code-token-parameter: #3a3936;
-  --code-token-punctuation: #4a4843;
-  --code-token-link: #0550ae;
+  --code-token-comment: #5a5a5a;
+  --code-token-keyword: #ab3512;
+  --code-token-function: #0a5f42;
+  --code-token-string: #735000;
+  --code-token-string-expression: #3f6212;
+  --code-token-constant: #7a3e9d;
+  --code-token-parameter: #393939;
+  --code-token-punctuation: #484848;
+  --code-token-link: #0a5f42;
   --code-token-inserted: #116329;
-  --code-token-deleted: #b91c1c;
-  --code-token-changed: #953800;
+  --code-token-deleted: #ab1639;
+  --code-token-changed: #735000;
   /* search hits in the sidebar and the found message */
-  --mark-bg: #d9e4ff;
+  --mark-bg: #fcdcc6;
   --mark-ink: #1c1c1e;
 }
 
-/* macOS "Increase contrast": stronger hairlines and muted inks, same light look */
+/* macOS "Increase contrast": stronger hairlines and muted inks, the light theme's part (the dark one follows its palette below) */
 @media (prefers-contrast: more) {
   :root {
-    --line: #a8a49b;
-    --line-strong: #7f7c74;
-    --line-control: #5c5a55;
-    --ink-2: #2c2b29;
-    --ink-3: #4a4843;
-    --ink-4: #75726b;
-    --placeholder: #4a4843;
-    --bg-selected: #d6d3ca;
-    --focus: #1f4fd1;
-    /* active icons on the darker selected tone stay clear of 3:1 (4.5:1 instead of 3.0:1) */
-    --accent: #1f4fd1;
+    --line: #a4a4a4;
+    --line-strong: #7c7c7c;
+    --line-control: #5a5a5a;
+    --ink-2: #2b2b2b;
+    --ink-3: #484848;
+    --ink-4: #727272;
+    --placeholder: #484848;
+    --bg-selected: #d3d3d3;
+    --focus: #084b35;
+    --accent: #084b35;
+    --accent-ink: #084b35;
+    --accent-2: #a34208;
+    --accent-2-ink: #853405;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #191a1c;
+  --bg-side: #131416;
+  --bg-muted: #26272a;
+  --bg-hover: #313237;
+  --bg-selected: #3b3d43;
+  --bg-raised: #222327;
+  --bg-thumb: #4a4d56;
+  --knob: #ffffff;
+  --bg-inset: #1c1d21;
+  --line: #383a40;
+  --line-strong: #51545d;
+  --line-control: #9699a4;
+  /* text is pure white (2026-12-22, the owner wants no off-white); the two quieter steps stay light */
+  --ink: #ffffff;
+  --ink-2: #ededf0;
+  --ink-3: #cfd0d6;
+  --ink-4: #7d808b;
+  --placeholder: var(--ink-3);
+  --primary: #f0f1f5;
+  --primary-hover: #ffffff;
+  --primary-press: #d3d5db;
+  --on-primary: #18191c;
+  --on-primary-dim: #303238;
+  /* the primary button and the toast are light here, so everything on them turns dark */
+  --on-primary-fill: rgba(24, 25, 28, 0.1);
+  --on-primary-line: rgba(24, 25, 28, 0.24);
+  --on-ink-fill: rgba(24, 25, 28, 0.1);
+  --on-ink-fill-hover: rgba(24, 25, 28, 0.18);
+  --err-on-ink: #ab1639;
+  --brand: #3fcb95;
+  --brand-bloom: #ff7a5e;
+  --accent: #3fcb95;
+  --accent-ink: #7fe0b9;
+  --accent-strong: #3fcb95;
+  --accent-soft: #17392d;
+  --accent-soft-2: #1e4c3b;
+  --on-accent: #10231b;
+  --accent-2: #ff8a55;
+  --accent-2-ink: #ffb591;
+  --accent-2-soft: #4a2c1c;
+  --on-accent-2: #2a100a;
+  --focus: var(--accent);
+  --ok: #54deae;
+  --ok-ink: #82eabc;
+  --ok-soft: #16392f;
+  --wait: #f0c04c;
+  --wait-ink: #f7d98c;
+  --wait-soft: #42371a;
+  --wait-line: #7d6526;
+  --err: #ff8aa0;
+  --err-ink: #ffb6c3;
+  --err-soft: #4a2430;
+  --err-line: #91405a;
+  /* graphite shadows vanish on a dark ground: black, and a light hairline where an edge must stay visible */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+  --shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-composer: 0 4px 16px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --edge-hint: rgba(0, 0, 0, 0.55);
+  --image-edge: rgba(255, 255, 255, 0.1);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cfd0d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --mark-bg: #6b3324;
+  --mark-ink: #ffffff;
+  --viewer-bg: #101113;
+  --skeleton: #38393f;
+  --code-bg: #111215;
+  --code-foreground: var(--ink);
+  --code-token-comment: var(--ink-3);
+  --code-token-keyword: var(--accent-2-ink);
+  --code-token-function: var(--accent-ink);
+  --code-token-string: #f0d08c;
+  --code-token-string-expression: #c3e08a;
+  --code-token-constant: #dcb8ff;
+  --code-token-parameter: var(--ink-2);
+  --code-token-punctuation: var(--ink-3);
+  --code-token-link: var(--accent-ink);
+  --code-token-inserted: var(--ok-ink);
+  --code-token-deleted: var(--err-ink);
+  --code-token-changed: var(--wait-ink);
+}
+
+/* "Increase contrast" in the dark theme. It stands after the dark palette, which would win otherwise. */
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"] {
+    --line: #767a86;
+    --line-strong: #9699a4;
+    --line-control: #c1c3cc;
+    --ink-2: #ffffff;
+    --ink-3: #ebebee;
+    --ink-4: #a3a6b0;
+    --bg-selected: #474a52;
+    --accent: #7fe0b9;
+    --accent-ink: #a5eccf;
+    --accent-2: #ffb591;
+    --accent-2-ink: #ffcdb3;
   }
 }

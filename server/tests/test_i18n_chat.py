@@ -106,7 +106,9 @@ def test_document_errors_in_both_languages(english):
     with pytest.raises(DocumentError) as err:
         extract("setup.exe", b"MZ")
     assert err.value.status == 415 and err.value.key == "docs.unsupported"
-    assert err.value.detail == "Cloudfree Studio can attach PDF, TXT and Markdown (.md). Other formats do not work."
+    assert err.value.detail == (
+        "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), TXT and Markdown (.md). Other formats do not work."
+    )
     with i18n.use_lang("de"), pytest.raises(DocumentError, match="Andere Formate gehen nicht"):
         extract("setup.exe", b"MZ")
     with pytest.raises(DocumentError, match="The file is empty"):
@@ -193,14 +195,14 @@ def test_image_critique_question_follows_the_language(english):
 def test_image_tool_texts_follow_the_language(english):
     spec = tool_spec(["Mia"])
     desc = spec["function"]["description"]
-    assert desc.startswith("Creates an image draft in Cloudfree Studio") and "@Mia" in desc
+    assert desc.startswith("Creates an image in Cloudfree Studio") and "@Mia" in desc
     assert spec["function"]["name"] == "bild_erzeugen"  # stored identifier, never translated
     assert clean_call({"name": "web_search", "arguments": {}}) == (None, "Unknown tool “web_search”.")
     assert clean_call({"name": "bild_erzeugen", "arguments": {"prompt": " "}}) == (None, "The prompt was empty.")
     done = {"sheet": "C-3", "state": "fertig", "width": 1024, "height": 768}
-    assert tool_result(done).startswith("Draft C-3 is done (1024×768)")
+    assert tool_result(done).startswith("Image C-3 is done (1024×768)")
     with i18n.use_lang("de"):
-        assert tool_result(done).startswith("Entwurf C-3 ist fertig (1024×768)")
+        assert tool_result(done).startswith("Bild C-3 ist fertig (1024×768)")
 
 
 # ---- Helper processes, dictation, templates ------------------------------------------------------
@@ -235,7 +237,7 @@ def test_assistant_errors_in_the_request_language(client):
     assert r.status_code == 409
     assert r.json()["detail"] == "There is no question in this chat yet that could be answered again."
     r = client.post(f"/api/chats/{chat['id']}/continue", headers={"X-Cloudfree-Lang": "en"})
-    assert r.json()["detail"] == "There is no shortened answer here that Qwen could continue."
+    assert r.json()["detail"] == "There is no shortened answer here that could be continued."
     r = client.post(f"/api/chats/{chat['id']}/summarize", headers={"X-Cloudfree-Lang": "de"})
     assert r.json()["detail"] == "Hier gibt es noch nichts zusammenzufassen."
     r = client.post("/api/dokumente", params={"name": "a.exe"}, content=b"MZ", headers={"X-Cloudfree-Lang": "en"})

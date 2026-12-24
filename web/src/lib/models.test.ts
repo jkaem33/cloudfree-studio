@@ -1,16 +1,20 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Model, ModelJob, Recommendations } from '../api/models'
+import type { Status } from '../api/types'
 import { setLang } from '../i18n'
+import { loadingText } from './format'
 import {
   actionsFor,
   applyEvent,
   canUseForChat,
+  chatModelName,
   downloadOrder,
   etaText,
   fitLabel,
   fitReason,
   fitTone,
   formatBytes,
+  formatMemory,
   formatPercent,
   formatRam,
   groupModels,
@@ -24,6 +28,24 @@ import {
   stateLabel,
   stateTone,
 } from './models'
+
+describe('chatModelName', () => {
+  const llm = { model: 'Gemma 3 12B', state: 'ready' } as Status['llm']
+  it('names the active model, and nothing while none is chosen', () => {
+    const models = (active_chat: string | null) => ({ active_chat }) as Status['models']
+    expect(chatModelName({ llm, models: models('gemma') })).toBe('Gemma 3 12B')
+    // the server reports its default model although none is installed
+    expect(chatModelName({ llm, models: models(null) })).toBeNull()
+    expect(chatModelName(null)).toBeNull()
+  })
+  it('stands in the loading line, else “The chat model”', () => {
+    expect(loadingText(5, { name: 'Gemma 3 12B' })).toBe('Gemma 3 12B is loading · 5 s (up to ~1 min the first time)')
+    expect(loadingText(5)).toBe('The chat model is loading · 5 s (up to ~1 min the first time)')
+    setLang('de', { persist: false })
+    expect(loadingText(5)).toContain('Das Chatmodell wird geladen')
+    setLang('en', { persist: false })
+  })
+})
 
 function job(over: Partial<ModelJob> = {}): ModelJob {
   return {
@@ -82,17 +104,20 @@ afterEach(() => setLang('en', { persist: false }))
 
 describe('sizes and times', () => {
   it('formats sizes in the binary units the rest of Studio uses', () => {
-    expect(formatBytes(20_429_166_969)).toBe('19 GB')
-    expect(formatBytes(67_407_872)).toBe('64 MB')
-    expect(formatBytes(1_280_835_840)).toBe('1.2 GB')
-    expect(formatBytes(633_956_569_088)).toBe('590 GB')
-    expect(formatBytes(5_300_000)).toBe('5.1 MB')
+    expect(formatBytes(20_429_166_969)).toBe('20 GB')
+    expect(formatBytes(67_407_872)).toBe('67 MB')
+    expect(formatBytes(1_280_835_840)).toBe('1.3 GB')
+    expect(formatBytes(633_956_569_088)).toBe('634 GB')
+    // The recommended set of a Mac with 32 GB: setup and README say 49 GB as well.
+    expect(formatBytes(48_762_235_114)).toBe('49 GB')
+    expect(formatMemory(34_359_738_368)).toBe('32 GB')
+    expect(formatBytes(5_300_000)).toBe('5.3 MB')
     expect(formatBytes(null)).toBe('–')
   })
 
   it('uses the German decimal mark in German', () => {
     setLang('de', { persist: false })
-    expect(formatBytes(1_280_835_840)).toBe('1,2 GB')
+    expect(formatBytes(1_280_835_840)).toBe('1,3 GB')
     expect(formatPercent(0.456)).toMatch(/^46\s?%$/)
   })
 
@@ -116,16 +141,18 @@ describe('groups', () => {
       model({ id: 'big', size_bytes: 9e9 }),
       model({ id: 'small', size_bytes: 1e9 }),
       model({ id: 'rec', size_bytes: 20e9, recommended: true }),
+      model({ id: 'wan', role: 'video', roles: ['video'] }),
       model({ id: 'img', role: 'image', roles: ['image'] }),
       model({ id: 'helper', role: 'helper', roles: ['helper', 'chat'] }),
       model({ id: 'whisper', role: 'dictation', roles: ['dictation'] }),
       model({ id: 'llama', role: 'engine', roles: ['engine'], fit: null }),
     ]
     const g = groupModels(list)
-    expect(g.map((x) => x.id)).toEqual(['chat', 'image', 'extras', 'engines'])
+    expect(g.map((x) => x.id)).toEqual(['chat', 'image', 'video', 'extras', 'engines'])
     expect(g[0].models.map((m) => m.id)).toEqual(['rec', 'small', 'big'])
-    expect(g[2].models.map((m) => m.id).sort()).toEqual(['helper', 'whisper'])
-    expect(g[3].models[0].id).toBe('llama')
+    expect(g[2].models[0].id).toBe('wan')
+    expect(g[3].models.map((m) => m.id).sort()).toEqual(['helper', 'whisper'])
+    expect(g[4].models[0].id).toBe('llama')
   })
 })
 
@@ -133,6 +160,9 @@ describe('states and actions', () => {
   it('offers download for a model that is not installed', () => {
     expect(actionsFor(model())).toEqual(['download'])
     expect(actionsFor(model({ supported: false }))).toEqual([])
+    // an unpacked engine cannot be checked, so no button pretends to
+    expect(actionsFor(model({ state: 'installed', install: 'complete' }))).toContain('verify')
+    expect(actionsFor(model({ state: 'installed', install: 'complete', checkable: false }))).not.toContain('verify')
   })
 
   it('pauses or cancels a running download, resumes a paused one', () => {
@@ -161,6 +191,22 @@ describe('states and actions', () => {
     expect(actionsFor(installed)).toEqual(['useForChat', 'verify', 'remove'])
     expect(stateLabel(installed)).toBe('Installed and checked')
     expect(stateTone(installed)).toBe('ok')
+  })
+
+  it('finished files of a canceled download can go to the Trash', () => {
+    expect(actionsFor(model({ state: 'partial', install: 'partial' }))).toEqual(['downloadRest', 'remove'])
+  })
+
+  it('dictation and knowledge models can be removed although they are in use, the chosen chat model not', () => {
+    const installed = { state: 'installed', install: 'complete', verified: true, active: true } as const
+    for (const role of ['dictation', 'embedding'] as const) expect(actionsFor(model({ ...installed, role, roles: [role] }))).toEqual(['verify', 'remove'])
+    expect(actionsFor(model(installed))).toEqual(['verify'])
+  })
+
+  it('a complete model whose engine is missing offers the engine', () => {
+    const m = model({ state: 'installed', install: 'complete', verified: true, requires: [{ id: 'llama', installed: false }] })
+    expect(actionsFor(m)).toEqual(['downloadEngine', 'verify', 'remove'])
+    expect(actionsFor({ ...m, supported: false })).toEqual(['verify', 'remove'])
   })
 
   it('a retired model (no longer used) can only go to the Trash', () => {
@@ -220,8 +266,8 @@ describe('progress', () => {
 
   it('writes a progress line with size, speed and time left', () => {
     const m = model({ state: 'downloading', job: job() })
-    expect(progressLine(m)).toBe('1.1 GB of 19 GB · 14 MB/s · about 22 min left')
-    expect(progressLine(model({ state: 'paused', job: job({ state: 'paused', progress: 0.45 }) }))).toBe('1.1 GB of 19 GB')
+    expect(progressLine(m)).toBe('1.2 GB of 20 GB · 15 MB/s · about 22 min left')
+    expect(progressLine(model({ state: 'paused', job: job({ state: 'paused', progress: 0.45 }) }))).toBe('1.2 GB of 20 GB')
     expect(progressLine(model({ state: 'verifying', job: job({ phase: 'verify', file: 'model.safetensors' }) }))).toBe('Checking model.safetensors …')
     expect(progressLine(model({ state: 'queued', job: job({ state: 'queued' }) }))).toBe('Starts after the download before it.')
   })

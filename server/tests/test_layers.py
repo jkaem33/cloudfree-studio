@@ -1,0 +1,77 @@
+"""Unfinished layers of the image editor on the disk (layers.py)."""
+import io
+import os
+import time
+
+import pytest
+from PIL import Image
+
+from studio_server import layers
+
+PATH = layers.ENDPOINT
+A, B, C = ("a"*32, "b"*32, "c"*32)
+
+
+def png(color="red"):
+    out = io.BytesIO()
+    Image.new("RGB", (4, 3), color).save(out, "PNG")
+    return out.getvalue()
+
+
+def project(*pictures, **more):
+    return {"version": 1, "width": 4, "height": 3, "border": 0, "index": 0, "clean": False,
+            "layers": [{"png": p, "name": "Layer", "x": 1} for p in pictures], **more}
+
+
+def put(client, name, picture, data=None):
+    return client.put(f"{PATH}/{name}/{picture}", content=data or png(), headers={"content-type": "image/png"})
+
+
+def test_layers_come_back_as_they_were(client, settings):
+    assert client.get(PATH).json() == {"names": []}
+    for picture, color in ((A, "red"), (B, "blue")):
+        assert put(client, "workspace", picture, png(color)).status_code == 200
+    assert client.get(PATH).json() == {"names": []}  # without its project a picture is nothing yet
+    assert client.put(f"{PATH}/workspace", json=project(A, B, colorSpace="display-p3")).status_code == 200
+    assert client.get(PATH).json() == {"names": ["workspace"]}
+    assert client.get(f"{PATH}/workspace").json() == project(A, B, colorSpace="display-p3")
+    assert client.get(f"{PATH}/workspace/{B}").content == png("blue")
+    # A picture no layer uses any more goes, and only after the new version is written
+    assert client.put(f"{PATH}/workspace", json=project(B, C)).status_code == 409
+    assert client.get(f"{PATH}/workspace").json()["layers"][0]["png"] == A
+    assert client.put(f"{PATH}/workspace", json=project(B)).status_code == 200
+    folder = settings.data_path("layers") / "workspace"
+    assert sorted(p.name for p in folder.iterdir()) == [f"{B}.png", "project.json"]
+    assert client.delete(f"{PATH}/workspace").json() == {"removed": True}
+    assert not folder.exists() and client.get(f"{PATH}/workspace").status_code == 404
+
+
+@pytest.mark.parametrize("name", ["..", "%2e%2e", "a.b", "-x", "a%2Fb"])
+def test_names_stay_inside_the_folder(client, settings, name):
+    assert client.put(f"{PATH}/{name}/{A}", content=png()).status_code in (404, 405, 422)
+    assert client.put(f"{PATH}/{name}", json=project(A)).status_code in (404, 405, 409, 422)
+    assert not settings.data_path("layers").exists()
+
+
+def test_only_png_and_only_known_pictures(client):
+    assert put(client, "x", A, b"<svg/>").status_code == 422
+    assert put(client, "x", "../../x").status_code in (404, 405, 422)
+    assert client.put(f"{PATH}/x", json=project("../chats")).status_code == 422
+    assert client.put(f"{PATH}/x", json=project(*[A]*13)).status_code == 422
+    # 18 megapixels fit, other paths keep their small limit
+    assert put(client, "x", A, png()+bytes(5_000_000)).status_code == 200
+
+
+def test_layers_go_with_their_picture(client, settings, tmp_path):
+    studio = client.app.state.studio
+    kept, trashed, gone = (studio.images.save(png(), {}, f"B-{i}")["id"] for i in (1, 2, 3))
+    for name in (kept, trashed, gone, "workspace"):
+        put(client, name, A)
+        client.put(f"{PATH}/{name}", json=project(A))
+    studio.images.delete(trashed)
+    for path in settings.images_dir.glob(f"{gone}*"):
+        path.unlink()
+    now = time.time_ns()+10**9  # the clock of Windows is too coarse to tell this from the lines above
+    os.utime(settings.images_dir, ns=(now, now))
+    assert studio.prune_layers() == 1
+    assert client.get(PATH).json()["names"] == sorted([kept, trashed, "workspace"])

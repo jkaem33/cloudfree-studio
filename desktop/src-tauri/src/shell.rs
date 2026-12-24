@@ -1,22 +1,29 @@
 //! What the shell does: attach to or start the server, show the start/error/first-run page or
 //! Studio, follow the Studio language, keep the tray status line current, and quit cleanly.
 //! Mirrors the Mac app (`mac-app/Sources/AppDelegate.swift`, `ServerController.swift`).
+//!
+//! Under the mode supervisor (`modes.rs`) the window also ends when the page, the menu or the supervisor asks for
+//! another mode or the lock, and says so in its last line on stdout (`channel.rs`). In Offline and Enterprise it never
+//! attaches to a server it did not start, shows only `http://127.0.0.1:<port>` and opens no browser.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::webview::DownloadEvent;
+use tauri::webview::cookie::SameSite;
+use tauri::webview::{Cookie, DownloadEvent, PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
+use crate::channel::{self, Order};
 use crate::l10n::{self, Lang};
 use crate::log::AppLog;
+use crate::modes;
 use crate::paths::{self, RepoSource, UiState};
-use crate::server::{self, StartError};
+use crate::server::{self, Haste, StartError};
 use crate::status::{self, Probe, Status};
 use crate::tray::Menus;
 
@@ -38,7 +45,10 @@ pub struct Shared {
     pub repo: Mutex<Option<RepoSource>>,
     pub owned: Mutex<Option<server::Owned>>,
     pub view: Mutex<View>,
+    /// A question before the end is open, or the end has begun.
     pub quitting: AtomicBool,
+    /// The end has begun and nothing takes it back. Stronger than `quitting`: a lock does not wait for a question.
+    pub ending: AtomicBool,
     pub starting: AtomicBool,
     pub choosing: AtomicBool,
     pub ui: Mutex<UiState>,
@@ -70,6 +80,10 @@ impl Shared {
         self.port.load(Ordering::SeqCst)
     }
 
+    pub fn leaving(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst) || self.ending.load(Ordering::SeqCst)
+    }
+
     fn save_ui(&self) {
         let Some(file) = &self.ui_file else { return };
         let state = lock(&self.ui).clone();
@@ -88,7 +102,9 @@ pub fn splash_url() -> Url {
 }
 
 pub fn studio_url(port: u16) -> Url {
-    Url::parse(&format!("http://localhost:{port}/")).expect("valid studio url")
+    // Offline and Enterprise: the address the session cookie belongs to
+    let host = if modes::restricted() { "127.0.0.1" } else { "localhost" };
+    Url::parse(&format!("http://{host}:{port}/")).expect("valid studio url")
 }
 
 /// The bundled page (`tauri://localhost` on Linux, `http://tauri.localhost` on Windows).
@@ -102,9 +118,17 @@ pub fn is_local(url: &Url) -> bool {
 
 /// Studio itself: http on localhost, 127.0.0.1 or [::1] with the Studio port.
 pub fn is_studio(url: &Url, port: u16) -> bool {
-    url.scheme() == "http"
-        && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1") | Some("[::1]"))
-        && url.port_or_known_default() == Some(port)
+    studio_address(url, port, modes::restricted())
+}
+
+/// `restricted`: Offline and Enterprise, only the one address that has the session cookie.
+fn studio_address(url: &Url, port: u16, restricted: bool) -> bool {
+    let host = match url.host_str() {
+        Some("127.0.0.1") => true,
+        Some("localhost") | Some("[::1]") => !restricted,
+        _ => false,
+    };
+    url.scheme() == "http" && host && url.port_or_known_default() == Some(port)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -114,12 +138,14 @@ pub enum Nav {
     Block,
 }
 
-pub fn classify(url: &Url, port: u16) -> Nav {
-    if is_local(url) || is_studio(url, port) {
+pub fn classify(url: &Url, port: u16, restricted: bool) -> Nav {
+    if is_local(url) || studio_address(url, port, restricted) {
         return Nav::Allow;
     }
     match url.scheme() {
         "about" | "blob" | "data" => Nav::Allow,
+        // a browser would be outside the lock
+        _ if restricted => Nav::Block,
         // everything outside Studio belongs in the real browser
         "http" | "https" | "mailto" => Nav::External,
         _ => Nav::Block,
@@ -127,6 +153,9 @@ pub fn classify(url: &Url, port: u16) -> Nav {
 }
 
 pub fn open_external(app: &AppHandle, url: &Url) {
+    if modes::restricted() {
+        return;
+    }
     let text = url.to_string();
     let app = app.clone();
     thread::spawn(move || {
@@ -138,7 +167,7 @@ pub fn open_external(app: &AppHandle, url: &Url) {
 
 /// `on_navigation`: Studio and the bundled page stay in the window, other links go to the browser.
 pub fn on_navigation(app: &AppHandle, s: &Shared, url: &Url) -> bool {
-    match classify(url, s.port()) {
+    match classify(url, s.port(), modes::restricted()) {
         Nav::Allow => true,
         Nav::External => {
             open_external(app, url);
@@ -151,7 +180,7 @@ pub fn on_navigation(app: &AppHandle, s: &Shared, url: &Url) -> bool {
 /// `on_new_window` (target=_blank, window.open): Studio pages load in the main window, everything
 /// else opens in the browser. The shell never opens a second web view.
 pub fn on_new_window(app: &AppHandle, s: &Shared, url: Url) {
-    match classify(&url, s.port()) {
+    match classify(&url, s.port(), modes::restricted()) {
         Nav::Allow if is_studio(&url, s.port()) => {
             let app = app.clone();
             thread::spawn(move || {
@@ -162,6 +191,17 @@ pub fn on_new_window(app: &AppHandle, s: &Shared, url: Url) {
         }
         Nav::External => open_external(app, &url),
         _ => {}
+    }
+}
+
+/// `on_permission_request`, Offline and Enterprise only: nothing that leads out of the window. The microphone (for
+/// dictation) and everything else stay as the web view handles them.
+pub fn on_permission_request(kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        PermissionKind::Geolocation | PermissionKind::DisplayCapture => PermissionResponse::Deny,
+        // The notification center of the system would keep a text of the encrypted workspace.
+        PermissionKind::Notifications | PermissionKind::ClipboardRead if modes::enterprise() => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
     }
 }
 
@@ -206,10 +246,26 @@ fn open_studio(app: &AppHandle, s: &Shared) {
     if let Some(win) = app.get_webview_window(MAIN) {
         let already = win.url().map(|u| is_studio(&u, port)).unwrap_or(false);
         if !already {
+            if let Some(key) = status::session() {
+                // The cookie is set on the main thread, before the navigation below is.
+                if let Err(err) = win.set_cookie(session_cookie(key)) {
+                    s.log.line(&format!("Could not set the session cookie: {err}"));
+                }
+            }
             let _ = win.navigate(studio_url(port));
         }
     }
     refresh_tray(s);
+}
+
+/// What lets the page into the server. HttpOnly: no script reads it. No date: it ends with the window.
+fn session_cookie(key: String) -> Cookie<'static> {
+    Cookie::build(("studio_session", key))
+        .domain("127.0.0.1")
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Strict)
+        .build()
 }
 
 /// The texts and state for the bundled page (`get_view` command). The page has no dictionary of
@@ -227,7 +283,7 @@ pub fn view_json(s: &Shared) -> Value {
         View::Stopping => ("stopping", l10n::stopping(), l10n::stopping_detail(), String::new(), true, false, false, false),
         View::Failed(err) => (
             "failed",
-            l10n::recovery_title(),
+            err.title(),
             err.message(port),
             {
                 let tail = s.log.tail(40);
@@ -239,7 +295,7 @@ pub fn view_json(s: &Shared) -> Value {
             },
             false,
             true,
-            true,
+            !modes::enterprise(),
             false,
         ),
         View::Choose { invalid } => {
@@ -271,7 +327,8 @@ pub fn view_json(s: &Shared) -> Value {
             "retry": { "show": retry, "text": l10n::try_again() },
             "openLog": { "show": open_log, "text": l10n::open_log_folder() },
             "diagnose": { "show": failed, "text": l10n::run_diagnostics() },
-            "copy": { "show": failed, "text": l10n::copy_details() },
+            // Enterprise: nothing goes to the clipboard
+            "copy": { "show": failed && !modes::enterprise(), "text": l10n::copy_details() },
             "choose": { "show": choose, "text": l10n::choose_button() }
         },
         "texts": {
@@ -314,7 +371,7 @@ fn adopt_status(app: &AppHandle, s: &Shared, value: &Value) {
 
 /// The disabled status line in the tray menu and whether "Unload Chat Model" can be used.
 pub fn refresh_tray(s: &Shared) {
-    let (line, can_unload) = if s.quitting.load(Ordering::SeqCst) {
+    let (line, can_unload) = if s.leaving() {
         (l10n::stopping(), false)
     } else if matches!(current_view(s), View::Starting) {
         (l10n::status_starting(), false)
@@ -335,7 +392,7 @@ pub fn refresh_tray(s: &Shared) {
 /// is running does nothing.
 pub fn start(app: &AppHandle) {
     let s = shared(app);
-    if s.quitting.load(Ordering::SeqCst) || s.starting.swap(true, Ordering::SeqCst) {
+    if s.leaving() || s.starting.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
@@ -365,8 +422,15 @@ fn probe_patiently(port: u16) -> Probe {
 fn run_start(app: &AppHandle, s: &Shared) {
     set_view(app, s, View::Starting);
     let port = s.port();
+    let restricted = modes::restricted();
 
     match probe_patiently(port) {
+        // Offline and Enterprise talk only to a server of their own.
+        Probe::Studio(_) if restricted && lock(&s.owned).is_none() => {
+            s.log.line(&format!("Port {port} is taken by another server."));
+            set_view(app, s, View::Failed(StartError::PortOther));
+            return;
+        }
         Probe::Studio(value) => {
             if lock(&s.owned).is_none() {
                 s.log.line("Studio was already running – the app attaches to it.");
@@ -394,7 +458,7 @@ fn run_start(app: &AppHandle, s: &Shared) {
         }
     };
     if let Some(owned) = stale {
-        server::stop(owned, port, &s.log);
+        server::stop(owned, port, &s.log, Haste::Patient);
     }
 
     if lock(&s.owned).is_none() {
@@ -409,11 +473,20 @@ fn run_start(app: &AppHandle, s: &Shared) {
                     s.log.line(&format!("CLOUDFREE_REPO={} is not a Cloudfree Studio folder.", repo.display()));
                     set_view(app, s, View::Failed(StartError::ScriptMissing(paths::start_script(&repo))));
                 }
+                // only the server that came with the app
+                _ if restricted => {
+                    set_view(app, s, View::Failed(StartError::ScriptMissing(paths::start_script(&repo))));
+                }
                 _ => set_view(app, s, View::Choose { invalid: Some(repo) }),
             }
             return;
         }
-        let cfg = server::Config { repo, port, home: s.home.clone() };
+        // A new key for every server: whoever takes the port of an old one knows nothing.
+        let key = if restricted { Some(server::random_token()) } else { None };
+        if let Some(key) = &key {
+            status::set_session(key.clone());
+        }
+        let cfg = server::Config { repo, port, home: s.home.clone(), key };
         match server::spawn(&cfg, &s.log) {
             Ok(owned) => *lock(&s.owned) = Some(owned),
             Err(err) => {
@@ -422,10 +495,11 @@ fn run_start(app: &AppHandle, s: &Shared) {
                 return;
             }
         }
-        if s.quitting.load(Ordering::SeqCst) {
-            // Quit was chosen while the server was being started: stop it again at once.
-            if let Some(owned) = lock(&s.owned).take() {
-                server::stop(owned, port, &s.log);
+        if s.ending.load(Ordering::SeqCst) {
+            // The end began while the server was being started: stop it again at once.
+            let owned = lock(&s.owned).take();
+            if let Some(owned) = owned {
+                server::stop(owned, port, &s.log, Haste::Urgent);
             }
             return;
         }
@@ -434,7 +508,7 @@ fn run_start(app: &AppHandle, s: &Shared) {
     // On the first start the start script may still build the interface: the wait is generous.
     let deadline = Instant::now() + Duration::from_secs(240);
     loop {
-        if s.quitting.load(Ordering::SeqCst) {
+        if s.ending.load(Ordering::SeqCst) {
             return;
         }
         thread::sleep(Duration::from_millis(500));
@@ -458,9 +532,16 @@ fn run_start(app: &AppHandle, s: &Shared) {
         }
         if let Some(code) = exit_code {
             if let Some(owned) = gone {
-                server::stop(owned, port, &s.log);
+                server::stop(owned, port, &s.log, Haste::Patient);
             }
-            if s.quitting.load(Ordering::SeqCst) {
+            if s.ending.load(Ordering::SeqCst) {
+                return;
+            }
+            if lock_refused(app, s, code) {
+                return;
+            }
+            if restricted && matches!(code, Some(76) | Some(77)) {
+                set_view(app, s, View::Failed(StartError::Ended(code)));
                 return;
             }
             let tail = s.log.tail(20);
@@ -481,7 +562,7 @@ pub fn spawn_status_poller(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(5));
         let s = shared(&app);
-        if s.quitting.load(Ordering::SeqCst) {
+        if s.leaving() {
             continue;
         }
         if restart_requested(&app, &s) {
@@ -497,7 +578,8 @@ pub fn spawn_status_poller(app: AppHandle) {
                 refresh_tray(&s);
                 let misses = s.misses.fetch_add(1, Ordering::SeqCst) + 1;
                 let in_studio = matches!(current_view(&s), View::Studio);
-                if in_studio && misses >= 2 && !s.starting.load(Ordering::SeqCst) {
+                // Offline and Enterprise: `watch_mode` sees the end of the server and does not start it again.
+                if in_studio && misses >= 2 && !modes::restricted() && !s.starting.load(Ordering::SeqCst) {
                     let child_running = {
                         let mut guard = lock(&s.owned);
                         guard.as_mut().map(|o| server::exited(&mut o.child).is_none()).unwrap_or(false)
@@ -533,15 +615,174 @@ fn restart_requested(app: &AppHandle, s: &Shared) -> bool {
     };
     let Some(owned) = owned else { return false };
     s.log.line("Server asked for a restart (exit code 75, after an update) – starting it again.");
-    server::stop(owned, s.port(), &s.log);
+    server::stop(owned, s.port(), &s.log, Haste::Patient);
     start(app);
     true
+}
+
+// ---- Security modes -----------------------------------------------------------------------------
+
+/// Every second under the supervisor: did the page ask for another mode, did the server end?
+pub fn watch_mode(app: AppHandle) {
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(1));
+        let s = shared(&app);
+        if s.ending.load(Ordering::SeqCst) {
+            return;
+        }
+        if s.starting.load(Ordering::SeqCst) || !matches!(current_view(&s), View::Studio) {
+            continue;
+        }
+        if modes::restricted() && server_ended(&app, &s) {
+            continue;
+        }
+        let token = lock(&s.owned).as_ref().map(|owned| owned.token.clone());
+        let Some(token) = token else { continue };
+        if let Some(action) = status::pending(s.port(), &token) {
+            // The page has asked the person already. An open question of the app goes first; the server keeps the wish.
+            if action == "lock" || !s.quitting.swap(true, Ordering::SeqCst) {
+                s.log.line(&format!("The page asked for: {action}."));
+                end(&app, &s, Some(action), action == "lock");
+            }
+        }
+    });
+}
+
+/// Enterprise: the lock when nobody uses the window. Studio's page counts down itself and is first (`IdleLock.tsx`).
+/// This is for a page that is not there: the server ended, the page hangs, its process died. So the loop goes on in
+/// every view, and it never waits for the page: without an answer the time simply runs on.
+pub fn watch_idle(app: AppHandle) {
+    thread::spawn(move || {
+        let last = Arc::new(Mutex::new(Instant::now()));
+        loop {
+            thread::sleep(Duration::from_secs(5));
+            let s = shared(&app);
+            if s.ending.load(Ordering::SeqCst) {
+                return;
+            }
+            let now = Instant::now();
+            if s.starting.load(Ordering::SeqCst) {
+                *lock(&last) = now; // a start has a time limit of its own
+                continue;
+            }
+            let idle = now.saturating_duration_since(*lock(&last));
+            if idle_over(idle, modes::idle_minutes()) {
+                s.log.line(&format!("No input for {} s. The app locks the workspace.", idle.as_secs()));
+                end(&app, &s, Some("lock"), true);
+                return;
+            }
+            let Some(win) = app.get_webview_window(MAIN) else { continue };
+            let seen = Arc::clone(&last);
+            let _ = win.eval_with_callback("window.__cfIdle ? window.__cfIdle() : null", move |answer| {
+                let mut last = lock(&seen);
+                *last = latest_input(*last, now, &answer);
+            });
+        }
+    });
+}
+
+/// The page is 30 s ahead, the same as in the supervisor.
+fn idle_over(idle: Duration, minutes: u64) -> bool {
+    idle >= Duration::from_secs(minutes * 60 + 30)
+}
+
+/// `answer`: seconds since the last input, counted by the page, for a question asked at `asked`. It can only bring the
+/// known time forward, and never past the question: an answer that comes late proves nothing about the time since.
+fn latest_input(known: Instant, asked: Instant, answer: &str) -> Instant {
+    answer
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .and_then(|ago| asked.checked_sub(ago))
+        .map_or(known, |input| input.max(known))
+}
+
+/// Offline and Enterprise: a server that ended by itself is shown, not started again (except after code 75).
+fn server_ended(app: &AppHandle, s: &Shared) -> bool {
+    let (code, owned) = {
+        let mut guard = lock(&s.owned);
+        let Some(code) = guard.as_mut().and_then(|o| server::exited(&mut o.child)) else { return false };
+        if server::is_restart_request(code) {
+            return false; // `restart_requested` takes care of it
+        }
+        (code, guard.take())
+    };
+    if let Some(owned) = owned {
+        server::stop(owned, s.port(), &s.log, Haste::Patient);
+    }
+    *lock(&s.last_status) = None;
+    if !lock_refused(app, s, code) && !s.ending.load(Ordering::SeqCst) {
+        set_view(app, s, View::Failed(StartError::Ended(code)));
+    }
+    true
+}
+
+/// Windows refused the lock, nothing was started: the supervisor shows what to do.
+fn lock_refused(app: &AppHandle, s: &Shared, code: Option<i32>) -> bool {
+    if !modes::restricted() || code != Some(server::LOCK_REFUSED_EXIT_CODE) {
+        return false;
+    }
+    if !s.ending.swap(true, Ordering::SeqCst) {
+        s.log.line("The lock of this mode was not possible. The app ends.");
+        app.exit(server::LOCK_REFUSED_EXIT_CODE);
+    }
+    true
+}
+
+/// A line of the supervisor, or the end of the pipe to it.
+pub fn obey(app: &AppHandle, order: Order) {
+    let s = shared(app);
+    let (word, reason) = match order {
+        Order::Lock => (Some("lock"), "The supervisor locks the workspace."),
+        Order::Policy => (Some("policy"), "The policy of the organization has changed."),
+        Order::Orphaned => (None, "The supervisor is gone."),
+    };
+    if !s.ending.load(Ordering::SeqCst) {
+        s.log.line(reason);
+    }
+    end(app, &s, word, true);
+}
+
+/// The menu: another mode, the lock, a backup. Runs on a thread of its own and may ask.
+pub fn request_switch(app: &AppHandle, action: &'static str) {
+    let s = shared(app);
+    if let Some(menus) = lock(&s.menus).as_ref() {
+        menus.check_current_mode();
+    }
+    if !modes::unified() || action == modes::current().name() {
+        return;
+    }
+    if action == "lock" {
+        end(app, &s, Some(action), true);
+        return;
+    }
+    if s.quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let mut detail = l10n::switch_detail(action, modes::enterprise());
+    let (busy, unsaved) = concerns(app, &s);
+    if let Some(busy) = busy {
+        detail = format!("{detail}\n\n{}", l10n::quit_anyway_detail(&busy));
+    }
+    if unsaved {
+        detail = format!("{detail}\n\n{}", l10n::unsaved_work());
+    }
+    if ask(app, &l10n::switch_title(), &detail, l10n::restart()) {
+        end(app, &s, Some(action), false);
+    } else {
+        s.quitting.store(false, Ordering::SeqCst);
+        refresh_tray(&s);
+    }
 }
 
 // ---- First run ----------------------------------------------------------------------------------
 
 /// Folder picker for the repo; the choice is saved to `<STUDIO_HOME>/desktop.json`.
 pub fn choose_repo(app: &AppHandle) {
+    if modes::restricted() {
+        return;
+    }
     let s = shared(app);
     if s.choosing.swap(true, Ordering::SeqCst) {
         return;
@@ -581,8 +822,8 @@ pub fn choose_repo(app: &AppHandle) {
 
 // ---- Quit ---------------------------------------------------------------------------------------
 
-/// Window close, tray Quit, Ctrl+Q: if the shell started the server and Studio is busy, ask first;
-/// then stop the server cleanly and exit. A Studio the shell did not start keeps running.
+/// Window close, tray Quit, Ctrl+Q: if the shell started the server and Studio is busy, or the page holds work that is
+/// not saved, ask first; then stop the server cleanly and exit. A Studio the shell did not start keeps running.
 pub fn request_quit(app: &AppHandle) {
     let s = shared(app);
     if s.quitting.swap(true, Ordering::SeqCst) {
@@ -591,42 +832,120 @@ pub fn request_quit(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let s = shared(&app);
-        save_window_state(&app, &s);
-        let port = s.port();
-        if lock(&s.owned).is_some() {
-            if let Probe::Studio(value) = status::probe(port) {
-                let st = Status::from_json(&value);
-                if let Some(lang) = st.language {
-                    adopt_language(&app, &s, lang);
-                }
-                if let Some(busy) = st.busy_description() {
-                    show_main_window(&app);
-                    let mut dialog = app
-                        .dialog()
-                        .message(l10n::quit_anyway_detail(&busy))
-                        .title(l10n::quit_anyway_title())
-                        .kind(MessageDialogKind::Warning)
-                        .buttons(MessageDialogButtons::OkCancelCustom(l10n::quit(), l10n::cancel()));
-                    if let Some(win) = app.get_webview_window(MAIN) {
-                        dialog = dialog.parent(&win);
-                    }
-                    if !dialog.blocking_show() {
-                        s.log.line("Quit cancelled: Studio is busy.");
-                        s.quitting.store(false, Ordering::SeqCst);
-                        refresh_tray(&s);
-                        return;
-                    }
-                }
-            }
-            refresh_tray(&s);
-            set_view(&app, &s, View::Stopping);
-            if let Some(owned) = lock(&s.owned).take() {
-                server::stop(owned, port, &s.log);
-            }
+        let (busy, unsaved) = concerns(&app, &s);
+        let mut reasons = Vec::new();
+        if let Some(busy) = busy {
+            reasons.push(l10n::quit_anyway_detail(&busy));
         }
-        s.log.line("App quits.");
-        app.exit(0);
+        if unsaved {
+            reasons.push(l10n::unsaved_work());
+        }
+        if !reasons.is_empty() && !ask(&app, &l10n::quit_anyway_title(), &reasons.join("\n\n"), l10n::quit()) {
+            s.log.line("Quit cancelled.");
+            s.quitting.store(false, Ordering::SeqCst);
+            refresh_tray(&s);
+            return;
+        }
+        end(&app, &s, None, false);
     });
+}
+
+/// What an end now would cost: work of the server this app started, and work only the page holds.
+fn concerns(app: &AppHandle, s: &Shared) -> (Option<String>, bool) {
+    if lock(&s.owned).is_none() {
+        return (None, false);
+    }
+    let mut busy = None;
+    if let Probe::Studio(value) = status::probe(s.port()) {
+        let st = Status::from_json(&value);
+        if let Some(lang) = st.language {
+            adopt_language(app, s, lang);
+        }
+        busy = st.busy_description();
+    }
+    (busy, ask_page(app, s, "!!(window.studioUnsaved && window.studioUnsaved())", 2.0))
+}
+
+fn ask(app: &AppHandle, title: &str, detail: &str, yes: String) -> bool {
+    show_main_window(app);
+    let mut dialog = app
+        .dialog()
+        .message(detail)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(yes, l10n::cancel()));
+    if let Some(win) = app.get_webview_window(MAIN) {
+        dialog = dialog.parent(&win);
+    }
+    dialog.blocking_show()
+}
+
+/// Runs an expression in Studio's page. False if it is not true, or if the page does not answer in time.
+fn ask_page(app: &AppHandle, s: &Shared, script: &str, seconds: f64) -> bool {
+    if !matches!(current_view(s), View::Studio) {
+        return false;
+    }
+    let Some(win) = app.get_webview_window(MAIN) else { return false };
+    let (tx, rx) = mpsc::channel();
+    let sent = win.eval_with_callback(script, move |answer| {
+        let _ = tx.send(answer);
+    });
+    sent.is_ok() && rx.recv_timeout(Duration::from_secs_f64(seconds)).map(|answer| answer == "true").unwrap_or(false)
+}
+
+/// Lets the page store what is not saved yet (`window.studioFlush`, a promise). At most two seconds: a page that
+/// hangs must not keep the workspace open.
+fn flush_page(app: &AppHandle, s: &Shared) {
+    const BEGIN: &str = "(function () { if (!window.studioFlush) return false; window.__cfFlushed = false; \
+        Promise.resolve(window.studioFlush()).catch(function () {}).then(function () { window.__cfFlushed = true; }); \
+        return true; })()";
+    let deadline = Instant::now() + Duration::from_secs(2);
+    if !ask_page(app, s, BEGIN, 1.0) {
+        return;
+    }
+    while Instant::now() < deadline && !ask_page(app, s, "window.__cfFlushed === true", 0.5) {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The end, for every reason: hide the window or show that it stops, save, stop the server, tell the supervisor what
+/// comes next (`word`), exit with 0. Runs once; whoever comes first wins. Not on the main thread: it waits for it.
+fn end(app: &AppHandle, s: &Shared, word: Option<&str>, urgent: bool) {
+    if s.ending.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let begun = Instant::now();
+    save_window_state(app, s);
+    if urgent {
+        if let Some(win) = app.get_webview_window(MAIN) {
+            let _ = win.hide();
+        }
+    }
+    flush_page(app, s);
+    if lock(&s.owned).is_some() {
+        set_view(app, s, View::Stopping);
+    }
+    // A start that is on its way sees `ending`; without this wait its server would come up after the stop.
+    while s.starting.load(Ordering::SeqCst) && begun.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let owned = lock(&s.owned).take();
+    if let Some(owned) = owned {
+        server::stop(owned, s.port(), &s.log, if urgent { Haste::Urgent } else { Haste::Patient });
+    }
+    s.log.line(&match word {
+        Some(word) => format!("App ends, next: {word}."),
+        None => "App quits.".to_string(),
+    });
+    if let Some(word) = word {
+        if !channel::say(&format!("switch:{word}")) {
+            s.log.line("The supervisor does not listen any more.");
+        }
+    }
+    app.exit(0);
+    // An open question of the system may hold the main thread; a lock does not wait for it.
+    thread::sleep(Duration::from_secs(3));
+    std::process::exit(0);
 }
 
 /// When the event loop ends: a server that is somehow still ours is stopped without waiting.
@@ -636,6 +955,19 @@ pub fn on_exit(app: &AppHandle) {
     if let Some(owned) = owned {
         server::kill_now(owned, &s.log);
     }
+}
+
+/// The app's own state file, and the language before the server answers: test switch, last seen, then the system.
+pub fn load_ui(app: &AppHandle) -> (Option<PathBuf>, UiState) {
+    let file = app.path().app_config_dir().ok().map(|dir| dir.join("state.json"));
+    let ui = file.as_deref().map(paths::read_ui_state).unwrap_or_default();
+    let language = std::env::var("CLOUDFREE_LANG")
+        .ok()
+        .and_then(|v| Lang::parse(&v))
+        .or_else(|| ui.language.as_deref().and_then(Lang::parse))
+        .unwrap_or_else(l10n::system);
+    l10n::set(language);
+    (file, ui)
 }
 
 fn save_window_state(app: &AppHandle, s: &Shared) {
@@ -708,6 +1040,9 @@ pub fn open_in_browser(app: &AppHandle) {
 }
 
 pub fn open_logs(app: &AppHandle) {
+    if modes::enterprise() {
+        return; // the folder is inside the encrypted workspace
+    }
     let s = shared(app);
     let dir = s.log.dir().to_path_buf();
     let _ = std::fs::create_dir_all(&dir);
@@ -730,7 +1065,8 @@ pub fn unload_chat_model(app: &AppHandle) {
 
 // ---- Downloads ----------------------------------------------------------------------------------
 
-/// Image export, ZIP and the like go straight into the Downloads folder under a unique name.
+/// Image export, ZIP and the like go straight into the Downloads folder under a unique name. In Enterprise that
+/// folder is inside the encrypted workspace (`setup` in main.rs), and a short text says so.
 pub fn on_download(app: &AppHandle, s: &Shared, event: DownloadEvent<'_>) -> bool {
     match event {
         DownloadEvent::Requested { url, destination, .. } => {
@@ -746,12 +1082,18 @@ pub fn on_download(app: &AppHandle, s: &Shared, event: DownloadEvent<'_>) -> boo
             true
         }
         DownloadEvent::Finished { path, success, .. } => {
+            let name = path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if success && modes::enterprise() {
+                if let Some(win) = app.get_webview_window(MAIN) {
+                    let text = Value::String(l10n::saved_in_workspace(&name));
+                    let _ = win.eval(format!("window.__cfHint && window.__cfHint({text})"));
+                }
+            }
             if !success {
-                let name = path
-                    .as_ref()
-                    .and_then(|p| p.file_name())
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
                 s.log.line(&format!("Download failed: {name}"));
                 app.dialog()
                     .message(l10n::save_failed_detail(&name))
@@ -822,18 +1164,62 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_without_a_page() {
+        let known = Instant::now();
+        let asked = known + Duration::from_secs(100);
+        let at = |seconds| known + Duration::from_secs(seconds);
+        assert_eq!(latest_input(known, asked, "40"), at(60));
+        assert_eq!(latest_input(known, asked, "0"), asked);
+        // older than what is known, no input yet, no page, nonsense: the time runs on
+        for answer in ["4000", "1e300", "null", "", "-3", "NaN", "inf", "\"0\""] {
+            assert_eq!(latest_input(known, asked, answer), known, "{answer}");
+        }
+        assert!(!idle_over(Duration::from_secs(89), 1));
+        assert!(idle_over(Duration::from_secs(90), 1));
+        assert!(!idle_over(Duration::from_secs(300), 5), "the page is first");
+    }
+
+    #[test]
     fn navigation_policy() {
-        assert_eq!(classify(&url("http://localhost:8790/chat"), 8790), Nav::Allow);
-        assert_eq!(classify(&url("http://127.0.0.1:8790/"), 8790), Nav::Allow);
-        assert_eq!(classify(&url("http://[::1]:8790/"), 8790), Nav::Allow);
-        assert_eq!(classify(&url("tauri://localhost/index.html"), 8790), Nav::Allow);
-        assert_eq!(classify(&url("http://tauri.localhost/index.html"), 8790), Nav::Allow);
-        assert_eq!(classify(&url("about:blank"), 8790), Nav::Allow);
-        assert_eq!(classify(&url("http://localhost:3000/"), 8790), Nav::External);
-        assert_eq!(classify(&url("https://huggingface.co/Qwen"), 8790), Nav::External);
-        assert_eq!(classify(&url("mailto:a@example.org"), 8790), Nav::External);
-        assert_eq!(classify(&url("file:///etc/passwd"), 8790), Nav::Block);
-        assert_eq!(classify(&url("https://localhost:8790/"), 8790), Nav::External);
+        assert_eq!(classify(&url("http://localhost:8790/chat"), 8790, false), Nav::Allow);
+        assert_eq!(classify(&url("http://127.0.0.1:8790/"), 8790, false), Nav::Allow);
+        assert_eq!(classify(&url("http://[::1]:8790/"), 8790, false), Nav::Allow);
+        assert_eq!(classify(&url("tauri://localhost/index.html"), 8790, false), Nav::Allow);
+        assert_eq!(classify(&url("http://tauri.localhost/index.html"), 8790, false), Nav::Allow);
+        assert_eq!(classify(&url("about:blank"), 8790, false), Nav::Allow);
+        assert_eq!(classify(&url("http://localhost:3000/"), 8790, false), Nav::External);
+        assert_eq!(classify(&url("https://huggingface.co/Qwen"), 8790, false), Nav::External);
+        assert_eq!(classify(&url("mailto:a@example.org"), 8790, false), Nav::External);
+        assert_eq!(classify(&url("file:///etc/passwd"), 8790, false), Nav::Block);
+        assert_eq!(classify(&url("https://localhost:8790/"), 8790, false), Nav::External);
+    }
+
+    #[test]
+    fn navigation_policy_of_offline_and_enterprise() {
+        assert_eq!(classify(&url("http://127.0.0.1:8884/chat"), 8884, true), Nav::Allow);
+        assert_eq!(classify(&url("tauri://localhost/index.html"), 8884, true), Nav::Allow);
+        assert_eq!(classify(&url("blob:http://127.0.0.1:8884/x"), 8884, true), Nav::Allow);
+        for other in [
+            "http://localhost:8884/",
+            "http://[::1]:8884/",
+            "http://127.0.0.1:8790/",
+            "https://127.0.0.1:8884/",
+            "https://huggingface.co/Qwen",
+            "mailto:a@example.org",
+            "file:///etc/passwd",
+        ] {
+            assert_eq!(classify(&url(other), 8884, true), Nav::Block, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_session_cookie_stays_with_the_server() {
+        let cookie = session_cookie("ab".to_string());
+        assert_eq!(cookie.name_value(), ("studio_session", "ab"));
+        assert_eq!((cookie.domain(), cookie.path()), (Some("127.0.0.1"), Some("/")));
+        assert_eq!(cookie.http_only(), Some(true));
+        assert_eq!(cookie.same_site(), Some(SameSite::Strict));
+        assert!(cookie.max_age().is_none() && cookie.expires().is_none());
     }
 
     #[test]

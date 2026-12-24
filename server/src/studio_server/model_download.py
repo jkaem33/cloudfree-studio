@@ -29,6 +29,7 @@ import os
 import shutil
 import stat
 import tarfile
+import tempfile
 import threading
 import time
 import zipfile
@@ -114,8 +115,39 @@ class ActiveRemotes:
 REMOTES = ActiveRemotes()
 
 
+class Peers:
+    """The addresses of one transfer among the active remotes, until its client has closed.
+
+    `trace` (an httpx request extension) reports each connection as soon as it stands. Waiting for
+    the answer would leave a gap in which the self-test takes the connection for unexpected traffic.
+    """
+
+    def __init__(self, remotes: ActiveRemotes) -> None:
+        self.remotes = remotes
+        self.known: list[str] = []
+
+    def add(self, host: str | None) -> None:
+        if host and host not in self.known:
+            self.known.append(host)
+            self.remotes.add(host)
+
+    def trace(self, event: str, info: dict[str, Any]) -> None:
+        if event == "connection.connect_tcp.complete":
+            self.add(_stream_host(info.get("return_value")))
+
+    def __enter__(self) -> Peers:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        for host in self.known:
+            self.remotes.remove(host)
+
+
 def _peer_host(response: httpx.Response) -> str | None:
-    stream = response.extensions.get("network_stream")
+    return _stream_host(response.extensions.get("network_stream"))
+
+
+def _stream_host(stream: Any) -> str | None:
     if stream is None:
         return None
     try:
@@ -139,14 +171,17 @@ def file_size(path: Path) -> int:
         return 0
 
 
+def drive_problem(exc: OSError) -> str | None:
+    """Error code when the drive refused, not the network: waiting and trying again does not help."""
+    if exc.errno in platform_support.DISK_FULL:
+        return "disk_full"
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return "not_writable"
+    return "drive_error" if exc.errno in (errno.EIO, errno.ENXIO, errno.ENODEV) else None
+
+
 def disk_free(path: Path) -> int | None:
-    p = Path(path)
-    while not p.exists() and p != p.parent:
-        p = p.parent
-    try:
-        return shutil.disk_usage(p).free
-    except OSError:
-        return None
+    return platform_support.disk_free(path)
 
 
 def make_client(proxy: str | None = None) -> httpx.Client:
@@ -239,7 +274,7 @@ class Fetcher:
         self.remotes = remotes
         self.retry_delays = retry_delays
 
-    def _open(self, client: httpx.Client, url: str, offset: int, peers: list[str]) -> httpx.Response:
+    def _open(self, client: httpx.Client, url: str, offset: int, peers: Peers) -> httpx.Response:
         """GET with Range, following only allowed redirects.
 
         The peer of every hop goes into `peers` and into the active remotes right away: the
@@ -251,12 +286,9 @@ class Fetcher:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
             headers = {"Range": f"bytes={offset}-"} if offset else {}
-            request = client.build_request("GET", current, headers=headers)
+            request = client.build_request("GET", current, headers=headers, extensions={"trace": peers.trace})
             response = client.send(request, stream=True)
-            peer = _peer_host(response)
-            if peer and peer not in peers:
-                peers.append(peer)
-                self.remotes.add(peer)
+            peers.add(_peer_host(response))
             if response.status_code in (301, 302, 303, 307, 308):
                 location = response.headers.get("location")
                 response.close()
@@ -273,6 +305,9 @@ class Fetcher:
     def fetch(self, f: CatalogFile, target: Path, progress: Progress,
               on_progress: Callable[[Progress], None] | None = None) -> str:
         """Download `f` to `target` (via `.part`) and return its sha256. Raises on mismatch."""
+        from . import enterprise
+        if not enterprise.downloads():
+            enterprise.require_online()
         part = target.with_name(target.name + ".part")
         part.parent.mkdir(parents=True, exist_ok=True)
         hasher = hashlib.sha256()
@@ -312,9 +347,19 @@ class Fetcher:
                 progress.done = base_done
                 offset = 0
                 continue
+            except platform_support.TransferRefused as exc:
+                if exc.reason == "checksum":
+                    part.unlink(missing_ok=True)
+                    raise DownloadError("checksum", file=f.path) from exc
+                if exc.reason == "http":
+                    raise DownloadError("http", status=exc.status, file=f.path) from exc
+                raise DownloadError(exc.reason, host=urlsplit(f.url).hostname or "") from exc
             except (httpx.HTTPError, OSError, _RetryableStatus) as exc:
-                if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-                    raise DownloadError("disk_full") from exc
+                problem = drive_problem(exc) if isinstance(exc, OSError) else None
+                # On Windows, a virus scanner can hold the file for a moment: then try again like after a network error
+                held = platform_support.IS_WINDOWS and isinstance(exc, OSError) and exc.errno == errno.EACCES
+                if problem and not held:
+                    raise DownloadError(problem) from exc
                 if not isinstance(exc, _RetryableStatus):
                     # Continue from what actually reached the disk (a status answer wrote nothing)
                     hasher, offset = _rehash(part, self.control)
@@ -325,7 +370,7 @@ class Fetcher:
                 if attempt > len(self.retry_delays):
                     if isinstance(exc, _RetryableStatus):
                         raise DownloadError("http", status=exc.status, file=f.path) from exc
-                    raise DownloadError("network", str(exc)) from exc
+                    raise DownloadError(problem or "network", str(exc)) from exc
                 delay = self.retry_delays[attempt - 1]
                 if isinstance(exc, _RetryableStatus) and exc.retry_after is not None:
                     delay = max(delay, exc.retry_after)
@@ -342,18 +387,38 @@ class Fetcher:
 
     def _transfer(self, f: CatalogFile, part: Path, offset: int, hasher: Any, progress: Progress,
                   base_done: int, on_progress: Callable[[Progress], None] | None) -> int:
-        peers: list[str] = []
-        try:
-            with self.client_factory() as client:
-                response = self._open(client, f.url, offset, peers)
-                try:
-                    return self._receive(response, f, part, offset, hasher, progress, base_done, on_progress)
-                finally:
-                    response.close()
-        finally:
-            # only now: the pooled connections of the redirects closed with the client
-            for peer in peers:
-                self.remotes.remove(peer)
+        from . import enterprise
+        if enterprise.enabled():
+            if not any(e.id in enterprise.downloads() and f in e.files for e in self.cat.entries):
+                raise DownloadError("network")
+            # The service continues at a whole block; the bytes up to `offset` that come twice are dropped here.
+            start = offset - offset % platform_support.BROKER_BLOCK
+            drop = offset - start
+            try:
+                with part.open("ab") as stream:
+                    for chunk in platform_support.broker_chunks(f.sha256, start, f.size, self.control.check):
+                        data = chunk[drop:]
+                        drop -= min(drop, len(chunk))
+                        if data:
+                            stream.write(data)
+                            hasher.update(data)
+                            progress.done += len(data)
+                            if on_progress:
+                                on_progress(progress)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except platform_support.TransferRefused as exc:
+                if exc.reason == "http" and exc.status in RETRY_STATUS:
+                    raise _RetryableStatus(exc.status, None) from exc
+                raise
+            return f.size
+        # The peers go last: the pooled connections of the redirects close with the client
+        with Peers(self.remotes) as peers, self.client_factory() as client:
+            response = self._open(client, f.url, offset, peers)
+            try:
+                return self._receive(response, f, part, offset, hasher, progress, base_done, on_progress)
+            finally:
+                response.close()
 
     def _receive(self, response: httpx.Response, f: CatalogFile, part: Path, offset: int, hasher: Any,
                  progress: Progress, base_done: int, on_progress: Callable[[Progress], None] | None) -> int:
@@ -670,6 +735,48 @@ class Installer:
         if self.on_progress:
             self.on_progress(progress)
 
+    def _reuse_component(self, entry: Entry, part: CatalogFile, target: Path, progress: Progress) -> bool:
+        """Reuse matching auxiliary files across variants without sharing writable paths."""
+        control = entry.role == "control"
+        profile = entry.raw.get("workspace_profile")
+        if (not control and (not profile or part == entry.files[0]) or target.exists() or target.is_symlink()
+                or target.with_name(target.name + ".part").exists()):
+            return False
+        for other in self.cat.entries:
+            if (other.id == entry.id or other.role != entry.role or part not in other.files
+                    or not control and other.raw.get("workspace_profile") != profile):
+                continue
+            source = self.dirs.target(other, part)
+            if (source.is_symlink() or source.parent.is_symlink() or file_size(source) != part.size
+                    or not self.verified(other, part, source)):
+                continue
+            start = progress.done
+            target.parent.mkdir(exist_ok=True, parents=True)
+            progress.phase = "verify"
+            try:
+                with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+                    copy = Path(temp) / "component"
+                    digest = hashlib.sha256()
+                    with source.open("rb") as src, copy.open("xb") as dst:
+                        while block := src.read(1024 * 1024):
+                            self.control.check()
+                            if dst.tell() + len(block) > part.size:
+                                break
+                            dst.write(block)
+                            digest.update(block)
+                            progress.done = start + dst.tell()
+                            self._report(progress)
+                    self.control.check()
+                    if file_size(copy) == part.size and digest.hexdigest() == part.sha256:
+                        os.replace(copy, target)
+                        return True
+            except OSError:
+                log.info("Could not reuse %s, continuing with download", part.path)
+            finally:
+                progress.phase = "download"
+            progress.done = start
+        return False
+
     def install(self, e: Entry) -> list[str]:
         """Run the whole install. Returns the files that were downloaded."""
         progress = Progress(total=e.size)
@@ -714,6 +821,8 @@ class Installer:
                         os.replace(target.with_name(target.name + ".part"), target)
                         downloaded.append(f.path)
                     self.on_verified(target, digest)
+            elif self._reuse_component(e, f, target, progress):
+                self.on_verified(target, f.sha256)
             else:
                 digest = self.fetcher.fetch(f, target, progress, self._report)
                 os.replace(target.with_name(target.name + ".part"), target)
@@ -753,6 +862,9 @@ class Installer:
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
+        from . import enterprise
+        if enterprise.managed():
+            return  # Keep the pinned source for verification before every managed launch.
         for _, path in archives:
             try:
                 path.unlink()  # verified and unpacked: the archive is no longer needed

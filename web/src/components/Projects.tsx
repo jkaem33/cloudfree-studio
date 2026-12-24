@@ -5,8 +5,9 @@ import type { Projekt, ProjektInput } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
 import { PROJEKT_EVENT } from '../lib/project'
 import { integer } from '../lib/format'
+import { useUnsaved } from '../lib/unsaved'
 import { MenuButton, type MenuEntry } from './ChatExtras'
-import { ErrorNote, IconButton, Spinner, cx, useToast } from './ui'
+import { ErrorNote, IconButton, Spinner, cx, useToast, useToastHost } from './ui'
 import { t, useT } from '../i18n'
 
 /* ---------- list of projects (server), reloaded on server events ---------- */
@@ -178,6 +179,7 @@ export function ProjektDialog({
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref, open)
   const nameRef = useRef<HTMLInputElement>(null)
   const ids = {
     title: useId(),
@@ -194,6 +196,7 @@ export function ProjektDialog({
   const discardId = useId()
   const initial = projekt ? { name: projekt.name, kontext: projekt.kontext, stil: projekt.stil } : EMPTY
   const dirty = draft.name !== initial.name || draft.kontext !== initial.kontext || draft.stil !== initial.stil
+  useUnsaved(open && dirty)
   // Esc, click beside, X, Abbrechen: typed text is never dropped silently
   const requestClose = () => {
     if (dirty && !busy) setAskDiscard(true)
@@ -409,6 +412,7 @@ export function ProjektPicker({
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref, open)
   const titleId = useId()
   const name = useId()
   const { list } = useProjekte()

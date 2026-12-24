@@ -66,16 +66,16 @@ i18n.register({
         "de": "llama.cpp ist nicht installiert (llama-server fehlt: {path}). Installiere die Engine unter Modelle, dann geht das Wissen.",
     },
     "embedding.llama.start_failed": {
-        "en": "llama-server stopped while loading the embedding model (exit code {code}). {detail}",
-        "de": "llama-server hat sich beim Laden des Embedding-Modells beendet (Exit-Code {code}). {detail}",
+        "en": "llama-server stopped while loading the model for the knowledge search (exit code {code}). {detail}",
+        "de": "llama-server hat sich beim Laden des Modells für die Wissenssuche beendet (Exit-Code {code}). {detail}",
     },
     "embedding.llama.start_timeout": {
-        "en": "llama-server did not get the embedding model ready within {seconds} s.",
-        "de": "llama-server hat das Embedding-Modell nicht innerhalb von {seconds} s bereit bekommen.",
+        "en": "llama-server did not get the model for the knowledge search ready within {seconds} s.",
+        "de": "llama-server hat das Modell für die Wissenssuche nicht innerhalb von {seconds} s bereit bekommen.",
     },
     "embedding.llama.port": {
-        "en": "llama-server found no free port for the embedding model on this computer.",
-        "de": "llama-server hat auf diesem Computer keinen freien Port für das Embedding-Modell gefunden.",
+        "en": "llama-server found no free port for the model for the knowledge search on this computer.",
+        "de": "llama-server hat auf diesem Computer keinen freien Port für das Modell der Wissenssuche gefunden.",
     },
     "embedding.llama.crashed": {
         "en": "llama-server stopped unexpectedly while computing embeddings.",
@@ -264,6 +264,9 @@ class LlamaCppEmbedder:
             raise HelperError(msg("embedding.llama.port"))
 
     def _start(self, binary: Path, model: Path, port: int) -> None:
+        from . import enterprise
+        enterprise.verify_engine(binary)
+        enterprise.verify_component(model)
         self._api_key = secrets.token_urlsafe(32)
         self._tail.clear()
         argv = self.command(binary, model, port)

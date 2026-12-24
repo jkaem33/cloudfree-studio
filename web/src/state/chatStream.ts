@@ -125,6 +125,7 @@ export function parseStats(data: unknown): MessageStats | null {
   if (first != null) stats.first_token_seconds = first
   const cont = num('continued')
   if (cont != null) stats.continued = cont
+  if (typeof s.model === 'string' && s.model) stats.model = s.model
   if (s.profile === 'praezise' || s.profile === 'normal' || s.profile === 'kreativ') stats.profile = s.profile
   return stats
 }
@@ -135,9 +136,9 @@ export interface DoneInfo {
   stopped: boolean
   /** Id of the saved message, if the server saved one. */
   id: string | null
-  /** Drafts Qwen ordered in this answer (tool "bild_erzeugen"); null = none. */
+  /** Images Qwen ordered in this answer (tool "bild_erzeugen"); null = none. */
   auftraege: ChatAuftrag[] | null
-  /** Calls beyond the 4 drafts Studio orders per answer; null = none dropped. */
+  /** Calls beyond the 4 images Studio orders per answer; null = none dropped. */
   zuViele: number | null
   /** The chat's context after this answer (2.1 servers); null = not sent. */
   context: ChatContextInfo | null

@@ -15,7 +15,9 @@ import sys
 import time
 from pathlib import Path
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, Awaitable, Callable, Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -25,6 +27,7 @@ from sse_starlette import EventSourceResponse
 from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from . import enterprise
 from .assistant import Assistant, AssistantError
 from .operations import ENGINE_CHECK_LOCK, Betrieb, KeepAwake, folder_size
 from .chat_images import MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, ChatImageError, ChatImageStore, message_image_ids
@@ -32,7 +35,6 @@ from .chat_images import public as public_chat_image
 from .dictation import (
     DIKTAT_IDLE_SECONDS,
     DIKTAT_MEMORY_BYTES,
-    DIKTAT_MODEL_FOLDER,
     DIKTAT_NAME,
     MAX_UPLOAD_BYTES as DIKTAT_MAX_BYTES,
     SPRACHEN,
@@ -41,9 +43,10 @@ from .dictation import (
     clean_transcript,
     is_silent,
     read_wav,
+    whisper_folder,
 )
 from .chat_context import PROFILES, ChatContext, ContextError
-from .chats import ChatStore
+from .chats import ChatStore, last_message_id
 from .chat_search import QUERY_MAX, ChatSearch
 from .documents import (
     EXTRACT_TIMEOUT,
@@ -58,7 +61,7 @@ from .documents import (
 )
 from . import app_messages  # noqa: F401 - registers the app.* messages
 from . import i18n
-from .config import MODEL_NAME, TOP_DIRS, Settings, load_settings
+from .config import MODEL_NAME, TOP_DIRS, Settings, load_settings, remember_models_drive
 from .i18n import msg
 from .diagnostics import Metrics, versions
 from .preferences import Einstellungen, EinstellungenError
@@ -66,10 +69,6 @@ from . import image_tools
 from .engine import (
     ALLOWED_SIZES,
     PRESETS,
-    REFINE_STEPS,
-    REFINE_STRENGTH,
-    REFINE_STRENGTH_MAX,
-    REFINE_STRENGTH_MIN,
     RUN_KIND_SECONDS,
     SIZES,
     UPSCALERS,
@@ -102,17 +101,20 @@ from .helper import (
     SubprocessHelper,
     TitleWriter,
 )
+from .helper_llamacpp import create_helper_backend
 from .llm import CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, vision_capable
 from . import models as models_api
 from .model_download import REMOTES as DOWNLOAD_REMOTES
 from .image_engines import create_image_engine
 from . import hardware
 from . import knowledge as knowledge_module
-from . import platform_support
+from . import audio_tools, creative, layers, platform_support, workflows, workspace_state
 from .netwatch import NetWatch
 from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware, api_error_payload, is_api_path
 from . import memory_usage
-from .storage import read_json
+from . import backup, backup_api
+from .backup_api import BackupService
+from .storage import read_json, set_aside_view
 from .timing import Timing
 from .templates import (
     MAX_PHOTO_BYTES,
@@ -145,14 +147,14 @@ from .knowledge import (
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 SSE_PING_SECONDS = 15
 # Health check of the background tasks (worker and others)
-HEALTH_SECONDS = 30.0
+HEALTH_SECONDS = 15.0
 # features.knowledge reads files (stat only): at most this often
 FEATURES_CACHE_SECONDS = 5.0
 # Desktop shell (Windows/Linux): graceful stop with a token only the shell knows
 SHUTDOWN_PATH = "/api/app/shutdown"
 SHUTDOWN_HEADER = "X-Studio-Shutdown-Token"
 # Stable reason codes of /api/status "features" (the web translates them)
-FEATURE_REASONS = (None, "platform", "engine_missing", "model_missing", "license", "not_ready", "hardware")
+FEATURE_REASONS = (None, "platform", "engine_missing", "model_missing", "license", "not_ready", "hardware", "not_approved")
 RESTART_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
 # How long loading Qwen waits for an idle step to end after the stop
 IDLE_STOP_WAIT_SECONDS = 5.0
@@ -165,6 +167,8 @@ log = logging.getLogger("studio.app")
 
 # Documents in the chat: the upload may be larger than normal requests
 DOC_UPLOAD_PATH = "/api/dokumente"
+# Compare two documents: below the 2,000,000 at which office_text stops reading, so a cut always shows
+COMPARE_MAX_CHARS = 1_900_000
 if not any(prefix == DOC_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((DOC_UPLOAD_PATH, MAX_UPLOAD_BYTES + 64 * 1024))
 # Own photos (reference images) and painted masks: own size limit
@@ -187,6 +191,10 @@ if not any(prefix == DIKTAT_PATH for prefix, _ in PATH_BODY_LIMITS):
 Profile = Literal["praezise", "normal", "kreativ"]
 
 
+class ModeAction(BaseModel):
+    action: Literal["standard", "offline", "enterprise", "lock", "backup", "restore"]
+
+
 class ChatCreateIn(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     persona_id: str | None = Field(default=None, max_length=40)
@@ -201,6 +209,8 @@ class ChatPatchIn(BaseModel):
     persona_id: str | None = Field(default=None, max_length=40)
     # None = no project; field omitted = unchanged
     projekt_id: str | None = Field(default=None, max_length=20)
+    # only null: "Discard" for an edit that broke off (ChatStore.put_back)
+    interrupted_edit: None = None
 
 
 class MessageIn(BaseModel):
@@ -214,18 +224,22 @@ class MessageIn(BaseModel):
     images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES_PER_MESSAGE)
     # Add passages from the shared folders (knowledge)
     wissen: bool = False
+    folders: list[str] | None = Field(default=None, min_length=1, max_length=20)
 
 
 class RegenerateIn(BaseModel):
     # None = as for the original question
     thinking: bool | None = None
     profile: Profile | None = None
+    # Last message the page shows; if the chat has newer ones, nothing is replaced (409 `stale`)
+    last_message_id: str | None = Field(default=None, max_length=64)
 
 
 class EditIn(BaseModel):
     content: str = Field(min_length=1, max_length=100_000)
     thinking: bool | None = None
     profile: Profile | None = None
+    last_message_id: str | None = Field(default=None, max_length=64)  # as in RegenerateIn
 
 
 class SystemPromptIn(BaseModel):
@@ -269,10 +283,21 @@ class VorlageIn(BaseModel):
     staerke: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
+class ImageTuning(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    steps: int | None = Field(default=None, ge=4, le=64)
+    guidance: float | None = Field(default=None, ge=1, le=7)
+    detail: int = Field(default=0, ge=0, le=100)
+    denoise: int = Field(default=0, ge=0, le=100)
+
+
 class JobIn(BaseModel):
+    native: creative.QueueModel | None = None
+    tuning: ImageTuning | None = None
     prompt: str = Field(min_length=1, max_length=8000)
     # No effect at CFG 1.0 (lab a): accepted but no longer used
     negative_prompt: str | None = Field(default="", max_length=4000)
+    # One way to render; "final" from an older client is accepted and means the same
     preset: Literal["entwurf", "final"] = "entwurf"
     width: int = 1216
     height: int = 896
@@ -280,10 +305,9 @@ class JobIn(BaseModel):
     parent_id: str | None = Field(default=None, max_length=64)
     # "netzteil" (on power) | "nacht" (at night): render only when nothing else waits (render later)
     spaeter: Literal["netzteil", "nacht"] | None = None
-    # text (prompt only) | verfeinern (refine: final from a draft image, img2img)
+    # text (prompt only) | verfeinern (gone, answers 410)
     art: Literal["text", "verfeinern"] = "text"
     source_image_id: str | None = Field(default=None, max_length=128)
-    # Refine: 0.35 (close to the draft) to 0.75 (free)
     strength: float | None = Field(default=None, ge=0.0, le=1.0)
     vorlage: VorlageIn | None = None
     # Project (projects.py): job and image belong to it, the image style is added to the prompt
@@ -296,7 +320,7 @@ class VariantsIn(JobIn):
 
 class PromoteIn(BaseModel):
     spaeter: Literal["netzteil", "nacht"] | None = None
-    # verfeinern (default): draft image as source image; text: render anew freely (40 steps)
+    # Accepted for older clients; the route answers 410
     art: Literal["verfeinern", "text"] = "verfeinern"
     strength: float | None = Field(default=None, ge=0.0, le=1.0)
 
@@ -421,6 +445,8 @@ class Studio:
             self.betrieb.engine_check_lock = settings.engine_root / ENGINE_CHECK_LOCK
         self.betrieb.keep_awake = self.keep_awake
         self.workbench = Workbench(on_change=self.publish_status)
+        # Workspace render or audio job outside the image queue: {name, done, total} (creative.Progress)
+        self.media_job: dict[str, Any] | None = None
         # Idle time without an own setting (STUDIO_LLM_IDLE_MINUTES or test value)
         self.idle_default = settings.llm_idle_minutes if llm_idle_minutes is None else llm_idle_minutes
         self.llm = LLMService(
@@ -431,6 +457,8 @@ class Studio:
             idle_minutes=self.idle_default,
             workbench=self.workbench,
         )
+        if platform_support.IS_MACOS:
+            self.llm.resources = self.betrieb
         # Settings from the UI (data/settings.json, legacy daten/einstellungen.json)
         self.einstellungen = Einstellungen(settings.settings_file, tuple(SIZES))
         # Messages outside a request (background work, status) follow the stored language
@@ -462,41 +490,46 @@ class Studio:
             system_file=settings.data_path("system_prompt"),
             personas_file=settings.data_path("personas"),
             notes_file=settings.data_path("notes"),
+            broken_dir=settings.broken_dir,
         )
         self.context.ensure_files()
-        # MLX runs only on a Mac with Apple silicon: helper, dictation and image descriptions
-        # do not exist elsewhere in 2.0 (their services report "fehlt", features say why)
-        mlx = platform_support.mlx_supported()
+        # Helper, dictation and image descriptions: MLX on a Mac with Apple silicon, llama.cpp and
+        # sherpa-onnx on Windows and Linux. Without a model the service reports "fehlt"; features say why.
+        runtime = platform_support.small_model_runtime()
         # Helper model (Qwen3.5 4B, own process) for AI titles; without its folder there is none
         if helper_backend == "auto":
             helper_dir = settings.models_dir / HELPER_MODEL_FOLDER
-            helper_backend = SubprocessHelper(helper_dir) if mlx and helper_dir.is_dir() else None
+            if runtime == "cpu":
+                helper_backend = create_helper_backend(settings)
+            else:
+                helper_backend = SubprocessHelper(helper_dir) if runtime and helper_dir.is_dir() and enterprise.usable(helper_dir) else None
         self.helper = HelperService(
-            helper_backend if not isinstance(helper_backend, str) else None, on_change=self.publish_status
+            helper_backend if not isinstance(helper_backend, str) else None, on_change=self.publish_status,
+            name=getattr(helper_backend, "model_name", HELPER_NAME),
         )
         # Dictation (Whisper, own process); without its folder there is no microphone
         if diktat_backend == "auto":
-            diktat_dir = settings.models_dir / DIKTAT_MODEL_FOLDER
-            diktat_backend = SubprocessWhisper(diktat_dir) if mlx and diktat_dir.is_dir() else None
+            diktat_dir = whisper_folder(settings.models_dir)
+            diktat_backend = SubprocessWhisper(diktat_dir) if diktat_dir else None
         self.diktat = HelperService(
             diktat_backend if not isinstance(diktat_backend, str) else None,
             on_change=self.publish_status,
-            name=DIKTAT_NAME,
+            name=getattr(diktat_backend, "model_name", DIKTAT_NAME),
             idle_seconds=DIKTAT_IDLE_SECONDS,
         )
         # Idle work (knowledge package): image descriptions via the helper model with an
         # image encoder (own process, `helper_worker --sehen`) and embeddings for the folder index
         if seher_backend == "auto":
             helper_dir = settings.models_dir / HELPER_MODEL_FOLDER
-            seher_backend = (
+            seher_backend = create_helper_backend(settings, vision=True) if runtime == "cpu" else (
                 SubprocessHelper(helper_dir, argv=[sys.executable, "-m", "studio_server.helper_worker", str(helper_dir), "--sehen"])
-                if mlx and helper_dir.is_dir() and vision_capable(helper_dir)
+                if runtime and helper_dir.is_dir() and vision_capable(helper_dir) and enterprise.usable(helper_dir)
                 else None
             )
         self.seher = HelperService(
             seher_backend if not isinstance(seher_backend, str) else None,
             on_change=self.publish_status,
-            name=f"{HELPER_NAME} (vision)",
+            name=f"{getattr(seher_backend, 'model_name', HELPER_NAME)} (vision)",
         )
         if embed_backend == "auto":
             # llama.cpp on every OS (knowledge.create_embed_backend)
@@ -540,7 +573,7 @@ class Studio:
         self.prune_vorlagen()
         self.apply_settings()
         self.purge_trash()
-        self.betrieb.on_change = self.publish_status
+        self.betrieb.on_change = self._resources_changed
         self.betrieb.on_resume = self.jobs.wake
         # First state right away, so /api/status is correct before the first 10 s pass
         self.jobs.set_engine_status(self.engine.check())
@@ -551,6 +584,7 @@ class Studio:
             keep_awake=self.keep_awake.hold,
             on_stats=self._answer_stats,
             load_gate=self._load_gate,
+            missing_model=self._missing_chat_model,
             context=self.context,
             on_first_answer=self.titles.request,
             helper=self.helper,
@@ -597,7 +631,7 @@ class Studio:
             gate=self.idle_gate,
             slot=idle_slot,
             enabled=lambda: bool(self.einstellungen.get("bilder_beschreiben")),
-            memory_gate=lambda: self._small_model_gate(self.seher, HELPER_MEMORY_BYTES),
+            memory_gate=lambda: self._small_model_gate(self.seher, self._memory_need(self.seher)),
             work_dir=settings.data_path("idle"),
             on_change=self.publish_status,
             on_image=lambda image: self.bus.publish("image_changed", image),
@@ -623,13 +657,18 @@ class Studio:
         self.wissen.index.clean_partial()
         # Chat images: never sent ones after 24 h, sent ones without a chat (not in the trash either)
         self.prune_chat_images()
+        # Unfinished layers on pictures that are gone for good
+        self.prune_layers()
         # Network self-test: samples while the workbench is busy
         self.netwatch = netwatch or NetWatch(
             holder_kind=lambda: self.workbench.holder.kind if self.workbench.holder else None,
             engine_pid_file=lambda: getattr(self.engine, "pid_file", None),
             # llama-server (llama.cpp backend) is a child process: sample it with the chat,
-            # and the embedding llama-server (knowledge) too
-            extra_pids=lambda: [*self.llm.pids(), *_backend_pids(self.einbettung.backend)],
+            # and the embedding llama-server (knowledge) too; on Windows and Linux also the helper's
+            # llama-servers and the dictation process
+            extra_pids=lambda: [*self.llm.pids(), *(
+                pid for service in (self.einbettung, self.helper, self.seher, self.diktat)
+                for pid in _backend_pids(service.backend))],
             # connections of a model download or an update check the person started are not a finding
             download_hosts=lambda: DOWNLOAD_REMOTES.hosts() | UPDATE_REMOTES.hosts(),
             update_active=lambda: bool(UPDATE_REMOTES),
@@ -644,19 +683,24 @@ class Studio:
             should_pause=lambda: self.workbench.holder is not None or self.workbench.waiting > 0,
             on_change=self.publish_status,
         )
-        self.manifest.quick_check()
+        # Without the drive every file would count as missing: checked when it is back
+        self._models_missing = settings.models_missing
+        if not self._models_missing:
+            self.manifest.quick_check()
         self._tasks: list[asyncio.Task] = []
         self._embedding_support: tuple[float, dict[str, Any]] | None = None
         # Update check and update: only on a click (update_check.py)
         self.updates = updates or UpdateManager(logs_dir=settings.logs_dir, version=self.version)
         if self.updates.busy is None:
             self.updates.busy = self._update_busy
+        self.backups = BackupService(self)
         # From the start of an update until the restart no image job starts (update_check.locked)
         self.jobs.update_gate = lambda: ("update", msg("update.locked_short")) if self.update_locked() else None
         # Local OpenAI-compatible API (local_api.py, registered with the routes)
         self.local_api: Any = None
         # The "done" event of a chat answer carries context fill and meter (chat_meter.py)
         self.assistant.chat_extras = lambda chat: {"context": self.chat_context_info(chat), "meter": chat_meter(chat)}
+        self.assistant.on_chat = self.publish_chat
 
     def chat_context_info(self, chat: dict[str, Any]) -> dict[str, Any]:
         """Context fill of a chat: measured after the last answer, else estimated from the history."""
@@ -677,7 +721,7 @@ class Studio:
 
     def _update_busy(self) -> bool:
         """Something runs that an update must not cut off (answer, image job, download, API)."""
-        if self.llm.busy or self.workbench.holder is not None:
+        if self.llm.busy or self.workbench.holder is not None or self.media_job or self.backups.running:
             return True
         if self.jobs.queue_status().get("running"):
             return True
@@ -688,9 +732,11 @@ class Studio:
         return bool(api is not None and api.active)
 
     def prune_documents(self, now: float | None = None) -> int:
-        """Remove never-sent document uploads after 24 h (at start, hourly, on every upload)."""
+        """Remove never-sent document uploads after 24 h (at start, hourly, on every upload).
+
+        Those of a message that is still being written stay."""
         try:
-            return self.documents.prune(now=now)
+            return self.documents.prune(now=now, keep=workspace_state.drafted_ids(self.settings, "documents"))
         except OSError:
             log.exception("Old document uploads could not be cleaned up")
             return 0
@@ -699,12 +745,17 @@ class Studio:
         """Clean up chat images (at start and hourly): never-sent ones after 24 h, sent ones as
         soon as no chat shows them anymore, neither a chat nor one in the chat trash."""
         try:
-            removed = self.chat_images.prune(now=now)
+            removed = self.chat_images.prune(now=now, keep=workspace_state.drafted_ids(self.settings, "images"))
             removed += self.chat_images.prune_orphans(self.chat_image_ids_in_use(), now=now)
             return removed
         except OSError:
             log.exception("Old chat images could not be cleaned up")
             return 0
+
+    def prune_layers(self) -> int:
+        known = {str(i.get("id")) for i in (*self.images.all(), *self.images.trash_list())}
+        # Not a single picture: more likely the folder is out of reach than empty
+        return layers.prune(self.settings, known.__contains__) if known else 0
 
     def chat_image_ids_in_use(self) -> set[str]:
         """Ids of all chat images a chat shows (chats in the trash included)."""
@@ -718,9 +769,12 @@ class Studio:
                 chat = read_json(path)
                 if not isinstance(chat, dict):
                     continue
-                for message in chat.get("messages") or []:
-                    if isinstance(message, dict):
-                        used.update(message_image_ids(message))
+                # messages of a running "Edit" or "Regenerate" wait in `replaced` and may come back
+                for part in (chat, chat.get("replaced")):
+                    messages = part.get("messages") if isinstance(part, dict) else None
+                    for message in messages if isinstance(messages, list) else []:
+                        if isinstance(message, dict):
+                            used.update(message_image_ids(message))
         return used
 
     def vorlagen_keep(self) -> set[str]:
@@ -860,7 +914,7 @@ class Studio:
     def _load_gate(self) -> str | None:
         if self.betrieb.engine_check_pid() is not None:
             return msg("app.gate.engine_check_load")
-        return None
+        return self.models.load_block() if getattr(self, "models", None) is not None else None
 
     def _title_gate(self) -> str | None:
         """May the helper model write a title now? The reason if not."""
@@ -900,8 +954,12 @@ class Studio:
         return None
 
     def _qwen_free_for_title(self) -> bool:
-        """Qwen3.6 is loaded and the workbench is free: Qwen writes the AI title."""
-        return bool(self.llm.loaded and self.workbench.holder is None and not self.workbench.waiting)
+        """Qwen3.6 is loaded and the workbench is free: Qwen writes the AI title.
+
+        A model borrowed for a workflow step does not count: it would have to go first.
+        """
+        return bool(self.llm.loaded and not self.llm.guest_id
+                    and self.workbench.holder is None and not self.workbench.waiting)
 
     def _small_model_gate(self, service: HelperService, need: int) -> str | None:
         """"Small may run in parallel": may a small model (helper, dictation) run now?
@@ -938,22 +996,27 @@ class Studio:
         """
         if not self.helper.available:
             return msg("app.gate.no_helper")
-        if self.llm.loaded and self.workbench.holder is None and not self.workbench.waiting:
+        if self._qwen_free_for_title():
             return msg("app.gate.qwen_ready")
-        return self._small_model_gate(self.helper, HELPER_MEMORY_BYTES)
+        return self._small_model_gate(self.helper, self._memory_need(self.helper))
+
+    @staticmethod
+    def _memory_need(service: HelperService, default: int = HELPER_MEMORY_BYTES) -> int:
+        """Free memory a small model needs before loading: what its backend says, else the Mac's figure."""
+        return int(getattr(service.backend, "memory_bytes", default))
 
     def prompt_helper_view(self) -> dict[str, Any]:
         """Who writes the prompt now (for the UI, without measuring freshly)?"""
         if not self.helper.available:
             return {"model": "qwen", "parallel": False}
-        if self.llm.loaded and self.workbench.holder is None and not self.workbench.waiting:
+        if self._qwen_free_for_title():
             return {"model": "qwen", "parallel": False}
         if self.betrieb.engine_check_pid() is not None:
             return {"model": "qwen", "parallel": False}
         memory = self.betrieb.memory or {}
         free = memory.get("available")
         if not self.helper.loaded and (
-            memory.get("pressure") == "kritisch" or (isinstance(free, (int, float)) and free < HELPER_MEMORY_BYTES)
+            memory.get("pressure") == "kritisch" or (isinstance(free, (int, float)) and free < self._memory_need(self.helper))
         ):
             return {"model": "qwen", "parallel": False}
         return {"model": "helfer", "parallel": self.workbench.holder is not None}
@@ -998,7 +1061,7 @@ class Studio:
             self._idle_slot.release()
         await self._unload_idle((self.seher, self.einbettung, self.helper, self.diktat), "before loading Qwen")
 
-    async def find_knowledge(self, question: str) -> tuple[list[dict[str, Any]], str | None]:
+    async def find_knowledge(self, question: str, folders: list[str] | None = None) -> tuple[list[dict[str, Any]], str | None]:
         """Passages from the shared folders for a chat question: (hits, note).
 
         If the search fails (no folder, no model, too little memory), the question still
@@ -1008,10 +1071,15 @@ class Studio:
             return [], msg("app.knowledge.no_folders")
         if not self.wissen.available:
             return [], msg("app.knowledge.no_model")
+        if folders is not None and not any(self.wissen.folders.get(f) for f in folders):
+            return [], msg("wissen.folders_gone")
         try:
-            hits = await self.wissen.search(question)
+            hits = await self.wissen.search(question, folder=folders) if folders is not None else await self.wissen.search(question)
         except WissenError as exc:
             return [], exc.detail
+        except Exception:  # noqa: BLE001 - the question itself must not be lost
+            log.exception("Knowledge search failed")
+            return [], msg("wissen.search_broken")
         self.idle_gate.touch()
         if hits:
             return [public_passage(h) for h in hits], None
@@ -1024,7 +1092,7 @@ class Studio:
             self.metrics.record_chat(stats)
 
     def estimates(self) -> dict[str, int]:
-        """Expected duration at 1216x896: draft, final and the runs with an input image."""
+        """Expected duration at 1216x896: from text and the runs with an input image."""
         keys = [*PRESETS, *RUN_KIND_SECONDS]
         return {key: round(self.timing.expected(key, 1216, 896, engine=self.engine.id)) for key in keys}
 
@@ -1072,6 +1140,8 @@ class Studio:
             **self.betrieb.view(),
             "worker": self.worker_view(),
             "broken_chats": self.chats.broken_view(),
+            "broken_files": set_aside_view(self.settings.broken_dir,
+                                           self.settings.display_path(self.settings.broken_dir)),
         }
 
     def worker_view(self) -> dict[str, Any]:
@@ -1084,6 +1154,8 @@ class Studio:
 
     def status(self) -> dict[str, Any]:
         return {
+            "enterprise": enterprise.enabled(),
+            "protection": enterprise.state(),
             "betrieb": self.betrieb_view(),
             "security": self.security_view(),
             "llm": self.llm_view(),
@@ -1093,6 +1165,7 @@ class Studio:
             "engine": self.engine_view(),
             "queue": self.jobs.queue_status(),
             "workbench": self.workbench.state,
+            "media_job": self.media_job,
             "estimates": self.estimates(),
             "images_total": self.images.count(),
             # UI language (also for the Mac app: menus and alerts follow it)
@@ -1138,23 +1211,44 @@ class Studio:
         mlx = platform_support.mlx_supported()
         known_os = os_name in ("macos", "linux", "windows")
 
-        def mac_only(service: HelperService, detail: str | None = None) -> dict[str, Any]:
-            if not mlx:
+        runtime = platform_support.small_model_runtime()
+
+        def small_model(service: HelperService, role: str, missing: str) -> dict[str, Any]:
+            if runtime is None:
                 return {"supported": False, "available": False, "reason": "platform",
-                        "detail": detail or msg("platform.mac_only")}
-            available = bool(service.available)
-            return {"supported": True, "available": available,
-                    "reason": None if available else "model_missing", "detail": None}
+                        "detail": msg("platform.not_supported")}
+            reason = detail = None
+            if not service.available:
+                reason = "model_missing"
+                # The Mac's interface has its own words for a missing model
+                detail = msg(missing) if runtime == "cpu" else None
+                if self._not_approved(role):
+                    reason, detail = "not_approved", msg("enterprise.unlisted")
+            elif not getattr(service.backend, "engine_installed", True):
+                reason, detail = "engine_missing", msg("features.helper_engine_missing")
+            return {"supported": True, "available": reason is None, "reason": reason, "detail": detail}
 
         return {
             "platform": {"os": os_name, "arch": arch, "key": f"{os_name}-{arch}", "apple_silicon": mlx},
             "chat": self._chat_feature(known_os),
             **self._image_features(),
             "knowledge": self._knowledge_feature(mlx),
-            "dictation": mac_only(self.diktat, msg("platform.dictation_mac_only")),
-            "helper": mac_only(self.helper),
-            "describe": mac_only(self.seher),
+            "dictation": small_model(self.diktat, "dictation", "features.dictation_model_missing"),
+            "helper": small_model(self.helper, "helper", "features.helper_model_missing"),
+            "describe": small_model(self.seher, "helper", "features.describe_model_missing"),
         }
+
+    def _not_approved(self, role: str) -> bool:
+        """Enterprise: the policy lists no model for this task, so there is nothing to install either."""
+        manager = getattr(self, "models", None)
+        if manager is None or not enterprise.managed():
+            return False
+        return not any(role in e.roles and not e.retired and e.supports(manager.platform)
+                       and not e.raw.get("workspace_profile") for e in manager.cat.entries)
+
+    def _missing_chat_model(self) -> str | None:
+        chat = self._chat_feature(True)
+        return chat["detail"] if chat["reason"] in ("model_missing", "not_approved") else None
 
     def _chat_feature(self, known_os: bool) -> dict[str, Any]:
         backend = self.llm.backend_id
@@ -1164,10 +1258,14 @@ class Studio:
         reason = None
         detail = None
         models = getattr(self, "models", None)
-        if models is not None:
+        if self.settings.models_missing:
+            reason, detail = "model_missing", msg("models.drive_missing", path=self.settings.models_dir)
+        elif models is not None:
             try:
                 if models.needs_setup():
                     reason, detail = "model_missing", msg("features.chat_model_missing")
+                    if self._not_approved("chat"):
+                        reason, detail = "not_approved", msg("features.chat_not_approved")
             except Exception:  # noqa: BLE001
                 log.exception("Model state not readable")
         if reason is None and backend == "llamacpp":
@@ -1209,10 +1307,15 @@ class Studio:
                 reason = "not_ready"
         elif ready:
             reason = None
+        # Files that are there but not approved: the engine would refuse them with the first job
+        if supported and self._not_approved("image"):
+            available, reason = False, "not_approved"
         detail = None
         if not available:
             if reason == "platform":
                 detail = msg("features.images_platform")
+            elif reason == "not_approved":
+                detail = msg("enterprise.unlisted")
             else:
                 detail = status.detail or {
                     "engine_missing": msg("features.engine_missing"),
@@ -1231,7 +1334,8 @@ class Studio:
         if not available:
             up_reason, up_detail = reason, detail
         elif not any(factors.values()):
-            up_reason, up_detail = "model_missing", msg("features.model_missing")
+            up_reason, up_detail = (("not_approved", msg("enterprise.unlisted")) if self._not_approved("upscale")
+                                    else ("model_missing", msg("features.model_missing")))
         else:
             up_reason, up_detail = None, None
         images = {
@@ -1260,7 +1364,7 @@ class Studio:
         available = bool(service.available)
         backend = getattr(service.backend, "backend_id", None) or ("llamacpp" if service.backend is not None else None)
         support = self._embedding_support_cached()
-        if available and support is not None and support.get("reason") == "engine_missing":
+        if available and support is not None and (support.get("reason") == "engine_missing" or support.get("engine_installed") is False):
             # GGUF model installed, llama.cpp not yet: the backend exists but cannot start
             available = False
         if support is not None:
@@ -1273,7 +1377,10 @@ class Studio:
             reason = None if available else ("model_missing" if supported else "platform")
         if available:
             reason = None
+        elif reason == "model_missing" and self._not_approved("embedding"):
+            reason = "not_approved"
         detail = {
+            "not_approved": msg("enterprise.unlisted"),
             "platform": msg("platform.not_supported"),
             "model_missing": msg("features.model_missing"),
             "engine_missing": msg("features.knowledge_engine_missing"),
@@ -1286,6 +1393,20 @@ class Studio:
         if not hasattr(self, "wissen"):
             return {}
         return {"beschreiben": self.describer.view(), "wissen": self.wissen.view()}
+
+    def publish_chat(self, chat_id: str, run_id: str | None = None) -> None:
+        """An answer started or ended, or another answer was chosen: other windows with this chat follow."""
+        chat = self.chats.get(chat_id)
+        if chat is not None:
+            generating = self.assistant.is_generating(chat_id)
+            self.bus.publish("chat", {
+                "id": chat_id, "generating": generating, "run": run_id,
+                "last_message_id": last_message_id(chat, generating),
+            })
+
+    def _resources_changed(self) -> None:
+        self.llm.resources_changed()
+        self.publish_status()
 
     def publish_status(self) -> None:
         gate = getattr(self, "idle_gate", None)
@@ -1336,8 +1457,22 @@ class Studio:
                 if self.jobs.worker_state == "idle" and self.jobs.waiting():
                     log.warning("Image worker was idle although jobs are waiting: woken")
                     self.jobs.wake()
+                await self.watch_models_drive()
             except Exception:  # noqa: BLE001
                 log.exception("Health check failed")
+
+    async def watch_models_drive(self) -> None:
+        """Notice when the drive with the models disappears or comes back."""
+        missing = self.settings.models_missing
+        if missing == self._models_missing:
+            return
+        self._models_missing = missing
+        log.warning("The drive with the models is %s", "not connected" if missing else "connected again")
+        if not missing:
+            remember_models_drive(self.settings)
+            await self.models.drive_back()
+            self.manifest.quick_check()
+        self.publish_status()
 
     async def start(self, workers: bool = True) -> None:
         attach(self.errors)
@@ -1354,8 +1489,10 @@ class Studio:
             self.nachtschicht.recover()
             self._spawn_supervised("studio-nachtschicht", self.nachtschicht.run)
             if getattr(self, "models", None) is not None:
+                await asyncio.to_thread(audio_tools.clean_old_voices, self.models)
                 self._spawn_supervised("studio-models", self.models.run)
             self._tasks.append(asyncio.create_task(self._health_loop(), name="studio-health"))
+            self._tasks.append(asyncio.create_task(self.backups.finish_kept(), name="studio-backup-kept"))
 
     async def stop(self) -> None:
         self.manifest.stop()
@@ -1371,6 +1508,7 @@ class Studio:
                 pass
         self._tasks.clear()
         await self.updates.close()
+        await self.backups.close()
         await self.assistant.shutdown()
         self.llm.shutdown()
         self.helper.shutdown()
@@ -1378,6 +1516,8 @@ class Studio:
         self.seher.shutdown()
         self.einbettung.shutdown()
         self.keep_awake.stop_all()
+        if hasattr(self, "voices"):
+            self.voices.clear()
         detach(self.errors)
 
     # ---- Diagnostics ----------------------------------------------------------------
@@ -1395,7 +1535,15 @@ class Studio:
             "modelle": folder_size(st.models_dir),
             "engine": folder_size(st.engine_root),
             "logs": folder_size(st.logs_dir),
+            "knowledge": folder_size(st.data_path("knowledge")),
+            # Frames of video jobs that were interrupted: they continue from these
+            "render_cache": folder_size(st.data_path("render_cache")),
+            # Content from before a restore, and a restore that waits for the restart
+            "kept": sum(map(folder_size, (*backup.kept_folders(st), st.home / backup.STAGE))),
         }
+        # Everything else in the data and media folder: documents, chat images, templates, storyboards ...
+        inside = ("bilder", "vorschau", "papierkorb", "chats", "logs", "knowledge", "render_cache")
+        parts["rest"] = max(0, folder_size(st.data_dir) + folder_size(st.media_dir) - sum(parts[k] for k in inside))
         self._usage_cache = (now, parts)
         return parts
 
@@ -1504,15 +1652,23 @@ def create_app(
 ) -> FastAPI:
     """The app. `shutdown_token` (desktop shell, from STUDIO_SHUTDOWN_TOKEN) enables
     POST /api/app/shutdown; without it that route answers 404."""
+    enterprise.initialize()
     settings = settings or load_settings()
     studio = Studio(settings, llm_backend=llm_backend, engine=engine, **studio_kwargs)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await studio.start(workers=start_workers)
+        watchdog = asyncio.create_task(enterprise.monitor() if enterprise.enabled() else enterprise.follow_app())
+        timer = asyncio.create_task(scheduled.serve()) if start_workers and enterprise.tool_allowed("schedules") else None
         try:
             yield
         finally:
+            watchdog.cancel()
+            await asyncio.gather(watchdog, return_exceptions=True)
+            if timer:
+                timer.cancel()
+                await asyncio.gather(timer, return_exceptions=True)
             await studio.stop()
 
     app = FastAPI(title="Studio", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -1557,7 +1713,7 @@ def create_app(
 
     @app.exception_handler(AssistantError)
     async def assistant_error(_request: Request, exc: AssistantError):
-        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+        return JSONResponse({"detail": exc.detail, **({"code": exc.code} if exc.code else {})}, status_code=exc.status)
 
     @app.exception_handler(ContextError)
     async def context_error(_request: Request, exc: ContextError):
@@ -1596,6 +1752,18 @@ def create_app(
     models_api.register(app, studio)
     # ---- Local OpenAI-compatible API (local_api.py): /api/local-api, /v1/... ----
     local_api_module.register(app, studio)
+    scheduled = workflows.register(app, studio)
+    app.state.schedules = scheduled
+    # ---- Saved workspace content (workspace_state.py): /api/workspace/state -----------
+    workspace_state.register(app, settings)
+    # ---- Backup and restore (backup_api.py): /api/backup ... --------------------------
+    backup_api.register(app, studio)
+    from . import films, guided
+    creative.register(app, studio)
+    guided.register(app, studio)
+    films.register(app, studio)
+    layers.register(app, settings)
+    audio_tools.register(app, studio)
 
     # ---- Status & events ------------------------------------------------
     @app.get("/api/status")
@@ -1637,7 +1805,33 @@ def create_app(
 
         return JSONResponse({"restarting": True, "mode": mode}, status_code=202, background=BackgroundTask(stop))
 
-    # ---- Desktop shell (Windows/Linux): graceful stop ------------------------------
+    # ---- Desktop shell (Windows/Linux): graceful stop and change of the mode -------
+    def shell_only(request: Request) -> None:
+        """Only with the token the desktop shell gave the server at start."""
+        if not shutdown_token:
+            raise HTTPException(404)
+        given = request.headers.get(SHUTDOWN_HEADER) or ""
+        if not secrets.compare_digest(given.encode("utf-8"), shutdown_token.encode("utf-8")):
+            raise HTTPException(403, msg("shutdown.forbidden"))
+
+    @app.get("/api/app/pending")
+    async def app_pending(request: Request):
+        """What the page asked for: another mode, the lock, a backup. The shell asks once per second."""
+        shell_only(request)
+        return {"action": enterprise.wanted()}
+
+    @app.post("/api/app/mode")
+    async def app_mode(body: ModeAction):
+        if not shutdown_token:
+            raise HTTPException(404)
+        try:
+            enterprise.want(body.action)
+        except PermissionError:
+            raise HTTPException(403, msg("security.enterprise")) from None
+        except ValueError:
+            raise HTTPException(409, msg("security.bad_request")) from None
+        return JSONResponse({"action": body.action}, status_code=202)
+
     @app.post(SHUTDOWN_PATH)
     async def app_shutdown(request: Request):
         """Stop the server like Ctrl+C (lifespan stop unloads models, stops children).
@@ -1645,11 +1839,7 @@ def create_app(
         Only with the token the desktop shell gave the server at start (header
         X-Studio-Shutdown-Token); without a configured token the route does not exist.
         """
-        if not shutdown_token:
-            raise HTTPException(404)
-        given = request.headers.get(SHUTDOWN_HEADER) or ""
-        if not secrets.compare_digest(given.encode("utf-8"), shutdown_token.encode("utf-8")):
-            raise HTTPException(403, msg("shutdown.forbidden"))
+        shell_only(request)
         log.info("Shutdown requested by the desktop app")
 
         def stop() -> None:
@@ -1681,6 +1871,10 @@ def create_app(
             studio.wissen.wake()
             if "papierkorb_tage" in changed:
                 await studio.purge_trash_async()
+            if "language" in changed:
+                # the engine's state holds finished sentences: write them again in the new language
+                with i18n.use_lang(studio.einstellungen.language):
+                    await studio.jobs.refresh_engine()
             studio.publish_status()
         return studio.settings_view()
 
@@ -1708,8 +1902,6 @@ def create_app(
                 for key, p in PRESETS.items()
             ],
             "sizes": [{"id": name, "width": w, "height": h} for name, (w, h) in SIZES.items()],
-            "verfeinern": {"strength": REFINE_STRENGTH, "min": REFINE_STRENGTH_MIN, "max": REFINE_STRENGTH_MAX,
-                           "steps": REFINE_STEPS},
             "vorlage": {"strength": VORLAGE_STRENGTH, "min": VORLAGE_STRENGTH_MIN, "max": VORLAGE_STRENGTH_MAX},
             "hochskalieren": [f for f in UPSCALERS if studio.engine.upscaler_problem(f) is None],
         }
@@ -1771,7 +1963,8 @@ def create_app(
             # The UI shows the continuously saved partial answer itself (live or "answering …")
             messages = [m for m in messages if not m.get("partial")]
         return {
-            **chat,
+            # `replaced` only waits on disk for the new answer (ChatStore.put_back)
+            **{k: v for k, v in chat.items() if k != "replaced"},
             # Documents without their text (that comes via /api/chats/{id}/dokumente/{doc})
             "messages": [public_message(m) for m in messages],
             "pinned": bool(chat.get("pinned")),
@@ -1813,10 +2006,64 @@ def create_app(
 
     @app.get("/api/chats/{chat_id}")
     async def get_chat(chat_id: str):
+        try:
+            studio.assistant.restore(chat_id)
+        except OSError:  # still no space: they keep waiting, the chat is shown without them
+            log.exception("Could not put the replaced messages back")
         chat = studio.chats.get(chat_id)
         if chat is None:
             raise HTTPException(404, msg("app.chat_not_found"))
         return chat_view(chat)
+
+    @app.post("/api/chats/{chat_id}/branch/{message_id}", status_code=201)
+    async def branch_chat(chat_id: str, message_id: str):
+        branch = studio.chats.branch(chat_id, message_id)
+        if branch is None:
+            raise HTTPException(404, msg("app.chat_not_found"))
+        return chat_view(branch)
+
+    @app.post("/api/chats/{chat_id}/messages/{message_id}/versions/{index}/use")
+    async def use_answer_version(chat_id: str, message_id: str, index: int):
+        """"Use this answer": swap a previous answer with the current one."""
+        studio.assistant.check_can_start(chat_id, as_shown=True)
+        try:
+            chat = studio.chats.use_version(chat_id, message_id, index)
+        except ValueError as exc:
+            raise HTTPException(409, msg("app.version_cards")) from exc
+        if chat is None:
+            raise HTTPException(404, msg("app.message_missing"))
+        studio.publish_chat(chat_id)
+        return chat_view(chat)
+
+    def chat_persona(chat: dict[str, Any]) -> str | None:
+        found = studio.context.personas.get(chat["persona_id"]) if chat.get("persona_id") else None
+        return str(found["name"]) if isinstance(found, dict) and found.get("name") else None
+
+    def download_headers(names: tuple[str, str]) -> dict[str, str]:
+        ascii_name, utf8_name = names
+        return {
+            "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name, safe='')}",
+            "Cache-Control": "no-store",
+        }
+
+    @app.get("/api/chats/{chat_id}/office/{fmt}")
+    def office_chat(chat_id: str, fmt: Literal["docx", "xlsx"], lang: Literal["en", "de"] | None = None):
+        """The chat as a Word or Excel file: the same content as the HTML export (office_export.py)."""
+        from . import office_export
+
+        chat = studio.chats.get(chat_id)
+        if chat is None:
+            raise HTTPException(404, msg("app.chat_not_found"))
+        now = datetime.now()
+        page = chat_html(
+            chat, lang=lang or i18n.current_lang(), version=studio.version,
+            persona=chat_persona(chat), chat_image=office_export.name_only, gallery_image=office_export.name_only, now=now,
+        )
+        kind = "wordprocessingml.document" if fmt == "docx" else "spreadsheetml.sheet"
+        return Response(
+            office_export.export(page, fmt), media_type=office_export.MIME + kind,
+            headers=download_headers(html_file_names(str(chat.get("title") or ""), now, fmt)),
+        )
 
     @app.get("/api/chats/{chat_id}/export.html")
     async def export_chat_html(chat_id: str, lang: Literal["en", "de"] | None = None):
@@ -1825,11 +2072,6 @@ def create_app(
         if chat is None:
             raise HTTPException(404, msg("app.chat_not_found"))
         language = lang or i18n.current_lang()
-        persona = None
-        if chat.get("persona_id"):
-            found = studio.context.personas.get(chat["persona_id"])
-            persona = str(found.get("name")) if isinstance(found, dict) and found.get("name") else None
-        model = studio.llm_view()["model"]
 
         def chat_image(image_id: str) -> tuple[bytes, str] | None:
             path = studio.chat_images.path(image_id)
@@ -1846,23 +2088,15 @@ def create_app(
                     ".jpeg": "image/jpeg"}.get(path.suffix.lower())
             return (path.read_bytes(), mime) if mime else None
 
-        from datetime import datetime as _dt
-
-        now = _dt.now()
+        now = datetime.now()
         text = await asyncio.to_thread(
-            chat_html, chat, lang=language, version=studio.version, model=model, persona=persona,
+            chat_html, chat, lang=language, version=studio.version, persona=chat_persona(chat),
             chat_image=chat_image, gallery_image=gallery_image, now=now,
         )
-        ascii_name, utf8_name = html_file_names(str(chat.get("title") or ""), now)
-        from urllib.parse import quote
-
         return Response(
             text.encode("utf-8"),
             media_type="text/html; charset=utf-8",
-            headers={
-                "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name, safe='')}",
-                "Cache-Control": "no-store",
-            },
+            headers=download_headers(html_file_names(str(chat.get("title") or ""), now)),
         )
 
     @app.patch("/api/chats/{chat_id}")
@@ -1886,6 +2120,8 @@ def create_app(
             if body.pinned is None:
                 raise HTTPException(422, msg("app.pinned_bool"))
             chat = studio.chats.set_pinned(chat_id, body.pinned)
+        if "interrupted_edit" in fields:
+            chat = studio.chats.patch(chat_id, {"interrupted_edit": None})
         if chat is None:
             raise HTTPException(404, msg("app.chat_not_found"))
         return chat_view(chat)
@@ -1895,6 +2131,7 @@ def create_app(
         studio.assistant.stop_chat(chat_id)
         if not studio.chats.delete(chat_id):
             raise HTTPException(404, msg("app.chat_not_found"))
+        studio.bus.publish("chat", {"id": chat_id, "deleted": True})
         return Response(status_code=204)
 
     @app.post("/api/chats/{chat_id}/messages")
@@ -1916,7 +2153,7 @@ def create_app(
                     raise HTTPException(422, msg("app.message_empty"))
                 else:
                     content = msg("app.default_question.doc" if len(docs) == 1 else "app.default_question.docs")
-            found, note = await studio.find_knowledge(content) if body.wissen else (None, None)
+            found, note = await studio.find_knowledge(content, body.folders) if body.wissen else (None, None)
             run = studio.assistant.start_chat(
                 chat_id,
                 content,
@@ -1925,6 +2162,7 @@ def create_app(
                 documents=docs or None,
                 images=images or None,
                 wissen=found,
+                knowledge_folders=body.folders,
                 wissen_hinweis=note,
             )
         except BaseException:
@@ -1933,9 +2171,6 @@ def create_app(
             if newly_sent:
                 await asyncio.to_thread(studio.chat_images.unsend, newly_sent)
             raise
-        if body.wissen:
-            # the UI shows the passages right below the question
-            run.emit("wissen", {"wissen": found or [], "hinweis": note})
         # only now do the documents belong to the message; the upload slot is freed
         for doc in docs:
             studio.documents.discard(doc["id"])
@@ -1953,6 +2188,12 @@ def create_app(
         doc = await asyncio.to_thread(studio.documents.save, extracted)
         return public_document(doc)
 
+    @app.post(DOC_UPLOAD_PATH + "/text")
+    async def read_document(request: Request, name: str = Query(min_length=1, max_length=255)):
+        """Only the text of a file, for comparing two documents. Nothing is stored."""
+        doc = await extract_isolated(name, await request.body(), EXTRACT_TIMEOUT, max_chars=COMPARE_MAX_CHARS)
+        return {"text": "\n\n".join(p["text"] for p in doc["pages"]), "truncated": doc["truncated"]}
+
     @app.delete(DOC_UPLOAD_PATH + "/{doc_id}", status_code=204)
     async def discard_document(doc_id: str):
         """Attached but not sent: remove again."""
@@ -1966,7 +2207,8 @@ def create_app(
         """Photo as raw body; Studio stores only a cleaned, downscaled JPEG copy."""
         if not studio.llm.vision:
             raise HTTPException(409, msg("app.no_vision"))
-        await asyncio.to_thread(studio.chat_images.prune)
+        await asyncio.to_thread(
+            lambda: studio.chat_images.prune(keep=workspace_state.drafted_ids(studio.settings, "images")))
         data = await request.body()
         meta = await asyncio.to_thread(studio.chat_images.save, data, name or msg("chatimages.default_name"))
         return public_chat_image(meta)
@@ -2005,9 +2247,10 @@ def create_app(
         """WAV (16 kHz, mono, 16 bit) -> text. The recording is not stored.
 
         `sprache`: de, en or auto; without it, the UI language."""
-        if not platform_support.mlx_supported() and not studio.diktat.available:
-            # Whisper runs on MLX: no dictation on Windows/Linux in 2.0
-            raise HTTPException(409, msg("platform.dictation_mac_only"))
+        if platform_support.small_model_runtime() is None and not studio.diktat.available:
+            raise HTTPException(409, msg("platform.not_supported"))
+        if not studio.diktat.available and studio._not_approved("dictation"):
+            raise HTTPException(409, msg("enterprise.unlisted"))
         if not studio.diktat.available:
             raise HTTPException(409, msg("app.dictation_no_model", folder=settings.models_dir.name))
         sprache = sprache or i18n.current_lang()
@@ -2017,11 +2260,12 @@ def create_app(
         pcm, seconds = read_wav(data)
         if is_silent(pcm):
             return {"text": "", "leer": True, "sekunden": seconds}
-        blocked = await asyncio.to_thread(studio._small_model_gate, studio.diktat, DIKTAT_MEMORY_BYTES)
+        need = studio._memory_need(studio.diktat, DIKTAT_MEMORY_BYTES)
+        blocked = await asyncio.to_thread(studio._small_model_gate, studio.diktat, need)
         if blocked in (msg("app.gate.low_memory"), msg("app.gate.pressure_critical")) \
                 and await studio._free_idle_work_models():
             # Idle models held the space: unload, measure again
-            blocked = await asyncio.to_thread(studio._small_model_gate, studio.diktat, DIKTAT_MEMORY_BYTES)
+            blocked = await asyncio.to_thread(studio._small_model_gate, studio.diktat, need)
         if blocked:
             raise HTTPException(503, msg("app.dictation_blocked", reason=blocked))
         try:
@@ -2047,7 +2291,8 @@ def create_app(
     @app.post("/api/chats/{chat_id}/regenerate")
     async def regenerate(chat_id: str, body: RegenerateIn | None = None):
         run = studio.assistant.start_regenerate(
-            chat_id, body.thinking if body else None, body.profile if body else None
+            chat_id, body.thinking if body else None, body.profile if body else None,
+            last_seen=body.last_message_id if body else None,
         )
         return chat_stream(run)
 
@@ -2059,17 +2304,16 @@ def create_app(
             raise HTTPException(422, msg("app.message_empty"))
         if len(message_id) > 64:
             raise HTTPException(404, msg("app.message_missing"))
-        chat = studio.chats.get(chat_id)
-        old = next((m for m in (chat or {}).get("messages") or [] if m.get("id") == message_id), None)
+        chat = studio.assistant.check_can_start(chat_id, last_seen=body.last_message_id)
+        old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
         found = note = None
         if old is not None and ("wissen" in old or "wissen_hinweis" in old) and old.get("content") != content:
             # The question is new: search passages for it again
-            found, note = await studio.find_knowledge(content)
+            found, note = await studio.find_knowledge(content, old.get("knowledge_folders"))
         run = studio.assistant.start_edit(
-            chat_id, message_id, content, body.thinking, body.profile, wissen=found, wissen_hinweis=note
+            chat_id, message_id, content, body.thinking, body.profile, wissen=found, wissen_hinweis=note,
+            last_seen=body.last_message_id,
         )
-        if found is not None:
-            run.emit("wissen", {"wissen": found, "hinweis": note})
         return chat_stream(run)
 
     @app.post("/api/chats/{chat_id}/continue")
@@ -2185,11 +2429,13 @@ def create_app(
             allowed = ", ".join(f"{w}×{h}" for w, h in SIZES.values())
             raise HTTPException(422, msg("app.bad_size", allowed=allowed))
         vorlage = body.vorlage.model_dump() if body.vorlage else None
-        # parent_id is only a reference (e.g. gallery image -> final). The source job
+        # parent_id is only a reference (e.g. gallery image -> new order). The source job
         # may already have dropped out of jobs.json, so there is no check here.
         return dict(
             prompt=prompt,
             preset=body.preset,
+            native=body.native.model_dump() if body.native else None,
+            tuning=body.tuning.model_dump(exclude_none=True) if body.tuning else None,
             width=body.width,
             height=body.height,
             parent_id=body.parent_id,
@@ -2261,8 +2507,8 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/final", status_code=201)
     async def promote_job(job_id: str, body: PromoteIn | None = None):
-        body = body or PromoteIn()
-        return studio.jobs.view(studio.jobs.promote(job_id, spaeter=body.spaeter, art=body.art, strength=body.strength))
+        """Gone: there is no second quality level any more (the route stays, so that older clients get a reason)."""
+        raise HTTPException(410, msg("jobs.final_gone"))
 
     # ---- Gallery ----------------------------------------------------------
     @app.get("/api/images")
