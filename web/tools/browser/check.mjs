@@ -60,11 +60,19 @@ async function rows(page, where) {
         still = feed.scrollTop === 0 && pages() === before ? still + 1 : 0
       }
       const height = feed.scrollHeight
-      const out = { height, drift: 0, gaps: 0, tiles: 0 }
+      // for the message when something is wrong: which day changed, and where the page stood
+      const days = () => [...document.querySelectorAll('.feed__group')].map((g) => Math.round(g.getBoundingClientRect().height))
+      const before = days()
+      const out = { height, drift: 0, gaps: 0, tiles: 0, changed: null }
       for (let i = 0; i <= 20; i++) {
         feed.scrollTop = ((height - feed.clientHeight - 1500) * i) / 20
         await wait(200)
         out.drift = Math.max(out.drift, Math.abs(feed.scrollHeight - height))
+        if (!out.changed && Math.abs(feed.scrollHeight - height) > 2) {
+          const now = days()
+          out.changed = { step: i, days: [before.length, now.length], width: document.querySelector('.feed__grid').getBoundingClientRect().width,
+            which: now.flatMap((h, k) => (h === before[k] ? [] : [[k, before[k], h]])).slice(0, 8) }
+        }
         out.tiles = Math.max(out.tiles, document.querySelectorAll('.feed [data-image-id]').length)
         const view = feed.getBoundingClientRect()
         for (const space of document.querySelectorAll('.feed__space')) {
