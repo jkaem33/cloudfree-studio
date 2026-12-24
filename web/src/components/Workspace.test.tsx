@@ -42,6 +42,7 @@ beforeEach(async () => {
   answer = () => ({ text: 'answer', model: 'alpha', stats: {} })
   studio.status = { diktat: undefined }
   localStorage.clear()
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
     const call = { path, method: init.method ?? 'GET', signal: init.signal,
       body: typeof init.body === 'string' ? JSON.parse(init.body) : {} } as Sent

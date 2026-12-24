@@ -16,7 +16,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **Learn:** a new area of the workspace makes a quiz, flash cards or a summary to listen to from your own documents.
 
 ### Changed
-- The workspace has seven areas, Alt+1 to Alt+7.
+- The workspace has seven areas, Alt+1 to Alt+7. They stand in one bar, and a mark with a soft light slides to the one you choose.
 
 ### Fixed
 - **Windows:** installing an engine no longer fails when the virus scanner is still reading the new program. Studio waits up to 15 seconds for it.

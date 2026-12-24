@@ -100,6 +100,56 @@ dialog.layer-editor { width: min(1380px, 96vw); }
 .workspace-main:is([data-tab=timeline],[data-tab=textTab]), .workspace-main:is([data-tab=soundTab],[data-tab=visualTab]) > section:nth-child(2) {display:none}
 .workspace-main:is([data-tab=soundTab],[data-tab=visualTab]) {grid-template-columns: minmax(0,1fr)}
 .workspace .studio-tabs { margin-block: 0; }
+/* the areas: one bar, the mark slides to the chosen one (AreaTabs.tsx) */
+.area-tabs {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: calc(var(--r-md) + 3px);
+  background: var(--bg-muted);
+}
+.area-tabs .btn { position: relative; background: transparent; color: var(--ink-2); }
+/* the mark is the ground of the chosen tab, not the button (models.css colors pressed buttons in a toolbar) */
+.workspace .area-tabs .btn.btn--sm[aria-pressed=true] { background: none; color: var(--accent-ink); }
+@media (hover: hover) and (pointer: fine) {
+  .area-tabs .btn:not([aria-pressed=true]):not(:disabled):hover { background: var(--bg-selected); color: var(--ink); }
+}
+.area-tabs__mark {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--mark-w, 0);
+  height: var(--mark-h, 0);
+  transform: translate(var(--mark-x, 0), var(--mark-y, 0));
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  /* on white the light is a green glow below the tab */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 6px 14px -5px color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+}
+.area-tabs[data-slides] .area-tabs__mark { transition: transform 320ms var(--ease-out), width 320ms var(--ease-out); }
+/* in the dark it falls from above */
+[data-theme=dark] .area-tabs__mark::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 58px;
+  background: conic-gradient(from 142deg at 50% -30%, transparent, color-mix(in srgb, var(--accent-ink) 40%, transparent) 38deg, transparent 76deg);
+  mask-image: linear-gradient(to top, #000, transparent);
+}
+[data-theme=dark] .area-tabs__mark { border-top: 1px solid color-mix(in srgb, var(--accent-ink) 80%, transparent); }
+.area-tabs[data-rows] .area-tabs__mark { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.area-tabs[data-rows] .area-tabs__mark::before { content: none; }
+@media (prefers-reduced-motion: reduce) { .area-tabs[data-slides] .area-tabs__mark { transition: none; } }
+@media (prefers-contrast: more), (forced-colors: active) {
+  .area-tabs__mark { box-shadow: inset 0 0 0 2px var(--accent); }
+  [data-theme=dark] .area-tabs__mark::before { content: none; }
+}
+@media (forced-colors: active) {
+  .area-tabs__mark { display: none; }
+  .area-tabs .btn[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 @media (min-width:860px) {
   .workspace .workspace-main:is([data-tab=overview],[data-tab=workflowTab]) {grid-template-columns:minmax(0,calc(var(--split) - 12px)) minmax(0,1fr)}
 }

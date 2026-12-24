@@ -1,4 +1,5 @@
 import { ApprovedOutput } from './ApprovedOutput'
+import { AreaTabs } from './AreaTabs'
 import { AreaArt, type Area } from './AreaArt'
 import { LostFilms } from './LostFilms'
 import { ToolWindow } from './ToolWindow'
@@ -595,9 +596,7 @@ export function Workspace() {
       </header>
       <div className="workspace-bar">
       <nav className="library-tools studio-tabs" aria-label={t('models.workspace.title')}>
-        {tabs.map((key,i)=><button key={key} className="btn btn--secondary btn--sm" disabled={busy}
-          aria-pressed={tab===key} aria-keyshortcuts={'Alt+'+(i+1)} onClick={()=>show(key)}>
-          {t(`models.workspace.${key}`)}</button>)}
+        <AreaTabs tabs={tabs} value={tab} name={key => t(`models.workspace.${key}`)} disabled={busy} onChoose={show}/>
         {busy && <button ref={stop} className="btn btn--secondary" onClick={()=>controller?.abort()}>{t('models.workspace.cancel')}</button>}
       </nav>
       <p role="status" className={progress ? 'workspace-progress' : undefined}>{message}</p>
