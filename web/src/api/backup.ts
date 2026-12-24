@@ -22,6 +22,21 @@ export interface RestoreResult {
   kept?: string | null
 }
 
+/** The automatic backup (server: backup_auto.py). */
+export interface BackupAuto {
+  every: BackupEvery
+  path: string | null
+  keep: number
+  keep_choices: number[]
+  last: string | null
+  /** Why the last try failed. */
+  error: string | null
+  next: string | null
+  /** false: the drive with the folder is not there; the backup waits for it. */
+  connected: boolean | null
+}
+export type BackupEvery = 'off' | 'day' | 'week'
+
 /** GET /api/backup */
 export interface BackupView {
   allowed: boolean
@@ -32,6 +47,8 @@ export interface BackupView {
   restored: RestoreResult | null
   kept: { path: string; name: string; ready: boolean }[]
   restart: 'auto' | 'manual'
+  /** Missing on a server older than 3.2. */
+  auto?: BackupAuto
 }
 
 export interface BackupFolders {
@@ -70,6 +87,7 @@ export const backupApi = {
     call<BackupFolders>(path ? `folders?path=${encodeURIComponent(path)}` : 'folders', undefined, signal),
   plan: (path: string) => call<BackupPlan>('plan', { path }),
   start: (kind: BackupKind, path: string) => call<BackupView>(kind, { path }),
+  auto: (change: { every: BackupEvery; path?: string; keep?: number }) => call<BackupView>('auto', change),
   /** Stops what runs, or gives up a restore that waits for the restart. */
   cancel: () => call<BackupView>('cancel', {}),
   seen: () => call<BackupView>('seen', {}),

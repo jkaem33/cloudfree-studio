@@ -56,7 +56,7 @@ function copyFolder(broken: { copy?: string | null }[]): string | null {
 }
 
 /** The footer row: the first thing that holds the queue, otherwise power and free disk. */
-function summary(b: BetriebStatus | undefined, noDrive = false): { label: string; tone: Tone } {
+function summary(b: BetriebStatus | undefined, noDrive = false, noBackup = false): { label: string; tone: Tone } {
   if (!b) return { label: t('shell.ops.title'), tone: 'idle' }
   const pct = b.power.percent != null ? b.power.percent : '?'
   if (b.pause_kind === 'akku') return { label: t('shell.ops.sum.pausedBattery', { n: pct }), tone: 'warn' }
@@ -66,6 +66,7 @@ function summary(b: BetriebStatus | undefined, noDrive = false): { label: string
   if (noDrive) return { label: t('backup.drive.summary'), tone: 'warn' }
   if (b.broken_files?.length) return { label: t('backup.files.summary', { count: b.broken_files.length }), tone: 'warn' }
   if (b.memory.pressure === 'kritisch') return { label: t('shell.ops.sum.memoryLow'), tone: 'warn' }
+  if (noBackup) return { label: t('backup.auto.overdue'), tone: 'warn' }
   const disk = b.disk.free != null ? t('shell.ops.sum.free', { free: formatBytes(b.disk.free) }) : null
   const parts = (head: string) => [head, disk].filter(Boolean).join(' · ')
   if (b.power.source === 'akku') return { label: parts(t('shell.ops.power.batteryPct', { n: pct })), tone: 'ok' }
@@ -74,7 +75,7 @@ function summary(b: BetriebStatus | undefined, noDrive = false): { label: string
 }
 
 /** Nothing holds the queue and nothing is broken. */
-export const operationsQuiet = (status: Status | null | undefined) => summary(status?.betrieb, !!status?.models?.drive_missing).tone === 'ok'
+export const operationsQuiet = (status: Status | null | undefined) => summary(status?.betrieb, !!status?.models?.drive_missing, !!status?.backup_overdue).tone === 'ok'
 
 function PowerIcon({ b, tone }: { b: BetriebStatus | undefined; tone: Tone }) {
   const props = { className: 'engine-row__icon', width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
@@ -101,7 +102,7 @@ export function BetriebRow() {
   }, [])
   const b = status?.betrieb
   const plain = tr('shell.ops.title')
-  const { label, tone } = connection === 'offline' ? { label: plain, tone: 'idle' as Tone } : summary(b, !!status?.models?.drive_missing)
+  const { label, tone } = connection === 'offline' ? { label: plain, tone: 'idle' as Tone } : summary(b, !!status?.models?.drive_missing, !!status?.backup_overdue)
   return (
     <div className="engine" data-quiet={tone !== 'warn' || undefined}>
       <button

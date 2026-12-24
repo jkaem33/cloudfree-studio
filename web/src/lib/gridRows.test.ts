@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { orphanBreak } from './gridRows'
+import { gridRows, orphanBreak } from './gridRows'
 
 describe('orphanBreak', () => {
   // 1216×896 tiles at 200 px per unit of aspect ratio: ~271 px each, gap 12
@@ -35,5 +35,26 @@ describe('orphanBreak', () => {
   it('keeps the orphan when the two would not fit one row', () => {
     const wide = 600 // a very wide tile: 271 + 12 + 600 is more than the 840 px row
     expect(orphanBreak([quer, quer, quer, wide], 12, 840)).toBeNull()
+  })
+})
+
+describe('gridRows', () => {
+  it('fills the width in full rows and keeps the last one near its basis', () => {
+    // 3 square tiles of 200 px and two gaps of 10 fit 640: 20 px are left for all three
+    const { rows, breakAt } = gridRows([1, 1, 1, 1, 1], 200, 10, 640)
+    expect(breakAt).toBeNull()
+    expect(rows.map((r) => [r.start, r.end])).toEqual([[0, 3], [3, 5]])
+    expect(rows[0].height).toBeCloseTo(620 / 3 + 10)
+    expect(rows[1].top).toBeCloseTo(rows[0].height)
+    // 220 px and one more gap are left, the empty ::after takes 10000 of 10200 shares
+    expect(rows[1].height).toBeCloseTo(200 + (220 * 100) / 10200 + 10)
+  })
+
+  it('starts a new row at the break and knows a tile wider than the grid', () => {
+    const { rows, breakAt } = gridRows(Array(7).fill(1), 200, 10, 640)
+    expect(breakAt).toBe(5)
+    expect(rows.map((r) => r.end - r.start)).toEqual([3, 2, 2])
+    expect(gridRows([4], 200, 10, 400).rows[0].height).toBeCloseTo(110)
+    expect(gridRows([], 200, 10, 400).rows).toEqual([])
   })
 })

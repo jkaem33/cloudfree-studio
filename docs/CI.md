@@ -23,7 +23,8 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 | Server (ruff, pytest) (`server`) | macOS | always | The Mac as users have it: `uv sync --frozen`, ruff, the whole pytest suite with fakes (MLX installed, no model loaded). Required check. |
 | Server (Linux) (`server-linux`) | Linux | `server` | The same tests without MLX (fails if MLX got installed), then a real server start that must report Linux in `/api/status` and stop through `/api/app/shutdown` (`tests/ci_smoke.py`). |
 | Server (Windows) (`server-windows`) | Windows | `server` | ruff, the Windows-specific tests, the real start/shutdown smoke test, then the full suite. |
-| Web (`web`) | Linux | always | `npm ci` for `web` and `web/tools/eslint`; the **npm audit gate**; `tsc`, ESLint, Vitest, `npm run build`. |
+| Web (`web`) | Linux | always | `npm ci` for `web` and `web/tools/eslint`; the **npm audit gate** (also for `web/tools/browser`); `tsc`, ESLint, Vitest, `npm run build`. |
+| Browser (`browsers`) | Linux | always | The built interface on the real server with made-up chats and pictures, in Chromium, Firefox and WebKit (`scripts/ci/browser_check.py`, `web/tools/browser/check.mjs`): errors, axe, sideways scrolling, gallery rows, focus after the viewer, the growing chat list; light, dark and phone. Pictures of failures are attached to the run. |
 | Mac app (`mac-app`) | macOS | always | `./mac-app/build.sh` (swiftc). |
 | llama.cpp build (macOS) (`llama-cpp-macos`) | macOS | always | Installs the catalog's macOS llama.cpp build the way the app does (download, sha256, unpack) and starts `llama-server --version`. No model. |
 | llama.cpp integration (Linux) (`llama-cpp`) | Linux | always | Real `llama-server` plus a tiny pinned GGUF (Qwen3-0.6B Q2_K): load, stream, stop, unload through the chat backend; the catalog's Linux CPU build installed through `model_setup`. |
@@ -36,7 +37,7 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 
 ### npm audit gate
 
-`.github/scripts/npm_audit.py` runs `npm audit --json` in `web` and in `web/tools/eslint` (this step contacts the npm registry). It fails when an advisory of severity **moderate or higher** affects an installed package, unless the package and its installed version are listed in `ACCEPTED` at the top of the script with a reason and an expiry date. An accepted entry that has expired fails the gate too, so acceptances cannot be forgotten. Low advisories are shown as notes. Packages that are only affected through a dependency are listed but judged through the package that carries the advisory.
+`.github/scripts/npm_audit.py` runs `npm audit --json` in `web`, `web/tools/eslint` and `web/tools/browser` (this step contacts the npm registry). It fails when an advisory of severity **moderate or higher** affects an installed package, unless the package and its installed version are listed in `ACCEPTED` at the top of the script with a reason and an expiry date. An accepted entry that has expired fails the gate too, so acceptances cannot be forgotten. Low advisories are shown as notes. Packages that are only affected through a dependency are listed but judged through the package that carries the advisory.
 
 To fix a failure: update the dependency (`npm update <pkg>` or `npm audit fix` in that folder, then commit the lockfile). If the advisory does not apply to Studio (for example a dev-server problem in a build tool), add an entry like `{"package": "esbuild", "range": "<0.25.0", "reason": "dev server only, never shipped", "expires": "2027-03-31"}` and keep the expiry within 90 days. The gate's own tests: `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`.
 
@@ -79,4 +80,4 @@ bash scripts/ci/setup_update_smoke.sh                          # setup.sh --upda
 ./mac-app/build.sh                                             # Mac app
 ```
 
-The real-engine jobs and the desktop build are not meant to run locally.
+The browser check runs locally only with browsers that are already there: `STUDIO_BROWSER_TOOLS` names a `node_modules` folder with Playwright and axe-core, `--browsers chrome` uses the installed Chrome. The real-engine jobs and the desktop build are not meant to run locally.

@@ -54,6 +54,7 @@ EXCLUDED = {
     "manifest": "about this computer's model files", "models_drive": "about this computer",
     "knowledge": "index, built again from the shared folders", "idle": "built again when idle",
     "render_cache": "unfinished work", "films": "on the way to the window", "broken": "damaged files", "restored": "note about a restore",
+    "backup_auto": "about this computer's drives",
 }
 MANIFEST = "cloudfree-backup.json"
 VERSION = 2
@@ -303,6 +304,8 @@ def _private(path: str, flags: int) -> int:
 def _copy_file(path: Path, target: Path, control: Control) -> tuple[tuple[int, int, int], str]:
     """Copy one file and compare the result. Again if it changed meanwhile (few files do)."""
     _make_folder(target.parent)
+    # Never write into a file that is shared with the backup before (_link_file)
+    target.unlink(missing_ok=True)
     for _ in range(MAX_ROUNDS):
         digest = hashlib.sha256()
         with path.open("rb") as source, open(target, "wb", opener=_private) as copy:
@@ -321,6 +324,37 @@ def _copy_file(path: Path, target: Path, control: Control) -> tuple[tuple[int, i
             os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
         return _stamp(before), digest.hexdigest()
     raise BackupError(msg("backup.changing", path=path))
+
+
+def _links(previous: Path | None, stage: Path) -> dict[str, tuple[Path, str]]:
+    """Files of the backup before that a new one beside it may share. Empty on drives without hard links."""
+    if previous is None:
+        return {}
+    probe = stage / ".link"
+    try:
+        os.link(previous / MANIFEST, probe)
+        probe.unlink()
+        source, manifest = read_manifest(previous)
+    except (OSError, BackupError):
+        return {}
+    found = {name: (_plain_file(source.home, name), digest) for name, digest in manifest["files"].items()}
+    return {name: (path, digest) for name, (path, digest) in found.items() if path}
+
+
+def _link_file(path: Path, target: Path, old: tuple[Path, str], control: Control) -> tuple[tuple[int, int, int], str] | None:
+    """Share an unchanged file with the backup before. Both sides are read in full, so damage is not passed on."""
+    before, (copy, digest) = path.stat(), old
+    if checksum(path) != digest or _stamp(path.stat()) != _stamp(before):
+        return None
+    _make_folder(target.parent)
+    try:
+        if checksum(copy) != digest:
+            return None
+        os.link(copy, target)
+    except OSError:  # the old copy cannot be read, or has too many links: a missing original is another matter
+        return None
+    control.tick(before.st_size)
+    return _stamp(before), digest
 
 
 @contextlib.contextmanager
@@ -348,16 +382,26 @@ def _stage_beside(destination: Path) -> Iterator[Path]:
         raise
 
 
+def own_folders(settings: Settings) -> list[Path]:
+    """Where Studio's content really is: a data or media folder may be a link to another drive."""
+    return [p.resolve() for p in (settings.home, settings.data_dir, settings.media_dir, settings.images_dir)]
+
+
 def check_destination(settings: Settings, destination: Path) -> Path:
     destination = destination.expanduser().absolute()
-    home = settings.home.resolve()
-    if destination.parent.resolve().is_relative_to(home) or destination.resolve() == home:
+    parent, own = destination.parent.resolve(), own_folders(settings)
+    if any(parent.is_relative_to(folder) for folder in own) or destination.resolve() in own:
         raise BackupError(msg("backup.inside", path=settings.home))
     return destination
 
 
-def create(settings: Settings, destination: Path, control: Control | None = None) -> int:
-    """Copy everything to the new folder `destination`. Studio may be running."""
+def create(settings: Settings, destination: Path, control: Control | None = None, *,
+           previous: Path | None = None, auto: str | None = None) -> int:
+    """Copy everything to the new folder `destination`. Studio may be running.
+
+    `previous`: an older backup on the same drive; unchanged files are shared with it by hard links.
+    `auto`: mark of the automatic backup that made this one (backup_auto.py).
+    """
     control = control or Control()
     destination = check_destination(settings, destination)
     _folders(settings)  # a drive that is missing from the start has its own message
@@ -366,9 +410,11 @@ def create(settings: Settings, destination: Path, control: Control | None = None
     with _stage_beside(destination) as stage:
         done: dict[str, tuple[tuple[int, int, int], str]] = {}
         with _connected(settings):
-            sizes = [path.stat().st_size for path in content(settings).values() if path.exists()]
-            _check_space(sizes, stage)
-            control.total = sum(sizes)
+            old = _links(previous, stage)
+            now = {name: path.stat().st_size for name, path in content(settings).items() if path.exists()}
+            # What seems unchanged needs no space; if it did change, a full drive ends the run with its own message
+            _check_space([size for name, size in now.items() if name not in old or old[name][0].stat().st_size != size], stage)
+            control.total = sum(now.values())
             for _ in range(MAX_ROUNDS):
                 # Studio went on working: also take what is new, and drop what the person deleted
                 now = content(settings)
@@ -381,7 +427,8 @@ def create(settings: Settings, destination: Path, control: Control | None = None
                     try:
                         if name in done and done[name][0] == _stamp(path.stat()):
                             continue
-                        done[name] = _copy_file(path, stage / name, control)
+                        shared = _link_file(path, stage / name, old[name], control) if name in old and name not in done else None
+                        done[name] = shared or _copy_file(path, stage / name, control)
                         changed = True
                     except FileNotFoundError:
                         (stage / name).unlink(missing_ok=True)
@@ -390,17 +437,39 @@ def create(settings: Settings, destination: Path, control: Control | None = None
                     break
         if not done:
             raise BackupError(msg("backup.no_data", path=settings.home))
-        _write_manifest(settings, stage, {name: digest for name, (_, digest) in done.items()}, PARTS)
+        _write_manifest(settings, stage, {name: digest for name, (_, digest) in done.items()}, PARTS, auto)
     return len(done)
 
 
-def _write_manifest(settings: Settings, folder: Path, files: dict[str, str], parts: tuple[str, ...]) -> None:
+def _write_manifest(settings: Settings, folder: Path, files: dict[str, str], parts: tuple[str, ...],
+                    auto: str | None = None) -> None:
     from .update_check import current_version
 
     write_json(folder / MANIFEST, {
         "version": VERSION, "layout": settings.layout, "created_at": now_iso(), "app": current_version(),
         "parts": list(parts), "files": dict(sorted(files.items())),
+        **({"auto": auto} if auto else {}),
     })
+
+
+def made_by(folder: Path) -> str | None:
+    """Mark of the automatic backup that made this folder, None for every other folder."""
+    data = read_json(folder / MANIFEST)
+    mark = data.get("auto") if isinstance(data, dict) else None
+    return mark if isinstance(mark, str) else None
+
+
+def remove(folder: Path) -> bool:
+    """Delete a backup for good, but only if nothing else lies in its folder. False: it stays."""
+    known = {*read_manifest(folder)[1]["files"], MANIFEST}
+    for path in folder.rglob("*"):
+        if path.is_symlink() or path.is_file() and not _JUNK.fullmatch(path.name) and path.relative_to(folder).as_posix() not in known:
+            return False
+    # Renamed first: cut off halfway, it never looks like a backup, and the next one clears it away
+    gone = folder.with_name(f".cloudfree-{uuid4().hex[:8]}.partial")
+    folder.rename(gone)
+    shutil.rmtree(gone, ignore_errors=True)
+    return True
 
 
 # ---- Checking a backup -------------------------------------------------------------------------

@@ -77,6 +77,7 @@ export const shell = {
     chatsNotLoaded: 'Chats not loaded.',
     retry: 'Retry',
     emptyProject: 'No chats in “{name}” yet. A new chat belongs to it automatically, and the chat model knows the project context.',
+    more: 'Show more chats',
     empty: 'No chats yet. Your conversations appear here.',
     pinned: 'Pinned',
     renameFailed: 'Renaming failed: {error}',

@@ -1264,6 +1264,9 @@ textarea {
 .chat-item.has-menu {
   z-index: 2;
 }
+.chat-more {
+  margin: var(--s-2) var(--s-3);
+}
 .chat-item--sk {
   display: flex;
   align-items: center;
@@ -2999,11 +3002,6 @@ textarea {
 .feed__group + .feed__group {
   margin-top: var(--s-2);
 }
-/* months of images: days past the first screens skip layout and paint until they come near */
-.feed__group:nth-of-type(n + 4) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 640px;
-}
 
 /* now: the running job as the one image-shaped tile, the queue beside it as rows */
 .feed__now {
@@ -3072,6 +3070,11 @@ textarea {
 .feed__grid > li.feed__break {
   flex: 0 0 100%;
   height: 0;
+  margin: 0;
+}
+/* rows out of sight: their height only */
+.feed__grid > li.feed__space {
+  flex: 0 0 100%;
   margin: 0;
 }
 .feed__grid--loading {

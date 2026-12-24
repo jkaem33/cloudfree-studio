@@ -1192,6 +1192,7 @@ class Studio:
             "estimates": self.estimates(),
             "images_total": self.images.count(),
             # images that the trash deadline deletes next, or None
+            "backup_overdue": self.backups.auto.overdue(),
             "trash_due": self.images.trash_due(self.einstellungen.get("papierkorb_tage")),
             # UI language (also for the Mac app: menus and alerts follow it)
             "language": self.einstellungen.language,
@@ -1517,6 +1518,8 @@ class Studio:
                 await asyncio.to_thread(audio_tools.clean_old_voices, self.models)
                 self._spawn_supervised("studio-models", self.models.run)
             self._tasks.append(asyncio.create_task(self._health_loop(), name="studio-health"))
+            if not enterprise.managed():
+                self._spawn_supervised("studio-backup-auto", self.backups.auto.run)
             self._tasks.append(asyncio.create_task(self.backups.finish_kept(), name="studio-backup-kept"))
 
     async def stop(self) -> None:

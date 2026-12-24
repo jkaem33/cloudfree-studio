@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowUp, Check, ChevronDown, Clock, Dices, History, ImageOff, ImagePlus, Menu, Palette, RotateCcw, SlidersHorizontal, Square, Star, WandSparkles, X } from 'lucide-react'
 import type { Job, StudioImage } from '../api/types'
 import { request, imageThumbUrl } from '../api/client'
@@ -48,7 +48,8 @@ import { ProjektTag, useActiveProjekt } from './Projects'
 import { isTypingTarget } from './Controls'
 import { DictateChip } from './Dictation'
 import { nextSelection } from '../lib/palette'
-import { orphanBreak } from '../lib/gridRows'
+import { gridRows } from '../lib/gridRows'
+import { onRevealTile, revealTile } from '../lib/revealTile'
 import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
 import { t, tDynamic, useLang, useT } from '../i18n'
 import { featureReason, fixableOnModelsPage } from '../lib/platform'
@@ -231,6 +232,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     const last = Math.max(...gone.map((id) => ids.indexOf(id)))
     const rest = ids.filter((id) => !gone.includes(id))
     const next = ids.slice(last + 1).find((id) => !gone.includes(id)) ?? rest[rest.length - 1]
+    if (next) revealTile(next)
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const el = next ? document.querySelector<HTMLElement>(`.feed [data-image-id="${CSS.escape(next)}"]`) : null
@@ -498,6 +500,7 @@ function Feed({
   const t = useT()
   const lang = useLang()
   const studio = useStudio()
+  const compact = useMediaQuery(PHONE_QUERY)
   const { gallery, loadMoreImages, reloadImages, connection, jobs, view } = studio
   const [dismissed, setDismissed] = useState<string[]>(loadDismissed)
   const [queueOpen, setQueueOpen] = useState(false)
@@ -695,9 +698,17 @@ function Feed({
                 <QueueBlock waiting={g.now.waiting} open={queueOpen} onToggle={() => setQueueOpen((o) => !o)} />
               </div>
             )}
-            {g.items.length > 0 && (
-              <FeedGrid items={g.items}>
-                {(item) => <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />}
+            {/* on a phone a job takes a row of its own, as high as its text: gridRows cannot know that height */}
+            {compact && g.items.some((i) => i.kind !== 'image') && (
+              <ul className="feed__grid">
+                {g.items.filter((i) => i.kind !== 'image').map((item) => (
+                  <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />
+                ))}
+              </ul>
+            )}
+            {g.items.some((i) => !compact || i.kind === 'image') && (
+              <FeedGrid items={compact ? g.items.filter((i) => i.kind === 'image') : g.items}>
+                {(item, place) => <FeedItem key={item.key} place={place} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />}
               </FeedGrid>
             )}
           </section>
@@ -726,13 +737,25 @@ function itemRatio(item: Item) {
   return ratio(w, h)
 }
 
+/** Tiles this far above and below the visible part are drawn too, in steps so that not every scroll event renders. */
+const NEAR = 1000
+const STEP = 400
+
 /**
  * The justified rows of one day. No orphan in the last row: when one image would sit there
  * alone, a zero-height break moves the tile before it down (see lib/gridRows).
+ *
+ * Only rows near the visible part hold tiles; the others are empty space of the same height, so
+ * thousands of loaded images scroll like fifty. Jobs, the tile with the focus and a tile somebody
+ * asked for (lib/revealTile) are always there.
  */
-function FeedGrid({ items, children }: { items: Item[]; children: (item: Item) => ReactNode }) {
+function FeedGrid({ items, children }: { items: Item[]; children: (item: Item, place?: { at: number; of: number }) => ReactNode }) {
   const ref = useRef<HTMLUListElement>(null)
   const [width, setWidth] = useState(0)
+  /** Visible part with its margin, in px from the top of this grid. null: far away. */
+  const [near, setNear] = useState<{ top: number; bottom: number } | null>(null)
+  const [focused, setFocused] = useState<string | null>(null)
+  const [asked, setAsked] = useState<string | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -745,44 +768,113 @@ function FeedGrid({ items, children }: { items: Item[]; children: (item: Item) =
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+
+  const measure = useCallback(() => {
+    const el = ref.current
+    const view = el?.closest('.feed-scroll')?.getBoundingClientRect()
+    const own = el?.getBoundingClientRect()
+    // no width: the pane is hidden behind the chat, and everything stays as it is
+    if (!view || !own?.width) return
+    const top = Math.floor((view.top - own.top - NEAR) / STEP) * STEP
+    const bottom = Math.ceil((view.bottom - own.top + NEAR) / STEP) * STEP
+    const next = bottom < 0 || top > own.height ? null : { top, bottom }
+    setNear((was) => (was?.top === next?.top && was?.bottom === next?.bottom ? was : next))
+  }, [])
+  // before the first paint, and whenever the days above may have changed
+  useLayoutEffect(measure, [measure, items, width])
+  useEffect(() => {
+    const el = ref.current
+    const scroller = el?.closest('.feed-scroll')
+    if (!el || !scroller || typeof IntersectionObserver === 'undefined') return
+    let frame = 0
+    const onScroll = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        scroller.removeEventListener('scroll', onScroll)
+        if (entries.at(-1)!.isIntersecting) scroller.addEventListener('scroll', onScroll, { passive: true })
+        measure()
+      },
+      { root: scroller, rootMargin: `${NEAR + STEP}px 0px` },
+    )
+    io.observe(el)
+    return () => {
+      io.disconnect()
+      scroller.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame)
+    }
+  }, [measure])
+
+  const itemsRef = useRef(items)
+  itemsRef.current = items
+  useEffect(() => onRevealTile((id) => setAsked(itemsRef.current.find((i) => i.kind === 'image' && i.img.id === id)?.key ?? null)), [])
+
   const ratios = items.map(itemRatio).join(',')
-  const breakAt = useMemo(() => {
+  const layout = useMemo(() => {
     const el = ref.current
     if (!el || !width) return null
     const cs = getComputedStyle(el)
     const basis = parseFloat(cs.getPropertyValue('--tile-basis')) || 200
     const gap = parseFloat(cs.columnGap) || 12
-    const index = orphanBreak(
-      ratios.split(',').map((r) => Number(r) * basis),
-      gap,
-      width,
-    )
-    return index == null ? null : (items[index]?.key ?? null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return gridRows(ratios.split(',').map(Number), basis, gap, width)
   }, [width, ratios])
+
+  const shown: ReactNode[] = []
+  if (layout) {
+    let skipped = 0
+    const space = (before: number) => {
+      if (skipped) shown.push(<li key={`space-${before}`} className="feed__space" aria-hidden style={{ height: skipped }} />)
+      skipped = 0
+    }
+    // with the row before and after the focus, so Tab always finds the next tile
+    const focusRow = focused ? layout.rows.findIndex((row) => items.slice(row.start, row.end).some((i) => i.key === focused)) : -1
+    for (const [n, row] of layout.rows.entries()) {
+      const inRow = items.slice(row.start, row.end)
+      const here = (near && row.top < near.bottom && row.top + row.height > near.top)
+        || (focusRow >= 0 && Math.abs(n - focusRow) <= 1)
+        || inRow.some((i) => i.kind !== 'image' || i.key === asked)
+      if (!here) {
+        skipped += row.height
+        continue
+      }
+      space(row.start)
+      if (row.start === layout.breakAt) shown.push(<li key="break" className="feed__break" aria-hidden />)
+      inRow.forEach((item, i) => shown.push(children(item, { at: row.start + i + 1, of: items.length })))
+    }
+    space(items.length)
+  }
   return (
-    <ul className="feed__grid" ref={ref}>
-      {items.map((item) =>
-        item.key === breakAt ? (
-          <Fragment key={item.key}>
-            <li className="feed__break" aria-hidden />
-            {children(item)}
-          </Fragment>
-        ) : (
-          children(item)
-        ),
-      )}
+    <ul
+      className="feed__grid"
+      ref={ref}
+      onFocus={(e) => setFocused((e.target as HTMLElement).closest<HTMLElement>('li[data-key]')?.dataset.key ?? null)}
+      onBlur={(e) => {
+        // on the way to another tile of this day: its row must stay until it has the focus
+        // and when the whole window loses the focus, the tile still has it
+        if (document.activeElement !== e.target && !e.currentTarget.contains(e.relatedTarget)) setFocused(null)
+      }}
+    >
+      {/* without a width (tests, a hidden pane) there is nothing to compute: every tile */}
+      {layout ? shown : items.map((item) => children(item))}
     </ul>
   )
 }
 
+/** Results that already had their entrance: a tile that comes back while scrolling has none. */
+const entered = new Set<string>()
+
 function FeedItem({
   item,
+  place,
   onOpenImage,
   onDismiss,
   selection,
 }: {
   item: Item
+  /** Position in a day that is not in the page as a whole. */
+  place?: { at: number; of: number }
   onOpenImage: (img: StudioImage, from?: DOMRect) => void
   onDismiss: (id: string) => void
   selection: Selection
@@ -792,6 +884,8 @@ function FeedItem({
   return (
     <li
       data-key={item.key}
+      aria-posinset={place?.at}
+      aria-setsize={place?.of}
       data-job-id={item.kind !== 'image' ? item.key : undefined}
       className={cx('feed__item', `feed__item--${item.kind}`)}
       style={{ '--ar': ratio(w, h) } as CSSProperties}
@@ -833,6 +927,8 @@ function ImageTile({
   }
   const [loaded, setLoaded] = useState(false)
   const [missing, setMissing] = useState(false)
+  const [first] = useState(() => !entered.has(img.id))
+  useEffect(() => void entered.add(img.id), [img.id])
   const ref = useRef<HTMLImageElement>(null)
   const art = artLabel(img.art, img.upscale)
   const variant = variantLabel(img)
@@ -846,8 +942,8 @@ function ImageTile({
       type="button"
       className={cx(
         'tile tile--image',
-        fresh && 'is-fresh',
-        under && 'has-under',
+        fresh && first && 'is-fresh',
+        under && first && 'has-under',
         loaded && 'is-loaded',
         missing && 'is-missing',
         isSelected && 'is-selected',
@@ -887,7 +983,7 @@ function ImageTile({
       }}
     >
       {/* the dimmed input picture of the running tile stays below until the result has faded in */}
-      {under && <img className="tile__under" src={under} alt="" aria-hidden decoding="async" />}
+      {under && first && <img className="tile__under" src={under} alt="" aria-hidden decoding="async" />}
       <img
         ref={ref}
         src={imageThumbUrl(img)}

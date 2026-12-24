@@ -19,6 +19,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     private let notifications: NotificationBridge
     private let languageBridge = LanguageBridge()
     private let printBridge = PrintBridge()
+    private let dockProgress = DockProgress()
     private let blockedHint = BlockedHint()
     private var webView: WKWebView?
     /// The content rules of the protected modes are in place.
@@ -86,6 +87,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     // MARK: States
 
     func showStarting() {
+        dockProgress.show(nil)
         placeholder.show(.starting)
         window?.contentView = placeholder
     }
@@ -128,12 +130,14 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     func showStopping() {
         closeTools()
+        dockProgress.show(nil)
         placeholder.show(.stopping)
         window?.contentView = placeholder
     }
 
     /// The recovery screen: what failed, the last 40 log lines and the ways out.
     func showError(_ failure: StartFailure, logTail: String) {
+        dockProgress.show(nil)
         closeTools()
         recovery.show(failure, logTail: logTail)
         closeTools()
@@ -287,6 +291,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         conf.preferences.isElementFullscreenEnabled = true
         if !AppConfig.enterprise { notifications.install(into: conf.userContentController) }
         languageBridge.install(into: conf.userContentController)
+        dockProgress.install(into: conf.userContentController)
         if !AppConfig.enterprise { printBridge.install(into: conf.userContentController) }
         if AppConfig.unified {
             conf.userContentController.add(languageBridge, contentWorld: .page, name: "studioMode")
@@ -311,6 +316,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         let zoom = UserDefaults.standard.double(forKey: Self.zoomKey)
         if zoom > 0 { web.pageZoom = zoom }
         notifications.webView = web
+        dockProgress.page = web
         return web
     }
 

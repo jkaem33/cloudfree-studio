@@ -195,3 +195,25 @@ it.each([
   await show(<BetriebRow />)
   expect(host.querySelector('.engine-row.is-warn')!.textContent).toContain(text)
 })
+
+it('asks for a folder before the automatic backup starts, and shows when the next one comes', async () => {
+  const auto = { every: 'off' as const, path: null, keep: 5, keep_choices: [3, 5, 10, 20], last: null, error: null, next: null, connected: null }
+  view = { ...idle, auto }
+  answers['/api/backup/folders'] = folder
+  await show(<BackupSection active />)
+  const select = () => host.querySelector<HTMLSelectElement>('select')!
+  const pick = (el: HTMLSelectElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await pick(select(), 'week')
+  expect(calls.map((c) => c.url)).not.toContain('/api/backup/auto')
+  view = { ...idle, auto: { ...auto, every: 'week', path: '/Volumes/Drive', connected: false, error: 'No room.' } }
+  await click('Choose this folder')
+  expect(calls.find((c) => c.url === '/api/backup/auto')?.body).toEqual({ every: 'week', path: '/Volumes/Drive' })
+  expect(select().value).toBe('week')
+  expect(host.textContent).toContain('Waits until the folder or its drive is back')
+  expect(host.textContent).toContain('The last try failed: No room.')
+  await pick(host.querySelectorAll('select')[1], '3')
+  expect(calls.at(-1)?.body).toEqual({ every: 'week', keep: 3 })
+})

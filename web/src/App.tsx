@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { dockProgress } from './lib/dock'
 import { ChevronLeft, ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
 import type { ChatImage, Job, StudioImage } from './api/types'
@@ -937,7 +938,7 @@ function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
   const active = jobs.filter((t) => isActive(t.job))
   const running = active.find((t) => t.job.state !== 'wartet') ?? null
   const waiting = active.filter((t) => t.job.state === 'wartet').sort((a, b) => queueCompare(a.job, b.job)).length
-  const now = useNow(!!running && prefs.titel, 1000)
+  const now = useNow(!!running, 1000)
   const [doneWhileAway, setDoneWhileAway] = useState<string | null>(null)
 
   useEffect(
@@ -958,6 +959,11 @@ function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
       window.removeEventListener('focus', back)
     }
   }, [])
+
+  // the same progress on the Dock icon of the Mac app
+  const dock = running ? jobProgress(running.job, running.at, now) : null
+  const onDock = dock ? (dock.kind === 'loading-model' ? 0 : dock.progress) : null
+  useEffect(() => dockProgress(onDock), [onDock])
 
   // the job progress stays in front, then the view, then "Studio"
   const base = `${viewText} · Cloudfree Studio`

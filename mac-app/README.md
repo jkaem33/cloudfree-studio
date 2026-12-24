@@ -14,6 +14,7 @@ There are two builds of it:
 - **⌘Q:** stops the server cleanly (SIGINT, like Ctrl+C), which unloads the chat model. If an image is rendering
   or jobs are waiting, it asks first. A Studio it did not start itself keeps running. `kill <pid>` (SIGTERM) quits
   the same way.
+- **Dock icon:** a bar shows the progress of the running image. The page reports only the number (`DockProgress.swift`, `web/src/lib/dock.ts`).
 - **⌘W:** only hides the window; clicking the Dock icon brings it back.
 - **If the server does not start:** a recovery screen instead of a bare error. It says what failed, shows the
   last 40 lines of `app.log` (selectable, scrollable) and offers **Try Again** (Return), **Open Log Folder**

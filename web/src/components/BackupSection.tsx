@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ArrowUp, ChevronRight, Folder, FolderCheck, X } from 'lucide-react'
-import { backupApi, type BackupFolders, type BackupKind, type BackupPlan, type BackupView } from '../api/backup'
+import { ChevronDown, ArrowUp, ChevronRight, Folder, FolderCheck, X } from 'lucide-react'
+import { backupApi, type BackupEvery, type BackupFolders, type BackupKind, type BackupPlan, type BackupView } from '../api/backup'
 import { formatDate, useT } from '../i18n'
 import { flush } from '../lib/persist'
 import { errorText } from '../state/studio'
 import { formatBytes } from '../lib/models'
+import { fullDate } from '../lib/format'
 import { Section } from './Settings'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useAnnounce, useToastHost } from './ui'
 import './backup.css'
@@ -23,7 +24,9 @@ export function BackupSection({ active }: { active: boolean }) {
   const [view, setView] = useState<BackupView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [picking, setPicking] = useState<BackupKind | null>(null)
+  const [picking, setPicking] = useState<BackupKind | 'auto' | null>(null)
+  /** Rhythm chosen before there is a folder: it counts once the folder is chosen. */
+  const [wanted, setWanted] = useState<BackupEvery>('day')
   const [plan, setPlan] = useState<{ folder: string; plan: BackupPlan } | null>(null)
   const [ask, setAsk] = useState<string | null>(null)
   const [restarting, setRestarting] = useState(false)
@@ -40,16 +43,19 @@ export function BackupSection({ active }: { active: boolean }) {
   }, [])
 
   const running = view?.running ?? null
+  const waits = !!view?.auto && view.auto.every !== 'off'
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
     void load(controller.signal)
-    const timer = running ? window.setInterval(() => void load(controller.signal), 700) : undefined
+    // the automatic one starts without a click: look now and then while the page is open
+    const every = running ? 700 : waits ? 15_000 : 0
+    const timer = every ? window.setInterval(() => void load(controller.signal), every) : undefined
     return () => {
       controller.abort()
       window.clearInterval(timer)
     }
-  }, [active, load, running?.kind, running?.path]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, load, running?.kind, running?.path, waits]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const last = view?.last ?? null
   const result = !last ? '' : !last.ok ? `${t(`backup.failed.${last.kind}`)}. ${last.detail ?? ''}`
@@ -107,6 +113,7 @@ export function BackupSection({ active }: { active: boolean }) {
     if (kind === 'create') await act(async () => setPlan({ folder: path, plan: await backupApi.plan(path) }))
     else if (kind === 'verify') await start('verify', path)
     else if (kind === 'restore') setAsk(path)
+    else if (kind === 'auto') await act(() => backupApi.auto({ every: wanted, path }))
   }
 
   const restart = () =>
@@ -148,6 +155,14 @@ export function BackupSection({ active }: { active: boolean }) {
   )
   const share = running && running.total > 0 ? Math.min(1, running.done / running.total) : 0
   const tight = plan?.plan.free != null && plan.plan.needed > plan.plan.free
+
+  const auto = view?.auto
+  const setEvery = (every: BackupEvery) => {
+    if (every !== 'off' && !auto?.path) {
+      setWanted(every)
+      setPicking('auto')
+    } else void act(() => backupApi.auto({ every }))
+  }
 
   return (
     <Section title={t('backup.title')}>
@@ -192,6 +207,100 @@ export function BackupSection({ active }: { active: boolean }) {
             </button>
           </div>
         </div>
+      )}
+      {auto && (
+        <>
+          <div className="set-row">
+            <div className="set-row__text">
+              <label className="set-row__label" htmlFor={`${id}-every`}>
+                {t('backup.auto.label')}
+              </label>
+              <p className="set-row__hint" id={`${id}-every-h`}>
+                {t('backup.auto.hint')}
+              </p>
+            </div>
+            <div className="set-row__control">
+              <span className="cs-select-wrap">
+                <select
+                  id={`${id}-every`}
+                  className="input cs-select set-select"
+                  aria-describedby={`${id}-every-h`}
+                  value={auto.every}
+                  disabled={busy || restarting}
+                  onChange={(e) => setEvery(e.target.value as BackupEvery)}
+                >
+                  {(['off', 'day', 'week'] as const).map((every) => (
+                    <option key={every} value={every}>
+                      {t(`backup.auto.every.${every}`)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="cs-select-wrap__chev" width={15} height={15} strokeWidth={1.75} aria-hidden />
+              </span>
+            </div>
+          </div>
+          {auto.every !== 'off' && (
+            <div className="bk-card">
+              <dl className="set-facts">
+                <div>
+                  <dt>{t('backup.create.where')}</dt>
+                  <dd className="bk__path">{auto.path}</dd>
+                </div>
+                <div>
+                  <dt>{t('backup.auto.last')}</dt>
+                  <dd>{auto.last ? fullDate(auto.last) : t('backup.auto.never')}</dd>
+                </div>
+                <div>
+                  <dt>{t('backup.auto.next')}</dt>
+                  <dd>
+                    {!auto.connected ? t('backup.auto.away')
+                      : auto.next && Date.parse(auto.next) > Date.now() ? t('backup.auto.from', { date: fullDate(auto.next) })
+                      : t('backup.auto.soon')}
+                  </dd>
+                </div>
+                <div>
+                  <dt>
+                    <label htmlFor={`${id}-keep`}>{t('backup.auto.keep')}</label>
+                  </dt>
+                  <dd>
+                    <span className="cs-select-wrap">
+                      <select
+                        id={`${id}-keep`}
+                        className="input cs-select"
+                        aria-describedby={`${id}-keep-h`}
+                        value={auto.keep}
+                        disabled={busy || restarting}
+                        onChange={(e) => void act(() => backupApi.auto({ every: auto.every, keep: Number(e.target.value) }))}
+                      >
+                        {auto.keep_choices.map((n) => (
+                          <option key={n} value={n}>
+                            {t('backup.auto.keepCount', { count: n })}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="cs-select-wrap__chev" width={15} height={15} strokeWidth={1.75} aria-hidden />
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <p className="bk__text" id={`${id}-keep-h`}>{t('backup.auto.keepHint')}</p>
+              {auto.error && <ErrorNote>{t('backup.auto.failed', { reason: auto.error })}</ErrorNote>}
+              <div className="bk-card__actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  disabled={busy || restarting}
+                  onClick={() => {
+                    setWanted(auto.every)
+                    setPicking('auto')
+                  }}
+                >
+                  {t('backup.create.elsewhere')}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
       <details className="bk-list">
         <summary>{t('backup.included.title')}</summary>
@@ -331,7 +440,7 @@ export function BackupSection({ active }: { active: boolean }) {
 }
 
 /** Choose a folder below home or on an external drive (names only, like in Knowledge). */
-function BackupPicker({ kind, onClose, onChoose }: { kind: BackupKind | null; onClose: () => void; onChoose: (path: string) => void }) {
+function BackupPicker({ kind, onClose, onChoose }: { kind: BackupKind | 'auto' | null; onClose: () => void; onChoose: (path: string) => void }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
@@ -341,7 +450,8 @@ function BackupPicker({ kind, onClose, onChoose }: { kind: BackupKind | null; on
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // the texts stay while the dialog closes
-  const [shown, setShown] = useState<BackupKind>('create')
+  const [shown, setShown] = useState<BackupKind | 'auto'>('create')
+  const makes = shown === 'create' || shown === 'auto'
   const open = kind !== null
   if (kind && kind !== shown) setShown(kind)
   useToastHost(ref, open)
@@ -376,9 +486,9 @@ function BackupPicker({ kind, onClose, onChoose }: { kind: BackupKind | null; on
     if (!open && dialog.open) dialog.close()
   }, [open, go]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const usable = !!listing && !loading && (shown === 'create' ? listing.writable : listing.backup)
+  const usable = !!listing && !loading && (makes ? listing.writable : listing.backup)
   const note = !listing ? '' : t(
-    shown === 'create' ? (listing.writable ? 'backup.picker.hereNew' : 'backup.picker.noWrite')
+    makes ? (listing.writable ? 'backup.picker.hereNew' : 'backup.picker.noWrite')
       : listing.backup ? 'backup.picker.found' : 'backup.picker.open')
 
   return (
@@ -463,7 +573,7 @@ function BackupPicker({ kind, onClose, onChoose }: { kind: BackupKind | null; on
             {t('common.action.cancel')}
           </button>
           <button type="button" className="btn btn--primary" disabled={!usable} onClick={() => here && onChoose(here)}>
-            {t(shown === 'create' ? 'backup.picker.choose' : 'backup.picker.use')}
+            {t(makes ? 'backup.picker.choose' : 'backup.picker.use')}
           </button>
         </div>
       </div>

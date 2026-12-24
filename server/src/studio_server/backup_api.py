@@ -7,6 +7,7 @@
 - `POST /api/backup/plan` `{path}`: size, free space and the name of a backup in this folder.
 - `POST /api/backup/create|verify|restore` `{path}`: start one of them; the state shows progress.
 - `POST /api/backup/cancel`: stop what runs, or give up a restore that waits for the restart.
+- `POST /api/backup/auto` `{every, path?, keep?}`: the automatic backup (backup_auto.py).
 - `POST /api/backup/restart`, `POST /api/backup/seen`: put it in place now; close the result.
 
 One at a time, in a thread, so Studio stays usable. In Enterprise the data must not leave the
@@ -27,7 +28,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import backup, enterprise, i18n, platform_support, update_check
+from . import backup, backup_auto, enterprise, i18n, platform_support, update_check
 from .i18n import msg
 from .knowledge import BROWSE_MAX, _hidden, _within
 from .storage import now_iso, read_json, write_json
@@ -90,6 +91,7 @@ class BackupService:
         self.last: dict[str, Any] | None = None
         self.task: asyncio.Task | None = None
         self.kept_control = backup.Control()
+        self.auto = backup_auto.AutoBackup(self)
 
     @property
     def running(self) -> bool:
@@ -109,6 +111,7 @@ class BackupService:
             "pending": {key: plan.get(key) for key in ("from", "created_at", "files")} if plan and not self.running else None,
             "restored": restored if isinstance(restored, dict) and not restored.get("seen") else None,
             "kept": [{"path": str(p), "name": p.name, "ready": backup.is_backup(p)} for p in backup.kept_folders(settings)],
+            "auto": self.auto.view(),
             "restart": "auto" if update_check.shell_kind() else "manual",
         }
 
@@ -128,7 +131,7 @@ class BackupService:
             allowed = not (folders._is_hidden_below(path, home) or folders._is_library(path) or folders._is_appdata(path))
         else:
             allowed = drive is not None and not folders._is_hidden_below(path, drive.resolve())
-        if not path.is_dir() or not allowed or _within(path, self.settings.home.resolve()):
+        if not path.is_dir() or not allowed or any(_within(path, own) for own in backup.own_folders(self.settings)):
             raise HTTPException(422, msg("backup.not_here"))
         return path
 
@@ -137,13 +140,13 @@ class BackupService:
         home = folders._root()
         path = self.resolve(raw) if raw else home
         drives = [d.resolve() for d in platform_support.external_drives()]
-        own = self.settings.home.resolve()
+        own = backup.own_folders(self.settings)
         found = []
         try:
             with os.scandir(path) as entries:
                 for entry in entries:
                     child = Path(entry.path)
-                    if (_hidden(entry.name) or not entry.is_dir(follow_symlinks=False) or _within(child, own)
+                    if (_hidden(entry.name) or not entry.is_dir(follow_symlinks=False) or any(_within(child, o) for o in own)
                             or folders._is_library(child) or folders._is_appdata(child)):
                         continue
                     found.append({"name": folders.label(child), "path": str(child), "backup": backup.is_backup(child)})
@@ -248,21 +251,28 @@ def register(app: FastAPI, studio: Any) -> None:
         allowed()
         target = await asyncio.to_thread(service.target, body.path)
         service.start("create", target, lambda control: backup.create(studio.settings, target, control))
-        return service.view()
+        return await asyncio.to_thread(service.view)
+
+    @app.post(PREFIX + "/auto")
+    async def auto(body: backup_auto.AutoIn):
+        allowed()
+        await asyncio.to_thread(service.auto.change, body)
+        service.auto.wake.set()
+        return await asyncio.to_thread(service.view)
 
     @app.post(PREFIX + "/verify", status_code=202)
     async def verify(body: PathIn):
         allowed()
         path = await asyncio.to_thread(service.resolve, body.path)
         service.start("verify", path, lambda control: len(backup.verify(path, control)[1]))
-        return service.view()
+        return await asyncio.to_thread(service.view)
 
     @app.post(PREFIX + "/restore", status_code=202)
     async def restore(body: PathIn):
         allowed()
         path = await asyncio.to_thread(service.resolve, body.path)
         service.start("restore", path, lambda control: backup.stage_restore(studio.settings, path, control)["files"])
-        return service.view()
+        return await asyncio.to_thread(service.view)
 
     @app.post(PREFIX + "/cancel")
     async def cancel():
@@ -271,7 +281,7 @@ def register(app: FastAPI, studio: Any) -> None:
             await asyncio.gather(service.task, return_exceptions=True)
         else:
             await asyncio.to_thread(backup.discard_pending, studio.settings)
-        return service.view()
+        return await asyncio.to_thread(service.view)
 
     @app.post(PREFIX + "/seen")
     async def seen():
@@ -280,7 +290,7 @@ def register(app: FastAPI, studio: Any) -> None:
         if isinstance(note, dict):
             write_json(path, {**note, "seen": True})
         service.last = None
-        return service.view()
+        return await asyncio.to_thread(service.view)
 
     @app.post(PREFIX + "/restart", status_code=202)
     async def restart():

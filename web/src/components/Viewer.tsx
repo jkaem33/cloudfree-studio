@@ -1,4 +1,5 @@
 import { LayerEditor } from './LayerEditor'
+import { revealTile } from '../lib/revealTile'
 import { keepPage } from '../lib/history'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Grid2x2, ImageOff, Info, MessageSquare, PencilLine, ScanSearch, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
@@ -154,18 +155,20 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     return () => {
       if (d?.open) d.close()
       const id = shownIdRef.current
-      const found = id ? document.querySelector<HTMLElement>(`.feed [data-image-id="${CSS.escape(id)}"]`) : null
-      // only a visible feed (opened from a storyboard or the chat, the gallery pane is hidden)
-      const tile = found && found.getClientRects().length > 0 ? found : null
-      const target = tile ?? (prev?.isConnected ? prev : null)
-      tile?.scrollIntoView({ block: 'nearest' })
-      requestAnimationFrame(() => {
+      if (id) revealTile(id)
+      const find = () => id ? document.querySelector<HTMLElement>(`.feed [data-image-id="${CSS.escape(id)}"]`) : null
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const found = find()
+        // only a visible feed (opened from a storyboard or the chat, the gallery pane is hidden)
+        const tile = found && found.getClientRects().length > 0 ? found : null
+        const target = tile ?? (prev?.isConnected ? prev : null)
+        tile?.scrollIntoView({ block: 'nearest' })
         // something else took focus meanwhile ("Use prompt" focuses the prompt): leave it.
         // The opener itself does not count: closing a modal <dialog> hands focus back to it.
         const now = document.activeElement
         if (now && now !== document.body && now !== prev) return
         target?.focus({ preventScroll: true })
-      })
+      }))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

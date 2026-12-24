@@ -71,6 +71,7 @@ export const shell: Shape<typeof en> = {
     chatsNotLoaded: 'Chats nicht geladen.',
     retry: 'Erneut',
     emptyProject: 'Noch keine Chats in „{name}“. Ein neuer Chat gehört automatisch dazu, und das Chatmodell kennt den Projektkontext.',
+    more: 'Weitere Chats anzeigen',
     empty: 'Noch keine Chats. Deine Unterhaltungen erscheinen hier.',
     pinned: 'Angeheftet',
     renameFailed: 'Umbenennen fehlgeschlagen: {error}',

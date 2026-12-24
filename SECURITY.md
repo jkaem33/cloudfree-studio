@@ -62,7 +62,7 @@ In Offline and Enterprise the local API does not exist.
 ## What stays on disk
 
 - **Everything is readable for your account.** In Standard and Offline, chats, images, audio and settings are normal files in the data folder. FileVault or BitLocker protects them when the computer is off.
-- **Backups are not encrypted.** They contain your chats and pictures. Keep them on a drive you trust, and restore only backups that are yours. The checksums inside find damage, not forgery. After a restore, all schedules are paused.
+- **Backups are not encrypted**, the automatic ones neither. They contain your chats and pictures. Keep them on a drive you trust, and restore only backups that are yours. The checksums inside find damage, not forgery. After a restore, all schedules are paused.
 - **Interrupted videos:** if you switch on "Save intermediate frames", finished frames stay in `data/render-cache-v1` until the finished film was delivered; after a stop or an error they remain, so that you can go on. Remove them in the workspace if you give the computer away. Without this option, Studio removes a job's working files after the job, or at the next start if it crashed.
 - **Workspace:** workflows, notes, saved prompts and tools are in the data folder and also in the storage of your browser. Workflow recovery also keeps the input and intermediate texts there, if you switch it on.
 - **Project files** you save from the workspace contain the original pictures, audio and video. Look at them before you share them.

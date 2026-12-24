@@ -105,6 +105,8 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "models_drive": ("models-drive.json", "models-drive.json"),
     # Result of the last restore, shown until the person closes it (backup.py)
     "restored": ("wiederherstellung.json", "restore.json"),
+    # Automatic backup: folder, rhythm and how the last ones went (backup_auto.py)
+    "backup_auto": ("sicherung.json", "backup-auto.json"),
 }
 # Files and folders inside media/ (medien/)
 MEDIA_NAMES: dict[str, tuple[str, str]] = {

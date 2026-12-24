@@ -45,6 +45,15 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
 
+  # Playwright and axe for the browser check (scripts/ci/browser_check.py)
+  - package-ecosystem: "npm"
+    directory: "/web/tools/browser"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 2
+    labels: ["dependencies"]
+
   # Desktop app for Windows and Linux (Tauri 2). Cargo.toml pins every crate exactly ("=x.y.z",
   # checked in desktop.yml); Dependabot raises the pin together with Cargo.lock.
   - package-ecosystem: "cargo"

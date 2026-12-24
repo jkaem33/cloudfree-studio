@@ -1,6 +1,6 @@
 [project]
 name = "studio-server"
-version = "3.1.0"
+version = "3.2.0"
 description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and image generation (Draw Things or stable-diffusion.cpp)"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
@@ -47,7 +47,8 @@ required-version = ">=0.13"
 # torch only comes in through mlx-whisper and is not needed (lab 2026-12-16: Whisper,
 # embedding, mlx-lm and mlx-vlm run without it). With torch, even `import mlx_lm` loads it via
 # transformers (~0.5 s and ~170 MB per process start); the venv shrinks from 1.6 to ~1 GB.
-exclude-dependencies = ["torch"]
+# datasets (with pandas and pyarrow, about 170 MB) is used by mlx-lm and mlx-vlm only for training, which Studio does not do.
+exclude-dependencies = ["torch", "datasets"]
 
 [dependency-groups]
 dev = [

@@ -9,27 +9,64 @@
  */
 export function orphanBreak(bases: number[], gap: number, width: number): number | null {
   if (!(width > 0) || bases.length < 4) return null
-  const lines: number[][] = []
-  let line: number[] = []
-  let used = 0
-  bases.forEach((b, i) => {
-    const need = line.length ? used + gap + b : b
-    // half a pixel of slack: the browser rounds the computed flex-basis
-    if (line.length && need > width + 0.5) {
-      lines.push(line)
-      line = [i]
-      used = b
-    } else {
-      line.push(i)
-      used = need
-    }
-  })
-  if (line.length) lines.push(line)
+  const lines = breakLines(bases, gap, width)
   if (lines.length < 2) return null
   const last = lines[lines.length - 1]
   const prev = lines[lines.length - 2]
-  if (last.length !== 1 || prev.length < 3) return null
-  const moved = prev[prev.length - 1]
-  if (bases[moved] + gap + bases[last[0]] > width) return null
+  if (last.end - last.start !== 1 || prev.end - prev.start < 3) return null
+  const moved = prev.end - 1
+  if (bases[moved] + gap + bases[last.start] > width) return null
   return moved
+}
+
+export interface Line {
+  /** Items start … end - 1. */
+  start: number
+  end: number
+}
+
+function breakLines(bases: number[], gap: number, width: number, breakAt: number | null = null): Line[] {
+  const lines: Line[] = []
+  let start = 0
+  let used = 0
+  bases.forEach((b, i) => {
+    const need = i > start ? used + gap + b : b
+    // half a pixel of slack: the browser rounds the computed flex-basis
+    if (i > start && (i === breakAt || need > width + 0.5)) {
+      lines.push({ start, end: i })
+      start = i
+      used = b
+    } else used = need
+  })
+  if (bases.length) lines.push({ start, end: bases.length })
+  return lines
+}
+
+export interface GridRow extends Line {
+  top: number
+  /** With the gap below the row. */
+  height: number
+}
+
+/**
+ * Every row of a day with its place and height, computed like the browser does it for
+ * `.feed__grid`: tiles grow by 100 × their aspect ratio, and the empty `::after` takes nearly
+ * all that is left of the last row. So rows far away need no tiles, only their height.
+ */
+export function gridRows(ratios: number[], basis: number, gap: number, width: number): { rows: GridRow[]; breakAt: number | null } {
+  const bases = ratios.map((r) => r * basis)
+  const breakAt = orphanBreak(bases, gap, width)
+  let top = 0
+  const rows = breakLines(bases, gap, width, breakAt).map((line, i, all): GridRow => {
+    const sum = ratios.slice(line.start, line.end).reduce((a, r) => a + r, 0)
+    const gaps = (line.end - line.start - 1) * gap
+    const free = width - gaps - sum * basis
+    // the ::after sits in the last row if its gap still fits, else in an empty line of its own
+    const after = i === all.length - 1 && free - gap >= -0.5
+    const unit = after ? basis + ((free - gap) * 100) / (sum * 100 + 10000) : (width - gaps) / sum
+    const row = { ...line, top, height: unit + gap }
+    top += row.height
+    return row
+  })
+  return { rows, breakAt }
 }

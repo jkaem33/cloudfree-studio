@@ -319,6 +319,8 @@ export interface Status {
   /** Optional: total number of images in the gallery. */
   images_total?: number
   /** Images in the trash that its deadline deletes next (announced a day ahead), else null. */
+  /** The automatic backup is more than two rhythms late. */
+  backup_overdue?: boolean
   trash_due?: { count: number; at: string; days: number } | null
   /** Model manager: active chat model, downloads, first-run setup. Optional for older servers. */
   models?: ModelsStatus

@@ -156,6 +156,9 @@ export function ModeSwitch({
   )
 }
 
+/** Rows of the chat list drawn at once. */
+const CHATS_STEP = 200
+
 function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) {
   const toast = useToast()
   const tr = useT()
@@ -185,17 +188,44 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       items: visible.filter((c) => !c.pinned && chatGroupId(c.updated_at) === id).sort(byDate),
     })),
   ].filter((g) => g.items.length > 0)
+  // thousands of chats: draw the first ones, and more when the end of the list comes near
+  const [drawn, setDrawn] = useState(CHATS_STEP)
+  const more = useRef<HTMLButtonElement>(null)
+  // the open chat and the one the focus goes back to (unpinned, it may have moved far down) are always drawn
+  const [wanted, setWanted] = useState<string | null>(null)
+  const order = groups.flatMap((g) => g.items)
+  const limit = Math.max(drawn, ...[chats.activeId, wanted].map((id) => order.findIndex((c) => c.id === id) + 1))
+  let left = limit
+  const drawnGroups = groups
+    .map((g) => {
+      const items = g.items.slice(0, left)
+      left -= items.length
+      return { ...g, items }
+    })
+    .filter((g) => g.items.length > 0)
+  const hasMore = visible.length > limit
+  useEffect(() => {
+    const el = more.current
+    if (!hasMore || !el || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((entries) => {
+      if (entries.at(-1)!.isIntersecting) setDrawn(limit + CHATS_STEP)
+    }, { root: el.closest('.sidebar__list'), rootMargin: '800px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasMore, limit])
   const listLabel = chats.chatsLoaded && visible.length === 0 ? 'chats-label' : undefined
   const showSearch = chats.chatsLoaded && chats.chats.length > 0
 
   // after a menu action the menu item is gone: focus goes back to the chat's row (⋯ or the link),
   // or to "New chat" when the row is gone too
-  const focusChat = (id: string | null, part: 'link' | 'more' = 'more') =>
+  const focusChat = (id: string | null, part: 'link' | 'more' = 'more') => {
+    setWanted(id)
     requestAnimationFrame(() => {
       const row = id ? document.querySelector(`.chat-item [href="/chat/${CSS.escape(encodeURIComponent(id))}"]`)?.closest('.chat-item') : null
       const el = row?.querySelector<HTMLElement>(part === 'link' ? '.chat-item__main' : '.chat-item__more')
       ;(el ?? document.querySelector<HTMLElement>('.new-chat'))?.focus()
     })
+  }
   /** The chat that takes the place of a deleted one: the next in the list, else the one before. */
   const neighbour = (id: string) => {
     const order = groups.flatMap((g) => g.items)
@@ -254,7 +284,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
             </p>
           )}
           <BrokenChats />
-          {groups.map((g) => (
+          {drawnGroups.map((g) => (
             <section key={g.id} className="chat-group" aria-label={g.label}>
               <h3 className="chat-group__label">{g.label}</h3>
               <div role="list">
@@ -342,6 +372,11 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
               </div>
             </section>
           ))}
+          {hasMore && (
+            <button type="button" ref={more} className="link-btn chat-more" onClick={() => setDrawn(limit + CHATS_STEP)}>
+              {tr('shell.sidebar.more')}
+            </button>
+          )}
         </div>
       )}
 

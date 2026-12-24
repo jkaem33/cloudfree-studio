@@ -4,6 +4,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.2.0] – 2026-12-24
+
+### Added
+- **Automatic backup:** Settings › Backup makes a backup by itself every day or every week, when Studio is idle. It is off until you choose a folder. Files that did not change take no extra space, except on exFAT drives. After a successful backup, automatic backups beyond the number you keep are deleted for good; backups you made yourself stay. Not in Enterprise.
+- **Mac app:** the Dock icon shows the progress of the running image.
+- CI opens the real pages in Chromium, Firefox and WebKit: errors, accessibility, sideways scrolling, gallery rows and focus.
+
+### Changed
+- **Gallery with thousands of images:** only the rows near the visible part are drawn. With 5,000 loaded images, 95 % of the frames while scrolling in WebKit, the engine of the Mac app, now take at most 18 ms (MacBook Air M5). Before, one in twenty took more than 480 ms, with a third of these images loaded.
+- **Chat list:** 200 chats are drawn first, more when the end comes near. Opening a chat with 1,000 in the list takes about a third less time.
+- **Smaller on a Mac:** pandas, pyarrow and datasets are gone, about 170 MB on the disk. mlx-lm needs them only for training.
+
 ## [3.1.0] – 2026-12-24
 
 ### Added

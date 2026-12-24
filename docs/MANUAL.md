@@ -386,6 +386,7 @@ Studio never looks for updates by itself. How to update each kind of installatio
 Settings › **Backup**. You can keep working meanwhile.
 
 - **Back up …** copies your content into a new folder, best on another drive, and compares the copy.
+- **Automatic backup** makes the same backup by itself, every day or every week, when Studio is idle. It is off until you choose a folder. Studio has to be open. If the drive is not connected, the backup follows later. Files that did not change take no extra space, except on exFAT drives. Older automatic backups are deleted for good after a new one succeeded; you choose how many stay. Backups you made yourself are never deleted, and neither is an automatic one that you renamed.
 - **Check …** reads a backup again and finds missing or changed files.
 - **Restore …** checks the backup first and puts it in place at the next start. Your present content moves to a folder named `before-restore-<time>`; **Go back to this** brings it back. The Trash and the lists of your community models and own style files stay. Schedules are paused afterwards.
 

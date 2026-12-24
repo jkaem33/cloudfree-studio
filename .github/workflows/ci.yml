@@ -160,15 +160,55 @@ jobs:
       - run: npm ci --no-fund --no-audit --prefix tools/eslint
       # Dependency advisories: moderate or higher fail unless accepted with a reason and an expiry
       # date in .github/scripts/npm_audit.py (an expired acceptance fails too). Asks the npm registry.
-      - name: npm audit gate (unit tests of the gate, then web and web/tools/eslint)
+      - name: npm audit gate (unit tests of the gate, then web, web/tools/eslint and web/tools/browser)
         run: |
           python3 -m unittest discover -s ../.github/scripts -p 'test_*.py'
           python3 ../.github/scripts/npm_audit.py --dir .
           python3 ../.github/scripts/npm_audit.py --dir tools/eslint
+          python3 ../.github/scripts/npm_audit.py --dir tools/browser
       - run: npx tsc -b --noEmit
       - run: npm run lint
       - run: npx vitest run
       - run: npm run build
+
+  browsers:
+    # The built interface on the real server with made-up chats and pictures, in three browser engines.
+    # WebKit is the engine of the Mac app and of the Linux app, Chromium that of the Windows app.
+    name: Browser (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            web/tools/browser/package-lock.json
+      - run: npm ci --no-fund --no-audit && npm run build
+        working-directory: web
+      - run: npm ci --no-fund --no-audit && npx playwright install --with-deps ${{ matrix.browser }}
+        working-directory: web/tools/browser
+      - run: uv sync --frozen
+        working-directory: server
+      - run: uv run python ../scripts/ci/browser_check.py --home "$RUNNER_TEMP/browser-home" --pictures "$RUNNER_TEMP/pictures" --browsers ${{ matrix.browser }}
+        working-directory: server
+      - name: Pictures of the failures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-${{ matrix.browser }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
 
   mac-app:
     name: Mac app (swiftc)
