@@ -15,9 +15,17 @@ name: Release
 # same tag again uses the same ones. ci.yml tests the interface with Node.js 22 as well.
 # If a job fails because of the runner (not the code), use "Re-run failed jobs" on the same run.
 # Never publish by hand while this workflow is red. See docs/RELEASING.md.
+#
+# Rehearsal: "Run workflow" with the version to come runs steps 1 to 4 and publishes nothing. The Mac app is then
+# an artifact of that run, so a person can start the finished file on a Mac before the tag is pushed.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Rehearsal without publishing: the coming tag (vX.Y.Z)"
+        required: true
 
 concurrency:
   group: release-${{ github.ref }}
@@ -37,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: check
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: python3 scripts/release_check.py "$TAG" --github-output "$GITHUB_OUTPUT"
 
   checks:
@@ -138,6 +146,7 @@ jobs:
   publish:
     name: Publish the release
     needs: [versions, gate]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

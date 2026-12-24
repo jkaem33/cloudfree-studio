@@ -20,7 +20,8 @@ enum ModeDialog {
     private static func authenticate() -> Never {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { exit(3) }
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: Text.verifyIdentity) { ok, _ in
+        // `@Sendable`: the answer comes on another queue (see NotificationBridge.authorizationStatus)
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: Text.verifyIdentity) { @Sendable ok, _ in
             exit(ok ? 0 : 2)
         }
         RunLoop.main.run()

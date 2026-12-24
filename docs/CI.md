@@ -59,7 +59,7 @@ The build first stages the portable server (`scripts/portable.py --smoke`), so t
 
 ## release.yml – "Release"
 
-Trigger: pushing a tag `v*`. It is the only way to publish a release; see [RELEASING.md](RELEASING.md) for the steps. Jobs: `versions` (tag matches every version, changelog and notes exist), `checks` (all of `ci.yml` on the tagged commit), `desktop` (all of `desktop.yml`), `mac-app` (release zip, started once in Standard and once in Offline), `gate` (every job succeeded; failed, cancelled or skipped stops the release), `publish` (collects the files, writes `SHA256SUMS.txt`, creates a draft, uploads, verifies the uploaded files against the checksums, publishes).
+Trigger: pushing a tag `v*`. It is the only way to publish a release. **Run workflow** with the coming tag is a rehearsal: everything except `publish`; see [RELEASING.md](RELEASING.md) for the steps. Jobs: `versions` (tag matches every version, changelog and notes exist), `checks` (all of `ci.yml` on the tagged commit), `desktop` (all of `desktop.yml`), `mac-app` (release zip, started once in Standard and once in Offline), `gate` (every job succeeded; failed, cancelled or skipped stops the release), `publish` (collects the files, writes `SHA256SUMS.txt`, creates a draft, uploads, verifies the uploaded files against the checksums, publishes).
 
 ## Re-running
 

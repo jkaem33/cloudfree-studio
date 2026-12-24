@@ -4,6 +4,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.0.1] – 2026-12-24
+
+### Fixed
+- **Mac app from the release page:** 3.0.0 could end right after the start, when the page asked macOS whether notifications are allowed. Seen on macOS 27. The callback for Touch ID had the same weakness and is corrected too.
+
+### Changed
+- The start test of the release now watches the Mac app for 20 seconds after its server answers. The one for 3.0.0 stopped earlier and missed the error.
+- Updated packages: FastAPI 0.168.3, pypdf 7.4.1, Lucide 1.94.0.
+
 ## [3.0.0] – 2026-12-23
 
 A workspace for texts, pictures, video, sound and workflows, security modes in the packaged apps, a backup inside the app, and models from Hugging Face. New models are optional; none is downloaded by itself. The packages were tested on a MacBook Air M5 with 32 GB and in GitHub Actions; [docs/HARDWARE.md](docs/HARDWARE.md) says what was not tried on real hardware.
@@ -193,7 +202,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.2.0
 [2.1.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.1.0
