@@ -45,23 +45,25 @@ async function open(browser, look, where) {
   return { context, page }
 }
 
-const TESTS = {
-  /** Rows out of sight are only space: the height must stay the same, and no gap may show. */
-  async image(page, where) {
+/** Rows out of sight are only space: the height must stay the same, and no gap may show. */
+async function rows(page, where) {
     const found = await page.evaluate(async () => {
       const feed = document.querySelector('.feed-scroll')
       const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-      for (let i = 0; i < 8; i++) {
-        feed.scrollTop = feed.scrollHeight
+      const pages = () => document.querySelectorAll('.feed__grid').length
+      // load until enough is there and nothing more arrives, however slow the computer is
+      for (let i = 0, still = 0; i < 60 && still < 5; i++) {
+        const before = pages()
+        if (feed.scrollHeight < 20000) feed.scrollTop = feed.scrollHeight
+        else feed.scrollTop = 0
         await wait(200)
+        still = feed.scrollTop === 0 && pages() === before ? still + 1 : 0
       }
-      feed.scrollTop = 0
-      await wait(300)
       const height = feed.scrollHeight
       const out = { height, drift: 0, gaps: 0, tiles: 0 }
       for (let i = 0; i <= 20; i++) {
         feed.scrollTop = ((height - feed.clientHeight - 1500) * i) / 20
-        await wait(60)
+        await wait(200)
         out.drift = Math.max(out.drift, Math.abs(feed.scrollHeight - height))
         out.tiles = Math.max(out.tiles, document.querySelectorAll('.feed [data-image-id]').length)
         const view = feed.getBoundingClientRect()
@@ -74,10 +76,22 @@ const TESTS = {
       await wait(200)
       return out
     })
-    if ((await page.locator('.feed .tile--failed').count()) !== 1) say(where, 'the failed job has no tile')
     if (found.height < 5000) say(where, `the gallery did not load more images (${found.height} px)`)
     if (found.drift > 2 || found.gaps) say(where, `gallery rows: ${JSON.stringify(found)}`)
     if (found.tiles > 200) say(where, `${found.tiles} tiles in the page at once`)
+}
+
+const TESTS = {
+  async image(page, where) {
+    const { width, height } = page.viewportSize()
+    // a few widths: a line of tiles can miss the edge by a fraction of a pixel at one of them only
+    for (const less of [0, 15, 7]) {
+      await page.setViewportSize({ width: width - less, height })
+      await page.waitForTimeout(300)
+      await rows(page, `${where} ${width - less}px`)
+    }
+    if ((await page.locator('.feed .tile--failed').count()) !== 1) say(where, 'the failed job has no tile')
+
     // the viewer gives the focus to the picture shown last, although its row was not drawn
     await page.locator('.feed [data-image-id]').first().click()
     await page.waitForTimeout(500)

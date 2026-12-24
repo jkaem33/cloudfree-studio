@@ -19,6 +19,12 @@ export function orphanBreak(bases: number[], gap: number, width: number): number
   return moved
 }
 
+/**
+ * Browsers round a flex-basis to 1/60 or 1/64 px, so a line may look a few hundredths too wide and still
+ * fit. Not more: bases are often thirds of a pixel, and a line 0.33 px too wide does break.
+ */
+const SLACK = 0.05
+
 export interface Line {
   /** Items start … end - 1. */
   start: number
@@ -31,8 +37,7 @@ function breakLines(bases: number[], gap: number, width: number, breakAt: number
   let used = 0
   bases.forEach((b, i) => {
     const need = i > start ? used + gap + b : b
-    // half a pixel of slack: the browser rounds the computed flex-basis
-    if (i > start && (i === breakAt || need > width + 0.5)) {
+    if (i > start && (i === breakAt || need > width + SLACK)) {
       lines.push({ start, end: i })
       start = i
       used = b
@@ -62,7 +67,7 @@ export function gridRows(ratios: number[], basis: number, gap: number, width: nu
     const gaps = (line.end - line.start - 1) * gap
     const free = width - gaps - sum * basis
     // the ::after sits in the last row if its gap still fits, else in an empty line of its own
-    const after = i === all.length - 1 && free - gap >= -0.5
+    const after = i === all.length - 1 && free - gap >= -SLACK
     const unit = after ? basis + ((free - gap) * 100) / (sum * 100 + 10000) : (width - gaps) / sum
     const row = { ...line, top, height: unit + gap }
     top += row.height

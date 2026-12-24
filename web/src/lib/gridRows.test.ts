@@ -57,4 +57,11 @@ describe('gridRows', () => {
     expect(gridRows([4], 200, 10, 400).rows[0].height).toBeCloseTo(110)
     expect(gridRows([], 200, 10, 400).rows).toEqual([])
   })
+
+  it('breaks a line that is a third of a pixel too wide, like the browser', () => {
+    // 333.33 + 200 + 3 × 120 and four gaps of 12 are 941.33 px
+    const line = [5 / 3, 1, 0.6, 0.6, 0.6]
+    expect(gridRows([...line, 1, 1], 200, 12, 941).rows[0].end).toBe(4)
+    expect(gridRows([...line, 1, 1], 200, 12, 941.32).rows[0].end).toBe(5)
+  })
 })
