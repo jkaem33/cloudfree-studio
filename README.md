@@ -28,9 +28,7 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<p align="center">
-  <a href="docs/assets/trailer.mp4"><img src="docs/assets/trailer.webp" width="840" alt="Watch the launch trailer (45 seconds): a black panther in dark water with golden eyes, the Cloudfree Studio logo and a play button."></a>
-</p>
+https://github.com/user-attachments/assets/b925e0d4-d6bb-49f1-aa9e-b46aeed9b882
 
 <p align="center"><sub>Launch trailer: 45 seconds, with music, in German. It shows the screens of version 3.0 in a 3D scene. The answers and the picture were made on a Mac by Qwen3.5 and Qwen Image 2.1 Turbo; the waiting time for the picture is cut.</sub></p>
 

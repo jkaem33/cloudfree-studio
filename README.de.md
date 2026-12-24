@@ -28,9 +28,7 @@
   <a href="CHANGELOG.md">Änderungen</a>
 </p>
 
-<p align="center">
-  <a href="docs/assets/trailer.mp4"><img src="docs/assets/trailer.webp" width="840" alt="Launch-Trailer ansehen (45 Sekunden): ein schwarzer Panther mit goldenen Augen in dunklem Wasser, das Logo von Cloudfree Studio und ein Abspielknopf."></a>
-</p>
+https://github.com/user-attachments/assets/b925e0d4-d6bb-49f1-aa9e-b46aeed9b882
 
 <p align="center"><sub>Launch-Trailer: 45 Sekunden, mit Musik. Er zeigt die Oberfläche von Version 3.0 in einer 3D-Szene. Antworten und Bild haben Qwen3.5 und Qwen Image 2.1 Turbo auf einem Mac erzeugt; die Wartezeit auf das Bild ist herausgeschnitten.</sub></p>
 
