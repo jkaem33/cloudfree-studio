@@ -11,7 +11,8 @@ export const work: Shape<typeof en> = {
     chars: { one: '{count} Zeichen', other: '{count} Zeichen' },
   },
   area: {
-    more: 'Mehr im Arbeitsbereich',
+    more: 'Was möchtest du tun?',
+    steps: 'Text in Schritten bearbeiten',
     workflowTab: 'Verbinde Schritte, starte sie nach Zeitplan, ändere mehrere Dateien oder gib dem Agenten ein Ziel.',
     soundTab: 'Lass Texte vorlesen, mach aus Aufnahmen Text, komponiere Musik und Lieder.',
     visualTab: 'Erzeuge Bilder und Clips, verändere eigene und kombiniere Ebenen im Bildeditor.',

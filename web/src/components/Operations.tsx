@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BatteryCharging, BatteryLow, BatteryMedium, Check, CircleAlert, Copy, Download, Gauge, Plug, RotateCw, X } from 'lucide-react'
 import { api, exportUrl } from '../api/client'
-import type { BetriebStatus, Diagnose, RenderMetric } from '../api/types'
+import type { BetriebStatus, Diagnose, RenderMetric, Status } from '../api/types'
 import { useStudio } from '../state/studio'
 import { approx, hourStyle, parseDate } from '../lib/format'
 import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToastHost } from './ui'
@@ -73,6 +73,9 @@ function summary(b: BetriebStatus | undefined, noDrive = false): { label: string
   return { label: parts(t('shell.ops.title')), tone: 'ok' }
 }
 
+/** Nothing holds the queue and nothing is broken. */
+export const operationsQuiet = (status: Status | null | undefined) => summary(status?.betrieb, !!status?.models?.drive_missing).tone === 'ok'
+
 function PowerIcon({ b, tone }: { b: BetriebStatus | undefined; tone: Tone }) {
   const props = { className: 'engine-row__icon', width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
   // a warning that is not about power (disk, broken chat, memory) gets the alert glyph
@@ -100,7 +103,7 @@ export function BetriebRow() {
   const plain = tr('shell.ops.title')
   const { label, tone } = connection === 'offline' ? { label: plain, tone: 'idle' as Tone } : summary(b, !!status?.models?.drive_missing)
   return (
-    <div className="engine">
+    <div className="engine" data-quiet={tone !== 'warn' || undefined}>
       <button
         type="button"
         className={cx('engine-row', tone === 'warn' && 'is-warn')}

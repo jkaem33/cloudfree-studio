@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
-import type { EngineEstimate, EngineStatus } from '../api/types'
+import type { EngineEstimate, EngineStatus, Status } from '../api/types'
 import { useStudio } from '../state/studio'
 import { approx, engineName, engineProblem } from '../lib/format'
 import { ENGINE_SETTINGS_EVENT, cx, usePresence } from './ui'
@@ -54,6 +54,11 @@ function TimeRow({ name, est }: { name: string; est: EngineEstimate | null }) {
  * Sidebar footer: the image engine and its state. Opens upward from the footer into a
  * read-only status card (readiness, version, learned time for one image).
  */
+export function engineTone(status: Status | null | undefined, connection: string) {
+  if (connection === 'offline') return 'err'
+  return !status?.engine ? 'idle' : status.engine.ready ? 'ok' : 'warn'
+}
+
 export function EngineSettings() {
   const { status, connection } = useStudio()
   const tr = useT()
@@ -65,7 +70,7 @@ export function EngineSettings() {
 
   const engine = status?.engine
   const label = engineName(engine)
-  const tone = connection === 'offline' ? 'err' : !engine ? 'idle' : engine.ready ? 'ok' : 'warn'
+  const tone = engineTone(status, connection)
   // the state in words, not only as the dot's colour
   const stateText = tone === 'err' ? tr('shell.engine.unreachable') : tone === 'warn' ? tr('shell.engine.notReady') : ''
 
@@ -109,7 +114,7 @@ export function EngineSettings() {
   const missing = engine && !engine.ready ? engine.models_missing : []
 
   return (
-    <div className="engine" ref={wrap}>
+    <div className="engine" data-quiet={tone === 'ok' || tone === 'idle' || undefined} ref={wrap}>
       <button
         type="button"
         className={cx('engine-row', tone === 'err' && 'is-err')}

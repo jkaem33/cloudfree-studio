@@ -10,7 +10,8 @@ export const work = {
   },
   /** What the other areas are for, on the overview. The names are those of the tabs. */
   area: {
-    more: 'More in the workspace',
+    more: 'What would you like to do?',
+    steps: 'Work on a text in steps',
     workflowTab: 'Connect steps, run them on a schedule, change several files or give the agent a goal.',
     soundTab: 'Have a text read aloud, turn recordings into text, compose music and songs.',
     visualTab: 'Make pictures and clips, change your own and combine layers in the image editor.',

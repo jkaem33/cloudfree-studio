@@ -273,7 +273,8 @@ export const models: Shape<typeof en> = {
     textTab: "Texte und Code",
     compareHint: "Vergleiche zwei Texte, Dokumente oder Fassungen. Hinzugefügte, entfernte und geänderte Zeilen tragen ein Zeichen und ein Wort. Mit den Knöpfen springst du von Unterschied zu Unterschied.",
     codeHint: "Der Codebereich hält mehrere Dateien offen, mit Zeilennummern und Farben. Das Modell schlägt Änderungen nur vor. Eine Datei ändert sich erst, wenn du annimmst, und nur „Datei speichern“ schreibt sie auf die Festplatte.",
-    split: "Spalten",
+    split: "Breite der Spalten",
+    splitHint: "Ziehen ändert die Breite, Doppelklick macht beide Spalten gleich breit",
     agentNotes: "Agentennotizen auf diesem Gerät",
     shareNotes: "Notizen für den Agenten freigeben",
     toSpeech: "Als Sprechtext übernehmen",
@@ -563,6 +564,10 @@ export const models: Shape<typeof en> = {
     "audioLimit": "Maximal 100 MB und 30 Minuten."
 },
   library: {
+    filters: 'Filter',
+    filtersOn: { one: '{count} Filter aktiv', other: '{count} Filter aktiv' },
+    filtersClear: 'Filter zurücksetzen',
+    set: { one: 'Für diesen Computer ausgesucht: 1 Modell, {size}.', other: 'Für diesen Computer ausgesucht: {count} Modelle, zusammen {size}.' },
     autoRead: 'Neue Antworten automatisch lokal vorlesen',
     width: 'Breite der Seitenleiste',
     showAll: { one: '{count} anzeigen', other: 'Alle {count} anzeigen' },
@@ -724,6 +729,8 @@ export const models: Shape<typeof en> = {
     retired: 'Wird nicht mehr genutzt',
   },
   meta: {
+    memoryNeed: 'braucht etwa {need} von {total} Speicher',
+    graphicsNeed: 'braucht etwa {need} von {total} Grafikspeicher',
     license: 'Lizenz: {name}',
     licenseOpens: '{name} (öffnet sich im Browser)',
     licenseAccepted: 'Lizenz angenommen',

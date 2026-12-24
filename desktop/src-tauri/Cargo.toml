@@ -1,6 +1,6 @@
 [package]
 name = "cloudfree-studio"
-version = "3.0.2"
+version = "3.1.0"
 description = "Cloudfree Studio desktop shell for Windows and Linux"
 authors = ["Cloudfree Studio contributors"]
 license = "Apache-2.0"

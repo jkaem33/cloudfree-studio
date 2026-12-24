@@ -13,6 +13,7 @@ export const look: Shape<typeof en> = {
   settings: {
     none: 'Keine Einstellung passt zu „{query}“.',
     clear: 'Suche leeren',
+    nav: 'Abschnitte der Einstellungen',
     noUpdates: 'Studio sucht nur im Standardmodus nach Updates.',
   },
   models: {

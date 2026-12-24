@@ -273,7 +273,8 @@ export const models = {
     textTab: "Texts and code",
     compareHint: "Compare two texts, documents or versions. Added, removed and changed lines carry a sign and a word. The buttons go from one difference to the next.",
     codeHint: "The code area keeps several files open, with line numbers and colors. The model only proposes changes. Each file changes after you accept it, and only Save file writes it to the disk.",
-    split: "Columns",
+    split: "Column width",
+    splitHint: "Drag to change the width, double-click to make both columns equal",
     agentNotes: "Agent notes on this device",
     shareNotes: "Share notes with the agent",
     toSpeech: "Use as narration",
@@ -563,6 +564,10 @@ export const models = {
     "audioLimit": "Up to 100 MB and 30 minutes."
 },
   library: {
+    filters: 'Filters',
+    filtersOn: { one: '{count} filter active', other: '{count} filters active' },
+    filtersClear: 'Reset filters',
+    set: { one: 'Picked for this computer: 1 model, {size}.', other: 'Picked for this computer: {count} models, {size} in total.' },
     autoRead: 'Automatically read new replies aloud locally',
     width: 'Sidebar width',
     showAll: { one: 'Show {count}', other: 'Show all {count}' },
@@ -594,7 +599,7 @@ export const models = {
     "save": "Save prompt locally",
     "remove": "Remove",
     "help": "Help",
-    "guide": "Open Models in the sidebar, choose a variant and download it. Use ⌘K or Ctrl+K to find chats and actions. Attach images and documents with the paperclip."
+    "guide": "Open Models in the sidebar, choose a variant and download it. Use ⌘K or Ctrl+K to find chats and actions. Attach images and documents with the + button."
 },
   page: {
     title: 'Models',
@@ -725,6 +730,8 @@ export const models = {
     retired: 'No longer used',
   },
   meta: {
+    memoryNeed: 'needs about {need} of {total} memory',
+    graphicsNeed: 'needs about {need} of {total} graphics memory',
     license: 'License: {name}',
     licenseOpens: '{name} (opens in your browser)',
     licenseAccepted: 'License accepted',

@@ -11,6 +11,7 @@ export const look = {
   settings: {
     none: 'No setting matches “{query}”.',
     clear: 'Clear search',
+    nav: 'Sections of the settings',
     noUpdates: 'Studio looks for updates only in standard mode.',
   },
   models: {

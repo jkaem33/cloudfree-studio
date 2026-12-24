@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useT } from '../i18n'
 import { cx } from './ui'
 
@@ -8,6 +8,21 @@ export function accepts(accept: string | undefined, file: File): boolean {
   const name = file.name.toLowerCase()
   return !rules.length || rules.some((rule) => rule.startsWith('.') ? name.endsWith(rule)
     : rule.endsWith('/*') ? file.type.startsWith(rule.slice(0, -1)) : file.type === rule)
+}
+
+/** Only the file dialog, for a menu item: `picker.current?.click()` opens it. */
+export function FilePicker({ picker, onFiles, accept, multiple }: {
+  picker: RefObject<HTMLInputElement | null>
+  onFiles: (files: File[]) => void
+  accept?: string
+  multiple?: boolean
+}) {
+  return <input ref={picker} type="file" hidden tabIndex={-1} accept={accept} multiple={multiple} onChange={event => {
+    const chosen = Array.from(event.target.files ?? [])
+    // the same file can be chosen again
+    event.target.value = ''
+    if (chosen.length) onFiles(chosen)
+  }} />
 }
 
 /**
@@ -45,12 +60,7 @@ export function FileField({ label, onFiles, files, onClear, accept, multiple, di
     setWrong('')
     if (chosen.length) onFiles(chosen)
   }
-  const picker = <input ref={input} type="file" hidden tabIndex={-1} accept={accept} multiple={multiple} onChange={event => {
-    const chosen = Array.from(event.target.files ?? [])
-    // the same file can be chosen again
-    event.target.value = ''
-    take(chosen)
-  }} />
+  const picker = <FilePicker picker={input} accept={accept} multiple={multiple} onFiles={take} />
   const open = () => input.current?.click()
   if (!files) return <>
     <button type="button" ref={button} className={className} disabled={disabled} title={title} aria-label={name} onClick={open}>

@@ -100,11 +100,20 @@ dialog.layer-editor { width: min(1380px, 96vw); }
 .workspace-main:is([data-tab=timeline],[data-tab=textTab]), .workspace-main:is([data-tab=soundTab],[data-tab=visualTab]) > section:nth-child(2) {display:none}
 .workspace-main:is([data-tab=soundTab],[data-tab=visualTab]) {grid-template-columns: minmax(0,1fr)}
 .workspace .studio-tabs { margin-block: 0; }
-.workspace .studio-tabs .workspace-split { margin-inline-start:auto; display:flex; gap:8px; align-items:center; }
 @media (min-width:860px) {
   .workspace .workspace-main:is([data-tab=overview],[data-tab=workflowTab]) {grid-template-columns:minmax(0,calc(var(--split) - 12px)) minmax(0,1fr)}
 }
-@media (max-width:859px) { .workspace .studio-tabs .workspace-split {display:none} }
+/* the handle lies in the gap between the two columns, so it takes no room of its own */
+.workspace-main {position:relative}
+.workspace .workspace-divider {position:absolute;inset-block:0;inset-inline-start:var(--split);width:16px;margin:0 0 0 -8px;cursor:col-resize;touch-action:none;outline:none;z-index:1}
+.workspace-main[data-dock=rightDock] > .workspace-divider {inset-inline-start:calc(100% - var(--split))}
+.workspace-divider::before,.workspace-divider::after {content:"";position:absolute;inset-inline-start:50%;translate:-50% 0;border-radius:var(--r-pill);transition:background-color 120ms}
+.workspace-divider::before {inset-block:0;width:1px;background:var(--line)}
+.workspace-divider::after {top:min(40%,220px);width:5px;height:40px;background:var(--line-control)}
+@media (hover:hover) and (pointer:fine) {.workspace-divider:hover::after {background:var(--ink-3)}}
+.workspace-divider:active::after {background:var(--accent)}
+.workspace-divider:focus-visible::after {background:var(--accent);outline:2px solid var(--focus);outline-offset:2px}
+@media (max-width:859px) { .workspace .workspace-divider {display:none} }
 .flow-node, .media-track { border:1px solid var(--line); padding:14px; border-radius:var(--r-md); background:var(--bg-inset); }
 .flow-node > strong {color:var(--accent-ink); overflow-wrap:anywhere}
 .flow-node input,.media-track input {max-width:100%}
@@ -138,13 +147,29 @@ dialog.workspace:has(> .workspace-bar) {scroll-padding-block:120px 76px}
 .workspace .workspace-progress::before {content:"";display:inline-block;width:8px;height:8px;margin-inline-end:8px;border-radius:50%;background:var(--accent-2)}
 
 /* Overview: where the other tools are */
-.workspace-areas {margin-top:20px}
-.workspace-areas ul {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px;margin:12px 0 0;padding:0;list-style:none}
-.workspace-areas button {display:grid;align-content:start;gap:4px;width:100%;height:100%;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-raised);color:var(--ink);text-align:start;cursor:pointer}
-.workspace-areas button:hover {background:var(--bg-inset)}
-.workspace-areas button:disabled {opacity:.45;cursor:default}
+.workspace-areas {margin-block:16px 20px}
+.workspace-areas ul {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:12px;margin:12px 0 28px;padding:0;list-style:none}
+.workspace-areas button {display:grid;align-content:start;gap:4px;width:100%;height:100%;padding:12px 14px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-raised);color:var(--ink);text-align:start;cursor:pointer;transition:background-color 120ms,border-color 120ms,transform 120ms}
 .workspace-areas strong {font-weight:600}
 .workspace-areas span {font-size:var(--fs-sm);line-height:1.45;color:var(--ink-3)}
+.workspace-areas button:active:not(:disabled) {transform:scale(.985)}
+.workspace-areas button:disabled {opacity:.45;cursor:default}
+.area-art {width:100%;height:64px;margin-bottom:8px;padding:6px;border-radius:var(--r-sm);background:var(--bg-inset);fill:var(--bg-raised);stroke:var(--ink-4);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:stroke 200ms}
+.area-art path {fill:none}
+.area-art .is-strong {stroke:var(--ink-3)}
+.area-art .is-wave {stroke:var(--ink-3);stroke-width:4}
+.area-art .is-ink {stroke:var(--ink);stroke-width:2}
+@media (hover:hover) and (pointer:fine) {
+  .workspace-areas button:hover:not(:disabled) {border-color:var(--line-strong);background:var(--bg-inset)}
+  .workspace-areas button:hover:not(:disabled) .area-art {stroke:var(--ink-3);background:var(--bg-muted)}
+}
+/* the phone gets rows: picture on the left, words beside it */
+@media (max-width:560px) {
+  .workspace-areas ul {grid-template-columns:minmax(0,1fr);gap:8px}
+  .workspace-areas button {grid-template-columns:84px minmax(0,1fr);column-gap:12px;align-content:center;padding:10px 12px}
+  .area-art {grid-row:1/3;height:48px;margin:0;align-self:center}
+}
+@media (prefers-reduced-motion:reduce) {.workspace-areas button:active:not(:disabled) {transform:none}}
 
 /* Results: next to each other in a comparison of models */
 .result-columns {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:20px;align-items:start}

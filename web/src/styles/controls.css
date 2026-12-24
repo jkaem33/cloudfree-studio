@@ -348,3 +348,23 @@ input:where([type='range']):disabled {
   margin: 0;
   color: var(--err-ink);
 }
+
+/* a disclosure opens softly where the browser can do it; elsewhere it opens at once, as before */
+@supports (interpolate-size: allow-keywords) {
+  @media (prefers-reduced-motion: no-preference) {
+    details {
+      interpolate-size: allow-keywords;
+    }
+    details::details-content {
+      height: 0;
+      overflow: clip;
+      opacity: 0;
+      transition: height 200ms var(--ease-out), opacity 200ms, overflow 200ms allow-discrete, content-visibility 200ms allow-discrete;
+    }
+    details[open]::details-content {
+      height: auto;
+      overflow: visible;
+      opacity: 1;
+    }
+  }
+}

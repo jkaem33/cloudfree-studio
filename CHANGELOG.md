@@ -4,6 +4,21 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.1.0] – 2026-12-24
+
+### Added
+- **Commands in the message field:** "/" at the start lists attaching, thinking, answer style, persona, a new chat and your saved prompts. Letters filter, the arrow keys choose, Enter runs.
+- **Workspace:** the overview starts with a card and a drawing for each area. A handle between the columns sets their widths, with the mouse or the arrow keys.
+- **Models:** a bar in each row shows how much of this computer's memory a model needs.
+- **Settings:** a list of the sections beside the page in wide windows.
+- Two more examples in an empty chat: shorten a text, turn notes into a table.
+
+### Changed
+- **Message field:** one "+" holds attaching a file, the prompt library and the prompt helper. Three buttons fewer in the bar.
+- **Models:** until a chat model is installed, the page starts with the models recommended for this computer. The filters wait behind one button.
+- **Sidebar:** image engine, power and security share one status line. A row comes back by itself when it has something to say; Offline and Enterprise always stay visible.
+- Disclosures open softly where the browser supports it, and at once with reduced motion.
+
 ## [3.0.2] – 2026-12-24
 
 ### Added

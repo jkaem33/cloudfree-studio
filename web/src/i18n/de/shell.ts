@@ -60,6 +60,8 @@ export const shell: Shape<typeof en> = {
     doneAway: 'Fertig: {sheet}',
   },
   sidebar: {
+    status: 'Status',
+    allWell: 'Alles bereit, nur lokal',
     label: 'Seitenleiste',
     close: 'Seitenleiste schließen',
     palette: 'Befehle und Suche ({keys})',

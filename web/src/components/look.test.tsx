@@ -10,6 +10,7 @@ import controls from '../styles/controls.css?raw'
 import script from '../../public/theme.js?raw'
 import { ShortcutsDialog } from './Controls'
 import { SecurityStatus } from './SecurityStatus'
+import { StatusRows } from './StatusRows'
 import { SettingsPage } from './Settings'
 
 /* The look of the window: theme from the first moment on, the settings page's search and modes, shared controls. */
@@ -151,4 +152,37 @@ it('lets the header give way in a narrow window, so no button leaves the screen'
   expect(app).toMatch(/\.gallery-search \{[^}]*flex: 0 1 [^}]*min-width: \d+px/)
   const narrow = app.split('@media (max-width: 380px)').slice(1).map(rule => rule.split('@media')[0])
   expect(narrow.some(rule => /\.pane-head__title \{\s*min-width: 1\.5em/.test(rule) && /\.pill-wrap \{\s*flex: 0 1 auto;\s*min-width: 0/.test(rule))).toBe(true)
+})
+
+it('the settings list their sections, and the list follows the search', async () => {
+  studio.value = { connection: 'online', status: { llm: {} }, settings: null, reloadSettings: async () => {}, patchSettings: async () => {} }
+  Element.prototype.scrollIntoView ??= () => {}
+  await act(async () => root.render(<SettingsPage active showMenuButton={false} onOpenDrawer={() => {}} />))
+  const names = () => [...host.querySelectorAll('.set-nav button')].map((b) => b.textContent)
+  expect(names()).toEqual([...host.querySelectorAll('.set-sec:not([hidden])')].flatMap((s) => s.querySelector('h2')?.textContent ?? []))
+  const target = [...host.querySelectorAll<HTMLButtonElement>('.set-nav button')].find((b) => b.textContent === 'Appearance')!
+  await act(async () => target.click())
+  expect(document.activeElement!.textContent).toBe('Appearance')
+})
+
+describe('status rows', () => {
+  const well = {
+    engine: { id: 'drawthings', ready: true, models_missing: [] },
+    betrieb: { power: { source: 'netzteil', percent: 80, has_battery: true, charging: false }, disk: { free: 1e11 }, memory: { pressure: 'normal' }, broken_chats: [], broken_files: [], worker: { state: 'aus', restarts: 0 }, awake: { available: true, active: [] } },
+    security: { network: { state: 'sauber' }, integrity: { engine: { state: 'ok' }, models: { state: 'ok' } } },
+  }
+  const rows = async (over: object) => {
+    studio.value = { connection: 'online', status: { ...well, ...over } }
+    await act(async () => root.render(<StatusRows />))
+    return [...host.querySelectorAll<HTMLElement>('.engine')].map((e) => e.hasAttribute('data-quiet'))
+  }
+
+  it('one line while all is well, and what needs attention shows itself', async () => {
+    expect(await rows({})).toEqual([true, true, true])
+    expect(host.querySelector('.status-rows__head')!.textContent).toBe('All ready, local only')
+    expect(await rows({ engine: { ...well.engine, ready: false } })).toEqual([false, true, true])
+    expect(host.querySelector('.status-rows__head')!.textContent).toBe('Status')
+    expect(await rows({ betrieb: { ...well.betrieb, memory: { pressure: 'kritisch' } } })).toEqual([true, false, true])
+    expect(await rows({ enterprise: true, protection: { mode: 'offline', switchable: true, downloads: [] } })).toEqual([true, true, false])
+  })
 })

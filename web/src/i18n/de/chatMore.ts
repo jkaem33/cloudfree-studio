@@ -27,6 +27,21 @@ export const chatMore: Shape<typeof en> = {
   announce: {
     stopped: 'Antwort gestoppt',
   },
+  plus: {
+    label: 'Hinzufügen',
+    title: 'Datei anhängen, Prompts und mehr. Im Feld öffnet / die Befehle.',
+    attachHint: 'PDF, Word, Excel, Text',
+    attachHintVision: 'auch ins Fenster ziehen',
+    helperHint: 'Idee wird Bild-Prompt',
+  },
+  slash: {
+    title: 'Befehle',
+    found: { one: '1 Befehl. Pfeiltasten wählen, Enter führt aus.', other: '{count} Befehle. Pfeiltasten wählen, Enter führt aus.' },
+    thinkingOn: 'Denken einschalten',
+    thinkingOff: 'Denken ausschalten',
+    newChat: 'Neuer Chat',
+    saved: 'Gespeicherter Prompt',
+  },
   prompts: {
     remove: 'Prompt entfernen: {text}',
     removed: 'Prompt entfernt.',

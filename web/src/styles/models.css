@@ -678,10 +678,21 @@
 /* scopes, search, filters and jumps belong together: one block instead of loose rows */
 .mm-tools { display: grid; gap: var(--s-3); }
 .mm-tools :is(.library-tools, .set-sec__intro) { margin: 0; }
-.mm-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; align-items: center; font-size: var(--fs-sm); color: var(--ink-2); }
-.mm-filters > input[type=search] { grid-column: 1 / -1; }
+.mm-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: var(--fs-sm); color: var(--ink-2); }
+.mm-filters__more:not([hidden]) { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; align-items: center; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-inset); }
+.mm-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding-inline: 5px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* what a model needs of the memory; the words beside it say the same */
+.mm-mem { display: flex; align-items: center; gap: 10px; margin: 2px 0 0; font-size: var(--fs-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.mm-mem__bar { flex: 0 1 120px; min-width: 48px; height: 6px; border-radius: var(--r-pill); background: var(--bg-muted); overflow: hidden; }
+.mm-mem__bar i { display: block; height: 100%; border-radius: inherit; background: var(--ink-3); }
+.mm-mem__bar .is-ok { background: var(--ok); }
+.mm-mem__bar .is-wait { background: var(--wait); }
+.mm-mem__bar .is-err { background: var(--err); }
+.mm-net { font-size: var(--fs-sm); color: var(--ink-3); }
+.mm-net summary { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--ink-2); }
+.mm-net p { margin: 4px 0 0 24px; line-height: 1.5; text-wrap: pretty; }
 .mm-filters :is(select, input:not([type=checkbox])) { width: 100%; }
-.mm-filters > label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.mm-filters__more > label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .mm-group { scroll-margin-block: 16px; }
 /* the rest of a group: a full-width row like the rows above it */
 .mm-rest > summary { padding-block: 10px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: var(--fs-sm); font-weight: 600; }

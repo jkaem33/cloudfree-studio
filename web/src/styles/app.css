@@ -810,6 +810,40 @@ textarea {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* the sections stand beside the settings where there is room; elsewhere the search is enough */
+.settings__scroll--nav {
+  container-type: inline-size;
+}
+.set-nav {
+  display: none;
+}
+@container (min-width: 960px) {
+  .set-nav {
+    position: sticky;
+    top: var(--s-6);
+    float: left;
+    display: grid;
+    gap: 2px;
+    width: 190px;
+    max-height: calc(100dvh - 56px - 2 * var(--s-6));
+    margin: var(--s-6) 0 0 var(--pane-pad);
+    overflow-y: auto;
+  }
+  .set-nav button {
+    padding: 6px 10px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-sm);
+    line-height: 1.3;
+    text-align: left;
+    color: var(--ink-3);
+    transition: background-color 120ms, color 120ms;
+  }
+  .set-nav button[aria-current] {
+    background: var(--bg-selected);
+    color: var(--ink);
+    font-weight: 500;
+  }
+}
 .settings__body {
   max-width: 720px;
   margin: 0 auto;
@@ -846,6 +880,12 @@ textarea {
 .set-sec {
   display: flex;
   flex-direction: column;
+}
+.set-sec {
+  scroll-margin-top: var(--s-5);
+}
+.set-sec__title:focus {
+  outline: none;
 }
 .set-sec__title {
   margin: 0 0 var(--s-1);
@@ -1465,6 +1505,24 @@ textarea {
 
 .engine {
   position: relative;
+}
+/* the status rows: one line while all is well, the rest behind it */
+.status-rows__head .dot {
+  margin: 0 5px 0 4px;
+}
+.status-rows__label {
+  flex: 1;
+  min-width: 0;
+}
+.status-rows__head svg {
+  color: var(--ink-3);
+  transition: rotate 200ms var(--ease-out);
+}
+.status-rows__head[aria-expanded='true'] svg {
+  rotate: 180deg;
+}
+.status-rows:not([data-open]) .engine[data-quiet]:not(:has(> [aria-expanded='true'])) {
+  display: none;
 }
 .engine-row {
   display: flex;
@@ -2176,6 +2234,65 @@ textarea {
 }
 .suggest:active {
   background: var(--bg-muted);
+}
+
+/* commands behind "/": part of the composer card, above the text they came from */
+.slash {
+  display: grid;
+  gap: 2px;
+  max-height: min(280px, 38vh);
+  margin: 0 0 var(--s-2);
+  padding: 0 0 var(--s-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border-bottom: 1px solid var(--line);
+  animation: slash-in 160ms var(--ease-out);
+}
+.slash__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.slash__item.is-on {
+  background: var(--bg-selected);
+  color: var(--ink);
+}
+.slash__icon {
+  display: inline-flex;
+  color: var(--ink-3);
+}
+.slash__label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.slash__hint {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+@media (pointer: coarse) {
+  .slash__item {
+    min-height: 44px;
+  }
+}
+@keyframes slash-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slash {
+    animation: none;
+  }
 }
 
 .conv-skeleton {
@@ -4740,6 +4857,10 @@ textarea {
   .side-job:hover,
   .side-queue:hover {
     background: var(--bg-hover);
+  }
+  .set-nav button:hover {
+    background: var(--bg-hover);
+    color: var(--ink);
   }
   .engine-row:hover {
     background: var(--bg-hover);

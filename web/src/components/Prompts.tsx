@@ -4,7 +4,7 @@ import { useToast } from './ui'
 
 const KEY = 'studio.prompts'
 
-function load(): string[] {
+export function savedPrompts(): string[] {
   try {
     const items = JSON.parse(localStorage.getItem(KEY) || '[]')
     return Array.isArray(items) ? items.filter((v) => typeof v === 'string') : []
@@ -17,13 +17,13 @@ function load(): string[] {
 export function Prompts({ id, text, insert }: { id: string; text: string; insert: (value: string) => void }) {
   const t = useT()
   const toast = useToast()
-  const [values, setValues] = useState(load)
+  const [values, setValues] = useState(savedPrompts)
   const box = useRef<HTMLElement>(null)
 
   // another window saved or removed a prompt
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === KEY || e.key === null) setValues(load())
+      if (e.key === KEY || e.key === null) setValues(savedPrompts())
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -31,7 +31,7 @@ export function Prompts({ id, text, insert }: { id: string; text: string; insert
 
   /** Changes what is stored now, not what this window read earlier: another one may have added some. */
   function change(edit: (items: string[]) => string[]): boolean {
-    const next = edit(load())
+    const next = edit(savedPrompts())
     try {
       localStorage.setItem(KEY, JSON.stringify(next))
     } catch {

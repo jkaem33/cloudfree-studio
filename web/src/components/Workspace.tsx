@@ -1,4 +1,5 @@
 import { ApprovedOutput } from './ApprovedOutput'
+import { AreaArt, type Area } from './AreaArt'
 import { LostFilms } from './LostFilms'
 import { ToolWindow } from './ToolWindow'
 import { SongStudio } from './SongStudio'
@@ -106,6 +107,12 @@ export function Workspace() {
   const [instruction,editInstruction]=useDraft('work.batch')
   const [format,setFormat]=useState('txt')
   const [split,setSplit] = useState(() => Math.min(64,Math.max(36,Number(localStorage.getItem('studio.split')) || 50)))
+  /** The width of the first column in percent; every way of changing it ends here. */
+  function resize(percent:number){
+    const next=Math.min(64,Math.max(36,Math.round(percent)))
+    setSplit(next)
+    try{localStorage.setItem('studio.split',String(next))}catch{/* only this window remembers it then */}
+  }
   const [memory,setMemory] = useState(() => draftOf('work.notes') || localStorage.getItem('studio.agentNotes') || '')
   const [share,setShare] = useState(false)
   const [open, setOpen] = useState(false)
@@ -590,8 +597,6 @@ export function Workspace() {
         {tabs.map((key,i)=><button key={key} className="btn btn--secondary btn--sm" disabled={busy}
           aria-pressed={tab===key} aria-keyshortcuts={'Alt+'+(i+1)} onClick={()=>show(key)}>
           {t(`models.workspace.${key}`)}</button>)}
-        {(tab==='workflowTab'||tab==='overview') && <label className="workspace-split">{t('models.workspace.split')} <input type="range" min="36" max="64"
-          value={split} onChange={e=>{setSplit(+e.target.value);localStorage.setItem('studio.split',e.target.value)}}/></label>}
         {busy && <button ref={stop} className="btn btn--secondary" onClick={()=>controller?.abort()}>{t('models.workspace.cancel')}</button>}
       </nav>
       <p role="status" className={progress ? 'workspace-progress' : undefined}>{message}</p>
@@ -661,6 +666,19 @@ export function Workspace() {
           <Crash tool={t('work.code.title')}><CodeArea busy={busy} blocked={noSteps} model={picked?.id} perform={perform} progress={setProgress}/></Crash>
         </>}
       </div>
+      {tab==='overview' && <section className="workspace-areas" aria-labelledby="workspace-areas">
+        <h3 id="workspace-areas">{t('work.area.more')}</h3>
+        <ul>
+          {tabs.filter((key):key is Area=>key!=='overview').map(key=><li key={key}>
+            <button type="button" disabled={busy} onClick={()=>visit(key)}>
+              <AreaArt area={key}/>
+              <strong>{t(`models.workspace.${key}`)}</strong>
+              <span>{t(key==='visualTab'&&!canRender(status)?'work.area.visualHere':`work.area.${key}`)}</span>
+            </button>
+          </li>)}
+        </ul>
+        <h3>{t('work.area.steps')}</h3>
+      </section>}
       <div className="workspace-grid workspace-main" data-tab={tab} data-dock={dock} style={{'--split':split+'%'} as React.CSSProperties}>
 
         <section>
@@ -942,6 +960,23 @@ export function Workspace() {
               </button>}
           </div>
         </section>
+        {(tab==='overview'||tab==='workflowTab') && dock!=='stackDock' && <div className="workspace-divider" role="separator" tabIndex={0}
+          aria-orientation="vertical" aria-label={t('models.workspace.split')} title={t('models.workspace.splitHint')}
+          aria-valuemin={36} aria-valuemax={64} aria-valuenow={split} aria-valuetext={`${split} %`}
+          onPointerDown={e=>{if(e.button===0){e.preventDefault();e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId)}}}
+          onPointerMove={e=>{
+            if(!e.currentTarget.hasPointerCapture(e.pointerId))return
+            const box=e.currentTarget.parentElement!.getBoundingClientRect()
+            const at=(e.clientX-box.left)/box.width*100
+            resize(dock==='rightDock'?100-at:at)
+          }}
+          onDoubleClick={()=>resize(50)}
+          onKeyDown={e=>{
+            const step={ArrowLeft:-2,ArrowRight:2}[e.key], grow=dock==='rightDock'?-1:1
+            const next=step?split+step*grow:e.key==='Home'?36:e.key==='End'?64:undefined
+            if(next===undefined)return
+            e.preventDefault();resize(next)
+          }}/>}
       </div>
       {proposal && <section className="action-preview" tabIndex={-1}>
         <p>{t('models.workspace.flowReview')}</p>
@@ -975,17 +1010,6 @@ export function Workspace() {
         </div>
       </section>}
       <Crash tool={t('models.workspace.output')}><WorkResults cards={results} busy={busy} use={setSource} resume={resume}/></Crash>
-      {tab==='overview' && <section className="workspace-areas" aria-labelledby="workspace-areas">
-        <h3 id="workspace-areas">{t('work.area.more')}</h3>
-        <ul>
-          {tabs.filter(key=>key!=='overview').map(key=><li key={key}>
-            <button type="button" disabled={busy} onClick={()=>visit(key)}>
-              <strong>{t(`models.workspace.${key}`)}</strong>
-              <span>{t(key==='visualTab'&&!canRender(status)?'work.area.visualHere':`work.area.${key}`)}</span>
-            </button>
-          </li>)}
-        </ul>
-      </section>}
     </dialog>, document.body)}
   </>
 }

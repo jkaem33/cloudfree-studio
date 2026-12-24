@@ -6,10 +6,8 @@ import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, integ
 import { SideJobs } from './Jobs'
 import { openModelsPage } from '../state/models'
 import { Workspace } from './Workspace'
-import { EngineSettings } from './EngineSettings'
-import { SecurityStatus } from './SecurityStatus'
+import { StatusRows } from './StatusRows'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
-import { BetriebRow } from './Operations'
 import { StoryboardNav } from './BigIdeas'
 import { NachtschichtNav } from './NightShift'
 import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projects'
@@ -90,9 +88,7 @@ export function Sidebar(props: Props) {
         <button className="sys sys--button sys--nav" onClick={openModelsPage}>
           <FolderInput size={16} aria-hidden /><span>{tr('models.page.title')}</span>
         </button>
-        <EngineSettings />
-        <BetriebRow />
-        <SecurityStatus />
+        <StatusRows />
       </div>
       {props.edge}
     </nav>

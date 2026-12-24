@@ -31,7 +31,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 ### Documents and images
 
-Attach files with the paperclip or drag them onto the chat.
+Attach files with **+** › **Attach document** or drag them onto the chat. Type `/` at the start of a message for commands and your saved prompts.
 
 | | Formats | Limits |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ Open them with ⋯ › **Personas and notes …** or in Settings › Chat.
 
 ### Dictation and reading aloud
 
-The microphone next to the paperclip records up to 2 minutes. Click it again to insert the text, or press Esc to discard it. A recording also stops when you go to another page or open a window over it. What you said is still written, into the text where you started. The recording is not stored. This needs a Whisper model from the Models page: on a PC, Whisper Small, or Whisper Turbo for a strong processor. Dictation on a PC is not yet tested on real hardware. The speaker symbol reads new answers aloud with a voice of your system.
+The microphone next to the **+** records up to 2 minutes. Click it again to insert the text, or press Esc to discard it. A recording also stops when you go to another page or open a window over it. What you said is still written, into the text where you started. The recording is not stored. This needs a Whisper model from the Models page: on a PC, Whisper Small, or Whisper Turbo for a strong processor. Dictation on a PC is not yet tested on real hardware. The speaker symbol reads new answers aloud with a voice of your system.
 
 ### Images from the chat
 

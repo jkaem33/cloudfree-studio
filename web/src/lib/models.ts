@@ -1,7 +1,7 @@
 // Pure logic of the model manager and the onboarding: grouping, states, sizes, progress.
 // No React, no network: everything here is unit-tested (models.test.ts).
 
-import type { FitLevel, Model, ModelEvent, ModelJob, ModelJobError, ModelRole, PresetName, Recommendations } from '../api/models'
+import type { FitLevel, Hardware, Model, ModelFit, ModelEvent, ModelJob, ModelJobError, ModelRole, PresetName, Recommendations } from '../api/models'
 import type { Status } from '../api/types'
 import { formatList, numberFormat, t, tDynamic } from '../i18n'
 import { models as enModels } from '../i18n/en/models'
@@ -184,6 +184,19 @@ export function fitReason(m: Pick<Model, 'fit'>): string | null {
   const f = m.fit
   if (!f?.reason) return null
   return tDynamic(`models.reason.${f.reason}`, { need: f.needed_bytes ? formatMemory(f.needed_bytes) : '–' }, '')
+}
+
+/**
+ * What a model needs next to what this computer has: on a Mac the shared memory, on a PC the memory
+ * of the graphics card for a model that fits there, otherwise the memory it really runs in.
+ */
+export function memoryNeed(fit: ModelFit | null | undefined, hw: Pick<Hardware, 'ram_bytes' | 'gpus' | 'budget'> | null | undefined) {
+  const needed = fit?.needed_bytes, ram = hw?.ram_bytes
+  if (!fit || !hw || !needed || !ram || fit.fit === 'unsupported') return null
+  const vram = hw.budget.unified ? 0 : Math.max(0, ...hw.gpus.map((g) => g.vram_bytes ?? 0))
+  const graphics = !!vram && fit.fit === 'good'
+  const total = graphics ? vram : fit.fit === 'partial' ? ram + vram : ram
+  return { needed, total, graphics, share: Math.min(1, needed / total) }
 }
 
 export type ActionId =

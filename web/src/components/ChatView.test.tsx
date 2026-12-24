@@ -630,6 +630,7 @@ describe('small things', () => {
   it('two windows keep each other\'s prompts, and removing can be undone', async () => {
     localStorage.setItem('studio.prompts', JSON.stringify(['One', 'Two']))
     await open()
+    await click('Add')
     await click('Prompt library')
     const library = host.querySelector<HTMLElement>('#chat-prompts')!
     expect(library.getAttribute('aria-label')).toBe('Prompt library')
@@ -744,5 +745,40 @@ describe('an unsent message', () => {
     expect(anyUnsaved()).toBe(false)
     type(host.querySelector<HTMLTextAreaElement>('.msg--user textarea')!, 'Second, changed')
     expect(anyUnsaved()).toBe(true)
+  })
+})
+
+describe('commands behind the slash', () => {
+  beforeEach(() => { Element.prototype.scrollIntoView ??= () => {} }) // jsdom has none
+  const field = () => host.querySelector<HTMLTextAreaElement>('#composer-input')!
+  const type = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), text)
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const press = (key: string) => act(async () => { field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  const options = () => [...host.querySelectorAll('[role=option]')].map((o) => o.querySelector('.slash__label')!.textContent)
+
+  it('lists, filters and runs with the keyboard, and sends nothing', async () => {
+    localStorage.setItem('studio.prompts', JSON.stringify(['Translate into German: ']))
+    await open()
+    await type('/')
+    expect(options()).toContain('Turn thinking on')
+    expect(field().getAttribute('aria-activedescendant')).toBe(host.querySelector('[role=option][aria-selected=true]')!.id)
+    await type('/trans')
+    expect(options()).toEqual(['Translate into German:'])
+    await press('Enter')
+    expect(field().value).toBe('Translate into German: ')
+    expect(options()).toEqual([])
+    expect(sent(/messages$/)).toHaveLength(0)
+  })
+
+  it('leaves paths and text alone, and Escape keeps what was typed', async () => {
+    await open()
+    await type('/usr/bin')
+    expect(options()).toEqual([])
+    await type('/')
+    await press('Escape')
+    expect(options()).toEqual([])
+    expect(field().value).toBe('/')
   })
 })

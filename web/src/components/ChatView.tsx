@@ -3,7 +3,7 @@ import { chatDraft, draftWriter, moveDraft, setDraft, useDraft } from '../lib/dr
 import { useUnsaved } from '../lib/unsaved'
 import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
-import { Prompts } from './Prompts'
+import { Prompts, savedPrompts } from './Prompts'
 import { AutoRead, Speech } from './Speech'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -22,6 +22,7 @@ import {
   Menu,
   Paperclip,
   Pencil,
+  Plus,
   Pin,
   PinOff,
   Printer,
@@ -49,7 +50,7 @@ import { Markdown } from './Markdown'
 import { ComposerDocs, DOC_ACCEPT, DocumentViewer, MessageDocs, useDocumentDrafts } from './ChatDocuments'
 import { ChatImageViewer, ComposerImages, IMAGE_ACCEPT, MessageImages, isImageFile, useImageDrafts } from './ChatImages'
 import { DictateChip } from './Dictation'
-import { FileField } from './FileField'
+import { FilePicker } from './FileField'
 import { KnowledgeChip, MessageSources, PassageDialog, sourceName, useKnowledgeToggle } from './Knowledge'
 import type { ChatImage } from '../api/types'
 import { CHAT_FOCUS_EVENT, highlightTerms, type ChatFocus } from '../lib/chatSearch'
@@ -57,6 +58,7 @@ import { ModelPill } from './ModelPill'
 import { ModelsButton } from './ModelsButton'
 import { ChatAuftraege } from './BigIdeas'
 import { ProjektTag, useActiveProjekt } from './Projects'
+import { useSlashMenu } from './SlashMenu'
 import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, modKey, useAnnounce, useMediaQuery, useCopyAllowed, useNow, useToast, useToastClearance } from './ui'
 import { promptLang } from '../lib/promptTools'
 import { getLang, t as translate, useT, type MessageKey } from '../i18n'
@@ -69,6 +71,8 @@ const NO_MESSAGES: UiMessage[] = []
 /** Example prompts on the empty chat, in the UI language (keys: label, text). */
 const SUGGESTIONS: { label: MessageKey; text: MessageKey }[] = [
   { label: 'chat.suggestion.portraitLabel', text: 'chat.suggestion.portraitText' },
+  { label: 'chat.suggestion.shortenLabel', text: 'chat.suggestion.shortenText' },
+  { label: 'chat.suggestion.tableLabel', text: 'chat.suggestion.tableText' },
   { label: 'chat.suggestion.diffusionLabel', text: 'chat.suggestion.diffusionText' },
   { label: 'chat.suggestion.landlordLabel', text: 'chat.suggestion.landlordText' },
 ]
@@ -196,6 +200,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       })
   }, [incoming, activeId, chats, adoptImage, setSendError, setSendNote])
   const barRef = useRef<HTMLDivElement>(null)
+  const filePicker = useRef<HTMLInputElement>(null)
   // The bar is one row. When it would overflow (mic, Knowledge, recording …), the style and persona
   // menus and the prompt helper fold into icon chips (`data-tight`), labels stay as aria-labels.
   // Still too wide after folding (extreme zoom), it wraps (`data-wrap`, not observed: no loop).
@@ -837,6 +842,29 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     },
   ]
 
+  const attachLabel = vision ? t('chat.composer.attachVision') : t('chat.composer.attach')
+  const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
+  const togglePrompts = () => setPromptsOpen((shown) => !shown)
+  const plusItems: MenuEntry[] = [
+    { key: 'attach', label: attachLabel, hint: vision ? t('chatMore.plus.attachHintVision') : t('chatMore.plus.attachHint'), icon: <Paperclip {...icon} />, onSelect: () => filePicker.current?.click() },
+    { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, onSelect: togglePrompts },
+    { key: 'helper', label: t('chat.composer.helper'), hint: t('chatMore.plus.helperHint'), icon: <Sparkles {...icon} />, disabled: helper.running, onSelect: helperFromComposer },
+  ]
+  const slash = useSlashMenu({
+    text,
+    setText,
+    disabled: offline,
+    entries: [
+      { key: 'attach', label: attachLabel, icon: <Paperclip {...icon} />, run: () => filePicker.current?.click() },
+      { key: 'thinking', label: chats.thinking ? t('chatMore.slash.thinkingOff') : t('chatMore.slash.thinkingOn'), icon: <Brain {...icon} />, run: () => chats.setThinking(!chats.thinking) },
+      ...profileItems.filter((p) => !p.checked).map((p) => ({ key: 'style-' + p.key, label: t('chat.composer.style', { style: String(p.label) }), icon: <SlidersHorizontal {...icon} />, run: p.onSelect })),
+      ...personaItems.filter((p) => p.key !== 'edit' && !p.checked).map((p) => ({ key: 'persona-' + p.key, label: t('chat.composer.persona', { name: String(p.label) }), icon: <UserRound {...icon} />, run: p.onSelect })),
+      { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, run: togglePrompts },
+      { key: 'new', label: t('chatMore.slash.newChat'), icon: <SquarePen {...icon} />, run: onNewChat },
+      ...(text.startsWith('/') ? savedPrompts() : []).map((prompt, i) => ({ key: 'saved-' + i, label: prompt.trim().replace(/\s+/g, ' ').slice(0, 80), hint: t('chatMore.slash.saved'), icon: <BookOpen {...icon} />, run: () => setText(prompt) })),
+    ],
+  })
+
   return (
     <main
       className={cx('pane chat', empty && 'chat--empty')}
@@ -1085,6 +1113,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           }} />}
           {text !== redacted && <button className="btn btn--secondary btn--sm" type="button"
             onClick={()=>{setText(redacted);inputRef.current?.focus()}}>{t('models.workspace.redactDraft')}</button>}
+          {slash.menu}
           <ComposerImages drafts={images.drafts} onRemove={images.remove} />
           <ComposerDocs drafts={docs.drafts} onRemove={docs.remove} />
           <label htmlFor="composer-input" className="sr-only">
@@ -1119,7 +1148,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               e.preventDefault()
               attachFiles(files)
             }}
+            {...slash.field}
             onKeyDown={(e) => {
+              if (slash.onKeyDown(e)) return
               // touch keyboards have no Shift+Return: there Return is a new line, the button sends
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!coarse || e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
@@ -1131,21 +1162,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             enterKeyHint={coarse ? 'enter' : 'send'}
           />
           <div className="composer__bar" ref={barRef}>
-            <FileField
-              className="chip chip--icon"
-              label={vision ? t('chat.composer.attachVision') : t('chat.composer.attach')}
-              name={vision ? t('chat.composer.attachVision') : t('chat.composer.attach')}
-              title={vision ? t('chat.composer.attachTitleVision') : t('chat.composer.attachTitle')}
-              accept={vision ? `${DOC_ACCEPT},${IMAGE_ACCEPT}` : DOC_ACCEPT}
-              multiple
-              disabled={offline}
-              onFiles={attachFiles}
-            >
-              <Paperclip width={15} height={15} strokeWidth={1.75} aria-hidden />
-            </FileField>
-            <button type="button" className="chip chip--icon" title={t('models.library.prompts')}
-              aria-label={t('models.library.prompts')} aria-expanded={promptsOpen} aria-controls={promptsOpen ? 'chat-prompts' : undefined}
-              onClick={() => setPromptsOpen(!promptsOpen)}><BookOpen size={15} /></button>
+            <MenuButton label={t('chatMore.plus.label')} title={t('chatMore.plus.title')} className="chip chip--icon" placement="up" items={plusItems}
+              disabled={offline}>
+              {helper.running && helper.target === 'chat' ? <Spinner size={14} /> : <Plus width={16} height={16} strokeWidth={1.75} aria-hidden />}
+            </MenuButton>
+            <FilePicker picker={filePicker} accept={vision ? `${DOC_ACCEPT},${IMAGE_ACCEPT}` : DOC_ACCEPT} multiple onFiles={attachFiles} />
             {visible && <AutoRead message={messages.at(-1)} live={streamingHere} />}
             <DictateChip inputRef={inputRef} onInsert={late.write} disabled={chatFull} label={t('chat.composer.dictate')} />
             {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
@@ -1174,21 +1195,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               on={!!persona}
               className="chip--fold"
             />
-            <button
-              type="button"
-              className="chip chip--fold"
-              aria-label={t('chat.composer.helper')}
-              onClick={helperFromComposer}
-              disabled={offline || helper.running}
-              title={t('chat.composer.helperTitle')}
-            >
-              {helper.running && helper.target === 'chat' ? (
-                <Spinner size={14} />
-              ) : (
-                <Sparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
-              )}
-              <span className="chip-label">{t('chat.composer.helper')}</span>
-            </button>
             {streamingHere || remoteHere ? (
               <button
                 type="button"

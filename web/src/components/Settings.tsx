@@ -1,4 +1,5 @@
 import { SecurityModes } from './SecurityModes'
+import { SettingsNav } from './SettingsNav'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronDown, Menu } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
@@ -134,7 +135,8 @@ export function SettingsPage({
           {tr('shell.settings.title')}
         </h1>
       </header>
-      <div className="settings__scroll">
+      <div className="settings__scroll settings__scroll--nav">
+        <SettingsNav body={settingsBody} active={active} />
         <div className="settings__body" ref={settingsBody}>
           <div className="library-tools">
             <input type="search" value={filter} onChange={e => setFilter(e.target.value)}

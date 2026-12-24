@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
-import { ChevronLeft, CircleCheck, Cpu, ExternalLink, HardDrive, Menu, ShieldCheck, Star, TriangleAlert } from 'lucide-react'
+import { ChevronLeft, CircleCheck, Cpu, ExternalLink, HardDrive, Menu, ShieldCheck, SlidersHorizontal, Star, TriangleAlert } from 'lucide-react'
 import { request, ApiError } from '../api/client'
 import { modelsApi, type Compatibility, type HubResults, type HubFile, type Hardware, type Model, type ModelLicense, type ModelList } from '../api/models'
 import { errorText, useStudio } from '../state/studio'
@@ -12,6 +12,7 @@ import {
   fitReason,
   fitTone,
   formatBytes,
+  formatMemory,
   formatPercent,
   formatRam,
   groupModels,
@@ -25,6 +26,7 @@ import {
   lacksSpace,
   licenseName,
   licenseNotice,
+  memoryNeed,
   progressLine,
   roleText,
   stateLabel,
@@ -110,15 +112,15 @@ export function ModelsPage({
       <div className="settings__scroll">
         <div className="settings__body mm__body">
           <p className="mm__intro">{tr('models.page.intro')}</p>
-          <NetworkNote hosts={list?.catalog.hosts ?? null} />
           <HardwareSection hw={hw} failed={hwFailed} diskFree={list?.disk_free_bytes ?? hw?.disk_free_bytes ?? null} />
+          <NetworkNote hosts={list?.catalog.hosts ?? null} />
           {!list && !error && (
             <p className="settings__loading">
               <Spinner size={16} /> {tr('models.page.loading')}
             </p>
           )}
           {!list && error && <ErrorNote onRetry={() => void reload()}>{tr('models.page.loadFailed')} {error}</ErrorNote>}
-          {list && <Catalog list={list} replace={replace} reload={reload} />}
+          {list && <Catalog list={list} hw={hw} replace={replace} reload={reload} />}
         </div>
       </div>
     </main>
@@ -135,15 +137,13 @@ function NetworkNote({ hosts }: { hosts: string[] | null }) {
   </section>
   const shown = hosts && hosts.length ? hosts : ['huggingface.co', 'github.com', 'static.libnnc.org']
   return (
-    <section className="mm-note" aria-labelledby="mm-net-title">
-      <ShieldCheck className="mm-note__icon" width={18} height={18} strokeWidth={1.75} aria-hidden />
-      <div>
-        <h2 className="mm-note__title" id="mm-net-title">
-          {tr('models.network.title')}
-        </h2>
-        <p className="mm-note__body">{tr('models.network.body', { hosts: formatList(shown) })}</p>
-      </div>
-    </section>
+    <details className="mm-net">
+      <summary>
+        <ShieldCheck width={16} height={16} strokeWidth={1.75} aria-hidden />
+        <span>{tr('models.network.title')}</span>
+      </summary>
+      <p>{tr('models.network.body', { hosts: formatList(shown) })}</p>
+    </details>
   )
 }
 
@@ -197,7 +197,7 @@ type Ask =
   | { kind: 'cancel'; model: Model }
   | { kind: 'license'; model: Model }
 
-function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Model) => void; reload: () => Promise<ModelList | null> }) {
+function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware | null; replace: (m: Model) => void; reload: () => Promise<ModelList | null> }) {
   const tr = useT()
   const toast = useToast()
   const announce = useAnnounce()
@@ -211,7 +211,10 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
   const status = useStudio().status
   const managed = status?.enterprise
   const noDrive = status?.models?.drive_missing
-  const [scope, setScope] = useState('all')
+  // Without a chat model the page starts with the set for this computer; later with everything, recommended first
+  const [scope, setScope] = useState(() =>
+    list.models.some((m) => m.recommended && m.role === 'chat') && !list.models.some((m) => m.roles.includes('chat') && m.state === 'installed') ? 'recommended' : 'all')
+  const [showFilters, setShowFilters] = useState(false)
   const [query, setQuery] = useState('')
   const [maxGB, setMaxGB] = useState('')
   const [goodFit, setGoodFit] = useState(false)
@@ -230,6 +233,11 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
       return Array.isArray(ids) ? ids : []
     } catch { return [] }
   })
+  const chosen = [level, role, maxGB, goodFit, ...Object.values(facets)].filter(Boolean).length
+  const clearFilters = () => {
+    setLevel(''); setRole(''); setGoodFit(false); setMaxGB('')
+    setFacets({publisher:'',licenseFilter:'',variantFilter:''})
+  }
   const [comparison, setComparison] = useState<string[]>([])
   const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]
   const scopes = {
@@ -542,6 +550,7 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
       </>}
       model={m}
       byId={byId}
+      memory={hw}
       free={free}
       pending={pending[m.id] ?? null}
       error={rowError[m.id] ?? null}
@@ -645,11 +654,9 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
           <button type="button" key={id} className="btn btn--sm btn--ghost" aria-pressed={scope === id}
             onClick={() => setScope(id)}>{title}</button>)}
       </div>
-      <p className="set-sec__intro">{tr('models.compatibility.notice')}</p>
       {scope === 'hub' ? <HubSearch platform={list.platform} reload={reload} models={list.models}
         show={m => {
-          setLevel(''); setRole(''); setGoodFit(false); setMaxGB('')
-          setFacets({publisher:'',licenseFilter:'',variantFilter:''})
+          clearFilters()
           setQuery(m.id); setScope('all')
           requestAnimationFrame(() => document.getElementById('catalog-' + groupOf(m))?.focus())
         }} /> : scope === 'compare' ? (
@@ -662,6 +669,13 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
       ) : scope !== 'downloads' && <div className="mm-filters">
         <input type="search" aria-label={tr('models.library.search')} placeholder={tr('models.library.search')}
           value={query} onChange={e => setQuery(e.target.value)} />
+        <button type="button" className="btn btn--secondary" aria-expanded={showFilters} aria-controls="mm-filters-more"
+          onClick={() => setShowFilters(!showFilters)}>
+          <SlidersHorizontal width={16} height={16} strokeWidth={1.75} aria-hidden />
+          {tr('models.library.filters')}
+          {chosen > 0 && <span className="mm-count"><span className="sr-only">{tr('models.library.filtersOn', { count: chosen })}</span><span aria-hidden>{chosen}</span></span>}
+        </button>
+        <div id="mm-filters-more" className="mm-filters__more" hidden={!showFilters}>
         <select aria-label={tr('models.compatibility.filter')} value={level} onChange={e => setLevel(e.target.value)}>
           <option value="">{tr('models.compatibility.filter')}</option>
           {(['tested','compatible','experimental','limited','incompatible'] as const).map(key =>
@@ -680,7 +694,12 @@ function Catalog({ list, replace, reload }: { list: ModelList; replace: (m: Mode
         <input type="number" min="0" placeholder={tr('models.library.max')} aria-label={tr('models.library.max')}
           value={maxGB} onChange={e => setMaxGB(e.target.value)} />
         <label><input type="checkbox" checked={goodFit} onChange={e => setGoodFit(e.target.checked)} /> {tr('models.library.fit')}</label>
+        <button type="button" className="btn btn--ghost btn--sm" disabled={!chosen} onClick={clearFilters}>{tr('models.library.filtersClear')}</button>
+        </div>
       </div>}
+      {scope === 'recommended' && visible.length > 0 && <p className="set-sec__intro">
+        {tr('models.library.set', { count: visible.length, size: formatBytes(visible.reduce((n, m) => n + m.size_bytes, 0)) })}</p>}
+      <p className="set-sec__intro">{tr('models.compatibility.notice')}</p>
       {scope === 'installed' && <p>{tr('models.library.used', { size: formatBytes(visible.reduce((n, m) => n + m.size_bytes - m.missing_bytes, 0)) })}</p>}
       {!visible.length && scope !== 'hub' && <p role="status">{tr('models.library.empty')}</p>}
       <div className="library-tools">
@@ -827,6 +846,7 @@ function ModelRow({
   controls,
   model: m,
   byId,
+  memory,
   free,
   pending,
   error,
@@ -838,6 +858,7 @@ function ModelRow({
   controls: ReactNode
   model: Model
   byId: Map<string, Model>
+  memory: Hardware | null
   free: number | null
   pending: ActionId | 'license' | null
   error: string | null
@@ -866,6 +887,7 @@ function ModelRow({
   const missingEngines = m.requires.filter((r) => !r.installed).map((r) => byId.get(r.id)).filter((x): x is Model => !!x)
   const usedEngines = m.requires.filter((r) => r.installed).map((r) => byId.get(r.id)).filter((x): x is Model => !!x)
   const reason = fit ? fitReason(m) : null
+  const need = fit && m.role !== 'engine' ? memoryNeed(fit, memory) : null
 
   return (
     <li className={cx('mm-row', m.active && 'is-active')} data-model-id={m.id} onFocus={onFocus} onBlur={onBlur}>
@@ -907,6 +929,12 @@ function ModelRow({
             </span>
           )}
         </p>
+        {need && (
+          <p className="mm-mem">
+            <span className="mm-mem__bar" aria-hidden><i className={`is-${fitTone(fit?.fit)}`} style={{ width: `${need.share * 100}%` }} /></span>
+            <span>{tr(need.graphics ? 'models.meta.graphicsNeed' : 'models.meta.memoryNeed', { need: formatMemory(need.needed), total: formatRam(need.total) })}</span>
+          </p>
+        )}
         {reason && fit && fit.fit !== 'good' && <p className={cx('mm-row__fit', `mm-row__fit--${fitTone(fit.fit)}`)}>{reason}</p>}
         {m.roles.includes('chat') && m.role !== 'chat' && <p className="mm-row__note">{tr('models.badge.alsoChat')}</p>}
         {missingEngines.length > 0 && (m.state === 'installed' || !managed) && (

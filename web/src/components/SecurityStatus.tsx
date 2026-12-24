@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { RotateCw, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api, ApiError } from '../api/client'
-import type { NetCheck, SecurityStatus as Security } from '../api/types'
+import type { NetCheck, SecurityStatus as Security, Status } from '../api/types'
 import { useStudio } from '../state/studio'
 import { hourStyle, parseDate } from '../lib/format'
 import { ConfirmDialog, cx, usePresence, useToast } from './ui'
@@ -62,6 +62,10 @@ function summary(s: Security | undefined): { label: string; tone: Tone } {
   if (s.integrity.models.state === 'abweichend') return { label: t('shell.security.modelsChanged'), tone: 'warn' }
   return { label: t('shell.security.localOnly'), tone: 'ok' }
 }
+
+/** The checks found nothing, and no mode is on that the sidebar should name. */
+export const securityQuiet = (status: Status | null | undefined) =>
+  summary(status?.security).tone !== 'warn' && !(status?.protection?.switchable ? status.protection.mode !== 'standard' : status?.enterprise)
 
 /**
  * Sidebar footer: what keeps Studio on this Mac. Opens upward into a read-only card with
@@ -156,7 +160,7 @@ export function SecurityStatus() {
   const downloading = !!(net as { download_active?: boolean } | undefined)?.download_active
 
   return (
-    <div className="engine sec" ref={wrap}>
+    <div className="engine sec" data-quiet={(tone !== 'warn' && securityQuiet(status)) || undefined} ref={wrap}>
       <button
         type="button"
         className={cx('engine-row', tone === 'warn' && 'is-warn')}

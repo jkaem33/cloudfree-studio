@@ -712,3 +712,21 @@ it('leads to the Models page where a chat model is missing', async () => {
   await click(button('Run steps'))
   expect(all('[role=alert]', 'No chat model is installed.')[0].querySelector('button')!.textContent).toBe('Open Models')
 })
+
+it('changes the width of the columns with the handle, also from the keyboard', async () => {
+  const handle = () => all('.workspace-divider')[0]
+  const press = (key: string) => act(async () => { handle().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  await act(async () => { handle().dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })
+  expect(handle().getAttribute('aria-valuenow')).toBe('50')
+  await press('ArrowRight')
+  expect(handle().getAttribute('aria-valuenow')).toBe('52')
+  expect(localStorage.getItem('studio.split')).toBe('52')
+  await press('End')
+  await press('ArrowRight')
+  expect(handle().getAttribute('aria-valuenow')).toBe('64')
+  await press('Home')
+  expect(handle().getAttribute('aria-valuenow')).toBe('36')
+  // one column has nothing to divide
+  await area('Audio and music')
+  expect(handle()).toBeUndefined()
+})

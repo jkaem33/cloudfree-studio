@@ -66,6 +66,8 @@ export const shell = {
     doneAway: 'Done: {sheet}',
   },
   sidebar: {
+    status: 'Status',
+    allWell: 'All ready, local only',
     label: 'Sidebar',
     close: 'Close sidebar',
     palette: 'Commands and search ({keys})',

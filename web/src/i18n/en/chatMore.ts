@@ -25,6 +25,21 @@ export const chatMore = {
   announce: {
     stopped: 'Answer stopped',
   },
+  plus: {
+    label: 'Add',
+    title: 'Attach a file, prompts and more. In the field, / opens the commands.',
+    attachHint: 'PDF, Word, Excel, text',
+    attachHintVision: 'or drop it on the window',
+    helperHint: 'idea to image prompt',
+  },
+  slash: {
+    title: 'Commands',
+    found: { one: '1 command. Arrow keys choose, Enter runs it.', other: '{count} commands. Arrow keys choose, Enter runs one.' },
+    thinkingOn: 'Turn thinking on',
+    thinkingOff: 'Turn thinking off',
+    newChat: 'New chat',
+    saved: 'Saved prompt',
+  },
   prompts: {
     remove: 'Remove prompt: {text}',
     removed: 'Prompt removed.',

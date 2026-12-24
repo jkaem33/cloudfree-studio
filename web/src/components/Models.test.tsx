@@ -289,7 +289,7 @@ describe('the long catalog', () => {
   })
 
   it('names the whole group when nothing in it stands first, and needs no disclosure without a rest', async () => {
-    list.models = [image('one'), image('two'), model({ id: 'chat', recommended: true })]
+    list.models = [image('one'), image('two'), model({ id: 'chat', recommended: true, install: 'complete', state: 'installed' })]
     await show(page)
     expect(rest()!.querySelector('summary')!.textContent).toBe('Show all 2')
     expect(rest('chat')).toBeNull()
@@ -304,6 +304,28 @@ describe('the long catalog', () => {
     expect(shown('two')).toBe(false)
     await click((b) => b.textContent === 'Recommended')
     expect(rest()).toBeNull()
+  })
+
+  it('starts with the set for this computer as long as there is no chat model', async () => {
+    list.models = [image('one'), image('best', { recommended: true }), model({ id: 'chat', recommended: true })]
+    await show(page)
+    expect([...document.querySelectorAll('[data-model-id]')].map((e) => e.getAttribute('data-model-id')).sort()).toEqual(['best', 'chat'])
+    expect(document.body.textContent).toContain('Picked for this computer: 2 models')
+    await click((x) => x.textContent === 'All')
+    expect(row('one')).not.toBeNull()
+  })
+
+  it('keeps the filters behind one button that counts and resets them', async () => {
+    await show(page)
+    const more = document.getElementById('mm-filters-more')!
+    const button = () => document.querySelector<HTMLButtonElement>('[aria-controls=mm-filters-more]')!
+    expect(more.hidden).toBe(true)
+    await click((x) => x === button())
+    expect(more.hidden).toBe(false)
+    await act(async () => more.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    expect(button().textContent).toContain('1 filter active')
+    await click((x) => x.textContent === 'Reset filters')
+    expect(button().textContent).toBe('Filters')
   })
 
   it('a row keeps its place and focus while its disclosure is open, and moves up once it closes', async () => {

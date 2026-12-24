@@ -22,6 +22,7 @@ import {
   jobErrorText,
   jobFraction,
   lacksSpace,
+  memoryNeed,
   progressLine,
   setProgress,
   shouldOnboard,
@@ -347,5 +348,28 @@ describe('onboarding', () => {
     expect(shouldOnboard({ needs_setup: true }, false, true)).toBe(false)
     expect(shouldOnboard({ needs_setup: false }, false, false)).toBe(false)
     expect(shouldOnboard(null, false, false)).toBe(false)
+  })
+})
+
+describe('memoryNeed', () => {
+  const GB = 1024 ** 3
+  const hw = (unified: boolean, vram: number | null) => ({
+    ram_bytes: 32 * GB, budget: { gpu_bytes: null, ram_bytes: null, unified, kind: 'x' },
+    gpus: [{ name: 'g', vendor: unified ? 'apple' : 'nvidia', vram_bytes: vram }],
+  })
+  const fit = (level: string, needed = 8 * GB) => ({ fit: level as 'good', reason: '', needed_bytes: needed })
+
+  it('measures against the memory the model runs in', () => {
+    expect(memoryNeed(fit('good'), hw(true, null))).toMatchObject({ total: 32 * GB, share: 0.25, graphics: false })
+    expect(memoryNeed(fit('good'), hw(false, 16 * GB))).toMatchObject({ total: 16 * GB, share: 0.5, graphics: true })
+    expect(memoryNeed(fit('partial'), hw(false, 16 * GB))).toMatchObject({ total: 48 * GB, graphics: false })
+    expect(memoryNeed(fit('cpu'), hw(false, 4 * GB))).toMatchObject({ total: 32 * GB, graphics: false })
+    expect(memoryNeed(fit('too_large', 90 * GB), hw(true, null))!.share).toBe(1)
+  })
+
+  it('says nothing when a number is missing', () => {
+    expect(memoryNeed(fit('unsupported'), hw(true, null))).toBeNull()
+    expect(memoryNeed(fit('good'), null)).toBeNull()
+    expect(memoryNeed({ fit: 'good', reason: '' }, hw(true, null))).toBeNull()
   })
 })
