@@ -825,7 +825,8 @@ function FeedGrid({ items, children }: { items: Item[]; children: (item: Item, p
   if (layout) {
     let skipped = 0
     const space = (before: number) => {
-      if (skipped) shown.push(<li key={`space-${before}`} className="feed__space" aria-hidden style={{ height: skipped }} />)
+      // a new element for a new height: WebKit draws a changed height some frames late, and the page jumps
+      if (skipped) shown.push(<li key={`space-${before}-${skipped}`} className="feed__space" aria-hidden style={{ height: skipped }} />)
       skipped = 0
     }
     // with the row before and after the focus, so Tab always finds the next tile
