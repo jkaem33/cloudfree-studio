@@ -2,35 +2,40 @@
 
 `catalog.json` (next to this module) is the single source of truth for `setup.sh`
 (through `model_setup.py`) and the in-app model manager (`models.py`). Each entry
-pins its files: URL (a fixed revision or release), size in bytes and sha256. Nothing
-outside the catalog is ever downloaded, and only from the hosts it lists.
+pins its files: URL (a fixed revision or release), size in bytes and sha256. Files come
+only from the hosts it lists. Community models a person adds from Hugging Face become entries
+of the same shape (hub.py, ids `hf-…`), with revision, size and sha256 pinned as well.
 
 Entry fields (schema 1):
 
 - `id` (stable slug), `name`, `variant` (quantization, build: a plain string when it reads the
   same in every language, else {en, de}), `description` {en, de}
-- `role`: chat | image | helper | dictation | embedding | upscale | engine;
-  `roles`: every use (e.g. ["helper", "chat"] for the small MLX model)
-- `format`: mlx | gguf | drawthings | sdcpp | binary; `backend`: mlx | llamacpp | drawthings | sdcpp.
+- `role`: one of `ROLES`; `roles`: every use (e.g. ["helper", "chat"] for the small MLX model)
+- `format`: one of `FORMATS`; `backend`: one of `BACKENDS`.
   `sdcpp` = a set of stable-diffusion.cpp components (GGUF and safetensors mixed) in one folder.
 - `root`: "models" or "engine"; `path`: folder below it. `models` + `drawthings` means
   the image engine's model folder (`Settings.engine_models_dir`).
 - `files`: [{path, url, size, sha256, executable?, unpack?: "tar.gz" | "zip"}]. Files
   with `unpack` are archives: downloaded to `<root>/.downloads/`, verified, unpacked
   into `<root>/<path>/`.
-- `license`: {id, name, url, requires_acceptance}. With `requires_acceptance` the
-  person must accept it in the app (or setup asks) before the download starts.
+- `license`: {id, name, url, requires_acceptance, restricted?, more?}. With `requires_acceptance`
+  the person must accept it in the app (or setup asks) before the download starts. `restricted`:
+  it limits what the model may be used for (the app warns). `more`: [{name, url}] when parts of
+  the entry have a license of their own.
 - `min_ram_gb`, `recommended_ram_gb`, optional `memory_bytes` (what is in memory at
   once while it runs; default: the sum of the file sizes)
 - `platforms`: e.g. ["macos-arm64", "linux-x64"] (`platform_key`)
 - `bundle`: core | extra | optional (`required` = bundle is core)
 - `requires`: ["engine:drawthings"] / ["engine:llamacpp"] / ["engine:sdcpp"]; engine entries
   `provides` it and carry `engine`: {kind, version | build, variant, asset_suffix}
-- `sdcpp` (stable-diffusion.cpp image and upscale entries only, optional): which file plays
-  which part and how the two quality presets run:
-  {components: {llm, vae, llm_vision}, presets: {entwurf | final: {diffusion_model | model, steps,
-  cfg_scale, sampling_method, scheduler, sigmas, guide_seconds: {gpu, cpu}}},
-  capabilities: {img2img, edit, inpaint, references}, upscalers: {"2" | "4": file}, note}.
+- `sdcpp` (stable-diffusion.cpp entries only: image, control, video, upscale): which file plays
+  which part and how the model runs:
+  {components: {llm, vae, llm_vision, t5xxl, control_net}, presets: {entwurf: {diffusion_model |
+  model, steps, cfg_scale, sampling_method, scheduler, sigmas, flow_shift, guide_seconds: {gpu,
+  cpu}}}, capabilities: {img2img, edit, inpaint, references}, upscalers: {"2" | "4": file},
+  video: {fps, text_only}, family, note}. `video` belongs to the role "video" (and only there),
+  `components.control_net` to the role "control". `family`: one of `SDCPP_FAMILIES`, the base model
+  a style (LoRA) must have been trained for.
   Every file named there must be one of the entry's `files`. Accessor: `Entry.sdcpp`.
 - `vram_bytes` (optional, sdcpp models): graphics memory one run needs with
   `--offload-to-cpu` (the largest component plus compute buffers); `entry_fit` uses it for
@@ -60,9 +65,9 @@ from .config import ENGINE_MODELS_SUBDIR
 CATALOG_FILE = Path(__file__).with_name("catalog.json")
 SCHEMA = 1
 
-ROLES = ("chat", "image", "helper", "dictation", "embedding", "upscale", "engine")
-FORMATS = ("mlx", "gguf", "drawthings", "sdcpp", "binary")
-BACKENDS = ("mlx", "llamacpp", "drawthings", "sdcpp")
+ROLES = ("singing", "control", "music", "tts", "diarization", "video", "asr", "lora", "chat", "image", "helper", "dictation", "embedding", "upscale", "vision", "engine")
+FORMATS = ("onnx", "mlx", "gguf", "drawthings", "sdcpp", "binary")
+BACKENDS = ("acestep", "wav2lip", "diffsinger", "sherpa", "mlx", "llamacpp", "drawthings", "sdcpp", "vision")
 BUNDLES = ("core", "extra", "optional")
 ROOTS = ("models", "engine")
 UNPACK = ("tar.gz", "zip")
@@ -220,6 +225,7 @@ class Catalog:
     hosts: tuple[str, ...]
     redirect_hosts: tuple[str, ...]
     entries: tuple[Entry, ...]
+    mlx_processors: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def get(self, entry_id: str) -> Entry | None:
         for e in self.entries:
@@ -298,6 +304,10 @@ def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
     lic = need("license", dict)
     if not all(isinstance(lic.get(k), str) for k in ("id", "name", "url")) or not isinstance(lic.get("requires_acceptance"), bool):
         raise CatalogError(f"{eid}: bad license")
+    more = lic.get("more", [])
+    if not isinstance(more, list) or not all(isinstance(m, dict) and isinstance(m.get("name"), str)
+                                             and str(m.get("url")).startswith("https://") for m in more):
+        raise CatalogError(f"{eid}: bad license")
     platforms = tuple(need("platforms", list))
     if not platforms or any(p not in PLATFORMS for p in platforms):
         raise CatalogError(f"{eid}: bad platforms")
@@ -320,7 +330,7 @@ def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
     if vram is not None and (not isinstance(vram, int) or isinstance(vram, bool) or vram <= 0):
         raise CatalogError(f"{eid}: bad vram_bytes")
     if raw.get("sdcpp") is not None:
-        _check_sdcpp(eid, raw["sdcpp"], seen)
+        _check_sdcpp(eid, raw["sdcpp"], seen, raw.get("role"))
     retired = raw.get("retired", False)
     if not isinstance(retired, bool):
         raise CatalogError(f"{eid}: bad retired")
@@ -353,11 +363,15 @@ def _entry(raw: dict[str, Any], hosts: tuple[str, ...]) -> Entry:
     )
 
 
-SDCPP_PRESETS = ("entwurf", "final")
+SDCPP_PRESETS = ("entwurf",)
 SDCPP_CAPABILITIES = ("img2img", "edit", "inpaint", "references")
+SDCPP_COMPONENTS = ("llm", "vae", "llm_vision", "t5xxl", "control_net")
+# Base models a style (LoRA) can belong to; sdcpp_session.style_family reads the same names from its file
+SDCPP_FAMILIES = ("sd15", "sdxl", "flux1", "flux2-klein-4b", "z-image", "qwen-image", "qwen-image-2.1",
+                  "wan-2.1-1.3b", "wan-2.2-5b")
 
 
-def _check_sdcpp(eid: str, block: Any, files: set[str]) -> None:
+def _check_sdcpp(eid: str, block: Any, files: set[str], role: Any = "image") -> None:
     """Validate an entry's `sdcpp` block: every file it names belongs to the entry."""
     if not isinstance(block, dict):
         raise CatalogError(f"{eid}: sdcpp is not an object")
@@ -371,11 +385,13 @@ def _check_sdcpp(eid: str, block: Any, files: set[str]) -> None:
     comps = block.get("components") or {}
     if not isinstance(comps, dict):
         raise CatalogError(f"{eid}: sdcpp components is not an object")
-    for key in ("llm", "vae", "llm_vision"):
+    if any(key not in SDCPP_COMPONENTS for key in comps):
+        raise CatalogError(f"{eid}: sdcpp components must be one of {', '.join(SDCPP_COMPONENTS)}")
+    for key in SDCPP_COMPONENTS:
         known(comps.get(key), f"components.{key}", optional=True)
     presets = block.get("presets") or {}
     if not isinstance(presets, dict) or any(k not in SDCPP_PRESETS for k in presets):
-        raise CatalogError(f"{eid}: sdcpp presets must be entwurf/final")
+        raise CatalogError(f"{eid}: sdcpp presets must be entwurf")
     for name, p in presets.items():
         if not isinstance(p, dict):
             raise CatalogError(f"{eid}: sdcpp preset {name} is not an object")
@@ -394,6 +410,9 @@ def _check_sdcpp(eid: str, block: Any, files: set[str]) -> None:
             value = p.get(key)
             if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.,+-]{1,200}", value)):
                 raise CatalogError(f"{eid}: sdcpp preset {name}: bad {key}")
+        shift = p.get("flow_shift")
+        if shift is not None and (isinstance(shift, bool) or not isinstance(shift, (int, float)) or not 0 < shift <= 30):
+            raise CatalogError(f"{eid}: sdcpp preset {name}: bad flow_shift")
         guide = p.get("guide_seconds") or {}
         if not isinstance(guide, dict) or any(
                 isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 for v in guide.values()):
@@ -406,6 +425,20 @@ def _check_sdcpp(eid: str, block: Any, files: set[str]) -> None:
         raise CatalogError(f"{eid}: sdcpp upscalers must be keyed by 2 or 4")
     for factor, name in ups.items():
         known(name, f"upscalers.{factor}")
+    family = block.get("family")
+    if family is not None and family not in SDCPP_FAMILIES:
+        raise CatalogError(f"{eid}: unknown sdcpp family {family!r}")
+    video = block.get("video")
+    if (role == "video") != (video is not None):
+        raise CatalogError(f"{eid}: sdcpp video belongs to the role video")
+    if video is not None:
+        fps = video.get("fps") if isinstance(video, dict) else None
+        if (not isinstance(fps, int) or isinstance(fps, bool) or not 1 <= fps <= 60
+                or not isinstance(video.get("text_only"), bool) or not comps.get("t5xxl") or not comps.get("vae")
+                or not presets):
+            raise CatalogError(f"{eid}: sdcpp video needs fps, text_only, a preset, components.t5xxl and components.vae")
+    if (role == "control") != bool(comps.get("control_net")) or role == "control" and not presets:
+        raise CatalogError(f"{eid}: sdcpp components.control_net belongs to the role control, with a preset")
 
 
 def parse(data: Any) -> Catalog:
@@ -434,7 +467,16 @@ def parse(data: Any) -> Catalog:
             if key in owners:
                 raise CatalogError(f"{e.id}: file {f.path} also belongs to {owners[key]}")
             owners[key] = e.id
+    processors = {}
+    for family, profile in data.get("mlx_processors", {}).items():
+        files = profile.get("files", {})
+        if (not {"tokenizer_config.json", "tokenizer.json"} <= files.keys()
+                or not {"preprocessor_config.json", "processor_config.json"} & files.keys()
+                or not all(isinstance(digest, str) and _SHA.fullmatch(digest) for digest in files.values())):
+            raise CatalogError(f"{family}: invalid processor fingerprints")
+        processors[family] = files
     return Catalog(
+        mlx_processors=processors,
         schema=SCHEMA,
         updated=str(data.get("updated") or ""),
         hosts=hosts,
@@ -446,8 +488,11 @@ def parse(data: Any) -> Catalog:
 _cache: dict[str, Catalog] = {}
 
 
-def load(path: Path | None = None) -> Catalog:
-    """The catalog (cached per path). Raises CatalogError if it is broken."""
+def load(path: Path | None = None, all_entries: bool = False) -> Catalog:
+    """The catalog (cached per path). Raises CatalogError if it is broken.
+
+    An Enterprise policy can hide entries; `all_entries` shows them, only to name what is missing.
+    """
     p = Path(path or CATALOG_FILE)
     key = str(p.resolve())
     if key not in _cache:
@@ -456,7 +501,13 @@ def load(path: Path | None = None) -> Catalog:
         except (OSError, ValueError) as exc:
             raise CatalogError(f"catalog not readable: {exc}") from exc
         _cache[key] = parse(data)
-    return _cache[key]
+    from . import enterprise
+    cat = _cache[key]
+    allowed = enterprise.policy().get("models")
+    if allowed is not None and not all_entries:
+        from dataclasses import replace
+        return replace(cat,entries=tuple(e for e in cat.entries if e.id in allowed))
+    return cat
 
 
 # ---- hardware ----------------------------------------------------------------------
@@ -559,7 +610,7 @@ def engine_for(cat: Catalog, capability: str, hw: hardware.Hardware) -> Entry | 
 def _pick_chat(cat: Catalog, hw: hardware.Hardware, minimal: bool) -> Entry | None:
     plat = platform_key(hw)
     preferred = hardware.recommended_backend(hw)
-    options = [e for e in cat.entries if "chat" in e.roles and e.offered(plat)]
+    options = [e for e in cat.entries if "chat" in e.roles and e.offered(plat) and not e.id.startswith("hf-")]
     # A GGUF model needs a llama.cpp build for this platform
     options = [e for e in options if all(engine_for(cat, r, hw) for r in e.requires)]
     fits = {e.id: (entry_fit(e, hw) or {}).get("fit") for e in options}
@@ -590,6 +641,8 @@ def _pick_images(cat: Catalog, hw: hardware.Hardware) -> list[Entry]:
     by_backend: dict[str, list[tuple[Entry, str]]] = {}
     for e in cat.entries:
         if e.role != "image" or not e.offered(plat) or not all(engine_for(cat, r, hw) for r in e.requires):
+            continue
+        if e.raw.get("workspace_profile"):
             continue
         if e.backend != "drawthings" and (e.license.get("requires_acceptance") or e.bundle == "optional"):
             continue
@@ -643,7 +696,8 @@ def recommend(cat: Catalog, hw: hardware.Hardware, preset: str = "recommended", 
     - "recommended": the best chat model that fits (preferring the fastest backend here:
       MLX on Apple silicon, llama.cpp elsewhere), the image model if it fits and this
       platform has an image engine, and (with `extras`) helper, dictation, knowledge and
-      upscaling where they run. Plus the engines these need.
+      upscaling where they run (without the bundle "optional": a second model for the same
+      task is the person's choice). Plus the engines these need.
     - "minimal": the smallest chat model that runs here, and its engine. Nothing else.
     - "none": nothing (runtime only; models later in the app).
     """
@@ -664,7 +718,9 @@ def recommend(cat: Catalog, hw: hardware.Hardware, preset: str = "recommended", 
             image_id = image_id or e.id
         if extras:
             for e in cat.entries:
-                if e.role not in EXTRA_ROLES or e in chosen or not e.offered(plat):
+                if e.id.startswith("hf-") or e.role not in EXTRA_ROLES or e in chosen or not e.offered(plat):
+                    continue
+                if e.bundle == "optional":
                     continue
                 if e.role == "upscale" and image_id is None:
                     continue

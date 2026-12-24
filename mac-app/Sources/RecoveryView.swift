@@ -6,7 +6,7 @@ import AppKit
 /// System colors only, so it follows light and dark mode. Every result is said in words ("OK",
 /// "Problem"), not by color alone, and VoiceOver announces the failure and each result.
 @MainActor
-final class RecoveryView: NSView {
+final class RecoveryView: NSView, NSTextViewDelegate {
     var onRetry: (() -> Void)?
     /// Something visible changed (diagnostics finished, details copied): for the test dump.
     var onChanged: (() -> Void)?
@@ -22,9 +22,9 @@ final class RecoveryView: NSView {
     private let title = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let logHeading = NSTextField(labelWithString: "")
-    private let logScroll = NSTextView.scrollableTextView()
+    private let logScroll = LogTextView.scrollableTextView()
     private let diagHeading = NSTextField(labelWithString: "")
-    private let diagScroll = NSTextView.scrollableTextView()
+    private let diagScroll = LogTextView.scrollableTextView()
     private let diagBox = NSStackView()
     private let spinner = NSProgressIndicator()
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -51,7 +51,7 @@ final class RecoveryView: NSView {
         message.font = .systemFont(ofSize: 13)
         message.textColor = .labelColor
         message.alignment = .center
-        message.isSelectable = true
+        message.isSelectable = !AppConfig.restricted
         message.maximumNumberOfLines = 8
 
         for heading in [logHeading, diagHeading] {
@@ -67,6 +67,7 @@ final class RecoveryView: NSView {
             text.isEditable = false
             text.isSelectable = true
             text.isRichText = false
+            text.delegate = self
             text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
             text.textColor = .labelColor
             text.backgroundColor = .textBackgroundColor
@@ -144,6 +145,12 @@ final class RecoveryView: NSView {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
 
+    /// Offline and Enterprise: the log goes to no service outside this Mac either (see `StudioWebView`).
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        if AppConfig.restricted { LocalMenu.reduce(menu, keep: LocalMenu.isLocal) }
+        return menu
+    }
+
     // MARK: State
 
     /// A new failure: earlier diagnostics and notes are dropped, VoiceOver announces it.
@@ -154,14 +161,14 @@ final class RecoveryView: NSView {
         statusText = nil
         render()
         logText.scrollToEndOfDocument(nil)
-        announce(Text.recoveryAnnouncement(failure.summary))
+        announce("\(failure.title). \(failure.summary)")
     }
 
     /// Shows everything again in the current language.
     func applyLanguage() { render() }
 
     private func render() {
-        title.stringValue = Text.recoveryTitle
+        title.stringValue = failure?.title ?? Text.recoveryTitle
         message.stringValue = failure?.summary ?? ""
         logHeading.stringValue = Text.whatFailed
         logText.string = logTail.isEmpty ? Text.logEmpty : logTail
@@ -181,9 +188,12 @@ final class RecoveryView: NSView {
         diagButton.title = Text.runDiagnostics
         diagButton.isEnabled = !diagnosing
         copyButton.title = Text.copyDetails
+        // Both would take content out of the encrypted workspace (Finder, clipboard).
+        logButton.isHidden = AppConfig.enterprise
+        copyButton.isHidden = AppConfig.enterprise
         status.stringValue = statusText?() ?? ""
         status.isHidden = status.stringValue.isEmpty
-        setAccessibilityLabel(Text.recoveryTitle)
+        setAccessibilityLabel(failure?.title ?? Text.recoveryTitle)
     }
 
     /// Title, message, log and diagnostics as text (test dump).
@@ -216,7 +226,8 @@ final class RecoveryView: NSView {
         diagnosing = true
         render()
         Task { @MainActor in
-            let result = await Diagnostics.run(config: config)
+            let foreign = if case .otherStudio = failure { true } else { false }
+            let result = await Diagnostics.run(config: config, foreign: foreign)
             report = result
             diagnosing = false
             statusText = { Text.diagnosticsDone(problems: result.problems) }
@@ -294,5 +305,12 @@ final class RecoveryView: NSView {
         guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return }
         cacheDisplay(in: bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
+    }
+}
+
+/// The log on the error page. Look Up by a tap with three fingers can search the web, see `StudioWebView`.
+private final class LogTextView: NSTextView {
+    override func quickLook(with event: NSEvent) {
+        if !AppConfig.restricted { super.quickLook(with: event) }
     }
 }

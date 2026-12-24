@@ -285,7 +285,7 @@ def test_start_failure_shows_the_server_output(fake):
 def test_missing_model_and_server_and_late_engine(tmp_path, fake):
     make, exe, log_path = fake
     with i18n.use_lang("en"):
-        with pytest.raises(HelperError, match="Embedding model missing"):
+        with pytest.raises(HelperError, match="Model for the knowledge search missing"):
             make(model_dir=tmp_path / "empty").load()
         with pytest.raises(HelperError, match="llama-server missing"):
             make(server_bin=None).load()

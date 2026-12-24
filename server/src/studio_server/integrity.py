@@ -31,6 +31,7 @@ from typing import Any, Callable
 from . import i18n
 from .i18n import msg
 from .platform_support import path_key, stored_key
+from .storage import write_json
 
 log = logging.getLogger("studio.integrity")
 
@@ -49,7 +50,7 @@ PROBLEM_SIZE = "size"
 PROBLEM_CHECKSUM = "checksum"
 
 CHUNK = 8 * 1024 * 1024
-WEIGHT_SUFFIXES = {".ckpt", ".safetensors", ".npz", ".gguf", ".bin", ".mlpackage"}
+WEIGHT_SUFFIXES = {".ckpt", ".safetensors", ".npz", ".gguf", ".bin", ".mlpackage", ".onnx", ".data", ".bz2"}
 MAX_DEPTH = 3
 MANIFEST_VERSION = 1
 
@@ -145,6 +146,7 @@ class ModelManifest:
         self.total_bytes = 0
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._save_lock = threading.Lock()
         self._wake: asyncio.Event | None = None
         self._load()
 
@@ -165,6 +167,8 @@ class ModelManifest:
             stored_key(k): v
             for k, v in data["files"].items()
             if isinstance(v, dict) and isinstance(v.get("size"), int) and isinstance(v.get("sha256"), str)
+            # 2.2.0 also recorded engine files: outside the model folders, never found by `scan`
+            and self._below_roots(self._path(stored_key(k)))
         }
         self.last_full_check = data.get("last_full_check")
 
@@ -177,19 +181,26 @@ class ModelManifest:
         log.warning("Model manifest was unreadable and was set aside")
 
     def _save(self) -> None:
-        data = {"version": MANIFEST_VERSION, "last_full_check": self.last_full_check, "files": self.entries}
-        tmp = self.manifest_file.with_suffix(".tmp")
-        try:
-            self.manifest_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-            os.replace(tmp, self.manifest_file)
-        except OSError:
-            log.exception("Could not save the model manifest")
+        # The background check and a download save at the same time, from two threads
+        with self._save_lock:
+            with self._lock:
+                files = {key: dict(entry) for key, entry in sorted(self.entries.items())}
+            try:
+                write_json(self.manifest_file, {"version": MANIFEST_VERSION, "last_full_check": self.last_full_check,
+                                                "files": files})
+            except OSError:
+                log.exception("Could not save the model manifest")
 
     # ---- Find files --------------------------------------------------------------
     def _key(self, path: Path) -> str:
         """Manifest key: relative to the Studio folder with "/" on every OS."""
         return path_key(path, self.base)
+
+    def _path(self, key: str) -> Path:
+        return self.base / key  # an absolute key (another drive) stays as it is
+
+    def _below_roots(self, path: Path) -> bool:
+        return any(path.is_relative_to(root) for root in self.roots)
 
     def scan(self) -> dict[str, Path]:
         found: dict[str, Path] = {}
@@ -212,6 +223,10 @@ class ModelManifest:
                         continue
                     seen.add(real)
                     found[self._key(p)] = p
+        # Recorded files without a weight suffix (configs, tokenizers), too deep or found under another name
+        for key in list(self.entries):
+            if key not in found and (path := self._path(key)).is_file():
+                found[key] = path
         return found
 
     # ---- Check ----------------------------------------------------------------------
@@ -288,8 +303,11 @@ class ModelManifest:
         """A file the model manager just downloaded and verified against the catalog.
 
         The catalog checksum is at least as trustworthy as a first capture, so the entry
-        is replaced (also after a mismatch: the bad file went to the Trash first).
+        is replaced (also after a mismatch: the bad file went to the Trash first). Engines
+        lie outside the model folders and have their own check.
         """
+        if not self._below_roots(path):
+            return
         key = self._key(path)
         st = path.stat()
         with self._lock:
@@ -303,6 +321,24 @@ class ModelManifest:
             self.problems.pop(key, None)
             self.pending = [p for p in self.pending if p.key != key]
         self._save()
+
+    def changed(self, path: Path, sha256: str) -> None:
+        """The model manager found other content than the `sha256` recorded here: a finding, as if
+        the own check had seen it (size and time alone can still look the same)."""
+        key = self._key(path)
+        try:
+            st = path.stat()
+        except OSError:
+            return
+        with self._lock:
+            entry = self.entries.get(key)
+            if entry is None or entry.get("sha256") != sha256 or entry.get("mismatch"):
+                return
+            entry["mismatch"] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "at": _now_iso()}
+            self.problems[key] = PROBLEM_CHECKSUM
+        self._save()
+        if self.on_change:
+            self.on_change()
 
     def forget(self, paths: list[Path]) -> None:
         """Files (or folders) the model manager moved to the Trash: no longer expected."""

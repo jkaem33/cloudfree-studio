@@ -13,9 +13,9 @@ missing files are downloaded (resumable) and verified by sha256. `--verify` down
 nothing and checks the sha256 of every file of everything installed (fully or in part),
 plus the `--models` selection if one is given; it writes nothing.
 
-Licenses that need acceptance (Qwen Image: Qwen Research License): asked on a terminal;
-without one, `--accept-licenses` means the person has read and accepted them (an AI
-agent must ask the person first). Accepted licenses are recorded like in the app.
+Licenses that need acceptance (`--list` marks them, `--plan` names them with their link):
+asked on a terminal; without one, `--accept-licenses` means the person has read and accepted
+every one of the chosen models (an AI agent must ask the person first). Accepted licenses are recorded like in the app.
 
 Exit code: 0 all fine, 1 problems (the messages say what), 2 bad arguments.
 """
@@ -30,7 +30,7 @@ from pathlib import Path
 from . import catalog as catalog_mod
 from . import hardware, platform_support
 from .catalog import Entry
-from .config import engine_link_name, load_settings, top_dir
+from .config import ConfigError, engine_link_name, load_settings, remember_models_drive, top_dir
 from . import model_download
 from .model_download import (
     Control,
@@ -72,8 +72,15 @@ def gb(n: int) -> str:
 
 ROLE_LABEL = {
     "chat": "chat", "image": "images", "helper": "helper", "dictation": "dictation",
-    "embedding": "knowledge", "upscale": "upscaling", "engine": "engine",
+    "tts": "speech", "asr": "transcript", "video": "video", "lora": "LoRA", "diarization": "speakers",
+    "control": "ControlNet", "music": "music", "singing": "singing",
+    "embedding": "knowledge", "upscale": "upscaling", "vision": "image analysis", "engine": "engine",
 }
+
+
+def role_label(e: Entry) -> str:
+    """The role in the lists. A role without a label shows its id: a list never fails over a word."""
+    return ROLE_LABEL.get(e.role, e.role)
 
 
 class Printer:
@@ -141,7 +148,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     hw = hardware.detect()
     plat = catalog_mod.platform_key(hw)
-    settings = load_settings()
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        fail(str(exc))
+        return 2
+    if settings.models_missing:
+        fail(f"the drive with the models is not connected: {settings.models_dir}. Connect it and run this again")
+        return 1
     home = settings.home
     layout = settings.layout
     dirs = Dirs(settings.models_dir, settings.engine_root, settings.engine_models_dir)
@@ -158,11 +172,12 @@ def main(argv: list[str] | None = None) -> int:
                 if state == "missing":
                     continue
                 retired_here = True
-                print(f"- {e.id:34} {ROLE_LABEL[e.role]:10} {gb(e.size):>9}  no longer used  {state}")
+                print(f"- {e.id:34} {role_label(e):10} {gb(e.size):>9}  no longer used  {state}")
                 continue
             fit = (catalog_mod.entry_fit(e, hw) or {}).get("fit") or "-"
             mark = "*" if e.id in rec else " "
-            print(f"{mark} {e.id:34} {ROLE_LABEL[e.role]:10} {gb(e.size):>9}  fit={fit:9} {state}")
+            consent = f"  needs consent: {e.license['name']}" if e.license.get("requires_acceptance") else ""
+            print(f"{mark} {e.id:34} {role_label(e):10} {gb(e.size):>9}  fit={fit:9} {state}{consent}")
         print("\n* = recommended for this computer")
         if retired_here:
             print("- = no longer used by Studio: move it to the Trash in the app (Models)")
@@ -199,9 +214,15 @@ def main(argv: list[str] | None = None) -> int:
     for e in entries:
         state = install_state(e, dirs)[0]
         todo_bytes += missing_bytes(e, dirs) if state != "complete" else 0
-        print(f"    {e.id:34} {ROLE_LABEL[e.role]:10} {gb(e.size):>9}  {state}")
+        print(f"    {e.id:34} {role_label(e):10} {gb(e.size):>9}  {state}")
     if args.plan:
         print(f"\n    still to download: {gb(todo_bytes)}")
+        for e in entries:
+            if e.license.get("requires_acceptance"):
+                limits = " (limits the use, for example commercial use)" if e.license.get("restricted") else ""
+                print(f"    needs consent: {e.id}: {e.license['name']}{limits}")
+                for url in (e.license["url"], *(m["url"] for m in e.license.get("more", ()))):
+                    print(f"      {url}")
         return 0
     if not args.verify:
         free = disk_free(dirs.models_dir if dirs.models_dir.exists() else home)
@@ -217,10 +238,11 @@ def main(argv: list[str] | None = None) -> int:
         for d in (top_dir(home, "data", layout), top_dir(home, "media", layout), dirs.models_dir,
                   settings.engine_models_dir, dirs.engine_root):
             d.mkdir(parents=True, exist_ok=True)
+        remember_models_drive(settings)
         state = ModelState(settings.data_path("model_state"))
 
     for e in entries:
-        label = f"{e.name} ({e.variant}; {ROLE_LABEL[e.role]}, {gb(e.size)})"
+        label = f"{e.name} ({e.variant}; {role_label(e)}, {gb(e.size)})"
         step(label)
         if args.verify:
             results = verify_entry(e, dirs)
@@ -304,6 +326,8 @@ def _explain(exc: DownloadError) -> str:
         "checksum": "checksum mismatch (the download was discarded; run setup again later)",
         "network": "download failed (network); running ./setup.sh again resumes it",
         "disk_full": "the drive is full",
+        "not_writable": "cannot write to the models folder",
+        "drive_error": "the drive with the models reports an error",
         "http": "the server answered with an error",
         "host_not_allowed": "address outside the catalog refused",
         "redirect_not_allowed": "redirect outside the catalog refused",

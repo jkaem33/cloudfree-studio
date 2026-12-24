@@ -2,6 +2,9 @@
 # Smoke test of the built Linux desktop app (GitHub Actions only, needs Xvfb and a D-Bus session).
 # Starts the app with a fake repo whose start.sh runs tests/fake_studio.py and checks that the app
 # found the repo, started the "server" with the expected environment and logged to app.log.
+# Then the contract with the mode supervisor (scripts/studio_modes.py): a window in Offline with its session key, a
+# change of the mode, the orders on stdin, the end of the pipe, the dialogs. The lock itself is not part of this test
+# (scripts/ci/modes_linux_check.py proves it), so the app is started here in place of the supervisor.
 # Usage: smoke_linux.sh <path to the built cloudfree-studio binary>
 set -euo pipefail
 
@@ -59,4 +62,12 @@ EOF
 # The language of the fake Studio (de) must have reached the app's state file.
 STATE="$(find "$HOME/.config" -path '*local.cloudfree.studio*' -name state.json 2>/dev/null | head -n 1)"
 if [ -n "$STATE" ]; then echo "== state.json"; cat "$STATE"; grep -q '"language": "de"' "$STATE"; fi
+echo "== Standard ok"
+cleanup
+sleep 2
+
+# ---- Offline, as the supervisor starts it -------------------------------------------------------
+unset STUDIO_PORT
+export BIN WORK REPO
+dbus-run-session -- xvfb-run -a bash "$HERE/smoke_modes.sh"
 echo "desktop smoke test ok"

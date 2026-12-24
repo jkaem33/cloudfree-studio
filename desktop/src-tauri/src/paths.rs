@@ -179,9 +179,14 @@ impl RepoSource {
     }
 }
 
+/// CLOUDFREE_REPO, for tests and for working on the code.
+pub fn env_repo() -> Option<RepoSource> {
+    env_nonempty("CLOUDFREE_REPO").map(|value| RepoSource::Env(expand_tilde(&value)))
+}
+
 pub fn find_repo(home: &Path) -> Option<RepoSource> {
-    if let Some(value) = env_nonempty("CLOUDFREE_REPO") {
-        return Some(RepoSource::Env(expand_tilde(&value)));
+    if let Some(source) = env_repo() {
+        return Some(source);
     }
     for pointer in pointers(home) {
         if let Some(repo) = pointer.repo {
@@ -196,8 +201,12 @@ pub fn find_repo(home: &Path) -> Option<RepoSource> {
     None
 }
 
-pub fn find_port(home: &Path) -> u16 {
+/// `fixed`: the port of Offline and Enterprise, which no pointer file changes.
+pub fn find_port(home: &Path, fixed: Option<u16>) -> u16 {
     if let Some(port) = env_nonempty("STUDIO_PORT").and_then(|v| v.parse::<u16>().ok()).filter(|p| *p > 0) {
+        return port;
+    }
+    if let Some(port) = fixed {
         return port;
     }
     pointers(home)

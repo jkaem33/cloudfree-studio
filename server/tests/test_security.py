@@ -433,7 +433,7 @@ def test_security_api(client):
     r = client.post("/api/sicherheit/modelle/pruefen", headers={"Origin": "http://localhost:8790"})
     assert r.status_code in (202, 409)
     wait_for(lambda: client.get("/api/sicherheit").json()["integrity"]["models"]["state"] == "ok")
-    assert client.get("/api/status").json()["security"]["integrity"]["models"]["files"] == 4  # Fake-Modelle
+    assert client.get("/api/status").json()["security"]["integrity"]["models"]["files"] == 3  # Fake-Modelle
 
 
 # ---- Network self-test ------------------------------------------------------------

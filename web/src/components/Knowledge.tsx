@@ -9,7 +9,7 @@ import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
 import { openModelsPage } from '../state/models'
 import { t as translate, useT } from '../i18n'
 import { RowState, Section, Switch } from './Settings'
-import { ConfirmDialog, ErrorNote, IconButton, Spinner, copyText, cx, useToast, useToastHost } from './ui'
+import { ConfirmDialog, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToast, useToastHost } from './ui'
 
 /* ---------- "Knowledge" in the chat composer ---------- */
 
@@ -111,6 +111,7 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const [copied, setCopied] = useState(false)
+  const mayCopy = useCopyAllowed()
   useToastHost(ref, !!passage)
   useEffect(() => {
     const d = ref.current
@@ -148,16 +149,18 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
           </header>
           <p className="ps-dialog__path">
             <span title={passage.pfad}>{passage.rel}</span>
-            <button
-              type="button"
-              className="link-btn"
-              onClick={async () => {
-                if (await copyText(passage.pfad)) setCopied(true)
-              }}
-            >
-              {copied ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
-              {copied ? t('chat.knowledge.pathCopied') : t('chat.knowledge.copyPath')}
-            </button>
+            {mayCopy && (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={async () => {
+                  if (await copyText(passage.pfad)) setCopied(true)
+                }}
+              >
+                {copied ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
+                {copied ? t('chat.knowledge.pathCopied') : t('chat.knowledge.copyPath')}
+              </button>
+            )}
           </p>
           <div className="ps-dialog__text">{passage.text}</div>
           <p className="ci-dialog__note">{t('chat.knowledge.passageNote')}</p>
@@ -269,12 +272,13 @@ export function KnowledgeSection({
   const folders = data?.ordner ?? []
   const errors = data?.fehler ?? []
   const wissen = idle?.wissen ?? data?.status
-  // Windows/Linux: say why a part is off (Mac-only, or a download missing) instead of the Mac's lines
+  // Windows/Linux: say why a part is off (not on this system, or a download missing) instead of the Mac's lines
   const mac = isMacUI(status)
   const features = status?.features
-  const describeOff = !mac ? featureReason(features, 'describe') : null
-  const knowledgeDown = !mac && (wissen?.state === 'fehlt' || features?.knowledge.available === false)
+  const describeOff = !mac || features?.describe?.reason === 'not_approved' ? featureReason(features, 'describe') : null
+  const knowledgeDown = (!mac || features?.knowledge?.reason === 'not_approved') && (wissen?.state === 'fehlt' || features?.knowledge.available === false)
   const knowledgeOff = knowledgeDown ? featureReason(features, 'knowledge') : null
+  const closed = status?.protection?.mode === 'enterprise'
   const knowledgeFix = knowledgeDown && fixableOnModelsPage(features?.knowledge)
 
   return (
@@ -340,6 +344,8 @@ export function KnowledgeSection({
               <button
                 type="button"
                 className="btn btn--ghost btn--sm"
+                disabled={closed}
+                aria-describedby={closed ? `${indexId}-closed` : undefined}
                 onClick={async () => {
                   try {
                     await api.reindexKnowledge()
@@ -353,14 +359,16 @@ export function KnowledgeSection({
                 {t('chat.knowledge.rescan')}
               </button>
             )}
-            <button ref={addRef} type="button" className="btn btn--secondary btn--sm" onClick={() => setPicker(true)} disabled={connection === 'offline'}>
+            <button ref={addRef} type="button" className="btn btn--secondary btn--sm" onClick={() => setPicker(true)}
+              disabled={closed || connection === 'offline'} aria-describedby={closed ? `${indexId}-closed` : undefined}>
               <FolderPlus width={15} height={15} strokeWidth={1.75} aria-hidden />
               {t('chat.knowledge.addFolder')}
             </button>
           </span>
         </div>
         {loadError && !data && <ErrorNote onRetry={() => void load()}>{t('chat.knowledge.loadFailed', { error: loadError })}</ErrorNote>}
-        {data && folders.length === 0 && (
+        {closed && <p className="kn-empty" id={`${indexId}-closed`}>{t('chatMore.folders.enterprise')}</p>}
+        {data && folders.length === 0 && !closed && (
           <p className="kn-empty">{t('chat.knowledge.noFolders')}</p>
         )}
         {folders.length > 0 && (
@@ -381,8 +389,11 @@ export function KnowledgeSection({
                     <span className="kn-folder__meta">
                       {t('chat.knowledge.files', { count: f.dateien })} · {t('chat.knowledge.sections', { count: f.abschnitte })}
                       {f.fehler > 0 && <span className="is-warn"> · {t('chat.knowledge.unreadableCount', { count: f.fehler })}</span>}
+                      {!!f.uebersprungen && <span className="is-warn"> · {t('chatMore.folders.skipped', { count: f.uebersprungen })}</span>}
+                      {!!f.andere && <> · {t('chatMore.folders.otherFormats', { count: f.andere })}</>}
                     </span>
                   )}
+                  {f.gesperrt && !f.fehlt && <span className="kn-folder__meta is-warn">{t('chatMore.folders.noAccess')}</span>}
                 </span>
                 <IconButton
                   label={t('chat.knowledge.removeLabel', { name: f.name })}
@@ -417,7 +428,7 @@ export function KnowledgeSection({
         )}
       </div>
 
-      {(wissen?.chunks ?? 0) > 0 && <ProbeRow />}
+      {(wissen?.chunks ?? 0) > 0 && <ProbeRow folders={folders} key={folders.map(f => f.id).join()} />}
 
       <FolderPicker
         open={picker}
@@ -472,7 +483,8 @@ function homeShort(path: string): string {
 }
 
 /** Try a question: shows what Qwen would get (and proves the index works). */
-function ProbeRow() {
+function ProbeRow({ folders }: { folders: KnowledgeFolder[] }) {
+  const [folder, setFolder] = useState('')
   const t = useT()
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
@@ -486,7 +498,7 @@ function ProbeRow() {
     setBusy(true)
     setError(null)
     try {
-      setHits((await api.probeKnowledge(frage)).treffer)
+      setHits((await api.probeKnowledge(frage, folder || undefined)).treffer)
     } catch (err) {
       setError(errorText(err))
       setHits(null)
@@ -504,6 +516,11 @@ function ProbeRow() {
           {t('chat.knowledge.probeHint')}
         </p>
       </div>
+      {folders.length > 1 && <select className="input" value={folder} disabled={busy}
+        aria-label={t('chat.knowledge.probeLabel')} onChange={event => { setFolder(event.target.value); setHits(null) }}>
+        <option value="">{t('models.library.all')}</option>
+        {folders.map(f => <option key={f.id} value={f.id}>{f.anzeige || f.name}</option>)}
+      </select>}
       <form
         className="kn-probe"
         onSubmit={(e) => {

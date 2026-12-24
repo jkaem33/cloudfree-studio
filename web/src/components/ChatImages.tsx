@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { CircleAlert, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { ChatImage } from '../api/types'
+import { keptFiles, useKeepFiles } from '../lib/attachments'
 import { errorText } from '../state/studio'
 import { t as translate, useT } from '../i18n'
 import { IconButton, Spinner, cx, useToastHost } from './ui'
@@ -23,6 +24,8 @@ export function chatImageUrl(id: string): string {
 
 export interface ImageDraft {
   key: string
+  /** Name of the unsent message it belongs to (`chatDraft`): another chat does not show it. */
+  chat: string
   name: string
   state: 'uploading' | 'ready' | 'error'
   image?: ChatImage
@@ -36,9 +39,11 @@ export interface ImageDraft {
 
 let seq = 0
 
-/** Images attached in the composer: uploaded (cleaned, shrunk) right away, sent with the message. */
-export function useImageDrafts() {
-  const [drafts, setDrafts] = useState<ImageDraft[]>([])
+/** Images attached in the composer of `chat`: uploaded (cleaned, shrunk) right away, sent with the message. */
+export function useImageDrafts(chat: string) {
+  const [drafts, setDrafts] = useState<ImageDraft[]>(() =>
+    keptFiles<ChatImage>('images').map(({ chat, value }) => ({ key: `i${++seq}`, chat, name: value.name, state: 'ready', image: value })))
+  useKeepFiles('images', drafts.flatMap((d) => (d.image && !d.sending ? [{ chat: d.chat, value: d.image }] : [])))
   const ref = useRef(drafts)
   ref.current = drafts
 
@@ -54,23 +59,23 @@ export function useImageDrafts() {
 
   const add = useCallback((files: Iterable<File>) => {
     const list = [...files]
-    const room = IMAGE_MAX_COUNT - ref.current.filter((d) => d.state !== 'error').length
+    const room = IMAGE_MAX_COUNT - ref.current.filter((d) => d.chat === chat && d.state !== 'error' && !d.sending).length
     const next: ImageDraft[] = []
     list.forEach((file, i) => {
       const key = `i${++seq}`
       const name = file.name || translate('chat.images.clipboardName')
       if (i >= room) {
-        next.push({ key, name, state: 'error', error: translate('chat.images.tooMany', { count: IMAGE_MAX_COUNT }) })
+        next.push({ key, chat, name, state: 'error', error: translate('chat.images.tooMany', { count: IMAGE_MAX_COUNT }) })
         return
       }
       if (file.size > IMAGE_MAX_BYTES) {
-        next.push({ key, name, state: 'error', error: translate('chat.images.tooLarge', { n: IMAGE_MAX_BYTES / 1024 / 1024 }) })
+        next.push({ key, chat, name, state: 'error', error: translate('chat.images.tooLarge', { n: IMAGE_MAX_BYTES / 1024 / 1024 }) })
         return
       }
       const ctrl = new AbortController()
       const showable = /^image\/(png|jpeg|webp|gif)$/.test(file.type)
       const preview = showable ? URL.createObjectURL(file) : undefined
-      next.push({ key, name, state: 'uploading', ctrl, preview })
+      next.push({ key, chat, name, state: 'uploading', ctrl, preview })
       api
         .uploadChatImage(file, name, ctrl.signal)
         .then((image) => patch(key, (d) => ({ ...d, state: 'ready', image, ctrl: undefined })))
@@ -80,7 +85,7 @@ export function useImageDrafts() {
         })
     })
     setDrafts((all) => [...all, ...next])
-  }, [])
+  }, [chat])
 
   const remove = useCallback((key: string) => {
     const d = ref.current.find((x) => x.key === key)
@@ -97,7 +102,7 @@ export function useImageDrafts() {
    * `done(sent)`: sent = drop them for good; otherwise (the send failed) they come back.
    */
   const take = useCallback(() => {
-    const keys = new Set(ref.current.filter((d) => d.state === 'ready' && d.image && !d.sending).map((d) => d.key))
+    const keys = new Set(ref.current.filter((d) => d.chat === chat && d.state === 'ready' && d.image && !d.sending).map((d) => d.key))
     setDrafts((all) => all.map((d) => (keys.has(d.key) ? { ...d, sending: true } : d)))
     return (sent: boolean) => {
       if (sent) {
@@ -105,21 +110,25 @@ export function useImageDrafts() {
         setDrafts((all) => all.filter((d) => !keys.has(d.key)))
       } else setDrafts((all) => all.map((d) => (keys.has(d.key) ? { ...d, sending: false } : d)))
     }
-  }, [])
+  }, [chat])
 
-  /** An image the server already holds (e.g. "Discuss in chat" from the gallery). */
-  const adopt = useCallback((image: ChatImage) => {
+  /** An image the server already holds (e.g. "Discuss in chat" from the gallery), for the message `to`. */
+  const adopt = useCallback((image: ChatImage, to: string) => {
     if (ref.current.some((d) => d.image?.id === image.id)) return
-    setDrafts((all) => [...all, { key: `i${++seq}`, name: image.name, state: 'ready', image }])
+    setDrafts((all) => [...all, { key: `i${++seq}`, chat: to, name: image.name, state: 'ready', image }])
   }, [])
 
-  const shown = drafts.filter((d) => !d.sending)
+  /** Another chat goes on with the message (see `moveDraft`). */
+  const move = useCallback((from: string, to: string) => setDrafts((all) => all.map((d) => (d.chat === from ? { ...d, chat: to } : d))), [])
+
+  const shown = drafts.filter((d) => d.chat === chat && !d.sending)
   return {
     drafts: shown,
     add,
     adopt,
     remove,
     take,
+    move,
     ready: shown.filter((d) => d.state === 'ready' && d.image).map((d) => d.image as ChatImage),
     uploading: shown.some((d) => d.state === 'uploading'),
   }

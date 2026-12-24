@@ -1,14 +1,14 @@
 # Local API (OpenAI-compatible)
 
-From 2.1 Studio can answer other programs on the same computer through an API in the style of OpenAI's chat completions: editors, scripts, command-line tools. It uses the chat model that is active in Studio, follows the same rules as a chat in the app (one large model at a time, waiting for image jobs, unloading when idle) and never leaves the computer.
+Other programs on the same computer, such as editors and scripts, can use the chat model of Studio through an API in the style of OpenAI's chat completions. The same rules apply as for a chat in the app: one large model at a time, waiting for image jobs, unloading when idle.
 
-The API is **off by default**. Turn it on in **Settings › Local API**.
+The API is **off by default**. You turn it on in **Settings › Local API**. In the [security modes](MODES.md) Offline and Enterprise it does not exist.
 
 ## Quick start
 
-1. Open Settings › Local API and switch it on. Studio creates a token (`cfs_…`).
+1. Open Settings › Local API and switch on **Allow programs on this computer**. Studio creates a token (`cfs_…`).
 2. Click **Show** and **Copy** to get the token. Treat it like a password.
-3. Use the base URL shown there, normally `http://127.0.0.1:8790/v1` (8790 is Studio's default port; with `STUDIO_PORT` it changes).
+3. Use the base URL shown there, normally `http://127.0.0.1:8790/v1` (8790 is Studio's default port; if you start Studio with `./start.sh` or `start.ps1`, `STUDIO_PORT` changes it).
 
 ```bash
 export CFS_TOKEN='cfs_...'   # the token from Settings › Local API
@@ -31,14 +31,17 @@ Request fields Studio understands:
 
 | Field | Meaning |
 |---|---|
-| `messages` | List of `{"role": "system" \| "user" \| "assistant", "content": ...}`. `content` is a string or a list of `{"type": "text", "text": "..."}` parts. Image parts are refused (`400 unsupported_content`). At most 256 messages. |
+| `messages` | List of `{"role": "system" \| "user" \| "assistant", "content": ...}`. The role `developer` counts as `system`. `content` is a string or a list of `{"type": "text", "text": "..."}` parts. Image parts are refused (`400 unsupported_content`). At most 256 messages. |
 | `stream` | `true` for server-sent events, `false` (default) for one JSON response. |
 | `stream_options.include_usage` | With `stream: true`, send a last chunk with token counts. |
-| `max_tokens` or `max_completion_tokens` | Upper limit for the answer, capped at 8192. |
+| `max_tokens` or `max_completion_tokens` | Upper limit for the answer, at most and by default 8192. Studio reserves this room: messages plus `max_tokens` must fit into the model's context. With long messages, set a smaller value. |
+| `response_format` | `text` (default), `json_object` or `json_schema`, see [JSON output](#json-output). |
+| `tools`, `functions`, `tool_choice` | Not supported. A non-empty list, or a `tool_choice` other than `none` or `auto`, gives `400`. |
 | `temperature` | Mapped to Studio's answer styles: up to 0.4 precise, from 0.9 creative, otherwise normal. |
 | `reasoning` (Studio extension) or `chat_template_kwargs.enable_thinking` | `true` lets models that can think do so; the thinking arrives in `reasoning_content`. Default `false`. |
 | `model` | Accepted and ignored: the answer always comes from the active chat model, and the response names it. |
-| `top_p`, `stop`, `presence_penalty`, `seed` | Accepted and ignored. |
+| `top_p`, `stop`, `presence_penalty`, `frequency_penalty`, `seed`, `user`, `metadata`, `store`, `service_tier`, `parallel_tool_calls`, `reasoning_effort`, `verbosity` | Accepted and ignored. |
+| `logprobs`, `top_logprobs`, `logit_bias`, `audio`, `modalities` other than text | Not supported, gives `400`. |
 | `n` | Only `1`; more gives `400`. |
 
 Nothing is saved: API requests do not appear as chats in Studio.
@@ -108,7 +111,7 @@ for chunk in stream:
 
 ### Editors and other tools
 
-Any tool that lets you set an "OpenAI-compatible" base URL and an API key can use Studio. The exact setting names change between versions, so check the tool's own documentation; the values are always:
+Any tool that lets you set an "OpenAI-compatible" base URL and an API key can use Studio. The names of the settings can differ, so check the tool's own documentation. The values are always:
 
 - base URL `http://127.0.0.1:8790/v1`
 - API key: your `cfs_…` token
@@ -126,7 +129,7 @@ models:
     roles: [chat, edit]
 ```
 
-**Zed**, `settings.json` (Zed asks for the API key in its agent settings):
+**Zed**, `settings.json` (Zed asks for the API key in its agent settings). `max_tokens` is the size of the context Zed may use; keep it at least 8192 below the context of your model:
 
 ```json
 {
@@ -145,6 +148,19 @@ models:
 
 **Web pages cannot use the API.** Studio refuses every request that comes from a browser (see below), including browser-based chat front ends that call the API from the page itself.
 
+## JSON output
+
+With `response_format`, a request without streaming gets an answer that Studio has checked:
+
+- `{"type": "json_object"}`: the answer is one JSON object.
+- `{"type": "json_schema", "json_schema": {"name": "...", "schema": {...}}}`: the answer also matches your schema.
+
+Studio only asks the model for this form; it does not force it while the model writes. If the check fails, Studio asks the model once more. If that fails too, you get `422 invalid_model_output`. If the answer was cut off at `max_tokens`, you get `422 output_truncated`.
+
+A schema may use types, required and optional fields, lists, `enum`, `const`, limits for numbers, lengths and counts, `anyOf`, `oneOf`, `allOf` and `$ref` to a supported schema inside the same schema. An unsupported rule gives `400` and names it. Notes such as `description` are ignored.
+
+With `stream: true`, every `response_format` other than `text` gives `400`.
+
 ## Limits
 
 | Limit | Value |
@@ -162,7 +178,7 @@ The context window is the one of the active chat model in Studio; a request whos
 ## Security
 
 - The API listens on the same address as Studio: only `127.0.0.1` / `::1`. Other computers on the network cannot reach it.
-- Requests need the token. It is stored in Studio's data folder (`data/local-api.json`, older installs `daten/lokale-api.json`) with permissions only for your user, and never appears in exports, diagnostics or logs. **Regenerate** in Settings › Local API makes the old token invalid at once. Turning the API off makes `/v1` answer `404` as if it did not exist.
+- Requests need the token. It is stored in Studio's data folder (`data/local-api.json`, older installs `daten/lokale-api.json`) with permissions only for your user, and never appears in backups, exports, diagnostics or logs. **New token …** in Settings › Local API makes the old token invalid at once. Turning the API off makes `/v1` answer `404` as if it did not exist.
 - **Browsers are blocked.** Any request with an `Origin` header, a `Sec-Fetch-Site` header other than `none`, or a `Sec-Fetch-Mode` header gets `403`, and so does every `OPTIONS` request. Studio sends no CORS headers. A web page you visit therefore cannot use the API, even if it guessed the token.
 - The `Host` header must name the local address (`127.0.0.1`, `localhost` or `[::1]` with Studio's port), as for the app itself (`421` otherwise).
 - The log records only method, path, status and duration, never the content of a request.
@@ -184,7 +200,10 @@ Errors have the OpenAI shape `{"error": {"message": "...", "type": "...", "code"
 | 404 | `model_not_found` | `/v1/embeddings` without an embedding model. |
 | 404 | `not_found` | An unknown path under `/v1`. |
 | 413 | `too_large` | The request is larger than 1 MiB. |
+| 422 | `invalid_model_output` | The answer is not the requested JSON, also not after a second try. |
+| 422 | `output_truncated` | The answer was cut off at `max_tokens` before the JSON was complete. |
 | 429 | `rate_limited` | Too many requests, too many waiting, or too many wrong tokens. See `Retry-After`. |
-| 503 | `no_model` | No chat model is installed yet. |
-| 503 | `model_blocked` | The chat model cannot be loaded now (for example not enough free memory). |
 | 500 | `internal` | Something else went wrong; the Studio log has details. |
+| 503 | `no_model` | No chat model is installed yet. |
+| 503 | `update_pending` | An update is running or waits for a restart. See `Retry-After`. |
+| 503 | `model_blocked` | The chat model cannot be loaded now (for example not enough free memory). |

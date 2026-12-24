@@ -1,0 +1,419 @@
+"""Speech, vocals and transcription: natural pauses, held notes, workers that end and explain. No model."""
+import asyncio
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from studio_server import audio_tools, audio_worker, singer
+from studio_server.i18n import msg
+
+RATE = 16000
+VOICE = "piper-thorsten"
+
+
+def words_and_gaps(seconds, word=.4, gap=.1):
+    """Tone words with short pauses: (samples, True where a word sounds)."""
+    t = np.arange(seconds*RATE)/RATE
+    sounding = (t % (word+gap)) < word
+    return (.4*np.sin(2*np.pi*220*t)*sounding).astype(np.float32), sounding
+
+
+class Recognizer:
+    def __init__(self, texts=None):
+        self.lengths, self.texts = [], texts
+
+    def create_stream(self):
+        stream = SimpleNamespace(result=SimpleNamespace(text=""))
+
+        def accept(rate, samples):
+            self.lengths.append(len(samples))
+            stream.result.text = self.texts[len(self.lengths)-1] if self.texts else f"part{len(self.lengths)}"
+        stream.accept_waveform = accept
+        return stream
+
+    def decode_stream(self, stream):
+        pass
+
+
+def fake_sherpa(recognizer):
+    return SimpleNamespace(OfflineRecognizer=SimpleNamespace(from_whisper=lambda **_: recognizer))
+
+
+# ---- Transcription ----------------------------------------------------------------------
+def test_transcription_cuts_only_in_pauses():
+    samples, sounding = words_and_gaps(100, word=.55, gap=.25)
+    recognizer = Recognizer()
+    result = audio_worker.transcribe(fake_sherpa(recognizer), "abc", samples)
+    assert result["text"] == "part1 part2 part3 part4"
+    assert sum(recognizer.lengths) == len(samples) and max(recognizer.lengths) <= 27*RATE
+    borders = np.cumsum(recognizer.lengths)[:-1]
+    assert not sounding[borders].any()
+    # Pauses shorter than the search window still win over the middle of a word
+    _, tight = words_and_gaps(60)
+    borders = [end for _, end in audio_worker.pauses(words_and_gaps(60)[0])][:-1]
+    assert len(borders) == 2 and not tight[borders].any()
+    assert audio_worker.pauses(samples[:27*RATE]) == [(0, 27*RATE)]
+
+
+def test_silence_and_invented_closing_lines_are_left_out(client, monkeypatch):
+    samples = np.concatenate([words_and_gaps(20)[0], np.zeros(60*RATE, np.float32)])
+    recognizer = Recognizer(["Hallo", "Vielen Dank fürs Zuschauen.", "Untertitel im Auftrag des ZDF"])
+    parts = audio_worker.transcribe(fake_sherpa(recognizer), "abc", samples)["parts"]
+    assert parts == ["Hallo"] and len(recognizer.lengths) == 1
+
+    approve(client, monkeypatch)
+
+    async def execute(*_):
+        return json.dumps({"text": "x", "parts": ["Hallo", "Vielen Dank fürs Zuschauen.", "Welt"]}).encode()
+    monkeypatch.setattr(audio_tools, "execute", execute)
+    answer = client.post(audio_tools.PREFIX+"transcribe", content=wav_bytes(words_and_gaps(2)[0]))
+    assert answer.json() == {"text": "Hallo Welt"}
+
+
+def wav_bytes(samples):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setparams((1, 2, RATE, 0, "NONE", ""))
+        out.writeframes((samples*32767).astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+# ---- Singing with a spoken voice --------------------------------------------------------------
+def syllable(rate, consonant=.1, vowel=.35):
+    noise = np.random.default_rng(4).normal(0, .12, round(rate*consonant))
+    t = np.arange(round(rate*vowel))/rate
+    return np.concatenate([noise, .5*sum(np.sin(2*np.pi*170*k*t)/k for k in range(1, 12))])
+
+
+def tone(samples, rate, start, length=.2):
+    part = samples[round(start*rate):round((start+length)*rate)]
+    spectrum = np.abs(np.fft.rfft(part*np.hanning(len(part)), 2*rate))
+    return (np.argmax(spectrum[100:3000])+100)/2
+
+
+@pytest.mark.parametrize("seconds", [1, 2, 4])
+def test_vowel_starts_on_the_beat(seconds):
+    rate = 22050
+    out = audio_worker.pitched(syllable(rate), rate, seconds*rate, 57, 0, -60, np.random.default_rng(1))
+    step = rate//100
+    onset = None
+    for i in range(0, len(out)-4*step, step):
+        frame = out[i:i+4*step]
+        power = np.fft.irfft(np.abs(np.fft.rfft(frame, 2*len(frame)))**2)
+        lag = round(rate/220)
+        if power[0] > 0 and power[lag-3:lag+4].max() > .55*power[0]:
+            onset = i/rate
+            break
+    assert onset is not None and onset < .15
+    assert abs(tone(out, rate, seconds/2)-220) < 2 or abs(tone(out, rate, seconds/2)/220 % 1) < .02
+
+
+def test_consonants_do_not_eat_a_short_note():
+    rate = 22050
+    x = syllable(rate)
+    source = audio_worker.stretch(x, rate, rate//4)
+    assert source(0) == 0 and source(rate//4) == len(x)-1
+    # The consonant may shrink with the word, but not more
+    assert source(rate//4*.1/.45*.9) <= rate*.11
+
+
+def song(**changes):
+    return audio_tools.Song(**dict(dict(model=VOICE, tempo=120, lyrics="Lie -", notes=[57, 69], vibrato=0,
+                                        breath=-60, consent=True), **changes)).model_dump()
+
+
+def sing(body, rate=22050):
+    calls = []
+
+    def generate(word, speed):
+        calls.append(word)
+        t = np.arange(rate//2)/rate
+        return SimpleNamespace(sample_rate=rate, samples=.4*sum(np.sin(2*np.pi*180*k*t)/k for k in range(1, 8)))
+    data = audio_worker.perform_score(SimpleNamespace(sample_rate=rate, generate=generate), body)
+    with wave.open(io.BytesIO(data)) as clip:
+        return calls, np.frombuffer(clip.readframes(clip.getnframes()), "<i2").astype(float)
+
+
+def test_a_word_is_held_over_several_notes():
+    calls, samples = sing(song(ticks=[96, 96]))
+    assert calls == ["Lie"]
+    for start, pitch in ((.3, 220), (.75, 440)):
+        found = tone(samples, 22050, start)
+        assert min(abs(found/pitch-k) for k in (1, 2, 3)) < .02, (start, found)
+    middle = samples[round(.48*22050):round(.52*22050)]
+    assert np.abs(middle).max() > 1000  # one sound, no gap at the border
+    for lyrics, notes in (("- Lie", [57, 69]), ("Lie -", [57, 0, 69])):
+        with pytest.raises(ValueError):
+            sing(song(lyrics=lyrics, notes=notes))
+
+
+@pytest.mark.parametrize("rate,tempo,ticks,size", [
+    (16000, 64, [50], 7813), (22050, 66, [96, 96, 96, 96, 12], 82688), (22050, 136, [48]*17, 82688)])
+def test_every_timed_score_fits_its_buffer(rate, tempo, ticks, size):
+    # Two ways to round the end of the last note gave two lengths
+    _, samples = sing(song(lyrics="la", notes=[60]*len(ticks), tempo=tempo, ticks=ticks), rate)
+    assert abs(len(samples)-size) <= 1
+
+
+def approve(client, monkeypatch):
+    studio = client.app.state.studio
+    monkeypatch.setattr(studio.models, "entry_verified", lambda e: True)
+    monkeypatch.setattr(studio.models.state, "license_accepted", lambda e: True)
+    return studio
+
+
+def test_the_wrong_syllable_is_named(client, monkeypatch):
+    approve(client, monkeypatch)
+
+    async def execute(*_):
+        return b"RIFF1234WAVE"+bytes(80)
+    monkeypatch.setattr(audio_tools, "execute", execute)
+
+    def post(model, lyrics, notes=(60, 62)):
+        return client.post(audio_tools.PREFIX+"sing", json=dict(model=model, tempo=120, lyrics=lyrics, notes=list(notes),
+                                                                consent=True))
+    toki = "diffsinger-toki-1.5"
+    for lyrics in ("Lie -", "Hallo Welt"):
+        assert post(VOICE, lyrics).status_code == 200
+    for lyrics in ("kyo ryu", "wo wo", "kya -"):
+        assert post(toki, lyrics).status_code == 200
+    for model, lyrics, bad in ((VOICE, "3 4", "3"), (VOICE, "ling 2", "2"), (VOICE, "- la", "-"),
+                               (toki, "sa xyz", "xyz"), (toki, "- sa", "-")):
+        answer = post(model, lyrics)
+        assert answer.status_code == 422 and f"„{bad}“" in answer.json()["detail"]
+    assert post(VOICE, "la -", (60, 0, 62)).status_code == 422
+    assert singer.syllable("Kyo") == ["k", "yo"] and singer.syllable("shi") == ["sh", "i"]
+
+
+# ---- Workers ----------------------------------------------------------------------------------
+def worker(monkeypatch, tmp_path, code):
+    """Real processes through the real host, with another script."""
+    script = tmp_path/"audio_worker.py"
+    script.write_text(code, encoding="utf-8")
+    launch = asyncio.create_subprocess_exec
+    started = []
+
+    async def dispatch(*argv, **options):
+        argv = [str(script) if str(a).endswith("audio_worker.py") else a for a in argv]
+        proc = await launch(*argv, **options)
+        started.append(proc)
+        return proc
+    monkeypatch.setattr(audio_tools.workers.asyncio, "create_subprocess_exec", dispatch)
+    return started
+
+
+def speak(client):
+    return client.post(audio_tools.PREFIX+"tts", json={"voice": VOICE, "text": "geheimer Satz"})
+
+
+def test_a_crash_and_a_timeout_leave_a_trace(client, monkeypatch, tmp_path):
+    studio = approve(client, monkeypatch)
+    worker(monkeypatch, tmp_path, "import sys\nsys.stderr.write(sys.stdin.read()+'\\nKeyError: geheimer Satz\\n')\nsys.exit(3)")
+    crashed = speak(client)
+    assert crashed.status_code == 422 and crashed.json()["detail"] == msg("audio.crashed")
+    noted = json.dumps(studio.errors.items(), ensure_ascii=False)
+    assert "tts" in noted and "code 3 (KeyError)" in noted and VOICE in noted and "geheimer" not in noted
+    worker(monkeypatch, tmp_path, "import time\ntime.sleep(60)")
+    monkeypatch.setattr(audio_tools.asyncio, "timeout", lambda _: _timeout(.3))
+    slow = speak(client)
+    assert slow.status_code == 422 and slow.json()["detail"] == msg("audio.time") != crashed.json()["detail"]
+    assert "was stopped" in json.dumps(studio.errors.items())
+
+
+_timeout = asyncio.timeout
+
+
+def test_the_unpacked_voice_goes_with_the_job(client, monkeypatch, tmp_path):
+    studio = approve(client, monkeypatch)
+    log = tmp_path/"where"
+    started = worker(monkeypatch, tmp_path, f"""
+import os,pathlib,time
+pathlib.Path('voice').mkdir(); pathlib.Path('voice/model.onnx').write_bytes(bytes(1000))
+pathlib.Path({str(log)!r}).write_text(os.getcwd())
+time.sleep(60)
+""")
+    monkeypatch.setattr(audio_tools.asyncio, "timeout", lambda _: _timeout(1.5))
+    assert speak(client).status_code == 422
+    folder = Path(log.read_text())
+    assert folder.parent.samefile(studio.settings.work_dir) and folder.name.startswith("eingabe-")
+    assert not folder.exists() and started[0].returncode is not None
+
+
+def test_a_voice_is_unpacked_once(client, monkeypatch, tmp_path):
+    studio = approve(client, monkeypatch)
+    log = tmp_path/"calls"
+    worker(monkeypatch, tmp_path, f"""
+import json,pathlib,sys
+data = json.load(sys.stdin)
+ready = data.get('unpacked')
+if not ready:
+    pathlib.Path('voice/deep').mkdir(parents=True)
+    pathlib.Path('voice/deep/model.onnx').write_bytes(b'voice')
+model = pathlib.Path(ready or 'voice')/'deep/model.onnx'
+with open({str(log)!r}, 'a') as out: out.write(('ready ' if ready else 'unpacked ')+model.read_text()+chr(10))
+sys.stdout.buffer.write(b'RIFF1234WAVE')
+""")
+    files = [studio.models.dirs.target(e, e.files[0]) for e in (studio.models.cat.get(VOICE),)]
+    files[0].parent.mkdir(parents=True, exist_ok=True)
+    files[0].write_bytes(b"archive")
+
+    def calls():
+        assert speak(client).status_code == 200
+        return log.read_text().splitlines()
+    kept = lambda: list(studio.settings.work_dir.glob("eingabe-*"))  # noqa: E731
+    assert calls() == ["unpacked voice"] and calls()[1:] == ["ready voice"] and len(kept()) == 1
+    # A file that was changed on the disk is not used: neither content nor an additional file
+    model, = kept()[0].rglob("model.onnx")
+    model.write_bytes(b"other")
+    assert calls()[2:] == ["unpacked voice"] and not model.exists()
+    (kept()[0]/"voice/new.onnx").write_bytes(b"x")
+    assert calls()[3:] == ["unpacked voice"]
+    # Installed again, or gone
+    files[0].write_bytes(b"new archive")
+    assert calls()[4:] == ["unpacked voice"] and len(kept()) == 1
+    files[0].unlink()
+    studio.voices.sweep()
+    assert not kept()
+
+
+def test_only_the_last_voices_stay(tmp_path):
+    voices = audio_tools.Voices(tmp_path)
+    for name in "abc":
+        (tmp_path/name).write_text(name)
+        job = tmp_path/f"job-{name}"
+        (job/"voice").mkdir(parents=True)
+        (job/"voice/tokens.txt").write_text(name)
+        voices.keep(tmp_path/name, job)
+    assert voices.find(tmp_path/"a") is None
+    assert [(voices.find(tmp_path/name)/"tokens.txt").read_text() for name in "bc"] == ["b", "c"]
+    voices.clear()
+    assert not list(tmp_path.glob("eingabe-*"))
+
+
+def test_the_worker_reads_a_voice_that_is_already_unpacked(tmp_path, monkeypatch):
+    import tarfile
+    (tmp_path/"in").mkdir()
+    for name in ("model.onnx", "tokens.txt"):
+        (tmp_path/"in"/name).write_text(name)
+    archive = tmp_path/"voice.tar.bz2"
+    with tarfile.open(archive, "w:bz2") as tar:
+        tar.add(tmp_path/"in", "vits-piper")
+    paths = []
+    fake = SimpleNamespace(
+        OfflineTtsVitsModelConfig=lambda **o: paths.append(Path(o["model"])),
+        OfflineTtsModelConfig=lambda **_: None,
+        OfflineTtsConfig=lambda **_: SimpleNamespace(validate=lambda: True),
+        OfflineTts=lambda _: SimpleNamespace(generate=lambda *_, **__: SimpleNamespace(sample_rate=RATE, samples=np.zeros(9))))
+    job = tmp_path/"job"
+    job.mkdir()
+    text = {"text": "a", "speed": 1}
+    first = audio_worker.synthesize(fake, archive, text, job)
+    assert paths == [job/"voice/vits-piper/model.onnx"] and [p.name for p in job.iterdir()] == ["voice"]
+    monkeypatch.setattr(audio_worker, "unpack", None)
+    assert audio_worker.synthesize(fake, archive, text | {"unpacked": str(job/"voice")}, tmp_path/"job") == first
+    assert paths[1] == paths[0]
+
+
+def test_voices_left_by_older_builds_are_removed(client):
+    manager = client.app.state.studio.models
+    entry = manager.cat.get(VOICE)
+    root = manager.dirs.target(entry, entry.files[0]).parent
+    left, own = root/"tmpab12_xyz", root/"tmp-notes"
+    for folder in (left/"voice", own):
+        folder.mkdir(parents=True)
+        (folder/"tokens.txt").write_text("a")
+    (root/"tmpzzzzzzzz").symlink_to(own)
+    audio_tools.clean_old_voices(manager)
+    assert not left.exists() and (own/"tokens.txt").exists() and (root/"tmpzzzzzzzz").is_symlink()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses the job object")
+def test_a_worker_ends_with_its_server(tmp_path):
+    script = tmp_path/"sleep.py"
+    script.write_text("import time\nprint('ready',flush=True)\ntime.sleep(60)")
+    host = Path(audio_tools.__file__).with_name("worker_host.py")
+    parent = subprocess.Popen([sys.executable, "-c", "import subprocess,sys,time\n"
+                               f"p=subprocess.Popen([sys.executable,'-IB',{str(host)!r},{str(script)!r}],stdout=subprocess.PIPE)\n"
+                               "print(p.pid,p.stdout.readline().decode(),flush=True);time.sleep(60)"], stdout=subprocess.PIPE)
+    child, ready = parent.stdout.readline().split()
+    child = int(child)
+    assert ready == b"ready"
+    try:
+        os.kill(child, 0)
+        parent.send_signal(signal.SIGKILL)
+        parent.wait()
+        until = time.monotonic()+5
+        while time.monotonic() < until:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(.1)
+        pytest.fail("the worker still runs")
+    finally:
+        for pid in (parent.pid, child):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        parent.stdout.close()
+
+
+def test_vocals_do_not_hold_the_workbench_while_another_job_runs(client, monkeypatch):
+    studio = approve(client, monkeypatch)
+    running, go = threading.Event(), threading.Event()
+
+    async def execute(request, action, files, data, count):
+        running.set()
+        assert studio.media_job["name"] == VOICE and studio._update_busy()
+        while not go.is_set():
+            await asyncio.sleep(.01)
+        return b"RIFF1234WAVE"
+    monkeypatch.setattr(audio_tools, "execute", execute)
+    answers = []
+    first = threading.Thread(target=lambda: answers.append(speak(client).status_code))
+    first.start()
+    try:
+        assert running.wait(5)
+        refused = client.post(audio_tools.PREFIX+"sing", json=dict(model=VOICE, tempo=120, lyrics="la", notes=[60], consent=True))
+        assert refused.status_code == 409 and refused.json()["detail"] == msg("creative.busy")
+        assert studio.workbench.holder is None
+        assert client.get("/api/status").json()["media_job"]["name"] == VOICE
+    finally:
+        go.set()
+        first.join(10)
+    assert answers == [200] and studio.media_job is None and not studio._update_busy()
+
+
+def test_all_routes_check_memory_and_updates_and_promise_nothing(client, monkeypatch):
+    studio = approve(client, monkeypatch)
+
+    async def execute(*_):
+        pytest.fail("must not start")
+    monkeypatch.setattr(audio_tools, "execute", execute)
+    sound = wav_bytes(words_and_gaps(2)[0])
+    routes = {"tts": dict(json={"voice": VOICE, "text": "Hallo"}), "transcribe": dict(content=sound),
+              "speakers": dict(content=sound), "music": dict(content=bytes(44100*4)),
+              "sing": dict(json=dict(model=VOICE, tempo=120, lyrics="la", notes=[60], consent=True))}
+    for memory in ({"available": 10**8, "pressure": "normal"}, {"available": 10**11, "pressure": "kritisch"}):
+        monkeypatch.setattr(studio.betrieb, "memory_reader", lambda memory=memory: memory)
+        for route, body in routes.items():
+            answer = client.post(audio_tools.PREFIX+route, **body)
+            assert answer.status_code == 409, (route, answer.text)
+            assert "speicher" in answer.json()["detail"].lower() and not answer.json()["detail"].startswith("Wartet")
+    monkeypatch.setattr(studio.betrieb, "memory_reader", None)
+    monkeypatch.setattr(studio, "update_locked", lambda: True)
+    for route, body in routes.items():
+        assert client.post(audio_tools.PREFIX+route, **body).status_code == 409
+    assert studio.workbench.holder is None

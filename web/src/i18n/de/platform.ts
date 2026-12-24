@@ -12,13 +12,18 @@ export const platform: Shape<typeof en> = {
   reason: {
     chat: {
       platform: 'Der Chat ist in dieser Version unter {os} nicht verfügbar.',
-      engine_missing: 'Der Chat braucht die llama.cpp-Engine. Lade sie auf der Seite „Modelle“.',
-      model_missing: 'Es ist noch kein Chat-Modell installiert. Lade eines auf der Seite „Modelle“.',
+      engine_missing: 'Der Chat braucht die llama.cpp-Engine, das Programm, das das Modell ausführt. Lade sie auf der Seite „Modelle“.',
+      model_missing: 'Es ist noch kein Chatmodell installiert. Füg auf der Seite „Modelle“ eines hinzu.',
+    },
+    mac: {
+      images: 'Es ist noch kein Bildmodell bereit. Füg auf der Seite „Modelle“ eines hinzu, zusammen mit seiner Engine.',
+      upscale: 'Das Hochskalieren ist noch nicht installiert. Füg es auf der Seite „Modelle“ hinzu.',
     },
     images: {
       platform: 'Bilder sind in dieser Version unter {os} nicht verfügbar.',
-      engine_missing: 'Bilder brauchen die stable-diffusion.cpp-Engine. Lade sie auf der Seite „Modelle“.',
+      engine_missing: 'Bilder brauchen die stable-diffusion.cpp-Engine, das Programm, das das Bildmodell ausführt. Lade sie auf der Seite „Modelle“.',
       model_missing: 'Bilder brauchen ein Bildmodell. Lade eines auf der Seite „Modelle“.',
+      not_approved: 'Das Bildmodell ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
       license: 'Das Bildmodell braucht deine Zustimmung zur Lizenz. Öffne die Seite „Modelle“.',
       hardware: 'Dieser Computer hat zu wenig Speicher für das Bildmodell.',
     },
@@ -26,23 +31,30 @@ export const platform: Shape<typeof en> = {
       platform: 'Hochskalieren ist in dieser Version unter {os} nicht verfügbar.',
       engine_missing: 'Hochskalieren braucht die stable-diffusion.cpp-Engine. Lade sie auf der Seite „Modelle“.',
       model_missing: 'Hochskalieren braucht das Hochskalier-Modell. Lade Real-ESRGAN auf der Seite „Modelle“.',
+      not_approved: 'Das Hochskalier-Modell ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
     },
     knowledge: {
       platform: 'Die Wissenssuche ist in dieser Version unter {os} nicht verfügbar.',
       engine_missing: 'Die Wissenssuche braucht die llama.cpp-Engine. Lade sie auf der Seite „Modelle“.',
-      model_missing: 'Die Wissenssuche braucht ihr Embedding-Modell. Lade „Qwen3 Embedding 0.6B“ auf der Seite „Modelle“.',
+      model_missing: 'Die Wissenssuche braucht ein eigenes Modell. Lade „Qwen3 Embedding 0.6B“ auf der Seite „Modelle“.',
+      not_approved: 'Das Modell für die Wissenssuche ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
     },
     dictation: {
-      platform: 'Diktieren braucht in dieser Version von Cloudfree Studio einen Mac mit Apple-Chip.',
-      model_missing: 'Das Diktiermodell ist nicht installiert.',
+      platform: 'Diktieren ist in dieser Version unter {os} nicht verfügbar.',
+      model_missing: 'Diktieren braucht ein Whisper-Modell. Lade „Whisper Small“ auf der Seite „Modelle“.',
+      not_approved: 'Das Diktiermodell ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
     },
     helper: {
-      platform: 'Das kleine Helfer-Modell braucht in dieser Version einen Mac mit Apple-Chip.',
-      model_missing: 'Das Helfer-Modell ist nicht installiert.',
+      platform: 'Das kleine Helfer-Modell ist in dieser Version unter {os} nicht verfügbar.',
+      engine_missing: 'Chat-Titel und die Prompt-Hilfe brauchen die llama.cpp-Engine. Lade sie auf der Seite „Modelle“.',
+      model_missing: 'Chat-Titel und die Prompt-Hilfe brauchen ein kleines Chatmodell. Lade „Qwen3.5 4B“ (GGUF) auf der Seite „Modelle“.',
+      not_approved: 'Das Helfer-Modell ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
     },
     describe: {
-      platform: 'Bildbeschreibungen für die Galerie-Suche brauchen in dieser Version einen Mac mit Apple-Chip.',
-      model_missing: 'Das Helfer-Modell mit Bildverständnis ist nicht installiert.',
+      platform: 'Bildbeschreibungen für die Galerie-Suche sind in dieser Version unter {os} nicht verfügbar.',
+      engine_missing: 'Bildbeschreibungen brauchen die llama.cpp-Engine. Lade sie auf der Seite „Modelle“.',
+      model_missing: 'Bildbeschreibungen brauchen ein kleines Chatmodell, das Bilder ansehen kann. Lade „Qwen3.5 4B“ (GGUF) auf der Seite „Modelle“.',
+      not_approved: 'Das Helfer-Modell mit Bildverständnis ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
     },
     generic: 'Gerade nicht verfügbar.',
   },
@@ -72,20 +84,22 @@ export const platform: Shape<typeof en> = {
     license: 'Lizenz nicht angenommen',
     not_ready: 'Nicht bereit',
     hardware: 'Zu wenig Speicher',
+    not_approved: 'Nicht freigegeben',
   },
   section: {
     title: 'Was auf diesem Computer läuft',
-    intro: 'Cloudfree Studio unter {os}. Funktionen, die einen Mac mit Apple-Chip brauchen, sind in dieser Version aus; alles andere läuft hier, offline.',
+    intro: 'Cloudfree Studio unter {os}. Alles läuft auf diesem Computer, offline. Ist etwas aus, steht der Grund daneben.',
     openModels: 'Modelle öffnen',
   },
   knowledge: {
-    indexHint: 'Cloudfree Studio liest PDF, TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt Qwen die passenden Stellen und nennt sie als Quelle. Gerechnet wird nur im Leerlauf und am Netzteil; nichts verlässt diesen Computer.',
+    indexHint: 'Cloudfree Studio liest PDF, Word (.docx), Excel (.xlsx), TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt das Chatmodell die passenden Stellen und nennt sie als Quelle. Gerechnet wird nur im Leerlauf und am Netzteil; nichts verlässt diesen Computer.',
   },
   dictation: {
-    chipLabel: 'Diktieren (braucht einen Mac)',
+    chipLabel: 'Diktieren (nicht verfügbar)',
+    chipNotApproved: 'Diktieren (nicht freigegeben)',
   },
   onboarding: {
-    notHere: 'In dieser Version nicht unter {os}: {features}. Diese Funktionen brauchen einen Mac mit Apple-Chip.',
+    notHere: 'Auf diesem Computer in dieser Version nicht verfügbar: {features}.',
   },
   engine: {
     intro: 'stable-diffusion.cpp rechnet auf diesem Computer, ein Programmlauf pro Bild. Schritte und Einstellungen kommen vom Bildmodell.',
@@ -105,7 +119,7 @@ export const platform: Shape<typeof en> = {
       unknown: 'Unbekannt',
     },
     ability: {
-      img2img: 'verfeinern und von einem Foto ausgehen',
+      img2img: 'von einem Foto ausgehen',
       edit: 'per Anweisung ändern',
       inpaint: 'einen markierten Bereich ändern',
       references: 'Referenzfotos nutzen',
@@ -132,6 +146,5 @@ export const platform: Shape<typeof en> = {
     upscaleNeedsModel: 'Braucht Real-ESRGAN (Seite „Modelle“)',
     upscaleNeedsEngine: 'Braucht die Bild-Engine (Seite „Modelle“)',
     upscaleNotHere: 'In dieser Version nicht unter {os}',
-    fresh: 'Lieber frei neu rechnen (~{time}, anderes Bild)',
   },
 }

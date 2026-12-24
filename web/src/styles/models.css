@@ -1,6 +1,6 @@
 /* ---------- Models page (/models) and first-run onboarding ----------
    Calm Operate surface: the settings page's column, hairline rows, status only in the trio,
-   signal blue only for progress, links and focus. Nothing is cut: names, notes and buttons wrap. */
+   green for selection, links and focus, orange only for progress. Nothing is cut: names, notes and buttons wrap. */
 
 .mm-back {
   margin-left: -8px;
@@ -144,7 +144,7 @@
 .mm-row__head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 4px var(--s-2);
 }
 .mm-row__name {
@@ -175,19 +175,21 @@
   background: var(--bg-muted);
   color: var(--ink-2);
 }
-.mm-badge--active {
+.model-compatibility { font-size: var(--fs-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.model-compatibility p { margin: 4px 0; max-width: 62ch; }
+.compat-compatible, .mm-badge--active {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
-.mm-badge--ok {
+.compat-tested, .mm-badge--ok {
   background: var(--ok-soft);
   color: var(--ok-ink);
 }
-.mm-badge--wait {
+.compat-limited, .mm-badge--wait {
   background: var(--wait-soft);
   color: var(--wait-ink);
 }
-.mm-badge--err {
+.compat-incompatible, .mm-badge--err {
   background: var(--err-soft);
   color: var(--err-ink);
 }
@@ -236,6 +238,28 @@
   line-height: 1.5;
   color: var(--ink-3);
 }
+/* where the model lies on disk: selectable, long names wrap */
+.mm-loc {
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.mm-loc p {
+  margin: 0;
+}
+.mm-loc code {
+  font-family: var(--font-mono);
+  color: var(--ink-2);
+}
+.mm-loc__files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
 .mm-row__fit--wait {
   color: var(--wait-ink);
 }
@@ -269,7 +293,7 @@
   color: var(--ink-3);
 }
 .mm-dot--busy {
-  background: var(--accent);
+  background: var(--accent-2);
 }
 .mm-bar {
   margin: 2px 0 2px;
@@ -330,7 +354,8 @@
   background: var(--scrim);
 }
 .ob__scroll {
-  flex: 1;
+  /* not "flex: 1": WebKit takes its 0% basis literally in a dialog with only a max-height and folds the content away */
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -391,7 +416,7 @@
   gap: 2px;
   min-height: 64px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-control);
   border-radius: var(--r-md);
   background: var(--bg-raised);
   cursor: pointer;
@@ -553,6 +578,12 @@
   border-top: 1px solid var(--line);
   background: var(--bg-side);
 }
+.ob__foot-reason {
+  flex-basis: 100%;
+}
+.ob__foot-reason:empty {
+  display: none;
+}
 .ob__foot-start {
   margin-right: auto;
 }
@@ -626,3 +657,46 @@
   white-space: normal;
   text-align: left;
 }
+
+.library-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-block: 12px;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+/* what else a row can do: after what it is and what state it is in */
+.mm-row__main > .mm-row__more { margin-block: 4px 0; gap: 4px 12px; }
+.mm-row__more label { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
+.mm-row__more > details[open] { flex: 1 1 100%; }
+.mm-star { margin-inline: -4px; }
+.mm-star[aria-pressed=true] svg { fill: currentColor; }
+.library-tools .mm-star[aria-pressed=true] { background: none; }
+/* scopes, search, filters and jumps belong together: one block instead of loose rows */
+.mm-tools { display: grid; gap: var(--s-3); }
+.mm-tools :is(.library-tools, .set-sec__intro) { margin: 0; }
+.mm-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; align-items: center; font-size: var(--fs-sm); color: var(--ink-2); }
+.mm-filters > input[type=search] { grid-column: 1 / -1; }
+.mm-filters :is(select, input:not([type=checkbox])) { width: 100%; }
+.mm-filters > label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.mm-group { scroll-margin-block: 16px; }
+/* the rest of a group: a full-width row like the rows above it */
+.mm-rest > summary { padding-block: 10px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: var(--fs-sm); font-weight: 600; }
+.mm-rest > summary:hover { color: var(--ink); }
+.library-tools input[type=search] { flex: 1 1 260px; }
+.library-tools input[type=number] { width: 100px; }
+/* long labels (German, 200 % text) wrap inside the button instead of leaving the window */
+:is(.library-tools, .mm-row__actions, .mm-warn) .btn { height: auto; min-height: 32px; max-width: 100%; padding-block: 6px; line-height: 1.25; white-space: normal; }
+@media (pointer: coarse), (max-width: 743px) {
+  :is(.library-tools, .mm-row__actions, .mm-warn) .btn { min-height: 40px; }
+}
+.library-tools button[aria-pressed=true]:not(:disabled, :hover:active) { background: var(--accent-soft); color: var(--accent-ink); }
+.library-table { overflow: auto; }
+.library-table :is(td, th) { padding: 10px; text-align: left; border-bottom: 1px solid var(--line); }
+.library-tools details { min-width: 0; overflow-wrap: anywhere; }
+.local-import {max-width:100%;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.local-import__files {display:grid;gap:10px;margin-top:10px}
+.local-import input {min-width:0;max-width:100%}

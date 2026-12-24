@@ -1,7 +1,8 @@
 /**
  * Chat as Markdown: for "Als Markdown laden" and "Ganzen Chat kopieren". Same shape as the
- * server's chat_markdown in the export ZIP (title, then "## Du" / "## Qwen" per message).
- * Thinking stays out; it is Qwen's scratch work, not part of the conversation.
+ * server's chat_markdown in the export ZIP (title, then "## You" / "## <model>" per message; older
+ * answers without a stored model: "## Answer").
+ * Thinking stays out; it is the model's scratch work, not part of the conversation.
  */
 
 import { passagePlace } from './knowledgeLinks'
@@ -12,7 +13,7 @@ export interface ExportMessage {
   content: string
   created_at?: string
   interrupted?: boolean
-  stats?: { finish_reason?: string } | null
+  stats?: { finish_reason?: string; model?: string } | null
   documents?: { name: string; kind: string; pages_total: number | null }[]
   /** Only the names: the images themselves stay in data/chat-images (legacy: daten/chatbilder). */
   images?: { name: string }[]
@@ -52,7 +53,7 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
     const text = (m.content ?? '').trimEnd()
     if (!text) continue
     const when = stamp(m.created_at)
-    lines.push(`## ${m.role === 'user' ? t('shell.export.you') : 'Qwen'}${when ? ` · ${when}` : ''}`, '')
+    lines.push(`## ${m.role === 'user' ? t('shell.export.you') : m.stats?.model || t('chat.answer.heading')}${when ? ` · ${when}` : ''}`, '')
     if (m.documents?.length) lines.push(`_${t('shell.export.attached', { list: m.documents.map(docLabel).join(', ') })}_`, '')
     if (m.images?.length)
       lines.push(`_${t('shell.export.images', { count: m.images.length, list: m.images.map((im) => im.name).join(', ') })}_`, '')

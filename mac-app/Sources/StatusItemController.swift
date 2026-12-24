@@ -72,7 +72,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         Task { @MainActor in
             var request = URLRequest(url: config.unloadURL, timeoutInterval: 10)
             request.httpMethod = "POST"
-            _ = try? await URLSession.shared.data(for: request)
+            _ = try? await AppConfig.send(request)
         }
     }
 }

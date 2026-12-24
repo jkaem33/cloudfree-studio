@@ -1,8 +1,8 @@
-"""Documents in the chat: attach a PDF, TXT or MD file and extract its text locally.
+"""Documents in the chat: attach a PDF, Word, Excel, TXT or MD file and extract its text locally.
 
 Flow: the interface uploads the file (`POST /api/dokumente?name=…`, raw body). Studio
-extracts the text right away (PDF via pypdf, page by page; TXT/MD as UTF-8 or
-Windows-1252) and stores only the text in `data/documents/<id>.json` (legacy:
+extracts the text right away (PDF via pypdf, page by page; DOCX/XLSX via office_text.py;
+TXT/MD as UTF-8 or Windows-1252) and stores only the text in `data/documents/<id>.json` (legacy:
 `daten/dokumente/`, 0600). The file itself is never stored. On sending, the text moves
 into the own message (`documents`) and the staged copy disappears. Staged documents that
 were never sent are removed after `STAGING_MAX_AGE`.
@@ -14,7 +14,8 @@ markers follow the UI language.
 Limits: long PDFs cost a lot of prefill time (on the M5 about 270–760 tokens/s) and
 memory. So Studio takes at most `MAX_DOC_CHARS` characters per document (whole pages from
 the start) and `MAX_MESSAGE_DOC_CHARS` per message and says visibly which pages are
-missing. Scanned PDFs without text are rejected (there is no OCR).
+missing. Scanned PDFs without text are rejected (the message points to the text recognition
+of the workspace, unless an Enterprise policy forbids it).
 
 Error texts come from the i18n catalog (`docs.*`); `DocumentError.key` keeps the key, so
 a stored reason (knowledge index) can be shown again in another language.
@@ -34,7 +35,7 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Collection
 
 from . import i18n, platform_support
 from .i18n import msg
@@ -50,10 +51,34 @@ i18n.register({
         "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Texterkennung kann "
               "Cloudfree Studio nicht; hänge eine PDF mit Text an oder kopiere den Text in die Nachricht.",
     },
+    "docs.scan_mac": {
+        "en": "This PDF contains no readable text; it is probably a scan. In Workspace, “Text from image or PDF” "
+              "recognizes the text; then attach or copy it.",
+        "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Im Workspace erkennt "
+              "„Text aus Bild oder PDF“ den Text; hänge ihn dann an oder kopiere ihn.",
+    },
+    "docs.scan_pc": {
+        "en": "This PDF contains no readable text; it is probably a scan. In Workspace, “Text from image or PDF” "
+              "recognizes the text (with the model PP-OCRv6 from Models); then attach or copy it.",
+        "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Im Workspace erkennt "
+              "„Text aus Bild oder PDF“ den Text (mit dem Modell PP-OCRv6 unter Modelle); hänge ihn dann an oder kopiere ihn.",
+    },
     "docs.not_pdf": {"en": "This file is called .pdf but is not a PDF.", "de": "Diese Datei heißt .pdf, ist aber kein PDF."},
     "docs.unsupported": {
-        "en": "Cloudfree Studio can attach PDF, TXT and Markdown (.md). Other formats do not work.",
-        "de": "Cloudfree Studio kann PDF, TXT und Markdown (.md) anhängen. Andere Formate gehen nicht.",
+        "en": "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), TXT and Markdown (.md). "
+              "Other formats do not work.",
+        "de": "Cloudfree Studio kann PDF, Word (.docx), Excel (.xlsx), TXT und Markdown (.md) anhängen. "
+              "Andere Formate gehen nicht.",
+    },
+    "docs.office_locked": {
+        "en": "This Office file has a password or an old format. Save it as .docx or .xlsx without a password "
+              "and attach it again.",
+        "de": "Diese Office-Datei hat ein Passwort oder ein altes Format. Speichere sie ohne Passwort als .docx "
+              "oder .xlsx und hänge sie neu an.",
+    },
+    "docs.broken_office": {
+        "en": "The Office file could not be read. Is it damaged?",
+        "de": "Die Office-Datei ließ sich nicht lesen. Ist sie beschädigt?",
     },
     "docs.not_text": {"en": "This does not look like a text file.", "de": "Das sieht nicht nach einer Textdatei aus."},
     "docs.no_pypdf": {"en": "PDF support is missing (pypdf).", "de": "PDF-Unterstützung fehlt (pypdf)."},
@@ -66,8 +91,8 @@ i18n.register({
     "docs.too_big": {"en": "The file is too large (at most {mb} MB).", "de": "Die Datei ist zu groß (höchstens {mb} MB)."},
     "docs.no_text": {"en": "The file contains no text.", "de": "In der Datei steht kein Text."},
     "docs.timeout": {
-        "en": "Reading the document took too long. Is the PDF very large or damaged?",
-        "de": "Das Dokument zu lesen hat zu lange gedauert. Ist das PDF sehr groß oder beschädigt?",
+        "en": "Reading the document took too long. Is the file very large or damaged?",
+        "de": "Das Dokument zu lesen hat zu lange gedauert. Ist die Datei sehr groß oder beschädigt?",
     },
     "docs.gone": {
         "en": "An attached document is no longer there. Please attach it again.",
@@ -119,6 +144,7 @@ EXTRACT_TIMEOUT = 60.0
 NAME_MAX = 120
 ID_RE = re.compile(r"^[a-f0-9]{16}$")
 TEXT_EXTENSIONS = {".txt": "txt", ".text": "txt", ".md": "md", ".markdown": "md"}
+OFFICE_EXTENSIONS = {".docx": "docx", ".xlsx": "xlsx"}
 _MB = MAX_UPLOAD_BYTES // (1024 * 1024)
 # German texts (kept for callers that import them); the errors use the catalog
 SCAN_HINT = msg("docs.scan", "de")
@@ -168,6 +194,10 @@ def _kind(name: str, data: bytes) -> str:
         raise _error(422, "docs.not_pdf")
     if ext in TEXT_EXTENSIONS:
         return TEXT_EXTENSIONS[ext]
+    if ext in OFFICE_EXTENSIONS:
+        if data.startswith(b"\xd0\xcf\x11\xe0"):  # an encrypted .docx is an old-style Office file outside
+            raise _error(422, "docs.office_locked")
+        return OFFICE_EXTENSIONS[ext]
     raise _error(415, "docs.unsupported")
 
 
@@ -222,8 +252,32 @@ def _pdf_pages(data: bytes) -> tuple[list[str], int]:
         raise _error(422, "docs.broken_pdf") from exc
 
 
+def _broken_key(kind: str) -> str:
+    return "docs.broken_office" if kind in ("docx", "xlsx") else "docs.broken_pdf"
+
+
+def _scan_error() -> DocumentError:
+    """A scan: the workspace can recognize its text (workflows.py, unless a policy forbids it)."""
+    from .enterprise import tool_allowed
+
+    if not tool_allowed("vision"):
+        return _error(422, "docs.scan")
+    return _error(422, "docs.scan_mac" if platform_support.IS_MACOS else "docs.scan_pc")
+
+
+def _plain_text(kind: str, data: bytes) -> str:
+    if kind not in ("docx", "xlsx"):
+        return _decode_text(data)
+    from .office_text import OfficeError, docx_text, xlsx_text
+
+    try:
+        return docx_text(data) if kind == "docx" else xlsx_text(data)
+    except OfficeError as exc:
+        raise _error(422, "docs.broken_office") from exc
+
+
 def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, Any]:
-    """Text from PDF/TXT/MD. Raises DocumentError with a message in the current language.
+    """Text from PDF/DOCX/XLSX/TXT/MD. Raises DocumentError with a message in the current language.
 
     `max_chars`: this much text is taken (whole pages from the start). For the chat
     `MAX_DOC_CHARS`; the index of your folders (knowledge.py) reads more.
@@ -267,7 +321,7 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
             truncated=len(pages) < total or used < all_chars,
         )
     else:
-        text = clean_text(_decode_text(data))
+        text = clean_text(_plain_text(kind, data))
         if not text:
             raise _error(422, "docs.no_text")
         total_chars = len(text)
@@ -297,9 +351,10 @@ BROKEN_DETAIL = msg("docs.broken_pdf", "de")
 async def extract_isolated(
     name: str, data: bytes, timeout: float = EXTRACT_TIMEOUT, max_chars: int | None = None
 ) -> dict[str, Any]:
-    """Like `extract`, but PDFs in a separate process that is killed after `timeout`.
+    """Like `extract`, but PDF and Office files in a separate process that is killed after `timeout`.
 
-    pypdf can compute for a very long time on broken or huge PDFs. A thread could not be
+    pypdf can compute for a very long time on broken or huge PDFs, and an Office file is an archive
+    that can unpack to a lot. A thread could not be
     cancelled (it would keep a core of the fanless Mac busy); a child process can. The
     result only reaches the staging area after success (caller).
     """
@@ -307,7 +362,8 @@ async def extract_isolated(
         raise _error(422, "docs.empty_file")
     if len(data) > MAX_UPLOAD_BYTES:
         raise _error(413, "docs.too_big", mb=_MB)
-    if _kind(clean_name(name), data) != "pdf":
+    kind = _kind(clean_name(name), data)
+    if kind not in ("pdf", *OFFICE_EXTENSIONS.values()):
         # text is read quickly; a late result is simply discarded
         try:
             return await asyncio.wait_for(asyncio.to_thread(extract, name, data, max_chars), timeout)
@@ -315,7 +371,7 @@ async def extract_isolated(
             raise _error(422, "docs.timeout") from None
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
-        "-I",
+        "-IB",
         "-X",
         "utf8",
         "-m",
@@ -345,17 +401,19 @@ async def extract_isolated(
         result = json.loads(out.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         tail = err.decode("utf-8", errors="replace")[-400:].strip()
-        log.warning("PDF reader ended without a result (code %s): %s", proc.returncode, tail)
-        raise _error(422, "docs.broken_pdf") from None
+        log.warning("Document reader ended without a result (code %s): %s", proc.returncode, tail)
+        raise _error(422, _broken_key(kind)) from None
     if isinstance(result, dict) and isinstance(result.get("error"), dict):
         e = result["error"]
         key = e.get("key") if isinstance(e.get("key"), str) and i18n.has(e["key"]) else None
+        if key == "docs.scan":
+            raise _scan_error()
         if not e.get("detail"):
-            raise _error(int(e.get("status") or 422), "docs.broken_pdf")
+            raise _error(int(e.get("status") or 422), _broken_key(kind))
         raise DocumentError(int(e.get("status") or 422), str(e["detail"]), key)
     doc = result.get("doc") if isinstance(result, dict) else None
     if not isinstance(doc, dict) or not isinstance(doc.get("pages"), list):
-        raise _error(422, "docs.broken_pdf")
+        raise _error(422, _broken_key(kind))
     return doc
 
 
@@ -373,6 +431,7 @@ def _child_main(argv: list[str]) -> int:
         pass
     raw = sys.stdin.buffer.read()
     head, _, data = raw.partition(b"\n")
+    name = ""
     with i18n.use_lang(argv[3] if len(argv) > 3 else None):
         try:
             name = str(json.loads(head.decode("utf-8")).get("name") or "")
@@ -382,7 +441,8 @@ def _child_main(argv: list[str]) -> int:
         except DocumentError as exc:
             payload = {"error": {"status": exc.status, "detail": exc.detail, "key": exc.key}}
         except Exception:  # noqa: BLE001
-            payload = {"error": {"status": 422, "detail": msg("docs.broken_pdf"), "key": "docs.broken_pdf"}}
+            key = _broken_key(OFFICE_EXTENSIONS.get(os.path.splitext(name.lower())[1], ""))
+            payload = {"error": {"status": 422, "detail": msg(key), "key": key}}
     # Bytes, not text: with -I the child ignores PYTHONUTF8, and on Windows a text stdout
     # would use the ANSI code page while the parent decodes UTF-8.
     sys.stdout.buffer.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -511,14 +571,14 @@ class DocumentStore:
         except FileNotFoundError:
             return False
 
-    def prune(self, max_age: float = STAGING_MAX_AGE, now: float | None = None) -> int:
-        """Remove staged documents never sent after a while (text only; the original stays with the person)."""
+    def prune(self, max_age: float = STAGING_MAX_AGE, now: float | None = None, keep: Collection[str] = ()) -> int:
+        """Remove staged documents never sent after a while, except `keep` (text only; the original stays with the person)."""
         now = time.time() if now is None else now
         removed = 0
         if not self.dir.is_dir():
             return 0
         for path in self.dir.glob("*.json"):
-            if not ID_RE.match(path.stem):
+            if not ID_RE.match(path.stem) or path.stem in keep:
                 continue
             try:
                 if now - path.stat().st_mtime > max_age:

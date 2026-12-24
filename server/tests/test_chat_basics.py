@@ -118,12 +118,23 @@ def test_unchanged_pre_rename_default_reads_as_the_new_default(tmp_path):
     assert path.read_text(encoding="utf-8").startswith("Du bist Qwen und läufst in Studio,")
 
 
+@pytest.mark.parametrize("old", LEGACY_DEFAULT_SYSTEM_PROMPTS)
+def test_every_earlier_default_reads_as_the_neutral_one(tmp_path, old):
+    """Earlier defaults told every model it was Qwen; an unchanged file must not keep doing so."""
+    ctx = ChatContext(tmp_path)
+    (tmp_path / "grundanweisung.md").write_text(old + "\n", encoding="utf-8")
+    assert ctx.system.view()["is_default"] is True
+    text, _key = ctx.build({"messages": []})
+    assert text.startswith("Du bist der Assistent in Cloudfree Studio") and "Qwen" not in text
+
+
 # ---- Answer length, answer style, "Continue" ----------------------------------------------
 def test_max_tokens_and_sampler_profiles(client, fake_llm):
     chat = client.post("/api/chats").json()
     send(client, chat["id"], "Kurz", thinking=False)
     assert fake_llm.calls[-1]["max_tokens"] == MAX_TOKENS == 8192
     assert fake_llm.calls[-1]["sampling"] == sampling_for("normal", False)
+    fake_llm.script = ["Plan", "</think>", "Antwort"]
     done = send(client, chat["id"], "Gründlich", thinking=True, profile="praezise")[-1][1]
     assert fake_llm.calls[-1]["max_tokens"] == MAX_TOKENS_THINKING == 16384
     assert fake_llm.calls[-1]["sampling"] == {"temp": 0.6, "top_p": 0.95, "top_k": 20, "presence_penalty": 0.0}
@@ -134,6 +145,8 @@ def test_max_tokens_and_sampler_profiles(client, fake_llm):
     assert saved[2]["profile"] == "praezise" and saved[2]["thinking_requested"] is True
     # Regenerate takes the question's style and thinking
     stream(client, f"/api/chats/{chat['id']}/regenerate")
+    versions = client.get(f"/api/chats/{chat['id']}").json()["messages"][2]["answer_versions"]
+    assert versions == [saved[3]["content"]]
     assert fake_llm.calls[-1]["sampling"] == sampling_for("praezise", True)
     assert client.post(f"/api/chats/{chat['id']}/messages", json={"content": "x", "profile": "wild"}).status_code == 422
 

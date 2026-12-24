@@ -244,6 +244,30 @@ def test_options_map_to_studio_settings(on, fake_llm):
     assert body["choices"][0]["finish_reason"] == "length"
 
 
+@pytest.mark.parametrize("name,value", [
+    ("logprobs", True), ("top_logprobs", 5), ("logit_bias", {"50256": -100}),
+    ("modalities", ["text", "audio"]), ("modalities", "audio"), ("audio", {"voice": "alloy", "format": "wav"}),
+])
+def test_what_the_answer_could_not_contain_is_refused(on, name, value):
+    client, _, auth = on
+    for stream in (False, True):
+        r = client.post("/v1/chat/completions", json=chat_body(**{name: value}, stream=stream), headers=auth)
+        error = r.json()["error"]
+        assert r.status_code == 400 and set(error) == {"message", "type", "param", "code"}
+        assert (error["param"], error["type"], error["code"]) == (name, "invalid_request_error", "invalid_request")
+        assert name in error["message"]
+
+
+def test_switched_off_and_ignored_fields_are_accepted(on):
+    client, _, auth = on
+    off = {"logprobs": False, "top_logprobs": None, "logit_bias": {}, "modalities": ["text"], "audio": None}
+    ignored = {"top_p": 0.5, "stop": ["x"], "seed": 1, "presence_penalty": 0.1, "frequency_penalty": 0.1, "user": "u",
+               "metadata": {"a": "b"}, "store": False, "service_tier": "auto", "parallel_tool_calls": True,
+               "reasoning_effort": "low", "verbosity": "low", "prediction": None}
+    r = client.post("/v1/chat/completions", json=chat_body(**off, **ignored), headers=auth)
+    assert r.status_code == 200, r.text
+
+
 @pytest.mark.parametrize("body,code", [
     (chat_body(n=2), "n_unsupported"),
     ({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:x"}}]}]},
@@ -552,3 +576,16 @@ def test_loaded_model_cannot_be_unloaded_while_an_api_answer_runs(on, fake_llm):
     wait_for(lambda: fake_llm.yielded > 5)
     assert u.post("/api/llm/unload").status_code == 409
     t.join(10)
+
+
+def test_json_object_output(on, fake_llm):
+    """A wrong answer goes back to the model once, then it is an error."""
+    _, client, headers = on
+    body = {**chat_body(), "response_format": {"type": "json_object"}}
+    path = "/v1/chat/completions"
+    assert client.post(path, headers=headers, json=body).status_code == 422
+    assert len(fake_llm.calls) == 2
+    fake_llm.script = ['{"ok":true}']
+    result = client.post(path, headers=headers, json=body)
+    assert result.json()["choices"][0]["message"]["content"] == fake_llm.script[0]
+    assert client.post(path, headers=headers, json={**body, "stream": True}).status_code == 400

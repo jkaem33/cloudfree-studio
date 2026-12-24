@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
-import type { EngineEstimate, EngineStatus, Preset } from '../api/types'
+import type { EngineEstimate, EngineStatus } from '../api/types'
 import { useStudio } from '../state/studio'
-import { PRESET_LABEL, approx, engineName, engineProblem } from '../lib/format'
+import { approx, engineName, engineProblem } from '../lib/format'
 import { ENGINE_SETTINGS_EVENT, cx, usePresence } from './ui'
 import { t, useT } from '../i18n'
 
-/** Time for one preset as the server reports it (measured runs or a guide value). */
-function estimate(e: EngineStatus, preset: Preset): EngineEstimate | null {
-  const est = e.estimates?.[preset]
+/** Time for one image as the server reports it (measured runs or a guide value). */
+function estimate(e: EngineStatus): EngineEstimate | null {
+  const est = e.estimates?.entwurf
   if (!est || typeof est !== 'object' || !(est.seconds > 0)) return null
   return est
 }
@@ -19,7 +19,7 @@ function runs(n: number) {
 
 /**
  * One time row: "~44 s · 9 runs" when measured, "~4 min · guide value" when nothing has
- * run at this size yet. Same formatter as the composer's draft/final segment.
+ * run at this size yet. Same formatter as the composer's hint line.
  */
 function TimeRow({ name, est }: { name: string; est: EngineEstimate | null }) {
   const tr = useT()
@@ -52,7 +52,7 @@ function TimeRow({ name, est }: { name: string; est: EngineEstimate | null }) {
 
 /**
  * Sidebar footer: the image engine and its state. Opens upward from the footer into a
- * read-only status card (readiness, version, learned Draft and Final times).
+ * read-only status card (readiness, version, learned time for one image).
  */
 export function EngineSettings() {
   const { status, connection } = useStudio()
@@ -104,9 +104,7 @@ export function EngineSettings() {
     }
   }, [open])
 
-  const entwurf = engine ? estimate(engine, 'entwurf') : null
-  const final = engine ? estimate(engine, 'final') : null
-  const known = entwurf != null || final != null
+  const time = engine ? estimate(engine) : null
   const problem = engine && !engine.ready ? (engineProblem(engine) ?? tr('shell.engine.notReadyTitle')) : null
   const missing = engine && !engine.ready ? engine.models_missing : []
 
@@ -175,10 +173,9 @@ export function EngineSettings() {
                   </ul>
                 </div>
               )}
-              {known ? (
+              {time ? (
                 <dl className="engine-pop__times">
-                  <TimeRow name={PRESET_LABEL.entwurf} est={entwurf} />
-                  <TimeRow name={PRESET_LABEL.final} est={final} />
+                  <TimeRow name={tr('shell.word.image')} est={time} />
                 </dl>
               ) : (
                 <p className="engine-pop__unmeasured">{tr('shell.engine.noTimes')}</p>

@@ -1,12 +1,10 @@
 /**
- * Texts built by src/lib/format.ts: presets, sizes, image kinds, job progress, loading lines.
+ * Texts built by src/lib/format.ts: sizes, image kinds, job progress, loading lines.
  * English is the source: every key here must also exist in ../de/format.ts.
  */
 export const format = {
-  preset: {
-    entwurf: 'Draft',
-    final: 'Final',
-  },
+  /** What every rendered result is called. */
+  image: 'Image',
   size: {
     quer: 'Landscape',
     hoch: 'Portrait',
@@ -16,21 +14,20 @@ export const format = {
     iphone: 'iPhone wallpaper',
   },
   art: {
-    verfeinern: 'Refined',
     bearbeiten: 'Edited',
     retusche: 'Retouched',
     hochskalieren: '{factor}×',
     vorlage: 'From photo',
+    werkzeug: 'Workspace',
   },
   action: {
-    verfeinern: 'Refining{from}',
     bearbeiten: 'Changing{from}',
     retusche: 'Retouching{from}',
     hochskalieren: 'Upscaling{from} {factor}×',
     vorlage: 'From your photo',
   },
   progress: {
-    unloading: 'Unloading Qwen from memory …',
+    unloading: 'Unloading the chat model from memory …',
     loadingModel: 'Loading model …',
     saving: 'Saving …',
     starting: 'Starting …',
@@ -44,15 +41,17 @@ export const format = {
     chipWarm: 'Chip warm · {seconds} s/step',
   },
   short: {
-    unloading: 'Qwen unloading',
+    unloading: 'Freeing memory',
     loadingModel: 'loading model',
     saving: 'saving',
     starting: 'starting',
   },
   loading: {
     helper: 'Loading {name} · {seconds} s',
-    vision: 'Qwen is loading with image understanding · {seconds} s (up to ~1 min the first time)',
-    chat: 'Loading Qwen · {seconds} s (up to ~1 min the first time)',
+    vision: '{name} is loading with image understanding · {seconds} s (up to ~1 min the first time)',
+    chat: '{name} is loading · {seconds} s (up to ~1 min the first time)',
+    /** {name} while no model is chosen: starts a sentence. */
+    noName: 'The chat model',
   },
   engine: {
     missing: 'Missing: {models}',

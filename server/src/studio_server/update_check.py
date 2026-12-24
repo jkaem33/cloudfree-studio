@@ -430,6 +430,8 @@ class UpdateManager:
 
     # ---- check -----------------------------------------------------------------------------
     async def run_check(self) -> dict[str, Any]:
+        from . import enterprise
+        enterprise.require_online()
         if self._checking:
             raise UpdateError(409, "update.check_running")
         now = self.clock()
@@ -562,6 +564,8 @@ class UpdateManager:
         return state["state"] == "failed" and state.get("step") in ("python", "web")
 
     async def start_apply(self, tag: str) -> dict[str, Any]:
+        from . import enterprise
+        enterprise.require_online()
         if not is_release_tag(tag):
             raise UpdateError(422, "update.bad_tag")
         if self.running:
@@ -724,7 +728,8 @@ class UpdateManager:
 _SAFE_METHODS = frozenset({"GET", "HEAD"})
 # Still allowed while locked: the update routes themselves (restart!) and the desktop
 # shell's graceful stop
-LOCK_ALLOWED_PREFIXES = ("/api/update", "/api/app/shutdown")
+# Saving the workspace starts no work and must still succeed right before the restart
+LOCK_ALLOWED_PREFIXES = ("/api/update", "/api/app/shutdown", "/api/workspace/state")
 
 
 class UpdateLockMiddleware:

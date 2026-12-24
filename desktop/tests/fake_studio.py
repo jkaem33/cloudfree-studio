@@ -4,11 +4,16 @@ Started by the fake repo's start.sh, exactly like the real start script would st
 It answers GET /api/status like Studio (with an "engine" key), records what the app passed in its
 environment to $STUDIO_HOME/fake-env.json (the token only as its length) and stops on
 POST /api/app/shutdown with the right X-Studio-Shutdown-Token, like the real route.
+
+With STUDIO_ENTERPRISE_KEY (Offline and Enterprise) it behaves like the real middleware: it proves that it knows the
+key, refuses everything without it, and `GET /api/app/pending` answers FAKE_ACTION as soon as the page was opened with
+the cookie. $STUDIO_HOME/fake-session.json says how the page and the app came in.
 Binds 127.0.0.1 only.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -18,6 +23,9 @@ from pathlib import Path
 PORT = int(os.environ.get("STUDIO_PORT", "8877"))
 HOME = Path(os.environ.get("STUDIO_HOME", "."))
 TOKEN = os.environ.pop("STUDIO_SHUTDOWN_TOKEN", "")
+KEY = os.environ.pop("STUDIO_ENTERPRISE_KEY", "")
+ACTION = os.environ.get("FAKE_ACTION") or None
+SEEN: dict = {"page_with_cookie": False, "app_with_header": False, "refused": []}
 
 STATUS = {
     "engine": {"state": "bereit"},
@@ -36,8 +44,43 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _authorized(self) -> bool:
+        """True without a key. Remembers how the request showed it."""
+        if not KEY:
+            return True
+        cookies = [part.strip() for part in self.headers.get("Cookie", "").split(";")]
+        if self.headers.get("X-Studio-Session") == KEY:
+            SEEN["app_with_header"] = True
+        elif f"studio_session={KEY}" in cookies:
+            SEEN["page_with_cookie"] = SEEN["page_with_cookie"] or self.path == "/"
+        else:
+            SEEN["refused"].append(self.path)
+            self._note()
+            self._send(403, {"detail": "session"})
+            return False
+        self._note()
+        return True
+
+    def _note(self) -> None:
+        SEEN["host"] = self.headers.get("Host")
+        (HOME / "fake-session.json").write_text(json.dumps(SEEN), encoding="utf-8")
+
     def do_GET(self) -> None:  # noqa: N802 - http.server API
-        if self.path == "/api/status":
+        if KEY and self.path == "/api/enterprise/proof":
+            data = hashlib.sha256(KEY.encode()).hexdigest().encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if not self._authorized():
+            return
+        if self.path == "/api/app/pending":
+            if self.headers.get("X-Studio-Shutdown-Token") != TOKEN:
+                self._send(403, {"detail": "forbidden"})
+            else:
+                self._send(200, {"action": ACTION if SEEN["page_with_cookie"] else None})
+        elif self.path == "/api/status":
             self._send(200, STATUS)
         elif self.path == "/":
             data = b"<!doctype html><html lang=en><title>Fake Studio</title><p>Fake Studio</p></html>"
@@ -50,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"detail": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802 - http.server API
+        if not self._authorized():
+            return
         if self.path == "/api/app/shutdown":
             if not TOKEN:
                 self._send(404, {"detail": "not found"})
@@ -72,6 +117,8 @@ def main() -> None:
     record = {
         "token_len": len(TOKEN),
         "token_hex": all(c in "0123456789abcdef" for c in TOKEN),
+        "key_len": len(KEY),
+        "mode": os.environ.get("STUDIO_MODE"),
         "port": PORT,
         "home": str(HOME),
         "cloudfree_app": os.environ.get("CLOUDFREE_APP"),

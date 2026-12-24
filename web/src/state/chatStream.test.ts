@@ -176,6 +176,8 @@ describe('parseDone / parseStats', () => {
     expect(s?.profile).toBe('kreativ')
     expect(s?.continued).toBe(1)
     expect(parseStats({ stats: { tokens: 1, profile: 'wild' } })?.profile).toBeUndefined()
+    // the heading above the answer names the model that wrote it
+    expect(parseStats({ stats: { tokens: 1, model: 'Gemma 3 12B' } })?.model).toBe('Gemma 3 12B')
   })
 
   it('marks stopped answers from any source', () => {

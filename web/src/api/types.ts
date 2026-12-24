@@ -5,14 +5,17 @@ import type { ModelsStatus } from './models'
 
 export type LlmState = 'unloaded' | 'loading' | 'ready' | 'generating'
 export type Workbench = 'frei' | 'text' | 'bild'
-export type Preset = 'entwurf' | 'final'
+/** The one way to render. The id is internal: it is never shown. */
+export type Preset = 'entwurf'
+/** What old data on disk may still carry: images and jobs from before there was only one way to render. */
+export type StoredPreset = Preset | 'final'
 /**
- * What a job does with input pictures (LABOR.md 16.12.2026): text = prompt only; verfeinern =
- * Final refined from a draft (img2img); bearbeiten = an instruction on a picture; retusche = the
- * same inside a painted mask; hochskalieren = ESRGAN without sampling; vorlage = own photo as
- * starting picture.
+ * What a job does with input pictures (LABOR.md 16.12.2026): text = prompt only;
+ * bearbeiten = an instruction on a picture; retusche = the same inside a painted mask;
+ * hochskalieren = ESRGAN without sampling; vorlage = own photo as starting picture.
+ * verfeinern occurs only in old data (shown as a plain image).
  */
-export type JobArt = 'text' | 'verfeinern' | 'bearbeiten' | 'retusche' | 'hochskalieren' | 'vorlage'
+export type JobArt = 'text' | 'verfeinern' | 'bearbeiten' | 'retusche' | 'hochskalieren' | 'vorlage' | 'werkzeug'
 export type JobState = 'wartet' | 'laedt_modell' | 'druckt' | 'fertig' | 'fehler' | 'abgebrochen'
 
 export interface Job {
@@ -20,7 +23,7 @@ export interface Job {
   sheet: string
   prompt: string
   negative_prompt?: string
-  preset: Preset
+  preset: StoredPreset
   width: number
   height: number
   seed: number
@@ -55,7 +58,7 @@ export interface Job {
   hold?: string | null
   hold_kind?: HoldKind | null
   art?: JobArt
-  /** img2img strength (verfeinern 0.35–0.75, bearbeiten 1.0, hochskalieren 0). */
+  /** img2img strength (bearbeiten 1.0, hochskalieren 0). */
   strength?: number | null
   source_image_id?: string | null
   /** The input picture, shown dimmed in the running tile (the engine has no live preview). */
@@ -108,7 +111,7 @@ export interface EngineStatus {
   /** German problem text, null when ready. */
   detail: string | null
   models_missing: string[]
-  /** Time per preset at 1216×896 (see EngineEstimate). */
+  /** Time per image at 1216×896 (see EngineEstimate). */
   estimates?: Partial<Record<Preset, EngineEstimate>> | null
 }
 
@@ -145,6 +148,8 @@ export interface BetriebStatus {
   worker: { state: 'idle' | 'sleeping' | 'working' | 'stopped'; restarts: number; last_restart: string | null }
   /** Chat files that could not be read; a copy lies in data/broken/chats/ (legacy: daten/defekt/chats/). */
   broken_chats: { file: string; copy: string | null; since: string }[]
+  /** Other damaged files that were set aside in the last two weeks (missing on older servers). */
+  broken_files?: { file: string; copy: string; since: string }[]
 }
 
 export interface HelperStatus {
@@ -237,6 +242,12 @@ export interface KnowledgeFolder {
   fehler: number
   /** The folder is not there right now (e.g. an external disk). */
   fehlt: boolean
+  /** Files over the limit per folder, not searched. */
+  uebersprungen?: number
+  /** Files in formats that are not read. */
+  andere?: number
+  /** The folder or a part of it cannot be read (permission withdrawn). */
+  gesperrt?: boolean
 }
 
 /** GET /api/wissen */
@@ -260,7 +271,30 @@ export interface FolderListing {
   waehlbar: boolean
 }
 
+/** What the page can ask the app for (enterprise.ACTIONS). */
+export type ProtectionAction = 'standard' | 'offline' | 'enterprise' | 'lock' | 'backup' | 'restore'
+
 export interface Status {
+  enterprise?: boolean
+  protection?: {
+    mode: 'standard' | 'offline' | 'enterprise'
+    switchable: boolean
+    /** Windows and Linux: the page asks the server for another mode. On a Mac it asks the app. */
+    by_page?: boolean
+    pinned: boolean
+    profile: string
+    downloads: string[]
+    sample: number | null
+    violations: number
+    /** Time of the last one (seconds), also from before the last restart. */
+    last_violation?: number | null
+    /** Minutes until the app locks itself; null if this package does not lock itself. */
+    idle: number | null
+    backup: boolean
+    retention: number
+    /** Tools the policy allows (enterprise.AUTOMATION and MEDIA). */
+    tools: string[]
+  }
   /** Idle-time work (descriptions, folder index). Optional only to survive an older server. */
   leerlauf?: { beschreiben: DescribeStatus; wissen: KnowledgeStatus }
   /** Small helper model (titles, prompt helper). Optional only to survive an older server. */
@@ -278,8 +312,8 @@ export interface Status {
   queue: { waiting: number; later?: number; running: Job | null; paused?: boolean }
   workbench: Workbench
   /**
-   * Optional: learned durations in seconds for 1216×896 (timing.json): per preset, plus
-   * "final-verfeinern", "entwurf-bild" (edit/retouch/photo) and "hochskalieren-x2"/"-x4".
+   * Optional: learned durations in seconds for 1216×896 (timing.json): "entwurf" (image
+   * from text), "entwurf-bild" (edit/retouch/photo) and "hochskalieren-x2"/"-x4".
    */
   estimates?: Partial<Record<Preset | EstimateKind, number>>
   /** Optional: total number of images in the gallery. */
@@ -299,9 +333,10 @@ export interface Status {
 /**
  * Why a feature is not usable: platform = not in this version on this OS/processor;
  * engine_missing / model_missing = install it on the Models page; license = needs acceptance;
- * not_ready = installed but its check failed; hardware = this computer is too small.
+ * not_ready = installed but its check failed; hardware = this computer is too small;
+ * not_approved = the Enterprise policy lists no model for it.
  */
-export type FeatureReason = 'platform' | 'engine_missing' | 'model_missing' | 'license' | 'not_ready' | 'hardware'
+export type FeatureReason = 'platform' | 'engine_missing' | 'model_missing' | 'license' | 'not_ready' | 'hardware' | 'not_approved'
 
 export interface FeatureState {
   /** Possible on this OS and processor in this version at all. */
@@ -414,6 +449,8 @@ export interface MessageStats {
   profile?: SamplerProfile
   /** How often "Continue" continued this answer. */
   continued?: number
+  /** Name of the model that wrote this answer (chats from before 3.0: missing). */
+  model?: string
 }
 
 /** Answer style: "Precise · Normal · Creative" (sampler settings on the server). */
@@ -450,6 +487,7 @@ export interface SystemPrompt {
 }
 
 export interface ChatMessage {
+  answer_versions?: string[]
   id?: string
   role: 'user' | 'assistant'
   content: string
@@ -460,6 +498,8 @@ export interface ChatMessage {
   stopped?: boolean
   /** The answer broke off (server ended or crashed mid-answer); the saved part stays. */
   interrupted?: boolean
+  /** Own message, the last one: why no answer came to it. */
+  answer_error?: string
   /** Own message: when it was last edited ("bearbeitet"). */
   edited_at?: string | null
   /** Own message: Denken and answer style it was sent with. */
@@ -473,13 +513,15 @@ export interface ChatMessage {
   wissen?: KnowledgePassage[]
   /** Why there are no passages (no folders, not indexed yet, no memory …). */
   wissen_hinweis?: string | null
-  /** Answer: drafts Qwen ordered with the tool "bild_erzeugen" (job cards in the chat). */
+  /** Folders that question searched (missing with `wissen`: all of them). */
+  knowledge_folders?: string[]
+  /** Answer: images Qwen ordered with the tool "bild_erzeugen" (job cards in the chat). */
   auftraege?: ChatAuftrag[]
-  /** Qwen asked for more drafts than Studio orders per answer; this many were dropped. */
+  /** Qwen asked for more images than Studio orders per answer; this many were dropped. */
   auftraege_zu_viele?: number
 }
 
-/** A draft Qwen ordered in the chat. Live state comes from the job; this is what the chat stored. */
+/** An image Qwen ordered in the chat. Live state comes from the job; this is what the chat stored. */
 export interface ChatAuftrag {
   job_id: string | null
   sheet: string | null
@@ -575,6 +617,15 @@ export interface ChatMeterInfo {
   answers: number
 }
 
+/** An "Edit" that broke off: the old messages are back, this is what the edit had. */
+export interface InterruptedEdit {
+  /** The own message that was edited. */
+  message_id: string
+  content: string
+  /** Start of the new answer; may be empty. */
+  answer: string
+}
+
 export interface Chat extends ChatSummary {
   messages: ChatMessage[]
   /** The server is still writing an answer in this chat (it keeps going if the client disconnects). */
@@ -590,6 +641,7 @@ export interface Chat extends ChatSummary {
   summary_of?: { id: string; title: string } | null
   /** Set on the old chat once it was continued elsewhere. */
   continued_in?: { id: string; title: string } | null
+  interrupted_edit?: InterruptedEdit | null
   title_source?: 'ki' | null
 }
 
@@ -603,7 +655,7 @@ export interface StudioImage {
   thumb_url?: string
   prompt: string
   negative_prompt?: string
-  preset: Preset
+  preset: StoredPreset
   width: number
   height: number
   seed: number
@@ -627,10 +679,6 @@ export interface StudioImage {
   /** Favourite and 0–5 stars (stored in the image's .json). */
   favorit?: boolean
   sterne?: number
-  /** A Final made from a draft: that draft (the pair; the draft hides under it in "Alle"). */
-  draft?: { id: string; sheet?: string | null; url?: string; thumb_url?: string; width?: number; height?: number } | null
-  /** A draft with a Final: the newest Final's id. */
-  final_id?: string | null
   /** Edited or upscaled from this image. */
   source?: { id: string; sheet?: string | null; thumb_url?: string } | null
   group?: string | null
@@ -657,15 +705,11 @@ export interface StudioImage {
   beschreibung_modell?: string | null
 }
 
-export type EstimateKind = 'final-verfeinern' | 'entwurf-bild' | 'hochskalieren-x2' | 'hochskalieren-x4'
+export type EstimateKind = 'entwurf-bild' | 'hochskalieren-x2' | 'hochskalieren-x4'
 
 /** Image counts per gallery view (server-side, over the whole gallery). */
 export interface GalleryCounts {
   alle: number
-  /** Tiles in "Alle": drafts with a Final lie under it and do not count. */
-  gestapelt?: number
-  entwurf: number
-  final: number
   favoriten: number
   papierkorb: number
 }
@@ -752,19 +796,17 @@ export interface SecurityStatus {
 }
 
 export interface NewJob {
+  native?: {name:string; license:string; sha256:string; consent:true}
+  tuning?: { steps?: number; guidance?: number; detail: number; denoise: number }
   prompt: string
   /** Has no effect at CFG 1 (LABOR.md a); the server ignores it. Kept for older callers. */
   negative_prompt?: string
-  preset: Preset
+  preset?: Preset
   width: number
   height: number
   seed?: number
   parent_id?: string
   spaeter?: LaterMode
-  /** 'verfeinern': refine `source_image_id` into a Final (img2img). */
-  art?: 'text' | 'verfeinern'
-  source_image_id?: string
-  strength?: number
   vorlage?: { id: string; rolle: 'ausgang' | 'referenz'; staerke?: number }
   /** Active project: the job and its image belong to it, its style goes to the prompt. */
   projekt_id?: string
@@ -812,10 +854,10 @@ export interface Diagnose {
     render: Partial<Record<Preset, RenderMetric>>
   }
   errors: { at: string; level: 'fehler' | 'warnung'; source: string; message: string }[]
-  job_errors: { at: string | null; sheet: string | null; preset: Preset | null; message: string }[]
+  job_errors: { at: string | null; sheet: string | null; preset: StoredPreset | null; message: string }[]
   tasks: Record<string, { restarts: number; last_restart: string | null; last_error: string | null }>
   betrieb: BetriebStatus
-  usage: Record<'bilder' | 'vorschau' | 'papierkorb' | 'chats' | 'modelle' | 'engine' | 'logs', number>
+  usage: Record<'bilder' | 'vorschau' | 'papierkorb' | 'chats' | 'modelle' | 'engine' | 'logs' | 'knowledge' | 'render_cache' | 'kept' | 'rest', number>
   log_file: string | null
 }
 
@@ -850,7 +892,7 @@ export interface Settings {
   /** Idle-time work; false = paused. */
   bilder_beschreiben: boolean
   wissen_indizieren: boolean
-  /** Qwen may order drafts in the chat (tool "bild_erzeugen"). */
+  /** Qwen may order images in the chat (tool "bild_erzeugen"). */
   bilder_im_chat: boolean
   /** Studio-wide UI language (also read by the Mac app). Absent on servers that do not know it yet. */
   language?: 'en' | 'de'
@@ -895,8 +937,9 @@ export interface Projekt {
 
 export type ProjektInput = Pick<Projekt, 'name' | 'kontext' | 'stil'>
 
-/* ---------- Night shift: many drafts overnight, Qwen rates, the best become Finals ---------- */
+/* ---------- Night shift: many images overnight, Qwen rates, the best are picked ---------- */
 
+/** 'finals' occurs only in runs from before the best images were picked instead of rendered again. */
 export type NachtschichtPhase = 'geplant' | 'entwuerfe' | 'bewerten' | 'finals' | 'fertig' | 'abgebrochen'
 
 export interface NachtschichtZahlen {
@@ -905,8 +948,11 @@ export interface NachtschichtZahlen {
   laufend: number
   fehler: number
   bewertet: number
-  finals: number
-  finals_fertig: number
+  /** Images picked as the best (absent on an older server). */
+  auswahl?: number
+  /** Second renders of an old run and how many of them finished. */
+  finals?: number
+  finals_fertig?: number
 }
 
 export interface NachtschichtSummary {
@@ -937,10 +983,11 @@ export interface NachtschichtEntwurf {
   punkte: number | null
   grund: string | null
   bewertung_fehler?: string | null
-  /** This draft became one of the Finals. */
-  final?: boolean
+  /** Picked as one of the best. */
+  auswahl?: boolean
 }
 
+/** Old runs only: a picked image that was rendered once more. */
 export interface NachtschichtFinal {
   job_id: string | null
   sheet: string | null
@@ -963,13 +1010,16 @@ export interface Nachtschicht {
   format: string
   width: number
   height: number
+  /** How many of the best to pick (0–3). */
   finals: number
   projekt_id: string | null
   prompts: { prompt: string; anzahl: number }[]
   hinweis: string | null
   bewertung: { modus: 'qwen' | 'keine' | 'fehler' }
   entwuerfe: NachtschichtEntwurf[]
-  finals_auftraege: NachtschichtFinal[]
+  /** Old runs only; the file on disk calls it `final_auftraege`. */
+  finals_auftraege?: NachtschichtFinal[]
+  final_auftraege?: NachtschichtFinal[]
   zahlen: NachtschichtZahlen
   bewertet_laeuft: boolean
   min_punkte: number

@@ -1,5 +1,8 @@
 """Small helper model (Qwen3.5-4B, 4 bit, ~3.4 GB) for short tasks: chat titles and the prompt helper.
 
+On Windows and Linux an own llama-server does the same work (`helper_llamacpp.py`); this module
+holds what both share (`HelperService`, titles) and the Mac's process.
+
 The model runs in a process of its own (`python -m studio_server.helper_worker`): its own
 Metal context, no second MLX model in the server process, and unloading means "end the
 process", so the memory is surely freed. They talk through JSON lines on stdin/stdout;
@@ -24,7 +27,6 @@ import asyncio
 import json
 import logging
 import os
-import select
 import subprocess
 import sys
 import threading
@@ -33,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
-from . import OFFLINE_ENV, i18n
+from . import OFFLINE_ENV, i18n, platform_support
 from .i18n import msg
 
 log = logging.getLogger("studio.helper")
@@ -120,12 +122,18 @@ class SubprocessHelper:
         self.proc: subprocess.Popen | None = None
         self._ready = False
         self._buf = b""
+        self._pipe: platform_support.PipeReader | None = None
 
     @property
     def loaded(self) -> bool:
         return self.proc is not None and self.proc.poll() is None and self._ready
 
     def _start(self) -> None:
+        from . import enterprise
+        try:
+            enterprise.verify_folder(self.model_dir)
+        except PermissionError as exc:
+            raise HelperError(str(exc)) from exc
         env = {**os.environ, **OFFLINE_ENV, **(self.env or {})}
         env.pop("PYTHONSTARTUP", None)
         self.proc = subprocess.Popen(
@@ -136,9 +144,12 @@ class SubprocessHelper:
             env=env,
             bufsize=0,
             close_fds=True,
+            **platform_support.no_window_kwargs(),
         )
+        platform_support.kill_with_parent(self.proc)
         self._ready = False
         self._buf = b""
+        self._pipe = None
 
     def _write(self, payload: dict[str, Any]) -> None:
         proc = self.proc
@@ -156,9 +167,10 @@ class SubprocessHelper:
         proc = self.proc
         if proc is None or proc.stdout is None:
             raise HelperError(self.MSG_NOT_RUNNING)
-        fd = proc.stdout.fileno()
+        if self._pipe is None:
+            self._pipe = platform_support.PipeReader(proc.stdout.fileno())
         while True:
-            # whole lines from our own buffer (no buffered readline: select would not see it)
+            # whole lines from our own buffer (no buffered readline: a time limit would not see it)
             while b"\n" in self._buf:
                 line, self._buf = self._buf.split(b"\n", 1)
                 try:
@@ -173,13 +185,12 @@ class SubprocessHelper:
                 raise HelperError(self.MSG_TIMEOUT)
             if poll is not None:
                 poll()
-            ready, _, _ = select.select([fd], [], [], min(left, 0.2 if poll is not None else 1.0))
-            if not ready:
+            chunk = self._pipe.read(min(left, 0.2 if poll is not None else 1.0))
+            if chunk is None:
                 if proc.poll() is not None:
                     self._kill()
                     raise HelperError(self.MSG_ENDED)
                 continue
-            chunk = os.read(fd, 65536)
             if not chunk:
                 self._kill()
                 raise HelperError(self.MSG_ENDED)
@@ -250,6 +261,7 @@ class SubprocessHelper:
     def _kill(self) -> None:
         proc = self.proc
         self.proc = None
+        self._pipe = None
         self._ready = False
         if proc is None:
             return

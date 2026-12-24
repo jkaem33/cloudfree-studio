@@ -18,27 +18,29 @@ import {
   MemoryStick,
   MessageSquare,
   Package,
+  PanelsTopLeft,
   Pause,
   Play,
   Search,
   Settings as SettingsIcon,
-  Sparkles,
+  ShieldCheck,
   SquarePen,
   Star,
+  SunMoon,
   Trash2,
   X,
-  Zap,
 } from 'lucide-react'
 import { ApiError, api, imageThumbUrl } from '../api/client'
 import type { SearchResponse, StudioImage } from '../api/types'
-import { FinalDeclined, errorText, useStudio } from '../state/studio'
+import { errorText, useStudio } from '../state/studio'
 import type { ChatsApi } from '../state/chats'
 import { focusChatMessage } from '../lib/chatSearch'
-import { PRESET_LABEL, REFINE, SIZES, approx, expectedKind, isActive, shortPrompt, type GalleryFilter } from '../lib/format'
+import { shortPrompt, type GalleryFilter } from '../lib/format'
 import { promptSnippet, rank, sheetQuery } from '../lib/palette'
+import { setTheme } from '../lib/theme'
 import type { Mode } from './Sidebar'
 import { openModelsPage } from '../state/models'
-import { IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openBetrieb, openEngineSettings, useMediaQuery, useToast } from './ui'
+import { IconButton, Kbd, PHONE_QUERY, Spinner, cx, isMac, modKey, openBetrieb, openEngineSettings, useMediaQuery, useToast, useToastHost } from './ui'
 import { t, useLang, useT } from '../i18n'
 
 const HISTORY_KEY = 'studio.promptHistory.v1'
@@ -92,8 +94,6 @@ export interface PaletteProps {
   onClose: () => void
   mode: Mode
   chats: ChatsApi
-  /** The picture open in the viewer (its draft is "the current draft"). */
-  viewerImage: StudioImage | null
   onNewChat: () => void
   onNewImage: () => void
   onMode: (m: Mode) => void
@@ -149,7 +149,7 @@ function useRemote<T>(q: string, enabled: boolean, load: (q: string, signal: Abo
 }
 
 export function CommandPalette(props: PaletteProps) {
-  const { onClose, mode, chats, viewerImage } = props
+  const { onClose, mode, chats } = props
   const studio = useStudio()
   const tr = useT()
   const lang = useLang()
@@ -157,6 +157,7 @@ export function CommandPalette(props: PaletteProps) {
   const MOD = modKey()
   const toast = useToast()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const prev = useRef<HTMLElement | null>(null)
@@ -216,19 +217,9 @@ export function CommandPalette(props: PaletteProps) {
 
   /* ---------- actions ---------- */
 
-  const { status, gallery, jobs, finalFromImage, unloadLlm, setQueuePaused } = studio
+  const { status, unloadLlm, setQueuePaused } = studio
   const queuePaused = !!status?.queue?.paused
   const llm = status?.llm
-  const offered = (i: StudioImage) => SIZES.some((x) => x.w === i.width && x.h === i.height)
-  // "the current draft": the draft open in the viewer, else the newest draft without a Final
-  const current =
-    viewerImage && viewerImage.preset === 'entwurf' && offered(viewerImage)
-      ? viewerImage
-      : gallery.images.find((i) => i.preset === 'entwurf' && !i.final_id && offered(i)) ?? null
-  const runningFinal = current?.job_id
-    ? jobs.find((t) => t.job.parent_id === current.job_id && t.job.preset === 'final' && isActive(t.job))?.job
-    : undefined
-
   const actions = useMemo<Cmd[]>(() => {
     const goBild = (f: GalleryFilter) => () => props.onFilter(f)
     const unloadReason = !llm
@@ -240,45 +231,6 @@ export function CommandPalette(props: PaletteProps) {
           : llm.state === 'loading'
             ? t('shell.palette.qwenLoading')
             : t('shell.palette.qwenAnswering')
-    const finalCmd: Cmd = !current
-      ? {
-          id: 'final',
-          group: 'aktionen',
-          icon: <Sparkles {...ICON} />,
-          label: t('shell.palette.finalCurrent'),
-          text: t('shell.palette.kw.final'),
-          disabled: t('shell.palette.noDraft'),
-          primary: true,
-        }
-      : current.final_id
-        ? {
-            id: 'final',
-            group: 'aktionen',
-            icon: <Sparkles {...ICON} />,
-            label: current.sheet ? t('shell.palette.viewFinalOf', { sheet: current.sheet }) : t('shell.palette.viewFinalThis'),
-            text: t('shell.palette.kw.final'),
-            primary: true,
-            run: async () => props.onOpenImage(await api.image(current.final_id!)),
-          }
-        : {
-            id: 'final',
-            group: 'aktionen',
-            icon: <Sparkles {...ICON} />,
-            label: current.sheet ? t('shell.palette.refineFrom', { sheet: current.sheet }) : t('shell.palette.refineFromCurrent'),
-            sub: shortPrompt(current.prompt, 70),
-            text: `${t('shell.palette.kw.final')} ${current.sheet ?? ''}`,
-            hint: <span className="palette__note">~{approx(expectedKind('final-verfeinern', current.width, current.height, status))}</span>,
-            disabled: runningFinal ? t('shell.palette.finalOrdered', { sheet: runningFinal.sheet }) : null,
-            primary: true,
-            run: async () => {
-              try {
-                const job = await finalFromImage(current, { art: 'verfeinern', strength: REFINE.strength })
-                toast(t(job.spaeter ? 'shell.palette.finalLater' : 'shell.palette.finalQueued', { sheet: job.sheet }))
-              } catch (err) {
-                if (!(err instanceof FinalDeclined)) toast(t('shell.palette.finalFailed', { error: errorText(err) }), 'error')
-              }
-            },
-          }
     const all: Cmd[] = [
       {
         id: 'neuer-chat',
@@ -299,7 +251,6 @@ export function CommandPalette(props: PaletteProps) {
         primary: true,
         run: props.onNewImage,
       },
-      finalCmd,
       {
         id: 'qwen-entladen',
         group: 'aktionen',
@@ -340,8 +291,6 @@ export function CommandPalette(props: PaletteProps) {
             run: () => props.onMode('chat'),
           },
       { id: 'v-alle', group: 'aktionen', icon: <Images {...ICON} />, label: t('shell.palette.showAll'), text: t('shell.palette.kw.all'), run: goBild('alle') },
-      { id: 'v-entwurf', group: 'aktionen', icon: <Zap {...ICON} />, label: t('shell.palette.showDrafts'), text: t('shell.palette.kw.drafts'), run: goBild('entwurf') },
-      { id: 'v-final', group: 'aktionen', icon: <Sparkles {...ICON} />, label: t('shell.palette.showFinals'), text: t('shell.palette.kw.finals'), run: goBild('final') },
       { id: 'v-fav', group: 'aktionen', icon: <Star {...ICON} />, label: t('shell.palette.showFavorites'), text: t('shell.palette.kw.favorites'), run: goBild('favoriten') },
       { id: 'v-trash', group: 'aktionen', icon: <Trash2 {...ICON} />, label: t('shell.palette.openTrash'), text: t('shell.palette.kw.trash'), run: goBild('papierkorb') },
       {
@@ -392,17 +341,45 @@ export function CommandPalette(props: PaletteProps) {
         run: () => openModelsPage(),
       },
       {
+        id: 'arbeitsbereich',
+        group: 'aktionen',
+        icon: <PanelsTopLeft {...ICON} />,
+        label: t('look.palette.workspace'),
+        text: t('look.palette.workspaceWords'),
+        primary: true,
+        run: () => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('studio:workspace'))),
+      },
+      ...(['light', 'dark', 'system'] as const).map((theme): Cmd => ({
+        id: `darstellung-${theme}`,
+        group: 'aktionen',
+        icon: <SunMoon {...ICON} />,
+        label: t(`look.palette.${theme}`),
+        text: t('look.palette.themeWords'),
+        run: () => setTheme(theme),
+      })),
+      ...(status?.protection?.switchable
+        ? [{
+            id: 'sicherheit',
+            group: 'aktionen',
+            icon: <ShieldCheck {...ICON} />,
+            label: t('look.palette.security'),
+            text: t('look.palette.securityWords'),
+            // the section stands at the top of the settings page
+            run: props.onSettings,
+          } satisfies Cmd]
+        : []),
+      {
         id: 'warteschlange',
         group: 'aktionen',
         icon: queuePaused ? <Play {...ICON} /> : <Pause {...ICON} />,
         label: queuePaused ? t('shell.palette.queueResume') : t('shell.palette.queuePause'),
-        sub: queuePaused ? undefined : t('shell.palette.queuePauseSub'),
+        sub: queuePaused || !status?.queue?.running ? undefined : t('shell.palette.queuePauseSub'),
         text: t('shell.palette.kw.queue'),
         primary: queuePaused,
         run: async () => {
           try {
             await setQueuePaused(!queuePaused)
-            toast(queuePaused ? t('shell.palette.queueResumed') : t('shell.palette.queuePaused'))
+            toast(queuePaused ? t('shell.palette.queueResumed') : status?.queue?.running ? t('shell.palette.queuePaused') : t('image.jobs.side.queuePaused'))
           } catch (err) {
             toast(errorText(err), 'error')
           }
@@ -411,7 +388,7 @@ export function CommandPalette(props: PaletteProps) {
     ]
     return all
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, llm, current, runningFinal, status, finalFromImage, unloadLlm, toast, queuePaused, lang])
+  }, [mode, llm, status, unloadLlm, toast, queuePaused, lang])
 
   /* ---------- the list ---------- */
 
@@ -429,7 +406,6 @@ export function CommandPalette(props: PaletteProps) {
           label: t('shell.palette.openSheet', { sheet: d.sheet ?? sheet }),
           sub: shortPrompt(d.prompt, 70),
           text: sheet,
-          hint: <span className="palette__note">{PRESET_LABEL[d.preset === 'final' ? 'final' : 'entwurf']}</span>,
           run: () => props.onOpenImage(d),
         })
       } else if (d && 'missing' in d) {
@@ -508,7 +484,6 @@ export function CommandPalette(props: PaletteProps) {
           // the part of the prompt that matched, not always its start (six watchmakers look alike)
           sub: promptSnippet(img.prompt, q, 80),
           text: img.prompt,
-          hint: <span className="palette__note">{PRESET_LABEL[img.preset === 'final' ? 'final' : 'entwurf']}</span>,
           run: () => props.onOpenImage(img),
         })
 
@@ -775,10 +750,8 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
       col: 2,
       rows: [
         { keys: <><K>←</K><K>→</K></>, text: t('shell.keys.row.prevNext') },
-        { keys: <K>E</K>, text: t('shell.keys.row.refineFinal') },
         { keys: <K>P</K>, text: t('shell.keys.row.usePrompt') },
         { keys: <K>F</K>, text: t('shell.keys.row.favorite') },
-        { keys: <K>V</K>, text: t('shell.keys.row.compare') },
         { keys: <><K>Z</K>{or}{word('doubleClick')}</>, text: t('shell.keys.row.actualSize') },
         { keys: <><K>+</K><K>−</K><K>0</K></>, text: t('shell.keys.row.zoom') },
         { keys: word('dragPinch'), text: t('shell.keys.row.pan') },
@@ -795,6 +768,18 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
         { keys: <K>esc</K>, text: t('shell.keys.row.editClose') },
       ],
     },
+    {
+      title: t('look.keys.title'),
+      col: 2,
+      rows: [
+        { keys: <K>F1</K>, text: t('look.keys.guide') },
+        { keys: <><K>{isMac ? '⌥' : 'Alt'}</K><K>1</K>–<K>6</K></>, text: t('look.keys.tabs') },
+        { keys: <><K>{MOD}</K><K>Z</K></>, text: t('look.keys.undo') },
+        { keys: <><K>{MOD}</K><K>⇧</K><K>Z</K></>, text: t('look.keys.redo') },
+        { keys: <><K>←</K><K>→</K><K>↑</K><K>↓</K></>, text: t('look.keys.move') },
+        { keys: <><K>⇧</K><K>←</K><K>→</K><K>↑</K><K>↓</K></>, text: t('look.keys.far') },
+      ],
+    },
   ]
 }
 
@@ -802,6 +787,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   const tr = useT()
   const SECTIONS = sections()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref)
   const titleId = useId()
   const prev = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {

@@ -1,413 +1,600 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-15T23:28:55+00:00",
-  "title": "Design System: Studio",
+  "generatedAt": "2026-12-22T12:00:00+00:00",
+  "title": "Design System: Cloudfree Studio",
   "extensions": {
     "colorMeta": {
-      "ground": {
+      "paper": {
         "role": "neutral",
-        "displayName": "Paper White",
+        "displayName": "Paper",
+        "canonical": "#ffffff",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
         "cssVar": "--bg"
       },
-      "sidebar-slate": {
+      "paper-sidebar": {
         "role": "neutral",
-        "displayName": "Sidebar Slate",
+        "displayName": "Paper Sidebar",
+        "canonical": "#f7f7f7",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
         "cssVar": "--bg-side"
       },
-      "muted-slate": {
+      "paper-muted": {
         "role": "neutral",
-        "displayName": "Muted Slate",
+        "displayName": "Paper Muted",
+        "canonical": "#f0f0f0",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
-        "cssVar": "--bg-muted"
+        "cssVar": "--bg-muted / --viewer-bg"
+      },
+      "paper-hover": {
+        "role": "neutral",
+        "displayName": "Paper Hover",
+        "canonical": "#eaeaea",
+        "tonalRamp": [
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
+        ],
+        "cssVar": "--bg-hover"
+      },
+      "paper-selected": {
+        "role": "neutral",
+        "displayName": "Paper Selected",
+        "canonical": "#e1e1e1",
+        "tonalRamp": [
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
+        ],
+        "cssVar": "--bg-selected"
+      },
+      "paper-inset": {
+        "role": "neutral",
+        "displayName": "Paper Inset",
+        "canonical": "#f5f5f5",
+        "tonalRamp": [
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
+        ],
+        "cssVar": "--bg-inset"
+      },
+      "sheet": {
+        "role": "neutral",
+        "displayName": "Sheet",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
+        ],
+        "cssVar": "--bg-raised"
       },
       "hairline": {
         "role": "neutral",
         "displayName": "Hairline",
+        "canonical": "#e3e3e3",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
         "cssVar": "--line"
       },
       "hairline-strong": {
         "role": "neutral",
-        "displayName": "Strong Hairline",
+        "displayName": "Hairline Strong",
+        "canonical": "#cecece",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
         "cssVar": "--line-strong"
       },
+      "control-outline": {
+        "role": "neutral",
+        "displayName": "Control Outline",
+        "canonical": "#7c7c7c",
+        "tonalRamp": [
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
+        ],
+        "cssVar": "--line-control"
+      },
+      "graphite": {
+        "role": "primary",
+        "displayName": "Graphite",
+        "canonical": "#1c1c1e",
+        "tonalRamp": [
+          "#1e1e20",
+          "#3b3b3f",
+          "#59595f",
+          "#76767f",
+          "#9b9ba1",
+          "#c0c0c4",
+          "#dfdfe1",
+          "#f4f4f5"
+        ],
+        "cssVar": "--primary"
+      },
+      "graphite-hover": {
+        "role": "primary",
+        "displayName": "Graphite Hover",
+        "canonical": "#2e2e31",
+        "tonalRamp": [
+          "#1e1e20",
+          "#3b3b3f",
+          "#59595f",
+          "#77777e",
+          "#9b9ba1",
+          "#c0c0c4",
+          "#dfdfe1",
+          "#f4f4f5"
+        ],
+        "cssVar": "--primary-hover"
+      },
+      "graphite-press": {
+        "role": "primary",
+        "displayName": "Graphite Press",
+        "canonical": "#000000",
+        "tonalRamp": [
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
+        ],
+        "cssVar": "--primary-press"
+      },
       "ink": {
         "role": "neutral",
-        "displayName": "Slate Ink",
+        "displayName": "Ink",
+        "canonical": "#1c1c1e",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1e1e20",
+          "#3b3b3f",
+          "#59595f",
+          "#76767f",
+          "#9b9ba1",
+          "#c0c0c4",
+          "#dfdfe1",
+          "#f4f4f5"
         ],
         "cssVar": "--ink"
       },
       "ink-secondary": {
         "role": "neutral",
-        "displayName": "Secondary Ink",
+        "displayName": "Ink Secondary",
+        "canonical": "#393939",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
-        "cssVar": "--ink-2"
+        "cssVar": "--ink-2 / --code-token-parameter"
       },
       "ink-tertiary": {
         "role": "neutral",
-        "displayName": "Tertiary Ink",
+        "displayName": "Ink Tertiary",
+        "canonical": "#5a5a5a",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
-        "cssVar": "--ink-3"
+        "cssVar": "--ink-3 / --placeholder / --code-token-comment"
       },
       "ink-quiet": {
         "role": "neutral",
-        "displayName": "Quiet Ink",
+        "displayName": "Ink Quiet",
+        "canonical": "#979797",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
         "cssVar": "--ink-4"
       },
-      "indigo": {
-        "role": "primary",
-        "displayName": "Workbench Indigo",
+      "cactus-green": {
+        "role": "secondary",
+        "displayName": "Cactus Green",
+        "canonical": "#0c6b4a",
         "tonalRamp": [
-          "#312e81",
-          "#3730a3",
-          "#4338ca",
-          "#4f46e5",
-          "#6366f1",
-          "#818cf8",
-          "#c7d2fe",
-          "#eef2ff"
+          "#063726",
+          "#0c6e4c",
+          "#13a572",
+          "#19dc98",
+          "#51ebb6",
+          "#91f3d1",
+          "#c8f9e8",
+          "#edfdf7"
         ],
         "cssVar": "--accent"
       },
-      "indigo-hover": {
-        "role": "primary",
-        "displayName": "Indigo Ink",
+      "cactus-green-ink": {
+        "role": "secondary",
+        "displayName": "Cactus Green Ink",
+        "canonical": "#0a5f42",
         "tonalRamp": [
-          "#312e81",
-          "#3730a3",
-          "#4338ca",
-          "#4f46e5",
-          "#6366f1",
-          "#818cf8",
-          "#c7d2fe",
-          "#eef2ff"
+          "#063726",
+          "#0c6f4d",
+          "#11a673",
+          "#17dd9a",
+          "#50edb7",
+          "#90f3d2",
+          "#c8f9e8",
+          "#edfdf7"
         ],
-        "cssVar": "--accent-hover / --accent-ink"
+        "cssVar": "--accent-ink / --code-token-function / --code-token-link"
       },
-      "indigo-press": {
-        "role": "primary",
-        "displayName": "Indigo Press",
+      "cactus-green-soft": {
+        "role": "secondary",
+        "displayName": "Cactus Green Soft",
+        "canonical": "#e2f1e9",
         "tonalRamp": [
-          "#312e81",
-          "#3730a3",
-          "#4338ca",
-          "#4f46e5",
-          "#6366f1",
-          "#818cf8",
-          "#c7d2fe",
-          "#eef2ff"
-        ],
-        "cssVar": "--accent-press"
-      },
-      "indigo-soft": {
-        "role": "primary",
-        "displayName": "Indigo Wash",
-        "tonalRamp": [
-          "#312e81",
-          "#3730a3",
-          "#4338ca",
-          "#4f46e5",
-          "#6366f1",
-          "#818cf8",
-          "#c7d2fe",
-          "#eef2ff"
+          "#14291e",
+          "#28533c",
+          "#3c7c5a",
+          "#50a578",
+          "#7cc09c",
+          "#acd7c0",
+          "#d6ebe0",
+          "#f1f8f5"
         ],
         "cssVar": "--accent-soft"
       },
-      "indigo-soft-strong": {
-        "role": "primary",
-        "displayName": "Indigo Wash Strong",
+      "cactus-green-soft-strong": {
+        "role": "secondary",
+        "displayName": "Cactus Green Soft Strong",
+        "canonical": "#cde6d9",
         "tonalRamp": [
-          "#312e81",
-          "#3730a3",
-          "#4338ca",
-          "#4f46e5",
-          "#6366f1",
-          "#818cf8",
-          "#c7d2fe",
-          "#eef2ff"
+          "#14291e",
+          "#29523c",
+          "#3d7a5b",
+          "#52a379",
+          "#7ebe9d",
+          "#add6c1",
+          "#d6ebe0",
+          "#f1f8f5"
         ],
         "cssVar": "--accent-soft-2"
       },
-      "focus-indigo": {
-        "role": "primary",
-        "displayName": "Focus Indigo",
+      "focus-green": {
+        "role": "secondary",
+        "displayName": "Focus Green",
+        "canonical": "#0c6b4a",
         "tonalRamp": [
-          "#312e81",
-          "#3730a3",
-          "#4338ca",
-          "#4f46e5",
-          "#6366f1",
-          "#818cf8",
-          "#c7d2fe",
-          "#eef2ff"
+          "#063726",
+          "#0c6e4c",
+          "#13a572",
+          "#19dc98",
+          "#51ebb6",
+          "#91f3d1",
+          "#c8f9e8",
+          "#edfdf7"
         ],
         "cssVar": "--focus"
+      },
+      "bloom-orange": {
+        "role": "tertiary",
+        "displayName": "Bloom Orange",
+        "canonical": "#d4500c",
+        "tonalRamp": [
+          "#3a1603",
+          "#742c07",
+          "#ae420a",
+          "#e8570d",
+          "#f58248",
+          "#f8b08b",
+          "#fcd8c5",
+          "#fef2ec"
+        ],
+        "cssVar": "--accent-2"
+      },
+      "bloom-orange-ink": {
+        "role": "tertiary",
+        "displayName": "Bloom Orange Ink",
+        "canonical": "#a34208",
+        "tonalRamp": [
+          "#3a1803",
+          "#752f06",
+          "#af4709",
+          "#e95e0b",
+          "#f68846",
+          "#f9b48a",
+          "#fcd9c5",
+          "#fef2ec"
+        ],
+        "cssVar": "--accent-2-ink"
+      },
+      "bloom-orange-soft": {
+        "role": "tertiary",
+        "displayName": "Bloom Orange Soft",
+        "canonical": "#fdebdd",
+        "tonalRamp": [
+          "#3a1b03",
+          "#743607",
+          "#ad520a",
+          "#e76d0e",
+          "#f49348",
+          "#f8bb8b",
+          "#fcddc5",
+          "#fef4ec"
+        ],
+        "cssVar": "--accent-2-soft"
       },
       "ready-emerald": {
         "role": "status",
         "displayName": "Ready Emerald",
+        "canonical": "#05885f",
         "tonalRamp": [
-          "#064e3b",
-          "#065f46",
-          "#047857",
-          "#059669",
-          "#10b981",
-          "#34d399",
-          "#a7f3d0",
-          "#ecfdf5"
+          "#023b29",
+          "#047652",
+          "#07b17c",
+          "#09eca5",
+          "#44f8c0",
+          "#89fbd7",
+          "#c4fdeb",
+          "#ebfef8"
         ],
         "cssVar": "--ok"
       },
       "ready-emerald-ink": {
         "role": "status",
         "displayName": "Ready Emerald Ink",
+        "canonical": "#036c4e",
         "tonalRamp": [
-          "#064e3b",
-          "#065f46",
-          "#047857",
-          "#059669",
-          "#10b981",
-          "#34d399",
-          "#a7f3d0",
-          "#ecfdf5"
+          "#023c2b",
+          "#037756",
+          "#05b381",
+          "#07eeac",
+          "#42fac5",
+          "#88fcdb",
+          "#c3fded",
+          "#ebfef9"
         ],
         "cssVar": "--ok-ink"
       },
       "ready-emerald-soft": {
         "role": "status",
         "displayName": "Ready Emerald Soft",
+        "canonical": "#e8f1ea",
         "tonalRamp": [
-          "#064e3b",
-          "#065f46",
-          "#047857",
-          "#059669",
-          "#10b981",
-          "#34d399",
-          "#a7f3d0",
-          "#ecfdf5"
+          "#17261a",
+          "#2e4c35",
+          "#45724f",
+          "#5d986a",
+          "#87b691",
+          "#b3d1ba",
+          "#d9e8dc",
+          "#f2f7f3"
         ],
         "cssVar": "--ok-soft"
       },
       "waiting-amber": {
         "role": "status",
         "displayName": "Waiting Amber",
+        "canonical": "#a07000",
         "tonalRamp": [
-          "#78350f",
-          "#92400e",
-          "#b45309",
-          "#d97706",
-          "#f59e0b",
-          "#fbbf24",
-          "#fde68a",
-          "#fffbeb"
+          "#3d2b00",
+          "#7a5600",
+          "#b88100",
+          "#f5ab00",
+          "#ffc53d",
+          "#ffda85",
+          "#ffedc2",
+          "#fff9eb"
         ],
         "cssVar": "--wait"
       },
       "waiting-amber-ink": {
         "role": "status",
         "displayName": "Waiting Amber Ink",
+        "canonical": "#7a5400",
         "tonalRamp": [
-          "#78350f",
-          "#92400e",
-          "#b45309",
-          "#d97706",
-          "#f59e0b",
-          "#fbbf24",
-          "#fde68a",
-          "#fffbeb"
+          "#3d2a00",
+          "#7a5400",
+          "#b87e00",
+          "#f5a900",
+          "#ffc33d",
+          "#ffd985",
+          "#ffecc2",
+          "#fff9eb"
         ],
         "cssVar": "--wait-ink"
       },
       "waiting-amber-soft": {
         "role": "status",
         "displayName": "Waiting Amber Soft",
+        "canonical": "#f7f0d9",
         "tonalRamp": [
-          "#78350f",
-          "#92400e",
-          "#b45309",
-          "#d97706",
-          "#f59e0b",
-          "#fbbf24",
-          "#fde68a",
-          "#fffbeb"
+          "#33290b",
+          "#655215",
+          "#987c20",
+          "#caa52b",
+          "#ddc05f",
+          "#ead79a",
+          "#f4ebcc",
+          "#fbf8ee"
         ],
         "cssVar": "--wait-soft"
       },
       "waiting-amber-line": {
         "role": "status",
         "displayName": "Waiting Amber Line",
+        "canonical": "#e0cd95",
         "tonalRamp": [
-          "#78350f",
-          "#92400e",
-          "#b45309",
-          "#d97706",
-          "#f59e0b",
-          "#fbbf24",
-          "#fde68a",
-          "#fffbeb"
+          "#2f270e",
+          "#5f4e1c",
+          "#8e752a",
+          "#bd9b37",
+          "#d3b869",
+          "#e3d2a0",
+          "#f1e9d0",
+          "#faf8ef"
         ],
         "cssVar": "--wait-line"
       },
       "error-red": {
         "role": "status",
         "displayName": "Error Red",
+        "canonical": "#cb1f48",
         "tonalRamp": [
-          "#7f1d1d",
-          "#991b1b",
-          "#b91c1c",
-          "#dc2626",
-          "#ef4444",
-          "#f87171",
-          "#fecaca",
-          "#fef2f2"
+          "#350813",
+          "#6a1026",
+          "#9f1838",
+          "#d4204b",
+          "#e55779",
+          "#ef95aa",
+          "#f7cad5",
+          "#fcedf1"
         ],
         "cssVar": "--err"
       },
       "error-red-ink": {
         "role": "status",
         "displayName": "Error Red Ink",
+        "canonical": "#ab1639",
         "tonalRamp": [
-          "#7f1d1d",
-          "#991b1b",
-          "#b91c1c",
-          "#dc2626",
-          "#ef4444",
-          "#f87171",
-          "#fecaca",
-          "#fef2f2"
+          "#360712",
+          "#6c0e24",
+          "#a31536",
+          "#d91c48",
+          "#e95376",
+          "#f193a9",
+          "#f8c9d4",
+          "#fdedf1"
         ],
-        "cssVar": "--err-ink"
+        "cssVar": "--err-ink / --code-token-deleted"
       },
       "error-red-soft": {
         "role": "status",
         "displayName": "Error Red Soft",
+        "canonical": "#f9e9ec",
         "tonalRamp": [
-          "#7f1d1d",
-          "#991b1b",
-          "#b91c1c",
-          "#dc2626",
-          "#ef4444",
-          "#f87171",
-          "#fecaca",
-          "#fef2f2"
+          "#300d14",
+          "#601a27",
+          "#90273b",
+          "#c0344f",
+          "#d5677b",
+          "#e59fac",
+          "#f2cfd5",
+          "#fbeff1"
         ],
         "cssVar": "--err-soft"
       },
       "error-red-line": {
         "role": "status",
         "displayName": "Error Red Line",
+        "canonical": "#ecc0ca",
         "tonalRamp": [
-          "#7f1d1d",
-          "#991b1b",
-          "#b91c1c",
-          "#dc2626",
-          "#ef4444",
-          "#f87171",
-          "#fecaca",
-          "#fef2f2"
+          "#2f0e16",
+          "#5e1c2b",
+          "#8d2b41",
+          "#bc3957",
+          "#d26a82",
+          "#e3a1b0",
+          "#f1d0d7",
+          "#faeff2"
         ],
         "cssVar": "--err-line"
       },
-      "viewer-light": {
+      "viewer-paper": {
         "role": "neutral",
-        "displayName": "Viewer Stage",
+        "displayName": "Viewer Paper",
+        "canonical": "#f0f0f0",
         "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#64748b",
-          "#94a3b8",
-          "#cbd5e1",
-          "#e2e8f0",
-          "#f8fafc"
+          "#1f1f1f",
+          "#3d3d3d",
+          "#5c5c5c",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c2c2c2",
+          "#e0e0e0",
+          "#f5f5f5"
         ],
-        "cssVar": "--viewer-bg"
+        "cssVar": "--bg-muted / --viewer-bg"
       }
     },
     "typographyMeta": {
@@ -455,22 +642,22 @@
     "shadows": [
       {
         "name": "shadow-xs",
-        "value": "0 1px 2px rgba(15, 23, 42, 0.05)",
+        "value": "0 1px 2px rgba(28, 28, 30, 0.05)",
         "purpose": "Hairline lift for raised controls at rest."
       },
       {
         "name": "shadow-sm",
-        "value": "0 1px 3px rgba(15, 23, 42, 0.1)",
+        "value": "0 1px 3px rgba(28, 28, 30, 0.1)",
         "purpose": "Selected segment lift."
       },
       {
         "name": "shadow-composer",
-        "value": "0 4px 16px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04)",
+        "value": "0 4px 16px rgba(28, 28, 30, 0.06), 0 1px 2px rgba(28, 28, 30, 0.04)",
         "purpose": "Composer."
       },
       {
         "name": "shadow-pop",
-        "value": "0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06)",
+        "value": "0 12px 32px rgba(28, 28, 30, 0.14), 0 2px 6px rgba(28, 28, 30, 0.06)",
         "purpose": "Menus, pill popover, dialogs, toasts, open drawer."
       },
       {
@@ -572,7 +759,7 @@
       "drawerWidth": "min(300px, 86vw)",
       "routes": "/chat, /chat/:id, /bild, /bild/:imageId (bild is the internal id of Image mode); ⌘1 Chat, ⌘2 Image"
     },
-    "colorScheme": "light only: color-scheme: only light (tokens.css and meta tag), theme-color #ffffff, no prefers-color-scheme rules"
+    "colorScheme": "light, dark or like the system (setting); the light theme is the reference, both use the same roles and their own tokens in tokens.css"
   },
   "components": [
     {
@@ -581,7 +768,7 @@
       "refersTo": "button-primary",
       "description": "Generate, Send and other single primary actions.",
       "html": "<button class=\"ds-btn ds-btn-primary\">Generate</button>",
-      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--r-md,10px);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;line-height:1;border:0;cursor:pointer;transition:background-color 120ms ease,transform 120ms ease} .ds-btn-primary{background:var(--accent,#4f46e5);color:var(--on-accent,#fff);font-weight:600;box-shadow:0 1px 2px rgba(79,70,229,.3),inset 0 1px 0 rgba(255,255,255,.12)} .ds-btn-primary:hover{background:var(--accent-hover,#4338ca)} .ds-btn-primary:active{background:var(--accent-press,#3730a3);transform:translateY(.5px)} .ds-btn:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--r-md,10px);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;line-height:1;border:0;cursor:pointer;transition:background-color 120ms ease,transform 120ms ease} .ds-btn-primary{background:var(--accent,#0c6b4a);color:var(--on-accent,#ffffff);font-weight:600;box-shadow:0 1px 2px rgba(79,70,229,.3),inset 0 1px 0 rgba(255,255,255,.12)} .ds-btn-primary:hover{background:var(--accent-hover,#4338ca)} .ds-btn-primary:active{background:var(--primary-press,#000000);transform:translateY(.5px)} .ds-btn:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px}"
     },
     {
       "name": "Secondary Button",
@@ -589,7 +776,7 @@
       "refersTo": "button-secondary",
       "description": "Second actions beside a primary, e.g. Open gallery.",
       "html": "<button class=\"ds-btn-secondary\">Open gallery</button>",
-      "css": ".ds-btn-secondary{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:10px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;background:var(--bg-raised,#fff);color:var(--ink-2,#334155);border:1px solid var(--line,#e2e8f0);box-shadow:0 1px 2px rgba(15,23,42,.05);cursor:pointer;transition:background-color 120ms ease,color 120ms ease} .ds-btn-secondary:hover{background:var(--bg-hover,#f1f5f9);color:var(--ink,#0f172a)} .ds-btn-secondary:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
+      "css": ".ds-btn-secondary{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:10px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;background:var(--bg-raised,#ffffff);color:var(--ink-2,#393939);border:1px solid var(--line,#e3e3e3);box-shadow:0 1px 2px rgba(28,28,30,.05);cursor:pointer;transition:background-color 120ms ease,color 120ms ease} .ds-btn-secondary:hover{background:var(--bg-hover,#eaeaea);color:var(--ink,#1c1c1e)} .ds-btn-secondary:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px}"
     },
     {
       "name": "Ghost Button",
@@ -597,7 +784,7 @@
       "refersTo": "button-ghost",
       "description": "Low-emphasis actions in rows and dialogs.",
       "html": "<button class=\"ds-btn-ghost\">Cancel</button>",
-      "css": ".ds-btn-ghost{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:10px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;background:transparent;color:var(--ink-2,#334155);border:0;cursor:pointer;transition:background-color 120ms ease} .ds-btn-ghost:hover{background:var(--bg-hover,#f1f5f9)} .ds-btn-ghost:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
+      "css": ".ds-btn-ghost{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:10px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;background:transparent;color:var(--ink-2,#393939);border:0;cursor:pointer;transition:background-color 120ms ease} .ds-btn-ghost:hover{background:var(--bg-hover,#eaeaea)} .ds-btn-ghost:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px}"
     },
     {
       "name": "Text Input",
@@ -605,15 +792,15 @@
       "refersTo": "input",
       "description": "Inputs and selects in the image panel.",
       "html": "<input class=\"ds-input\" placeholder=\"Seed\" />",
-      "css": ".ds-input{width:240px;height:42px;padding:0 12px;border:1px solid var(--line,#e2e8f0);border-radius:9px;background:var(--bg-raised,#fff);color:var(--ink,#0f172a);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-variant-numeric:tabular-nums;outline:none;transition:border-color 120ms ease,box-shadow 120ms ease} .ds-input::placeholder{color:var(--placeholder,#64748b)} .ds-input:hover{border-color:var(--line-strong,#cbd5e1)} .ds-input:focus{border-color:var(--accent,#4f46e5);box-shadow:0 0 0 3px var(--accent-soft,#eef2ff)}"
+      "css": ".ds-input{width:240px;height:42px;padding:0 12px;border:1px solid var(--line,#e3e3e3);border-radius:9px;background:var(--bg-raised,#ffffff);color:var(--ink,#1c1c1e);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-variant-numeric:tabular-nums;outline:none;transition:border-color 120ms ease,box-shadow 120ms ease} .ds-input::placeholder{color:var(--placeholder,#5a5a5a)} .ds-input:hover{border-color:var(--line-strong,#cecece)} .ds-input:focus{border-color:var(--accent,#0c6b4a);box-shadow:0 0 0 3px var(--accent-soft,#e2f1e9)}"
     },
     {
-      "name": "Quality Segmented Control",
+      "name": "Segmented Control",
       "kind": "custom",
       "refersTo": "segmented-option-active",
-      "description": "Draft vs Final with honest duration hints.",
-      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-opt is-on\">Draft<span>~45 s</span></button><button class=\"ds-seg-opt\">Final<span>~4 min</span></button></div>",
-      "css": ".ds-seg{display:flex;width:300px;padding:3px;border-radius:9px;background:var(--bg-muted,#f1f5f9)} .ds-seg-opt{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:38px;padding:3px 8px;border:0;border-radius:7px;background:transparent;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;line-height:1.2;color:var(--ink-3,#64748b);cursor:pointer;transition:background-color 120ms ease,color 120ms ease} .ds-seg-opt span{font-size:11px;font-weight:400;font-variant-numeric:tabular-nums} .ds-seg-opt:hover:not(.is-on){color:var(--ink-2,#334155)} .ds-seg-opt.is-on{background:var(--bg-raised,#fff);color:var(--ink,#0f172a);box-shadow:0 1px 3px rgba(15,23,42,.1)} .ds-seg-opt:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
+      "description": "Segmented control with two options, as in the mode switch.",
+      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-opt is-on\">Chat</button><button class=\"ds-seg-opt\">Image</button></div>",
+      "css": ".ds-seg{display:flex;width:300px;padding:3px;border-radius:9px;background:var(--bg-muted,#f0f0f0)} .ds-seg-opt{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:38px;padding:3px 8px;border:0;border-radius:7px;background:transparent;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;line-height:1.2;color:var(--ink-3,#5a5a5a);cursor:pointer;transition:background-color 120ms ease,color 120ms ease} .ds-seg-opt span{font-size:11px;font-weight:400;font-variant-numeric:tabular-nums} .ds-seg-opt:hover:not(.is-on){color:var(--ink-2,#393939)} .ds-seg-opt.is-on{background:var(--bg-raised,#ffffff);color:var(--ink,#1c1c1e);box-shadow:0 1px 3px rgba(28,28,30,.1)} .ds-seg-opt:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px}"
     },
     {
       "name": "Composer Chip",
@@ -621,7 +808,7 @@
       "refersTo": "chip",
       "description": "Toggles in the composer bar, e.g. Prompt-Helfer.",
       "html": "<button class=\"ds-chip\">Prompt-Helfer</button> <button class=\"ds-chip is-on\">Prompt-Helfer</button>",
-      "css": ".ds-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:999px;border:1px solid var(--line,#e2e8f0);background:transparent;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-2,#334155);cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease} .ds-chip:hover:not(.is-on){background:var(--bg-hover,#f1f5f9)} .ds-chip.is-on{background:var(--accent-soft,#eef2ff);border-color:var(--accent-soft-2,#e0e7ff);color:var(--accent-ink,#4338ca)} .ds-chip:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:999px;border:1px solid var(--line,#e3e3e3);background:transparent;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-2,#393939);cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease} .ds-chip:hover:not(.is-on){background:var(--bg-hover,#eaeaea)} .ds-chip.is-on{background:var(--accent-soft,#e2f1e9);border-color:var(--accent-soft-2,#cde6d9);color:var(--accent-ink,#0a5f42)} .ds-chip:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px}"
     },
     {
       "name": "Mode Switch",
@@ -629,31 +816,31 @@
       "refersTo": "mode-switch",
       "description": "Segmented Chat | Image switch at the top of the sidebar; the two modes replace each other like Chat/Code in the Claude desktop app.",
       "html": "<div class=\"ds-mode\"><span class=\"ds-mode-thumb\"></span><a class=\"ds-mode-opt is-on\" href=\"#\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/></svg>Chat</a><a class=\"ds-mode-opt\" href=\"#\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21\"/></svg>Image<span class=\"ds-mode-badge\">2</span></a></div>",
-      "css": ".ds-mode{position:relative;display:grid;grid-template-columns:1fr 1fr;width:236px;padding:3px;border-radius:var(--r-md,10px);background:var(--bg-muted,#f1f5f9);box-shadow:inset 0 0 0 1px var(--line,#e2e8f0)} .ds-mode-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:7px;background:var(--bg-raised,#fff);box-shadow:0 0 0 1px var(--line,#e2e8f0),0 1px 2px rgba(15,23,42,0.05);transition:transform 280ms cubic-bezier(0.16,1,0.3,1)} .ds-mode:hover .ds-mode-thumb{transform:translateX(100%)} .ds-mode-opt{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;height:32px;border-radius:7px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-3,#64748b);text-decoration:none;transition:color 120ms ease} .ds-mode-opt:hover,.ds-mode-opt.is-on{color:var(--ink,#0f172a)} .ds-mode-opt.is-on svg{color:var(--accent,#4f46e5)} .ds-mode-opt:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:-2px} .ds-mode-badge{min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:var(--accent,#4f46e5);color:#fff;font-size:11px;font-weight:600;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}"
+      "css": ".ds-mode{position:relative;display:grid;grid-template-columns:1fr 1fr;width:236px;padding:3px;border-radius:var(--r-md,10px);background:var(--bg-muted,#f0f0f0);box-shadow:inset 0 0 0 1px var(--line,#e3e3e3)} .ds-mode-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:7px;background:var(--bg-raised,#ffffff);box-shadow:0 0 0 1px var(--line,#e3e3e3),0 1px 2px rgba(28,28,30,0.05);transition:transform 280ms cubic-bezier(0.16,1,0.3,1)} .ds-mode:hover .ds-mode-thumb{transform:translateX(100%)} .ds-mode-opt{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;height:32px;border-radius:7px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-3,#5a5a5a);text-decoration:none;transition:color 120ms ease} .ds-mode-opt:hover,.ds-mode-opt.is-on{color:var(--ink,#1c1c1e)} .ds-mode-opt.is-on svg{color:var(--accent,#0c6b4a)} .ds-mode-opt:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:-2px} .ds-mode-badge{min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:var(--accent,#0c6b4a);color:#fff;font-size:11px;font-weight:600;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Sidebar Navigation",
       "kind": "nav",
       "refersTo": "nav-item-active",
-      "description": "Image mode sidebar gallery views (All images, Drafts, Finals) with tabular counts; chat rows in Chat mode use the same item.",
-      "html": "<nav class=\"ds-nav\"><h2 class=\"ds-nav-label\">Gallery</h2><a class=\"ds-nav-item is-on\" href=\"#\">All images <span class=\"ds-count\">48</span></a><a class=\"ds-nav-item\" href=\"#\">Drafts <span class=\"ds-count\">41</span></a><a class=\"ds-nav-item\" href=\"#\">Finals <span class=\"ds-count\">7</span></a></nav>",
-      "css": ".ds-nav{width:236px;padding:12px;background:var(--bg-side,#f8fafc);display:flex;flex-direction:column;gap:2px} .ds-nav-item{display:flex;align-items:center;height:38px;padding:0 10px;border-radius:8px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;color:var(--ink-2,#334155);text-decoration:none;transition:background-color 120ms ease} .ds-nav-item:hover{background:var(--bg-hover,#f1f5f9)} .ds-nav-item.is-on{background:var(--bg-raised,#fff);color:var(--ink,#0f172a);box-shadow:0 0 0 1px var(--line,#e2e8f0),0 1px 2px rgba(15,23,42,.05)} .ds-nav-item:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-badge{margin-left:auto;height:20px;padding:0 8px;border-radius:999px;background:var(--accent-soft,#eef2ff);color:var(--accent-ink,#4338ca);font-size:12px;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums} .ds-count{margin-left:auto;font-size:12px;color:var(--ink-3,#64748b);font-variant-numeric:tabular-nums} .ds-nav-label{margin:0;padding:22px 10px 8px;font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-3,#64748b)}"
+      "description": "Image mode sidebar gallery views (All images, Favorites, Trash) with tabular counts; chat rows in Chat mode use the same item.",
+      "html": "<nav class=\"ds-nav\"><h2 class=\"ds-nav-label\">Gallery</h2><a class=\"ds-nav-item is-on\" href=\"#\">All images <span class=\"ds-count\">48</span></a><a class=\"ds-nav-item\" href=\"#\">Favorites <span class=\"ds-count\">12</span></a><a class=\"ds-nav-item\" href=\"#\">Trash <span class=\"ds-count\">7</span></a></nav>",
+      "css": ".ds-nav{width:236px;padding:12px;background:var(--bg-side,#f7f7f7);display:flex;flex-direction:column;gap:2px} .ds-nav-item{display:flex;align-items:center;height:38px;padding:0 10px;border-radius:8px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:14px;font-weight:500;color:var(--ink-2,#393939);text-decoration:none;transition:background-color 120ms ease} .ds-nav-item:hover{background:var(--bg-hover,#eaeaea)} .ds-nav-item.is-on{background:var(--bg-raised,#ffffff);color:var(--ink,#1c1c1e);box-shadow:0 0 0 1px var(--line,#e3e3e3),0 1px 2px rgba(28,28,30,.05)} .ds-nav-item:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px} .ds-badge{margin-left:auto;height:20px;padding:0 8px;border-radius:999px;background:var(--accent-soft,#e2f1e9);color:var(--accent-ink,#0a5f42);font-size:12px;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums} .ds-count{margin-left:auto;font-size:12px;color:var(--ink-3,#5a5a5a);font-variant-numeric:tabular-nums} .ds-nav-label{margin:0;padding:22px 10px 8px;font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-3,#5a5a5a)}"
     },
     {
       "name": "Sidebar Job",
       "kind": "card",
       "refersTo": "side-job",
       "description": "The running job under \"In Arbeit\" in the Image sidebar: real engine step, indigo progress, remaining time, cancel.",
-      "html": "<div class=\"ds-job\"><div class=\"ds-job-top\"><span class=\"ds-job-name\">B-0042 · Draft</span><button class=\"ds-job-x\" aria-label=\"Cancel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></div><div class=\"ds-job-step\">Step 5 of 8</div><div class=\"ds-job-bar\"><span style=\"width:50%\"></span></div><div class=\"ds-job-foot\">~18 s left</div></div>",
-      "css": ".ds-job{width:236px;padding:10px 10px 9px 12px;border-radius:var(--r-lg,12px);background:var(--bg-raised,#fff);box-shadow:0 0 0 1px var(--line,#e2e8f0),0 1px 2px rgba(15,23,42,0.05);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif} .ds-job-top{display:flex;align-items:flex-start;justify-content:space-between} .ds-job-name{font-size:13px;font-weight:600;color:var(--ink,#0f172a)} .ds-job-x{width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--ink-3,#64748b);cursor:pointer} .ds-job-x:hover{background:var(--bg-hover,#f1f5f9);color:var(--ink,#0f172a)} .ds-job-x:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-job-step{margin-top:2px;font-size:12px;color:var(--ink-2,#334155);font-variant-numeric:tabular-nums} .ds-job-bar{height:6px;margin:8px 0 6px;border-radius:999px;background:var(--bg-muted,#f1f5f9);overflow:hidden} .ds-job-bar span{display:block;height:100%;border-radius:inherit;background:var(--accent,#4f46e5);transition:width 600ms cubic-bezier(0.16,1,0.3,1)} .ds-job-foot{font-size:12px;color:var(--ink-3,#64748b);font-variant-numeric:tabular-nums}"
+      "html": "<div class=\"ds-job\"><div class=\"ds-job-top\"><span class=\"ds-job-name\">B-0042</span><button class=\"ds-job-x\" aria-label=\"Cancel\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></div><div class=\"ds-job-step\">Step 5 of 8</div><div class=\"ds-job-bar\"><span style=\"width:50%\"></span></div><div class=\"ds-job-foot\">~18 s left</div></div>",
+      "css": ".ds-job{width:236px;padding:10px 10px 9px 12px;border-radius:var(--r-lg,12px);background:var(--bg-raised,#ffffff);box-shadow:0 0 0 1px var(--line,#e3e3e3),0 1px 2px rgba(28,28,30,0.05);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif} .ds-job-top{display:flex;align-items:flex-start;justify-content:space-between} .ds-job-name{font-size:13px;font-weight:600;color:var(--ink,#1c1c1e)} .ds-job-x{width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--ink-3,#5a5a5a);cursor:pointer} .ds-job-x:hover{background:var(--bg-hover,#eaeaea);color:var(--ink,#1c1c1e)} .ds-job-x:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px} .ds-job-step{margin-top:2px;font-size:12px;color:var(--ink-2,#393939);font-variant-numeric:tabular-nums} .ds-job-bar{height:6px;margin:8px 0 6px;border-radius:999px;background:var(--bg-muted,#f0f0f0);overflow:hidden} .ds-job-bar span{display:block;height:100%;border-radius:inherit;background:var(--accent,#0c6b4a);transition:width 600ms cubic-bezier(0.16,1,0.3,1)} .ds-job-foot{font-size:12px;color:var(--ink-3,#5a5a5a);font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Feed Tile",
       "kind": "card",
       "refersTo": "feed-tile",
       "description": "Image mode feed tiles at the measured 1216:896 ratio: a finished image with its tag, and a waiting job as a dashed slate tile.",
-      "html": "<div class=\"ds-tiles\"><a class=\"ds-tile ds-tile-img\" href=\"#\"><span class=\"ds-tile-ph\"></span><span class=\"ds-tag\">Final</span></a><div class=\"ds-tile ds-tile-wait\">B-0043 · wartet</div></div>",
-      "css": ".ds-tiles{display:grid;grid-template-columns:repeat(2,220px);gap:12px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif} .ds-tile{position:relative;display:block;aspect-ratio:1216/896;border-radius:var(--r-lg,12px);overflow:hidden;background:var(--bg-muted,#f1f5f9)} .ds-tile-img::after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(15,23,42,0.06)} .ds-tile-ph{position:absolute;inset:0;background:linear-gradient(135deg,#cbd5e1,#94a3b8);transition:transform 420ms cubic-bezier(0.16,1,0.3,1)} .ds-tile-img:hover .ds-tile-ph{transform:scale(1.025)} .ds-tile-img:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-tag{position:absolute;left:8px;top:8px;height:20px;padding:0 7px;display:inline-flex;align-items:center;border-radius:6px;font-size:11px;font-weight:600;background:rgba(15,23,42,0.62);color:#fff;backdrop-filter:blur(8px)} .ds-tile-wait{display:flex;align-items:center;justify-content:center;background:var(--bg-side,#f8fafc);border:1px dashed var(--line-strong,#cbd5e1);font-size:12px;color:var(--ink-3,#64748b);font-variant-numeric:tabular-nums}"
+      "html": "<div class=\"ds-tiles\"><a class=\"ds-tile ds-tile-img\" href=\"#\"><span class=\"ds-tile-ph\"></span><span class=\"ds-tag\">Edited</span></a><div class=\"ds-tile ds-tile-wait\">B-0043 · waiting</div></div>",
+      "css": ".ds-tiles{display:grid;grid-template-columns:repeat(2,220px);gap:12px;font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif} .ds-tile{position:relative;display:block;aspect-ratio:1216/896;border-radius:var(--r-lg,12px);overflow:hidden;background:var(--bg-muted,#f0f0f0)} .ds-tile-img::after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(28,28,30,0.06)} .ds-tile-ph{position:absolute;inset:0;background:linear-gradient(135deg,#cbd5e1,#94a3b8);transition:transform 420ms cubic-bezier(0.16,1,0.3,1)} .ds-tile-img:hover .ds-tile-ph{transform:scale(1.025)} .ds-tile-img:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px} .ds-tag{position:absolute;left:8px;top:8px;height:20px;padding:0 7px;display:inline-flex;align-items:center;border-radius:6px;font-size:11px;font-weight:600;background:rgba(28,28,30,0.62);color:#fff;backdrop-filter:blur(8px)} .ds-tile-wait{display:flex;align-items:center;justify-content:center;background:var(--bg-side,#f7f7f7);border:1px dashed var(--line-strong,#cecece);font-size:12px;color:var(--ink-3,#5a5a5a);font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Model Status Pill",
@@ -661,7 +848,7 @@
       "refersTo": "model-pill",
       "description": "Signature: memory meter shows which model holds the Mac's memory.",
       "html": "<button class=\"ds-pill\"><span class=\"ds-mem\"><i></i></span><span>Image model active · chat waits</span></button>",
-      "css": ".ds-pill{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--wait-line,#fde68a);background:var(--bg-raised,#fff);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-2,#334155);cursor:pointer;transition:background-color 120ms ease} .ds-pill:hover{background:var(--bg-hover,#f1f5f9)} .ds-pill:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px} .ds-mem{position:relative;width:26px;height:10px;border-radius:3px;background:var(--bg-muted,#f1f5f9);box-shadow:inset 0 0 0 1px var(--line-strong,#cbd5e1);overflow:hidden} .ds-mem i{position:absolute;inset:2px;border-radius:1.5px;background:var(--accent,#4f46e5);transform-origin:left center;transform:translateX(50%) scaleX(.5);animation:ds-breathe 1.6s ease-in-out infinite} @keyframes ds-breathe{50%{opacity:.6}}"
+      "css": ".ds-pill{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--wait-line,#e0cd95);background:var(--bg-raised,#ffffff);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;font-size:13px;font-weight:500;color:var(--ink-2,#393939);cursor:pointer;transition:background-color 120ms ease} .ds-pill:hover{background:var(--bg-hover,#eaeaea)} .ds-pill:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px} .ds-mem{position:relative;width:26px;height:10px;border-radius:3px;background:var(--bg-muted,#f0f0f0);box-shadow:inset 0 0 0 1px var(--line-strong,#cecece);overflow:hidden} .ds-mem i{position:absolute;inset:2px;border-radius:1.5px;background:var(--accent,#0c6b4a);transform-origin:left center;transform:translateX(50%) scaleX(.5);animation:ds-breathe 1.6s ease-in-out infinite} @keyframes ds-breathe{50%{opacity:.6}}"
     },
     {
       "name": "Composer",
@@ -669,24 +856,24 @@
       "refersTo": "composer",
       "description": "Floating chat input card pinned at the bottom of the conversation.",
       "html": "<div class=\"ds-composer\"><textarea placeholder=\"Message Qwen …\"></textarea><div class=\"ds-composer-bar\"><span class=\"ds-composer-chip\">Prompt-Helfer</span><button class=\"ds-send\" aria-label=\"Send\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/></svg></button></div></div>",
-      "css": ".ds-composer{display:flex;flex-direction:column;gap:8px;width:480px;padding:12px 12px 10px 16px;border-radius:16px;border:1px solid var(--line,#e2e8f0);background:var(--bg-raised,#fff);box-shadow:0 4px 16px rgba(15,23,42,.06),0 1px 2px rgba(15,23,42,.04);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;transition:border-color 200ms ease} .ds-composer:focus-within{border-color:var(--line-strong,#cbd5e1)} .ds-composer textarea{border:0;outline:none;resize:none;background:transparent;font:inherit;font-size:15px;line-height:1.55;color:var(--ink,#0f172a);min-height:28px} .ds-composer-bar{display:flex;align-items:center;gap:6px} .ds-composer-chip{display:inline-flex;align-items:center;height:30px;padding:0 11px;border-radius:999px;border:1px solid var(--line,#e2e8f0);font-size:13px;font-weight:500;color:var(--ink-2,#334155)} .ds-send{margin-left:auto;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:10px;background:var(--accent,#4f46e5);color:#fff;cursor:pointer;box-shadow:0 1px 2px rgba(79,70,229,.3),inset 0 1px 0 rgba(255,255,255,.12);transition:background-color 120ms ease,transform 120ms ease} .ds-send:hover{background:var(--accent-hover,#4338ca)} .ds-send:active{transform:scale(.96)} .ds-send:focus-visible{outline:2px solid var(--focus,#6366f1);outline-offset:2px}"
+      "css": ".ds-composer{display:flex;flex-direction:column;gap:8px;width:480px;padding:12px 12px 10px 16px;border-radius:16px;border:1px solid var(--line,#e3e3e3);background:var(--bg-raised,#ffffff);box-shadow:0 4px 16px rgba(28,28,30,.06),0 1px 2px rgba(28,28,30,.04);font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;transition:border-color 200ms ease} .ds-composer:focus-within{border-color:var(--line-strong,#cecece)} .ds-composer textarea{border:0;outline:none;resize:none;background:transparent;font:inherit;font-size:15px;line-height:1.55;color:var(--ink,#1c1c1e);min-height:28px} .ds-composer-bar{display:flex;align-items:center;gap:6px} .ds-composer-chip{display:inline-flex;align-items:center;height:30px;padding:0 11px;border-radius:999px;border:1px solid var(--line,#e3e3e3);font-size:13px;font-weight:500;color:var(--ink-2,#393939)} .ds-send{margin-left:auto;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:10px;background:var(--accent,#0c6b4a);color:#fff;cursor:pointer;box-shadow:0 1px 2px rgba(79,70,229,.3),inset 0 1px 0 rgba(255,255,255,.12);transition:background-color 120ms ease,transform 120ms ease} .ds-send:hover{background:var(--accent-hover,#4338ca)} .ds-send:active{transform:scale(.96)} .ds-send:focus-visible{outline:2px solid var(--focus,#0c6b4a);outline-offset:2px}"
     }
   ],
   "narrative": {
     "northStar": "The Straight Workbench",
-    "overview": "Studio is the familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear: a white ground, a pale slate sidebar, slate ink, hairline dividers and one indigo accent. Nothing about the surface is novel on purpose. The specificity lives in exact details: which model holds the memory, honest time estimates, and draft to final in one step.\n\nDensity is calm-operational. Two columns hold the work: the sidebar and the active mode, Chat or Image, switched like Chat/Code in the Claude desktop app. Every surface is flat and separated by 1px slate hairlines. Only things that float (composer, popovers, dialogs, toasts, the open drawer) carry soft shadow. Color is almost entirely neutral. Indigo marks action, focus and progress. Emerald, amber and red speak only for status. Studio is always light, whatever the system appearance (owner's decision, 2026-12-15).\n\nThe one signature is the model status pill. A tiny memory meter inside it shows which model holds the Mac's unified memory, and the label slides between states (\"Qwen ready\", \"Image model active · chat waits\"). The one-model-at-a-time rule becomes visible instead of mysterious.",
+    "overview": "Cloudfree Studio is the familiar chat-plus-image workspace, played straight. The craft bar is ChatGPT desktop, Claude.ai and Linear. Since 16.12.2026 its colour world is bright and quiet: a pure white ground, a neutral light grey sidebar, graphite ink and graphite primary buttons, neutral hairlines, and two accents from the logo, Cactus Green and Bloom Orange, used sparingly. Nothing about the surface is novel on purpose. The specificity lives in exact details: which model holds the memory and honest time estimates.\n\nDensity is calm-operational. Two columns hold the work: the sidebar and the active mode, Chat or Image, switched like Chat/Code in the Claude desktop app. Every surface is flat and separated by 1px neutral hairlines. Only things that float (composer, popovers, dialogs, toasts, the open drawer) carry soft shadow, and they float as white sheets, set off by hairline and soft shadow. Colour is almost entirely neutral. Graphite marks the main action; Cactus Green marks focus, selection and active states, Bloom Orange running work. Emerald, amber and red speak only for status. The light theme described here is the reference; the dark one follows the same roles (see \"Light and dark\"), and people choose light, dark or like the system.\n\nThe one signature is the model status pill. A tiny memory meter inside it shows which model holds the Mac's unified memory, and the label slides between states (\"Qwen3.6 ready\", \"Image model active · chat waits\"). The one-model-at-a-time rule becomes visible instead of mysterious.",
     "keyCharacteristics": [
-      "White ground, slate-50 sidebar, slate-900 ink, slate-200 hairlines.",
-      "One indigo accent; emerald, amber and red reserved for status.",
+      "White ground (#ffffff), a neutral light grey sidebar (#f7f7f7), graphite ink (#1c1c1e), neutral hairlines (#e3e3e3). The owner chose bright white over the paper tone #f4f3ef on 16.12.2026, and on 22.12.2026 greys without any warm tint: no cream anywhere, neither as a ground in the light theme nor as text in the dark one.",
+      "Primary / secondary / accent: graphite for the main buttons, white for every ground, Cactus Green (#0c6b4a) and Bloom Orange (#d4500c) together for about 10 % of the surface at most; emerald, amber and red reserved for status.",
       "System font stack (SF Pro on Apple devices), tabular numerals for every number.",
       "Corners from 6px to 16px; pills only for chips, badges and counters.",
-      "Flat at rest; soft slate shadows only on floating layers.",
-      "Light only: `color-scheme: only light`, theme-color white, no `prefers-color-scheme` rules."
+      "Flat at rest; soft graphite shadows only on floating layers.",
+      "Light by default; dark and \"like the system\" are settings. Both themes use the same rules and their own tokens."
     ],
     "rules": [
       {
-        "name": "The One Indigo Rule",
-        "body": "Indigo means \"act here\", \"you are here\" or \"this is moving\". It never fills a large surface and never decorates. If a second hue seems needed for emphasis, use weight or ink level instead.",
+        "name": "The Primary/Secondary/Accent Rule",
+        "body": "Graphite acts (\"do this\"), paper holds, Cactus Green points (\"you are here\", \"this is selected\", \"this has focus\"). Cactus Green never fills a large surface, never colours a primary button and never decorates; together with its washes it stays around a tenth of any screen. Bloom Orange marks live work and nothing else; for any other emphasis use weight or ink level.",
         "section": "colors"
       },
       {
@@ -701,23 +888,23 @@
       },
       {
         "name": "The Eight Sizes Rule",
-        "body": "Type sizes come only from the scale 11 / 12 / 13 / 14 / 15 / 17 / 22 / 28px. No new sizes for a new surface.",
+        "body": "Type sizes come only from the scale 11 / 12 / 13 / 14 / 15 / 17 / 22 / 28px. No new sizes for a new surface. The one documented exception: form fields are 16px on touch screens (`--fs-touch-input`), because iOS zooms into anything smaller. Tracking tightens with size: -0.022em at 28px, -0.018em at 22px, -0.012em at 17px, -0.006em at 15px, 0 below.",
         "section": "typography"
       },
       {
         "name": "The One Mode Rule",
-        "body": "The main area shows exactly one mode, Chat or Image, and the sidebar content follows it. Two columns at most on desktop, one on the phone; never a third panel beside the work. Moving a prompt from chat to image goes through \"Im Image-Modus verwenden\", not a side panel.",
+        "body": "The main area shows exactly one mode, Chat or Image, and the sidebar content follows it. Two columns at most on desktop, one on the phone; never a third panel beside the work. Moving a prompt from chat to image goes through \"Use in Image mode\", not a side panel.",
         "section": "layout"
       },
       {
         "name": "The Float-Only Rule",
         "body": "A large shadow means the layer floats. Resting cards and panes get a hairline, never a popover shadow. Hard offset shadows are not part of this world.",
-        "section": "elevation"
+        "section": "elevation & depth"
       }
     ],
     "dos": [
-      "**Do** separate surfaces with 1px hairline (#e2e8f0) before reaching for a shadow.",
-      "**Do** keep indigo to primary actions, focus, progress and selected states (The One Indigo Rule).",
+      "**Do** separate surfaces with 1px hairline (#e3e3e3) before reaching for a shadow.",
+      "**Do** keep graphite to primary actions and Cactus Green to focus, links and selected states, Bloom Orange to running work (The Primary/Secondary/Accent Rule); green text always in Cactus Green Ink.",
       "**Do** report status only with the emerald / amber / red trio, each with its ink and soft pair.",
       "**Do** set tabular numerals on every number that can change.",
       "**Do** show long work honestly: real engine steps (\"Step 5 of 8\") with a determinate bar, the indeterminate bar while the model loads (\"Loading model …\"), remaining time beside it; mark estimates with \"~\".",
@@ -725,13 +912,13 @@
       "**Do** use the system font stack and the eight-step type scale."
     ],
     "donts": [
-      "**Don't** skin Studio with a novelty theme, gradients or a second accent hue; the owner chose the category standard, played straight.",
+      "**Don't** skin Cloudfree Studio with a novelty theme, gradients or a second accent hue; the owner chose the category standard, played straight.",
       "**Don't** put popover-scale shadows on resting cards or panes (The Float-Only Rule).",
       "**Don't** use status colors as decoration or brand color.",
-      "**Don't** invent a logo or brand mark beyond the plain indigo square; there is no logo yet.",
-      "**Don't** add uppercase tracked labels above headings or sections; sidebar group labels (\"Chats\", \"In Arbeit\", \"Queue\", \"Gallery\") are the only uppercase labels.",
+      "**Don't** redraw or recolour the brand mark. It is the \"Cactus\" from the logo kit of 2026-12-21 (in the owner's data folder, `~/Projekte/studio/medien/logo-2026-12-21/kit`, with its own usage rules in `LOGO.md`; not part of the repo): a green cactus with a coral dot that is bloom and sun at once. `BrandMark` in `ui.tsx` draws it (small cut under 48px) with `--brand` and `--brand-bloom`; these two colours belong to the mark alone, never to controls, links or status. On a tile the cactus is pure white on the green gradient. Favicons and web icons come from the kit's `web/` folder, app icons from `app-icon/`, `menueleiste/` and `desktop/`; `brand.test.tsx` checks that every copy is the same drawing.",
+      "**Don't** add uppercase tracked labels above headings or sections, and never an eyebrow above the chat date groups.",
       "**Don't** hardcode hex or rgba values in components; go through `tokens.css`.",
-      "**Don't** add a dark theme, dark token values or `prefers-color-scheme` rules; Studio is light only (`color-scheme: only light`, theme-color #ffffff).",
+      "Check focus, hover, selection and error states in both themes.",
       "**Don't** put Chat and Image side by side or add a third column (The One Mode Rule)."
     ]
   }

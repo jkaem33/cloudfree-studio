@@ -5,6 +5,7 @@ base instruction, cleanup of the document storage and the cancellable PDF reader
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
 import time
@@ -19,6 +20,7 @@ from studio_server.helper import HELPER_MEMORY_BYTES, TITLE_MEMORY_BYTES
 
 from conftest import quiet_betrieb, read_sse, wait_for, mode_is
 from test_chat_basics import FakeHelper
+from test_chat_html import png_bytes
 from test_chat_search_documents import make_pdf
 
 
@@ -77,7 +79,7 @@ def test_stopping_a_summary_while_loading_frees_the_chat(client, fake_llm):
     try:
         wait_for(lambda: "llm.load" in fake_llm.log[1:] or fake_llm.log.count("llm.load") >= 2)
         assert client.post(f"/api/chats/{chat['id']}/stop").json() == {"stopped": True}
-        # free again at once: no 409 "Qwen fasst diesen Chat gerade zusammen."
+        # free again at once: no 409 "Dieser Chat wird gerade zusammengefasst."
         fake_llm.script = ["Gut"]
         r = client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Doch nicht"})
         assert r.status_code == 200, r.text
@@ -103,7 +105,7 @@ def test_documents_check_reserves_the_whole_answer_budget(client, fake_llm, monk
     chat = client.post("/api/chats").json()
     r = client.post(f"/api/chats/{chat['id']}/messages",
                     json={"content": "Und?", "documents": [meta["id"]], "thinking": thinking})
-    assert r.status_code == 409 and "neuen Chat" in r.json()["detail"]
+    assert r.status_code == 409 and "Anhänge" in r.json()["detail"] and "neuen Chat" not in r.json()["detail"]
     monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 40000)
     events = send(client, chat["id"], "Und?", documents=[meta["id"]], thinking=thinking)
     assert events[-1][0] == "done"
@@ -193,6 +195,42 @@ def test_stale_staging_is_pruned_without_restart(make_app, settings):
         upload(client, "c.txt", b"Hallo")
         assert not old.exists()
     assert "studio-dokumente" in studio.health
+
+
+def test_files_of_an_unsent_message_are_not_cleaned_up(make_app, settings):
+    app = make_app()
+    studio = app.state.studio
+    with open_client(app) as client:
+        kept, left = (upload(client, name, b"Hallo").json() for name in ("a.txt", "b.txt"))
+        shown, loose = (studio.chat_images.save(png_bytes((80, 80)), name) for name in ("a.png", "b.png"))
+        state = client.get("/api/workspace/state").json()
+        drafts = {"studio.text.files.documents.chat.new": json.dumps([kept]),
+                  "studio.text.files.images.chat.abc": json.dumps([{"id": shown["id"]}]),
+                  "studio.text.files.images.chat.odd": "no list", "studio.text.chat.new": left["id"]}
+        assert client.put("/api/workspace/state", json={"id": state["id"], "values": drafts}).status_code == 200
+        later = time.time() + 40 * 24 * 3600
+        assert studio.prune_documents(now=later) == 1 and studio.prune_chat_images(now=later) == 1
+        assert studio.documents._path(kept["id"]).exists() and not studio.documents._path(left["id"]).exists()
+        assert studio.chat_images.get(shown["id"]) and studio.chat_images.get(loose["id"]) is None
+        # sent or taken off again: nothing names them any more
+        client.put("/api/workspace/state", json={"id": state["id"], "values": dict.fromkeys(drafts)})
+        assert studio.prune_documents(now=later) == 1 and studio.prune_chat_images(now=later) == 1
+
+
+def test_the_reason_of_a_failed_answer_survives_a_reload(client, fake_llm):
+    chat = client.post("/api/chats").json()["id"]
+
+    def last():
+        return client.get(f"/api/chats/{chat}").json()["messages"][-1]
+    fake_llm.fail_load = RuntimeError("Metal: out of memory")
+    detail = send(client, chat, "Frage")[-1][1]["detail"]
+    assert last()["role"] == "user" and last()["answer_error"] == detail
+    # it says nothing about the next try
+    fake_llm.fail_load = None
+    with client.stream("POST", f"/api/chats/{chat}/regenerate", json={}) as r:
+        assert read_sse(r)[-1][0] == "done"
+    messages = client.get(f"/api/chats/{chat}").json()["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant"] and "answer_error" not in messages[0]
 
 
 # ---- PDF reader in its own process ---------------------------------------------------------------

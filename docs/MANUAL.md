@@ -1,271 +1,467 @@
 # Cloudfree Studio – Manual
 
-The detailed manual: usage, operation, settings and troubleshooting. Getting started and installation are covered in the [README](../README.md) and in [INSTALL.md](INSTALL.md).
+How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Which feature runs on which computer is in [HARDWARE.md](HARDWARE.md#features-per-system).
 
-A private, local AI studio: chat with a local language model and image generation with Qwen Image 2.1 through the **Draw Things Engine** (the open-source command-line program `draw-things-cli`, without the app, always offline). Nothing leaves the computer. Technical details are in [SPEC.md](../SPEC.md), the product description in [PRODUCT.md](../PRODUCT.md).
+**⌘** is the key on a Mac; on Windows and Linux use **Ctrl**.
 
-This manual describes a Mac with Apple silicon and 32 GB, the full setup: chat with **Qwen3.6 35B-A3B** on MLX ("Qwen" for short, as in the interface) and images with Qwen Image 2.1. With another chat model chosen on the Models page, everything about the chat works the same way; only speed and memory differ. On Windows and Linux PCs, images run on stable-diffusion.cpp with other image models, and dictation and the helper model are not available in this version; what runs where is in [HARDWARE.md](HARDWARE.md).
+**Contents:** [First steps](#first-steps) · [Chat](#chat) · [Knowledge](#knowledge-from-your-folders) · [Images](#images) · [Storyboards](#storyboards) · [Projects](#projects) · [Night shift](#night-shift) · [Workspace](#workspace) · [Workflows](#workflows-schedules-and-the-agent) · [Image editor](#image-editor) · [Video](#video-and-guided-pictures) · [Timeline](#timeline) · [Audio and music](#audio-and-music) · [Models](#models) · [Settings](#settings) · [Backup](#backup) · [Security](#security-and-network) · [Operations](#operations) · [Troubleshooting](#troubleshooting-image-engine) · [For developers](#for-developers)
 
-## Language
+## First steps
 
-The interface is English by default. Settings (⌘,) › **Language / Sprache** switches to German and back; the change applies at once, is saved on the server and is also used by the Mac app's menus and by texts Studio writes for you (chat titles, image descriptions, storyboard plans, the night shift's ratings). Your own chats, prompts and notes are never translated. The default base instruction and the built-in personas follow the language as long as you have not edited them.
+1. **Start.** Open the app, or run `./start.sh` (Windows: `start.ps1`) and open `http://localhost:8790`. There is no login: only this computer can reach Studio.
+2. **Get a model.** Without a chat model, a welcome screen opens. It shows your hardware and three sets with their sizes: *Recommended*, *Without extras* and *Minimal*. If a model has a license with conditions, the download stays blocked until you accept it. "Later" closes the screen.
+3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load.
+4. **Make an image.** Switch to **Image** at the top of the sidebar, describe an idea in any language, click **Improve prompt** if you like, then **Generate**.
 
-## Folders
+⌘K opens the command palette: it finds chats, images, earlier prompts and actions, and also opens the workspace, switches light and dark and shows the security modes. `?` shows all keyboard shortcuts.
 
-Code and data are separate. Internal names stay the same so the data stays where it is: package `studio_server`, command `studio-server`, environment variables `STUDIO_*`, default data folder `~/Projekte/studio/` (`STUDIO_HOME`).
-
-- `server/` – Python server (FastAPI, uv project `studio-server`)
-- `web/` – interface (React + Vite), built into `server/static/`
-- Data lives outside the repo in `STUDIO_HOME`. New installs use English folder names; installs from before December 2026 keep their German names, and Studio detects which one is there. This manual uses the new names:
-
-| New install | Older install | Contents |
-|---|---|---|
-| `models/` | `modelle/` | chat, helper, dictation and knowledge models; `models/drawthings/` holds the image models |
-| `engine/<version>/`, `engine/current` | `engine/<version>/`, `engine/aktuell` | the Draw Things Engine (the valid version is the one the link points to); `engine/llama.cpp/<build>/` for GGUF models |
-| `media/images/` | `medien/bilder/` | generated images with metadata; `media/trash/` (`medien/papierkorb/`) the image trash |
-| `data/` | `daten/` | chats, jobs, timings, settings, logs, model manifest |
-
-File names inside `data/` follow the same rule, for example `data/system-prompt.md` (older: `daten/grundanweisung.md`) or `data/settings.json` (`daten/einstellungen.json`). The full list is in [SPEC.md](../SPEC.md#layout).
-
-## Starting
-
-**Easiest: the Mac app.** `Cloudfree` lives in `/Applications`. Opening it starts the server and shows Cloudfree Studio in its own window; ⌘Q stops it again. Details, building and installing: [mac-app/README.md](../mac-app/README.md).
-
-Without the app, in Terminal:
-
-1. Change to the repo folder, for example `cd ~/Projekte/studio/website`.
-2. Start Cloudfree Studio:
-
-   ```bash
-   ./start.sh
-   ```
-
-   The script checks for `uv` and `npm`, installs the dependencies if needed, rebuilds the interface if anything in `web/` has changed, reports missing image engine files (as a notice only) and starts the server.
-3. In the browser, open `http://localhost:8790`. There is no login: Cloudfree Studio is only reachable on this computer.
-4. Stop it with `Ctrl+C` in Terminal. A running image job is cancelled when you do.
-
-Only one Cloudfree Studio runs per data folder at a time. If you start a second one (or an older Studio is still running on port 8790), startup aborts with "Cloudfree Studio is already running with this data folder" or "A server already answers on port 8790" before it touches anything. In that case, first stop the old one, then run `./start.sh` again.
-
-To start only the server: `cd server && uv run studio-server`. Tests: `cd server && uv run pytest`.
-
-Settings via environment variables: `STUDIO_HOME` (default `~/Projekte/studio` on a Mac; Windows and Linux see [INSTALL.md](INSTALL.md#4-choose-a-storage-location-optional)), `STUDIO_MODEL_DIR` (chat model folder or `.gguf` file; overrides the choice on the Models page), `STUDIO_ENGINE_BIN` (default `engine/current/draw-things-cli`, `engine/aktuell/…` in older installs; without the link, the built-in version), `STUDIO_ENGINE_MODELS` (default `models/drawthings`), `STUDIO_HOST` (default `127.0.0.1`; only `127.0.0.1`, `::1` or `localhost` are allowed, anything else aborts startup), `STUDIO_ENGINE_SHA256` (expected checksum of the image engine; default: the verified v26.1128.0, empty = no check), `STUDIO_PORT` (default `8790`), `STUDIO_LLM_IDLE_MINUTES` (default `15`; minutes without use until the chat model is unloaded, `0` = never automatically), `STUDIO_LAYOUT` (`en` or `legacy`, to force a folder layout). Chat backend variables (`STUDIO_LLM_BACKEND`, `STUDIO_LLAMA_SERVER` and others) are listed in [INSTALL.md](INSTALL.md#environment-variables-for-the-chat-backend).
-
-## Models
-
-**First start.** If no chat model is installed, a welcome screen opens: language switch, this computer's hardware, and three sets to download (*Recommended*, *Without extras*, *Minimal*) with their models, sizes and fit. A model whose license needs your consent (Qwen Image 2.1, *Qwen Research License*) has a checkbox; the download stays blocked until you tick it. "Download" shows the overall and per-model progress, "Resume" continues one that stopped, and "Start" opens the chat. "Choose models individually" opens the Models page; "Later" closes the screen for this browser session.
-
-**The Models page** (Settings › Models, the command palette entry "Models", or "Manage models …" in the model pill's popover) shows:
-
-- a note that Studio is offline except for downloads you start, naming the hosts it downloads from;
-- this computer: chip, memory, free space and the recommended chat backend (MLX on a Mac with Apple silicon, llama.cpp elsewhere);
-- the active chat model, with an amber note when none is installed or chosen, and a warning when less than 25 GB is free;
-- the catalog in four groups (chat, image, extras, engines). Each row has the name, badges (Active, Recommended, the fit), a description, the size, roles, backend and a link to the license, and its state with a progress bar ("1.1 GB of 19 GB · 14 MB/s · about 22 min left").
-
-The fit says how a model suits this hardware: **Fits**, **Tight fit** (close other large apps while it runs), **Partly on the graphics card**, **Processor only** (works, but slowly), **Too large** or **Not for this computer**. Below a fit other than "Fits", the row says why.
-
-Actions per model: **Download** (a license that needs consent opens a dialog first; its button is your acceptance), **Pause**, **Resume**, **Cancel** (asks first once data was downloaded; removes only the partial files), **Try again**, **Check files** (sha256 of every file), **Download again** for a damaged model, **Use for chat** (asks first and names the model that gets unloaded) and **Move to Trash** (asks first; never offered for the active chat model). A GGUF model needs the llama.cpp engine; its download is added automatically ("Also downloads llama.cpp (18 MB)").
-
-How downloads behave: one at a time, in order. Only files listed in the catalog, only over HTTPS, only from the catalog's hosts. Every file goes to a `.part` file first, resumes where it stopped, and is put in place only when its size and sha256 match. Studio checks the free space before it starts. A download never starts by itself: after a restart, an interrupted one waits as "Paused" until you click Resume. While a download runs, the security card says so ("A download you started is running. Its connections are not counted as findings.").
-
-After installing, a helper, dictation or knowledge model is used without a restart, and the first chat model installed becomes the active one.
-
-## Image engine status
-
-At the bottom of the sidebar there is always the image engine line: a dot (green = ready, yellow = problem, red = Cloudfree Studio not reachable), "Draw Things Engine" and an info icon. Clicking it opens the "Image engine" window (read-only):
-
-- Name and version of the engine (for example v26.1128.0)
-- "Ready" or the full notice of what is missing, plus the affected model files
-- The times for "Draft" and "Final" at 1216 × 896, each with "n runs" (measured in Cloudfree Studio) or "Guide value" (no run at that size yet)
-
-There is nothing to toggle and nothing to save. The same window opens via "Details" in the input field when the engine is not ready.
-
-## Only on this computer (decision of 16 Dec 2026)
-
-Cloudfree Studio runs only in the browser on this computer. The server listens exclusively on `127.0.0.1` and `::1`; phones, tablets and other devices on the Wi-Fi cannot reach it. That is why there is no access code and no login. Studio no longer reads the old files `daten/zugangscode.txt` and `daten/sitzungsschluessel.txt` from the time of home network access.
-
-The protection is aimed at foreign websites in the same browser: Studio only answers to the host `localhost`, `127.0.0.1` or `[::1]` with the correct port (against DNS rebinding), rejects requests from other sites (`Origin`, `Sec-Fetch-Site`) and sends strict security headers (CSP with `frame-ancestors 'none'`, `nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`).
-
-The "Image engine" window contains the **Security** section:
-
-- **"Only on this computer":** the server is bound to loopback.
-- **"No network traffic":** during a render and a chat answer, Studio checks every 2 s with `lsof` whether the server, the image engine or `llama-server` has an outbound connection. Connections of a download you started on the Models page are not a finding. This is a spot check, not a packet filter.
-- **"Image engine checked":** sha256 of `draw-things-cli` against the verified build. If it differs, image jobs are blocked.
-- **"Models checked":** the manifest `data/model-manifest.json` with the size and sha256 of every weights file under `models/`. At startup, Studio compares size and modification time; it hashes new or changed files in the background, and only when the workbench is free. "Check now" recomputes all checksums (~20 s for 48 GB). A "checksum differs" finding persists even after a restart until the file matches again or you accept it. If you replaced a model on purpose, "Accept the current state …" accepts the new state. Models installed through the model manager are recorded there right away.
-
-At runtime nothing goes to the internet except downloads you start on the Models page: Studio sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` before a model is loaded, starts the image engine only with `--local --offline --no-download-missing` and `llama-server` only with `--offline`. A command with `--remote…`, `--cloud…` or `--api-key` is never even started.
+**Stop:** quit the app with ⌘Q, or press Ctrl+C in the terminal. A running image is cancelled. Only one Studio can use a data folder at a time.
 
 ## Chat
 
-- **Base instruction (system prompt):** Before every chat, Qwen gets a fixed instruction from `data/system-prompt.md`: date and time, the interface language, local and offline, two sentences about Cloudfree Studio. You can change it in the file or under ⋯ › "Personas and notes …" › "Base instruction"; empty means the default version. "Insert default" only puts Studio's version into the field; yours is replaced only when you click "Save". If you close the dialog with unsaved changes, Studio asks whether to discard them.
-- **Answer length:** up to 8k tokens, 16k with thinking. If an answer ends at the limit, "Answer cut short" appears below it; "Continue" lets Qwen keep writing from that point.
-- **Answer style:** "Precise · Normal · Creative" in the chip below the input field. Normal with thinking is Qwen's recommendation, plus a penalty against repetition loops.
-- **Regenerate and edit:** The circular arrow below the last answer replaces it. The pencil on one of your own messages changes it; everything after it is answered again (no branches). "Send again" on a question without an answer answers it in place.
-- **Short AI titles:** After the first answer, the small helper model (Qwen3.5 4B, ~3.4 GB, its own process) writes a title of 3–5 words in the interface language, but only if no image job is waiting and plenty of memory is free. If Qwen3.6 is loaded anyway, it writes the title itself as soon as it has finished the answer; the small model then does not load in addition. It never overwrites a title you set yourself. After 2 minutes without a task, it shuts down.
-- **Export:** ⋯ in the header: "Download as Markdown", "Download as HTML", "Copy whole chat", "Print or save as PDF …" (only the conversation, without the sidebar). The HTML file is one self-contained page: styles and images inside, formulas and code as static HTML, no scripts and nothing loaded from the network; it follows the light or dark setting of the computer that opens it. The Mac app asks where to save it.
-- **Personas:** Profiles such as writing aid, code or taxes, each with its own instruction, thinking preset and answer style (`data/personas.json`). Choose one in the "Default" chip below the input field; each chat remembers its persona. A persona sets thinking and answer style (the menu says to what); "Default" restores your previous setting.
-- **"Remember that …":** If you write "Remember that …" ("Merk dir, dass …" in German), Studio asks "Remember as a note?" below the answer. The bookmark on one of your own messages does the same. Only what you confirm is saved (`data/notes.json`); the notes go to Qwen with every answer and can be changed or deleted in the dialog (deleting asks briefly first). When the sentence cannot be rewritten safely, Studio does not rearrange anything but leaves it for you to check.
-- **Context and speed (chat meter):** The header shows for example "12k of 64k" with a small bar ("~" in front: estimated until the next answer). The chevron next to it (or a click on the meter) shows the exact count, the speed (tokens per second) and time of the last answer, the time to the first token, and the total answer time of the chat. From 48k on the meter turns amber with a warning sign and Studio suggests "Summarize and continue in a new chat": Qwen summarizes the chat, and it continues in a new chat with that summary. At 64k (or the model's smaller context) the chat is full and the meter turns red.
-- **Search and pin:** The search field at the top of the sidebar searches titles, all messages and attached documents (case and accents don't matter, ß = ss; multiple words must all appear). Clicking a hit opens the chat at that spot and briefly highlights the words; a hit in a document opens the page directly. Esc clears the field. "Pin" in a chat's ⋯ menu (sidebar or header) puts it under "Pinned" at the very top.
-- **Documents:** The paperclip in the input field (or dragging anywhere onto the chat) attaches PDF, TXT or Markdown. A file dropped next to the chat does not replace Studio in the tab. Studio extracts the text right away and stores only the text, not the file. Qwen gets the pages with numbers and cites them as "(p. 3)" ("(S. 3)" in German); clicking that shows the page. With several PDFs, the page view shows at the top which documents have that page, and you choose. Studio aborts a PDF that the reader spends more than 60 s on, and clears away unsent attachments after 24 h. Limits: 25 MB per file, about 19k tokens per document (longer PDFs: only the first pages, which is then noted on the attachment), 5 documents per message. Scanned PDFs without text don't work (no text recognition). Long documents cost prefill time, on the M5 about 25–70 s for 19k tokens.
-- **Code and formulas:** Code blocks get syntax colors and collapse from 30 lines on; formulas are typeset (KaTeX). Both load only when an answer needs them. HTML blocks have "Preview": sandboxed, without JavaScript and without network.
-- **Images in chat:** The paperclip also takes photos (PNG, JPEG, WebP, HEIC), as does dragging onto the chat or pasting with ⌘V (for example a screenshot). Qwen3.6 sees them with its built-in image understanding: checking the math on receipts, reading signs, describing photos. Studio stores only a downscaled copy (1024 px) without location data and other metadata in `data/chat-images/`. At most 4 images per message; in the history, Qwen sees the latest 6. The first image makes Qwen reload once "with image understanding" (a few seconds); after that, Qwen also answers short text questions in this mode. If you then continue a longer chat without images, Qwen reloads once into the fast text mode with prompt cache (5–15 s), instead of rereading the whole history with every message. Clicking the thumbnail on your message shows the image the way Qwen saw it. Sent images stay as long as a chat shows them (including in the chat trash, `data/chats/trash/`). If you permanently delete a chat there, Studio removes its images within an hour. If a message cannot start (for example context full), its images stay in the input field and can be removed again with ×. A GGUF chat model can see images only if its vision projector (`mmproj`) is installed next to it.
-- **Dictation:** The microphone next to the paperclip (and in image mode next to the style presets) records through the computer's microphone. Click again: Whisper transcribes the text locally (fractions of a second) and inserts it at the cursor. It listens for the interface language. Esc discards the recording; after 2 minutes it stops by itself. The recording is not saved anywhere. The first time, the browser asks whether localhost may use the microphone. If there was only silence, Studio inserts nothing. Dictation needs a Mac (Whisper on MLX).
-- **Knowledge from your folders:** Under Settings › "Knowledge" you share folders ("Add folder …", only inside your home folder; quick picks for Documents, Desktop, Downloads and iCloud Drive). Studio reads PDF (with text), TXT and Markdown in them, including subfolders, but only when idle and on power, with a small local embedding model (Qwen3 Embedding 0.6B on llama.cpp, ~1.5 GB while indexing). If the "Knowledge" chip is on in the chat, Studio looks up the relevant passages for your question and passes them to Qwen; meanwhile "Searching your folders …" appears below the question. Above the question you then see "3 sources from your folders"; Qwen cites them as W1, W2 …, and a click shows the excerpt with its path. If nothing matches, that is shown above the question. "Try a question" in the settings shows what Qwen would get. Removing a shared folder only deletes Studio's index, never your files. Studio lists unreadable files (for example scans without text) there. Studio never downloads files that only exist in iCloud ("Optimize Mac Storage"): they appear in the list as "only in iCloud, not downloaded" and get their turn as soon as you download them in Finder. If Studio is interrupted during a large file, it later resumes at the same point. The first time it reads Documents or Desktop, macOS may ask whether Terminal (or Python) may access them. Knowledge works on a Mac, Windows and Linux (embeddings on llama.cpp). After the update from 2.1.0 a Mac embeds its folders once more by itself (the old MLX model is no longer used; the Models page lists it as "No longer used" so you can move it to the Trash).
-- **Prompt cache:** Qwen keeps the computed state of the most recently used chat. The next message in the same chat is just appended, so in long chats the first word comes almost immediately (lab: 39–45× faster). After editing, regenerating, switching the chat, the persona or the notes, and after unloading, Qwen recomputes everything once.
+- **Answers:** **Think** lets the model think first; that is slower and often more thorough. The chip next to it sets the answer style: Precise, Normal or Creative. An answer has room for 8,192 tokens, with thinking 16,384. If it ends early, **Continue** goes on from there.
+- **Two windows:** a chat that is open twice stays in step. If one window missed newer messages, a changed question or **Regenerate** is refused there first; your text stays and the missing messages appear. If a chat is deleted in one window, the other one says so.
+- **Another answer:** **Regenerate** below the last answer writes a new one. Up to ten earlier answers stay under **Previous answers**; **Use this answer** brings one back, but not while the current answer shows images.
+- **Change a question:** the pencil on your message. Everything after it is replaced. If the new answer breaks off, the old messages come back, and your changed question with the start of its answer waits above them to be used or discarded. A change you have started stays open when you look at another chat. To keep the old version, use **Branch from here** first: it copies the chat up to that message into a new one.
+- **Long chats:** the meter in the header shows how full the context is, for example "12k of 64k". Click it for speed and time. From 75 % on, Studio suggests **Summarize and continue in a new chat**. A full chat takes no more messages.
+- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. A deleted chat leaves a copy in the trash folder of your chats; you can bring it back only by hand.
+- **Save and print:** ⋯ in the header offers Markdown, HTML, Word (.docx), Excel (.xlsx), copy, and print or PDF. The HTML file is one page without scripts.
+- **Prompt library:** save a message you use often and insert it later.
+- **Titles:** with the helper model, Studio writes a short title after the first answer. It never replaces a title you chose.
 
-## Images (16 Dec 2026)
+### Documents and images
 
-- **Descriptions and search:** When idle, the helper model (Qwen3.5 4B with image understanding) writes a short description and keywords for every image, in the interface language. They appear in the image viewer below the prompt, and the gallery search finds images through them ("park bench pigeons"). "Have it rewritten" discards a description. It only computes when nothing else is running and the Mac is on power, and stops after the next word as soon as you start something. After an image job it waits out the cool-down pause, and after every minute of computing it pauses for 30 s so the fanless Air doesn't run hot for hours. If the image model doesn't start, Studio tries three times with increasing pauses and then shows "The image model could not be started" (to try again: turn the switch off and on again, or restart Studio). To pause: Settings › "Knowledge" › "Describe images".
-- **Discuss and review in chat:** In the image viewer, "Discuss" opens a new chat with the image in the input field. "Get a review" sends the image straight to Qwen3.6: Is the lettering right, does the image match the prompt, are there flaws in hands or faces? At the end there is a better prompt; "Use in Image mode" puts it into the input field for the next draft.
+Attach files with the paperclip or drag them onto the chat.
 
-Measured and justified in the lab notes of 16 Dec 2026 (`~/Projekte/studio/medien/labor-2026-12-16/LABOR.md` in the owner's data folder, not part of the repo).
+| | Formats | Limits |
+| --- | --- | --- |
+| Documents | PDF, Word (.docx), Excel (.xlsx), TXT, Markdown | 25 MB per file, 5 per message; about 60,000 characters of each document are used, 90,000 per message |
+| Images | PNG, JPEG, WebP, HEIC, also pasted | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
 
-- **Final as refinement:** "Refine as final" in the viewer takes the draft as the source image (img2img with the base model, same size, same seed): composition and lettering stay, the detail gets finer, in about 70 s instead of a good 4 minutes. The arrow next to it opens a slider from "Close to the draft" to "Free" (0.35–0.75, default 0.55; from 0.7 on it gets slightly grainy) and "Rather render from scratch" (40 steps, a different image). In the gallery the final sits on top of its draft (small edge below it, stack icon); in the viewer, "Compare" or the V key shows both images with a slider.
-- **No negative prompt:** With these models (CFG 1) it has no effect. The field is gone; older images keep showing their stored negative prompt.
-- **Variants ×4:** The "×4" chip in the composer starts four drafts with seeds s, s+1, s+2, s+3. They sit side by side in the gallery, labeled "1/4" to "4/4". In the viewer, "Variants ×4" makes four new ones from a draft (not on edited images). If the composer is set to "Final", "×4" switches it to "Draft", because variants only exist as drafts. Around 3 minutes of full load; the final that follows runs warmer and slower.
-- **Formats:** landscape, portrait, square, wide and story, plus 4:5, 3:2, 2:3, 21:9 and phone wallpaper. There is deliberately no 2-megapixel tier (8.7 min, and the lettering gets worse).
-- **Upscale:** in the viewer 2× (~15 s) or 4×, without a new image (ESRGAN). Needs Real-ESRGAN in `models/drawthings/` (install it on the Models page if it is missing); if the file is missing, Studio says so.
-- **"Change …":** in the viewer, an instruction ("Change the sign so it reads …"), computed with Turbo in ~70 s. With "Only in one area" you paint over the spot in the image; outside it, the original stays pixel for pixel. Good for lettering and objects, weak for light and time of day. Always edit from the original; every round makes the image a little grainier. While painting, "Back" (or ⌘Z, or ⌫) removes the last stroke, "Clear" removes all of them. Marking only works with a mouse or trackpad. Esc only closes the change form; the viewer stays open; F, V and ⌫ don't act on the image there. For an edited image, "Use prompt" and "Refine as final" take the original's scene, not the instruction.
-- **Your own photo:** the image icon in the composer (or dragging onto the input field) takes PNG, JPEG, WebP and HEIC. Studio stores only a cleaned copy without EXIF and location data in `data/templates/` and clears it away after 24 h once nothing needs it any more. "Starting image" with a strength setting (low = close to the photo) or "Reference" (a model for person, clothing, mood). If you drag something other than an image onto the input field (PDF, ZIP), Studio says so; a file dropped next to the input field does not replace Studio in the tab. Studio rejects photos over 100 megapixels.
-- **Characters:** "@" in the composer inserts a character or opens "Characters". A character has a name, a description (in English) and a photo. "@Mia" in the prompt becomes the description, and the photo goes along as a reference. This makes characters similar, not identical; at most two per image. "@Name" lands at the cursor position. Variants, final, "Use prompt" and "Again" keep "@Mia" so the photo goes along again.
-- **Favorites, stars, search:** Star in the viewer (F key) and 1–5 stars under "Rating". The search field at the top in image mode searches prompts, sheet numbers, instructions and characters across the entire gallery; accents don't matter. The server filters the gallery views ("All images", "Drafts", "Finals", "Favorites"), so the counts are right even with a thousand images. "All images" counts tiles: a draft under its final doesn't count separately. After a search, VoiceOver says how many images were found.
-- **Trash:** "Move to Trash" (or ⌫ in the viewer) does not ask, but offers "Undo" in the notice. The "Trash" view shows all images in it with "Restore" (focus then jumps to the next image). Studio never deletes permanently unless you set a retention period in the settings; otherwise that can only be done in Finder (`media/trash/`).
-- **Download:** with a descriptive name (`B-0012_final_watchmaker-workshop.png`) and prompt, seed and model in the PNG. "PNG without metadata" for sharing; older JPEG images come out as PNG without EXIF and location data.
-- **Again:** On a failed job, "Again" starts exactly the same job again: same kind (refine, edit, retouch, upscale, photo), same instruction, same photo, same characters. If the source image is now in the trash, Studio says so. If a job's source image is missing when it starts, it fails immediately, without unloading Qwen for it.
-- **Running final:** The engine doesn't provide a live preview. When refining, the tile therefore shows the draft dimmed under the progress. A light veil covers the part still to come and recedes to the right with each step. When the final is done, the tile crossfades from the draft to the final in one second.
-- **Style presets:** The palette icon in the composer appends an English addition to the prompt, for example "35mm film" (`shot on 35mm film, natural film grain, soft contrast`), "Product photo", "Portrait", "Golden hour" or "Watercolor". The text is visible in the field and can be edited. A check mark shows which presets are already in; choosing one again takes it back out. The menu stays open, so you can choose several in a row (Esc closes it). Costs no memory.
-- **Prompt history:** The up arrow in the empty prompt field (or with the cursor at the very start) brings back earlier prompts, the down arrow goes forward again, Esc restores your own text. Above the field it says "Earlier prompt 2 of 14". The history lives only in this browser (`localStorage`, the last 50); the prompts of the loaded gallery are added, edited images excluded.
-- **English prompts:** The image models work best with English prompts. If Studio detects an English prompt (for example after "Improve with Qwen"), the field gets `lang="en"` and the browser's spell check treats it as English. This also applies to "Change …" and the character description (which is always English).
+- Studio keeps only the text of a document, not the file. The model gives page numbers such as "(p. 3)"; click one to see the page. If a document was too long, a note on it says which part was used.
+- A scanned PDF has no text. Read it first with **Text from image or PDF** in the [workspace](#texts-and-code).
+- Images need a chat model that understands them; the Models page marks these. Studio stores a copy of 1024 pixels without location data.
 
-## Images from chat and storyboards (16 Dec 2026)
+### Personas, notes and the base instruction
 
-- **Order an image in chat:** In the chat, write for example "Paint me the workshop at night". Qwen orders a draft by itself; below the answer a card appears with the sheet number, the progress and then the image. "View" opens it large, "Refine as final" renders a final from it (only when you click), "Cancel" stops the job. Qwen is unloaded for the render; with your next message it reloads (a few seconds) and knows that the image is done. Qwen cannot see the image; for that there is "Discuss" in the image viewer. To turn it off: Settings › "Chat" › "Images in the chat".
-  - If a document is attached in the chat or passages from "Knowledge" are added, Qwen doesn't order by itself: the card is dashed and labeled "Suggestion". With "Order draft" Studio renders it, "Drop" discards it. This way, text from a file cannot trigger images.
-  - Studio orders at most 4 drafts per answer. If Qwen wanted more, a note below the cards says how many were dropped.
-  - Afterwards the card shows "Final queued", so that no second one is created. If you decline the battery prompt, nothing else happens.
-- **Storyboard:** In image mode, on the left, "New storyboard". Type the story, choose the number of shots (2–12), the format and optionally an English style, then "Plan the shot list". Qwen plans all shots in one run (you can leave the page); titles and descriptions come in the interface language, the image prompts in English. In the shot list you change title, description and prompt, reorder with the arrows, delete or add shots; everything saves immediately. A new shot is saved as soon as it has a prompt; if you leave the prompt field empty, Studio marks it red. "Render all" first saves your latest changes, then queues all shots as drafts, and the contact sheet shows them in order. On an image: "Re-roll" (new seed; the old image stays in the gallery, but no longer in the contact sheet) and "Refine as final". With "Random seed" each shot gets its own seed, even if a character with a fixed seed appears in it. The menu at the top right plans again or deletes the storyboard; the images stay in the gallery.
-- **Characters stay consistent:** Every character has a fixed seed (characters dialog via "@"). As long as you don't set your own seed in the input field, every image with `@Name` is rendered with that seed; description and reference photo go along as before. Turning off "Same seed for every image" makes the images random again.
+Open them with ⋯ › **Personas and notes …** or in Settings › Chat.
 
-## Projects and night shift (16 Dec 2026)
+- A **persona** has its own instruction, thinking and answer style. Each chat remembers its persona.
+- **Notes** go to the model with every answer. If you write "Remember that …", Studio asks before it saves the note.
+- The **base instruction** comes before every chat. **Insert default** puts Studio's version in the field; nothing changes until you save.
 
-- **Projects:** At the top of the sidebar, below the "Chat | Image" switch, there is "All projects". That's where you create a project ("New project …"): a name, what Qwen should know about it (for example deadlines, colors, people involved) and optionally an English image style. When a project is selected, the sidebar shows only its chats and the gallery only its images. New chats and new images belong to it automatically: Qwen gets the context in every chat of the project, and the style is appended to every image prompt (including finals and the prompt helper). You move existing chats via ⋯ › "Move to project …", and images via the selection (⌘-click) › "Add to project …". "All projects" shows everything again; in an empty project, "Show all projects" takes you there. If there is no project yet, you create one directly in that dialog ("New project …"), and it is selected right away. With a mixed selection you choose the target yourself, including "No project". If you close the project dialog with changes (Esc, clicking outside, "Cancel"), Studio asks "Discard changes?". Deleting a project leaves its chats and images in place.
-- **Night shift:** In image mode, on the left, "Plan a night shift". Type one or more English prompts, the number of drafts for each prompt (up to 48 per night), the format, how many finals there should be in the morning, and the start (from 10 PM, or "Now"). The drafts then sit in the queue as "Render later": they only run on power, after your own jobs, with a cool-down pause in between. When all are done, Qwen looks at every draft and gives it points with a one-sentence reason; the best ones (5 points or more, spread across your prompts) become finals via refinement. Before Qwen is loaded for rating (about 23 GB), Studio checks free memory; if other apps take up too much, it shows "Waiting for memory, then Qwen rates" and retries every 30 seconds. In the morning Studio reports "Night shift finished"; the overview shows the finals and all drafts sorted by points. The points are Qwen's estimate, not a measurement. "Start now" doesn't wait for the night, "Stop the night shift …" takes everything still waiting out of the queue; finished work stays in the gallery. Don't close the Air's lid at night.
-- **Custom LoRA:** not available. The image engine (draw-things-cli v26.1128.0) cannot train LoRAs for Qwen Image 2.1 ("Unsupported LoRA trainer model version").
+### Dictation and reading aloud
 
-## Controls (16 Dec 2026)
+The microphone next to the paperclip records up to 2 minutes. Click it again to insert the text, or press Esc to discard it. A recording also stops when you go to another page or open a window over it. What you said is still written, into the text where you started. The recording is not stored. This needs a Whisper model from the Models page: on a PC, Whisper Small, or Whisper Turbo for a strong processor. Dictation on a PC is not yet tested on real hardware. The speaker symbol reads new answers aloud with a voice of your system.
 
-- **Command palette ⌘K** (or the ⌘ icon next to "Cloudfree Studio"): type and press ↵. Finds chats (title and content), images (prompt, sheet number), your earlier prompts and actions such as "Unload Qwen", "Refine a final from the current draft", "Show favorites", "Models" or "Operations". "B-0012", "b12" or just "12" jumps straight to that image; if it is in the trash, the palette says so. If an action isn't available right now, the reason is shown next to it. ⌘K again or Esc closes it.
-- **New chat** is ⌘⇧O.
-- **? shows all keyboard shortcuts.** Single-key shortcuts have no effect while you are typing in a field.
-- **Viewer:** E renders the final (like "Refine as final"; if one already exists, E opens it), P takes over the prompt, F, V and ⌫ work as before. Z or a double-click shows the image at original size (100 %); doing it again fits it back in. On the trackpad, spreading two fingers zooms up to 400 %, dragging or scrolling pans, and `+`, `−` and `0` work too. While zoomed in, swiping and the arrow keys don't page to the next image (the arrows pan instead); Esc first fits the image and closes on the second press.
-- **Tidying up the gallery:** Right-clicking an image opens a menu ("Refine as final", "Variants ×4", "Use prompt", favorite, "Move to Trash"). ⌘-click selects images, ⇧-click selects everything up to that image, ⌘A selects all loaded images (more than 200 are sent to the server in several batches). A bar appears at the bottom with favorite, "Not a favorite" and "Move to Trash"; ⌫ does the same, Esc clears the selection. The trash takes them all at once, and "Undo" brings them all back.
+### Images from the chat
 
-## Status, queue and settings (16 Dec 2026)
+Ask for a picture, for example "Paint me the workshop at night". The model orders the image, and a card shows the job and then the picture. At most 4 images per answer are ordered. If the answer uses a document or your folders, the card is only a suggestion until you click **Order image**. Settings › Chat › **Images in the chat** turns this off.
 
-- **When will it be done?** A long job shows the clock time ("done around 2:32 PM"), the queue shows "all done around 2:51 PM". The estimate knows about the fanless Air: it slows down after about a minute of full load, and Studio learns from your long runs by how much (`data/waerme.json`, the same name in both layouts). Runs that start right after another render (chip already warm) don't count. If the steps get noticeably slower, the tile quietly shows "Chip warm · 6.8 s/step".
-- **Controlling the queue:** Drag rows by the handle on the left (or focus the handle and use ↑/↓). The up arrow puts a job next in line, even one scheduled for later. "Pause" (above the queue, in the sidebar or in ⌘K) holds everything; the running job finishes, and the pause survives a restart. A job that is currently waiting for free memory then won't start either. If a job starts while you're dragging, the others still get reordered. "Resume" continues.
-- **Model pill:** says for example "Qwen ready · unloads in 12 min". The popover takes real measurements: what the chat model (with "with image understanding" in image mode), the image model, the helper model, Whisper (only shortly after a dictation) and other apps currently occupy, what is free, plus memory pressure and swap. "Unload now" frees the chat model's memory. "Manage models …" opens the Models page.
-- **Prompt helper during an image:** Qwen3.6 and the image model never compute at the same time. So the prompt is usually written by the small helper model (Qwen3.5 4B, ~3.4 GB): immediately, even while an image is rendering (the documented exception "small may run in parallel"; lab: no swapping, but both get somewhat slower, and a draft then takes ~10–15 s longer). Above the input field it says who is writing ("Qwen3.5 4B is writing the prompt · next to the image job, both a little slower …"). If Qwen3.6 is already loaded and free, Qwen3.6 writes it. Only if the helper model is missing or too little memory is free does the reason appear above the input field, and "Improve afterwards" queues Qwen3.6 directly behind the running image. If a render needs the space, Studio first unloads an idle helper or dictation model (likewise the models of the idle-time work, shown in the popover as "Idle work · …"). Before Qwen3.6 loads, all idle small models leave memory; and if there isn't room for dictation, the prompt helper or the search in your folders, the idle-time work gives way first.
-- **Done notification:** The tab shows the progress ("62 % · B-0004"). You turn on notifications in the settings; the browser asks for permission once. They only arrive when Studio isn't in front, and only name the sheet number, never your prompt (macOS keeps notifications in Notification Center). In image mode, a notice with "View" appears if the finished image isn't visible.
-- **Settings** (⌘, or the gear next to ⌘): language, models, when Qwen unloads, default format for new images, notifications and tab title, when "night" begins and how long the cool-down pause lasts, a retention period for the trash (default: never; with a period set, Studio permanently deletes older images and asks first), base instruction and personas, knowledge. The image engine stays fixed; the page only shows what it uses. Stored in `data/settings.json`.
+## Knowledge from your folders
 
-## About and updates (2.1)
+Studio can look up answers in folders you choose.
 
-Settings › "About & updates" shows the version and how Studio was installed. Studio never looks for updates by itself: only the button "Check for updates" asks GitHub once (`api.github.com`, the latest release of `jkaem33/cloudfree-studio`; nothing about you is sent). A failed check says so and is never shown as "up to date". If a newer version exists, you see its notes as plain text and a link to the release page.
+1. Install **Qwen3 Embedding** on the Models page.
+2. Open Settings › **Knowledge** › **Add folder …**. Only folders inside your home folder are possible, not hidden ones and not Studio's own.
+3. Wait. Studio reads the files only while nothing else runs and the computer is on power.
+4. Turn on **Knowledge** below the chat field and ask. The answer names its sources as W1, W2 and so on; a click shows the passage. **Knowledge collection** limits the search to some folders.
 
-- **Git install on a release tag with no changed files:** "Download and install …" asks first, then runs the same steps as `./setup.sh --update` (Windows: `.\setup.ps1 -Update`): fetch the tags, switch to the new release, update the Python and interface packages, build the interface. Progress and the last lines of output appear below; chats, images, settings and models are not touched. Then "Restart now …" asks again: the Mac and desktop apps start the new version themselves; started from a terminal, start Studio again with `./start.sh`. From the start of the update until the restart, Studio starts no new answers, image jobs, downloads or background work (its files on disk already belong to the new version); such requests are refused with a note to restart first. The same holds after a failed update that already switched the release: follow `logs/update.log` (it names the command to go back) before restarting.
-- **Anything else** (a development checkout, changed files, a download without Git): Studio says why it cannot update itself and links to the release page.
-- **Mac app and desktop app:** they do not update themselves. Download the new version from the release page and compare it with `SHA256SUMS.txt`.
+It reads PDF, Word, Excel, TXT and Markdown. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB). The settings show how many files were skipped or could not be read. **Try a question** shows what the model would get.
 
-## Local API (2.1)
+Studio never changes your files and never downloads files that are only in iCloud. An answer uses at most six passages, so knowledge suits questions about details, not "summarize the whole folder". In the Enterprise mode, folders cannot be shared.
 
-Settings › "Local API" turns on an OpenAI-compatible interface at `http://127.0.0.1:<port>/v1` (off by default): `/v1/models` and `/v1/chat/completions` (with streaming). Programs on this computer use it with the token shown there ("Show", "Copy token"; "New token …" makes the old one invalid at once). Browsers and other computers are refused. It answers with the active chat model and follows the same rules as a chat: it waits while an image renders and loads or unloads Qwen as usual. The settings show the address, a curl example, the limits and how many requests came in. Examples for Python and editors are in `docs/LOCAL-API.md`.
+## Images
 
-## Operations (battery, memory, log file, diagnostics, export)
+### Make an image
 
-The "Operations" line at the bottom of the sidebar shows power and free disk space and opens the diagnostics: status, measurements (time to first token, seconds per step), versions, the most recent errors and the export. Prompts and chat texts never appear there. The time to the first token "with loading" counts from sending to the first word, including the time the chat model needs to load.
+- Describe the picture and choose **Generate**. The line below shows model, steps and expected time. There is no choice of quality: Studio 3.0 removed the former **Final**, because the fast model gives the better pictures. Your older finals stay in the gallery.
+- **Improve prompt** turns your idea into an English prompt. The image models follow English best.
+- **Size:** ten formats from square to 21:9.
+- **Seed:** the starting number for randomness. Same seed, prompt, size and model give the same picture. Leave it empty for a new one each time.
+- **Variants ×4** makes four images with consecutive seeds.
+- **Style snippets** add an English phrase such as "35mm film" to the prompt.
+- **Photo:** your own picture as a starting image or as a reference for people, clothing and mood. Up to 100 megapixels; Studio keeps a copy without location data and removes it later.
+- **Characters:** type `@` to create one with a name, a description, a photo and a fixed seed. `@Mia` in a prompt brings them all along. Characters look similar, not identical. At most two per image.
+- The up arrow in an empty prompt field brings back earlier prompts.
 
-- **Keeping the Mac awake:** While an image renders or Qwen is answering, `caffeinate -i` runs. With the lid closed on battery, the MacBook still goes to sleep.
-- **Battery:** Before a final on battery, Studio asks first ("Start now anyway" or "Render later"). Below 20 % on battery, no new job starts; on power or from 25 % on, it continues. If this pause is already active, the button is called "Queue": the final then waits in the queue until things continue.
-- **Render later:** A final marked this way (moon button in the queue) only starts on power when nothing else is waiting, with a 3-minute cool-down pause after the last run.
-- **Memory guard and disk space:** Before the engine starts, 10 GB (draft) or 11 GB (final) of memory must be free; otherwise the job visibly waits, for at most 10 minutes. "Cancel" and the moon button ("Render later") also work during this wait. Below 2 GB of free disk space no render starts; Studio checks this before it unloads Qwen, so your chat stays loaded.
-- **Log file:** `data/logs/studio.log` (1 MB × 5, the rotated files also readable only by you), in English, without prompts and without secrets.
-- **Interrupted answers:** An answer in progress is saved every 3 s. After a crash it appears in the chat as "Interrupted" with "Regenerate".
-- **Broken chat files** (unreadable JSON or messages without role/text) are copied to `data/broken/chats/` and reported in the sidebar; the original stays in place.
-- **Image worker:** If it crashes, Studio restarts it and requeues stuck jobs.
-- **Chat backend crash:** If `llama-server` stops unexpectedly, the model counts as unloaded and the next message loads it again.
-- **Export:** "Download archive" delivers a ZIP with chats (JSON and Markdown) and images with their metadata, without trash, logs, models and credentials. The file names inside follow the interface language (`README.txt` and `images/`, or `LIESMICH.txt` and `bilder/` in German). If an image disappears during the export (for example into the trash), only that one is missing; the README lists it under "Skipped".
-- **Answer cuts off:** If the Mac wakes up or the tab reloads, Studio fetches the missing parts of the running answer and keeps writing live, with no gap and no duplicate text.
+On a Mac you can also choose an installed FLUX.1 Schnell, FLUX.2 Klein or Z-Image Turbo for a prompt of up to 3,000 characters without a photo. With a photo attached, these models are not offered.
 
-### Pre-commit checks
+### Look at and change an image
 
-Set up once:
+Click an image to open the viewer.
 
-```sh
-cd web && npm install && npm run lint:setup && cd ..
-scripts/install-hooks.sh
+| Action | What it does |
+| --- | --- |
+| Upscale | 2× or 4× larger, without new content |
+| Change … | an instruction such as "Change the sign so it reads …". With **Only in one area** you paint the spot; the rest stays as it was |
+| Change … › **Generate borders** | the picture shrinks to 75 % and the model fills the space around it |
+| Image editor | layers, masks, text and more, see [below](#image-editor) |
+| Discuss, Get a review | sends the image to a chat; needs a model that understands images |
+| Download | PNG with prompt and seed, or without any metadata |
+
+Change works well for lettering and single objects, poorly for light and time of day. Which changes a PC can make depends on the image model.
+
+### Gallery
+
+Search finds prompts, sheet numbers such as B-0012, characters and the descriptions Studio wrote. With the helper model, Studio describes images while idle (Settings › Knowledge › **Describe images**). On a PC the helper is the chat model Qwen3.5 4B (GGUF); it is not yet tested on real PC hardware.
+
+⌘-click selects several images, ⇧-click a range. A deleted image goes to Studio's Trash with **Undo**. The Trash is emptied only if you set a deadline in the settings.
+
+### Queue
+
+Jobs run one after another. Drag them to change the order, or **Pause** the queue: the running job finishes. The moon symbol means **Render later**: on power, when nothing else waits, with a pause to cool down. While an image renders, the chat model is not loaded; your message waits and starts afterwards.
+
+## Storyboards
+
+In image mode choose **New storyboard**. Tell the story (up to 6,000 characters), choose 2 to 12 shots, a format and a style, then **Plan the shot list**. Change titles, descriptions, prompts and order. **Render all** makes an image of every shot and shows them as a contact sheet. **Re-roll** renders one shot again with a new seed.
+
+## Projects
+
+A project keeps chats, images and an image style together. Choose or create one at the top of the sidebar. What you write under **What the chat model should know** goes into every chat of the project; the style goes into every image prompt. Existing chats and images can be moved with their menus. If you delete a project, its chats and images stay.
+
+## Night shift
+
+Let Studio try out ideas overnight: choose **Plan a night shift** in image mode. Enter up to 8 prompts with 12 images each, at most 48 in all, and how many of the best you want to see first (up to 3). The images run on power, after your own jobs. If your chat model understands images, it then rates each one from 1 to 10 and picks the best. The points are the model's opinion, not a measurement.
+
+Keep the computer on power. A MacBook with a closed lid goes to sleep.
+
+## Workspace
+
+**Workspace** in the sidebar opens six areas. Switch them with Alt+1 to Alt+6 (⌥ on a Mac). F1 opens a short guide.
+
+| Area | For |
+| --- | --- |
+| Overview | work on a text in steps; short entries lead to the other areas |
+| Workflows | the same steps, and also graphs, schedules, several files at once, the agent |
+| Audio and music | speech, transcription, music, singing |
+| Image and video | compare settings, render with other models, change pictures and clips, image editor |
+| Timeline | cut a film |
+| Texts and code | compare texts, edit files with proposals from the model |
+
+The text field keeps its text when you change the area, but its name says what the area does with it: **Text or code** in Overview and Workflows, **Text to read aloud, or a description of the music** in Audio and music, **Describe the image or clip** in Image and video. You can type or dictate there, or drop one or several files; Studio names each file it cannot take. The buttons above the field insert text files and turn recordings, pictures or PDFs into text; you see only those that fit the area.
+
+Fields with a dashed frame take a file: use the button or drop the file on the field. The name of the chosen file stands beside the button, and **Remove** lets go of it.
+
+Under **Layouts and keyboard** you save the area and column widths under a name. Some panels can be detached or opened in a window of their own.
+
+Texts, compositions, workflows, prompts and layouts are saved with your Studio data. This includes text you have not sent or saved yet: the message in each chat, the text fields of the workspace, the song form, the story of a new storyboard and the prompts of a new night shift. Files attached to an unsent message, the reason why an answer failed and the layers of the image editor are kept too. **Pictures, sound and clips you make here are not, until you save them**, add them to the gallery or save a project; the same goes for layers on such a result. A finished video that did not reach the window is listed under **Image and video** the next time. A new result replaces the layers on the last one, and Studio asks first. The image editor of a result cannot be opened while something runs, and it closes when you move its tool to another window; the layers stay. The Mac app asks before it quits with unsaved work, an open form or an edit you have not saved.
+
+After a run, the bar at the top says **Done.** and **Go to the result** leads to it. In a tool with a window of its own, Esc puts it back.
+
+If one tool of the workspace breaks, it says so and offers **Start again**. The other tools go on.
+
+### Texts and code
+
+- **Compare two texts** shows added, removed and changed lines. It needs no model and takes up to 2 MB per text, also from a Word (.docx) or Excel (.xlsx) file. The model can explain the differences if you ask.
+- **Code** opens up to 12 files with up to 60,000 characters each. Describe a change; the model proposes a new version of a file, and you accept or reject it. **Undo the last accepted proposal** works until you type in the file yourself. Only **Save file** writes to the disk. Files have to be UTF-8 text; line ends stay as they were. Studio does not run code.
+- **Text from image or PDF** is a button in Overview and Workflows. It reads pictures and unlocked PDFs of up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6** from Models and works on the processor, so many scanned pages take a while. That model writes German umlauts, but no low opening quotation mark („), and it can mix up the lines of pages with several columns.
+
+## Workflows, schedules and the agent
+
+### Steps
+
+Write one instruction per line, up to 12. Each step works with the result of the step before. **Run steps** starts them. If a result hits the length limit, **Continue the answer** goes on.
+
+- `[if:word]` at the start of a line runs it only if the current text contains the word, `[unless:word]` only if it does not.
+- **Model for steps and agent** chooses the model: the active one, automatic, fast or by quality. "Fast" uses your last measurements if at least two models have some, otherwise the smaller model. Your chat model stays the chosen one.
+- **Compare** runs the same steps with several models and shows the results side by side.
+- **Expert view** adds the answer style and **Search shared knowledge folders**.
+- **Process files individually** runs one instruction on up to ten text files (500 KB together). The originals stay as they are.
+
+### Visual workflow
+
+A graph has up to 16 steps. A step can be a model instruction, a team review, a template, or a fixed operation: remove duplicate lines, sort lines, merge. Enter the numbers of the earlier steps it should read, or connect them on the map. A step without a connection reads the input. Templates know `{{input}}`, `{{source}}`, `{{iteration}}` and `{{1}}` for the result of step 1.
+
+- **Team review** lets the model plan, write, check and revise. Each role can use another chat model.
+- **Save as a tool** keeps a graph for later. You can also save it as JSON and import it again.
+- A step can end in a proposal for narration, a video or an image. You confirm each one.
+
+### Schedules
+
+Under **Automations** a workflow runs every 15 minutes, every hour, day or week.
+
+- Studio has to be open, idle and on power. If a run has to wait, the reason is shown.
+- A schedule always uses the text and steps you approved, up to 50,000 characters. Later changes do not affect it.
+- If a run fails because Studio was busy or was closed, it tries again after 1, 5 and 15 minutes.
+- A schedule that waits because of the battery starts soon after you connect the power adapter.
+- Up to 20 schedules, the last five results each, up to 40,000 characters per result. The last complete result stays, even if only failed or empty runs followed.
+- A schedule can only work with text. It cannot order pictures, use a team review or save files.
+
+### Agent
+
+Give the **Local agent** a goal, for example "Find every line about delivery and summarize them". In up to five rounds it can count, search, calculate, check JSON, read a JSON field, remove duplicate lines and write, and search your shared folders if you allow it. It plans with the first 10,000 characters of the input; searching and writing use all of it. It has no access to other files or the terminal. Exports, images, narration and video are only proposals until you approve them.
+
+## Image editor
+
+Open it from the viewer, in **Workspace › Image and video** or from a result. You can use up to 12 layers; the first one sets the size.
+
+- Move, scale, rotate and mirror layers; opacity, blend mode, brightness, contrast, saturation, warmth and tone curve.
+- Brush, eraser, clone stamp, text, crop, soft masks as a rectangle or ellipse.
+- Remove the background, or keep or erase a single object. On Windows and Linux this needs the model **BiRefNet lite** from Models. It finds one main subject; the numbers 1 to 8 then stand for its separate parts, the largest first. Objects that touch stay together.
+- **Change layer with AI** sends the layer to an installed editing model such as FLUX.2 Klein. The result is a new layer.
+- **Save PNG** makes one flat picture. **Save layers** keeps everything editable in a `.cloudfree` file.
+
+A layer can have up to 18 megapixels, all layers together 64. A larger picture is reduced, and Studio says so.
+
+## Video and guided pictures
+
+Everything in this section needs an installed model and, except for [Match lips to speech](#match-lips-to-speech), a Mac with Apple silicon or an x64 PC with Windows or Linux. On a PC this part is not yet tested with the real models or on a real PC; a graphics card is strongly recommended. Open **Workspace › Image and video**. The text under **Describe the image or clip** is the prompt.
+
+**Clips take long.** Most models compute each picture of a clip on its own; a clip of ten seconds has several hundred. Always use **Test first frame** first, and keep the computer on power. On a low battery the job pauses and says so.
+
+### Compare settings and render with other models
+
+Open **Image comparison, video and image styles**.
+
+- **Queue images** uses the normal queue. The expert view adds steps, guidance, detail and noise reduction, and up to four seeds.
+- **Look for installed image and video models** lists what you have. Choose one, confirm its license and render. Two image models can be compared with the same prompt and seed.
+- FLUX.2 Klein takes a source picture (up to 8 MB) and up to three references.
+- **Image styles** (LoRA files) work with Qwen Image 2.1 on a Mac and with the image model in use on Windows and Linux. Up to four can be combined.
+
+### Make a video
+
+Choose **Wan 2.1** (text only) or **Wan 2.2** (text and an optional first picture). Clips have 17, 33 or 49 pictures in one of five sizes up to 832 × 512, so they last a few seconds at most. Prefer 832 × 512; smaller sizes can show blocks. In very short clips the small Wan 2.1 can add flecks in the last pictures: try another seed or cut the end. **Continue from this frame** uses a picture of the result as the start of the next clip.
+
+### Change a picture or clip
+
+Open **Rework an image or video**, choose a model and a file. Pictures can be PNG, JPEG or WebP, clips MP4, MOV or WebM with up to 250 MB, 10 minutes and 60 pictures a second.
+
+| Model | What it does |
+| --- | --- |
+| ControlNet Canny, Tile, Depth, Instruct Pix2Pix | redraws with the outlines, texture or depth of the original, or follows an instruction. They can be combined |
+| ControlNet Lineart, OpenPose | follows lines or a body pose. You can use a prepared guide picture. OpenPose needs a visible person |
+| FLUX.2 Klein 4B (MLX) | follows an editing instruction and keeps the model loaded for the whole clip. Base is slower: 50 steps instead of 4 |
+| SeedVR2 | restores detail |
+| Real-ESRGAN | enlarges 2× or 4×, up to 4096 pixels |
+| Wan 2.2 | animates short parts from a picture of the clip; movement can differ from the original. It changes colors, light and details gently, it does not build a new scene. 832 pixels is the normal size, 512 is faster but rough |
+| MiniMax H3 | uses the movement or the voice of the clip. Needs 64 GB of **free** memory and a download of 58 GB. It has not been tested on real hardware |
+| Wav2Lip | changes the lips to match speech, see below |
+
+- **Redraw strength:** lower values stay closer to the original.
+- **Follow movement** reduces flicker. Lower it if fast movement leaves trails.
+- For a calm clip with ControlNet, start with a redraw strength of 40% and Follow movement at 90%. With higher strengths, patterns and small details change from frame to frame.
+- **Long edge** sets the size. Studio warns if the result has fewer pixels than your file.
+- **Save intermediate frames** lets you go on after a stop with the same file and settings. This can take many gigabytes; **Clear intermediate frames** removes them.
+- The first sound track is kept. HDR clips are converted to normal colors, and Studio says so.
+- On a low battery or a full disk a clip pauses and goes on by itself.
+
+**On Windows and Linux** some things are different:
+
+- Available are ControlNet Canny, Depth and OpenPose, FLUX.2 klein, Qwen Image 2.1 and Real-ESRGAN. Tile, Lineart, Instruct Pix2Pix, SeedVR2, MiniMax H3 and reworking a clip with Wan need a Mac.
+- One ControlNet works at a time, from the first to the last step.
+- Depth also needs **Depth Anything V2 Small** and OpenPose needs **DWPose** from the Models page, unless you use a finished guide picture.
+- The model loads again for every frame. A clip can have at most 240 frames, or 600 for enlarging. Studio shows an estimate before the first frame is done.
+
+Restored or generated detail is invented. It does not show what was really there.
+
+### Match lips to speech
+
+Use this only for people who agreed; you confirm it for each face. The license allows research, not commercial use. On Windows and Linux, also install **YuNet** under Models: it finds the faces.
+
+1. Choose **Wav2Lip** and a clip with a face from the front.
+2. Pause where the face is visible, click **Find faces at this moment** and choose the face. You can add more moments, for example after a cut.
+3. Keep the original voice or choose a recording. A long one is cut, a short one is filled with silence.
+4. **Check where the faces are found** shows it without changing anything. Then transform the video.
+
+Studio stops following a face at a cut, when two similar people cross, when another person takes the place of the chosen one, or when the face is gone for more than a second. These parts and those without speech stay unchanged, and a list names them. Two people with the same hair and nearly the same skin can still be mixed up: look at the result before you use it.
+
+### Your own video models and styles
+
+**Image style (LoRA):** use **Import an image style (LoRA file)** under **Image comparison, video and image styles**. The file can have up to 1 GB. Enter its license and the SHA-256 its publisher states.
+
+- **Mac:** a Draw Things file (`.ckpt`) for Qwen Image 2.1.
+- **Windows and Linux:** a `.safetensors` file made for the same model family as the image model in use, for example Z-Image Turbo. Studio reads the family from the file and refuses a style that does not match.
+
+**By hand (Mac):** put the file into the Draw Things model folder (`models/drawthings`, in older installs `modelle/drawthings`) and list it there in `studio-creative.json`:
+
+```json
+[
+  {
+    "name": "My-style",
+    "kind": "lora",
+    "file": "my_style.ckpt",
+    "sha256": "<64 hexadecimal characters>",
+    "license": "<license>"
+  }
+]
 ```
 
-After that, every commit checks what it changes: `server/` with ruff and pytest, `web/` with tsc, ESLint and Vitest (about 25 s together). By hand: `scripts/pre-commit.sh --all`, in the web folder `npm run check`. In an emergency, without checks: `git commit --no-verify`. To remove: `scripts/install-hooks.sh --remove`.
+`kind` is `lora` or `video`. A video entry works with Wan 2.2 TI2V 5B. The list can have 40 entries; a wrong one is left out, the others stay. Studio compares the file with the checksum, but cannot know whether the source is trustworthy.
 
-### New version of the image engine
+## Timeline
 
-1. Put the program at `STUDIO_HOME/engine/<version>/draw-things-cli`.
-2. Unload Qwen and don't let any image jobs run.
-3. `scripts/verify-engine.sh <version>` renders the draft with seed 42 and compares it pixel for pixel with `engine/referenz/entwurf-s42.png` (`--final` additionally checks the final, ~4 min).
-4. `scripts/verify-engine.sh <version> --release` records the checksum in `engine/freigaben.json` and repoints `engine/current` (`engine/aktuell` in older installs), but only if the image is bit-identical or within the noise. Then restart `./start.sh`. Rolling back works the same way with the old version.
+Add clips and sound, or send results here with **Add to timeline**. Limits: 12 clips with 250 MB each, a film of up to 10 minutes.
 
-During the check, `engine/.pruefung.lock` exists. Studio then starts no image job (sidebar: "Paused · engine check") and doesn't load Qwen; a chat reports that the image engine is being checked and can be repeated afterwards with "Regenerate". If Studio doesn't answer unambiguously (error page, timeout), the script would rather abort (exit 3) than compute alongside Studio. The lock is checked again before every image. `--make-reference` together with `--release` only works for the version that is already released: a new version is always checked against the old reference first. The script's output follows the language stored in that `STUDIO_HOME`; the older German flags (`--freigeben`, `--referenz-anlegen`) and the old script name `scripts/engine-pruefen.sh` still work.
+- Set start, end, position, volume, fades and balance; split a clip at the playhead.
+- Overlap two clips for a crossfade or wipe. Keyframes change position, size and opacity over time.
+- **Play preview** plays the whole film. ⌘Z takes back the last change.
+- A result you send here counts as saved once the timeline has taken it. If you remove its clip again, save the result first.
+- **Generate captions** needs Whisper Tiny from the Models page. Long sound is divided at quiet places, not in the middle of a word. You can edit them, open and save SRT or WebVTT files, and show them in the film.
+- **Export video** records the film in real time: a film of five minutes takes five minutes, and the window has to stay visible. The format is MP4 or WebM, depending on the browser. If the recording is shorter than the film, Studio says so instead of offering it.
+- **Save project with source media** writes a `.cfcut` file. It contains the complete original files, also the parts you cut away and their captions. Share the exported video, not the project.
 
-The version number of the built-in, verified build lives only in `server/src/studio_server/engine.py` (`ENGINE_VERSION`, `ENGINE_SHA256`). For this version the built-in checksum always applies; an entry in `engine/freigaben.json` cannot override it.
+## Audio and music
 
-## Image engine
+Install the models you need under **Models › Extras**.
 
-The image engine runs as a separate process for each image job. When the image is done (or cancelled), the process ends and all of the image model's memory is free again. Before every image job, Studio unloads the chat model, because the two don't fit into 32 GB at the same time. Every image records in its metadata which engine rendered it; Studio measures the times per preset and image size.
+- **Speech:** Piper voices read up to 4,000 characters and save a WAV file. There are voices for German, English, French, Italian, Spanish, Dutch and Portuguese. A system voice can only read aloud.
+- **Transcribe audio file:** up to 100 MB and 30 minutes. With the model for speaker changes, turns are marked Voice 1, Voice 2 and so on. Check them: short replies and people talking at the same time cause errors.
+- **Dictation:** if a recording could not be turned into text, it is kept: **Try again** or **Discard**.
+- **Hands-free mode:** speak, wait for the answer, speak again. It ends after 15 seconds of silence, ten answers, or if nothing was understood three times. It also ends when the window is hidden, and says so.
+- **Separate vocals and accompaniment:** 1 second to 5 minutes, up to 100 MB. Expect small artifacts.
 
-**The times are shown live in Studio** (sidebar footer › "Image engine"). For each preset it shows either "n runs" (the average of real runs in Studio) or "Guide value" (no run at 1216 × 896 yet). Timing uses Studio's clock from the start of the process to the finished image, so it includes program start, loading and saving. That is the time you actually wait. Failed runs (including gray or single-color images) don't count.
+### Compose
 
-Without runs of your own, Studio shows the measurement taken in Terminal on 16 Dec 2026 as the guide value: draft 45 s (measured 41–54 s), final 257 s. The last run in Studio on the same day (1216 × 896, fanless MacBook Air M5) took 44 s for the draft and 214 s for the final, at a ~15.5 GB system peak; engine and models take up 24.4 GB on disk.
+Enter notes as MIDI numbers, for example `[60,64,67,0]`; 0 is a rest. **Create melody from input text** lets the chat model suggest some. Choose an instrument, tempo and rhythm. **Create preview and MIDI file** makes a WAV and a MIDI file. **Pitch and timing per note** sets the length of each note: 96 ticks are a quarter note. You can also insert and delete notes there and undo it. Studio saves your composition by itself; **Save composition** writes a `.cfscore` file, without the recordings.
 
-The image engine sits behind an interface (`image_engines.py`), so another engine (for example for Linux or Windows) can be added later. Today the Draw Things Engine is the only one, and it needs macOS on Apple silicon.
+**Vocals** sings your notes:
 
-### Decision of 16 Dec 2026
+- With a **Piper voice** in the language of that voice. It is a speaking voice whose pitch is changed.
+- With **Hinase Toki** in Japanese. Write simple syllables such as *sa ku ra*. The license does not allow commercial use.
 
-Until 16 Dec 2026, Studio could switch between the Draw Things Engine and MLX (mflux). On that day the owner decided on the Draw Things Engine (1.7× faster for drafts, 2× for finals, lettering in the image correct in 4 of 4 test images, 24.4 GB instead of 37.5 GB). The mflux code and the engine choice have been removed. Older images created with mflux still show "Engine: MLX (mflux)" in the viewer.
+Write one syllable per note, with spaces between them. `-` holds the vowel of the note before; it cannot follow a rest. A single syllable is repeated.
 
-### Draw Things Engine
+### Songs
 
-For every image job, Studio starts the program `draw-things-cli` (version v26.1128.0) as a separate process, always with `--local --offline --no-download-missing`: no network, no cloud, no downloads. When the image is done, the process ends and the image model's memory is free again. The Draw Things app does not need to be running for this.
+Whole songs from a description (ACE-Step) are not offered. Tests with the real files on 22 December 2026 gave only silence or a hum: the model also needs a second language model that Studio does not have yet. You can still write a melody and have it sung (see above), and separate vocals from accompaniment.
 
-Required files (installed by `setup.sh` or on the Models page as "Qwen Image 2.1" and "Draw Things engine"):
+## Models
 
-- Program: `engine/current/draw-things-cli` (link to `engine/v26.1128.0/`, executable)
-- Models in `models/drawthings/`:
-  - `qwen_image_2.1_turbo_i8x.ckpt` (draft, "Qwen Image 2.1 Turbo")
-  - `qwen_image_2.1_i8x.ckpt` (final, "Qwen Image 2.1")
-  - `qwen_3_vl_8b_instruct_i8x.ckpt` (text encoder, for both)
-  - `qwen_image_2.1_vae_f16.ckpt` (VAE, for both)
+**Models** in the sidebar lists what you can add, in five groups: chat models, image models, video, extras and engines. The top of the page shows your computer, the free space and the active chat model.
 
-Studio creates a `custom.json` in this folder (or adds to it) so that the engine finds the two Qwen Image models even without a network.
+Each group starts with what is installed, downloading or recommended for your computer. The rest is behind one line below it, for example **12 more image models**; click it to see them. The search and the filters look through everything and show all matches at once.
 
-Settings (measured, please don't change): draft 8 steps, shift 6.5; final 40 steps, shift 1 with resolution-dependent shift. Both: CFG 1, sampler "DDIM Trailing", seed mode "Scale Alike", no hires fix. Final as refinement: base model, 24 steps, strength 0.55 with the draft as `--image`. Upscaler only for "Upscale" (optional, `realesrgan_x2plus_f16.ckpt` and `realesrgan_x4plus_f16.ckpt` in the same folder, ~34 MB each).
+**What the labels say**
+
+- **Fit:** Fits, Tight fit (close other large apps), Partly on the graphics card, Processor only (slow), Too large, Not for this computer.
+- **Compatibility:** *Tested here* means the model produced a result on this computer. *Compatible* means format and memory match. *Experimental* means it has not run here yet. *Limited* names something to solve, such as space. *Incompatible* cannot run here. None of them says how good the answers are.
+
+**Actions**
+
+- **Download** also gets the engine a model needs. A license with conditions has to be accepted first. **Pause** and go on later; after a restart a download waits until you resume it. **Cancel** removes only half-loaded files.
+- **Use for chat** changes the chat model.
+- **Check files** compares every file of a model with the catalog. Engines are not part of it.
+- **Import existing files** copies files you already have. They must be exactly the right version.
+- **Move to Trash** uses the Trash of your computer. Files of a Hugging Face model whose entry was lost are listed by themselves and can go to the Trash too.
+
+After a download, Studio tests a chat, knowledge or audio model for a short moment when it is idle. Images and videos are never rendered as a test.
+
+### Search Hugging Face
+
+1. Click **Search Hugging Face**. Choose a format or leave **Auto-detect**, then enter a name or paste the link of a public model. This sends your search text to huggingface.co.
+2. Choose a variant and **Add to catalog**. Nothing is downloaded yet.
+3. Read the license and download.
+
+Studio offers only packages with a license, checksums and a format it knows. The publisher chose the license; Studio does not check it. It also cannot say how good a model is. **Compare on Hugging Face** shows whether there is a newer version; it is added as a separate entry. **Remove from list** takes an entry away again.
+
+For images in the chat, a GGUF model needs its vision file (`mmproj`): choose a package that includes it.
+
+### Models on another drive
+
+Set `STUDIO_MODELS_DIR` to an existing folder before you start Studio ([environment variables](INSTALL.md#environment-variables)). Studio does not move files. If the drive is missing, it says so and goes on once it is connected.
+
+## Settings
+
+⌘, opens them. The page has a search field.
+
+| Section | What you set |
+| --- | --- |
+| Language | English or German, at once. Your own texts are never translated |
+| Appearance | light, dark or like the system |
+| Chat model | when it leaves memory; on battery after 3 minutes at the latest, and after 30 seconds without use when memory is critically low |
+| Image, Render later, Trash | default format, start of the night, pause to cool down, deadline for the Trash |
+| Chat | images from the chat, base instruction, personas |
+| Notifications | when an image is done and Studio is not in front; they contain only the sheet number |
+| Knowledge | shared folders, image descriptions |
+| Backup | see [below](#backup) |
+| Security & privacy | the [security mode](MODES.md) of the Mac app |
+| Local API | lets programs on this computer use the chat model. Off by default, see [LOCAL-API.md](LOCAL-API.md) |
+| About & updates | version and **Check for updates** |
+
+Studio never looks for updates by itself. How to update each kind of installation is in [INSTALL.md](INSTALL.md#updating).
+
+## Backup
+
+Settings › **Backup**. You can keep working meanwhile.
+
+- **Back up …** copies your content into a new folder, best on another drive, and compares the copy.
+- **Check …** reads a backup again and finds missing or changed files.
+- **Restore …** checks the backup first and puts it in place at the next start. Your present content moves to a folder named `before-restore-<time>`; **Go back to this** brings it back. The Trash and the lists of your community models and own style files stay. Schedules are paused afterwards.
+
+**In the backup:** chats, documents, images, videos, sound, projects, storyboards, workflows, prompts, settings, and the list of your knowledge folders.
+
+**Not in it:** models and style files, the Trash, the files in your knowledge folders, the token of the local API, logs and measurements, files Studio set aside as damaged, and saved frames of unfinished clips. Studio builds the knowledge index and the previews again.
+
+A backup is **not encrypted**. In the Enterprise mode this backup is off; [MODES.md](MODES.md#backup-and-restore) describes the encrypted one.
+
+From the terminal, with Studio stopped, in the folder `server/`:
+
+```sh
+uv run python -m studio_server.backup create /Volumes/Backup/studio-copy
+uv run python -m studio_server.backup verify /Volumes/Backup/studio-copy
+uv run python -m studio_server.backup restore /Volumes/Backup/studio-copy /Volumes/Backup/restored-studio
+```
+
+`restore` writes only into a new folder. Start Studio with `STUDIO_HOME` set to it.
+
+## Security and network
+
+Models run on this computer; prompts, files and results are not sent anywhere. In the Standard mode Studio uses the network only when you search for a model, download one, or check for and install an update. [SECURITY.md](../SECURITY.md#network) lists every address.
+
+The packaged apps also have the modes **Offline** and **Enterprise**; [MODES.md](MODES.md) explains them.
+
+The **Image engine** line in the sidebar opens a window with the security state: whether only this computer can reach Studio, whether a connection to the outside was seen during the last answer or render, and whether engine and models match their checksums. The network check takes samples every few seconds. It is not a firewall.
+
+If you replaced a model file on purpose, **Accept the current state …** there clears the finding.
+
+## Operations
+
+**Operations** at the bottom of the sidebar shows power, memory, disk space, measurements and recent errors.
+
+- **Battery:** below 20 % no new image job starts. It goes on when plugged in or from 25 %.
+- **Disk space:** below 2 GB free, nothing is rendered. **Other** in the list is everything Studio does not name by itself. If the disk is full, Studio still starts and says what it could not save; free some space, then try again.
+- **Memory:** a render waits up to 10 minutes until 10 to 11 GB are free. The model display at the top right shows what uses memory; **Unload now** frees the chat model.
+- **Export:** a ZIP with chats and images to read elsewhere. To move or save Studio, use a [backup](#backup).
+- **Log file:** `data/logs/studio.log`. It contains no prompts and no chat texts.
+- **Damaged files:** if a file cannot be read, Studio keeps a copy in `data/broken/` and says so.
+
+### Where your data is
+
+Everything is in one folder: `~/Projekte/studio` on a Mac; for Windows and Linux see [INSTALL.md](INSTALL.md#4-choose-a-storage-location-optional).
+
+| Folder | Older installs | Contents |
+| --- | --- | --- |
+| `data/` | `daten/` | chats, settings, notes, logs |
+| `media/` | `medien/` | images and Studio's Trash |
+| `models/` | `modelle/` | models |
+| `engine/` | `engine/` | the programs that run the models |
+
+[SPEC.md](../SPEC.md#layout) has the full list.
 
 ## Troubleshooting: image engine
 
-If Studio shows "Image engine not ready", image jobs wait until everything is in place. Studio checks the engine again every 10 seconds; chat keeps working.
+If Studio shows "not ready", jobs wait and the chat keeps working. Studio looks again every few seconds.
 
-- **"Image engine missing" / "… is not executable":** Check the path (`STUDIO_ENGINE_BIN`); if necessary, run `chmod +x` on the file, or install the engine on the Models page.
-- **"… is missing" / "… is incomplete":** A model file is missing or is still being copied. Studio compares the file size with the expected size. "Check files" on the Models page shows which file.
-- **"… is not readable":** Check the access permissions. Never put the model folder inside the Draw Things app's container (`~/Library/Containers/…`): the engine cannot read it there and then only produces gray noise. Studio therefore refuses that folder.
-- **"The image engine returned only gray noise":** The engine could not read the weights even though the files are there. Studio discards such images.
-- **"The image engine returned an empty, single-color image":** The engine saved a single-color area (for example completely black) and still reported success. Studio discards such images; the job ends with an error and doesn't count toward the timings. Check the model folder's access permissions and try again with a different seed.
+- **Engine missing or not executable:** install it on the Models page.
+- **A model file is missing or incomplete:** click **Check files** on the Models page, then download the model again.
+- **A file is not readable:** check its permissions. The model folder must not lie inside the folder of the Draw Things app (`~/Library/Containers`); the engine cannot read it there.
+- **Only gray noise, or one single color:** the engine could not read the weights. Studio discards such an image. Check the permissions and try another seed.
+- **A job waits for memory:** close other large apps, or choose **Render later**.
+- **It gets slower during long jobs:** a computer without a fan slows down when it is hot. Studio includes that in the remaining time.
 
-More notes:
+If a page shows **This page stopped because of an error**, choose **Reload**. If it happens again, choose **Open settings**: from there you can open another chat or make a backup. **Details for a bug report** shows the message of the error.
 
-- **Chat waits:** While an image is being created, the chat model is unloaded, because both models don't fit into 32 GB at the same time. The chat starts automatically afterwards.
-- **Freeing memory from the chat model:** When loaded, Qwen3.6 takes up ~20 GB. Studio frees it in four ways: automatically after 15 minutes without use (configurable in the settings or with `STUDIO_LLM_IDLE_MINUTES`), immediately with "Unload now" in the model pill at the top right (only while Qwen isn't answering or loading), before every image job, and when Studio quits. The next chat message loads it again (~4–6 s). The pill's popover shows when it will unload ("Unloads automatically in ~12 min") and why it was last unloaded.
-- **Progress:** Step and phase come directly from the engine ("loading model", "Step 3 of 8", "saving"). Once two steps are done, the remaining time is calculated from the real step duration; before that, from previous run times (`data/timing.json`; without a run of your own, from the guide value).
-- **Cancel:** Waiting and running jobs can be cancelled. A running job is ended immediately (SIGTERM to the process group); no half-written file is left behind.
-- **Heat:** The fanless Air slows down on long runs (final: steps go from ~4 to ~7 s). The remaining time therefore follows the most recent steps, not the first ones.
-- **Side effect:** On every run the engine creates an empty folder `~/Documents/Models`. Studio removes it afterwards if it didn't exist before and is empty.
-- **Server killed hard:** If an engine (or `llama-server`) keeps running after a server crash, Studio terminates it on the next start.
+Problems with installation and start are in [INSTALL.md](INSTALL.md#troubleshooting).
+
+## For developers
+
+Tests, code style and the pre-commit check are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+### Check a new version of the Draw Things engine
+
+1. Put the program at `STUDIO_HOME/engine/<version>/draw-things-cli`. Unload the chat model and let no image job run.
+2. `scripts/verify-engine.sh <version>` renders an image with seed 42 and compares it with the reference image.
+3. `scripts/verify-engine.sh <version> --release` switches to the new version if the image matches. Then restart Studio. Going back works the same way with the old version.
+
+While the check runs, Studio starts no image job. The built-in version and its checksum are in `server/src/studio_server/engine.py` (`ENGINE_VERSION`, `ENGINE_SHA256`).

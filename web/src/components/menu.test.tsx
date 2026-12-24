@@ -152,6 +152,30 @@ describe('Toasts', () => {
     )
   }
 
+  it('the dialog on top shows the notices, and the one below takes over again when it closes', () => {
+    function Host({ name }: { name: string }) {
+      const ref = useRef<HTMLDivElement>(null)
+      useToastHost(ref)
+      return <div ref={ref} className={name} />
+    }
+    const show = (nested: boolean) =>
+      act(() =>
+        root.render(
+          <ToastProvider>
+            <Host name="workspace" />
+            {nested && <Host name="editor" />}
+          </ToastProvider>,
+        ),
+      )
+    const parent = () => host.querySelector('.toasts')!.parentElement!.className
+    show(false)
+    expect(parent()).toBe('workspace')
+    show(true)
+    expect(parent()).toBe('editor')
+    show(false)
+    expect(parent()).toBe('workspace')
+  })
+
   it('a closed dialog does not swallow the toasts; errors go to role="alert"; ⌘Z undoes', () => {
     act(() =>
       root.render(

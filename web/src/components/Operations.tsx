@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { BatteryCharging, BatteryLow, BatteryMedium, Check, CircleAlert, Copy, Download, Gauge, Plug, RotateCw, X } from 'lucide-react'
 import { api, exportUrl } from '../api/client'
-import type { BetriebStatus, Diagnose, Preset, RenderMetric } from '../api/types'
+import type { BetriebStatus, Diagnose, RenderMetric } from '../api/types'
 import { useStudio } from '../state/studio'
 import { approx, hourStyle, parseDate } from '../lib/format'
-import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx } from './ui'
+import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToastHost } from './ui'
 import { dateFormat, formatList, numberFormat, t, useT } from '../i18n'
-import { PRESET_LABEL } from '../lib/format'
+import { formatBytes } from '../lib/models'
 
 type Tone = 'ok' | 'warn' | 'idle'
 
@@ -15,7 +16,7 @@ const MB = 1024 ** 2
 const nf1 = () => numberFormat({ maximumFractionDigits: 1, minimumFractionDigits: 1 })
 const nf0 = () => numberFormat({ maximumFractionDigits: 0 })
 
-/** "412 GB", "7.9 GB" (German "7,9 GB"), "340 MB", "12 KB". */
+/** Memory: "412 GB", "7.9 GB" (German "7,9 GB"), "340 MB", "12 KB". Files and disks: `formatBytes`. */
 export function bytes(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '–'
   if (n >= 100 * GB) return `${nf0().format(n / GB)} GB`
@@ -55,25 +56,27 @@ function copyFolder(broken: { copy?: string | null }[]): string | null {
 }
 
 /** The footer row: the first thing that holds the queue, otherwise power and free disk. */
-function summary(b: BetriebStatus | undefined): { label: string; tone: Tone } {
+function summary(b: BetriebStatus | undefined, noDrive = false): { label: string; tone: Tone } {
   if (!b) return { label: t('shell.ops.title'), tone: 'idle' }
   const pct = b.power.percent != null ? b.power.percent : '?'
   if (b.pause_kind === 'akku') return { label: t('shell.ops.sum.pausedBattery', { n: pct }), tone: 'warn' }
   if (b.pause_kind === 'engine') return { label: t('shell.ops.sum.pausedEngine'), tone: 'warn' }
-  if (b.pause_kind === 'platz') return { label: t('shell.ops.sum.lowDisk', { free: bytes(b.disk.free) }), tone: 'warn' }
+  if (b.pause_kind === 'platz') return { label: t('shell.ops.sum.lowDisk', { free: formatBytes(b.disk.free) }), tone: 'warn' }
   if (b.broken_chats.length > 0) return { label: t('shell.ops.sum.brokenChats', { count: b.broken_chats.length }), tone: 'warn' }
+  if (noDrive) return { label: t('backup.drive.summary'), tone: 'warn' }
+  if (b.broken_files?.length) return { label: t('backup.files.summary', { count: b.broken_files.length }), tone: 'warn' }
   if (b.memory.pressure === 'kritisch') return { label: t('shell.ops.sum.memoryLow'), tone: 'warn' }
-  const disk = b.disk.free != null ? t('shell.ops.sum.free', { free: bytes(b.disk.free) }) : null
+  const disk = b.disk.free != null ? t('shell.ops.sum.free', { free: formatBytes(b.disk.free) }) : null
   const parts = (head: string) => [head, disk].filter(Boolean).join(' · ')
   if (b.power.source === 'akku') return { label: parts(t('shell.ops.power.batteryPct', { n: pct })), tone: 'ok' }
   if (b.power.source === 'netzteil' && b.power.has_battery) return { label: parts(t('shell.ops.power.adapter')), tone: 'ok' }
   return { label: parts(t('shell.ops.title')), tone: 'ok' }
 }
 
-function PowerIcon({ b }: { b: BetriebStatus | undefined }) {
+function PowerIcon({ b, tone }: { b: BetriebStatus | undefined; tone: Tone }) {
   const props = { className: 'engine-row__icon', width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
   // a warning that is not about power (disk, broken chat, memory) gets the alert glyph
-  if (b && b.pause_kind !== 'akku' && summary(b).tone === 'warn') return <CircleAlert {...props} />
+  if (b && b.pause_kind !== 'akku' && tone === 'warn') return <CircleAlert {...props} />
   if (!b || !b.power.has_battery) return <Gauge {...props} />
   if (b.power.source === 'netzteil') return b.power.charging ? <BatteryCharging {...props} /> : <Plug {...props} />
   if ((b.power.percent ?? 100) < 25) return <BatteryLow {...props} />
@@ -95,7 +98,7 @@ export function BetriebRow() {
   }, [])
   const b = status?.betrieb
   const plain = tr('shell.ops.title')
-  const { label, tone } = connection === 'offline' ? { label: plain, tone: 'idle' as Tone } : summary(b)
+  const { label, tone } = connection === 'offline' ? { label: plain, tone: 'idle' as Tone } : summary(b, !!status?.models?.drive_missing)
   return (
     <div className="engine">
       <button
@@ -111,7 +114,7 @@ export function BetriebRow() {
           {label !== plain && <span className="sr-only">{tr('shell.ops.srPrefix')}</span>}
           {label}
         </span>
-        <PowerIcon b={b} />
+        <PowerIcon b={b} tone={tone} />
       </button>
       <BetriebDialog open={open} onClose={() => setOpen(false)} />
     </div>
@@ -132,7 +135,7 @@ function Row({ name, tone, children }: { name: string; tone?: Tone; children: Re
   )
 }
 
-const USAGE_KEYS = ['bilder', 'vorschau', 'papierkorb', 'chats', 'modelle', 'engine', 'logs'] as const satisfies readonly (keyof Diagnose['usage'])[]
+const USAGE_KEYS = ['bilder', 'vorschau', 'papierkorb', 'chats', 'modelle', 'engine', 'logs', 'knowledge', 'render_cache', 'kept', 'rest'] as const satisfies readonly (keyof Diagnose['usage'])[]
 
 function renderLine(m: RenderMetric | undefined): string {
   if (!m || !m.count) return t('shell.ops.noRun')
@@ -141,8 +144,6 @@ function renderLine(m: RenderMetric | undefined): string {
   parts.push(t('shell.ops.runs', { count: m.count }))
   return parts.join(' · ')
 }
-
-const PRESETS: readonly Preset[] = ['entwurf', 'final']
 
 function pressureText(p: string): string {
   return p === 'normal' || p === 'erhoeht' || p === 'kritisch' ? t(`shell.ops.pressureLevel.${p}`) : p
@@ -164,13 +165,13 @@ function diagnoseText(d: Diagnose): string {
       pressure: b.memory.pressure ? pressureText(b.memory.pressure) : '–',
       swap: bytes(b.memory.swap_used),
     }),
-    t('shell.ops.diag.disk', { free: bytes(b.disk.free) }),
+    t('shell.ops.diag.disk', { free: formatBytes(b.disk.free) }),
     t('shell.ops.diag.worker', { state: b.worker.state, n: String(b.worker.restarts) }),
     t('shell.ops.diag.firstToken', {
       loaded: seconds(d.metrics.chat.median_first_token_seconds, 2),
       withLoad: seconds(d.metrics.chat.median_first_token_seconds_with_load, 1),
     }),
-    ...PRESETS.map((k) => `${PRESET_LABEL[k]}: ${renderLine(d.metrics.render[k])}`),
+    `${t('shell.word.image')}: ${renderLine(d.metrics.render.entwurf)}`,
     '',
     t('shell.ops.diag.errors'),
     ...(d.errors.length ? d.errors.map((e) => `${e.at} ${e.level} ${e.source}: ${e.message}`) : [t('shell.ops.diag.none')]),
@@ -187,6 +188,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
   const { status } = useStudio()
   const tr = useT()
   const ref = useRef<HTMLDialogElement>(null)
+  useToastHost(ref, open)
   const titleId = useId()
   const [data, setData] = useState<Diagnose | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -194,6 +196,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
   const [withChats, setWithChats] = useState(true)
   const [withImages, setWithImages] = useState(true)
   const [copied, setCopied] = useState(false)
+  const mayCopy = useCopyAllowed()
 
   const load = async () => {
     setLoading(true)
@@ -224,7 +227,9 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
   const brokenChats = b?.broken_chats ?? []
   const restarted = (b?.worker.restarts ?? 0) > 0
 
-  return (
+  // Outside the sidebar: the palette opens it while the sidebar is collapsed (display: none), and a
+  // modal inside a hidden parent is invisible but still blocks the whole page.
+  return createPortal(
     <dialog
       ref={ref}
       className="confirm bt-dialog"
@@ -280,13 +285,13 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                 <Row name={tr('shell.ops.disk')} tone={b.pause_kind === 'platz' ? 'warn' : 'ok'}>
                   <span>
                     {b.disk.total
-                      ? tr('shell.ops.memFreeOf', { free: bytes(b.disk.free), total: bytes(b.disk.total) })
-                      : tr('shell.ops.memFree', { free: bytes(b.disk.free) })}
+                      ? tr('shell.ops.memFreeOf', { free: formatBytes(b.disk.free), total: formatBytes(b.disk.total) })
+                      : tr('shell.ops.memFree', { free: formatBytes(b.disk.free) })}
                   </span>
                   {usage && (
                     <span className="bt-sub">
                       {USAGE_KEYS.filter((k) => usage[k] > 0)
-                        .map((k) => `${tr(`shell.ops.usage.${k}`)} ${bytes(usage[k])}`)
+                        .map((k) => `${tr(`shell.ops.usage.${k}`)} ${formatBytes(usage[k])}`)
                         .join(' · ')}
                     </span>
                   )}
@@ -322,6 +327,21 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                       }`}
                   </span>
                 </Row>
+                {status?.models?.drive_missing && (
+                  <Row name={tr('backup.drive.row')} tone="warn">
+                    <span className="bt-note bt-note--warn">{tr('backup.drive.text', { path: status.models.drive_missing })}</span>
+                  </Row>
+                )}
+                {!!b.broken_files?.length && (
+                  <Row name={tr('backup.files.row')} tone="warn">
+                    <span>{tr('backup.files.text')}</span>
+                    {b.broken_files.map((f) => (
+                      <span className="bt-sub" key={f.copy}>
+                        {f.copy}
+                      </span>
+                    ))}
+                  </Row>
+                )}
                 {brokenChats.length > 0 && (
                   <Row name={tr('shell.ops.chats')} tone="warn">
                     <span>
@@ -368,11 +388,9 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                     <span className="bt-sub">{tr('shell.ops.noneMeasured')}</span>
                   )}
                 </Row>
-                {PRESETS.map((k) => (
-                  <Row key={k} name={PRESET_LABEL[k]}>
-                    <span>{renderLine(data.metrics.render[k])}</span>
-                  </Row>
-                ))}
+                <Row name={tr('shell.word.image')}>
+                  <span>{renderLine(data.metrics.render.entwurf)}</span>
+                </Row>
               </dl>
             )}
           </section>
@@ -464,7 +482,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
               </a>
             </div>
             <p className="bt-sub">
-              {exportSize != null ? tr('shell.ops.zipSize', { size: bytes(exportSize) }) : tr('shell.ops.zip')}
+              {exportSize != null ? tr('shell.ops.zipSize', { size: formatBytes(exportSize) }) : tr('shell.ops.zip')}
             </p>
           </section>
         </div>
@@ -476,6 +494,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
           <button
             type="button"
             className="link-btn"
+            hidden={!mayCopy}
             disabled={!data}
             onClick={async () => {
               if (data && (await copyText(diagnoseText({ ...data, betrieb: b ?? data.betrieb })))) {
@@ -489,21 +508,22 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
           </button>
         </footer>
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   )
 }
 
 /**
- * "Render the final on battery?": asked once before a Final starts while the Mac runs on battery.
+ * "Render on battery?": asked once before another image model starts while the Mac runs on battery.
  * Start now, collect it for later (on power, when nothing else waits), or back out.
  */
-export function AkkuFinalDialog() {
-  const { akkuAsk, status } = useStudio()
+export function AkkuDialog() {
+  const { akkuAsk } = useStudio()
   const tr = useT()
-  const finalSeconds = status?.engine?.estimates?.final?.seconds ?? status?.estimates?.final ?? null
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const open = !!akkuAsk
+  useToastHost(ref, open)
   const paused = !!akkuAsk?.paused
   useEffect(() => {
     const d = ref.current
@@ -538,8 +558,7 @@ export function AkkuFinalDialog() {
         ) : (
           <div className="confirm__text">
             {akkuAsk?.percent != null ? tr('shell.battery.onBatteryPct', { n: akkuAsk.percent }) : tr('shell.battery.onBattery')}{' '}
-            {finalSeconds ? tr('shell.battery.load', { time: approx(finalSeconds) }) : tr('shell.battery.loadMinutes')}{' '}
-            {tr('shell.battery.later')}
+            {tr('shell.battery.load')} {tr('shell.battery.later')}
           </div>
         )}
         <div className="confirm__actions">
