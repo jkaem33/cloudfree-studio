@@ -29,10 +29,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/demo.webp" width="840" alt="Animation: a question typed into the chat gets a two-sentence answer from the local Qwen model, then the image mode turns a short description into a picture of a black panther in dark water and opens it.">
+  <a href="docs/assets/trailer.mp4"><img src="docs/assets/trailer.webp" width="840" alt="Watch the launch trailer (45 seconds): a black panther in dark water with golden eyes, the Cloudfree Studio logo and a play button."></a>
 </p>
 
-<p align="center"><sub>The interface of version 3.0. The answer and the picture were made on a Mac by Qwen3.5 4B and Qwen Image 2.1 Turbo and are played back here. The picture took 69 seconds; the recording shortens that, the prompt and the size.</sub></p>
+<p align="center"><sub>Launch trailer: 45 seconds, with music, in German. It shows the screens of version 3.0 in a 3D scene. The answers and the picture were made on a Mac by Qwen3.5 and Qwen Image 2.1 Turbo; the waiting time for the picture is cut.</sub></p>
 
 ---
 
@@ -57,6 +57,12 @@ What runs on your computer depends on its memory and graphics card. The [hardwar
 - Some models may not be used commercially. The app shows this before the download, and [docs/LICENSES.md](docs/LICENSES.md) lists every license.
 
 ## Screenshots
+
+<p align="center">
+  <img src="docs/assets/demo.webp" width="840" alt="Animation: a question typed into the chat gets a two-sentence answer from the local Qwen model, then the image mode turns a short description into a picture of a black panther in dark water and opens it.">
+</p>
+
+<p align="center"><sub>The interface of version 3.0. The answer and the picture were made on a Mac by Qwen3.5 4B and Qwen Image 2.1 Turbo and are played back here. The picture took 69 seconds; the recording shortens that, the prompt and the size.</sub></p>
 
 <table>
   <tr>

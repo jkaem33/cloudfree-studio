@@ -129,7 +129,7 @@ The installers are not code-signed.
   MSI installs for all users. WebView2 is part of Windows 11 and current Windows 10; where it is
   missing, the installer downloads Microsoft's WebView2 bootstrapper (this needs the network once).
 - **Linux:** the AppImage needs `chmod +x` before the first start; the .deb installs with
-  `sudo apt install ./cloudfree-studio_<version>_amd64.deb`.
+  `sudo apt install ./Cloudfree-Studio_<version>_amd64.deb`.
 - Compare the files with `SHA256SUMS.txt` from the release.
 
 ## Limits
