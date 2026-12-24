@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager
 
-from . import chat_tool, i18n
+from . import chat_tool, i18n, skills
 from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chat_context import ChatContext, history_key
@@ -84,6 +84,8 @@ SUMMARY_NO_TOOL = i18n.msg("prompt.summary.no_tool", "de")
 SUMMARY_MAX_TOKENS = 2048
 # small buffer on top of base instruction, notes and answer budget when documents come along
 DOCS_RESERVE_TOKENS = 1024
+# Room for an answer that must stay free after a fetched skill
+SKILL_ROOM_TOKENS = 2048
 
 i18n.register({
     "assistant.full": {
@@ -252,6 +254,8 @@ class Run:
     closed: bool = False
     # tool calls (images in the chat): everything from the first <tool_call>, filtered from the stream
     tool_raw: str = ""
+    # skills the model fetched for this answer: [{id, name}]
+    skills: list[dict[str, Any]] = field(default_factory=list)
     # "Regenerate" and "Edit": token of the messages this answer replaces (ChatStore.put_back)
     replaced: str | None = None
 
@@ -512,14 +516,20 @@ class Assistant:
                 item["images"] = images
             if auftraege:
                 item["auftraege"] = auftraege
+            if m["role"] == "assistant" and m.get("skills"):
+                item["skills"] = m["skills"]
             out.append(item)
         return out
 
-    @staticmethod
-    def _with_tools(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Image jobs as tool calls followed by a `tool` result (chat template)."""
+    def _with_tools(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Image jobs and fetched skills as tool calls followed by a `tool` result (chat template).
+
+        A skill was fetched before the answer, an image is ordered after it."""
         out: list[dict[str, Any]] = []
         for m in history:
+            if m.get("skills"):
+                out.extend(self._skill_messages(m["skills"]))
+                m = {k: v for k, v in m.items() if k != "skills"}
             auftraege = m.get("auftraege")
             if not auftraege:
                 out.append(m)
@@ -535,6 +545,7 @@ class Assistant:
         """Image jobs as a short note in the answer text (image mode, summarizing, tool off)."""
         out: list[dict[str, Any]] = []
         for m in history:
+            m = {k: v for k, v in m.items() if k != "skills"}
             auftraege = m.get("auftraege")
             if not auftraege:
                 out.append(m)
@@ -553,6 +564,34 @@ class Assistant:
         key = "assistant.image_note_one" if len(images) == 1 else "assistant.image_note_many"
         return msg(key, names=names, why=why)
 
+    def _found_skills(self, used: Any) -> list[dict[str, Any] | None]:
+        """Today's version of the skills an answer used; None for a deleted one."""
+        store = self.context.skills if self.context is not None else None
+        return [store.get(str(s.get("id"))) if store is not None else None for s in used if isinstance(s, dict)]
+
+    def _skill_messages(self, used: Any) -> list[dict[str, Any]]:
+        """The calls of an earlier answer with today's text of the skills."""
+        names = [str(s.get("name") or "") for s in used if isinstance(s, dict)]
+        found = self._found_skills(used)
+        if not names:
+            return []
+        return [
+            {"role": "assistant", "content": "", "tool_calls": [skills.as_tool_call(n) for n in names]},
+            *({"role": "tool", "content": skills.tool_result(s)} for s in found),
+        ]
+
+    def _tools(self, chat: dict[str, Any], images: bool = True) -> list[dict[str, Any]]:
+        """Tools for this chat: images (not in a temporary chat, its pictures would stay in the
+        gallery) and the person's skills."""
+        out: list[dict[str, Any]] = []
+        image = self._tool() if images and not chat.get("temporary") else None
+        if image is not None:
+            out.append(image)
+        enabled = self.context.skills.enabled() if self.context is not None else []
+        if enabled:
+            out.append(skills.tool_spec(enabled))
+        return out
+
     def _tool(self) -> dict[str, Any] | None:
         """Tool "bild_erzeugen" if images in the chat are on (else None)."""
         from . import enterprise
@@ -567,9 +606,9 @@ class Assistant:
             return None
 
     @staticmethod
-    def _tool_key(system_key: str, tool: dict[str, Any]) -> str:
-        """Fingerprint of the system message including the tool (for the prompt cache)."""
-        return f"{system_key}|werkzeug:{history_key('', [{'role': 'tool', 'content': repr(tool)}])}"
+    def _tool_key(system_key: str, tools: list[dict[str, Any]]) -> str:
+        """Fingerprint of the system message including the tools (for the prompt cache)."""
+        return f"{system_key}|werkzeug:{history_key('', [{'role': 'tool', 'content': repr(tools)}])}"
 
     def _as_text(self, history: list[dict[str, Any]], keep_auftraege: bool = False) -> list[dict[str, Any]]:
         """History without images: images become a note in the text (summarizing, no image mode).
@@ -660,7 +699,7 @@ class Assistant:
             raise full
         documents = question.get("documents") or []
         images = question.get("images") or []
-        own_chars = prompt_chars(documents) + len(question.get("content") or "")
+        own_chars = prompt_chars(documents) + len(question.get("content") or "") + len(skills.by_hand(question.get("skill")))
         # room for the whole answer (8k, with thinking 16k) plus buffer
         free = limit - base - max_tokens_for(thinking) - DOCS_RESERVE_TOKENS
 
@@ -709,6 +748,9 @@ class Assistant:
         wissen: list[dict[str, Any]] | None = None,
         wissen_hinweis: str | None = None,
         knowledge_folders: list[str] | None = None,
+        from_chats: bool = False,
+        asked: dict[str, Any] | None = None,
+        skill: dict[str, Any] | None = None,
     ) -> Run:
         chat = self.check_can_start(chat_id)
         if images and not self.llm.vision:
@@ -725,8 +767,15 @@ class Assistant:
             user_msg["wissen"] = wissen
             if knowledge_folders is not None:
                 user_msg["knowledge_folders"] = knowledge_folders
+            if from_chats:
+                user_msg["wissen_chats"] = True
+        if asked and (wissen is not None or asked.get("chats") is not None):
+            # where the person wanted to search; "Edit" searches there again
+            user_msg["asked"] = asked
         if wissen_hinweis:
             user_msg["wissen_hinweis"] = wissen_hinweis
+        if skill:
+            user_msg["skill"] = {k: skill[k] for k in ("id", "name", "text")}
         self._check_room(chat, chat["messages"], user_msg, thinking)
         self.chats.append(chat_id, user_msg)
         run = self._start_chat_run(chat_id, thinking, profile)
@@ -737,7 +786,7 @@ class Assistant:
     @staticmethod
     def _show_passages(run: Run, question: dict[str, Any]) -> None:
         """The interface shows the passages right below the question, before the answer starts."""
-        run.emit("wissen", {"wissen": question.get("wissen") or [], "hinweis": question.get("wissen_hinweis")})
+        run.emit("wissen", {"wissen": question.get("wissen"), "hinweis": question.get("wissen_hinweis")})
 
     def start_regenerate(
         self, chat_id: str, thinking: bool | None = None, profile: str | None = None, *, last_seen: str | None = None
@@ -769,11 +818,12 @@ class Assistant:
         thinking: bool | None = None,
         profile: str | None = None,
         *,
-        wissen: list[dict[str, Any]] | None = None,
-        wissen_hinweis: str | None = None,
+        passages: tuple[list[dict[str, Any]] | None, str | None, bool] | None = None,
         last_seen: str | None = None,
     ) -> Run:
-        """Edit an own message: it changes, everything after it is answered again."""
+        """Edit an own message: it changes, everything after it is answered again.
+
+        `passages`: result of a new search (`Studio.find_passages`); None keeps the old ones."""
         chat = self.check_can_start(chat_id, last_seen=last_seen)
         old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
         if old is None or old.get("role") != "user":
@@ -785,10 +835,9 @@ class Assistant:
         extra: dict[str, Any] = {"thinking_requested": thinking}
         if profile:
             extra["profile"] = profile
-        if wissen is not None:
-            # new question, newly searched passages (the old note no longer applies)
-            extra["wissen"] = wissen
-            extra["wissen_hinweis"] = wissen_hinweis
+        if passages is not None and (passages[0] is not None or passages[1] or "wissen" in old):
+            # new question: its own passages, or none; the old ones and their note no longer apply
+            extra["wissen"], extra["wissen_hinweis"], extra["wissen_chats"] = passages
         question = {**old, **extra, "content": content}
         self._check_room(chat, chat["messages"][: chat["messages"].index(old)], question, thinking)
         if question.get("wissen") != old.get("wissen"):
@@ -816,18 +865,18 @@ class Assistant:
     def start_summary(self, chat_id: str) -> Run:
         """"Summarize and continue": Qwen summarizes, Studio creates a new chat."""
         chat = self.check_can_start(chat_id)
-        tool = self._tool()
-        history = self._as_text(self._history(chat), keep_auftraege=tool is not None)
+        tools = self._tools(chat)
+        history = self._as_text(self._history(chat), keep_auftraege=bool(tools))
         if not any(m["role"] == "assistant" for m in history):
             raise AssistantError(409, msg("assistant.nothing_to_summarize"))
         system, system_key = self._system(chat)
         instruction = summary = summary_instruction()
         fallback: list[dict[str, Any]] | None = None
-        if tool is not None:
+        if tools:
             # the same system message as the chat's answers, so the prompt cache applies;
             # Qwen may not order anything here (calls are discarded, see finish)
             history = self._with_tools(history)
-            system_key = self._tool_key(system_key, tool)
+            system_key = self._tool_key(system_key, tools)
             instruction = summary + i18n.msg("prompt.summary.no_tool")
             # if Qwen is still in image mode (no tool): jobs as a note, instruction at the end
             fallback = [*system, *self._as_text(self._history(chat)), {"role": "user", "content": summary}]
@@ -863,13 +912,14 @@ class Assistant:
                 foreign=has_foreign_text(chat) or any(
                     m.get("documents") or m.get("wissen") or m.get("images") for m in chat["messages"]
                 ),
+                temporary=bool(chat.get("temporary")),
             )
             self.chats.patch(chat_id, {"continued_in": {"id": new["id"], "title": new["title"]}})
             return {"chat": {"id": new["id"], "title": new["title"], "updated_at": new["updated_at"]}}
 
         self._spawn(
             run, messages, False, finish, profile="praezise", cache=cache, max_tokens=SUMMARY_MAX_TOKENS,
-            **({"tools": [tool], "tools_fallback": fallback} if tool is not None else {}),
+            **({"tools": tools, "tools_fallback": fallback} if tools else {}),
         )
         return run
 
@@ -896,12 +946,12 @@ class Assistant:
                 prefix_thinking = not old_answer
             else:
                 prefix = old_answer
-        # images in the chat: tool "bild_erzeugen" (not for "continue", not in image mode)
+        # tools: "bild_erzeugen" and the skills (not for "continue", not in image mode)
         from . import enterprise
         untrusted = enterprise.managed() and (has_foreign_text(chat) or any(
             m.get("documents") or m.get("wissen") or m.get("images") for m in chat["messages"]
         ))
-        tool = self._tool() if mode != "continue" and not untrusted else None
+        tools = self._tools(chat, images=not untrusted) if mode != "continue" else []
         fallback: list[dict[str, Any]] | None = None
         vision = any(m.get("images") for m in history)
         if vision and not self.llm.vision:
@@ -909,19 +959,24 @@ class Assistant:
             history = self._as_text(history)
             vision = False
         if vision:
-            tool = None
+            tools = []
             history = self._vision_history(history)
         else:
-            if tool is not None:
+            if tools:
                 # if Qwen is still in image mode at the start, this version applies (without tool)
                 fallback = [*system, *self._auftrag_notes(history)]
                 history = self._with_tools(history)
-                system_key = self._tool_key(system_key, tool)
+                system_key = self._tool_key(system_key, tools)
             else:
                 history = self._auftrag_notes(history)
+                if cont is not None and cont.get("skills") and history and history[-1]["role"] == "user":
+                    # no tools here: the instructions this answer began with stand before the question
+                    texts = [skills.by_hand(s) for s in self._found_skills(cont["skills"])]
+                    history = [*history[:-1], {**history[-1], "content": "\n\n".join([*filter(None, texts), history[-1]["content"]])}]
             if mode != "continue" and history and history[-1]["role"] == "user":
                 # compute cold right after an image job: the kept cache does not know the result
                 # (usually it is gone anyway because Qwen was unloaded for the render)
+                # or fetched a skill, whose rounds never confirm the cache (see `after`)
                 after_tool = len(history) > 1 and history[-2]["role"] == "tool"
                 cache = CacheUse(
                     chat_id=chat_id,
@@ -929,6 +984,8 @@ class Assistant:
                     append_user=history[-1]["content"],
                     thinking=thinking,
                 )
+        # a call the model was not offered orders nothing (images off, or a temporary chat)
+        offers_images = any(t["function"]["name"] == chat_tool.TOOL_NAME for t in tools)
         messages = [*system, *history]
         images = flat_images(messages) if vision else []
         run = Run(kind="chat", chat_id=chat_id)
@@ -1003,7 +1060,7 @@ class Assistant:
 
             Returns the cards and the number of calls dropped beyond that."""
             out: list[dict[str, Any]] = []
-            calls = chat_tool.parse_calls(raw)
+            calls = [c for c in chat_tool.parse_calls(raw) if c.get("name") != skills.TOOL_NAME]
             dropped = max(0, len(calls) - chat_tool.MAX_CALLS)
             if dropped:
                 log.info("Qwen wanted %d drafts in one answer; %d dropped", len(calls), dropped)
@@ -1029,7 +1086,7 @@ class Assistant:
             nonlocal commit_key
             auftraege: list[dict[str, Any]] = []
             dropped = 0
-            if tool is not None and cont is None and run.tool_raw and stats.get("finish_reason") != "stopped":
+            if offers_images and cont is None and run.tool_raw and stats.get("finish_reason") != "stopped":
                 # only drafts, without asking; stopped = order nothing
                 auftraege, dropped = order(run.tool_raw)
             if cont is not None and not answer and not thought:
@@ -1071,6 +1128,8 @@ class Assistant:
                 fields["auftraege"] = auftraege
             if dropped:
                 fields["auftraege_zu_viele"] = dropped
+            if any(s["id"] for s in run.skills):
+                fields["skills"] = [s for s in run.skills if s["id"]]
             saved = None
             if partial_id is not None:
                 saved = self.chats.update_message(chat_id, partial_id, fields, drop=("partial", "interrupted"))
@@ -1079,7 +1138,7 @@ class Assistant:
             if replaced is not None:
                 self.chats.keep_new(chat_id, replaced)
             if (cache is not None and saved is not None and answer and stats.get("finish_reason") != "stopped"
-                    and not run.tool_raw):
+                    and not run.tool_raw and not run.skills):
                 # the cache now holds history + this answer: confirm it for the next message.
                 # Not after "stop": the backend may then have seen more tokens than were saved;
                 # the next message rather computes cold. Likewise after a tool call: its tokens
@@ -1119,7 +1178,7 @@ class Assistant:
             after=after,
             vision=vision,
             **({"images": images} if images else {}),
-            **({"tools": [tool], "tools_fallback": fallback} if tool is not None else {}),
+            **({"tools": tools, "tools_fallback": fallback} if tools else {}),
         )
         self._chat_changed(run)
         return run
@@ -1581,7 +1640,6 @@ class Assistant:
                 gen["cache"] = None
                 if fallback_messages is not None:
                     messages = fallback_messages
-            tool_filter = chat_tool.ToolCallFilter() if gen.get("tools") else None
             announced = False
             run.phase = "generating"
             stats: dict[str, Any] = {}
@@ -1595,29 +1653,56 @@ class Assistant:
                     run.emit("token", {"text": text})
                     dirty = True
 
-            async for kind, data in self.llm.generate(messages, thinking, run.stop, **gen):
-                if kind == "thinking":
-                    thought.append(data)
-                    run.emit("thinking", {"text": data})
-                    dirty = True
-                elif kind == "token":
-                    if tool_filter is None:
-                        show(data)
-                    else:
-                        show(tool_filter.feed(data))
-                        if tool_filter.started and not announced and run.kind == "chat":
-                            announced = True
-                            # the interface shows "Ordering a draft …" until the answer ends
-                            run.emit("werkzeug", {"name": chat_tool.TOOL_NAME})
-                elif kind == "stats":
-                    stats = data
-                if save_partial is not None and dirty and time.monotonic() - last_save >= self.partial_save_seconds:
-                    save_partial("".join(answer), "".join(thought))
-                    last_save = time.monotonic()
-                    dirty = False
-            if tool_filter is not None:
+            def offered(name: str) -> bool:
+                return any(t["function"]["name"] == name for t in gen.get("tools") or [])
+
+            # one round, or one more for each time the model fetches a skill
+            filtered = bool(gen.get("tools"))
+            while True:
+                tool_filter = chat_tool.ToolCallFilter() if filtered else None
+                said = len(answer)
+                async for kind, data in self.llm.generate(messages, thinking, run.stop, **gen):
+                    if kind == "thinking":
+                        thought.append(data)
+                        run.emit("thinking", {"text": data})
+                        dirty = True
+                    elif kind == "token":
+                        if tool_filter is None:
+                            show(data)
+                        else:
+                            show(tool_filter.feed(data))
+                            if not announced and run.kind == "chat" and offered(chat_tool.TOOL_NAME) and chat_tool.TOOL_NAME in tool_filter.raw:
+                                announced = True
+                                # the interface shows "Ordering a draft …" until the answer ends
+                                run.emit("werkzeug", {"name": chat_tool.TOOL_NAME})
+                    elif kind == "stats":
+                        stats = _join_stats(stats, data)
+                    if save_partial is not None and dirty and time.monotonic() - last_save >= self.partial_save_seconds:
+                        save_partial("".join(answer), "".join(thought))
+                        last_save = time.monotonic()
+                        dirty = False
+                if tool_filter is None:
+                    break
                 show(tool_filter.flush())
                 run.tool_raw = tool_filter.raw
+                fetched = self._fetch_skills(run, stats.get("context_tokens")) if (
+                    run.kind == "chat" and offered(skills.TOOL_NAME) and not run.stop_async.is_set()) else []
+                if not fetched:
+                    break
+                text = "".join(answer[said:])
+                fetched[0]["content"] = text.strip()
+                messages = [*messages, *fetched]
+                if text.strip():
+                    show("\n\n")
+                run.tool_raw = ""
+                # `generate` ends by setting `stop` itself; a stop of the person also sets `stop_async`
+                run.stop.clear()
+                # the held cache ends with the call: this round reads the whole history again.
+                # Without a key the backend drops it first; two at once would need the memory twice.
+                if gen.get("cache") is not None:
+                    gen["cache"] = CacheUse(chat_id=run.chat_id or "", key=None, thinking=thinking)
+                if len(run.skills) >= skills.ROUNDS_MAX:
+                    gen["tools"] = [t for t in gen["tools"] if t["function"]["name"] != skills.TOOL_NAME] or None
             result = finish("".join(answer), "".join(thought), stats)
             # "continue": the interface gets the merged measurements of the whole answer
             run.emit("done", {"stats": result.pop("_stats", stats), **result})
@@ -1673,6 +1758,35 @@ class Assistant:
             self._remember(run)
             self._chat_changed(run)
 
+    def _fetch_skills(self, run: Run, used: int | None = None) -> list[dict[str, Any]]:
+        """The skills this round asked for as messages (call and results); [] if it asked for none.
+
+        `used`: tokens in the context so far. An instruction that leaves no room for an answer is
+        not handed over, and the model is told so."""
+        free = min(CONTEXT_LIMIT, self.llm.context_limit) - (used or 0) - SKILL_ROOM_TOKENS
+        names = [str((c.get("arguments") or {}).get("name") or "") for c in chat_tool.parse_calls(run.tool_raw)
+                 if c.get("name") == skills.TOOL_NAME]
+        room = skills.ROUNDS_MAX - len(run.skills)
+        if not names or self.context is None or room <= 0:
+            return []
+        names = names[:room]
+        results = []
+        for name in names:
+            skill = self.context.skills.by_name(name)
+            result = skills.tool_result(skill)
+            if skill and estimate_tokens(len(result)) > free:
+                log.info("Skill %s does not fit into the chat any more", skill["id"])
+                skill, result = None, skills.no_room()
+            free -= estimate_tokens(len(result))
+            results.append({"role": "tool", "content": result})
+            # an unknown name counts too, or a confused model would ask forever
+            # asked for again: it counts as a round, but the answer names it once
+            again = bool(skill) and any(s["id"] == skill["id"] for s in run.skills)
+            run.skills.append({"id": skill["id"], "name": skill["name"]} if skill and not again else {"id": None, "name": name[:skills.NAME_MAX]})
+            if skill and not again:
+                run.emit("skill", {"name": skill["name"]})
+        return [{"role": "assistant", "content": "", "tool_calls": [skills.as_tool_call(n) for n in names]}, *results]
+
     async def stream(self, run: Run, stop_on_disconnect: bool, after: int = 0) -> AsyncIterator[dict[str, str]]:
         """SSE events from number `after` + 1; each carries the id "<run>-<n>"."""
         done = False
@@ -1683,6 +1797,17 @@ class Assistant:
         finally:
             if not done and stop_on_disconnect:
                 run.request_stop()
+
+
+def _join_stats(before: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
+    """Measurements of an answer in several rounds: what was written and waited for adds up."""
+    if not before:
+        return now
+    out = {**now, **{k: before[k] for k in ("first_token_seconds",) if k in before}}
+    for key in ("tokens", "seconds", "thinking_seconds"):
+        if key in before or key in now:
+            out[key] = round((before.get(key) or 0) + (now.get(key) or 0), 2)
+    return out
 
 
 def _clean_prompt(text: str) -> str:

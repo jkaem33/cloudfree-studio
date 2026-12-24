@@ -5,7 +5,7 @@ import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, Cha
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
-import { chatDraft, forgetChatDrafts, setDraft } from '../lib/drafts'
+import { chatDraft, draftOf, forgetChatDrafts, keepOnPage, setDraft, TEMPORARY_DRAFT } from '../lib/drafts'
 import { storedProjekt } from '../lib/project'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 
@@ -29,6 +29,7 @@ export interface ChatMeta {
   summary_of: { id: string; title: string } | null
   continued_in: { id: string; title: string } | null
   interrupted_edit: InterruptedEdit | null
+  temporary: boolean
 }
 
 export interface Conversation {
@@ -45,7 +46,7 @@ export interface Conversation {
 
 /** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Continue". */
 export type SendMode =
-  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean; folders?: string[]; /** The new chat for this message exists now. */ created?: (id: string) => void }
+  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean; folders?: string[]; /** Look into earlier chats, whatever the question says */ chats?: boolean; /** Chosen by hand for this message */ skill?: { id: string; name: string } | null; /** The new chat for this message exists now. */ created?: (id: string) => void }
   | { kind: 'regenerate' }
   | { kind: 'edit'; messageId: string }
   | { kind: 'continue' }
@@ -102,6 +103,11 @@ const withDelta = (m: UiMessage, d: TextDelta): UiMessage => ({
   thinking: d.thinking ? (m.thinking ?? '') + d.thinking : m.thinking,
 })
 
+const withSkill = (m: UiMessage, data: unknown): UiMessage => {
+  const name = (data as { name?: unknown } | null)?.name
+  return typeof name !== 'string' || m.skills?.some((s) => s.name === name) ? m : { ...m, skills: [...(m.skills ?? []), { id: '', name }] }
+}
+
 export type StreamPhase = 'sending' | 'waiting' | 'loading' | 'thinking' | 'writing'
 
 export interface StreamState {
@@ -118,6 +124,8 @@ export interface StreamState {
 export const VISION_NOTE = 'vision'
 /** Stream note while Studio searches your folders before the question goes out ("Knowledge"). */
 export const KNOWLEDGE_NOTE = 'wissen'
+/** The same while only earlier chats are searched. */
+export const CHATS_NOTE = 'chats'
 /** Stream note while Qwen writes a call of the tool "bild_erzeugen" (the call itself stays hidden). */
 export const TOOL_NOTE = 'werkzeug'
 
@@ -177,7 +185,7 @@ function withVersions(messages: UiMessage[], at: number): string[] | undefined {
   return answers.length ? [...(messages[at].answer_versions ?? []), ...answers].slice(-10) : messages[at].answer_versions
 }
 
-const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, meter: null, summary: null, summary_of: null, continued_in: null, interrupted_edit: null })
+const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, meter: null, summary: null, summary_of: null, continued_in: null, interrupted_edit: null, temporary: false })
 const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: false, error: null, remote: false, meta: emptyMeta() })
 
 function metaOf(chat: Chat): ChatMeta {
@@ -189,6 +197,7 @@ function metaOf(chat: Chat): ChatMeta {
     summary_of: chat.summary_of ?? null,
     continued_in: chat.continued_in ?? null,
     interrupted_edit: chat.interrupted_edit ?? null,
+    temporary: !!chat.temporary,
   }
 }
 
@@ -246,6 +255,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   })
   /** Persona for the next new chat (null = Standard); an open chat keeps its own. */
   const [draftPersona, setDraftPersona] = useState<string | null>(null)
+  /** The next new chat is a temporary one. */
+  const [draftTemporary, setDraftTemporary] = useState(false)
   const [summary, setSummary] = useState<SummaryState | null>(null)
   const summaryAbort = useRef<AbortController | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -309,6 +320,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const list = await api.chats()
       list.sort((a, b) => dateValue(b.updated_at) - dateValue(a.updated_at))
       setChats(list)
+      for (const c of list) if (c.temporary) keepOnPage(c.id, true)
       // a chat this page knows can be newer than the list
       forgetChatDrafts((id) => list.some((c) => c.id === id) || id in convRef.current)
       setChatsError(null)
@@ -437,6 +449,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               case 'werkzeug':
                 patchPending((m) => ({ ...m, note: t('chat.answer.orderingImage') }))
                 break
+              case 'skill':
+                patchPending((m) => withSkill(m, ev.data))
+                break
               case 'thinking':
                 batcher.push('thinking', chunkText(ev.data))
                 break
@@ -447,7 +462,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 ended = true
                 batcher.flush()
                 const info = parseDone(ev.data)
-                patchPending((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id, auftraege: info.auftraege ?? m.auftraege, auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele }))
+                patchPending((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id, skills: info.skills ?? m.skills, auftraege: info.auftraege ?? m.auftraege, auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele }))
                 break
               }
               case 'error':
@@ -550,7 +565,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   }, [enabled, activeId, conversations, loadConversation])
 
   const selectChat = useCallback((id: string) => rememberActive(id), [rememberActive])
-  const newChat = useCallback(() => rememberActive(null), [rememberActive])
+  const newChat = useCallback(() => {
+    // a message begun for a temporary chat is written nowhere: the new chat goes on with it
+    setDraftTemporary(['', 'files.documents.', 'files.images.'].some((kind) => draftOf(kind + TEMPORARY_DRAFT)))
+    rememberActive(null)
+  }, [rememberActive])
 
   /**
    * Send a message, or (mode) answer the last own message again ("Regenerate": the server
@@ -567,6 +586,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const docs = mode.kind === 'message' ? (mode.documents ?? []) : []
       const images = mode.kind === 'message' ? (mode.images ?? []) : []
       const withKnowledge = mode.kind === 'message' && !!mode.wissen
+      const withChats = mode.kind === 'message' && !!mode.chats
+      const skill = mode.kind === 'message' ? mode.skill : null
       // documents (or images) without a question: ask for a summary (the server does the same)
       const content =
         text.trim() || (docs.length ? documentQuestion(docs.length) : images.length ? imageQuestion(images.length) : '')
@@ -577,7 +598,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (id && remoteChats.current.has(id)) throw new BusyError()
       const ctrl = new AbortController()
       abortRef.current = ctrl
-      const pendingStream: StreamState = { chatId: id ?? '', phase: 'sending', note: withKnowledge ? KNOWLEDGE_NOTE : null, waitSeconds: null, waitAt: Date.now(), stopping: false }
+      const pendingStream: StreamState = { chatId: id ?? '', phase: 'sending', note: withKnowledge ? KNOWLEDGE_NOTE : withChats ? CHATS_NOTE : null, waitSeconds: null, waitAt: Date.now(), stopping: false }
       streamRef.current = pendingStream
       setStream(pendingStream)
       setOutcome(null)
@@ -591,15 +612,17 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (!id) {
         try {
           // a new chat belongs to the active project (its context goes to Qwen)
-          const chat = await api.createChat(draftPersona, storedProjekt())
+          const chat = await api.createChat(draftPersona, storedProjekt(), draftTemporary)
           id = chat.id
+          if (chat.temporary) keepOnPage(chat.id, true)
           // the server titles the chat from the first message; mirror that right away
           setChats((list) => [
-            { id: chat.id, title: autoTitle(content), updated_at: chat.updated_at ?? new Date().toISOString(), projekt_id: chat.projekt_id ?? null },
+            { id: chat.id, title: autoTitle(content), updated_at: chat.updated_at ?? new Date().toISOString(), projekt_id: chat.projekt_id ?? null, temporary: !!chat.temporary },
             ...list,
           ])
           setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true, meta: metaOf(chat) } }))
           setDraftPersona(null)
+          setDraftTemporary(false)
           if (mode.kind === 'message') mode.created?.(chat.id)
           rememberActive(chat.id)
         } catch (err) {
@@ -628,6 +651,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         ...(docs.length ? { documents: docs } : {}),
         ...(images.length ? { images } : {}),
         ...(mode.kind === 'message' && withKnowledge ? { knowledge_folders: mode.folders } : {}),
+        ...(skill ? { skill } : {}),
       }
       /** "Continue": the answer as it was, to put back if nothing new arrives. */
       const lastNow = convRef.current[chatId]?.messages.at(-1)
@@ -714,11 +738,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               ...c,
               messages: c.messages.map((m) =>
                 m.key === target || (!!m.id && m.id === target)
-                  ? { ...m, wissen: Array.isArray(data.wissen) ? data.wissen : [], wissen_hinweis: data.hinweis ?? null }
+                  ? { ...m, wissen: Array.isArray(data.wissen) ? data.wissen : undefined, wissen_hinweis: data.hinweis ?? null }
                   : m,
               ),
             }))
-            setStream((s) => (s && s.note === KNOWLEDGE_NOTE ? { ...s, note: null } : s))
+            setStream((s) => (s && (s.note === KNOWLEDGE_NOTE || s.note === CHATS_NOTE) ? { ...s, note: null } : s))
             break
           }
           case 'waiting':
@@ -738,6 +762,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           case 'werkzeug':
             // Qwen writes a tool call (hidden): "Ordering an image …" until the answer ends
             setStream((s) => s && { ...s, note: TOOL_NOTE })
+            break
+          case 'skill':
+            // the model fetched one of the saved instructions and writes on with it
+            patchAssistant((m) => withSkill(m, ev.data))
             break
           case 'thinking':
             if (thinkStart == null) thinkStart = Date.now()
@@ -767,6 +795,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 stats: info.stats ?? m.stats,
                 stopped: info.stopped,
                 id: info.id ?? m.id,
+                skills: info.skills ?? m.skills,
                 auftraege: info.auftraege ?? m.auftraege,
                 auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele,
               }))
@@ -835,6 +864,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                         ...(docs.length ? { documents: docs.map((d) => d.id) } : {}),
                         ...(images.length ? { images: images.map((im) => im.id) } : {}),
                         ...(withKnowledge ? { wissen: true, folders: mode.folders } : {}),
+                        ...(withChats ? { chats: true } : {}),
+                        ...(skill ? { skill: skill.id } : {}),
                       },
                     ]
           await postStream(`/api/chats/${encodeURIComponent(chatId)}/${target[0]}`, target[1], onEvent, ctrl.signal)
@@ -901,7 +932,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (refused) throw refused
       return !(putBack && mode.kind === 'edit')
     },
-    [activeId, thinking, profile, draftPersona, patchConv, rememberActive, reloadChats],
+    [activeId, thinking, profile, draftPersona, draftTemporary, patchConv, rememberActive, reloadChats],
   )
 
   const stop = useCallback(async () => {
@@ -1116,6 +1147,26 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     [reloadChats],
   )
 
+  /** "Keep this chat": a temporary chat is saved from now on. */
+  const keep = useCallback(
+    async (id: string) => {
+      await api.keepChat(id)
+      keepOnPage(id, false)
+      setChats((list) => list.map((c) => (c.id === id ? { ...c, temporary: false } : c)))
+      patchConv(id, (c) => ({ ...c, meta: { ...c.meta, temporary: false } }))
+    },
+    [patchConv],
+  )
+
+  /** "Edit as document": the person's version takes the place of an answer. */
+  const editAnswer = useCallback(
+    async (chatId: string, messageId: string, content: string) => {
+      const chat = await api.editAnswer(chatId, messageId, content)
+      patchConv(chatId, (c) => ({ ...c, messages: fromServer(chat.messages, c.messages), meta: metaOf(chat) }))
+    },
+    [patchConv],
+  )
+
   const remove = useCallback(
     async (id: string) => {
       ownDeletes.current.add(id)
@@ -1174,6 +1225,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     rename,
     setPinned,
     setProjekt,
+    /** The open chat is a temporary one, or the next new chat will be. */
+    temporary: activeId ? !!(activeSummary?.temporary ?? active?.meta.temporary) : draftTemporary,
+    setDraftTemporary,
+    keep,
+    editAnswer,
     remove,
     retryConversation: loadConversation,
   }

@@ -15,6 +15,35 @@ const texts = new Map<string, string>()
 const unstored = new Set<string>()
 const fields = new Map<string, Set<() => void>>()
 
+/** The unsent message of a new temporary chat. */
+export const TEMPORARY_DRAFT = 'chat.temporary'
+/** Messages of temporary chats: they stay on this page and are written nowhere. */
+const pageOnly = new Set([TEMPORARY_DRAFT])
+const ofMessage = (name: string) => name.replace(/^files\.(documents|images)\./, '')
+const staysHere = (name: string) => pageOnly.has(ofMessage(name))
+
+/** `on`: the unsent message of this chat is not stored. Off: it is from now on ("Keep this chat"). */
+export function keepOnPage(chat: string, on: boolean) {
+  const message = chatDraft(chat)
+  if (pageOnly.has(message) === on) return
+  const names = ['', 'files.documents.', 'files.images.'].map((kind) => kind + message)
+  const now = names.map(draftOf)
+  if (on) pageOnly.add(message)
+  else pageOnly.delete(message)
+  names.forEach((name, i) => {
+    if (on) removeStored(name)
+    setDraft(name, now[i])
+  })
+}
+
+function removeStored(name: string) {
+  try {
+    localStorage.removeItem(PREFIX + name)
+  } catch {
+    /* this browser blocks its store */
+  }
+}
+
 export function draftOf(name: string): string {
   const text = texts.get(name)
   if (text !== undefined) return text
@@ -29,6 +58,12 @@ export function draftOf(name: string): string {
 export function setDraft(name: string, next: string | ((now: string) => string)) {
   const text = typeof next === 'function' ? next(draftOf(name)) : next
   unstored.delete(name)
+  if (staysHere(name)) {
+    if (text) texts.set(name, text)
+    else texts.delete(name)
+    fields.get(name)?.forEach((show) => show())
+    return
+  }
   try {
     if (!text) localStorage.removeItem(PREFIX + name)
     else if (text.length > MAX) unstored.add(name)
@@ -52,7 +87,7 @@ export function useDraft(name: string) {
       shown.delete(show)
       if (shown.size) return
       fields.delete(name)
-      if (!unstored.has(name)) texts.delete(name)
+      if (!unstored.has(name) && !staysHere(name)) texts.delete(name)
     }
   }, [name])
   const text = useSyncExternalStore(subscribe, () => draftOf(name))
@@ -88,7 +123,7 @@ export function forgetChatDrafts(exists: (id: string) => boolean) {
   try {
     for (const key of Object.keys(localStorage)) {
       const name = key.startsWith(PREFIX) ? key.slice(PREFIX.length) : ''
-      const chat = name.replace(/^files\.(documents|images)\./, '')
+      const chat = ofMessage(name)
       if (chat.startsWith('chat.') && chat !== chatDraft(null) && !exists(chat.slice(5))) setDraft(name, '')
     }
   } catch {

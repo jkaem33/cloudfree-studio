@@ -221,7 +221,7 @@ export const models: Shape<typeof en> = {
 
     layouts: "Layouts und Tastatur",
     layoutName: "Name des Layouts",
-    layoutHelp: "Speichere den aktiven Bereich, die Spaltenbreite und die Expertenansicht. Mit Alt oder ⌥ und den Tasten 1 bis 6 wechselst du den Bereich, außer während du in ein Feld schreibst. Esc bricht den aktiven Vorgang ab oder schließt das Fenster.",
+    layoutHelp: "Speichere den aktiven Bereich, die Spaltenbreite und die Expertenansicht. Mit Alt oder ⌥ und den Tasten 1 bis 7 wechselst du den Bereich, außer während du in ein Feld schreibst. Esc bricht den aktiven Vorgang ab oder schließt das Fenster.",
     batch: "Dateien einzeln bearbeiten",
     batchHelp: "Wähle bis zu zehn Textdateien mit insgesamt 500 KB und jeweils bis zu 100.000 Zeichen. Studio verarbeitet sie lokal, sobald du sie auswählst. Prüfe jede Vorschau und speichere eine Kopie.",
     fileFormat: "Dateiformat",
@@ -271,6 +271,8 @@ export const models: Shape<typeof en> = {
     workflowTab: "Abläufe",
     timeline: "Schnitt",
     textTab: "Texte und Code",
+    learnTab: "Lernen",
+    learnHelp: "Studio macht aus deinem eigenen Text ein Quiz, Karteikarten oder eine Zusammenfassung. Falsche Antworten und Karten, die du nicht wusstest, kommen wieder. Alles Erstellte bleibt in der Liste darunter. Das Modell kann sich irren: Sieh Wichtiges in deinem Text nach.",
     compareHint: "Vergleiche zwei Texte, Dokumente oder Fassungen. Hinzugefügte, entfernte und geänderte Zeilen tragen ein Zeichen und ein Wort. Mit den Knöpfen springst du von Unterschied zu Unterschied.",
     codeHint: "Der Codebereich hält mehrere Dateien offen, mit Zeilennummern und Farben. Das Modell schlägt Änderungen nur vor. Eine Datei ändert sich erst, wenn du annimmst, und nur „Datei speichern“ schreibt sie auf die Festplatte.",
     split: "Breite der Spalten",

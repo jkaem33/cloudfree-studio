@@ -8,18 +8,33 @@ the interface needs no search of its own.
 The chats are JSON files. So that not every keystroke reads all files again, the search
 remembers read chats with their folded text until a file's size or modification time
 changes.
+
+`recall` finds passages of earlier chats for a question ("What did we decide about the
+heating?"), so the model can answer with them. It ranks instead of filtering: rare words
+count more (BM25), endings and German compounds do not matter much ("Heizung" finds
+"Gasheizung" and "Heizungen"). It needs no model and no index. A question that asks about
+earlier chats is recognised by `asks_back`.
 """
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import i18n
 from .chats import ID_RE, ChatStore, display_title
 from .documents import default_doc_name
+from .i18n import msg
+
+i18n.register({
+    "search.said.user": {"en": "User:", "de": "Nutzer:"},
+    "search.said.assistant": {"en": "Assistant:", "de": "Assistent:"},
+})
 
 QUERY_MIN = 2
 QUERY_MAX = 200
@@ -194,6 +209,100 @@ def _entry(chat: dict[str, Any]) -> _Entry:
     )
 
 
+RECALL_LIMIT = 5
+RECALL_PER_CHAT = 2
+RECALL_CHARS = 1200
+
+# Words that say nothing about the subject (folded), also the ones of the question itself
+_STOP = frozenset("""
+aber alle allem allen aller alles als also am an auch auf aus bei beim bin bis bist da dabei damit dann das dass dazu dein
+deine dem den denn der des die dies diese diesem diesen dieser dieses doch dort du durch ein eine einem einen einer eines
+einmal er es etwas euch fuer fur gab ganz gerade gibt habe haben hat hatte hatten hattest ich ihr im in ist ja jetzt kann
+kannst kein keine letzte letzten letztes mal man mein meine mich mir mit mochte nach nicht noch nochmal nun nur ob oder
+schon sein seine sich sie sind so soll sollte ueber uber um und uns unser unsere vom von vor war waren warum was weil
+welche welchen welcher welches wenn wer werden wie wir wird wo wollte wollten wurde zu zum zur
+beschlossen besprochen entschieden vereinbart geredet gesprochen gesagt gemeint geschrieben fruher fruheren chat chats
+gesprach gesprachen thema weisst erinnerst erinnere bitte sag
+a about again all an and any are as at be been but by can could decide decided did discuss discussed do does earlier for
+from had has have how i if in is it its last let me my of on or our previous remember said say should so talk talked tell
+that the their them then there these they this time to us was we were what when where which who why will with would write
+wrote you your please agree agreed conversation conversations
+""".split())
+
+_ASKS_BACK = re.compile(
+    r"\b(was|wie|wann|wo|welche[nrs]?|warum|wofur|worauf|worüber|woruber)\b.{0,40}\b(hatten|haben|hatte|habe)\s+(wir|ich)\b"
+    r".{0,120}\b(beschlossen|besprochen|entschieden|vereinbart|ausgemacht|geredet|gesprochen|festgelegt|festgehalten|geeinigt|gesagt|geschrieben|geplant)\b"
+    r"|\b(letztes|voriges|letzte)\s+(mal|woche|monat)\b.{0,80}\b(wir|besprochen|gesagt|chat)\b"
+    r"|\b(frueheren?|fruheren?|alten|letzten|anderen|vorigen)\s+(chats?|gesprach(en)?|unterhaltung(en)?)\b"
+    r"|\b(erinnerst du dich|weisst du noch)\b"
+    r"|\bwhat\s+(did|had|have)\s+(we|i)\b.{0,120}\b(decide|decided|discuss|discussed|agree|agreed|say|said|talk|talked|plan|planned|settle|settled|write|wrote)\b"
+    r"|\b(did|have)\s+we\s+(already\s+)?(decide|discuss|agree|settle|talk)(d|ed)?\b"
+    r"|\blast\s+time\s+we\b"
+    r"|\b(earlier|previous|past|old|last|other)\s+(chats?|conversations?)\b"
+    r"|\bdo you remember\b"
+)
+
+_ENDINGS = ("ungen", "ung", "ern", "en", "er", "es", "em", "ing", "ed", "e", "n", "s")
+
+
+def asks_back(question: str) -> bool:
+    """True if the question itself refers to earlier chats."""
+    return bool(_ASKS_BACK.search(" ".join(fold_plain(question).split())))
+
+
+def _stems(question: str) -> list[str]:
+    """The subject words of a question, folded and without their ending."""
+    out: list[str] = []
+    for word in re.findall(r"\w+", fold_plain(question)):
+        if word in _STOP or (len(word) < 3 and not word.isdigit()):
+            continue
+        for ending in _ENDINGS:
+            if word.endswith(ending) and len(word) - len(ending) >= 4:
+                word = word[: -len(ending)]
+                break
+        if word not in out:
+            out.append(word)
+    return out[:24]
+
+
+def _count(stem: str, text: str) -> int:
+    """How often it occurs; short words only as a whole word ("eis" is not in "Preis")."""
+    if len(stem) >= 5:
+        return text.count(stem)
+    return len(re.findall(rf"\b{re.escape(stem)}", text)) if stem in text else 0
+
+
+def _excerpt(text: str, stems: list[str], size: int) -> str:
+    """The part of a long text that holds the most of the wanted words."""
+    if len(text) <= size:
+        return text
+    folded, idx = fold(text)
+    at: list[tuple[int, str]] = []
+    for stem in stems:
+        start = folded.find(stem)
+        while start >= 0:
+            at.append((idx[start], stem))
+            start = folded.find(stem, start + len(stem))
+    at.sort()
+    begin = best = end = 0
+    inside: Counter[str] = Counter()  # the words from `pos` on that fit into one excerpt
+    for pos, stem in at:
+        while end < len(at) and at[end][0] < pos + size - 100:
+            inside[at[end][1]] += 1
+            end += 1
+        if len(inside) > best:
+            best, begin = len(inside), pos
+        inside[stem] -= 1
+        if not inside[stem]:
+            del inside[stem]
+    begin = max(0, begin - 100)
+    if begin:
+        space = text.find(" ", begin, begin + 40)
+        begin = space + 1 if space >= 0 else begin
+    part = text[begin:begin + size].rstrip()
+    return ("…" if begin else "") + part + ("…" if begin + size < len(text) else "")
+
+
 class ChatSearch:
     def __init__(self, store: ChatStore) -> None:
         self.store = store
@@ -257,6 +366,72 @@ class ChatSearch:
             "total": total,
             "truncated": total > limit,
         }
+
+    def recall(self, question: str, *, exclude: str | None = None, limit: int = RECALL_LIMIT) -> list[dict[str, Any]]:
+        """Passages of earlier chats for a question, best first, in the shape of folder passages.
+
+        One passage is an own message with its answer. Without a subject word there is nothing
+        to look for: []."""
+        stems = _stems(question)
+        if not stems:
+            return []
+        with self._lock:
+            entries = self._entries()
+        turns: list[tuple[_Entry, list[_Part], list[int], int]] = []
+        for e in entries:
+            if e.id == exclude:
+                continue
+            title = fold_plain(e.title)
+            in_title = [1 if _count(s, title) else 0 for s in stems]
+            turn: list[_Part] = []
+            groups: list[list[_Part]] = []
+            for p in e.parts:
+                if p.kind != "message":
+                    continue
+                if p.role == "user" or not turn:
+                    turn = []
+                    groups.append(turn)
+                turn.append(p)
+            for group in groups:
+                texts = [p.folded() for p in group]
+                counts = [sum(_count(s, t) for t in texts) for s in stems]
+                if any(counts):
+                    # the title names the subject of every turn: it counts like one mention
+                    turns.append((e, group, [c + t for c, t in zip(counts, in_title)], sum(map(len, texts))))
+        if not turns:
+            return []
+        n = len(turns)
+        average = sum(t[3] for t in turns) / n or 1
+        df = [sum(1 for t in turns if t[2][i]) for i in range(len(stems))]
+        idf = [math.log(1 + (n - d + 0.5) / (d + 0.5)) for d in df]
+        # half of the subject words must be there: one common word is no answer to a long question
+        needed = max(1, len([d for d in df if d]) // 2)
+        scored = []
+        for e, group, counts, length in turns:
+            if sum(1 for c in counts if c) < needed:
+                continue
+            score = sum(w * c * 2.2 / (c + 1.2 * (0.25 + 0.75 * length / average)) for w, c in zip(idf, counts) if c)
+            scored.append((score, e.updated_at, e, group))
+        scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
+        out: list[dict[str, Any]] = []
+        per_chat: dict[str, int] = {}
+        for score, _, e, group in scored:
+            if per_chat.get(e.id, 0) >= RECALL_PER_CHAT:
+                continue
+            per_chat[e.id] = per_chat.get(e.id, 0) + 1
+            size = RECALL_CHARS // len(group)
+            text = "\n".join(
+                msg("search.said." + ("user" if p.role == "user" else "assistant")) + " " + _excerpt(p.text, stems, size)
+                for p in group
+            )
+            title = display_title(e.title)
+            out.append({
+                "n": len(out) + 1, "name": title, "rel": title, "pfad": None, "seite": None, "zeile": None, "text": text,
+                "score": round(score, 3), "chat_id": e.id, "message_id": group[0].message_id, "date": e.updated_at,
+            })
+            if len(out) >= limit:
+                break
+        return out
 
     @staticmethod
     def _result(e: _Entry, matched: list[_Part], terms: list[str]) -> dict[str, Any]:

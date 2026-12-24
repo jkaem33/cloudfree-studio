@@ -120,6 +120,14 @@
   --accent-2-soft: #fdebdd;
   --on-accent-2: #ffffff;
   --focus: #0c6b4a;
+  /* Charts in answers, in this order: neighbors stay apart for color-blind readers. 5 and 6 are lighter than 3:1 on
+     white, so a chart always has a legend with names and a table. */
+  --chart-1: #0c8a5f;
+  --chart-2: #6a4ce2;
+  --chart-3: #e8622a;
+  --chart-4: #257de0;
+  --chart-5: #f2a600;
+  --chart-6: #ee7fac;
 
   /* status inks are tuned for the paper: each clears 4.5:1 on paper, sidebar and its soft tone */
   /* dots and bars: --ok and --wait clear 3:1 on every ground, so a lone dot still reads */
@@ -253,6 +261,12 @@
   --accent-2-soft: #4a2c1c;
   --on-accent-2: #2a100a;
   --focus: var(--accent);
+  --chart-1: #12a578;
+  --chart-2: #9887ef;
+  --chart-3: #e76624;
+  --chart-4: #338ced;
+  --chart-5: #d28e05;
+  --chart-6: #e24d8b;
   --ok: #54deae;
   --ok-ink: #82eabc;
   --ok-soft: #16392f;

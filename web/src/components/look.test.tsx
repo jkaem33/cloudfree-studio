@@ -117,7 +117,7 @@ it('the shortcuts dialog lists the workspace keys', () => {
   const text = host.textContent!
   expect(text).toContain('Open the guide')
   expect(text).toContain('F1')
-  expect(text).toContain('Switch between the six areas')
+  expect(text).toContain('Switch between the seven areas')
 })
 
 describe('style sheets', () => {

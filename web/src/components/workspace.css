@@ -148,7 +148,7 @@ dialog.workspace:has(> .workspace-bar) {scroll-padding-block:120px 76px}
 
 /* Overview: where the other tools are */
 .workspace-areas {margin-block:16px 20px}
-.workspace-areas ul {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:12px;margin:12px 0 28px;padding:0;list-style:none}
+.workspace-areas ul {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(max(168px,30%),100%),1fr));gap:12px;margin:12px 0 28px;padding:0;list-style:none}
 .workspace-areas button {display:grid;align-content:start;gap:4px;width:100%;height:100%;padding:12px 14px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-raised);color:var(--ink);text-align:start;cursor:pointer;transition:background-color 120ms,border-color 120ms,transform 120ms}
 .workspace-areas strong {font-weight:600}
 .workspace-areas span {font-size:var(--fs-sm);line-height:1.45;color:var(--ink-3)}
@@ -180,7 +180,7 @@ dialog.workspace:has(> .workspace-bar) {scroll-padding-block:120px 76px}
 .workspace .text-tool {border-top:1px solid var(--line);padding-block:20px}
 .text-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:20px;margin-bottom:10px}
 .text-pair > * {min-width:0}
-.diff {margin-block:14px}
+.diff {margin-block:14px;container-type:inline-size}
 .diff .library-tools {flex-wrap:wrap;align-items:center}
 /* positioned, so that the hidden words for screen readers scroll along instead of widening the window */
 .diff__scroll {position:relative;max-height:60vh;overflow:auto;border:1px solid var(--line-control);border-radius:var(--r-md);margin-top:10px;background:var(--code-bg)}
@@ -200,6 +200,14 @@ dialog.workspace:has(> .workspace-bar) {scroll-padding-block:120px 76px}
 .diff__out del {text-decoration:line-through;text-decoration-color:var(--err-ink)}
 .diff__skip td {padding:4px 12px;color:var(--ink-3);background:var(--bg-muted);font-family:var(--font-ui, inherit)}
 .diff tr:focus {outline:2px solid var(--focus);outline-offset:-2px}
+/* too narrow for two columns: the new line stands under the old one, an equal line once */
+@container (max-width: 559px) {
+  .diff table {min-width:0}
+  .diff :is(table, tbody, tr, td) {display:block}
+  .diff td + td {border-inline-start:0}
+  .diff .diff__none, .diff td:not([class]) + td:not([class]) {display:none}
+  .diff__no {width:3em}
+}
 
 /* Code area: a transparent textarea lies exactly over the coloured text */
 .code-tabs {display:flex;flex-wrap:wrap;gap:6px;margin-block:14px 8px}

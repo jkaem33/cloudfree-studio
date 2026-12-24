@@ -2,10 +2,11 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } fro
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
-import { Check, ChevronDown, Copy, Eye, FileText, ImagePlus } from 'lucide-react'
-import { copyText, cx, useAnnounce, useCopyAllowed } from './ui'
+import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, ImagePlus, Table2 } from 'lucide-react'
+import { Spinner, copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
 import { splitMarkdownBlocks } from '../lib/markdownBlocks'
+import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { mightHaveMath, normalizeMath } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
@@ -99,6 +100,10 @@ function CodeBlock({
     child && typeof child === 'object' && 'props' in child ? ((child as { props: { className?: string } }).props.className ?? '') : ''
   const lang = /language-([\w+#-]+)/.exec(className)?.[1]
   const code = textOf(children).replace(/\n$/, '')
+  // charts and diagrams: the picture once the block is complete; what cannot be drawn stays code
+  const drawn = !!lang && DRAWN_LANGS.has(lang.toLowerCase())
+  const drawing = useMemo(() => (live || !drawn ? null : readDrawing(lang.toLowerCase(), code)), [live, drawn, lang, code])
+  const [view, setView] = useState<'picture' | 'table' | 'code'>('picture')
   // a fence without a language is how Qwen hands over prose, above all image prompts: wrap it
   const prose = !lang || lang === 'text' || lang === 'plaintext' || lang === 'prompt'
   const lines = useHighlight(code, lang, !live && !prose)
@@ -108,6 +113,40 @@ function CodeBlock({
   const scroll = useSideScroll<HTMLPreElement>(t('chat.md.code'), `${preview} ${!!lines}`)
   const canPreview =
     !live && !!lang && (PREVIEW_LANGS.has(lang.toLowerCase()) || (lang.toLowerCase() === 'xml' && /<svg[\s>]/i.test(code)))
+
+  if (drawn && (drawing || live) && view !== 'code') {
+    const chart = drawing?.kind === 'chart' ? drawing.chart : null
+    return (
+      <div className="md-code">
+        <div className="md-code__bar">
+          <span className="md-code__lang">{t(lang === 'chart' || chart ? 'chatTools.diagram.chart' : 'chatTools.diagram.diagram')}</span>
+          {drawing && (
+            <span className="md-code__actions">
+              {chart && (
+                <button type="button" className="md-code__btn" aria-pressed={view === 'table'} onClick={() => setView(view === 'table' ? 'picture' : 'table')}>
+                  <Table2 width={14} height={14} strokeWidth={1.75} aria-hidden />
+                  {t('chatTools.diagram.table')}
+                </button>
+              )}
+              <button type="button" className="md-code__btn" onClick={() => setView('code')}>
+                <Code width={14} height={14} strokeWidth={1.75} aria-hidden />
+                {t('chatTools.diagram.code')}
+              </button>
+            </span>
+          )}
+        </div>
+        {drawing ? (
+          <DrawingFrame key={view} label={t(chart ? 'chatTools.diagram.chart' : 'chatTools.diagram.diagram')}>
+            {chart && view === 'table' ? <ChartTable chart={chart} /> : <DrawingView drawing={drawing} />}
+          </DrawingFrame>
+        ) : (
+          <p className="md-draw md-draw--wait">
+            <Spinner size={14} /> {t('chatTools.diagram.wait')}
+          </p>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div
@@ -121,6 +160,12 @@ function CodeBlock({
             <button type="button" className="md-code__btn md-code__btn--accent" onClick={() => onUsePrompt(code)}>
               <ImagePlus width={14} height={14} strokeWidth={1.75} aria-hidden />
               {t('chat.helper.useInImage')}
+            </button>
+          )}
+          {drawing && (
+            <button type="button" className="md-code__btn" onClick={() => setView('picture')}>
+              <ChartNoAxesColumn width={14} height={14} strokeWidth={1.75} aria-hidden />
+              {t('chatTools.diagram.picture')}
             </button>
           )}
           {canPreview && (
@@ -222,6 +267,11 @@ function useSideScroll<T extends HTMLElement>(label: string, content = '') {
       e.currentTarget.scrollBy({ left: e.key === 'ArrowRight' ? 60 : -60 })
     },
   }
+}
+
+function DrawingFrame({ children, label }: { children: ReactNode; label: string }) {
+  const scroll = useSideScroll<HTMLDivElement>(label)
+  return <div {...scroll} className="md-draw">{children}</div>
 }
 
 function TableWrap({ children }: { children: ReactNode }) {

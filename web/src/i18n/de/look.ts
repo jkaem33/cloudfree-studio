@@ -40,7 +40,7 @@ export const look: Shape<typeof en> = {
   keys: {
     title: 'Arbeitsbereich',
     guide: 'Handbuch öffnen',
-    tabs: 'Zwischen den sechs Bereichen wechseln',
+    tabs: 'Zwischen den sieben Bereichen wechseln',
     undo: 'Rückgängig: Bildeditor, Schnitt, Musikstudio oder etwas gerade Entferntes',
     redo: 'Wiederholen in Bildeditor, Schnitt und Musikstudio',
     move: 'Eine Ebene, einen Ablaufschritt oder ein schwebendes Werkzeug verschieben',

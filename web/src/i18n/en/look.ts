@@ -38,7 +38,7 @@ export const look = {
   keys: {
     title: 'Workspace',
     guide: 'Open the guide',
-    tabs: 'Switch between the six areas',
+    tabs: 'Switch between the seven areas',
     undo: 'Undo: image editor, timeline, music desk, or something just removed',
     redo: 'Redo in the image editor, the timeline and the music desk',
     move: 'Move a layer, a workflow step or a floating tool',

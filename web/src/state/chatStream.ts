@@ -140,6 +140,8 @@ export interface DoneInfo {
   auftraege: ChatAuftrag[] | null
   /** Calls beyond the 4 images Studio orders per answer; null = none dropped. */
   zuViele: number | null
+  /** Skills the model fetched for the answer. */
+  skills: { id: string; name: string }[] | null
   /** The chat's context after this answer (2.1 servers); null = not sent. */
   context: ChatContextInfo | null
   /** The chat's meter after this answer (2.1 servers); null = not sent. */
@@ -157,6 +159,7 @@ export function parseDone(data: unknown, stopping = false): DoneInfo {
     stopped: d.stopped === true || saved.stopped === true || st.finish_reason === 'stopped' || stopping,
     id,
     auftraege: Array.isArray(saved.auftraege) ? (saved.auftraege as ChatAuftrag[]) : null,
+    skills: Array.isArray(saved.skills) ? (saved.skills as { id: string; name: string }[]) : null,
     zuViele: typeof saved.auftraege_zu_viele === 'number' && saved.auftraege_zu_viele > 0 ? saved.auftraege_zu_viele : null,
     context: parseContext(d.context),
     meter: parseMeter(d.meter),

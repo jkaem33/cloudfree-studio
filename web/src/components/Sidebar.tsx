@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
+import { ArchiveRestore, CircleAlert, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Save, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, integer, isActive, type GalleryFilter } from '../lib/format'
@@ -7,6 +7,7 @@ import { SideJobs } from './Jobs'
 import { openModelsPage } from '../state/models'
 import { Workspace } from './Workspace'
 import { StatusRows } from './StatusRows'
+import { DeletedChats } from './DeletedChats'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
 import { StoryboardNav } from './BigIdeas'
 import { NachtschichtNav } from './NightShift'
@@ -166,6 +167,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [trashOpen, setTrashOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [moving, setMoving] = useState<string | null>(null)
   const deletingChat = chats.chats.find((c) => c.id === deleting)
@@ -179,13 +181,15 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   // "Pinned" first, then the fixed order Today, Yesterday, This week, Older, newest first
   // inside each; a chat with a broken date lands in "Older" instead of opening a second group
   const byDate = (a: { updated_at: string }, b: { updated_at: string }) => dateValue(b.updated_at) - dateValue(a.updated_at)
-  const pinned = visible.filter((c) => c.pinned).sort(byDate)
+  const saved = visible.filter((c) => !c.temporary)
+  const pinned = saved.filter((c) => c.pinned).sort(byDate)
   const groups = [
+    { id: 'temporary', label: tr('chatTools.temporary.group'), items: visible.filter((c) => c.temporary).sort(byDate) },
     { id: 'pinned', label: tr('shell.sidebar.pinned'), items: pinned },
     ...CHAT_GROUP_IDS.map((id) => ({
       id,
       label: chatGroupLabel(id),
-      items: visible.filter((c) => !c.pinned && chatGroupId(c.updated_at) === id).sort(byDate),
+      items: saved.filter((c) => !c.pinned && chatGroupId(c.updated_at) === id).sort(byDate),
     })),
   ].filter((g) => g.items.length > 0)
   // thousands of chats: draw the first ones, and more when the end of the list comes near
@@ -344,6 +348,20 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                         }}
                         title={c.title}
                         pinned={!!c.pinned}
+                        onKeep={
+                          c.temporary
+                            ? async () => {
+                                setMenuFor(null)
+                                try {
+                                  await chats.keep(c.id)
+                                  toast(tr('chatTools.temporary.kept'))
+                                } catch (err) {
+                                  toast(tr('chatTools.temporary.keepFailed', { error: errorText(err) }), 'error')
+                                }
+                                focusChat(c.id)
+                              }
+                            : undefined
+                        }
                         onPin={async () => {
                           setMenuFor(null)
                           try {
@@ -377,6 +395,12 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
               {tr('shell.sidebar.more')}
             </button>
           )}
+          {chats.chatsLoaded && (
+            <button type="button" className="nav-item deleted-chats" onClick={() => setTrashOpen(true)}>
+              <ArchiveRestore width={16} height={16} strokeWidth={1.75} aria-hidden />
+              <span>{tr('chatTools.deleted.open')}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -393,9 +417,17 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
           if (moving) chats.setProjekt(moving, pid)
         }}
       />
+      <DeletedChats
+        open={trashOpen}
+        onClose={() => setTrashOpen(false)}
+        onRestored={(id) => {
+          setTrashOpen(false)
+          void chats.reloadChats().then(() => onSelectChat(id))
+        }}
+      />
       <ConfirmDialog
         open={!!deleting}
-        title={tr('shell.sidebar.deleteTitle')}
+        title={deletingChat?.temporary ? tr('chatTools.temporary.deleteTitle') : tr('shell.sidebar.deleteTitle')}
         confirmLabel={tr('common.action.delete')}
         danger
         busy={busy}
@@ -409,7 +441,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
           const next = neighbour(deleting)
           try {
             await chats.remove(deleting)
-            toast(tr('shell.sidebar.deleted'))
+            if (deletingChat?.temporary) toast(tr('chatTools.temporary.deleted'))
+            else toast(tr('shell.sidebar.deleted'), 'neutral', { label: tr('shell.sidebar.showDeleted'), onClick: () => setTrashOpen(true) })
             focusChat(next)
           } catch (err) {
             focusChat(deleting)
@@ -420,7 +453,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
           }
         }}
       >
-        {tr('shell.sidebar.deleteBody', { title: deletingChat?.title || tr('shell.word.newChat') })}
+        {tr(deletingChat?.temporary ? 'chatTools.temporary.deleteBody' : 'shell.sidebar.deleteBody', { title: deletingChat?.title || tr('shell.word.newChat') })}
       </ConfirmDialog>
     </>
   )
@@ -505,6 +538,7 @@ function ChatMenu({
   onToggle,
   title,
   pinned,
+  onKeep,
   onPin,
   onRename,
   onProject,
@@ -516,6 +550,8 @@ function ChatMenu({
   onToggle: (open: boolean) => void
   title: string
   pinned: boolean
+  /** A temporary chat: it can be kept, and is neither pinned nor moved before. */
+  onKeep?: () => void
   onPin: () => void
   onRename: () => void
   onProject: () => void
@@ -632,20 +668,28 @@ function ChatMenu({
             transformOrigin: place.left === undefined ? undefined : place.up ? 'bottom left' : 'top left',
           }}
         >
-          <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onPin}>
-            {pinned ? (
-              <PinOff width={15} height={15} strokeWidth={1.75} aria-hidden />
-            ) : (
-              <Pin width={15} height={15} strokeWidth={1.75} aria-hidden />
-            )}{' '}
-            {pinned ? tr('shell.sidebar.unpin') : tr('shell.sidebar.pin')}
-          </button>
+          {onKeep ? (
+            <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onKeep}>
+              <Save width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('chatTools.temporary.keep')}
+            </button>
+          ) : (
+            <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onPin}>
+              {pinned ? (
+                <PinOff width={15} height={15} strokeWidth={1.75} aria-hidden />
+              ) : (
+                <Pin width={15} height={15} strokeWidth={1.75} aria-hidden />
+              )}{' '}
+              {pinned ? tr('shell.sidebar.unpin') : tr('shell.sidebar.pin')}
+            </button>
+          )}
           <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onRename}>
             <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('common.action.rename')}
           </button>
-          <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onProject}>
-            <FolderInput width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('shell.sidebar.toProject')}
-          </button>
+          {!onKeep && (
+            <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onProject}>
+              <FolderInput width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('shell.sidebar.toProject')}
+            </button>
+          )}
           <button type="button" role="menuitem" tabIndex={-1} className="menu__item menu__item--danger" onClick={onDelete}>
             <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden /> {tr('shell.sidebar.delete')}
           </button>

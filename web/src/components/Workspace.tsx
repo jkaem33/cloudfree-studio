@@ -22,6 +22,7 @@ import { toolBlocked } from '../lib/policy'
 import { formatJson } from '../lib/jsonFormat'
 import { WorkResults, type Card } from './WorkResults'
 import { CompareTexts } from './CompareTexts'
+import { LearnArea } from './LearnArea'
 import { CodeArea } from './CodeArea'
 import { FileField } from './FileField'
 import { DiffView } from './DiffView'
@@ -74,7 +75,7 @@ export function Workspace() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
-  const tabs = ['overview','workflowTab','soundTab','visualTab','timeline','textTab'] as const
+  const tabs = ['overview','workflowTab','soundTab','visualTab','timeline','textTab','learnTab'] as const
   type Tab = typeof tabs[number]
   const [tab,setTab] = useState<Tab>('overview')
   type Dock='leftDock'|'rightDock'|'stackDock'
@@ -584,7 +585,7 @@ export function Workspace() {
         }
         // Option+digit types characters in a field: [ on a German keyboard, quotation marks
         const typing = (event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')
-        if (!busy && !typing && event.altKey && /^Digit[1-6]$/.test(event.code)) {
+        if (!busy && !typing && event.altKey && /^Digit[1-7]$/.test(event.code)) {
           event.preventDefault(); visit(tabs[Number(event.code.at(-1))-1])
         }
       }}>
@@ -615,7 +616,7 @@ export function Workspace() {
           const sections={
             overview:['helpSteps','helpHub','layoutHelp'],workflowTab:['flowHelp','teamHint','agentHint','automationHint'],
             soundTab:['arrangeHint','songHelp','tickHelp','hybrid','lyricHelp'],visualTab:['helpLayers','paintHint','guidedHint','mlxFilm','wanClips','lipHelp','srHelp','temporalHint','restoreHint'],
-            timeline:['timelineHelp','keyHelp'],textTab:['compareHint','codeHint']
+            timeline:['timelineHelp','keyHelp'],textTab:['compareHint','codeHint'],learnTab:['learnHelp']
           } as const
           const text=sections[key].map(id=>t(`models.workspace.${id}`))
           if(![t(`models.workspace.${key}`),...text].join(' ').toLowerCase().includes(help.trim().toLowerCase()))return null
@@ -665,6 +666,11 @@ export function Workspace() {
             explain={text=>void perform(signal=>{setResults([]);return runSteps(signal,text,[t('work.texts.explainPrompt')],picked)},true)}/></Crash>
           <Crash tool={t('work.code.title')}><CodeArea busy={busy} blocked={noSteps} model={picked?.id} perform={perform} progress={setProgress}/></Crash>
         </>}
+      </div>
+      <div hidden={tab!=='learnTab'}>
+        {toolsReady && <Crash tool={t('models.workspace.learnTab')}><LearnArea busy={busy} blocked={noSteps} model={picked?.id} read={readText}
+          fail={e=>setError(errorText(e))} perform={perform} progress={setProgress}
+          toSound={text=>{setSource(text);visit('soundTab')}}/></Crash>}
       </div>
       {tab==='overview' && <section className="workspace-areas" aria-labelledby="workspace-areas">
         <h3 id="workspace-areas">{t('work.area.more')}</h3>

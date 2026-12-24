@@ -180,6 +180,11 @@ i18n.register({
         "en": "Passages from your folders (excerpts, found for this question):",
         "de": "Fundstellen aus deinen Ordnern (Auszüge, für diese Frage gefunden):",
     },
+    "wissen.prompt.chats": {
+        "en": "Passages from earlier chats of the user (excerpts, found for this question; “User” and “Assistant” say who wrote it):",
+        "de": "Fundstellen aus früheren Chats des Nutzers (Auszüge, für diese Frage gefunden; „Nutzer“ und „Assistent“ sagen, wer es schrieb):",
+    },
+    "wissen.prompt.chat": {"en": "Chat “{title}”, {date}", "de": "Chat „{title}“, {date}"},
     "wissen.prompt.tail": {
         "en": "Use the passages only if they fit the question, and then cite the source in square brackets "
               "as [W1], [W2] … If the answer is not in them, say so. Do not invent sources.",
@@ -889,17 +894,27 @@ def where(item: dict[str, Any]) -> str:
 
 
 def render_passages(passages: list[dict[str, Any]]) -> str:
-    """Passages for Qwen, before the question (UI language). Empty if there are none."""
+    """Passages for Qwen, before the question (UI language): from the folders, then from earlier
+    chats (`chat_id`, chat_search.recall). Empty if there are none."""
     rows: list[str] = []
+    chats: list[str] = []
     for p in passages:
         if not isinstance(p, dict) or not p.get("text"):
+            continue
+        if p.get("chat_id"):
+            label = msg("wissen.prompt.chat", title=str(p.get("name") or ""), date=str(p.get("date") or "")[:10])
+            chats.append(f"[W{p.get('n')}] {label}\n{str(p['text'])[:PASSAGE_MAX_CHARS]}")
             continue
         label = str(p.get("rel") or p.get("name") or msg("wissen.prompt.file"))
         at = where(p)
         rows.append(f"[W{p.get('n')}] {label}{', ' + at if at else ''}\n{str(p['text'])[:PASSAGE_MAX_CHARS]}")
-    if not rows:
+    if not rows and not chats:
         return ""
-    return "\n\n".join([msg("wissen.prompt.head"), *rows, msg("wissen.prompt.tail")])
+    return "\n\n".join([
+        *([msg("wissen.prompt.head"), *rows] if rows else []),
+        *([msg("wissen.prompt.chats"), *chats] if chats else []),
+        msg("wissen.prompt.tail"),
+    ])
 
 
 # ---- Index ------------------------------------------------------------------------------------

@@ -119,11 +119,12 @@ class ChatImageStore:
         write_json(self.root / f"{image_id}.json", meta, mode=0o600)
         return meta
 
-    def take(self, ids: list[str], newly: list[str] | None = None) -> list[dict[str, Any]]:
+    def take(self, ids: list[str], newly: list[str] | None = None, temporary: bool = False) -> list[dict[str, Any]]:
         """For a message: images in this order, marked as sent. 409 if one is missing.
 
         `newly` collects the ids that only now count as sent (for `unsend`, in case the
-        message is not created after all).
+        message is not created after all). `temporary`: for a temporary chat; such images are
+        deleted with it, and at the latest at the next start.
         """
         out: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -140,6 +141,8 @@ class ChatImageStore:
         for meta in out:
             if not meta.get("sent"):
                 meta["sent"] = True
+                if temporary:
+                    meta["temporary"] = True
                 write_json(self.root / f"{meta['id']}.json", meta, mode=0o600)
                 if newly is not None:
                     newly.append(meta["id"])
@@ -153,9 +156,30 @@ class ChatImageStore:
             if meta is None or not meta.get("sent"):
                 continue
             meta["sent"] = False
+            meta.pop("temporary", None)  # the next message may belong to a saved chat
             write_json(self.root / f"{image_id}.json", meta, mode=0o600)
             n += 1
         return n
+
+    def keep(self, ids: Collection[str]) -> None:
+        """The temporary chat with these images is a saved one now."""
+        for image_id in ids:
+            meta = self.get(image_id)
+            if meta is not None and meta.pop("temporary", None):
+                write_json(self.root / f"{image_id}.json", meta, mode=0o600)
+
+    def forget(self, ids: Collection[str]) -> int:
+        """Their chat was deleted for good, and no other chat shows them."""
+        return sum(self._delete(i) for i in ids if ID_RE.match(i))
+
+    def drop_temporary(self, in_use: Collection[str] = ()) -> int:
+        """At start: images of temporary chats that ended with the last run.
+
+        `in_use`: images that saved or deleted chats show. They stay, whatever their mark says:
+        a chat can be kept at any moment of a send."""
+        ids = {p.stem for p in self.root.glob("cb-*.json") if (read_json(p) or {}).get("temporary")}
+        self.keep(ids & set(in_use))
+        return self.forget(ids - set(in_use))
 
     def discard(self, image_id: str) -> bool:
         """Attached but not sent: remove again. Sent images stay."""

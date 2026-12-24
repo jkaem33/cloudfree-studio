@@ -227,6 +227,10 @@ export interface KnowledgePassage {
   zeile?: number | null
   text: string
   score: number
+  /** From an earlier chat instead of a file: that chat, the message, and its date. */
+  chat_id?: string
+  message_id?: string | null
+  date?: string | null
 }
 
 export interface KnowledgeFolder {
@@ -382,6 +386,25 @@ export interface ChatSummary {
   pinned?: boolean
   /** Project the chat belongs to (its context goes to Qwen). */
   projekt_id?: string | null
+  /** Only in the server's memory: gone when Studio ends, unless the person keeps it. */
+  temporary?: boolean
+}
+/** A deleted chat; `key` names it in the trash. */
+export interface DeletedChat extends ChatSummary {
+  key: string
+  deleted_at: string | null
+  message_count: number
+  /** false: the file is damaged, it can only be deleted for good. */
+  readable: boolean
+}
+/** A saved instruction the chat model fetches by itself when a question calls for it. */
+export interface Skill {
+  id: string
+  name: string
+  /** One sentence: when it applies. The model decides by it. */
+  when: string
+  text: string
+  enabled: boolean
 }
 
 /** A PDF, TXT or Markdown file attached to an own message (only its extracted text is kept). */
@@ -504,7 +527,7 @@ export interface ChatMessage {
   interrupted?: boolean
   /** Own message, the last one: why no answer came to it. */
   answer_error?: string
-  /** Own message: when it was last edited ("bearbeitet"). */
+  /** Own message: when it was last edited ("bearbeitet"). Answer: when the person changed it as a document. */
   edited_at?: string | null
   /** Own message: Denken and answer style it was sent with. */
   thinking_requested?: boolean
@@ -517,6 +540,12 @@ export interface ChatMessage {
   wissen?: KnowledgePassage[]
   /** Why there are no passages (no folders, not indexed yet, no memory …). */
   wissen_hinweis?: string | null
+  /** `wissen` also (or only) has passages from earlier chats. */
+  wissen_chats?: boolean
+  /** Own message: skill chosen by hand for it. */
+  skill?: { id: string; name: string } | null
+  /** Answer: skills the model fetched for it. */
+  skills?: { id: string; name: string }[]
   /** Folders that question searched (missing with `wissen`: all of them). */
   knowledge_folders?: string[]
   /** Answer: images Qwen ordered with the tool "bild_erzeugen" (job cards in the chat). */

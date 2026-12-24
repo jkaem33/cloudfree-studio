@@ -1,4 +1,4 @@
-import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
+import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, ChatMessage, DeletedChat, Skill, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
 import { LANG_HEADER, getLang, t } from '../i18n'
 
 /** Server answered with an error status. `detail` is the server's text, in the UI language it was sent (X-Cloudfree-Lang). */
@@ -115,8 +115,27 @@ export const api = {
   /** "Discard" for an edit that broke off. */
   discardEdit: (id: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ interrupted_edit: null }) }),
-  createChat: (personaId?: string | null, projektId?: string | null) =>
-    json<Chat>('/api/chats', body({ ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}) })),
+  createChat: (personaId?: string | null, projektId?: string | null, temporary = false) =>
+    json<Chat>('/api/chats', body({
+      ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}), ...(temporary ? { temporary } : {}),
+    })),
+  /** "Keep this chat": a temporary chat is saved from now on. */
+  keepChat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}/behalten`, { method: 'POST' }),
+  /** "Edit as document": the person's version of an answer; answers the chat. */
+  editAnswer: (id: string, message: string, content: string) =>
+    json<Chat>(`/api/chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}`, { method: 'PATCH', body: JSON.stringify({ content }) }),
+  deletedChats: async () => (await json<{ chats: DeletedChat[] }>('/api/chats/papierkorb')).chats,
+  /** A deleted chat to read; it stays deleted. */
+  deletedChat: (key: string) => json<{ key: string; title: string; deleted_at: string | null; messages: ChatMessage[] }>(`/api/chats/papierkorb/${encodeURIComponent(key)}`),
+  restoreChat: (key: string) => json<Chat>(`/api/chats/papierkorb/${encodeURIComponent(key)}/wiederherstellen`, { method: 'POST' }),
+  /** For good. */
+  purgeChat: (key: string) => json<unknown>(`/api/chats/papierkorb/${encodeURIComponent(key)}`, { method: 'DELETE' }),
+  purgeAllChats: () => json<{ deleted: number }>('/api/chats/papierkorb', { method: 'DELETE' }),
+  skills: async () => (await json<{ skills: Skill[] }>('/api/skills')).skills,
+  createSkill: (s: Omit<Skill, 'id'>) => json<Skill>('/api/skills', body(s)),
+  updateSkill: (id: string, s: Partial<Omit<Skill, 'id'>>) =>
+    json<Skill>(`/api/skills/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(s) }),
+  deleteSkill: (id: string) => json<unknown>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Persona for this chat; null = Standard. */
   setChatPersona: (id: string, personaId: string | null) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ persona_id: personaId }) }),

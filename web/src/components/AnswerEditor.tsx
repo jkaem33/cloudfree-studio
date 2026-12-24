@@ -1,0 +1,254 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { Undo2, X } from 'lucide-react'
+import { errorText } from '../state/studio'
+import { passageAt, passageFits, passageFrom, passageRequest } from '../lib/passage'
+import { runStep } from '../lib/step'
+import { useUnsaved } from '../lib/unsaved'
+import { useT } from '../i18n'
+import { DiffView } from './DiffView'
+import { Markdown } from './Markdown'
+import { ErrorNote, IconButton, Segmented, Spinner, useToast, useToastHost } from './ui'
+import './chats.css'
+
+const QUICK = ['shorter', 'simpler', 'formal', 'correct'] as const
+
+/** An answer as a document: edit it by hand, or mark a passage and have only that one changed. */
+export function AnswerEditor({ answer, onSave, onClose }: {
+  /** The answer as saved; null: closed. */
+  answer: string | null
+  onSave: (text: string) => Promise<void>
+  onClose: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const open = answer !== null
+  useEffect(() => {
+    const d = ref.current
+    if (open && d && !d.open) d.showModal()
+    if (!open && d?.open) d.close()
+  }, [open])
+  useToastHost(ref, open)
+  const titleId = useId()
+  const close = useRef<() => void>(onClose)
+  return (
+    <dialog
+      ref={ref}
+      className="confirm bt-dialog answer-editor"
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        if (e.target !== ref.current) return
+        e.preventDefault()
+        close.current()
+      }}
+      onKeyDown={(e) => e.key === 'Escape' && e.stopPropagation()}
+    >
+      {open && <Editor answer={answer} onSave={onSave} onClose={onClose} titleId={titleId} requestClose={close} />}
+    </dialog>
+  )
+}
+
+function Editor({ answer, onSave, onClose, titleId, requestClose }: {
+  answer: string
+  onSave: (text: string) => Promise<void>
+  onClose: () => void
+  titleId: string
+  requestClose: React.RefObject<() => void>
+}) {
+  const t = useT()
+  const toast = useToast()
+  const id = useId()
+  const area = useRef<HTMLTextAreaElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  const [text, setText] = useState(answer)
+  const [view, setView] = useState<'text' | 'preview'>('text')
+  /** Marked passage; [n, n]: none, then the whole text is meant. */
+  const [marked, setMarked] = useState<[number, number]>([0, 0])
+  const [wish, setWish] = useState('')
+  const [working, setWorking] = useState<AbortController | null>(null)
+  /** What the model suggests for one passage. Nothing changes until it is taken over. */
+  const [offer, setOffer] = useState<{ start: number; end: number; text: string } | null>(null)
+  const [past, setPast] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const dirty = text !== answer
+  const locked = !!working || !!offer || saving
+  useUnsaved(dirty)
+  useEffect(() => () => working?.abort(), [working])
+
+  requestClose.current = () => {
+    if (asking) setAsking(false)
+    else if (working) working.abort()
+    else if (dirty) setAsking(true)
+    else onClose()
+  }
+
+  const [start, end] = passageAt(text, ...marked)
+  const some = !!text.slice(...marked).trim() && text.slice(start, end) !== text.trim()
+  const passage = text.slice(start, end)
+
+  const change = async (instruction: string) => {
+    if (!instruction.trim() || locked || !passage) return
+    if (!passageFits(passage.length)) {
+      setError(t('chatTools.editor.tooLong'))
+      return
+    }
+    const control = new AbortController()
+    setWorking(control)
+    setError(null)
+    try {
+      const result = await runStep({ instruction: t('chatTools.editor.prompt', { wish: instruction.trim() }), text: passageRequest(text, start, end) }, control.signal)
+      const next = passageFrom(result.text, passage)
+      if (result.truncated) setError(t('chatTools.editor.cut'))
+      else if (!next) setError(t('chatTools.editor.empty'))
+      else setOffer({ start, end, text: next })
+    } catch (err) {
+      if (!control.signal.aborted) setError(errorText(err))
+    } finally {
+      setWorking(null)
+    }
+  }
+
+  const select = (from: number, to: number) => {
+    setMarked([from, to])
+    requestAnimationFrame(() => {
+      area.current?.focus()
+      area.current?.setSelectionRange(from, to)
+    })
+  }
+  const take = () => {
+    if (!offer) return
+    setPast((all) => [...all, text].slice(-50))
+    setText(text.slice(0, offer.start) + offer.text + text.slice(offer.end))
+    setOffer(null)
+    setWish('')
+    select(offer.start, offer.start + offer.text.length)
+  }
+  const discard = () => {
+    setOffer(null)
+    requestAnimationFrame(() => field.current?.focus())
+  }
+  const undo = () => {
+    setText(past.at(-1)!)
+    setPast(past.slice(0, -1))
+    select(0, 0)
+  }
+  const save = async () => {
+    setSaving(true)
+    setError(null)
+    try {
+      await onSave(text)
+      toast(t('chatTools.editor.saved'))
+      onClose()
+    } catch (err) {
+      setError(errorText(err))
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="bt">
+      <header className="bt__head">
+        <h2 id={titleId} className="confirm__title">{t('chatTools.editor.title')}</h2>
+        <IconButton label={t('common.action.close')} size="sm" onClick={() => requestClose.current()}>
+          <X width={16} height={16} aria-hidden />
+        </IconButton>
+      </header>
+      {asking && (
+        <div className="cs-discard" role="group" aria-labelledby={`${id}-ask`}>
+          <p id={`${id}-ask`} className="cs-discard__text">{t('chat.settings.unsaved')}</p>
+          <button type="button" className="btn btn--ghost btn--sm" autoFocus onClick={() => setAsking(false)}>{t('chat.settings.keepEditing')}</button>
+          <button type="button" className="btn btn--danger btn--sm" onClick={onClose}>{t('chat.settings.discard')}</button>
+        </div>
+      )}
+      {!offer && <div className="answer-editor__bar">
+        <Segmented
+          options={[{ value: 'text', label: t('chatTools.editor.text') }, { value: 'preview', label: t('chat.md.preview') }]}
+          value={view}
+          onChange={setView}
+          label={t('chatTools.editor.view')}
+          name={`${id}-view`}
+          size="sm"
+        />
+        {past.length > 0 && (
+          <button type="button" className="btn btn--ghost btn--sm" disabled={locked} onClick={undo}>
+            <Undo2 width={14} height={14} strokeWidth={1.75} aria-hidden />
+            {t('chatTools.editor.undo')}
+          </button>
+        )}
+      </div>}
+      <div className="bt__body answer-editor__body">
+        {offer ? (
+          <DiffView before={text.slice(offer.start, offer.end)} after={offer.text} label={t('chatTools.editor.offer')} />
+        ) : view === 'preview' ? (
+          <Markdown text={text} />
+        ) : (
+          <textarea
+            ref={area}
+            className="input answer-editor__text"
+            aria-label={t('chatTools.editor.title')}
+            value={text}
+            readOnly={locked}
+            onChange={(e) => setText(e.target.value)}
+            onSelect={(e) => !locked && setMarked([e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
+          />
+        )}
+      </div>
+      {error && <div className="answer-editor__error"><ErrorNote>{error}</ErrorNote></div>}
+      {offer ? (
+        <footer className="bt__foot dc-foot">
+          <button type="button" className="btn btn--ghost btn--sm" onClick={discard}>{t('chatTools.editor.discard')}</button>
+          <button type="button" className="btn btn--primary btn--sm" autoFocus onClick={take}>{t('chatTools.editor.take')}</button>
+        </footer>
+      ) : (
+        <>
+          <form
+            className="answer-editor__ask"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void change(wish)
+            }}
+          >
+            <label htmlFor={`${id}-wish`} className="answer-editor__scope">
+              <strong>{some ? t('chatTools.editor.onlyPassage') : t('chatTools.editor.whole')}</strong>
+              <span>{some ? `“${passage.replace(/\s+/g, ' ').slice(0, 90)}${passage.length > 90 ? '…' : ''}”` : t('chatTools.editor.howTo')}</span>
+            </label>
+            <div className="answer-editor__row">
+              <input
+                id={`${id}-wish`}
+                ref={field}
+                className="input"
+                value={wish}
+                maxLength={2000}
+                placeholder={t('chatTools.editor.placeholder')}
+                disabled={saving}
+                onChange={(e) => setWish(e.target.value)}
+              />
+              {working ? (
+                <button type="button" className="btn btn--secondary" onClick={() => working.abort()}>
+                  <Spinner size={14} /> {t('chatTools.editor.stop')}
+                </button>
+              ) : (
+                <button type="submit" className="btn btn--secondary" disabled={!wish.trim() || saving}>{t('chatTools.editor.change')}</button>
+              )}
+            </div>
+            <div className="answer-editor__quick">
+              {QUICK.map((q) => (
+                <button key={q} type="button" className="chip" disabled={locked} onClick={() => void change(t(`chatTools.editor.quick.${q}`))}>
+                  {t(`chatTools.editor.quick.${q}`)}
+                </button>
+              ))}
+            </div>
+            <span className="sr-only" role="status">{working ? t('chatTools.editor.working') : ''}</span>
+          </form>
+          <footer className="bt__foot dc-foot">
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => requestClose.current()}>{t('common.action.cancel')}</button>
+            <button type="button" className="btn btn--primary btn--sm" disabled={!dirty || locked || !text.trim()} onClick={() => void save()}>
+              {saving && <Spinner size={13} />}
+              {t('common.action.save')}
+            </button>
+          </footer>
+        </>
+      )}
+    </div>
+  )
+}

@@ -30,7 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import enterprise
 from .assistant import Assistant, AssistantError
 from .operations import ENGINE_CHECK_LOCK, Betrieb, KeepAwake, folder_size
-from .chat_images import MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, ChatImageError, ChatImageStore, message_image_ids
+from .chat_images import MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, ChatImageError, ChatImageStore
 from .chat_images import public as public_chat_image
 from .dictation import (
     DIKTAT_IDLE_SECONDS,
@@ -46,8 +46,8 @@ from .dictation import (
     whisper_folder,
 )
 from .chat_context import PROFILES, ChatContext, ContextError
-from .chats import ChatStore, last_message_id
-from .chat_search import QUERY_MAX, ChatSearch
+from .chats import ChatStore, chat_image_ids, last_message_id
+from .chat_search import QUERY_MAX, ChatSearch, asks_back
 from .documents import (
     EXTRACT_TIMEOUT,
     MAX_DOCS_PER_MESSAGE,
@@ -200,6 +200,20 @@ class ChatCreateIn(BaseModel):
     persona_id: str | None = Field(default=None, max_length=40)
     # Project (projects.py): context and style go to Qwen
     projekt_id: str | None = Field(default=None, max_length=20)
+    # never written to disk (ChatStore.temp)
+    temporary: bool = False
+
+
+class SkillIn(BaseModel):
+    # limits with their texts are in skills.py
+    name: str = Field(default="", max_length=1000)
+    when: str = Field(default="", max_length=2000)
+    text: str = Field(default="", max_length=100_000)
+    enabled: bool = True
+
+
+class AnswerIn(BaseModel):
+    content: str = Field(min_length=1, max_length=400_000)
 
 
 class ChatPatchIn(BaseModel):
@@ -225,6 +239,10 @@ class MessageIn(BaseModel):
     # Add passages from the shared folders (knowledge)
     wissen: bool = False
     folders: list[str] | None = Field(default=None, min_length=1, max_length=20)
+    # Look into earlier chats: always, never, or (None) when the question asks about them
+    chats: bool | None = None
+    # Skill chosen by hand for this message (id)
+    skill: str | None = Field(default=None, max_length=40)
 
 
 class RegenerateIn(BaseModel):
@@ -490,6 +508,7 @@ class Studio:
             system_file=settings.data_path("system_prompt"),
             personas_file=settings.data_path("personas"),
             notes_file=settings.data_path("notes"),
+            skills_file=settings.data_path("skills"),
             broken_dir=settings.broken_dir,
         )
         self.context.ensure_files()
@@ -655,7 +674,12 @@ class Studio:
         )
         # … and half-written vector files of the folder index
         self.wissen.index.clean_partial()
-        # Chat images: never sent ones after 24 h, sent ones without a chat (not in the trash either)
+        # Chat images: those of temporary chats of the last run, never sent ones after 24 h, sent ones
+        # without a chat (not in the trash either)
+        try:
+            self.chat_images.drop_temporary(self.chat_image_ids_in_use())
+        except OSError:
+            log.exception("Images of temporary chats could not be deleted")
         self.prune_chat_images()
         # Unfinished layers on pictures that are gone for good
         self.prune_layers()
@@ -758,24 +782,23 @@ class Studio:
         return layers.prune(self.settings, known.__contains__) if known else 0
 
     def chat_image_ids_in_use(self) -> set[str]:
-        """Ids of all chat images a chat shows (chats in the trash included)."""
+        """Ids of all chat images a chat shows (temporary chats and chats in the trash included)."""
         used: set[str] = set()
+        for chat in list(self.chats.temp.values()):
+            used |= chat_image_ids(chat)
         for folder in (self.settings.chats_dir, self.settings.chats_trash_dir):
             try:
                 files = list(folder.glob("*.json"))
             except OSError:
                 continue
             for path in files:
-                chat = read_json(path)
-                if not isinstance(chat, dict):
-                    continue
-                # messages of a running "Edit" or "Regenerate" wait in `replaced` and may come back
-                for part in (chat, chat.get("replaced")):
-                    messages = part.get("messages") if isinstance(part, dict) else None
-                    for message in messages if isinstance(messages, list) else []:
-                        if isinstance(message, dict):
-                            used.update(message_image_ids(message))
+                used |= chat_image_ids(read_json(path))
         return used
+
+    async def forget_chat_images(self, ids: set[str]) -> None:
+        """A chat is gone for good: its images too, unless another chat (a branch) shows them."""
+        if ids:
+            await asyncio.to_thread(lambda: self.chat_images.forget(ids - self.chat_image_ids_in_use()))
 
     def vorlagen_keep(self) -> set[str]:
         """Reference images that jobs or characters still need (compute on the event loop)."""
@@ -1109,6 +1132,34 @@ class Studio:
         if self.wissen.index.stats()["chunks"] == 0:
             return [], msg("app.knowledge.not_indexed")
         return [], msg("app.knowledge.nothing_found")
+
+    async def find_passages(
+        self, question: str, *, knowledge: bool, folders: list[str] | None, chats: bool | None, chat_id: str
+    ) -> tuple[list[dict[str, Any]] | None, str | None, bool]:
+        """Passages for a chat question: (hits, note, from earlier chats).
+
+        `chats`: True searches the earlier chats, False does not, None only when the question itself
+        asks about them (`asks_back`); then it stays silent if nothing is found. A temporary chat
+        looks back only when told to. Hits are None if nothing was asked for."""
+        current = self.chats.get(chat_id) or {}
+        asked = chats is True
+        if chats is None:
+            chats = not current.get("temporary") and asks_back(question)
+        found, note = await self.find_knowledge(question, folders) if knowledge else (None, None)
+        if not chats:
+            return found, note, False
+        try:
+            hits = await asyncio.to_thread(self.search.recall, question, exclude=chat_id)
+        except Exception:  # noqa: BLE001 - the question itself must not be lost
+            log.exception("Search in earlier chats failed")
+            hits = []
+        if not hits and not asked:
+            return found, note, False
+        # the best of each first: the last ones make way when the context is short
+        both = [dict(p, n=i + 1) for i, p in enumerate([*hits[:3], *(found or []), *hits[3:]])]
+        if not hits:
+            note = " ".join(n for n in (note, msg("app.chats.nothing_found")) if n)
+        return both, note, True
 
     def _answer_stats(self, kind: str, stats: dict[str, Any]) -> None:
         if kind == "chat":
@@ -2020,18 +2071,82 @@ def create_app(
 
     @app.get("/api/chats")
     async def list_chats():
-        return [{**c, "generating": studio.assistant.is_generating(c["id"])} for c in studio.chats.list()]
+        rows = [*studio.chats.temporary(), *studio.chats.list()]
+        return [{**c, "generating": studio.assistant.is_generating(c["id"])} for c in rows]
 
     @app.post("/api/chats", status_code=201)
     async def create_chat(body: ChatCreateIn | None = None):
         persona = check_persona(body.persona_id if body else None)
         projekt = studio.projekte.check_id(body.projekt_id if body else None)
-        return chat_view(studio.chats.create(body.title if body else None, persona_id=persona, projekt_id=projekt))
+        return chat_view(studio.chats.create(
+            body.title if body else None, persona_id=persona, projekt_id=projekt, temporary=bool(body and body.temporary)))
 
     @app.get("/api/chats/suche")
     async def search_chats(q: str = Query(default="", max_length=QUERY_MAX)):
         """Full text over titles, messages and attached documents of all chats."""
         return await asyncio.to_thread(studio.search.search, q)
+
+    # ---- Deleted chats (before the routes with {chat_id}) -------------------------
+    @app.get("/api/chats/papierkorb")
+    async def list_deleted_chats():
+        return {"chats": await asyncio.to_thread(studio.chats.trash_list)}
+
+    @app.delete("/api/chats/papierkorb")
+    async def empty_chat_trash():
+        """Delete all of them for good."""
+        count, images = await asyncio.to_thread(studio.chats.trash_purge)
+        await studio.forget_chat_images(images)
+        return {"deleted": count}
+
+    @app.get("/api/chats/papierkorb/{key}")
+    async def get_deleted_chat(key: str):
+        """A deleted chat to read; it stays deleted."""
+        chat = studio.chats.trash_get(key)
+        if chat is None:
+            raise HTTPException(404, msg("app.chat_trash_missing"))
+        return {"key": key, "title": chat.get("title"), "deleted_at": chat.get("deleted_at"),
+                "messages": [public_message(m) for m in chat.get("messages") or []]}
+
+    @app.post("/api/chats/papierkorb/{key}/wiederherstellen")
+    async def restore_deleted_chat(key: str):
+        chat = studio.chats.trash_restore(key)
+        if chat is None:
+            raise HTTPException(404, msg("app.chat_trash_missing"))
+        if chat.get("projekt_id") and studio.projekte.store.get(chat["projekt_id"]) is None:
+            chat = studio.chats.patch(chat["id"], {"projekt_id": None}) or chat
+        studio.publish_chat(chat["id"])
+        return chat_view(chat)
+
+    @app.delete("/api/chats/papierkorb/{key}", status_code=204)
+    async def purge_deleted_chat(key: str):
+        count, images = studio.chats.trash_purge(key)
+        if not count:
+            raise HTTPException(404, msg("app.chat_trash_missing"))
+        await studio.forget_chat_images(images)
+        return Response(status_code=204)
+
+    @app.post("/api/chats/{chat_id}/behalten")
+    async def keep_chat(chat_id: str):
+        """"Keep this chat": a temporary chat becomes a saved one."""
+        chat = studio.chats.keep(chat_id)
+        if chat is None:
+            raise HTTPException(409, msg("app.chat_not_temporary"))
+        await asyncio.to_thread(studio.chat_images.keep, chat_image_ids(chat))
+        studio.publish_chat(chat_id)
+        return chat_view(chat)
+
+    @app.patch("/api/chats/{chat_id}/messages/{message_id}")
+    async def edit_answer(chat_id: str, message_id: str, body: AnswerIn):
+        """"Edit as document": the person's version of an answer."""
+        studio.assistant.check_can_start(chat_id, as_shown=True)
+        content = body.content.strip()
+        if not content:
+            raise HTTPException(422, msg("app.message_empty"))
+        chat = studio.chats.set_answer(chat_id, message_id, content)
+        if chat is None:
+            raise HTTPException(404, msg("app.answer_missing"))
+        studio.publish_chat(chat_id)
+        return chat_view(chat)
 
     @app.get("/api/chats/{chat_id}")
     async def get_chat(chat_id: str):
@@ -2158,8 +2273,10 @@ def create_app(
     @app.delete("/api/chats/{chat_id}", status_code=204)
     async def delete_chat(chat_id: str):
         studio.assistant.stop_chat(chat_id)
+        images = chat_image_ids(studio.chats.temp.get(chat_id))
         if not studio.chats.delete(chat_id):
             raise HTTPException(404, msg("app.chat_not_found"))
+        await studio.forget_chat_images(images)
         studio.bus.publish("chat", {"id": chat_id, "deleted": True})
         return Response(status_code=204)
 
@@ -2170,10 +2287,14 @@ def create_app(
             raise HTTPException(409, msg("app.no_vision_send"))
         # First check whether an answer may start here at all (409 busy, 404 chat):
         # otherwise the knowledge search loads the embedding model for nothing
-        studio.assistant.check_can_start(chat_id)
+        chat = studio.assistant.check_can_start(chat_id)
+        skill = studio.context.skills.get(body.skill) if body.skill else None
+        if body.skill and skill is None:
+            raise HTTPException(404, msg("skills.missing"))
         docs = studio.documents.take(body.documents) if body.documents else []
         newly_sent: list[str] = []
-        images = await asyncio.to_thread(studio.chat_images.take, body.images, newly_sent) if body.images else []
+        images = await asyncio.to_thread(
+            studio.chat_images.take, body.images, newly_sent, bool(chat.get("temporary"))) if body.images else []
         try:
             if not content:
                 if images and not docs:
@@ -2182,7 +2303,8 @@ def create_app(
                     raise HTTPException(422, msg("app.message_empty"))
                 else:
                     content = msg("app.default_question.doc" if len(docs) == 1 else "app.default_question.docs")
-            found, note = await studio.find_knowledge(content, body.folders) if body.wissen else (None, None)
+            found, note, from_chats = await studio.find_passages(
+                content, knowledge=body.wissen, folders=body.folders, chats=body.chats, chat_id=chat_id)
             run = studio.assistant.start_chat(
                 chat_id,
                 content,
@@ -2191,7 +2313,10 @@ def create_app(
                 documents=docs or None,
                 images=images or None,
                 wissen=found,
-                knowledge_folders=body.folders,
+                knowledge_folders=body.folders if body.wissen else None,
+                from_chats=from_chats,
+                asked={"folders": body.wissen, "chats": body.chats},
+                skill=skill,
                 wissen_hinweis=note,
             )
         except BaseException:
@@ -2335,12 +2460,15 @@ def create_app(
             raise HTTPException(404, msg("app.message_missing"))
         chat = studio.assistant.check_can_start(chat_id, last_seen=body.last_message_id)
         old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
-        found = note = None
-        if old is not None and ("wissen" in old or "wissen_hinweis" in old) and old.get("content") != content:
-            # The question is new: search passages for it again
-            found, note = await studio.find_knowledge(content, old.get("knowledge_folders"))
+        passages = None
+        if old is not None and old.get("role") == "user" and old.get("content") != content:
+            # The question is new: search again, exactly where the person had asked to
+            asked = old.get("asked") or {"folders": bool(old.get("wissen") is not None or old.get("wissen_hinweis"))}
+            passages = await studio.find_passages(
+                content, knowledge=bool(asked.get("folders")), folders=old.get("knowledge_folders"),
+                chats=asked.get("chats"), chat_id=chat_id)
         run = studio.assistant.start_edit(
-            chat_id, message_id, content, body.thinking, body.profile, wissen=found, wissen_hinweis=note,
+            chat_id, message_id, content, body.thinking, body.profile, passages=passages,
             last_seen=body.last_message_id,
         )
         return chat_stream(run)
@@ -2422,6 +2550,27 @@ def create_app(
     async def delete_persona(persona_id: str):
         if not studio.context.personas.delete(persona_id):
             raise HTTPException(404, msg("app.persona_missing"))
+        return Response(status_code=204)
+
+    @app.get("/api/skills")
+    async def list_skills():
+        return {"skills": studio.context.skills.list()}
+
+    @app.post("/api/skills", status_code=201)
+    async def create_skill(body: SkillIn):
+        return studio.context.skills.create(body.model_dump())
+
+    @app.patch("/api/skills/{skill_id}")
+    async def patch_skill(skill_id: str, body: SkillIn):
+        skill = studio.context.skills.update(skill_id, body.model_dump(exclude_unset=True))
+        if skill is None:
+            raise HTTPException(404, msg("skills.missing"))
+        return skill
+
+    @app.delete("/api/skills/{skill_id}", status_code=204)
+    async def delete_skill(skill_id: str):
+        if not studio.context.skills.delete(skill_id):
+            raise HTTPException(404, msg("skills.missing"))
         return Response(status_code=204)
 
     @app.get("/api/notizen")

@@ -1,5 +1,5 @@
 /** The areas of the workspace that have a picture on its start page. */
-export type Area = 'workflowTab' | 'soundTab' | 'visualTab' | 'timeline' | 'textTab'
+export type Area = 'workflowTab' | 'soundTab' | 'visualTab' | 'timeline' | 'textTab' | 'learnTab'
 
 /**
  * Small drawings of what an area is for. Neutral on purpose: green points and orange marks work in
@@ -23,6 +23,10 @@ const ART: Record<Area, React.ReactNode> = {
     <rect x="10" y="12" width="40" height="14" rx="4" className="is-strong" /><rect x="54" y="12" width="26" height="14" rx="4" />
     <rect x="22" y="32" width="50" height="14" rx="4" /><rect x="76" y="32" width="32" height="14" rx="4" />
     <path d="M62 5v46" className="is-ink" /><path d="M58 4h8l-4 5z" className="is-ink" />
+  </>,
+  learnTab: <>
+    <rect x="26" y="8" width="58" height="34" rx="5" /><rect x="34" y="14" width="58" height="36" rx="5" className="is-strong" />
+    <path d="M43 25h24M43 33h16" /><path d="M72 37l5 5 9-11" className="is-ink" />
   </>,
   textTab: <>
     <rect x="12" y="7" width="44" height="42" rx="5" /><rect x="64" y="7" width="44" height="42" rx="5" className="is-strong" />

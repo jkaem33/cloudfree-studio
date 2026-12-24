@@ -1,0 +1,228 @@
+/* Charts and diagrams in answers. Colors --chart-1 to 6 (tokens.css) are in the order that stays apart for color-blind readers. */
+.md-draw {
+  padding: var(--s-4);
+  overflow-x: auto;
+  background: var(--bg);
+}
+.md-draw:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.md-draw--wait {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+.chart {
+  margin: 0;
+}
+.chart__title {
+  margin-bottom: var(--s-3);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+.chart__unit {
+  margin: 0 0 var(--s-1);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.md .chart__legend,
+.md .chart__parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.md .chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--s-4);
+  margin-bottom: var(--s-3);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.md .chart__legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.chart__key {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  forced-color-adjust: none;
+}
+.chart__key--line {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+.chart__plot {
+  position: relative;
+  border-radius: var(--r-xs);
+}
+.chart__plot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.chart__plot svg {
+  display: block;
+  max-width: 100%;
+  touch-action: pan-y;
+  forced-color-adjust: none;
+}
+.chart__grid,
+.chart__zero {
+  stroke: var(--line);
+}
+.chart__zero,
+.chart__cross {
+  stroke: var(--line-control);
+}
+.chart__tick {
+  font-size: 12px;
+  fill: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.chart__tip {
+  position: absolute;
+  z-index: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-width: 260px;
+  width: max-content;
+  pointer-events: none;
+}
+.chart__tip-label {
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.chart__tip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chart__tip-row strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chart__pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-6);
+}
+.chart__pie svg {
+  flex: none;
+  forced-color-adjust: none;
+}
+/* the gap between two parts is the ground showing through */
+.chart__slice {
+  stroke: var(--bg);
+  stroke-width: 2.5;
+}
+.md .chart__parts {
+  flex: 1 1 220px;
+  font-size: var(--fs-sm);
+}
+.md .chart__parts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: var(--r-xs);
+}
+.md .chart__parts li.is-active {
+  background: var(--bg-muted);
+}
+.chart__part {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chart__value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.chart__share {
+  min-width: 6ch;
+  text-align: right;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.md .chart-table caption {
+  padding-bottom: var(--s-2);
+  text-align: left;
+  font-weight: 600;
+}
+.md .chart-table :is(td, thead th) {
+  text-align: right;
+}
+.md .chart-table tbody th {
+  font-weight: 400;
+}
+
+.dia {
+  display: block;
+  height: auto;
+  margin: 0 auto;
+}
+.dia__node > * {
+  fill: var(--bg-inset);
+  stroke: var(--line-control);
+  stroke-width: 1.25;
+}
+.dia__text,
+.dia__title {
+  font-size: 13px;
+  fill: var(--ink);
+}
+.dia__title,
+.dia__word {
+  font-weight: 600;
+}
+/* a line may run behind a text: the ground around the letters keeps it readable */
+.dia__text--edge {
+  fill: var(--ink-2);
+  stroke: var(--bg);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.dia__line {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+.dia__line--dotted {
+  stroke-dasharray: 5 4;
+}
+.dia__line--thick {
+  stroke-width: 3;
+}
+.dia__head {
+  fill: var(--ink-3);
+}
+.dia__life {
+  stroke: var(--line-strong);
+}
+.dia__frame {
+  fill: none;
+  stroke: var(--line-strong);
+}
+.dia__note {
+  fill: var(--accent-soft);
+  stroke: none;
+}

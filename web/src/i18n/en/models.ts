@@ -221,7 +221,7 @@ export const models = {
 
     layouts: "Layouts and keyboard",
     layoutName: "Layout name",
-    layoutHelp: "Save the active section, column widths and expert mode. Press Alt or ⌥ and keys 1 to 6 to switch sections, except while you type in a field. Esc cancels the current task or closes the window.",
+    layoutHelp: "Save the active section, column widths and expert mode. Press Alt or ⌥ and keys 1 to 7 to switch sections, except while you type in a field. Esc cancels the current task or closes the window.",
     batch: "Process files individually",
     batchHelp: "Select up to ten text files totaling 500 KB with up to 100,000 characters each. Studio processes them locally on selection. Review each preview and save a copy.",
     fileFormat: "File format",
@@ -271,6 +271,8 @@ export const models = {
     workflowTab: "Workflows",
     timeline: "Timeline",
     textTab: "Texts and code",
+    learnTab: "Learn",
+    learnHelp: "Studio makes a quiz, flash cards or a summary from your own text. Wrong answers and cards you did not know come back. Everything you made stays in the list below. The model can be wrong: check what matters in your text.",
     compareHint: "Compare two texts, documents or versions. Added, removed and changed lines carry a sign and a word. The buttons go from one difference to the next.",
     codeHint: "The code area keeps several files open, with line numbers and colors. The model only proposes changes. Each file changes after you accept it, and only Save file writes it to the disk.",
     split: "Column width",

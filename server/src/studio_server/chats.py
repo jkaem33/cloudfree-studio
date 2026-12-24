@@ -14,6 +14,13 @@ server puts them back (`put_back`). If that cannot be written either (full disk)
 waiting there until the next request for this chat (`Assistant.restore`). What an unfinished
 "Edit" had (new question, start of the answer) stays in the chat as `interrupted_edit`.
 
+A **temporary** chat (`temporary: true`) is never written to disk: it lives in `ChatStore.temp`
+until it is deleted, kept (`keep`) or the server ends. `list()`, search, export and backup see
+only files, so they never contain one.
+
+Deleted chats wait in the trash folder until the person brings them back (`trash_restore`) or
+deletes them for good (`trash_purge`). `deleted_at` is written into the file on the way there.
+
 The default title ("New chat") is stored in the language of the moment, but an untouched
 default title is shown in the current UI language (`display_title`).
 """
@@ -32,7 +39,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import i18n
-from .storage import now_iso, unique_target, write_json
+from .chat_images import message_image_ids
+from .storage import now_iso, read_json, unique_target, write_json
 
 log = logging.getLogger("studio.chats")
 
@@ -47,6 +55,8 @@ TITLE_MAX = 120
 PREVIEW_MAX = 120
 VERSIONS_MAX = 10  # previous answers kept per question
 ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
+# file in the trash: the chat id, "-2" and so on if the same chat was deleted before
+TRASH_KEY_RE = re.compile(r"^[a-f0-9]{16,32}(-[0-9]{1,4})?$")
 
 
 def default_title(lang: str | None = None) -> str:
@@ -96,6 +106,18 @@ def has_foreign_text(chat: dict[str, Any]) -> bool:
     return bool(chat.get("foreign", "summary_of" in chat))
 
 
+def chat_image_ids(chat: Any) -> set[str]:
+    """Ids of the images a chat shows. Messages of a running "Edit" or "Regenerate" wait in
+    `replaced` and may come back, so theirs count too."""
+    used: set[str] = set()
+    for part in (chat, chat.get("replaced")) if isinstance(chat, dict) else ():
+        messages = part.get("messages") if isinstance(part, dict) else None
+        for message in messages if isinstance(messages, list) else []:
+            if isinstance(message, dict):
+                used.update(message_image_ids(message))
+    return used
+
+
 def _valid_chat(data: Any, chat_id: str | None = None) -> bool:
     if not isinstance(data, dict) or not ID_RE.match(str(data.get("id", ""))):
         return False
@@ -114,6 +136,22 @@ def _valid_chat(data: Any, chat_id: str | None = None) -> bool:
     return True
 
 
+def _row(chat: dict[str, Any]) -> dict[str, Any]:
+    """Row of a chat for the lists (sidebar, trash)."""
+    messages = chat.get("messages") or []
+    last = (messages[-1].get("content") or "") if messages and isinstance(messages[-1], dict) else ""
+    return {
+        "id": chat["id"],
+        "title": display_title(chat.get("title")),
+        "created_at": chat.get("created_at"),
+        "updated_at": chat.get("updated_at"),
+        "preview": preview(last),
+        "message_count": len(messages),
+        "pinned": bool(chat.get("pinned")),
+        "projekt_id": chat.get("projekt_id") if isinstance(chat.get("projekt_id"), str) else None,
+    }
+
+
 class ChatStore:
     def __init__(self, chats_dir: Path, trash_dir: Path, defekt_dir: Path | None = None) -> None:
         self.dir = chats_dir
@@ -124,6 +162,8 @@ class ChatStore:
         self._broken_keys: dict[str, tuple[int, int]] = {}
         # file name -> (file state, row of `list()`); a chat is read again only when its file changed
         self._rows: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
+        # temporary chats, only here: id -> chat
+        self.temp: dict[str, dict[str, Any]] = {}
         # brings waiting image cards up to date when a chat is read (big_ideas_api.py)
         self.refresh: Callable[[dict[str, Any]], None] | None = None
 
@@ -193,6 +233,9 @@ class ChatStore:
         return self.dir / f"{chat_id}.json"
 
     def _write(self, chat: dict[str, Any]) -> None:
+        if chat.get("temporary"):
+            self.temp[chat["id"]] = copy.deepcopy(chat)
+            return
         path = self._path(chat["id"])
         assert path is not None
         write_json(path, chat)
@@ -206,6 +249,7 @@ class ChatStore:
         summary: str | None = None,
         summary_of: dict[str, Any] | None = None,
         foreign: bool = False,
+        temporary: bool = False,
     ) -> dict[str, Any]:
         now = now_iso()
         title = " ".join((title or "").split())[:TITLE_MAX]
@@ -217,6 +261,8 @@ class ChatStore:
             "updated_at": now,
             "messages": [],
         }
+        if temporary:
+            chat["temporary"] = True
         if persona_id:
             chat["persona_id"] = persona_id
         if projekt_id:
@@ -302,7 +348,7 @@ class ChatStore:
             if message.get("id") != message_id:
                 continue
             now = now_iso()
-            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign") if key in source}
+            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "temporary") if key in source}
             branch.update(id=secrets.token_hex(16), title=("⑂ " + source["title"])[:TITLE_MAX],
                           auto_title=False, created_at=now, updated_at=now,
                           messages=source["messages"][:index + 1])
@@ -314,7 +360,12 @@ class ChatStore:
         path = self._path(chat_id)
         if path is None:
             return None
-        chat = self._read(path, chat_id)
+        if chat_id in self.temp:
+            chat = copy.deepcopy(self.temp[chat_id])
+            if chat.get("auto_title", True):
+                chat["title"] = display_title(chat.get("title"))
+        else:
+            chat = self._read(path, chat_id)
         if chat is not None and self.refresh is not None:
             self.refresh(chat)
         return chat
@@ -340,18 +391,7 @@ class ChatStore:
             chat = self._read(path)
             if chat is None:
                 continue
-            messages = chat.get("messages") or []
-            last = (messages[-1].get("content") or "") if messages and isinstance(messages[-1], dict) else ""
-            row = {
-                "id": chat["id"],
-                "title": display_title(chat.get("title")),
-                "created_at": chat.get("created_at"),
-                "updated_at": chat.get("updated_at"),
-                "preview": preview(last),
-                "message_count": len(messages),
-                "pinned": bool(chat.get("pinned")),
-                "projekt_id": chat.get("projekt_id") if isinstance(chat.get("projekt_id"), str) else None,
-            }
+            row = _row(chat)
             self._rows[path.name] = (state, row)
             out.append(dict(row))
         for name in list(self._rows):
@@ -362,6 +402,21 @@ class ChatStore:
                 self._forget_broken(name)
         out.sort(key=lambda c: c.get("updated_at") or "", reverse=True)
         return out
+
+    def temporary(self) -> list[dict[str, Any]]:
+        """Rows of the temporary chats, newest first."""
+        rows = [{**_row(chat), "temporary": True} for chat in self.temp.values()]
+        return sorted(rows, key=lambda c: c.get("updated_at") or "", reverse=True)
+
+    def keep(self, chat_id: str) -> dict[str, Any] | None:
+        """"Keep this chat": a temporary chat becomes a saved one. None if it is not temporary."""
+        chat = copy.deepcopy(self.temp.get(chat_id))
+        if chat is None:
+            return None
+        chat.pop("temporary", None)
+        self._write(chat)  # a full disk raises here: the chat then stays temporary
+        self.temp.pop(chat_id, None)
+        return chat
 
     def rename(self, chat_id: str, title: str) -> dict[str, Any] | None:
         chat = self.get(chat_id)
@@ -403,6 +458,31 @@ class ChatStore:
                 self._write(chat)
                 return msg
         return None
+
+    def set_answer(self, chat_id: str, message_id: str, content: str) -> dict[str, Any] | None:
+        """"Edit as document": the person changed an answer. The text before stays with the question
+        as a previous answer. None if there is no such answer."""
+        chat = self.get(chat_id)
+        if chat is None:
+            return None
+        msgs = chat["messages"]
+        at = next((i for i, m in enumerate(msgs) if m.get("id") == message_id), None)
+        if at is None or msgs[at].get("role") != "assistant":
+            return None
+        answer = msgs[at]
+        old = answer.get("content") or ""
+        if old == content:
+            return chat
+        if old and at and msgs[at - 1].get("role") == "user":
+            question = msgs[at - 1]
+            versions = question.get("answer_versions") or []
+            if old not in versions:
+                question["answer_versions"] = [*versions, old][-VERSIONS_MAX:]
+        answer["content"] = content
+        answer["edited_at"] = now_iso()
+        chat["updated_at"] = answer["edited_at"]
+        self._write(chat)
+        return chat
 
     def answer_failed(self, chat_id: str, error: str) -> None:
         """No answer came to the last own message. `answer_error` counts only while it is the last one."""
@@ -542,13 +622,7 @@ class ChatStore:
             chat = self._read(path)
             if chat is None:
                 continue
-            changed = self._put_back(chat)
-            for msg in chat.get("messages") or []:
-                if isinstance(msg, dict) and msg.get("partial"):
-                    msg.pop("partial", None)
-                    msg["interrupted"] = True
-                    changed = True
-            if changed:
+            if self._settle(chat):
                 try:
                     self._write(chat)
                     fixed += 1
@@ -556,10 +630,89 @@ class ChatStore:
                     log.exception("Chat %s: could not mark the interrupted answer", path.name)
         return fixed
 
+    def _settle(self, chat: dict[str, Any]) -> bool:
+        """Nobody writes on in this chat any more: end what was unfinished. True if it changed."""
+        changed = self._put_back(chat)
+        for msg in chat.get("messages") or []:
+            if isinstance(msg, dict) and msg.get("partial"):
+                msg.pop("partial", None)
+                msg["interrupted"] = True
+                changed = True
+        return changed
+
     def delete(self, chat_id: str) -> bool:
+        """Into the trash; a temporary chat is gone for good."""
+        if self.temp.pop(chat_id, None) is not None:
+            return True
         path = self._path(chat_id)
         if path is None or not path.exists():
             return False
         self.trash.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(path), str(unique_target(self.trash, path.name)))
+        target = unique_target(self.trash, path.name)
+        shutil.move(str(path), str(target))
+        chat = self._trash_read(target)
+        if chat is not None:
+            try:
+                write_json(target, {**chat, "deleted_at": now_iso()})
+            except OSError:  # full disk: it is in the trash, only without the date
+                log.exception("Chat %s: could not note when it was deleted", path.name)
         return True
+
+    # ---- Trash ------------------------------------------------------------
+    def _trash_read(self, path: Path) -> dict[str, Any] | None:
+        try:
+            chat = read_json(path)
+        except UnicodeDecodeError:
+            return None
+        return chat if _valid_chat(chat) else None
+
+    def _trash_path(self, key: str) -> Path | None:
+        path = self.trash / f"{key}.json"
+        return path if TRASH_KEY_RE.match(key or "") and path.is_file() else None
+
+    def trash_list(self) -> list[dict[str, Any]]:
+        """Deleted chats, the last deleted first. `readable` is false for a damaged file: it can
+        only be deleted for good."""
+        rows = []
+        for path in self.trash.glob("*.json"):
+            if not TRASH_KEY_RE.match(path.stem):
+                continue
+            chat = self._trash_read(path)
+            row = _row(chat) if chat is not None else {"id": path.stem, "title": path.name, "updated_at": None, "message_count": 0}
+            rows.append({**row, "key": path.stem, "readable": chat is not None, "deleted_at": (chat or {}).get("deleted_at")})
+        rows.sort(key=lambda r: str(r["deleted_at"] or r["updated_at"] or ""), reverse=True)
+        return rows
+
+    def trash_get(self, key: str) -> dict[str, Any] | None:
+        path = self._trash_path(key)
+        return self._trash_read(path) if path is not None else None
+
+    def trash_restore(self, key: str) -> dict[str, Any] | None:
+        """Bring a deleted chat back. None if it is not there or cannot be read."""
+        path = self._trash_path(key)
+        chat = self._trash_read(path) if path is not None else None
+        if path is None or chat is None:
+            return None
+        chat.pop("deleted_at", None)
+        self._settle(chat)
+        target = self._path(chat["id"])
+        if target is None or target.exists() or chat["id"] in self.temp:
+            chat["id"] = secrets.token_hex(16)
+        self._write(chat)
+        path.unlink(missing_ok=True)
+        return chat
+
+    def trash_purge(self, key: str | None = None) -> tuple[int, set[str]]:
+        """Delete for good: one chat, or all of them. Returns how many, and the ids of their images."""
+        if key is None:
+            paths = [p for p in self.trash.glob("*.json") if TRASH_KEY_RE.match(p.stem)]
+        else:
+            one = self._trash_path(key)
+            paths = [one] if one is not None else []
+        count, images = 0, set()
+        for path in paths:
+            chat = self._trash_read(path)
+            path.unlink(missing_ok=True)
+            count += 1
+            images |= chat_image_ids(chat)
+        return count, images

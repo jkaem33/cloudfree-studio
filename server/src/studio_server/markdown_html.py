@@ -24,6 +24,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from . import charts
+
 log = logging.getLogger("studio.markdown_html")
 
 # Nesting depth for block quotes and lists (deeper levels render as plain text)
@@ -224,6 +226,10 @@ class _Blocks:
                 break
             body.append(line[indent:] if line[:indent].strip() == "" else line.lstrip())
             j += 1
+        table = charts.table_html("\n".join(body)) if _lang_name(lang).lower() == "chart" else None
+        if table:
+            self.out.append(table)
+            return j
         name = _lang_name(lang)
         cls = f' class="language-{esc(name)}"' if name else ""
         self.out.append(f"<pre><code{cls}>{esc(chr(10).join(body))}</code></pre>")

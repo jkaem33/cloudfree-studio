@@ -4,6 +4,24 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.3.0] – 2026-12-25
+
+### Added
+- **Deleted chats:** the end of the chat list opens what you deleted. Read a chat, restore it, or delete it for good together with its images. Before, that was possible only by hand in the data folder.
+- **Temporary chat:** never written to the disk, gone when you delete it or quit Studio. "Keep this chat" saves it after all.
+- **Charts and diagrams in answers:** bars, lines, areas and pies from the numbers of the answer, flowcharts and sequences from Mermaid code. Each has its table and its code. Exports contain the numbers as a table.
+- **Edit an answer as a document:** mark a passage and have only that one rewritten. You see the difference before anything changes, and the version before stays.
+- **Earlier chats as knowledge:** ask "What had we decided about …?", and Studio gives the model fitting passages from your other chats, with a link to each. It needs no extra model.
+- **Skills:** saved instructions that the chat model fetches by itself when a question calls for one, or that you choose with "/". They are part of the backup.
+- **Learn:** a new area of the workspace makes a quiz, flash cards or a summary to listen to from your own documents.
+
+### Changed
+- The workspace has seven areas, Alt+1 to Alt+7.
+
+### Fixed
+- **Windows:** installing an engine no longer fails when the virus scanner is still reading the new program. Studio waits up to 15 seconds for it.
+- Comparing two texts in a narrow window: the new line stands under the old one instead of being cut off at the edge.
+
 ## [3.2.0] – 2026-12-24
 
 ### Added
@@ -247,7 +265,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.1...v3.2.0
 [3.0.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v2.2.0...v3.0.0

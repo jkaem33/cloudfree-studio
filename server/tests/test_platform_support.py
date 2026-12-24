@@ -855,3 +855,31 @@ def test_knowledge_and_diagnostics_paths_use_slashes_for_windows_paths():
     home = W(r"C:\Users\x\Studio")
     assert _home_relative(home, W(r"C:\Users\x\Studio\daten\logs\studio.log")) == "daten/logs/studio.log"
     assert _home_relative(home, None) is None
+
+
+@pytest.mark.parametrize("system", ["windows", "darwin"])
+def test_a_folder_that_is_being_scanned_is_renamed_a_moment_later(tmp_path, monkeypatch, system):
+    """Windows refuses to rename a folder while the virus scanner reads the program in it."""
+    folder = tmp_path / "build"
+    folder.mkdir()
+    real, tries = os.replace, []
+
+    def refused_twice(src, dst):
+        tries.append(src)
+        if len(tries) < 3:
+            raise PermissionError(5, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(ps, "IS_WINDOWS", system == "windows")
+    monkeypatch.setattr(ps.os, "replace", refused_twice)
+    if system == "windows":
+        ps.rename(folder, tmp_path / "final")
+        assert (tmp_path / "final").is_dir() and len(tries) == 3
+        monkeypatch.setattr(ps, "RENAME_PATIENCE", 0.0)  # it does not try forever
+        tries.clear()
+        with pytest.raises(PermissionError):
+            ps.rename(tmp_path / "final", folder)
+    else:
+        with pytest.raises(PermissionError):
+            ps.rename(folder, tmp_path / "final")
+        assert len(tries) == 1

@@ -1,0 +1,176 @@
+/* Deleted chats, temporary chats */
+/* as high as its list */
+.cs-dialog.dc-dialog {
+  height: fit-content;
+  max-height: min(720px, calc(100dvh - 48px));
+}
+.dc-dialog .cs-intro + .cs-list:not(:empty) {
+  margin-top: var(--s-3);
+}
+.dc-dialog .cs-list:empty {
+  display: none;
+}
+.dc-dialog .cs-row {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.dc-dialog .cs-row__main {
+  flex: 1 1 220px;
+}
+.dc-dialog .cs-row__text {
+  display: block;
+  overflow: visible;
+}
+.dc-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dc-open {
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.dc-foot {
+  justify-content: flex-end;
+}
+.dc-message + .dc-message {
+  margin-top: var(--s-5);
+}
+.dc-message__who {
+  margin: 0 0 var(--s-1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.dc-message__own {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.temporary-note {
+  flex-wrap: wrap;
+}
+@media (max-width: 560px) {
+  /* the text wraps beside its icon, not below it */
+  .temporary-note {
+    display: block;
+  }
+  .temporary-note svg {
+    margin-inline-end: 6px;
+    vertical-align: -2px;
+  }
+}
+.temporary-switch.is-on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.deleted-chats {
+  margin-top: var(--s-3);
+  color: var(--ink-3);
+}
+
+/* Skills */
+.skill-chosen,
+.skills-used {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.skill-chosen {
+  color: var(--ink-2);
+}
+.skills-used {
+  margin-bottom: var(--s-2);
+  overflow-wrap: anywhere;
+}
+.skill-chosen svg,
+.skills-used svg {
+  flex: none;
+}
+.skill-when {
+  min-height: 0;
+}
+.skill-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-4);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+/* An answer as a document */
+.answer-editor {
+  width: min(860px, calc(100vw - 32px));
+  height: min(860px, calc(100dvh - 48px));
+  max-height: none;
+}
+.answer-editor .bt {
+  height: 100%;
+}
+.answer-editor__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 34px;
+  padding: var(--s-3) var(--s-6) var(--s-2);
+}
+.answer-editor__body {
+  display: flex;
+  flex-direction: column;
+}
+.answer-editor__body > .md {
+  flex: none;
+}
+.answer-editor__text {
+  flex: 1;
+  min-height: 160px;
+  height: auto;
+  padding: var(--s-3) var(--s-4);
+  resize: none;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+}
+.answer-editor__error {
+  padding: 0 var(--s-6) var(--s-3);
+}
+.answer-editor__ask {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-6) var(--s-4);
+  border-top: 1px solid var(--line);
+}
+.answer-editor__scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.answer-editor__scope strong {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.answer-editor__row {
+  display: flex;
+  gap: var(--s-2);
+}
+.answer-editor__row .input {
+  flex: 1;
+  min-width: 0;
+}
+.answer-editor__quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}

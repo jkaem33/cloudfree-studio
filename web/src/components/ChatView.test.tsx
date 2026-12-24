@@ -782,3 +782,106 @@ describe('commands behind the slash', () => {
     expect(field().value).toBe('/')
   })
 })
+
+describe('an answer as a document', () => {
+  const area = () => host.querySelector<HTMLTextAreaElement>('.answer-editor__text')!
+  const text = () => host.querySelector('.answer-editor')!.textContent
+  const select = (from: number, to: number) => act(() => {
+    area().focus()
+    area().setSelectionRange(from, to)
+    area().dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }))
+  })
+  const chip = async (name: string) => {
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('.answer-editor button')].find((b) => b.textContent === name)!.click())
+    await settle()
+  }
+  beforeEach(async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    HTMLDialogElement.prototype.close = function () { this.open = false }
+    chat = CHAT([Q('q1', 'First'), A('a1', 'The quick fox. The slow snail.')])
+    await open()
+    await click('Edit as a document')
+  })
+
+  it('has only the marked passage changed, and only after it was taken over', async () => {
+    on('POST', /workspace\/step$/, () => json({ text: '<passage>lazy snail</passage>', truncated: false }))
+    expect(text()).toContain('Whole text.')
+    select(20, 28) // "low snai"
+    expect(text()).toContain('Only this passage:“slow snail”')
+    await chip('Shorter')
+    const [step] = sent(/workspace\/step$/)
+    expect(step.body!.text).toBe('The quick fox. The <passage>slow snail</passage>.')
+    expect(step.body!.instruction).toContain('Shorter')
+    expect(host.querySelector('.answer-editor .diff')!.textContent).toContain('lazy')
+    await chip('Discard')
+    expect(area().value).toBe('The quick fox. The slow snail.')
+    select(19, 29)
+    await chip('Simpler')
+    await chip('Use this change')
+    expect(area().value).toBe('The quick fox. The lazy snail.')
+    await chip('Undo the change')
+    expect(area().value).toBe('The quick fox. The slow snail.')
+  })
+
+  it('changes nothing when the passage broke off, was empty or failed', async () => {
+    for (const [reply, say] of [
+      [() => json({ text: 'lazy', truncated: true }), 'stopped in the middle'],
+      [() => json({ text: '  ', truncated: false }), 'gave no text'],
+      [() => json({ detail: 'The model is busy.' }, 409), 'The model is busy.'],
+    ] as [() => Response, string][]) {
+      on('POST', /workspace\/step$/, reply)
+      await chip('Shorter')
+      expect(text()).toContain(say)
+      expect(area().value).toBe('The quick fox. The slow snail.')
+    }
+  })
+
+  it('saves what was written by hand, and asks before it is thrown away', async () => {
+    type(area(), 'Mine')
+    expect(anyUnsaved()).toBe(true)
+    await chip('Cancel')
+    expect(area().value).toBe('Mine')
+    await chip('Keep editing')
+    on('PATCH', /messages\/a1$/, (call) => {
+      chat = CHAT([Q('q1', 'First'), A('a1', String(call.body!.content), { edited_at: '2026-12-25T10:00:00Z' })])
+      return json(chat)
+    })
+    await chip('Save')
+    expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ path: '/api/chats/c1/messages/a1', body: { content: 'Mine' } })
+    expect(host.querySelector('.answer-editor__text')).toBeNull()
+    expect(host.textContent).toMatch(/Mine.*edited/s)
+    expect(anyUnsaved()).toBe(false)
+  })
+
+  it('stays open with its text when saving fails', async () => {
+    type(area(), 'Mine')
+    on('PATCH', /messages\/a1$/, () => json({ detail: 'The disk is full.' }, 507))
+    await chip('Save')
+    expect(text()).toContain('The disk is full.')
+    expect(area().value).toBe('Mine')
+  })
+})
+
+describe('a temporary chat', () => {
+  it('is made as one, writes its unsent text nowhere, and can be kept', async () => {
+    on('POST', /^\/api\/chats$/, () => json({ id: 'c9', title: '', temporary: true, updated_at: '2026-12-25T08:00:00Z', messages: [] }))
+    on('GET', /^\/api\/chats\/c9$/, () => json({ id: 'c9', title: 'Secret', temporary: true, updated_at: '2026-12-25T08:00:00Z', messages: [Q('q1', 'Secret'), A('a1', 'Fine')] }))
+    on('POST', /c9\/messages$/, () => sse(['start', { user_message_id: 'q1' }], ['token', { text: 'Fine' }], ['done', { message_id: 'a1' }]))
+    on('POST', /c9\/behalten$/, () => json({ id: 'c9', title: 'Secret', messages: [] }))
+    await open()
+    act(() => api().newChat())
+    await settle()
+    await click('Temporary chat')
+    type(field(), 'Secret')
+    expect(JSON.stringify({ ...localStorage })).not.toContain('Secret')
+    await click('Send')
+    expect(sent(/^\/api\/chats$/)[0].body).toMatchObject({ temporary: true })
+    type(field(), 'More of the Secret')
+    expect(JSON.stringify({ ...localStorage })).not.toContain('Secret')
+    await click('Keep this chat')
+    expect(sent(/c9\/behalten$/)).toHaveLength(1)
+    expect(field().value).toBe('More of the Secret')
+    expect(JSON.stringify({ ...localStorage })).toContain('More of the Secret')
+    expect(button('Keep this chat')).toBeUndefined()
+  })
+})

@@ -1,0 +1,118 @@
+/** Quiz, flash cards and a summary from the person's own text: what the model is asked for and how its answer is read. */
+import { STEP_CHARS } from './step'
+
+export interface Question {
+  question: string
+  /** Mixed when it was made; `right` is the place of the right one. */
+  options: string[]
+  right: number
+  why: string
+}
+export interface Card {
+  front: string
+  back: string
+}
+export type LearnKind = 'quiz' | 'cards' | 'summary'
+export interface LearnSet {
+  id: string
+  /** Shown in the list and used to join two browsers' lists (persist.ts). */
+  name: string
+  kind: LearnKind
+  date: string
+  questions?: Question[]
+  cards?: Card[]
+  summary?: string
+}
+
+export const LEARN_KEY = 'studio.learn.v1'
+const SETS_MAX = 40
+/** Room for the instruction. */
+export const LEARN_CHARS = STEP_CHARS - 3000
+
+const text = (value: unknown, max = 1000) => (typeof value === 'string' || typeof value === 'number' ? String(value).trim().slice(0, max) : '')
+
+/**
+ * All complete JSON objects in an answer, inner ones before the one around them is given up. Models wrap the
+ * JSON in words or a code fence, name the list differently or stop in the middle: every whole entry counts.
+ */
+function* objects(answer: string): Generator<Record<string, unknown>> {
+  for (let at = answer.indexOf('{'); at >= 0; ) {
+    let depth = 0, quoted = false, end = -1
+    for (let i = at; i < answer.length; i++) {
+      const c = answer[i]
+      if (quoted) {
+        if (c === '\\') i++
+        else if (c === '"') quoted = false
+      } else if (c === '"') quoted = true
+      else if (c === '{') depth++
+      else if (c === '}' && --depth === 0) {
+        end = i + 1
+        break
+      }
+    }
+    let next = at + 1
+    if (end > 0) {
+      try {
+        const value = JSON.parse(answer.slice(at, end)) as Record<string, unknown>
+        if (!Object.values(value).some((v) => Array.isArray(v) && v.some((x) => x && typeof x === 'object'))) {
+          yield value
+          next = end
+        }
+      } catch {
+        /* not JSON as a whole: look inside */
+      }
+    }
+    at = answer.indexOf('{', next)
+  }
+}
+
+export function readQuestions(answer: string, random: () => number = Math.random): Question[] {
+  const out: Question[] = []
+  for (const o of objects(answer)) {
+    const question = text(o.question), correct = text(o.correct, 300)
+    const wrong = [...new Set((Array.isArray(o.wrong) ? o.wrong : []).map((w) => text(w, 300)))].filter((w) => w && w.toLowerCase() !== correct.toLowerCase()).slice(0, 5)
+    if (!question || !correct || !wrong.length || out.some((q) => q.question === question)) continue
+    const right = Math.floor(random() * (wrong.length + 1))
+    out.push({ question, options: [...wrong.slice(0, right), correct, ...wrong.slice(right)], right, why: text(o.why) })
+  }
+  return out
+}
+
+export function readCards(answer: string): Card[] {
+  const out: Card[] = []
+  for (const o of objects(answer)) {
+    const front = text(o.front), back = text(o.back)
+    if (front && back && !out.some((c) => c.front === front)) out.push({ front, back })
+  }
+  return out
+}
+
+export function savedSets(): LearnSet[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(LEARN_KEY) || '[]') as LearnSet[]
+    return list.filter(
+      (s) => s && typeof s.id === 'string' && typeof s.name === 'string' &&
+        (s.kind === 'summary' ? typeof s.summary === 'string'
+          : s.kind === 'quiz' ? Array.isArray(s.questions) && s.questions.length > 0 && s.questions.every((q) => q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.every((o) => typeof o === 'string') && q.right in q.options)
+          : s.kind === 'cards' && Array.isArray(s.cards) && s.cards.length > 0 && s.cards.every((c) => c && typeof c.front === 'string' && typeof c.back === 'string')),
+    )
+  } catch {
+    return []
+  }
+}
+
+export const setsFull = (sets: LearnSet[]) => sets.length >= SETS_MAX
+export function storeSets(sets: LearnSet[]) {
+  localStorage.setItem(LEARN_KEY, JSON.stringify(sets))
+}
+
+/** A name no other set has: "Lease", "Lease (2)". */
+export function freeName(name: string, sets: LearnSet[]): string {
+  const base = name.replace(/\s+/g, ' ').trim().slice(0, 54)
+  let out = base
+  for (let n = 2; sets.some((s) => s.name === out); n++) out = `${base} (${n})`
+  return out
+}
+
+/** The first line with words names the material when no file did. */
+export const titleOf = (material: string) => (material.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? '').slice(0, 50)

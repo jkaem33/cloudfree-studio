@@ -773,7 +773,7 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
       col: 2,
       rows: [
         { keys: <K>F1</K>, text: t('look.keys.guide') },
-        { keys: <><K>{isMac ? '⌥' : 'Alt'}</K><K>1</K>–<K>6</K></>, text: t('look.keys.tabs') },
+        { keys: <><K>{isMac ? '⌥' : 'Alt'}</K><K>1</K>–<K>7</K></>, text: t('look.keys.tabs') },
         { keys: <><K>{MOD}</K><K>Z</K></>, text: t('look.keys.undo') },
         { keys: <><K>{MOD}</K><K>⇧</K><K>Z</K></>, text: t('look.keys.redo') },
         { keys: <><K>←</K><K>→</K><K>↑</K><K>↓</K></>, text: t('look.keys.move') },

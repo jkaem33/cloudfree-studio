@@ -44,7 +44,7 @@ log = logging.getLogger("studio.backup")
 # What version 1 (Studio 3.0 builds) saved; only these parts are touched when one is restored
 PARTS_V1 = ("chats", "documents", "chat_images", "templates", "characters", "storyboards", "projects",
             "system_prompt", "personas", "notes", "settings", "timing", "schedules")
-PARTS = (*PARTS_V1, "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state")
+PARTS = (*PARTS_V1, "skills", "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state")
 IMAGES = "images"  # the one part in the media folder
 EXCLUDED = {
     "chats_trash": "trash", "projects_trash": "trash",

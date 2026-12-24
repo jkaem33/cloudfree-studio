@@ -1078,6 +1078,24 @@ def _windows_trash(path: Path) -> Path | None:
     return target
 
 
+# A virus scanner reads a program right after it was written; until it is done, Windows refuses
+# to rename the folder the program is in ("Access is denied").
+RENAME_PATIENCE = 15.0
+
+
+def rename(src: Path, dst: Path) -> None:
+    """os.replace; on Windows tried again for up to RENAME_PATIENCE seconds on PermissionError."""
+    end = time.monotonic() + RENAME_PATIENCE
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if not IS_WINDOWS or time.monotonic() >= end:
+                raise
+            time.sleep(0.1)
+
+
 def move_to_trash(path: Path) -> Path | None:
     """Move a file or folder to the Trash (restorable). Never deletes.
 
@@ -1105,7 +1123,7 @@ def move_to_trash(path: Path) -> Path | None:
             encoding="utf-8",
         )
     try:
-        os.rename(path, target)
+        rename(path, target)
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
@@ -1113,7 +1131,7 @@ def move_to_trash(path: Path) -> Path | None:
         fallback = path.parent / ".trash"
         fallback.mkdir(exist_ok=True)
         target = _unique(fallback, path.name)
-        os.rename(path, target)
+        rename(path, target)
     log.info("Moved to the Trash: %s -> %s", path, target)
     return target
 

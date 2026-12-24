@@ -83,6 +83,7 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "system_prompt": ("grundanweisung.md", "system-prompt.md"),
     "personas": ("personas.json", "personas.json"),
     "notes": ("notizen.json", "notes.json"),
+    "skills": ("skills.json", "skills.json"),
     # Model manager: accepted licenses, active chat model, verified files, paused downloads
     "model_state": ("modelle.json", "models.json"),
     # Local OpenAI-compatible API (local_api.py): on/off and the token (0600)

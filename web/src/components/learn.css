@@ -1,0 +1,161 @@
+/* Workspace, "Learn": quiz, flash cards, summary */
+.learn__name {
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+.workspace .learn textarea {
+  font-family: inherit;
+}
+.learn__open {
+  scroll-margin: 96px 0 16px;
+  margin-block: 20px;
+  padding: 16px 20px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+}
+.learn__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.learn__head h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.workspace .learn__count,
+.workspace .learn__check {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.workspace .learn__check {
+  margin-top: 16px;
+}
+.workspace .learn__question,
+.workspace .learn__back {
+  margin: 8px 0 14px;
+  max-width: 62ch;
+  font-size: var(--fs-lg);
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.learn__question {
+  font-weight: 600;
+}
+.learn__options {
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+}
+.learn__option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px 8px 8px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+  color: var(--ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.learn__option[aria-disabled='true'] {
+  cursor: default;
+}
+.learn__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-xs);
+  background: var(--bg-muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.learn__verdict {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.learn__option.is-right {
+  border-color: var(--ok-ink);
+  background: var(--ok-soft);
+}
+.learn__option.is-right :is(.learn__mark, .learn__verdict) {
+  background: none;
+  color: var(--ok-ink);
+}
+.learn__option.is-wrong {
+  border-color: var(--err-ink);
+  background: var(--err-soft);
+}
+.learn__option.is-wrong :is(.learn__mark, .learn__verdict) {
+  background: none;
+  color: var(--err-ink);
+}
+.workspace .learn__why {
+  margin: 14px 0;
+  max-width: 62ch;
+  color: var(--ink-2);
+}
+.learn__card {
+  display: grid;
+  align-content: center;
+  min-height: 150px;
+  margin: 8px 0 14px;
+  padding: 16px 20px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+  max-width: 640px;
+}
+.workspace .learn__card p {
+  margin: 0;
+}
+.workspace .learn__card .learn__back {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-md);
+}
+.learn__sets {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.learn__sets li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.learn__sets li > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.learn__sets .link-btn {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.learn__sets span {
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+@media (hover: hover) and (pointer: fine) {
+  .learn__option:not([aria-disabled='true']):hover {
+    background: var(--bg-hover);
+  }
+}
+.workspace-main[data-tab='learnTab'] {
+  display: none;
+}

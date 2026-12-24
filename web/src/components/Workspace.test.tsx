@@ -487,7 +487,7 @@ it('keeps the overview to the text with its steps and names the other areas', as
     expect(visible('summary', tool), tool).toHaveLength(0)
   const entries = visible('.workspace-areas button')
   expect(entries.map(e => e.querySelector('strong')!.textContent))
-    .toEqual(all('.studio-tabs button').slice(1, 6).map(tab => tab.textContent))
+    .toEqual(all('.studio-tabs button').slice(1, 7).map(tab => tab.textContent))
   expect(entries.every(e => e.querySelector('span')!.textContent!.length > 20)).toBe(true)
   await click(entries[0])
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })

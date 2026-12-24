@@ -27,6 +27,7 @@ Namespaces, one file each, so several people can work in parallel:
 - `platform`: what runs on which computer (Windows/Linux in 2.0): reasons for features that are off,
   stable-diffusion.cpp, engine builds per graphics card (`src/lib/platform.ts`)
 - `look`: appearance, search on the settings page, the workspace in palette and shortcuts
+- `chatTools`: chat since 3.3 (deleted and temporary chats, earlier chats, skills, diagrams, an answer as a document)
 - `format`: texts built by `src/lib/format.ts` (presets, sizes, job progress)
 
 A new namespace: add `en/<ns>.ts` and `de/<ns>.ts` and list it in both `index.ts` files.

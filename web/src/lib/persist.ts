@@ -40,12 +40,13 @@ const FAVORITES = 'studio.favorites'
 const HISTORY = 'studio.promptHistory.v1'
 const FACTS = 'studio.facts.v1'
 const NOTES = 'studio.agentNotes'
+const LEARN = 'studio.learn.v1'
 const COMPOSITION = 'studio.composition.v1'
 
 /** What can be joined: lists of things with a name or of plain texts, the facts and the notes. */
-const LISTS = new Set([FLOWS, TOOLS, COLLECTIONS, LAYOUTS, PROMPTS, FAVORITES, HISTORY, FACTS, NOTES])
+const LISTS = new Set([FLOWS, TOOLS, COLLECTIONS, LAYOUTS, PROMPTS, FAVORITES, HISTORY, FACTS, NOTES, LEARN])
 /** The newest entry comes first, and the oldest ones fall out at the limit. */
-const NEWEST_FIRST = new Set([HISTORY, PROMPTS])
+const NEWEST_FIRST = new Set([HISTORY, PROMPTS, LEARN])
 /** ImageMode.tsx and Controls.tsx keep this many. */
 const HISTORY_LENGTH = 50
 
@@ -54,7 +55,7 @@ const HISTORY_LENGTH = 50
  * browser: the open chat, notifications, measured times, dismissed hints.
  */
 const MIRRORED = new Set([
-  FLOWS, GRAPH, TOOLS, COLLECTIONS, LAYOUTS, PROMPTS, FAVORITES, HISTORY, FACTS, NOTES, COMPOSITION,
+  FLOWS, GRAPH, TOOLS, COLLECTIONS, LAYOUTS, PROMPTS, FAVORITES, HISTORY, FACTS, NOTES, LEARN, COMPOSITION,
   'studio.flow.recovery.v1', 'studio.draft.v2', 'studio.imageProfile', 'studio.split', 'studio.expert',
   'studio.lang', 'studio.theme', 'studio.thinking.v1', 'studio.profile.v1', 'studio.wissen', 'studio.knowledge.folders', 'studio.projekt',
 ])

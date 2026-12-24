@@ -122,6 +122,19 @@ i18n.register({
         "en": "This message does not exist (anymore).",
         "de": "Diese Nachricht gibt es nicht (mehr).",
     },
+    "app.answer_missing": {"en": "This answer does not exist (anymore).", "de": "Diese Antwort gibt es nicht (mehr)."},
+    "app.chat_not_temporary": {
+        "en": "This chat is saved already, or it does not exist (anymore).",
+        "de": "Dieser Chat ist schon gespeichert, oder es gibt ihn nicht (mehr).",
+    },
+    "app.chat_trash_missing": {
+        "en": "This chat is no longer among the deleted ones.",
+        "de": "Dieser Chat ist nicht mehr bei den gelöschten.",
+    },
+    "app.chats.nothing_found": {
+        "en": "Nothing about this was found in your earlier chats.",
+        "de": "In deinen früheren Chats stand dazu nichts.",
+    },
     "app.no_running_answer": {
         "en": "No answer is being written in this chat right now.",
         "de": "In diesem Chat entsteht gerade keine Antwort.",

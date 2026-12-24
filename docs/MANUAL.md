@@ -24,8 +24,11 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 - **Another answer:** **Regenerate** below the last answer writes a new one. Up to ten earlier answers stay under **Previous answers**; **Use this answer** brings one back, but not while the current answer shows images.
 - **Change a question:** the pencil on your message. Everything after it is replaced. If the new answer breaks off, the old messages come back, and your changed question with the start of its answer waits above them to be used or discarded. A change you have started stays open when you look at another chat. To keep the old version, use **Branch from here** first: it copies the chat up to that message into a new one.
 - **Long chats:** the meter in the header shows how full the context is, for example "12k of 64k". Click it for speed and time. From 75 % on, Studio suggests **Summarize and continue in a new chat**. A full chat takes no more messages.
-- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. A deleted chat leaves a copy in the trash folder of your chats; you can bring it back only by hand.
+- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. **Deleted chats** at the end of the list shows what you deleted: read it, restore it, or delete it for good together with its images.
 - **Save and print:** ⋯ in the header offers Markdown, HTML, Word (.docx), Excel (.xlsx), copy, and print or PDF. The HTML file is one page without scripts.
+- **Temporary chat:** the dashed bubble at the top of a new chat starts one that is never written to the disk. It is gone when you delete it or quit Studio; **Keep this chat** saves it after all. It does not look into earlier chats by itself.
+- **Edit an answer as a document:** the pencil on the page under an answer opens it as text. Mark a passage and say what should change, and the chat model rewrites only that passage. You see the difference first and decide. The version before stays under the question.
+- **Charts and diagrams:** ask for a chart, or let the model decide. Studio draws bars, lines, areas and pies from the numbers of the answer, and flowcharts and sequences from Mermaid code. **Table** and **Code** show what is behind it. Check the numbers: they come from the model. Exports contain the table instead of the picture; other Mermaid diagrams stay code.
 - **Prompt library:** save a message you use often and insert it later.
 - **Titles:** with the helper model, Studio writes a short title after the first answer. It never replaces a title you chose.
 
@@ -42,12 +45,13 @@ Attach files with **+** › **Attach document** or drag them onto the chat. Type
 - A scanned PDF has no text. Read it first with **Text from image or PDF** in the [workspace](#texts-and-code).
 - Images need a chat model that understands them; the Models page marks these. Studio stores a copy of 1024 pixels without location data.
 
-### Personas, notes and the base instruction
+### Personas, notes, skills and the base instruction
 
-Open them with ⋯ › **Personas and notes …** or in Settings › Chat.
+Open them with ⋯ › **Personas, notes and skills …** or in Settings › Chat.
 
 - A **persona** has its own instruction, thinking and answer style. Each chat remembers its persona.
 - **Notes** go to the model with every answer. If you write "Remember that …", Studio asks before it saves the note.
+- A **skill** is a saved instruction for one kind of task, such as minutes of a meeting. The model sees only its name and when it applies, and fetches the instruction when your question calls for it; the answer then names the skill. Type `/` to choose one yourself. Up to 30 skills. How reliably a model fetches the right one depends on the model.
 - The **base instruction** comes before every chat. **Insert default** puts Studio's version in the field; nothing changes until you save.
 
 ### Dictation and reading aloud
@@ -70,6 +74,10 @@ Studio can look up answers in folders you choose.
 It reads PDF, Word, Excel, TXT and Markdown. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB). The settings show how many files were skipped or could not be read. **Try a question** shows what the model would get.
 
 Studio never changes your files and never downloads files that are only in iCloud. An answer uses at most six passages, so knowledge suits questions about details, not "summarize the whole folder". In the Enterprise mode, folders cannot be shared.
+
+### Earlier chats
+
+Ask "What had we decided about the invoices?", and Studio looks through your other chats and gives the model up to five fitting passages. **+** › **Earlier chats** turns this on for every question in the chat. The passages stand above your question; a click opens the chat they come from. It needs no extra model. It finds words, not meanings: name the subject the way you wrote it then. Deleted and temporary chats are not searched.
 
 ## Images
 
@@ -128,7 +136,7 @@ Keep the computer on power. A MacBook with a closed lid goes to sleep.
 
 ## Workspace
 
-**Workspace** in the sidebar opens six areas. Switch them with Alt+1 to Alt+6 (⌥ on a Mac). F1 opens a short guide.
+**Workspace** in the sidebar opens seven areas. Switch them with Alt+1 to Alt+7 (⌥ on a Mac). F1 opens a short guide.
 
 | Area | For |
 | --- | --- |
@@ -138,6 +146,7 @@ Keep the computer on power. A MacBook with a closed lid goes to sleep.
 | Image and video | compare settings, render with other models, change pictures and clips, image editor |
 | Timeline | cut a film |
 | Texts and code | compare texts, edit files with proposals from the model |
+| Learn | a quiz, flash cards or a spoken summary from your own documents |
 
 The text field keeps its text when you change the area, but its name says what the area does with it: **Text or code** in Overview and Workflows, **Text to read aloud, or a description of the music** in Audio and music, **Describe the image or clip** in Image and video. You can type or dictate there, or drop one or several files; Studio names each file it cannot take. The buttons above the field insert text files and turn recordings, pictures or PDFs into text; you see only those that fit the area.
 
@@ -156,6 +165,16 @@ If one tool of the workspace breaks, it says so and offers **Start again**. The 
 - **Compare two texts** shows added, removed and changed lines. It needs no model and takes up to 2 MB per text, also from a Word (.docx) or Excel (.xlsx) file. The model can explain the differences if you ask.
 - **Code** opens up to 12 files with up to 60,000 characters each. Describe a change; the model proposes a new version of a file, and you accept or reject it. **Undo the last accepted proposal** works until you type in the file yourself. Only **Save file** writes to the disk. Files have to be UTF-8 text; line ends stay as they were. Studio does not run code.
 - **Text from image or PDF** is a button in Overview and Workflows. It reads pictures and unlocked PDFs of up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6** from Models and works on the processor, so many scanned pages take a while. That model writes German umlauts, but no low opening quotation mark („), and it can mix up the lines of pages with several columns.
+
+### Learn
+
+Choose documents (PDF, Word, Excel, text) or paste a text of up to 97,000 characters, then choose what the chat model makes of it:
+
+- **Quiz:** up to ten questions with four answers each. After each answer you see the right one and the reason from the text. At the end you can practice the wrong ones again.
+- **Flash cards:** up to twenty. A card you did not know comes back later in the same round.
+- **Summary to listen to:** about 300 to 500 words. Listen with a voice of your system, or open the text in **Audio and music** to save it as an audio file.
+
+The chat model writes all of it and can be wrong, so compare with your material. Studio keeps up to 40 of these with your data; the documents are not kept.
 
 ## Workflows, schedules and the agent
 

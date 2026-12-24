@@ -55,7 +55,7 @@ export const chat = {
     copyFailed: 'Could not copy. Download the chat as Markdown instead.',
     print: 'Print or save as PDF …',
     summarize: 'Summarize and continue in a new chat',
-    settings: 'Personas and notes …',
+    settings: 'Personas, notes and skills …',
   },
   composer: {
     label: 'Message',
@@ -248,7 +248,7 @@ export const chat = {
   },
   /** Personas, notes and base instruction (dialog). */
   settings: {
-    title: 'Personas and notes',
+    title: 'Personas, notes and skills',
     tabs: 'Section',
     tabPersonas: 'Personas',
     tabNotes: 'Notes',

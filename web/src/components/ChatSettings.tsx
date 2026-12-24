@@ -5,9 +5,11 @@ import type { Note, Persona, SamplerProfile, SystemPrompt } from '../api/types'
 import { useUnsaved } from '../lib/unsaved'
 import { errorText } from '../state/studio'
 import { t as translate, useLang, useT, type MessageKey } from '../i18n'
+import { DeleteConfirm, useFocusAfterRender } from './settingsParts'
+import { SkillsPanel } from './Skills'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToastHost } from './ui'
 
-export type SettingsTab = 'personas' | 'notizen' | 'grundanweisung'
+export type SettingsTab = 'personas' | 'notizen' | 'skills' | 'grundanweisung'
 
 const PROFILE_KEYS: Record<SamplerProfile, MessageKey> = {
   praezise: 'chat.profile.praezise',
@@ -26,7 +28,7 @@ const PROMPT_MAX = 4000
 /**
  * "Personas and notes": what Qwen gets before every answer. Personas (own instruction,
  * thinking default, answer style), notes about the owner ("Remember", only confirmed ones)
- * and the base instruction (data/system-prompt.md, in older installs daten/grundanweisung.md).
+ * skills (instructions the model fetches by itself) and the base instruction (data/system-prompt.md, in older installs daten/grundanweisung.md).
  */
 export function ChatSettings({
   open,
@@ -34,6 +36,7 @@ export function ChatSettings({
   onTab,
   onClose,
   onPersonasChanged,
+  onSkillsChanged,
 }: {
   open: boolean
   tab: SettingsTab
@@ -41,6 +44,7 @@ export function ChatSettings({
   onClose: () => void
   /** Personas were created, changed or deleted: the composer reloads its list. */
   onPersonasChanged: () => void
+  onSkillsChanged?: () => void
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
@@ -49,7 +53,7 @@ export function ChatSettings({
   const discardId = useId()
   const [dirty, setDirty] = useState<Record<SettingsTab, boolean>>(CLEAN)
   const [askDiscard, setAskDiscard] = useState(false)
-  const anyDirty = dirty.personas || dirty.notizen || dirty.grundanweisung
+  const anyDirty = dirty.personas || dirty.notizen || dirty.skills || dirty.grundanweisung
   useUnsaved(open && anyDirty)
 
   useEffect(() => {
@@ -69,6 +73,7 @@ export function ChatSettings({
   )
   const onPersonasDirty = useCallback((v: boolean) => markDirty('personas', v), [markDirty])
   const onNotesDirty = useCallback((v: boolean) => markDirty('notizen', v), [markDirty])
+  const onSkillsDirty = useCallback((v: boolean) => markDirty('skills', v), [markDirty])
   const onSystemDirty = useCallback((v: boolean) => markDirty('grundanweisung', v), [markDirty])
 
   // closing (X, a click outside, Esc): never silently drop unsaved changes
@@ -128,6 +133,7 @@ export function ChatSettings({
             options={[
               { value: 'personas', label: t('chat.settings.tabPersonas') },
               { value: 'notizen', label: t('chat.settings.tabNotes') },
+              { value: 'skills', label: t('chatTools.skills.tab') },
               { value: 'grundanweisung', label: t('chat.settings.tabBase') },
             ]}
             value={tab}
@@ -138,7 +144,7 @@ export function ChatSettings({
           />
         </div>
         <div className="bt__body cs-body">
-          {/* all three stay mounted: switching sections never loses a draft */}
+          {/* all of them stay mounted: switching sections never loses a draft */}
           {open && (
             <>
               <div hidden={tab !== 'personas'}>
@@ -146,6 +152,9 @@ export function ChatSettings({
               </div>
               <div hidden={tab !== 'notizen'}>
                 <NotesPanel onDirty={onNotesDirty} />
+              </div>
+              <div hidden={tab !== 'skills'}>
+                <SkillsPanel onChanged={onSkillsChanged} onDirty={onSkillsDirty} />
               </div>
               <div hidden={tab !== 'grundanweisung'}>
                 <SystemPanel onDirty={onSystemDirty} />
@@ -158,23 +167,7 @@ export function ChatSettings({
   )
 }
 
-const CLEAN: Record<SettingsTab, boolean> = { personas: false, notizen: false, grundanweisung: false }
-
-/** Focus a button in `root` after the next render (never let focus fall to <body>). */
-function useFocusAfterRender() {
-  const root = useRef<HTMLElement>(null)
-  const pending = useRef<string | null>(null)
-  useEffect(() => {
-    const sel = pending.current
-    if (!sel || !root.current) return
-    const el = root.current.querySelector<HTMLElement>(sel)
-    if (el) {
-      pending.current = null
-      el.focus()
-    }
-  })
-  return { root, focusNext: (sel: string) => (pending.current = sel) }
-}
+const CLEAN: Record<SettingsTab, boolean> = { personas: false, notizen: false, skills: false, grundanweisung: false }
 
 /* ---------- Personas ---------- */
 
@@ -331,33 +324,6 @@ function PersonasPanel({ onChanged, onDirty }: { onChanged: () => void; onDirty:
         </button>
       )}
     </section>
-  )
-}
-
-/** Inline question before deleting; "No" gets the focus. */
-function DeleteConfirm({ label, busy, onNo, onYes }: { label: string; busy: boolean; onNo: () => void; onYes: () => void }) {
-  const t = useT()
-  return (
-    <div
-      className="cs-row__confirm"
-      role="group"
-      aria-label={label}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          e.stopPropagation()
-          onNo()
-        }
-      }}
-    >
-      <span className="cs-row__ask">{t('chat.settings.deleteAsk')}</span>
-      <button type="button" className="btn btn--ghost btn--xs" autoFocus onClick={onNo}>
-        {t('common.action.no')}
-      </button>
-      <button type="button" className="btn btn--danger btn--xs" onClick={onYes} disabled={busy}>
-        {t('common.action.delete')}
-      </button>
-    </div>
   )
 }
 

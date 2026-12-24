@@ -40,6 +40,7 @@ log = logging.getLogger("studio.chat_context")
 SYSTEM_PROMPT_FILE = "grundanweisung.md"
 PERSONAS_FILE = "personas.json"
 NOTES_FILE = "notizen.json"
+SKILLS_FILE = "skills.json"
 
 SYSTEM_PROMPT_MAX = 8000
 PERSONA_NAME_MAX = 40
@@ -245,6 +246,22 @@ i18n.register({
     "context.notes": {
         "en": "Notes about the user (confirmed by them; use them when they fit and do not mention them unprompted):",
         "de": "Notizen über den Nutzer (von ihm bestätigt; nutze sie, wenn sie passen, und erwähne sie nicht ungefragt):",
+    },
+    # What the page draws (web/src/lib/chart.ts, mermaid.ts). Not part of the base instruction: it
+    # also holds when the person wrote their own.
+    "context.charts": {
+        "en": "Cloudfree Studio draws two kinds of code blocks. When numbers are easier to grasp as a picture, or the "
+              "user asks for a chart, write a block with the language chart and this JSON: {\"type\": \"bar\", "
+              "\"title\": \"…\", \"unit\": \"€\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Rent\", "
+              "\"values\": [800, 820]}]}. The type is bar, line, area or pie. Use only numbers that are known, never "
+              "invented ones. For steps, processes and conversations between parties write a mermaid block with flowchart "
+              "or sequenceDiagram and short labels.",
+        "de": "Cloudfree Studio zeichnet zwei Arten von Codeblöcken. Wenn Zahlen als Bild leichter zu erfassen sind oder "
+              "der Nutzer ein Diagramm will, schreib einen Block mit der Sprache chart und diesem JSON: {\"type\": \"bar\", "
+              "\"title\": \"…\", \"unit\": \"€\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Miete\", "
+              "\"values\": [800, 820]}]}. Der Typ ist bar, line, area oder pie. Nimm nur bekannte Zahlen, nie erfundene. "
+              "Für Schritte, Abläufe und den Austausch zwischen Beteiligten schreib einen mermaid-Block mit flowchart oder "
+              "sequenceDiagram und kurzen Beschriftungen.",
     },
     "context.earlier_chat": {"en": "an earlier chat", "de": "einem früheren Chat"},
     "context.continues": {
@@ -546,12 +563,16 @@ class ChatContext:
         system_file: Path | None = None,
         personas_file: Path | None = None,
         notes_file: Path | None = None,
+        skills_file: Path | None = None,
         broken_dir: Path | None = None,
     ) -> None:
         # Files default to the legacy names; the app passes Settings.data_path(...) paths
         self.system = SystemPromptStore(system_file or daten_dir / SYSTEM_PROMPT_FILE)
         self.personas = PersonaStore(personas_file or daten_dir / PERSONAS_FILE, broken_dir)
         self.notes = NoteStore(notes_file or daten_dir / NOTES_FILE, broken_dir)
+        from .skills import SkillStore
+
+        self.skills = SkillStore(skills_file or daten_dir / SKILLS_FILE, broken_dir)
         # Project of a chat (set by projects.py): context and style go to Qwen
         self.project_for: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None
 
@@ -578,7 +599,7 @@ class ChatContext:
             except Exception:  # noqa: BLE001 - answering without project context beats not answering
                 projekt = None
         values = date_values(now, lang)
-        parts = [render_template(template, now, lang)]
+        parts = [render_template(template, now, lang), msg("context.charts", lang)]
         if persona and persona.get("prompt"):
             parts.append(msg("context.role", lang, name=persona["name"]) + "\n" + persona["prompt"])
         if projekt:
@@ -599,6 +620,7 @@ class ChatContext:
                 "persona": persona and {"name": persona["name"], "prompt": persona["prompt"]},
                 "notes": [n["text"] for n in notes],
                 "summary": summary if isinstance(summary, str) else None,
+                "charts": msg("context.charts", lang),
                 # only with a project: without one the key stays as before (existing prompt caches stay valid)
                 **({"projekt": {k: projekt.get(k) for k in ("name", "kontext", "stil")}} if projekt else {}),
                 # only for English: German keys stay as before

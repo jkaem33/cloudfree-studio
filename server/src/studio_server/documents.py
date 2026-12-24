@@ -485,7 +485,8 @@ def message_text(message: dict[str, Any]) -> str:
     content = message.get("content") or ""
     docs = message.get("documents") or []
     found = message.get("wissen") or []
-    if (not docs and not found) or message.get("role") != "user":
+    skill = message.get("skill")
+    if (not docs and not found and not skill) or message.get("role") != "user":
         return content
     parts = [render_for_prompt(d) for d in docs if isinstance(d, dict)]
     if found:
@@ -495,6 +496,10 @@ def message_text(message: dict[str, Any]) -> str:
         block = render_passages(found)
         if block:
             parts.append(block)
+    if skill:
+        from .skills import by_hand
+
+        parts.append(by_hand(skill))
     return "\n\n".join([*parts, content]) if parts else content
 
 

@@ -128,9 +128,10 @@ describe('parseDone / parseStats', () => {
   it('reads the saved message and the stats of a done event', () => {
     const info = parseDone({
       stats: { tokens: 12, tokens_per_second: 48.5, seconds: 0.4, finish_reason: 'stop' },
-      message: { id: 'm1', stopped: false },
+      message: { id: 'm1', stopped: false, skills: [{ id: 's1', name: 'Minutes' }] },
     })
     expect(info).toEqual({
+      skills: [{ id: 's1', name: 'Minutes' }],
       stats: { tokens: 12, tokens_per_second: 48.5, seconds: 0.4, thinking_seconds: undefined, finish_reason: 'stop' },
       stopped: false,
       id: 'm1',

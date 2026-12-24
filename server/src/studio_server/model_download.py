@@ -858,7 +858,7 @@ class Installer:
             if final.exists() or final.is_symlink():
                 # e.g. the CPU build replaced by the CUDA build: the old one goes to the Trash
                 move_to_trash(final)
-            os.replace(tmp, final)
+            platform_support.rename(tmp, final)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise

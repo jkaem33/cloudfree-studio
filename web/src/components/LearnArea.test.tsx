@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { LEARN_KEY } from '../lib/learn'
+import { LearnArea } from './LearnArea'
+import { ToastProvider } from './ui'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let host: HTMLElement
+let root: Root
+let reply: { text: string; truncated?: boolean }
+let steps: { instruction: string; text: string }[]
+let errors: string[]
+const toSound = vi.fn()
+
+const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 5)) })
+const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].filter((x) => (x.getAttribute('aria-label') ?? x.textContent) === name).at(-1)
+const click = async (name: string) => {
+  const b = button(name)
+  if (!b) throw Error(`no button ${name}: ${[...host.querySelectorAll('button')].map((x) => x.getAttribute('aria-label') ?? x.textContent)}`)
+  act(() => b.click())
+  await settle()
+}
+const material = async (text: string) => {
+  const area = host.querySelector('textarea')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text)
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await settle()
+}
+const option = (right: boolean) => [...host.querySelectorAll<HTMLButtonElement>('.learn__option')].find((b) => b.textContent!.includes('yes') === right)!
+const choose = async (right: boolean) => { act(() => option(right).click()); await settle() }
+const show = (blocked: string | null = null) => act(() => root.render(
+  <ToastProvider>
+    <LearnArea busy={false} blocked={blocked} read={(file) => file.text()} fail={(e) => errors.push(String(e))} progress={() => {}} toSound={toSound}
+      perform={async (task) => { try { await task(new AbortController().signal) } catch (e) { errors.push((e as Error).message) } }} />
+  </ToastProvider>,
+))
+
+beforeEach(async () => {
+  steps = []
+  errors = []
+  toSound.mockClear()
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    steps.push(JSON.parse(String(init.body)))
+    return Response.json({ truncated: false, ...reply })
+  })
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  show()
+  await material('# The lease\nIt runs for three years.')
+})
+afterEach(async () => {
+  await material('')
+  act(() => root.unmount())
+  host.remove()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+})
+
+it('asks the questions, shows the reason and practices the wrong ones again', async () => {
+  const q = (question: string) => ({ question, correct: 'yes', wrong: ['no', 'maybe'], why: 'It says so.' })
+  reply = { text: JSON.stringify({ questions: [q('One?'), q('Two?')] }) }
+  await click('Make a quiz')
+  expect(steps[0].text).toContain('three years')
+  expect(host.textContent).toContain('Question 1 of 2')
+  await choose(false)
+  expect(host.querySelector('[role=status]')!.textContent).toBe('Wrong. It says so.')
+  expect(option(true).textContent).toContain('Right')
+  await choose(true) // a second click changes nothing
+  expect(host.querySelector('[role=status]')!.textContent).toBe('Wrong. It says so.')
+  await click('Next question')
+  await choose(true)
+  await click('See the result')
+  expect(host.textContent).toContain('1 of 2 right')
+  await click('Practice 1 wrong one again')
+  expect(host.textContent).toContain('One?')
+  expect(host.textContent).toContain('Question 1 of 1')
+  // saved under the first line of the text, and opened again after a reload
+  expect(JSON.parse(localStorage.getItem(LEARN_KEY)!)[0].name).toBe('The lease · Quiz')
+})
+
+it('brings cards back until each was known', async () => {
+  reply = { text: '{"cards": [{"front": "Term", "back": "three years"}, {"front": "Notice", "back": "one month"}]}' }
+  await click('Make flash cards')
+  expect(host.textContent).toContain('2 cards left')
+  expect(host.textContent).not.toContain('one month')
+  await click('Show the answer')
+  await click('Not yet')
+  await click('Show the answer')
+  await click('I knew it')
+  expect(host.textContent).toContain('1 card left')
+  expect(host.querySelector('.learn__question')!.textContent).toBe('Term')
+  await click('Show the answer')
+  await click('I knew it')
+  expect(host.textContent).toContain('You knew all 2 cards.')
+})
+
+it('hands a summary over to the speech tools, and deletes only after a question', async () => {
+  reply = { text: 'The lease runs for three years.' }
+  await click('Summarize to listen')
+  await click('Save as an audio file …')
+  expect(toSound).toHaveBeenCalledWith('The lease runs for three years.')
+  await click('Delete The lease · Summary')
+  expect(host.querySelectorAll('.learn__sets li')).toHaveLength(1)
+  await click('Delete')
+  expect(host.querySelectorAll('.learn__sets li')).toHaveLength(0)
+  expect(JSON.parse(localStorage.getItem(LEARN_KEY)!)).toEqual([])
+})
+
+it('keeps nothing when the answer cannot be used, and says why it cannot start', async () => {
+  reply = { text: 'I am sorry.' }
+  await click('Make a quiz')
+  expect(errors).toEqual(['The chat model gave nothing usable. Try again, or take a shorter text.'])
+  expect(localStorage.getItem(LEARN_KEY)).toBeNull()
+  await material('x'.repeat(97_001))
+  expect(button('Make a quiz')!.disabled).toBe(true)
+  expect(host.textContent).toContain('97,001 characters')
+  show('Not in this mode.')
+  expect(host.textContent).toContain('Not in this mode.')
+})

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ArrowUp, BookOpenText, Check, ChevronDown, ChevronRight, Copy, Folder, FolderPlus, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowUp, BookOpenText, Check, ChevronDown, ChevronRight, Copy, Folder, FolderPlus, MessageSquare, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, KnowledgeStatus, Settings, SettingsPatch, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
-import { integer } from '../lib/format'
+import { chatDate, integer } from '../lib/format'
 import { passagePlace } from '../lib/knowledgeLinks'
 import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
 import { openModelsPage } from '../state/models'
@@ -53,6 +53,7 @@ export function KnowledgeChip({ on, onToggle, status }: { on: boolean; onToggle:
 /* ---------- passages under an own message ---------- */
 
 export function sourceName(p: KnowledgePassage): string {
+  if (p.chat_id) return `${p.name}, ${chatDate(p.date)}`
   const place = passagePlace(p)
   return `${p.name}${place ? `, ${place}` : ''}`
 }
@@ -79,11 +80,12 @@ export function MessageSources({
     )
   }
   const n = passages.length
+  const chats = passages.filter((p) => p.chat_id).length
   return (
     <div className="msg-sources">
       <button type="button" className="msg-sources__toggle" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)}>
         <BookOpenText width={14} height={14} strokeWidth={1.75} aria-hidden />
-        {t('chat.knowledge.sourcesToggle', { count: n })}
+        {t(chats === 0 ? 'chat.knowledge.sourcesToggle' : chats === n ? 'chatTools.past.sources' : 'chatTools.past.sourcesBoth', { count: n })}
         <ChevronDown className={cx('msg-sources__chev', open && 'is-open')} width={14} height={14} strokeWidth={1.75} aria-hidden />
       </button>
       {open && (
@@ -106,7 +108,12 @@ export function MessageSources({
 }
 
 /** The passage as Qwen got it, with where it lives on the Mac. */
-export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage | null; onClose: () => void }) {
+export function PassageDialog({ passage, onClose, onOpenChat }: {
+  passage: KnowledgePassage | null
+  onClose: () => void
+  /** The passage comes from an earlier chat: open it there. */
+  onOpenChat?: (chatId: string, messageId: string | null) => void
+}) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -147,7 +154,14 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
               <X width={18} height={18} aria-hidden />
             </IconButton>
           </header>
-          <p className="ps-dialog__path">
+          {passage.chat_id ? onOpenChat && (
+            <p className="ps-dialog__path">
+              <button type="button" className="link-btn" onClick={() => onOpenChat(passage.chat_id!, passage.message_id ?? null)}>
+                <MessageSquare width={13} height={13} aria-hidden />
+                {t('chatTools.past.open')}
+              </button>
+            </p>
+          ) : <p className="ps-dialog__path">
             <span title={passage.pfad}>{passage.rel}</span>
             {mayCopy && (
               <button
@@ -161,9 +175,9 @@ export function PassageDialog({ passage, onClose }: { passage: KnowledgePassage 
                 {copied ? t('chat.knowledge.pathCopied') : t('chat.knowledge.copyPath')}
               </button>
             )}
-          </p>
+          </p>}
           <div className="ps-dialog__text">{passage.text}</div>
-          <p className="ci-dialog__note">{t('chat.knowledge.passageNote')}</p>
+          <p className="ci-dialog__note">{passage.chat_id ? t('chatTools.past.passageNote') : t('chat.knowledge.passageNote')}</p>
         </div>
       )}
     </dialog>

@@ -51,7 +51,7 @@ export const chat: Shape<typeof en> = {
     copyFailed: 'Kopieren ging nicht. Lade den Chat als Markdown.',
     print: 'Drucken oder als PDF …',
     summarize: 'Zusammenfassen und neu weiter',
-    settings: 'Personas und Notizen …',
+    settings: 'Personas, Notizen und Skills …',
   },
   composer: {
     label: 'Nachricht',
@@ -235,7 +235,7 @@ export const chat: Shape<typeof en> = {
     failed: 'Die Notiz ließ sich nicht speichern.',
   },
   settings: {
-    title: 'Personas und Notizen',
+    title: 'Personas, Notizen und Skills',
     tabs: 'Bereich',
     tabPersonas: 'Personas',
     tabNotes: 'Notizen',
