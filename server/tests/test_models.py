@@ -7,10 +7,12 @@ redirects, drops connections and can ignore Range. The real catalog is only pars
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import io
 import json
 import os
+import sys
 import tarfile
 import threading
 from pathlib import Path
@@ -178,7 +180,8 @@ def test_recommendations_for_small_and_other_computers():
 
 def test_shared_folders_and_engine_builds():
     cat = catalog_mod.load()
-    assert [e.id for e in cat.sharing_folder(cat.get("realesrgan"))] == ["qwen-image-2.1"]
+    assert {e.id for e in cat.sharing_folder(cat.get("realesrgan"))} == {"qwen-image-2.1", "qwen-image-2.1-base",
+                                                                    "wan-2.2-ti2v-5b"}
     # llama.cpp builds for other platforms use the same folder name but never the same computer
     assert cat.sharing_folder(cat.get("llama.cpp-macos-arm64")) == []
 
@@ -360,6 +363,8 @@ async def test_download_installs_engine_first_and_verifies(settings, server):
     assert not (settings.engine_root / ".downloads" / "llama-b1-bin-macos-arm64.tar.gz").exists()
     eng = mgr.entry_view(mgr.cat.get("llama.cpp-test"))
     assert eng["install"] == "complete" and eng["verified"] is True
+    # Its archive is gone, so no page may offer to check it again; files that stay can be checked
+    assert eng["checkable"] is False and mgr.entry_view(mgr.cat.get("tiny-gguf"))["checkable"] is True
     # Only the catalog URLs and the allowed redirect target were requested
     urls = {u for u, _ in server.requests}
     assert all(u.startswith(("https://huggingface.co/", "https://github.com/", "https://release-assets.githubusercontent.com/"))
@@ -509,6 +514,62 @@ async def test_canceling_a_check_keeps_the_partial_download(settings, server):
     mgr.cancel("tiny-gguf")
     await until(lambda: "tiny-gguf" not in mgr.jobs or mgr.jobs["tiny-gguf"].state not in ("queued", "running"))
     assert part.exists() and part.stat().st_size == 50_000
+
+
+@pytest.mark.parametrize("number,code", [(errno.EACCES, "not_writable"), (errno.EROFS, "not_writable"),
+                                         (errno.EIO, "drive_error"), (errno.EDQUOT, "disk_full")])
+async def test_a_drive_that_refuses_is_not_a_network_problem(settings, server, monkeypatch, number, code):
+    tries = []
+
+    def broken(self, f, *_args, **_kw):
+        tries.append(f.url)
+        raise OSError(number, "no")
+
+    monkeypatch.setattr(model_download.Fetcher, "_transfer", broken)
+    mgr = make_manager(settings, server)
+    mgr.download("tiny-gguf")
+    await until(lambda: mgr.jobs["tiny-gguf"].state == "failed")
+    error = mgr.jobs["tiny-gguf"].error
+    assert error["code"] == code and "OSError" not in error["message"]
+    # Windows says the same while a virus scanner holds a file: only there Studio tries again
+    if number != errno.EACCES or not model_download.platform_support.IS_WINDOWS:
+        assert len(tries) == len(set(tries))
+
+
+async def test_a_file_held_for_a_moment_on_windows_does_not_end_the_download(settings, server, monkeypatch):
+    transfer, tries = model_download.Fetcher._transfer, []
+
+    def held(self, f, *args, **kw):
+        tries.append(f.url)
+        if len(tries) == 1:
+            raise OSError(errno.EACCES, "a virus scanner reads it")
+        return transfer(self, f, *args, **kw)
+
+    monkeypatch.setattr(model_download.Fetcher, "_transfer", held)
+    monkeypatch.setattr(model_download.platform_support, "IS_WINDOWS", True)
+    mgr = make_manager(settings, server)
+    mgr.download("tiny-gguf")
+    await until(lambda: mgr.jobs["tiny-gguf"].state in ("failed", "done"))
+    assert mgr.jobs["tiny-gguf"].state == "done"
+    monkeypatch.setattr(model_download.Fetcher, "_transfer", lambda *_a, **_k: (_ for _ in ()).throw(OSError(errno.EACCES, "no")))
+    other = make_manager(settings, server)
+    other.download("tiny-mlx")
+    await until(lambda: other.jobs["tiny-mlx"].state == "failed")
+    assert other.jobs["tiny-mlx"].error["code"] == "not_writable"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+async def test_a_read_only_models_folder_is_named(settings, server):
+    mgr = make_manager(settings, server)
+    settings.models_dir.mkdir(parents=True, exist_ok=True)
+    settings.models_dir.chmod(0o555)
+    try:
+        mgr.download("tiny-gguf")
+        await until(lambda: mgr.jobs["tiny-gguf"].state == "failed")
+    finally:
+        settings.models_dir.chmod(0o755)
+    error = mgr.jobs["tiny-gguf"].error
+    assert error["code"] == "not_writable" and "nicht in den Modellordner schreiben" in error["message"]
 
 
 async def test_damaged_complete_file_checks_space_before_downloading_again(settings, server, monkeypatch):
@@ -722,6 +783,9 @@ async def test_shutdown_pauses_a_running_download(settings, server):
     server.gate_after = 64 * 1024
     mgr.download("tiny-gguf")
     assert await asyncio.to_thread(server.reached_gate.wait, 5)
+    # The transport can reach the gate before the downloader has written its first chunk.
+    partial = settings.models_dir / "Tiny-GGUF" / "a.gguf.part"
+    await until(lambda: partial.exists() and partial.stat().st_size > 0)
     task = mgr._task
     task.cancel()
     server.gate.set()
@@ -771,6 +835,59 @@ async def test_netwatch_allows_started_downloads_and_samples_llama_server():
     holder["kind"] = None
     await nw.step()
     assert nw.view()["chat"]["clean"] is False
+
+
+async def test_netwatch_knows_a_download_that_just_starts_or_ends():
+    """Seen with a real download: the sample fell between the connection and the first answer."""
+    hosts: set[str] = {"18.1.2.3"}
+    sockets = [Socket(100, "python3.13", "TCP", "10.0.0.5:50000->18.1.2.3:443", "ESTABLISHED")]
+
+    def ends_meanwhile(_pids):
+        hosts.clear()
+        return sockets
+
+    def starts_meanwhile(_pids):
+        threading.Timer(0.05, hosts.add, ("18.1.2.3",)).start()
+        return sockets
+
+    for sampler in (ends_meanwhile, starts_meanwhile):
+        holder = {"kind": "text"}
+        nw = NetWatch(holder_kind=lambda: holder["kind"], engine_pid_file=lambda: None, own_pid=100, sampler=sampler,
+                      available=True, download_hosts=lambda: hosts)
+        await nw.step()
+        holder["kind"] = None
+        await nw.step()
+        assert nw.view()["chat"]["clean"] is True, sampler.__name__
+
+
+def test_a_download_is_known_before_the_first_answer():
+    import socket
+
+    remotes, answer = model_download.ActiveRemotes(), threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        def serve():
+            peer, _ = listener.accept()
+            with peer:
+                peer.recv(4096)
+                answer.wait(5)
+                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+        def get():
+            with model_download.Peers(remotes) as peers, model_download.make_client() as client:
+                client.get(f"http://127.0.0.1:{listener.getsockname()[1]}/", extensions={"trace": peers.trace})
+
+        threads = [threading.Thread(target=serve), threading.Thread(target=get)]
+        for t in threads:
+            t.start()
+        for _ in range(250):
+            if remotes:
+                break
+            threading.Event().wait(0.02)
+        known = remotes.hosts()
+        answer.set()
+        for t in threads:
+            t.join(5)
+    assert known == {"127.0.0.1"} and not remotes
 
 
 # ---- HTTP API ----------------------------------------------------------------------------------

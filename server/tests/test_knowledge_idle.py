@@ -209,7 +209,7 @@ def test_idle_gate_reasons(make_app, settings):
     assert gate.reason() == "Bildauftrag läuft"
     studio.workbench.release()
     with studio.llm.in_use():
-        assert gate.reason() == "Qwen arbeitet"
+        assert gate.reason() == "Das Chatmodell arbeitet"
     studio.betrieb.power = {"source": "akku", "percent": 80, "has_battery": True}
     assert gate.reason() == "Mac läuft auf Akku"
     studio.betrieb.power = {"source": "netzteil", "percent": 100, "has_battery": True}
@@ -427,6 +427,13 @@ def test_index_search_update_and_remove(wissen_app, knowledge_home):
         hits = asyncio.run(studio.wissen.search("Wie hoch ist die Kaltmiete im Monat?"))
         assert hits[0]["name"] == "mietvertrag.md" and hits[0]["rel"] == "Dokumente/Verträge/mietvertrag.md"
         assert hits[0]["zeile"] == 1 and hits[0]["n"] == 1
+        query = {"frage": "Wie hoch ist die Kaltmiete im Monat?", "folder": folder_id}
+        assert c.post("/api/wissen/suche", json=query).json()["treffer"]
+        assert not c.post("/api/wissen/suche", json={**query, "folder": "absent"}).json()["treffer"]
+        for ids, expected in (([folder_id, "missing"], True), (["missing"], False)):
+            res = c.post("/api/wissen/suche", json={"frage": query["frage"], "folders": ids})
+            assert bool(res.json()["treffer"]) is expected
+        assert c.post("/api/wissen/suche", json={"frage": query["frage"], "folders": []}).status_code == 422
         assert (1, True) in wissen_app.emb.calls  # the question embedded as a query
 
         # a changed file is processed again, a deleted one drops out
@@ -506,6 +513,18 @@ def test_chat_with_knowledge_cites_passages(wissen_app, knowledge_home, fake_llm
             read_sse(r)
         edited = c.get(f"/api/chats/{chat['id']}").json()["messages"][0]
         assert edited["wissen"][0]["name"] == "rezepte.txt"
+
+        # A removed or unavailable collection must never fall back to every folder on edit.
+        scoped = c.post("/api/chats", json={}).json()
+        path = f"/api/chats/{scoped['id']}"
+        body = {"content": "Kaltmiete?", "wissen": True, "folders": ["removed"]}
+        with c.stream("POST", path + "/messages", json=body) as r:
+            assert read_sse(r)[-1][0] == "done"
+        limited = c.get(path).json()["messages"][0]
+        assert limited["wissen"] == []
+        with c.stream("POST", path + f"/messages/{limited['id']}/edit", json={"content": "Apfelkuchen?"}) as r:
+            assert read_sse(r)[-1][0] == "done"
+        assert c.get(path).json()["messages"][0]["wissen"] == []
 
         # without folders: a hint instead of passages, the question still goes to Qwen
         folder = studio.wissen.folders.items[0]["id"]

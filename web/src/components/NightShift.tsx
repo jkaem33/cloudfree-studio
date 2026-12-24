@@ -7,16 +7,18 @@ import type {
   NachtschichtFinal,
   NachtschichtSchaetzung,
   NachtschichtSummary,
+  NachtschichtZahlen,
   StudioImage,
 } from '../api/types'
 import { NACHTSCHICHT_EVENT, errorText, useStudio } from '../state/studio'
+import { draftOf, setDraft } from '../lib/drafts'
 import { SIZES, approx, chatDate, hourStyle, integer, jobProgress, parseDate, progressLine, remainingLine } from '../lib/format'
 import { openImage } from './BigIdeas'
 import { useActiveProjekt } from './Projects'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
 import { dateFormat, t, t as tr, useLang, useT } from '../i18n'
 
-/** Server pushed a change (draft done, rated, Finals queued, finished). */
+/** Server pushed a change (image done, rated, best ones picked, finished). */
 function useNachtschichtEvents(fn: (detail: { id?: string; phase?: string } | undefined) => void) {
   const ref = useRef(fn)
   ref.current = fn
@@ -51,16 +53,13 @@ export function useNachtschichten(enabled = true) {
   return { data, reload }
 }
 
+/** How many images are among the best: picked ones, plus the second renders of an old run. */
+const bestCount = (z: NachtschichtZahlen) => (z.auswahl ?? 0) + (z.finals_fertig ?? 0)
+
 /** Short state for the narrow sidebar: numbers and icons, the words only for the screen reader. */
 function phaseShort(s: {
   phase: string
-  zahlen: {
-    fertig: number
-    entwuerfe: number
-    bewertet: number
-    finals_fertig: number
-    finals: number
-  }
+  zahlen: NachtschichtZahlen
 }) {
   const icon = {
     width: 13,
@@ -81,7 +80,7 @@ function phaseShort(s: {
       return (
         <>
           {`${integer(z.fertig)}/${integer(z.entwuerfe)}`}
-          <span className="sr-only">{t('image.nightShift.nav.drafts')}</span>
+          <span className="sr-only">{t('image.nightShift.nav.images')}</span>
         </>
       )
     case 'bewerten':
@@ -94,8 +93,8 @@ function phaseShort(s: {
     case 'finals':
       return (
         <>
-          {`${integer(z.finals_fertig)}/${integer(z.finals)}`}
-          <span className="sr-only">{t('image.nightShift.nav.finals')}</span>
+          {`${integer(z.finals_fertig ?? 0)}/${integer(z.finals ?? 0)}`}
+          <span className="sr-only">{t('image.nightShift.nav.best')}</span>
         </>
       )
     case 'abgebrochen':
@@ -106,16 +105,16 @@ function phaseShort(s: {
         </>
       )
     default:
-      return z.finals_fertig ? (
+      return bestCount(z) ? (
         <>
           <Sparkles {...icon} />
-          {integer(z.finals_fertig)}
-          <span className="sr-only">{t('image.nightShift.nav.finalsDone', { count: z.finals_fertig })}</span>
+          {integer(bestCount(z))}
+          <span className="sr-only">{t('image.nightShift.nav.best')}</span>
         </>
       ) : (
         <>
           {integer(z.fertig)}
-          <span className="sr-only">{t('image.nightShift.nav.drafts')}</span>
+          <span className="sr-only">{t('image.nightShift.nav.images')}</span>
         </>
       )
   }
@@ -257,7 +256,7 @@ export function NachtschichtPage({
     if (active) requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
   }, [active, id])
 
-  // a draft or Final finished, or the server moved the shift on: reload
+  // an image finished, or the server moved the shift on: reload
   const { subscribeJobTransitions } = useStudio()
   useEffect(() => {
     if (!active || !id) return
@@ -313,7 +312,22 @@ interface PromptRow {
 }
 let rowKey = 0
 const COUNTS = Array.from({ length: 12 }, (_, i) => i + 1)
-const MAX_DRAFTS = 48
+const MAX_IMAGES = 48
+const DRAFT = 'nightshift'
+
+/** The prompts typed for a night shift that was not started yet. */
+function openRows(): PromptRow[] {
+  try {
+    const rows = (JSON.parse(draftOf(DRAFT) || '[]') as Partial<PromptRow>[])
+      .filter((r) => typeof r?.prompt === 'string' && COUNTS.includes(r.anzahl!))
+      .slice(0, 8)
+      .map((r) => ({ key: ++rowKey, prompt: r.prompt!.slice(0, 2000), anzahl: r.anzahl! }))
+    if (rows.length) return rows
+  } catch {
+    /* damaged: start empty */
+  }
+  return [{ key: ++rowKey, prompt: '', anzahl: 6 }]
+}
 
 function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) => void; onOpen: (id: string | null) => void }) {
   const t = useT()
@@ -322,7 +336,10 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
   const { data } = useNachtschichten()
   const ids = { format: useId(), finals: useId(), hint: useId() }
   const defaultFormat = SIZES.find((s) => s.w === defaultSize.width && s.h === defaultSize.height)?.key ?? 'quer'
-  const [rows, setRows] = useState<PromptRow[]>(() => [{ key: ++rowKey, prompt: '', anzahl: 6 }])
+  const [rows, setRows] = useState(openRows)
+  useEffect(() => {
+    setDraft(DRAFT, rows.some((r) => r.prompt.trim()) ? JSON.stringify(rows.map(({ prompt, anzahl }) => ({ prompt, anzahl }))) : '')
+  }, [rows])
   const [format, setFormat] = useState<string>(defaultFormat)
   const [finals, setFinals] = useState(3)
   const [start, setStart] = useState<'nacht' | 'netzteil'>('nacht')
@@ -346,7 +363,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
     const ctrl = new AbortController()
     const timer = window.setTimeout(() => {
       api
-        .nachtschichtSchaetzung(Math.min(total, MAX_DRAFTS), finals, format, ctrl.signal)
+        .nachtschichtSchaetzung(Math.min(total, MAX_IMAGES), finals, format, ctrl.signal)
         .then(setEst)
         .catch(() => undefined)
     }, 250)
@@ -371,7 +388,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
     )
 
   const submit = async () => {
-    if (!filled.length || total > MAX_DRAFTS || busy) return
+    if (!filled.length || total > MAX_IMAGES || busy) return
     setBusy(true)
     setError(null)
     try {
@@ -385,6 +402,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
         start,
         projekt_id: projekt?.id ?? null,
       })
+      setDraft(DRAFT, '')
       onCreated(made)
     } catch (err) {
       setError(errorText(err))
@@ -416,13 +434,13 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
               <span className="cs-select-wrap ns-prompt__count">
                 <select
                   className="input cs-select"
-                  aria-label={t('image.nightShift.create.draftsFor', { n: i + 1 })}
+                  aria-label={t('image.nightShift.create.imagesFor', { n: i + 1 })}
                   value={r.anzahl}
                   onChange={(e) => setRows(rows.map((x) => (x.key === r.key ? { ...x, anzahl: Number(e.target.value) } : x)))}
                 >
                   {COUNTS.map((n) => (
                     <option key={n} value={n}>
-                      {t('image.nightShift.create.drafts', { count: n })}
+                      {t('image.nightShift.create.images', { count: n })}
                     </option>
                   ))}
                 </select>
@@ -487,7 +505,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
         </div>
         <div className="cs-field">
           <label className="field__label" htmlFor={ids.finals}>
-            {t('image.nightShift.create.finals')}
+            {t('image.nightShift.create.pick')}
           </label>
           <span className="cs-select-wrap">
             <select
@@ -523,9 +541,9 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
       </div>
       <ul className="ns-facts" id={ids.hint}>
         <li>
-          <strong>{total ? t('image.nightShift.create.drafts', { count: total }) : t('image.nightShift.create.noPrompt')}</strong>
-          {total > MAX_DRAFTS
-            ? t('image.nightShift.create.maxPerNight', { max: MAX_DRAFTS })
+          <strong>{total ? t('image.nightShift.create.images', { count: total }) : t('image.nightShift.create.noPrompt')}</strong>
+          {total > MAX_IMAGES
+            ? t('image.nightShift.create.maxPerNight', { max: MAX_IMAGES })
             : est
               ? start === 'nacht'
                 ? t('image.nightShift.create.takesFrom', { time: approx(est.sekunden), start: nightTime })
@@ -547,7 +565,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
       </ul>
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="sb-new__actions">
-        <button type="submit" className="btn btn--primary" disabled={busy || !filled.length || total > MAX_DRAFTS}>
+        <button type="submit" className="btn btn--primary" disabled={busy || !filled.length || total > MAX_IMAGES}>
           {busy ? <Spinner size={14} /> : <Moon width={16} height={16} strokeWidth={1.75} aria-hidden />}
           {t('image.nightShift.create.submit')}
         </button>
@@ -565,11 +583,11 @@ function phaseTitle(ns: Nachtschicht): string {
     case 'geplant':
       return ns.start === 'nacht' ? t('image.nightShift.phase.waitNight') : t('image.nightShift.phase.waitStart')
     case 'entwuerfe':
-      return t('image.nightShift.phase.drafts', { done: z.fertig + z.fehler, total: z.entwuerfe })
+      return t('image.nightShift.phase.images', { done: z.fertig + z.fehler, total: z.entwuerfe })
     case 'bewerten':
       return t('image.nightShift.phase.rating', { done: z.bewertet, total: z.fertig })
     case 'finals':
-      return t('image.nightShift.phase.finals', { done: z.finals_fertig, total: z.finals })
+      return t('image.nightShift.phase.best', { done: z.finals_fertig ?? 0, total: z.finals ?? 0 })
     case 'abgebrochen':
       return t('image.nightShift.phase.cancelled')
     default:
@@ -579,9 +597,8 @@ function phaseTitle(ns: Nachtschicht): string {
 
 function progressOf(ns: Nachtschicht): number {
   const z = ns.zahlen
-  const finalsPlanned = ns.phase === 'finals' ? z.finals : ns.finals
-  const total = z.entwuerfe + (ns.bewertung.modus === 'qwen' && ns.finals ? z.entwuerfe + finalsPlanned : 0)
-  const done = z.fertig + z.fehler + z.bewertet + z.finals_fertig
+  const total = z.entwuerfe + (ns.bewertung.modus === 'qwen' && ns.finals ? z.entwuerfe : 0)
+  const done = z.fertig + z.fehler + z.bewertet
   return total ? Math.min(1, done / total) : 0
 }
 
@@ -625,6 +642,9 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
     const pb = b.punkte ?? -1
     return pb - pa || a.nummer - b.nummer
   })
+  const best = ranked.filter((d) => d.auswahl)
+  // runs from before the best images were picked: those rendered each of them once more
+  const oldBest = ns.finals_auftraege ?? ns.final_auftraege ?? []
   const wide = ns.width / ns.height > 1.5
   const tall = ns.height / ns.width > 1.2
 
@@ -674,24 +694,29 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
         <Summary ns={ns} />
       )}
 
-      {ns.finals_auftraege.length > 0 && (
-        <section className="ns-sec" aria-labelledby="ns-finals">
-          <h2 className="ns-sec__title" id="ns-finals">
-            {t('image.nightShift.view.finals')}
+      {best.length + oldBest.length > 0 && (
+        <section className="ns-sec" aria-labelledby="ns-best">
+          <h2 className="ns-sec__title" id="ns-best">
+            {t('image.nightShift.view.best')}
           </h2>
-          <ul className={cx('sb-sheet ns-finals', wide && 'sb-sheet--wide', tall && 'sb-sheet--tall')}>
-            {ns.finals_auftraege.map((f) => (
-              <li key={f.job_id ?? f.nummer}>
-                <FinalTile ns={ns} f={f} />
+          <ul className={cx('sb-sheet ns-best', wide && 'sb-sheet--wide', tall && 'sb-sheet--tall')}>
+            {best.map((d) => (
+              <li key={d.job_id}>
+                <ImageTile ns={ns} d={d} inBest />
+              </li>
+            ))}
+            {oldBest.map((f) => (
+              <li key={f.job_id ?? `old-${f.nummer}`}>
+                <OldBestTile ns={ns} f={f} />
               </li>
             ))}
           </ul>
         </section>
       )}
 
-      <section className="ns-sec" aria-labelledby="ns-drafts">
+      <section className="ns-sec" aria-labelledby="ns-all">
         <div className="ns-sec__head">
-          <h2 className="ns-sec__title" id="ns-drafts">
+          <h2 className="ns-sec__title" id="ns-all">
             {ns.bewertung.modus === 'qwen' && z.bewertet ? t('image.nightShift.view.allByPoints') : t('image.nightShift.view.all')}
           </h2>
           {z.bewertet > 0 && <span className="ns-sec__note">{t('image.nightShift.view.pointsNote')}</span>}
@@ -699,7 +724,7 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
         <ul className={cx('sb-sheet ns-sheet', wide && 'sb-sheet--wide', tall && 'sb-sheet--tall')}>
           {(z.bewertet ? ranked : ns.entwuerfe).map((d) => (
             <li key={d.job_id}>
-              <DraftTile ns={ns} d={d} />
+              <ImageTile ns={ns} d={d} />
             </li>
           ))}
         </ul>
@@ -712,7 +737,7 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
             <li key={i} lang="en">
               {p.prompt}{' '}
               <span className="ns-prompt-list__n" lang={lang}>
-                · {t('image.nightShift.create.drafts', { count: p.anzahl })}
+                · {t('image.nightShift.create.images', { count: p.anzahl })}
               </span>
             </li>
           ))}
@@ -772,9 +797,9 @@ function finishedLine(ns: Nachtschicht, finishedAt: string): string {
 function Summary({ ns }: { ns: Nachtschicht }) {
   const t = useT()
   const z = ns.zahlen
-  const parts = [t('image.nightShift.summary.draftsOf', { done: z.fertig, total: z.entwuerfe })]
+  const parts = [t('image.nightShift.summary.imagesOf', { done: z.fertig, total: z.entwuerfe })]
   if (z.bewertet) parts.push(t('image.nightShift.summary.rated', { count: z.bewertet }))
-  if (z.finals) parts.push(t('image.nightShift.summary.finals', { count: z.finals_fertig }))
+  if (bestCount(z)) parts.push(t('image.nightShift.summary.picked', { count: bestCount(z) }))
   if (z.fehler) parts.push(t('image.nightShift.summary.errors', { count: z.fehler }))
   const when = ns.finished_at ? finishedLine(ns, ns.finished_at) : phaseTitle(ns)
   return (
@@ -869,33 +894,33 @@ const stateText = (state: string | null, error?: string | null) =>
           ? t('image.nightShift.tile.rendering')
           : t('image.nightShift.tile.waiting')
 
-function DraftTile({ ns, d }: { ns: Nachtschicht; d: NachtschichtEntwurf }) {
+function ImageTile({ ns, d, inBest }: { ns: Nachtschicht; d: NachtschichtEntwurf; /** Shown under "Best images": no badge needed. */ inBest?: boolean }) {
   const t = useT()
   const prompt = ns.prompts[d.prompt_index]?.prompt ?? ''
   const line = useStateLine(d.image ? null : d.job_id, d.state, d.error)
   return (
-    <figure className={cx('sb-tile ns-tile', d.final && 'is-final')}>
+    <figure className="sb-tile ns-tile">
       <div className="sb-tile__frame" style={{ aspectRatio: `${ns.width} / ${ns.height}` }}>
         <Frame
           img={d.image}
           label={
             d.punkte != null
-              ? t('image.nightShift.tile.viewScore', { sheet: d.sheet ?? t('image.nightShift.tile.draft'), points: d.punkte })
-              : t('image.nightShift.tile.view', { sheet: d.sheet ?? t('image.nightShift.tile.draft') })
+              ? t('image.nightShift.tile.viewScore', { sheet: d.sheet ?? t('image.nightShift.tile.image'), points: d.punkte })
+              : t('image.nightShift.tile.view', { sheet: d.sheet ?? t('image.nightShift.tile.image') })
           }
           jobId={d.job_id}
           state={d.state}
           error={d.error}
         />
-        {d.final && (
-          <span className="ns-tile__final" title={t('image.nightShift.tile.refinedTitle')}>
-            <Sparkles width={12} height={12} strokeWidth={2} aria-hidden /> {t('image.nightShift.tile.final')}
+        {d.auswahl && !inBest && (
+          <span className="ns-tile__pick">
+            <Sparkles width={12} height={12} strokeWidth={2} aria-hidden /> {t('image.nightShift.tile.picked')}
           </span>
         )}
       </div>
       <figcaption className="sb-tile__cap">
         <span className="sb-tile__head">
-          <span className="sb-tile__title">{d.sheet ?? t('image.nightShift.tile.draftN', { n: d.nummer })}</span>
+          <span className="sb-tile__title">{d.sheet ?? t('image.nightShift.tile.imageN', { n: d.nummer })}</span>
           <Score punkte={d.punkte} />
         </span>
         {d.grund ? (
@@ -915,18 +940,19 @@ function DraftTile({ ns, d }: { ns: Nachtschicht; d: NachtschichtEntwurf }) {
   )
 }
 
-function FinalTile({ ns, f }: { ns: Nachtschicht; f: NachtschichtFinal }) {
+/** Old runs only: a picked image that was rendered once more. */
+function OldBestTile({ ns, f }: { ns: Nachtschicht; f: NachtschichtFinal }) {
   const t = useT()
   const line = useStateLine(f.image ? null : f.job_id, f.state, f.error)
   return (
     <figure className="sb-tile ns-tile">
       <div className="sb-tile__frame" style={{ aspectRatio: `${ns.width} / ${ns.height}` }}>
-        <Frame img={f.image} label={t('image.nightShift.tile.viewFinal', { sheet: f.sheet ?? '' })} jobId={f.job_id} state={f.state} error={f.error} />
+        <Frame img={f.image} label={t('image.nightShift.tile.view', { sheet: f.sheet ?? t('image.nightShift.tile.image') })} jobId={f.job_id} state={f.state} error={f.error} />
       </div>
       <figcaption className="sb-tile__cap">
         <span className="sb-tile__head">
           <span className="sb-tile__title">
-            {f.sheet ? t('image.nightShift.tile.finalSheet', { sheet: f.sheet }) : t('image.nightShift.tile.final')}
+            {f.sheet ?? t('image.nightShift.tile.image')}
           </span>
           <Score punkte={f.punkte} />
         </span>

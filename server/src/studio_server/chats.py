@@ -8,12 +8,19 @@ Answers in progress: while Qwen writes, the answer sits in the chat with `partia
 and is saved regularly. If the server dies, `recover_interrupted()` turns it into
 `interrupted: true` on the next start ("Interrupted" with "Regenerate").
 
+"Regenerate" and "Edit" remove messages before the new answer exists. Until it is saved, the
+removed ones wait in the chat under `replaced`; a run that fails, stays empty or dies with the
+server puts them back (`put_back`). If that cannot be written either (full disk), they keep
+waiting there until the next request for this chat (`Assistant.restore`). What an unfinished
+"Edit" had (new question, start of the answer) stays in the chat as `interrupted_edit`.
+
 The default title ("New chat") is stored in the language of the moment, but an untouched
 default title is shown in the current UI language (`display_title`).
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -22,7 +29,7 @@ import secrets
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import i18n
 from .storage import now_iso, unique_target, write_json
@@ -38,6 +45,7 @@ DEFAULT_TITLE = i18n.msg("chats.default_title", "de")
 TITLE_MAX_AUTO = 48
 TITLE_MAX = 120
 PREVIEW_MAX = 120
+VERSIONS_MAX = 10  # previous answers kept per question
 ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
 
 
@@ -72,6 +80,22 @@ def preview(text: str, limit: int = PREVIEW_MAX) -> str:
     return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
 
 
+def last_message_id(chat: dict[str, Any], generating: bool = False) -> str | None:
+    """Id of the last message a page gets from the server. As in `chat_view`, the partial answer is
+    left out only while it is being written: one that a full disk left behind is shown."""
+    shown = (m for m in reversed(chat.get("messages") or []) if not (generating and m.get("partial")))
+    return next((m["id"] for m in shown if m.get("id")), None)
+
+
+def has_foreign_text(chat: dict[str, Any]) -> bool:
+    """True if text the person did not write may be in the context without a visible source.
+
+    "Summarize and continue" carries documents and passages over as plain summary text, so
+    the new chat stores `foreign`. Continued chats from before that field count as foreign.
+    """
+    return bool(chat.get("foreign", "summary_of" in chat))
+
+
 def _valid_chat(data: Any, chat_id: str | None = None) -> bool:
     if not isinstance(data, dict) or not ID_RE.match(str(data.get("id", ""))):
         return False
@@ -98,6 +122,8 @@ class ChatStore:
         # file name -> {"file", "copy", "since"}; only files that are broken right now
         self.broken: dict[str, dict[str, Any]] = {}
         self._broken_keys: dict[str, tuple[int, int]] = {}
+        # brings waiting image cards up to date when a chat is read (big_ideas_api.py)
+        self.refresh: Callable[[dict[str, Any]], None] | None = None
 
     # ---- Reading with quarantine ----------------------------------------------
     def _data_label(self) -> str:
@@ -177,6 +203,7 @@ class ChatStore:
         projekt_id: str | None = None,
         summary: str | None = None,
         summary_of: dict[str, Any] | None = None,
+        foreign: bool = False,
     ) -> dict[str, Any]:
         now = now_iso()
         title = " ".join((title or "").split())[:TITLE_MAX]
@@ -195,6 +222,7 @@ class ChatStore:
         if summary:
             chat["summary"] = summary
             chat["summary_of"] = summary_of or {}
+            chat["foreign"] = foreign
         self._write(chat)
         return chat
 
@@ -236,7 +264,8 @@ class ChatStore:
     ) -> dict[str, Any] | None:
         """Change an own message and remove everything after it (no branching).
 
-        None if the message does not exist or is not an own message.
+        The removed messages wait in `replaced`, see `put_back`. None if the message does not
+        exist or is not an own message.
         """
         chat = self.get(chat_id)
         if chat is None:
@@ -245,12 +274,17 @@ class ChatStore:
         idx = next((i for i, m in enumerate(msgs) if m.get("id") == message_id), None)
         if idx is None or msgs[idx].get("role") != "user":
             return None
+        self._replace_tail(chat, idx)
+        # an earlier try to edit one of these messages: this one takes its place, if it succeeds
+        kept = chat.get("interrupted_edit") or {}
+        if any(m.get("id") == kept.get("message_id") for m in chat["replaced"]["messages"]):
+            chat["replaced"]["interrupted_edit"] = chat.pop("interrupted_edit", None)
         msg = msgs[idx]
+        msg.pop("answer_error", None)
         if msg.get("content") != content:
             msg["content"] = content
             msg["edited_at"] = now_iso()
         msg.update(extra or {})
-        chat["messages"] = msgs[: idx + 1]
         chat["updated_at"] = now_iso()
         is_first = not any(m.get("role") == "user" for m in msgs[:idx])
         if is_first and chat.get("auto_title", True):
@@ -258,11 +292,30 @@ class ChatStore:
         self._write(chat)
         return msg
 
+    def branch(self, chat_id: str, message_id: str) -> dict[str, Any] | None:
+        source = self.get(chat_id)
+        if source is None:
+            return None
+        for index, message in enumerate(source["messages"]):
+            if message.get("id") != message_id:
+                continue
+            now = now_iso()
+            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign") if key in source}
+            branch.update(id=secrets.token_hex(16), title=("⑂ " + source["title"])[:TITLE_MAX],
+                          auto_title=False, created_at=now, updated_at=now,
+                          messages=source["messages"][:index + 1])
+            self._write(branch)
+            return branch
+        return None
+
     def get(self, chat_id: str) -> dict[str, Any] | None:
         path = self._path(chat_id)
         if path is None:
             return None
-        return self._read(path, chat_id)
+        chat = self._read(path, chat_id)
+        if chat is not None and self.refresh is not None:
+            self.refresh(chat)
+        return chat
 
     def list(self) -> list[dict[str, Any]]:
         out = []
@@ -312,6 +365,8 @@ class ChatStore:
         is_first_user = message.get("role") == "user" and not any(
             m.get("role") == "user" for m in chat["messages"]
         )
+        if chat["messages"]:
+            chat["messages"][-1].pop("answer_error", None)
         chat["messages"].append(message)
         if is_first_user and chat.get("auto_title", True):
             chat["title"] = auto_title(message.get("content", ""))
@@ -333,6 +388,13 @@ class ChatStore:
                 return msg
         return None
 
+    def answer_failed(self, chat_id: str, error: str) -> None:
+        """No answer came to the last own message. `answer_error` counts only while it is the last one."""
+        chat = self.get(chat_id)
+        if chat is not None and chat["messages"] and chat["messages"][-1].get("role") == "user":
+            chat["messages"][-1]["answer_error"] = error
+            self._write(chat)
+
     def remove_message(self, chat_id: str, message_id: str) -> bool:
         chat = self.get(chat_id)
         if chat is None:
@@ -347,7 +409,8 @@ class ChatStore:
     def truncate_after_last_user(self, chat_id: str) -> dict[str, Any] | None:
         """For "Regenerate": remove the answers after the last own message.
 
-        Returns the last own message (None if there is none).
+        The removed answers wait in `replaced`, see `put_back`. Returns the last own message
+        (None if there is none).
         """
         chat = self.get(chat_id)
         if chat is None:
@@ -357,13 +420,105 @@ class ChatStore:
         if idx is None:
             return None
         if len(msgs) > idx + 1:
-            chat["messages"] = msgs[: idx + 1]
+            self._replace_tail(chat, idx)
             chat["updated_at"] = now_iso()
             self._write(chat)
         return chat["messages"][idx]
 
+    @staticmethod
+    def _replace_tail(chat: dict[str, Any], idx: int) -> None:
+        """Cut the chat after the own message `idx`, keep the cut part in `replaced` and the
+        answers to this question as its previous answers."""
+        msgs = chat["messages"]
+        chat["replaced"] = {"token": secrets.token_hex(8), "messages": copy.deepcopy(msgs[idx:])}
+        answers = []
+        for m in msgs[idx + 1:]:
+            if m.get("role") != "assistant":
+                break
+            if m.get("content"):
+                answers.append(m["content"])
+        if answers:
+            msgs[idx]["answer_versions"] = [*(msgs[idx].get("answer_versions") or []), *answers][-VERSIONS_MAX:]
+        chat["messages"] = msgs[: idx + 1]
+
+    def keep_new(self, chat_id: str, token: str) -> None:
+        """The new answer is saved: the replaced messages are no longer needed."""
+        chat = self.get(chat_id)
+        if chat is not None and (chat.get("replaced") or {}).get("token") == token:
+            del chat["replaced"]
+            self._write(chat)
+
+    def put_back(self, chat_id: str, token: str | None = None) -> bool:
+        """No new answer came: put the replaced messages back. False if there are none.
+
+        `token`: only the ones cut for this run (a newer run may have cut others meanwhile).
+        """
+        chat = self.get(chat_id)
+        if chat is None or not self._put_back(chat, token):
+            return False
+        self._write(chat)
+        return True
+
+    @staticmethod
+    def _put_back(chat: dict[str, Any], token: str | None = None) -> bool:
+        replaced = chat.get("replaced")
+        if not isinstance(replaced, dict) or (token is not None and replaced.get("token") != token):
+            return False
+        del chat["replaced"]
+        old = replaced.get("messages")
+        if not isinstance(old, list) or not old or not isinstance(old[0], dict):
+            return False
+        msgs = chat["messages"]
+        idx = next((i for i, m in enumerate(msgs) if m.get("id") == old[0].get("id")), None)
+        if idx is None:
+            return False
+        # what the new answer got to say before it broke off stays readable: below the same question
+        # as a previous answer, else together with the new question (it is no answer to the old one)
+        part = [m["content"] for m in msgs[idx + 1:] if m.get("role") == "assistant" and (m.get("content") or "").strip()]
+        kept = replaced.get("interrupted_edit")
+        question = msgs[idx].get("content")
+        if question == old[0].get("content"):
+            if part:
+                old[0]["answer_versions"] = [*(old[0].get("answer_versions") or []), *part][-VERSIONS_MAX:]
+        elif part or not kept or not kept.get("answer") or kept.get("message_id") != old[0].get("id"):
+            # a new try without a word, also with other wording, does not take the place of a partial answer
+            kept = {"message_id": old[0].get("id"), "content": question, "answer": "\n\n".join(part)}
+        if kept:
+            chat["interrupted_edit"] = kept
+        chat["messages"] = [*msgs[:idx], *old]
+        if chat.get("auto_title", True) and not any(m.get("role") == "user" for m in msgs[:idx]):
+            chat["title"] = auto_title(old[0].get("content") or "")
+        return True
+
+    def use_version(self, chat_id: str, message_id: str, index: int) -> dict[str, Any] | None:
+        """"Use this answer": a previous answer takes the place of the current one, which
+        becomes a previous answer itself. None if question or version do not exist. ValueError if
+        the current answer has image cards: a previous answer is only text, they would be lost."""
+        chat = self.get(chat_id)
+        if chat is None:
+            return None
+        msgs = chat["messages"]
+        at = next((i for i, m in enumerate(msgs) if m.get("id") == message_id), None)
+        versions = list(msgs[at].get("answer_versions") or []) if at is not None else []
+        if at is None or not 0 <= index < len(versions):
+            return None
+        if at + 1 < len(msgs) and msgs[at + 1].get("auftraege"):
+            raise ValueError("the current answer has image cards")
+        answer = {"id": secrets.token_hex(8), "created_at": now_iso(), "role": "assistant", "content": versions.pop(index)}
+        if at + 1 < len(msgs) and msgs[at + 1].get("role") == "assistant":
+            if msgs[at + 1].get("content"):
+                versions.append(msgs[at + 1]["content"])
+            msgs[at + 1] = answer
+        else:
+            msgs.insert(at + 1, answer)
+        msgs[at]["answer_versions"] = versions
+        chat["updated_at"] = now_iso()
+        self._write(chat)
+        return chat
+
     def recover_interrupted(self) -> int:
-        """At start: mark partial answers of a crashed run as "interrupted"."""
+        """At start: mark partial answers of a crashed run as "interrupted", or put the messages
+        back that this run was about to replace."""
         fixed = 0
         for path in self.dir.glob("*.json"):
             if not ID_RE.match(path.stem):
@@ -371,7 +526,7 @@ class ChatStore:
             chat = self._read(path)
             if chat is None:
                 continue
-            changed = False
+            changed = self._put_back(chat)
             for msg in chat.get("messages") or []:
                 if isinstance(msg, dict) and msg.get("partial"):
                     msg.pop("partial", None)

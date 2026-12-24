@@ -39,6 +39,7 @@ i18n.register({
         "de": "> Fortsetzung von „{origin}“. Zusammenfassung:",
     },
     "export.you": {"en": "You", "de": "Du"},
+    "export.answer": {"en": "Answer", "de": "Antwort"},
     "export.attached": {"en": "_Attached: {names}_", "de": "_Angehängt: {names}_"},
     "export.image": {"en": "Image", "de": "Bild"},
     "export.images.one": {"en": "_Image: {names}_", "de": "_Bild: {names}_"},
@@ -98,9 +99,16 @@ def document_label(doc: dict[str, Any], lang: str | None = None) -> str:
     return name
 
 
+def answer_model(m: dict[str, Any]) -> str | None:
+    """Name of the model that wrote this answer; older chats did not store it (None)."""
+    stats = m.get("stats")
+    name = stats.get("model") if isinstance(stats, dict) else None
+    return name if isinstance(name, str) and name.strip() else None
+
+
 def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
     """A chat as readable Markdown. Labels in `lang` (default: the current language);
-    what the person and Qwen wrote stays as it is."""
+    what the person and the chat model wrote stays as it is."""
     lines = [f"# {chat.get('title') or 'Chat'}", ""]
     summary = chat.get("summary")
     if isinstance(summary, str) and summary.strip():
@@ -112,7 +120,7 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
         role = m.get("role")
         if role not in ("user", "assistant"):
             continue
-        who = msg("export.you", lang) if role == "user" else "Qwen"
+        who = msg("export.you", lang) if role == "user" else answer_model(m) or msg("export.answer", lang)
         stamp = m.get("created_at") or ""
         lines.append(f"## {who}{' · ' + stamp if stamp else ''}")
         lines.append("")

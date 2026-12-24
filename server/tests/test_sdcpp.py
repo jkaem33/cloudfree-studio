@@ -62,13 +62,12 @@ def catalog_data() -> dict:
     }
     z = _model("tiny-z", "sdcpp/tiny-z", ["z-Q4.gguf", "te.gguf", "ae.safetensors"], {
         "components": {"llm": "te.gguf", "vae": "ae.safetensors", "llm_vision": None},
-        "presets": {"entwurf": _preset("z-Q4.gguf", 6), "final": _preset("z-Q4.gguf", 9)},
+        "presets": {"entwurf": _preset("z-Q4.gguf", 6)},
         "capabilities": {"img2img": True, "edit": False, "inpaint": True, "references": False},
     })
-    q = _model("tiny-qwen", "sdcpp/tiny-qwen", ["q-turbo.gguf", "q-base.gguf", "vl.gguf", "mmproj.gguf", "vae.st"], {
+    q = _model("tiny-qwen", "sdcpp/tiny-qwen", ["q-turbo.gguf", "vl.gguf", "mmproj.gguf", "vae.st"], {
         "components": {"llm": "vl.gguf", "vae": "vae.st", "llm_vision": "mmproj.gguf"},
-        "presets": {"entwurf": _preset("q-turbo.gguf", 8, 1.0, "euler", "qwen-image-2.1-turbo"),
-                    "final": _preset("q-base.gguf", 30, 6.0, "euler")},
+        "presets": {"entwurf": _preset("q-turbo.gguf", 8, 1.0, "euler", "qwen-image-2.1-turbo")},
         "capabilities": {"img2img": True, "edit": True, "inpaint": True, "references": True},
     }, bundle="optional", acceptance=True)
     up = _model("tiny-up", "sdcpp/upscale", ["RealESRGAN_x4plus.safetensors"],
@@ -274,16 +273,14 @@ def test_command_text(sd, tmp_path, settings):
         "-W", "1216", "-H", "896", "--seed", "5", "--steps", "6", "--cfg-scale", "1",
         "--disable-image-metadata", "-o", str(tmp_path / "roh.png"),
     ]
-    # final preset: its own steps; no prompt text anywhere in argv
-    assert _cmd(sd, tmp_path, "final")[_cmd(sd, tmp_path, "final").index("--steps") + 1] == "9"
 
 
 def test_command_img2img_inpaint_and_refs_ignored(sd, tmp_path):
     canvas, ref = tmp_path / "ausgang.png", tmp_path / "ref.png"
-    argv = _cmd(sd, tmp_path, "final", RunOptions(images=[canvas], strength=0.55, steps=24, kind="verfeinern"))
+    argv = _cmd(sd, tmp_path, "entwurf", RunOptions(images=[canvas], strength=0.55, steps=24, kind="vorlage"))
     assert argv[argv.index("--init-img") + 1] == str(canvas) and argv[argv.index("--strength") + 1] == "0.55"
-    assert argv[argv.index("--steps") + 1] == "9"  # the preset's own steps, not Draw Things' 24
-    assert sd._planned_steps == 4  # sd.cpp samples about steps × strength
+    assert argv[argv.index("--steps") + 1] == "6"  # the preset's own steps, not Draw Things' 24
+    assert sd._planned_steps == 3  # sd.cpp samples about steps × strength
     argv = _cmd(sd, tmp_path, "entwurf", RunOptions(images=[canvas], strength=0.8, kind="vorlage"))
     assert "--init-img" in argv and argv[argv.index("--strength") + 1] == "0.80"
     mask = tmp_path / "m.png"
@@ -309,8 +306,8 @@ def test_command_edit_and_references_with_qwen(sd, tmp_path, settings, cat):
     assert argv[argv.index("--llm_vision") + 1] == str(folder / "mmproj.gguf")
     assert argv[argv.index("--sigmas") + 1] == "qwen-image-2.1-turbo"
     assert argv[argv.index("--sampling-method") + 1] == "euler"
-    argv = _cmd(eng, tmp_path, "final", RunOptions(images=[ref], strength=1.0, kind="text"))
-    assert argv.count("-r") == 1 and "--llm_vision" in argv and argv[argv.index("--cfg-scale") + 1] == "6"
+    argv = _cmd(eng, tmp_path, "entwurf", RunOptions(images=[ref], strength=1.0, kind="text"))
+    assert argv.count("-r") == 1 and "--llm_vision" in argv and argv[argv.index("--cfg-scale") + 1] == "1"
     meta = eng.metadata("entwurf", RunOptions())
     assert meta["model_name"] == "Tiny Qwen Turbo" and meta["guidance_scale"] == 1.0
     assert meta["engine"] == "sdcpp" and meta["engine_label"] == "stable-diffusion.cpp"
@@ -402,7 +399,7 @@ def test_environment_is_filtered(sd, monkeypatch):
 # ---- check, capabilities, job kinds ----------------------------------------------------------------
 def test_check_states(sd, tmp_path, settings, cat, monkeypatch):
     st = sd.check()
-    assert st.ready and isinstance(st, SdCppStatus) and st.blocking("final") is None
+    assert st.ready and isinstance(st, SdCppStatus) and st.blocking("entwurf") is None
     # No program
     missing = sd.make(binary=tmp_path / "nope" / "sd-cli")
     st = missing.check()
@@ -447,7 +444,7 @@ def test_capabilities_and_art_problem(sd, settings, cat, monkeypatch):
     assert caps["upscale"] == {"2": False, "4": False}
     assert sd.art_problem("bearbeiten") and "Tiny Z" in sd.art_problem("bearbeiten")
     assert sd.art_problem("text", references=2) is None
-    assert sd.art_problem("retusche") is None and sd.art_problem("verfeinern") is None
+    assert sd.art_problem("retusche") is None and sd.art_problem("vorlage") is None
     install_model(settings, cat, "tiny-up")
     assert sd.capabilities()["upscale"] == {"2": True, "4": True}
     # Platform: supported only where an official build exists (an explicit program counts too)
@@ -464,16 +461,16 @@ def test_memory_needed(sd, monkeypatch):
     big = sd.make(hw=gpu_hw(16))
     big.check()
     monkeypatch.setattr(big, "_files_bytes", lambda e, p: 10 * GiB)
-    assert big.memory_needed("final") == image_sdcpp.GPU_RUN_RAM_BYTES
+    assert big.memory_needed("entwurf") == image_sdcpp.GPU_RUN_RAM_BYTES
     small = sd.make(hw=gpu_hw(4))
     monkeypatch.setattr(small, "_files_bytes", lambda e, p: 10 * GiB)
-    assert small.memory_needed("final") == int(10 * GiB * 1.1) + image_sdcpp.RUN_OVERHEAD_BYTES
+    assert small.memory_needed("entwurf") == int(10 * GiB * 1.1) + image_sdcpp.RUN_OVERHEAD_BYTES
 
 
 def test_drawthings_defaults_unchanged(tmp_path):
     dt = engine_mod.DrawThingsEngine(binary=tmp_path / "dt", models_dir=tmp_path / "m", work_dir=tmp_path / "w",
                                      model_sizes={}, cli_temp_dir=None, side_effect_dir=tmp_path / "s")
-    assert dt.art_problem("bearbeiten", 3) is None and dt.memory_needed("final") is None
+    assert dt.art_problem("bearbeiten", 3) is None and dt.memory_needed("entwurf") is None
     assert dt.offline_problem(["x", "--local", "--offline", "--no-download-missing"]) is None
     assert dt.offline_problem(["x", "--remote"]) is not None
     caps = dt.capabilities()
@@ -551,6 +548,18 @@ def test_generate_upscale_2x_via_x4(sd, tmp_path, settings, cat):
     with Image.open(result.path) as im:
         assert im.size == (256, 128)
     assert fake_log(sd.fake)[-1]["mode"] == "upscale"
+
+
+def test_generate_upscales_a_free_size(sd, tmp_path, settings, cat):
+    from PIL import Image
+
+    install_model(settings, cat, "tiny-up")
+    canvas = png(tmp_path / "ausgang.png", (100, 70))
+    result = _generate(sd, width=100, height=70,
+                       options=RunOptions(images=[canvas], strength=0.0, steps=0, upscaler="x", upscale_factor=2,
+                                          kind="hochskalieren"))
+    with Image.open(result.path) as im:
+        assert im.size == (200, 140)
 
 
 def test_upscale_runs_without_image_model(sd, tmp_path, settings, cat):
@@ -714,8 +723,7 @@ def test_mac_default_is_still_draw_things(monkeypatch, settings):
 
 # ---- timing --------------------------------------------------------------------------------------------
 def test_timing_keeps_sdcpp_measurements(tmp_path, sd):
-    assert {"entwurf", "final", "final-verfeinern", "entwurf-bild", "hochskalieren-x2",
-            "hochskalieren-x4"} <= set(timing.START_SECONDS["sdcpp"])
+    assert {"entwurf", "entwurf-bild", "hochskalieren-x2", "hochskalieren-x4"} <= set(timing.START_SECONDS["sdcpp"])
     path = tmp_path / "timing.json"
     t = timing.Timing(path)
     t.record("entwurf", 1216, 896, 33.0, engine="sdcpp")
@@ -723,7 +731,7 @@ def test_timing_keeps_sdcpp_measurements(tmp_path, sd):
     assert again.estimate("entwurf", 1216, 896, engine="sdcpp") == {"seconds": 33, "count": 1, "source": "gemessen"}
     # Guide values come from the installed model and build (CPU build: the cpu column)
     assert timing.START_SECONDS["sdcpp"]["entwurf"] == 300.0
-    assert again.estimate("final", 1216, 896, engine="sdcpp")["source"] == "Richtwert"
+    assert again.estimate("entwurf-bild", 1216, 896, engine="sdcpp")["source"] == "Richtwert"
     timing.register_guides("sdcpp", {"entwurf": 20, "bad": -1, "x": True})
     assert timing.START_SECONDS["sdcpp"]["entwurf"] == 20.0 and "bad" not in timing.START_SECONDS["sdcpp"]
 
@@ -749,7 +757,7 @@ def test_image_job_through_the_api(make_app, sd, settings, log):
 
         job = wait_for(finished, timeout=20)
         assert job["state"] == "fertig", job
-        assert job["steps"] == 6  # the model's draft preset, not Draw Things' 8
+        assert job["steps"] == 6  # the model's own steps, not Draw Things' 8
         meta = studio.images.get(job["image_id"])
         assert meta["engine"] == "sdcpp" and meta["model_name"] == "Tiny Z" and meta["width"] == 1216
         assert meta["engine_label"] == "stable-diffusion.cpp" and meta["variant"] == "cpu"
@@ -758,15 +766,6 @@ def test_image_job_through_the_api(make_app, sd, settings, log):
         # Editing needs a model that can edit: refused when the job is created (409)
         r = c.post(f"/api/images/{job['image_id']}/aendern", json={"anweisung": "rotes Dach"})
         assert r.status_code == 409 and "Tiny Z" in r.json()["detail"]
-        # Refining works (img2img)
-        r = c.post("/api/jobs", json={"prompt": "ein Leuchtturm", "preset": "final", "art": "verfeinern",
-                                      "source_image_id": job["image_id"]})
-        assert r.status_code == 201, r.text
-        jid = r.json()["id"]
-        job2 = wait_for(finished, timeout=20)
-        assert job2["state"] == "fertig", job2
-        argv = fake_log(sd.fake)[-1]["argv"]
-        assert "--init-img" in argv and argv[argv.index("--strength") + 1] == "0.55"
         # No heat model for sd.cpp: the throttle factor is not learned from these runs
         assert studio.jobs._thermal_factor() is None
         assert not (settings.jobs_file.parent / "waerme.json").exists()
@@ -808,7 +807,7 @@ def test_upscale_job_finishes_without_image_model_through_the_queue(make_app, sd
         job = wait_for(lambda: finished(jid), timeout=20)
         assert job["state"] == "fertig", job
         _rmtree_retry(settings.models_dir / "sdcpp" / "tiny-z")
-        assert sd.check().blocking("final") is not None  # images: blocked
+        assert sd.check().blocking("entwurf") is not None  # images: blocked
         r = c.post(f"/api/images/{job['image_id']}/hochskalieren", json={"faktor": 4})
         assert r.status_code in (200, 201), r.text
         up = wait_for(lambda: finished(r.json()["id"]), timeout=20)
@@ -817,12 +816,12 @@ def test_upscale_job_finishes_without_image_model_through_the_queue(make_app, sd
 
 def test_memory_needed_per_job_kind(sd, settings, cat, monkeypatch):
     """An upscale counts only the upscaler; the first job may probe the hardware (in a thread)."""
-    assert sd.memory_needed("final", kind="hochskalieren") is None  # no upscaler installed
+    assert sd.memory_needed("entwurf", kind="hochskalieren") is None  # no upscaler installed
     install_model(settings, cat, "tiny-up")
     up = sum(f.size for f in cat.get("tiny-up").files)
-    assert sd.memory_needed("final", kind="hochskalieren") == up + image_sdcpp.RUN_OVERHEAD_BYTES
-    weights = sd._files_bytes(sd.active_model(), "final")
-    assert sd.memory_needed("final", kind="text") == int(weights * 1.1) + image_sdcpp.RUN_OVERHEAD_BYTES
+    assert sd.memory_needed("entwurf", kind="hochskalieren") == up + image_sdcpp.RUN_OVERHEAD_BYTES
+    weights = sd._files_bytes(sd.active_model(), "entwurf")
+    assert sd.memory_needed("entwurf", kind="text") == int(weights * 1.1) + image_sdcpp.RUN_OVERHEAD_BYTES
     # probe=True runs the first detection; probe=False never does
     (sd.fake.parent / "ggml-vulkan.so").write_bytes(b"x")
     gpu = sd.make(hw=None)
@@ -830,8 +829,8 @@ def test_memory_needed_per_job_kind(sd, settings, cat, monkeypatch):
     monkeypatch.setattr(image_sdcpp.hardware, "_cache", None, raising=False)
     monkeypatch.setattr(image_sdcpp.hardware, "detect", lambda: calls.append(1) or gpu_hw(16))
     monkeypatch.setattr(gpu, "_files_bytes", lambda e, p: 10 * GiB)
-    assert gpu.memory_needed("final") == int(10 * GiB * 1.1) + image_sdcpp.RUN_OVERHEAD_BYTES and not calls
-    assert gpu.memory_needed("final", probe=True) == image_sdcpp.GPU_RUN_RAM_BYTES and calls
+    assert gpu.memory_needed("entwurf") == int(10 * GiB * 1.1) + image_sdcpp.RUN_OVERHEAD_BYTES and not calls
+    assert gpu.memory_needed("entwurf", probe=True) == image_sdcpp.GPU_RUN_RAM_BYTES and calls
 
 
 def test_a_kind_the_active_model_cannot_do_fails_at_run_time(sd, tmp_path):
@@ -849,3 +848,12 @@ def test_windows_environment_keeps_mixed_case_names(sd, monkeypatch):
     with platform_support.simulate_os("windows"):
         env = sd.environment()
     assert env.get("SYSTEMDRIVE") == "C:" and "HF_TOKEN" not in env
+
+
+def test_explicit_sampling_settings_do_not_change_catalog(sd, tmp_path):
+    opts = RunOptions(steps=12, tuning={"steps": 12, "guidance": 2.5})
+    argv = _cmd(sd, tmp_path, "entwurf", options=opts)
+    assert argv[argv.index("--steps")+1] == "12"
+    assert argv[argv.index("--cfg-scale")+1] == "2.5"
+    original = _cmd(sd, tmp_path, "entwurf")
+    assert original[original.index("--steps")+1] == "6"

@@ -9,8 +9,8 @@
 </h1>
 
 <p align="center">
-  Private KI auf deinem eigenen Computer: mit einem lokalen Sprachmodell chatten und Bilder erzeugen –<br>
-  offline, ohne Konto, ohne Cloud. Auf dem Mac, unter Windows und unter Linux.
+  Private KI auf deinem eigenen Computer: Chat, Bilder, Video, Stimme und Musik.<br>
+  Ohne Konto, ohne Cloud. Auf dem Mac, unter Windows und unter Linux.
 </p>
 
 <p align="center">
@@ -28,11 +28,9 @@
   <a href="CHANGELOG.md">Änderungen</a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/demo-de.webp" width="840" alt="Animation: Eine Frage im Chat bekommt vom lokalen Qwen-Modell eine Antwort in zwei Sätzen, danach macht der Bildmodus aus einer kurzen Beschreibung eines Leuchtturms bei Sonnenuntergang einen Entwurf.">
-</p>
+https://github.com/user-attachments/assets/b925e0d4-d6bb-49f1-aa9e-b46aeed9b882
 
-<p align="center"><sub>Aufgenommen in einem lokalen Studio: Die Chat-Antwort kommt vom kleinen Qwen3.5 4B auf einem Mac. Das Bild ist ein Platzhalter aus Studios Test-Engine, damit die Aufnahme ohne Bildmodell auskam; echte Entwürfe kommen von Qwen Image 2.1 oder den Bildmodellen für PCs.</sub></p>
+<p align="center"><sub>Launch-Trailer: 45 Sekunden, mit Musik. Er zeigt die Oberfläche von Version 3.0 in einer 3D-Szene. Antworten und Bild haben Qwen3.5 und Qwen Image 2.1 Turbo auf einem Mac erzeugt; die Wartezeit auf das Bild ist herausgeschnitten.</sub></p>
 
 Die Dokumentation im Ordner `docs/` ist auf Englisch; die Oberfläche von Studio gibt es auf Englisch und Deutsch.
 
@@ -40,33 +38,53 @@ Die Dokumentation im Ordner `docs/` ist auf Englisch; die Oberfläche von Studio
 
 ## Was es ist
 
-Cloudfree Studio ist ein Arbeitsplatz für zwei Dinge, die sonst meist in der Cloud passieren:
+Cloudfree Studio führt KI-Modelle auf dem Computer aus, vor dem du sitzt. Deine Chats, Dokumente und Bilder bleiben dort.
 
-- **Chat** mit einem lokalen Sprachmodell: Denken an/aus, Personas und Antwortstile, Dokumente und Bilder im Chat, Diktat mit Whisper (Mac) und Antworten aus deinen eigenen Ordnern mit Quellen. Auf einem Mac mit Apple-Chip läuft der Chat mit [MLX](https://github.com/ml-explore/mlx) (Standard: Qwen3.6 35B-A3B, 4 Bit). Unter Windows und Linux laufen GGUF-Modelle mit [llama.cpp](https://github.com/ggml-org/llama.cpp), in dem Build, der zur Grafikkarte passt (CUDA, Vulkan oder CPU).
-- **Bilder:** auf dem Mac mit Qwen Image 2.1 über die [Draw Things Engine](https://github.com/drawthingsai/draw-things-community) (`draw-things-cli`); unter Windows und Linux über [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) mit Z-Image Turbo, FLUX.2 klein 4B oder Qwen Image 2.1. Ein schneller Entwurf, ein Final als Verfeinerung, Varianten, Hochskalieren, Retusche, Storyboards, Projekte und eine Nachtschicht, die die Warteschlange abarbeitet, solange der Computer am Strom hängt.
+- **Chat** mit einem lokalen Sprachmodell. Du kannst Dokumente (PDF, Word, Excel, Text) und Bilder anhängen, Antworten mit Quellen aus deinen eigenen Ordnern bekommen, zu früheren Antworten zurückkehren und nach Word, Excel, Markdown oder HTML exportieren.
+- **Bilder:** aus einem Prompt oder einem eigenen Foto in einem Schritt. Dazu Varianten, Retusche, Vergrößern, Storyboards, Projekte und eine Nachtschicht, die eine Liste von Ideen abarbeitet, solange der Computer am Strom hängt.
+- **Arbeitsbereich:** Texte und Code vergleichen, Text in Bildern und Scans erkennen, mehrere Schritte nacheinander oder nach Zeitplan ausführen, Bildebenen kombinieren, Clips auf einer Zeitleiste schneiden, Aufnahmen in Text umwandeln, Texte vorlesen lassen, Melodien schreiben.
+- **Videos:** kurze Videos, Bilder oder Clips nach einer Vorlage verändern. Videos brauchen einen Mac oder einen x64-PC und sind auf einem echten PC noch nicht getestet.
 
-Alles läuft auf dem Computer, auf dem es installiert ist. Der Server lauscht nur auf `127.0.0.1`/`::1`, und es gibt keine Telemetrie. Das Netz nutzen nur `setup.sh` / `setup.ps1`, Downloads, die du selbst im Modell-Manager der App startest, und „Nach Updates suchen“, wenn du darauf klickst; Studio selbst läuft offline. Text- und Bildmodelle teilen sich den Arbeitsspeicher: Studio hält immer nur ein großes Modell geladen und entlädt das Chatmodell nach 15 Minuten ohne Nutzung.
+Was auf deinem Computer läuft, hängt von Arbeitsspeicher und Grafikkarte ab. Die [Hardware-Seite](docs/HARDWARE.md) beschreibt das genau, und die App zeigt bei jedem Modell, ob es passt. Viele Werkzeuge für Video, Stimmen und Musik sind in der App als **Experimentell** gekennzeichnet: Sie funktionieren, machen aber Fehler.
 
-Andere Programme auf demselben Computer, etwa Editoren und Skripte, können das Chatmodell über eine optionale [OpenAI-kompatible lokale API](docs/LOCAL-API.md) mit Token nutzen (standardmäßig aus). Chats lassen sich als Markdown oder als eine einzelne, in sich geschlossene HTML-Datei exportieren.
+**Privatsphäre.** Das Programm ist nur auf diesem Computer erreichbar, und es gibt keine Telemetrie. Studio nutzt das Internet nur nach einem Klick: um Modelle zu suchen, sie herunterzuladen, nach Updates zu sehen und eines zu installieren. Die fertigen Apps haben außerdem einen [Offline- und einen Enterprise-Modus](docs/MODES.md), die auch das abschalten.
 
-Die Oberfläche ist standardmäßig Englisch, Deutsch lässt sich einstellen (Einstellungen › Sprache). Sie ist hell und auf Barrierefreiheit getestet (Tastatur, Screenreader, Kontrast nach WCAG AA). Eine optionale native Mac-App bringt ein Dock-Symbol und ein Symbol in der Menüleiste; unter Windows und Linux macht eine optionale Desktop-App dasselbe mit einem Fenster und einem Tray-Symbol.
+**Gut zu wissen**
+
+- Die Oberfläche gibt es auf Englisch und Deutsch, hell und dunkel. Die Sprache stellst du ganz oben in den Einstellungen um.
+- Es ist immer nur ein großes Modell geladen. Nach 15 Minuten ohne Nutzung entlädt Studio das Chatmodell.
+- Andere Programme auf dem Computer können das Chatmodell über eine [lokale API](docs/LOCAL-API.md) nutzen (standardmäßig aus).
+- Manche Modelle darfst du nicht gewerblich nutzen. Die App zeigt das vor dem Download, und [docs/LICENSES.md](docs/LICENSES.md) nennt alle Lizenzen.
 
 ## Bildschirmfotos
+
+<p align="center">
+  <img src="docs/assets/demo-de.webp" width="840" alt="Animation: Eine Frage im Chat bekommt vom lokalen Qwen-Modell eine Antwort in zwei Sätzen, danach macht der Bildmodus aus einer kurzen Beschreibung das Bild eines schwarzen Panthers in dunklem Wasser und öffnet es.">
+</p>
+
+<p align="center"><sub>Die Oberfläche von Version 3.0. Antwort und Bild haben Qwen3.5 4B und Qwen Image 2.1 Turbo auf einem Mac erzeugt; hier werden sie abgespielt. Das Bild brauchte 69 Sekunden; die Aufnahme kürzt diese Zeit, den Prompt und die Größe.</sub></p>
 
 <table>
   <tr>
     <td width="50%"><img src="docs/assets/screenshot-chat-de.webp" alt="Chat-Ansicht: eine Frage zu lokaler KI und Privatsphäre, darunter die Antwort des lokalen Modells mit 43,4 Token pro Sekunde, im Kopf die Kontextanzeige („815 von 64k“) und der Modellstatus."></td>
-    <td width="50%"><img src="docs/assets/screenshot-image-de.webp" alt="Bildbetrachter: ein Entwurf eines Leuchtturms bei Sonnenuntergang, daneben Prompt, Seed, Größe, Qualität, Modell, Engine und die Schaltflächen Als Final verfeinern, Prompt übernehmen, Herunterladen und Ändern."></td>
+    <td width="50%"><img src="docs/assets/screenshot-image-de.webp" alt="Bildbetrachter: ein schwarzer Panther mit goldenen Augen in dunklem Wasser, daneben Prompt, Seed, Größe, Modell, Engine und die Schaltflächen Prompt übernehmen, Herunterladen und Ändern."></td>
   </tr>
   <tr>
     <td>Chat mit einem lokalen Modell: Antworttempo, Kontext und Modellzustand auf einen Blick.</td>
-    <td>Bildentwürfe in Sekunden bis Minuten, auf Wunsch zum Final verfeinert.</td>
+    <td>Bilder in Sekunden bis Minuten, danach ändern, retuschieren oder vergrößern.</td>
   </tr>
 </table>
 
 ## Schnellstart
 
-**Eine Zeile** (installiert uv, falls es fehlt, holt die neueste Version in den Datenordner und installiert die Laufzeitumgebung; die Modelle wählst du danach in der App):
+**Fertige App.** Ab Version 3.0 gibt es auf der [Release-Seite](https://github.com/jkaem33/cloudfree-studio/releases) eine App, die alles außer den Modellen enthält:
+
+- **Mac** mit Apple-Chip und macOS 15 oder neuer: `Cloudfree-<version>-macOS-arm64.zip`
+- **Windows** x64: die `.exe`- oder `.msi`-Datei; **Linux** x64: die `.AppImage`- oder `.deb`-Datei
+
+Die Dateien sind nicht von Apple oder Microsoft signiert, deshalb warnt dich dein System beim ersten Start. [INSTALL.md](docs/INSTALL.md) zeigt, wie du die Datei prüfst und öffnest.
+
+**Aus dem Quellcode, in einer Zeile.** Du brauchst [Node.js](https://nodejs.org) 20 oder neuer und auf dem Mac die Command Line Tools (`xcode-select --install`). Die erste Zeile ist für Mac und Linux, die zweite für Windows PowerShell. Lies ein Skript, bevor du es so ausführst: [install.sh](install.sh), [install.ps1](install.ps1).
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh
@@ -76,89 +94,73 @@ curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/insta
 irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1 | iex
 ```
 
-Die erste Zeile ist für Mac und Linux, die zweite für Windows PowerShell. Lies ein Skript, bevor du es in eine Shell leitest: [install.sh](install.sh), [install.ps1](install.ps1). Node.js 20 oder neuer muss vorher installiert sein (auf dem Mac außerdem die Xcode Command Line Tools).
-
-**Oder Schritt für Schritt:** ein Befehl nach dem Klonen. Er prüft den Computer, installiert die Abhängigkeiten, wählt die Engines und Modelle, die zu dieser Hardware passen, lädt sie herunter und prüft jede Datei per sha256.
-
-Mac und Linux:
+**Aus dem Quellcode, Schritt für Schritt** (Mac und Linux; für Windows siehe [INSTALL.md](docs/INSTALL.md#5-set-up)):
 
 ```bash
-git clone https://github.com/jkaem33/cloudfree-studio.git && cd cloudfree-studio && ./setup.sh && ./start.sh
+git clone https://github.com/jkaem33/cloudfree-studio.git
+cd cloudfree-studio
+./setup.sh
+./start.sh
 ```
 
-Windows (PowerShell, ohne Administratorrechte):
+Öffne dann `http://localhost:8790`. Das Setup wählt Modelle, die zu deinem Computer passen. Das sind etwa 42 GB auf einem Mac mit 32 GB, 12 bis 16 GB auf einem PC mit Grafikkarte und 2 GB auf einem PC ohne.
 
-```powershell
-git clone https://github.com/jkaem33/cloudfree-studio.git; cd cloudfree-studio
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
-powershell -ExecutionPolicy Bypass -File .\start.ps1
-```
+**Mit einem KI-Agenten:** Gib ihm dieses Repository und sag „Set up Cloudfree Studio“. In [AGENTS.md](AGENTS.md) steht jeder Schritt und was er dich fragen muss.
 
-Dann `http://localhost:8790` öffnen. Auf einem Mac mit 32 GB lädt das ~49 GB herunter (Chat, Bilder und die Extras), auf einem PC mit Grafikkarte meist 12–16 GB. Um vorher zu sehen, was es auswählen würde, installiere nur die Laufzeitumgebung (`./setup.sh --models none` / `.\setup.ps1 -Models none`) und lass dir dann den Katalog anzeigen (`--list` / `-List`).
-
-Du brauchst [uv](https://docs.astral.sh/uv/), Node.js 20 oder neuer und auf dem Mac die Xcode Command Line Tools. Setup prüft das und nennt dir den Installationsbefehl, wenn etwas fehlt (Mac: `xcode-select --install`, `brew install uv node`; Windows: `winget install --id=astral-sh.uv -e`, `winget install --id=OpenJS.NodeJS.LTS -e`).
-
-Lieber die Modelle in der App auswählen? Installiere nur die Laufzeitumgebung: Der erste Start zeigt dann einen Einrichtungsbildschirm mit Empfehlungen für deine Hardware, und du lädst von dort herunter. Alles Weitere passiert auf der Seite **Modelle** (Einstellungen › Modelle).
-
-Optionale Apps: Auf dem Mac legt `./mac-app/build.sh --install` **Cloudfree** in `/Applications`; für Windows und Linux hängen die Installer der Desktop-App (`.exe`, `.msi`, `.AppImage`, `.deb`) ab 2.0 an jeder [GitHub-Version](https://github.com/jkaem33/cloudfree-studio/releases). Sie sind noch nicht code-signiert, siehe [INSTALL.md](docs/INSTALL.md#desktop-app-windows-and-linux).
-
-**Mit einem KI-Agenten:** Gib ihm dieses Repository und sag „Set up Cloudfree Studio“. [AGENTS.md](AGENTS.md) beschreibt ihm jeden Schritt unter macOS, Windows und Linux, was er dich fragen soll (die Downloadgröße, die Qwen-Image-Lizenz) und was er nicht tun darf.
-
-**Aktualisieren:** Einstellungen › Über & Updates sucht nur dann nach einer neuen Version, wenn du auf „Nach Updates suchen“ klickst. In einer Git-Installation wechselt `./setup.sh --update` (Windows: `.\setup.ps1 -Update`) auf die neueste Versionsmarke und baut die Laufzeitumgebung neu; deine Chats, Bilder und Modelle bleiben unberührt. Details in [INSTALL.md](docs/INSTALL.md#updating).
-
-Alle Optionen, Speicherorte und Hilfe bei Problemen: **[docs/INSTALL.md](docs/INSTALL.md)**.
+**Erste Schritte:** Das [Handbuch](docs/MANUAL.md) (auf Englisch) beginnt mit dem ersten Chat und dem ersten Bild.
 
 ## Hardware
 
-| | Status | Chat | Bilder | Wissen | Diktat, Hilfsmodell | App |
-|---|---|---|---|---|---|---|
-| **Mac mit Apple-Chip**, macOS 14+, 32 GB | unterstützt, auf einem echten Mac getestet (M5, 32 GB) | MLX (oder llama.cpp mit GGUF) | Draw Things Engine, Qwen Image 2.1 | ja (llama.cpp) | ja | Mac-App |
-| Mac mit Apple-Chip, 8–24 GB | mit kleineren Modellen unterstützt (nicht auf so einem Mac getestet) | der Katalog wählt ein kleineres Modell (Qwen3.5 2B bis 9B) | das Bildmodell braucht beim Rechnen ~17 GB; die App sagt, ob es passt | ja | ja | Mac-App |
-| **Windows 10/11 x64** (NVIDIA, AMD, Intel oder ohne Grafikkarte) | neu in 2.0, **noch nicht auf echter PC-Hardware getestet** | llama.cpp (CUDA, Vulkan oder CPU) | stable-diffusion.cpp (CUDA, Vulkan oder CPU), standardmäßig Z-Image Turbo | ja (llama.cpp) | noch nicht (brauchen einen Mac) | Desktop-App (.exe/.msi) |
-| **Linux x64** (NVIDIA, AMD, Intel oder ohne Grafikkarte) | neu in 2.0, **noch nicht auf echter PC-Hardware getestet** | llama.cpp (CUDA, Vulkan oder CPU) | stable-diffusion.cpp (Vulkan oder CPU), braucht Ubuntu 24.04 / Debian 13 / Fedora 40 oder neuer | ja (llama.cpp) | noch nicht | Desktop-App (.AppImage/.deb) |
-| Windows oder Linux auf arm64 | nur Chat und Wissen, ungetestet | llama.cpp (CPU) | kein Build für arm64 | ja | noch nicht | Browser |
-| Intel-Mac, 32-Bit-Windows | nicht unterstützt | – | – | – | – | – |
+| | Chat, Wissen, Diktat | Bilder | Video | Getestet |
+|---|---|---|---|---|
+| Mac mit Apple-Chip, ab 32 GB | ja | ja | ja | auf einem MacBook Air M5 mit 32 GB |
+| Mac mit Apple-Chip, 8–24 GB | mit kleineren Modellen | je nach Arbeitsspeicher | je nach Arbeitsspeicher | nein |
+| Windows 10/11 oder Linux, x64 | ja | ja; ohne Grafikkarte langsam | nein | nur in GitHub Actions, ohne Grafikkarte |
+| Windows oder Linux, arm64 | ja, auf dem Prozessor | nein | nein | nein |
+| Intel-Mac, 32-Bit-Windows | nein | nein | nein | – |
 
-Die Hardware-Erkennung (Betriebssystem, Chip, Arbeitsspeicher, Grafikkarte und ihr Speicher, Treiber) läuft lokal und entscheidet, welche Engine-Builds und Modelle Setup und App empfehlen und wie gut jedes passt („Passt“, „Knapp“, „Nur Prozessor“, „Zu groß“). Details, Speichertabellen und der Build pro Grafikkarte: **[docs/HARDWARE.md](docs/HARDWARE.md)**.
-
-**Was wo getestet ist:** Auf dem Mac ist alles echt getestet (alle Modelle, die Bild-Engine, die Mac-App). Der Weg für Windows und Linux ist lokal mit Attrappen getestet (ein falscher `llama-server`, ein falsches `sd-cli`, eine simulierte Windows-API) und in GitHub Actions gegen die echten Engines: Die offiziellen Builds von llama.cpp und stable-diffusion.cpp und kleine Testmodelle (alle per sha256 festgelegt) laufen auf Linux- und Windows-Runnern, der Server startet und stoppt unter Windows, und die Desktop-Installer werden dort gebaut. Diese Runner haben keine Grafikkarte, daher laufen in der CI nur die CPU-Builds. Auf einem echten PC mit Grafikkarte lief Studio noch nicht; Berichte sind willkommen.
+Auf einem echten PC mit Grafikkarte lief Studio noch nie. Wenn du es ausprobierst, [erzähl uns](SUPPORT.md) bitte, wie es lief.
 
 ## Aufbau
 
 ```
-server/     Python-Server (FastAPI, uv): Chat-Backends, Bildaufträge, Modell-Manager, Speicher- und Akkulogik
-  src/studio_server/catalog.json   der Modellkatalog: jede herunterladbare Datei mit URL, Größe und sha256
-web/        Oberfläche (React, TypeScript, Vite), Englisch und Deutsch – wird nach server/static gebaut
-mac-app/    native Mac-Hülle (AppKit + WKWebView), die den Server startet und stoppt
-desktop/    Desktop-App für Windows und Linux (Tauri 2), wird nur in GitHub Actions gebaut
-scripts/    Engine-Prüfung (verify-engine.sh), Git-Hook, Versionsprüfung, CI-Helfer (scripts/ci/)
-setup.sh    Einrichtung in einem Schritt für macOS und Linux: Abhängigkeiten, Engines und Modelle aus dem Katalog, per sha256 geprüft
-setup.ps1   dasselbe für Windows (PowerShell 5.1 oder neuer)
-start.sh    Start aus dem Terminal (macOS, Linux); start.ps1 unter Windows
+server/     Python-Server (FastAPI): Chat, Bilder, Modelle, Speicher- und Akkulogik
+  src/studio_server/catalog.json   der Katalog: jedes Modell und jede Engine mit Quelle, Größe und sha256
+web/        Oberfläche (React, TypeScript), wird nach server/static gebaut
+mac-app/    native Mac-App (Swift)
+desktop/    Desktop-App für Windows und Linux (Tauri), wird nur in GitHub Actions gebaut
+scripts/    portabler Build, Sicherheitsmodi, Prüfungen, CI-Helfer
+setup.sh, setup.ps1     installieren, Modelle laden, aktualisieren
+start.sh, start.ps1     Start aus dem Terminal
 ```
 
-Die Daten liegen außerhalb des Repos in `STUDIO_HOME` (Standard: `~/Projekte/studio` auf dem Mac, `%LOCALAPPDATA%\CloudfreeStudio` unter Windows, `~/.local/share/cloudfree-studio` unter Linux, außer es liegt eine 1.0-Installation in `~/Projekte/studio`). Neue Installationen nutzen `data/` (Chats, Einstellungen, Protokolle), `media/` (Bilder), `models/` und `engine/`. Installationen von vor Dezember 2026 behalten ihre deutschen Ordnernamen (`daten/`, `medien/`, `modelle/`); Studio erkennt sie und verschiebt nichts.
+Deine Daten liegen nicht im Repository, sondern in einem eigenen Ordner, auf dem Mac in `~/Projekte/studio`. Siehe [INSTALL.md](docs/INSTALL.md#4-choose-a-storage-location-optional).
 
 ## Dokumentation
 
-Die Dokumente sind auf Englisch.
+Die Dokumente sind auf Englisch. Zum Benutzen:
 
-- [docs/INSTALL.md](docs/INSTALL.md) – Einrichtung Schritt für Schritt unter macOS, Windows und Linux, Optionen, Desktop-App
-- [docs/HARDWARE.md](docs/HARDWARE.md) – was auf welcher Hardware läuft, Speichertabellen, Engine-Builds pro Grafikkarte, was getestet ist
-- [docs/MANUAL.md](docs/MANUAL.md) – Bedienung, Betrieb, Einstellungen, Hilfe bei Problemen
-- [AGENTS.md](AGENTS.md) – Einrichtung in einem Schritt durch einen KI-Coding-Agenten, Regeln für die Arbeit am Code
+- [docs/INSTALL.md](docs/INSTALL.md) – installieren, aktualisieren, entfernen
+- [docs/MANUAL.md](docs/MANUAL.md) – jede Funktion, Schritt für Schritt
+- [docs/HARDWARE.md](docs/HARDWARE.md) – was wo läuft
+- [docs/MODES.md](docs/MODES.md) – Standard, Offline und Enterprise in den fertigen Apps
+- [docs/LOCAL-API.md](docs/LOCAL-API.md) – das Chatmodell aus anderen Programmen nutzen
+- [docs/LICENSES.md](docs/LICENSES.md) – Lizenzen der Modelle und Engines
+- [SECURITY.md](SECURITY.md) – was geschützt ist, was übers Netz geht, wie du ein Problem meldest
+- [SUPPORT.md](SUPPORT.md) – wo du fragen kannst
+- [CHANGELOG.md](CHANGELOG.md) – was sich geändert hat
+
+Zum Entwickeln:
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) und [AGENTS.md](AGENTS.md) – Arbeiten am Code
 - [SPEC.md](SPEC.md) – Architektur und Verhalten im Detail
-- [DESIGN.md](DESIGN.md) – Designsystem und Regeln zur Barrierefreiheit
-- [PRODUCT.md](PRODUCT.md) – Produktidee und Entscheidungen
-- [mac-app/README.md](mac-app/README.md) – die Mac-App
-- [desktop/README.md](desktop/README.md) – die Desktop-App für Windows und Linux
-- [docs/LICENSES.md](docs/LICENSES.md) – Lizenzen der Modelle und Komponenten
-- [docs/LOCAL-API.md](docs/LOCAL-API.md) – die optionale OpenAI-kompatible API für Editoren und Skripte
-- [docs/RELEASING.md](docs/RELEASING.md) – wie eine Version geprüft, gebaut und veröffentlicht wird
-- [docs/CI.md](docs/CI.md) – was jeder GitHub-Actions-Workflow tut, was er kostet, wie man ihn neu startet
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) – was mit Studio ausgeliefert wird und unter welchen Lizenzen
-- [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SUPPORT.md](SUPPORT.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md)
+- [DESIGN.md](DESIGN.md), [PRODUCT.md](PRODUCT.md) – Gestaltungsregeln, Produktentscheidungen
+- [docs/CI.md](docs/CI.md), [docs/RELEASING.md](docs/RELEASING.md) – automatische Prüfungen und Releases
+- [mac-app/README.md](mac-app/README.md), [desktop/README.md](desktop/README.md) – die beiden Apps
+- [docs/ENTERPRISE.md](docs/ENTERPRISE.md) – ein älteres, eigenes Paket für Organisationen
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) – was in den Release-Dateien steckt
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ## Lizenz
 
-Cloudfree Studio steht unter der [Apache License 2.0](LICENSE); siehe auch [NOTICE](NOTICE). Die Namen „Cloudfree“ und „Cloudfree Studio“ sind von der Lizenz nicht erfasst. Die Modelle, llama.cpp, stable-diffusion.cpp und die Draw Things Engine haben eigene Lizenzen, siehe [docs/LICENSES.md](docs/LICENSES.md). Qwen Image 2.1 steht unter der *Qwen Research License*: Studio und Setup bitten dich, sie zu lesen und anzunehmen, bevor sie heruntergeladen wird. Rechtlich maßgeblich ist der englische Lizenztext.
+Studios eigener Code steht unter der [Apache License 2.0](LICENSE); siehe auch [NOTICE](NOTICE). Die Namen „Cloudfree“ und „Cloudfree Studio“ und das Logo gehören nicht dazu. Die Release-Dateien enthalten auch Bibliotheken anderer Projekte, einige davon unter der GPL. Ab 3.0 wird deshalb jedes Paket als Ganzes unter der GPL-3.0 weitergegeben, mit dem Quelltext daneben: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Für die Nutzung gibt es keine Bedingungen. Modelle und Engines haben eigene Lizenzen: [docs/LICENSES.md](docs/LICENSES.md). Rechtlich maßgeblich sind die englischen Lizenztexte.

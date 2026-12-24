@@ -1,23 +1,23 @@
-"""Night shift: many drafts overnight, Qwen rates them, the best become finals.
+"""Night shift: many images overnight, Qwen rates them and picks the best.
 
 Steps (one night shift at a time):
-1. **Drafts**: every prompt goes into the queue n times as a draft, each with its own
-   seed, one group per prompt (contact sheet). The jobs run as "Render later":
-   `nacht` (from the night hour in the settings until 7:00) or `netzteil` (at once).
-   So the operating rules apply: only on power, after your own jobs, with a cool-down
-   pause between two renders, battery pause and memory guard. `caffeinate` runs per
-   render (engine.keep_awake).
-2. **Rating**: when all drafts are done, Qwen3.6 in image mode (mlx-vlm) looks at every
-   draft on its own and gives 1–10 points with a one-sentence reason (in the UI
+1. **Images**: every prompt goes into the queue n times, each with its own seed, one
+   group per prompt (contact sheet). The jobs run as "Render later": `nacht` (from the
+   night hour in the settings until 7:00) or `netzteil` (at once). So the operating rules
+   apply: only on power, after your own jobs, with a cool-down pause between two renders,
+   battery pause and memory guard. `caffeinate` runs per render (engine.keep_awake).
+2. **Rating**: when all images are done, Qwen3.6 in image mode (mlx-vlm) looks at every
+   one on its own and gives 1-10 points with a one-sentence reason (in the UI
    language). Also only on power, after the cool-down pause and when none of your own
-   jobs wait. If Qwen cannot see images, there is no rating and there are no automatic
-   finals: the overview says so and you pick in the morning yourself. Whether Qwen's
-   judgment is reliable is not measured; the overview calls it "Qwen's assessment".
-3. **Finals**: the best drafts (default 3, from `MIN_FINAL_SCORE` points) become finals
-   as a refinement (img2img, strength 0.55), also "Render later · on power". The finals
-   are spread over your prompts first (the best of each prompt, then the second best …),
-   so that three variants of the same motif do not win.
-4. **Overview**: in the morning the page shows numbers, finals and all drafts by points.
+   jobs wait. If Qwen cannot see images, there is no rating and nothing is picked: the
+   overview says so and you pick in the morning yourself. Whether Qwen's judgment is
+   reliable is not measured; the overview calls it "Qwen's assessment".
+3. **Pick**: the best images (`finals`: how many, default 3, from `MIN_FINAL_SCORE`
+   points) get `auswahl: true`. Nothing is rendered again. The picks are spread over your
+   prompts first (the best of each prompt, then the second best ...), so that three
+   variants of the same motif do not win. Night shifts from before 3.0 rendered the picks
+   once more; their `final_auftraege` stay readable.
+4. **Overview**: in the morning the page shows numbers, the picks and all images by points.
    Studio reports "Night shift finished" (event `nachtschicht`, notification on the Mac).
 
 Storage: `nachtschicht/<id>.json` in the data folder (folder 0700, files 0600).
@@ -63,10 +63,9 @@ KEEP = 30
 START_MODES = ("nacht", "netzteil")
 # Formats as in image mode (keys from engine.SIZES)
 FORMATS = tuple(SIZES)
-# Below this many points no draft becomes a final
+# Below this many points no image is picked
 MIN_FINAL_SCORE = 5
-# Estimates for the duration (LABOR.md: refining ~70 s; rating in image mode)
-FINAL_SECONDS = 75.0
+# Estimates for the duration (rating in image mode)
 RATE_SECONDS = 20.0
 LOAD_SECONDS = 30.0
 POLL_SECONDS = 30.0
@@ -85,15 +84,15 @@ i18n.register({
     # Prompt for rating drafts: the reason ("grund"/"reason") is shown in the UI, so it
     # asks for the UI language. parse_rating reads both key spellings.
     "prompt.nightshift.rate_system": {
-        "en": "You rate drafts of the image model Qwen Image 2.1, so that in the morning only the best "
-              "ones are rendered as finals. Check: Does the image match the prompt? Is text in the image "
+        "en": "You rate images of the image model Qwen Image 2.1 Turbo, so that in the morning the best "
+              "ones are on top. Check: Does the image match the prompt? Is text in the image "
               "spelled exactly as in the prompt? Are there image errors (hands, faces, bent lines, "
               "duplicated things)? How good are composition and light? Reply only with a JSON object, "
               'without Markdown, in exactly this form: {"score": 7, "reason": "one short English sentence"}. '
               "score is a whole number from 1 (unusable) to 10 (perfect). Be strict: 8 or more only for "
               "images without any visible error.",
-        "de": "Du bewertest Entwürfe des Bildmodells Qwen Image 2.1, damit am Morgen nur die besten als "
-              "Final gerechnet werden. Prüfe: Passt das Bild zum Prompt? Ist Schrift im Bild genau so "
+        "de": "Du bewertest Bilder des Bildmodells Qwen Image 2.1 Turbo, damit am Morgen die besten oben "
+              "stehen. Prüfe: Passt das Bild zum Prompt? Ist Schrift im Bild genau so "
               "geschrieben wie im Prompt? Gibt es Bildfehler (Hände, Gesichter, verbogene Linien, doppelte "
               "Dinge)? Wie gut sind Bildaufbau und Licht? Antworte ausschließlich mit einem JSON-Objekt, "
               'ohne Markdown, in genau dieser Form: {"punkte": 7, "grund": "ein kurzer deutscher Satz"}. '
@@ -101,27 +100,27 @@ i18n.register({
               "für Bilder ohne sichtbaren Fehler.",
     },
     "prompt.nightshift.rate_user": {
-        "en": "Prompt of the draft:\n{prompt}\n\nRate this draft.",
-        "de": "Prompt des Entwurfs:\n{prompt}\n\nBewerte diesen Entwurf.",
+        "en": "Prompt of the image:\n{prompt}\n\nRate this image.",
+        "de": "Prompt des Bildes:\n{prompt}\n\nBewerte dieses Bild.",
     },
     # Errors (HTTP details)
     "nightshift.prompts_missing": {"en": "The prompts are missing.", "de": "Die Prompts fehlen."},
     "nightshift.count_not_number": {
-        "en": "The number of drafts is not a number.",
-        "de": "Die Zahl der Entwürfe ist keine Zahl.",
+        "en": "The number of images is not a number.",
+        "de": "Die Zahl der Bilder ist keine Zahl.",
     },
-    "nightshift.per_prompt_range": {"en": "1 to {max} drafts per prompt.", "de": "Je Prompt 1 bis {max} Entwürfe."},
+    "nightshift.per_prompt_range": {"en": "1 to {max} images per prompt.", "de": "Je Prompt 1 bis {max} Bilder."},
     "nightshift.prompt_needed": {"en": "Write down at least one prompt.", "de": "Schreib mindestens einen Prompt auf."},
     "nightshift.too_many_prompts": {
         "en": "At most {max} prompts per night shift.",
         "de": "Höchstens {max} Prompts pro Nachtschicht.",
     },
     "nightshift.too_many_drafts": {
-        "en": "At most {max} drafts per night (now {total}).",
-        "de": "Höchstens {max} Entwürfe pro Nacht (jetzt {total}).",
+        "en": "At most {max} images per night (now {total}).",
+        "de": "Höchstens {max} Bilder pro Nacht (jetzt {total}).",
     },
     "nightshift.unknown_format": {"en": "Unknown format.", "de": "Unbekanntes Format."},
-    "nightshift.finals_range": {"en": "Finals in the morning: 0 to {max}.", "de": "Finals am Morgen: 0 bis {max}."},
+    "nightshift.finals_range": {"en": "Best images to pick: 0 to {max}.", "de": "Beste Bilder auswählen: 0 bis {max}."},
     "nightshift.start_modes": {
         "en": "Start: “nacht” (at night) and “netzteil” (on power) are allowed.",
         "de": "Start: erlaubt sind „nacht“ und „netzteil“.",
@@ -132,19 +131,19 @@ i18n.register({
     },
     "nightshift.not_found": {"en": "This night shift does not exist (anymore).", "de": "Diese Nachtschicht gibt es nicht (mehr)."},
     "nightshift.already_finished": {"en": "This night shift has already finished.", "de": "Diese Nachtschicht ist schon beendet."},
-    "nightshift.drafts_done": {"en": "The drafts are already done.", "de": "Die Entwürfe sind schon durch."},
+    "nightshift.drafts_done": {"en": "The images are already done.", "de": "Die Bilder sind schon fertig."},
     "nightshift.cancel_first": {"en": "Cancel the night shift first.", "de": "Brich die Nachtschicht zuerst ab."},
     # States and notes (shown on the night shift)
     "nightshift.job_gone": {"en": "The job has disappeared.", "de": "Der Auftrag ist verschwunden."},
     "nightshift.no_draft_ready": {
-        "en": "None of the drafts got finished. What went wrong is shown on the jobs.",
-        "de": "Keiner der Entwürfe ist fertig geworden. Was schiefging, steht bei den Aufträgen.",
+        "en": "None of the images got finished. What went wrong is shown on the jobs.",
+        "de": "Keines der Bilder ist fertig geworden. Was schiefging, steht bei den Aufträgen.",
     },
     "nightshift.no_vision": {
-        "en": "Qwen cannot look at images here (the image part of the model or mlx-vlm is missing). "
-              "So there is no rating and no finals: pick the best drafts yourself.",
-        "de": "Qwen kann hier keine Bilder ansehen (Bild-Teil des Modells oder mlx-vlm fehlt). "
-              "Darum gibt es keine Bewertung und keine Finals: Such dir die besten Entwürfe selbst aus.",
+        "en": "The chat model cannot look at images here (its image part is missing). "
+              "So there is no rating: pick the best images yourself.",
+        "de": "Das Chatmodell kann hier keine Bilder ansehen (sein Bild-Teil fehlt). "
+              "Darum gibt es keine Bewertung: Such dir die besten Bilder selbst aus.",
     },
     "nightshift.finals_failed.one": {"en": "{count} final could not be rendered.", "de": "{count} Final ließ sich nicht rechnen."},
     "nightshift.finals_failed.other": {
@@ -152,43 +151,45 @@ i18n.register({
         "de": "{count} Finals ließen sich nicht rechnen.",
     },
     "nightshift.gate.cooldown": {
-        "en": "Cool-down pause after the last draft, then Qwen rates.",
-        "de": "Abkühlpause nach dem letzten Entwurf, dann bewertet Qwen.",
+        "en": "Cool-down pause after the last image, then the rating starts.",
+        "de": "Abkühlpause nach dem letzten Bild, dann beginnt die Bewertung.",
     },
     "nightshift.gate.own_jobs": {
-        "en": "Qwen rates as soon as your own jobs are finished.",
-        "de": "Qwen bewertet, sobald deine eigenen Aufträge fertig sind.",
+        "en": "The rating starts as soon as your own jobs are finished.",
+        "de": "Die Bewertung beginnt, sobald deine eigenen Aufträge fertig sind.",
     },
     "nightshift.gate.power": {
-        "en": "Waiting for power, then Qwen rates the drafts.",
-        "de": "Wartet aufs Netzteil, dann bewertet Qwen die Entwürfe.",
+        "en": "Waiting for power, then the images are rated.",
+        "de": "Wartet aufs Netzteil, dann werden die Bilder bewertet.",
     },
     "nightshift.gate.memory_critical": {
-        "en": "Waiting for memory (memory pressure critical), then Qwen rates.",
-        "de": "Wartet auf Arbeitsspeicher (Speicherdruck kritisch), dann bewertet Qwen.",
+        "en": "Waiting for memory (memory pressure critical), then the rating starts.",
+        "de": "Wartet auf Arbeitsspeicher (Speicherdruck kritisch), dann beginnt die Bewertung.",
     },
     "nightshift.gate.memory_low": {
-        "en": "Waiting for memory, then Qwen rates. Close other apps if it takes long.",
-        "de": "Wartet auf Arbeitsspeicher, dann bewertet Qwen. Schließ andere Apps, wenn es dauert.",
+        "en": "Waiting for memory, then the rating starts. Close other apps if it takes long.",
+        "de": "Wartet auf Arbeitsspeicher, dann beginnt die Bewertung. Schließ andere Apps, wenn es dauert.",
     },
     "nightshift.image_gone": {
         "en": "The image is no longer in the gallery.",
         "de": "Das Bild liegt nicht mehr in der Galerie.",
     },
-    "nightshift.rate_failed": {"en": "Qwen could not rate this draft.", "de": "Qwen konnte diesen Entwurf nicht bewerten."},
-    "nightshift.no_score": {"en": "Qwen's answer contained no score.", "de": "Qwens Antwort enthielt keine Punktzahl."},
+    "nightshift.rate_failed": {
+        "en": "The chat model could not rate this image.",
+        "de": "Das Chatmodell konnte dieses Bild nicht bewerten.",
+    },
+    "nightshift.no_score": {"en": "The answer contained no score.", "de": "Die Antwort enthielt keine Punktzahl."},
     "nightshift.rating_failed": {
-        "en": "Qwen could not rate the drafts. So there are no finals: pick the best drafts yourself.",
-        "de": "Qwen konnte die Entwürfe nicht bewerten. Darum gibt es keine Finals: "
-              "Such dir die besten Entwürfe selbst aus.",
+        "en": "The chat model could not rate the images. Pick the best ones yourself.",
+        "de": "Das Chatmodell konnte die Bilder nicht bewerten. Such dir die besten selbst aus.",
     },
     "nightshift.no_good_draft": {
-        "en": "No draft got {min} points or more. So there are no finals.",
-        "de": "Kein Entwurf bekam {min} oder mehr Punkte. Darum gibt es keine Finals.",
+        "en": "No image got {min} points or more. So none was picked.",
+        "de": "Kein Bild bekam {min} oder mehr Punkte. Darum ist keines ausgewählt.",
     },
     "nightshift.cancelled": {
-        "en": "You cancelled the night shift. Finished drafts stay in the gallery.",
-        "de": "Du hast die Nachtschicht abgebrochen. Fertige Entwürfe bleiben in der Galerie.",
+        "en": "You cancelled the night shift. Finished images stay in the gallery.",
+        "de": "Du hast die Nachtschicht abgebrochen. Fertige Bilder bleiben in der Galerie.",
     },
 })
 
@@ -212,7 +213,7 @@ def _line(text: Any, limit: int) -> str:
 
 
 def rate_messages(prompt: str, image_path: str, lang: str | None = None) -> list[dict[str, Any]]:
-    """Messages for rating one draft; the reason comes back in `lang` (default: current language)."""
+    """Messages for rating one image; the reason comes back in `lang` (default: current language)."""
     return [
         {"role": "system", "content": rate_system(lang)},
         {"role": "user", "content": msg("prompt.nightshift.rate_user", lang, prompt=prompt), "images": [image_path]},
@@ -380,18 +381,16 @@ class Nachtschicht:
         cool = float(getattr(self.studio.betrieb, "cooldown_seconds", 0.0) or 0.0)
         vision = bool(self.studio.llm.vision)
         rate = (LOAD_SECONDS + drafts * RATE_SECONDS) if vision and finals else 0.0
-        final = finals * (FINAL_SECONDS + cool) if vision else 0.0
-        seconds = drafts * (draft_s + cool) + rate + final
+        seconds = drafts * (draft_s + cool) + rate
         return {"sekunden": round(seconds), "entwurf_sekunden": round(draft_s), "abkuehlen_sekunden": round(cool),
                 "bewerten": vision}
 
-    def remaining(self, drafts: int, rate: int, finals: int, fmt: str) -> int:
+    def remaining(self, drafts: int, rate: int, fmt: str) -> int:
         """Remaining duration in seconds from what is still missing (without waiting for night or power)."""
         w, h = SIZES.get(fmt, SIZES["quer"])
         draft_s = float(self.studio.jobs.expected_seconds("entwurf", w, h))
         cool = float(getattr(self.studio.betrieb, "cooldown_seconds", 0.0) or 0.0)
         seconds = drafts * (draft_s + cool) + (LOAD_SECONDS + rate * RATE_SECONDS if rate else 0.0)
-        seconds += finals * (FINAL_SECONDS + cool)
         return round(seconds)
 
     def create(self, data: dict[str, Any], projekt_id: str | None = None) -> dict[str, Any]:
@@ -541,7 +540,8 @@ class Nachtschicht:
         if ns["phase"] == RATING:
             if not await self._rate(ns):
                 return
-            self._order_finals(ns)
+            self._pick(ns)
+            return
         if ns["phase"] == FINALS:
             if all(f.get("state") in TERMINAL_STATES for f in ns.get("final_auftraege", [])):
                 done = sum(1 for f in ns["final_auftraege"] if f.get("state") == DONE)
@@ -661,33 +661,17 @@ class Nachtschicht:
             self.rating.pop(ns_id, None)
         return result.get("answer")
 
-    def _order_finals(self, ns: dict[str, Any]) -> None:
+    def _pick(self, ns: dict[str, Any]) -> None:
+        """Mark the best images. They are finished already: nothing is rendered again."""
         rated = [d for d in ns["entwuerfe"] if isinstance(d.get("punkte"), int)]
         if not rated:
             ns["bewertung"] = {"modus": "fehler"}
             self._finish(ns, msg("nightshift.rating_failed"))
             return
         chosen = pick_finals(ns["entwuerfe"], int(ns.get("finals") or 0))
-        if not chosen:
-            self._finish(ns, msg("nightshift.no_good_draft", min=str(MIN_FINAL_SCORE)))
-            return
-        finals = []
         for d in chosen:
-            try:
-                job = self.studio.jobs.promote(d["job_id"], spaeter="netzteil", art="verfeinern",
-                                               origin={"nachtschicht_id": ns["id"]})
-            except JobError as exc:
-                finals.append({"job_id": None, "source_image_id": d.get("image_id"), "nummer": d["nummer"],
-                               "state": "fehler", "error": exc.detail, "image_id": None, "sheet": None})
-                continue
-            d["final"] = True
-            finals.append({"job_id": job["id"], "source_image_id": d.get("image_id"), "nummer": d["nummer"],
-                           "state": job["state"], "error": None, "image_id": None, "sheet": job["sheet"]})
-        ns["final_auftraege"] = finals
-        ns["phase"] = FINALS
-        ns["hinweis"] = None
-        self.store.save(ns)
-        self.studio.bus.publish("nachtschicht", self.summary(ns))
+            d["auswahl"] = True
+        self._finish(ns, None if chosen else msg("nightshift.no_good_draft", min=str(MIN_FINAL_SCORE)))
 
     # ---- Control ----------------------------------------------------------------------
     def cancel(self, ns_id: str) -> dict[str, Any]:
@@ -794,9 +778,7 @@ class Nachtschicht:
             left_drafts = sum(1 for d in drafts if d.get("state") not in TERMINAL_STATES)
             left_rate = sum(1 for d in drafts if d.get("image_id") and d.get("punkte") is None
                             and not d.get("bewertung_fehler")) if ns.get("phase") != FINALS else 0
-            left_finals = (int(ns.get("finals") or 0) if ns.get("phase") in (PLANNED, DRAFTING, RATING)
-                           else sum(1 for f in finals if f.get("state") not in TERMINAL_STATES))
-            out["restdauer_sekunden"] = self.remaining(left_drafts, left_rate, left_finals, str(ns.get("format")))
+            out["restdauer_sekunden"] = self.remaining(left_drafts, left_rate, str(ns.get("format")))
         else:
             out["restdauer_sekunden"] = 0
         return out
@@ -809,12 +791,14 @@ class Nachtschicht:
             "laufend": sum(1 for d in drafts if d.get("state") in ACTIVE_STATES),
             "fehler": sum(1 for d in drafts if d.get("state") == "fehler"),
             "bewertet": sum(1 for d in drafts if isinstance(d.get("punkte"), int)),
+            "auswahl": sum(1 for d in drafts if d.get("auswahl")),
             "finals": len(finals),
             "finals_fertig": sum(1 for f in finals if f.get("image")),
         }
 
     def summary(self, ns: dict[str, Any]) -> dict[str, Any]:
         view = self.view(ns)
+        # Old night shifts rendered their picks once more; now the best-rated image is the cover
         cover = next((f["image"] for f in view["finals_auftraege"] if f.get("image")), None)
         if cover is None:
             best = sorted((d for d in view["entwuerfe"] if d.get("image")),

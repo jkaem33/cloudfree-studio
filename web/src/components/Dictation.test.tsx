@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import { act, createRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../api/client'
+import { DictateChip } from './Dictation'
+
+const said = vi.hoisted(() => vi.fn())
+vi.mock('./ui', async original => ({ ...await original<object>(), useToast: () => said }))
+vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ status: {}, connection: 'online' }) }))
+vi.mock('../lib/platform', async original => ({ ...await original<object>(), dictationMode: () => 'ready' }))
+vi.mock('../lib/dictation', async original => ({ ...await original<object>(), recordingToWav: async () => ({ wav: new Blob(['wav']) }) }))
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+/** A recorder without a microphone; `tracks` are what the browser would show as "in use". */
+function microphone() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const track = { stop: vi.fn() }
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [track] }))
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+  const started = vi.fn()
+  vi.stubGlobal('MediaRecorder', class {
+    static isTypeSupported = () => true
+    state = 'recording'; mimeType = 'audio/webm'
+    ondataavailable?: (event: unknown) => void
+    onstop?: () => void
+    start() { started() }
+    stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['sound']) }); this.onstop?.() }
+  })
+  return { getUserMedia, track, started }
+}
+const wait = (ms: number) => act(async () => { await new Promise(ok => setTimeout(ok, ms)) })
+
+it('keeps a recording that could not be transcribed and sends it again', async () => {
+  const { getUserMedia } = microphone()
+  const dictate = vi.spyOn(api, 'dictate').mockRejectedValueOnce(Error('Not enough memory')).mockResolvedValue({ text: 'Hello', leer: false } as never)
+  // the chip hands over a change of the text: another chat may be on screen by the time it is written
+  let text = ''
+  const onInsert = (change: (now: string) => string) => { text = change(text) }
+  const field = createRef<HTMLTextAreaElement>()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<><textarea ref={field} /><DictateChip inputRef={field} onInsert={onInsert} /></>))
+  const press = (name: string) => act(async () => { host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!.click(); await new Promise(ok => setTimeout(ok, 20)) })
+  await press('Dictate')
+  await press('Stop dictation and insert')
+  expect(said).toHaveBeenCalledWith(expect.stringContaining('Not enough memory'), 'error')
+  // meanwhile the field belongs to another text: the retry still writes where it was spoken
+  const elsewhere = vi.fn()
+  await act(async () => root.render(<><textarea ref={field} /><DictateChip inputRef={field} onInsert={elsewhere} /></>))
+  await press('Try again with the recording')
+  expect(elsewhere).not.toHaveBeenCalled()
+  expect([getUserMedia.mock.calls.length, dictate.mock.calls.length]).toEqual([1, 2])
+  expect(text).toContain('Hello')
+  expect(host.querySelector('button[aria-label="Discard the recording"]')).toBeNull()
+  act(() => root.unmount())
+  host.remove()
+})
+
+it.each([
+  ['its page is hidden', (page: HTMLElement) => { page.hidden = true }],
+  ['a window lies over it', () => { document.body.append(Object.assign(document.createElement('dialog'), { open: true })) }],
+])('closes the microphone when %s, and writes what was said', async (_, leave) => {
+  const { track } = microphone()
+  vi.spyOn(api, 'dictate').mockResolvedValue({ text: 'Hello', leer: false } as never)
+  let text = 'Before.'
+  const field = createRef<HTMLTextAreaElement>()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  await act(async () => root.render(<main><DictateChip inputRef={field} onInsert={change => { text = change(text) }} /></main>))
+  await act(async () => host.querySelector('button')!.click())
+  await wait(300)
+  expect(track.stop).not.toHaveBeenCalled()
+  leave(host.querySelector('main')!)
+  await wait(350)
+  expect(track.stop).toHaveBeenCalled()
+  expect(text).toBe('Before. Hello')
+  act(() => root.unmount())
+  host.remove()
+  document.querySelector('dialog')?.remove()
+})
+
+it('does not start a recording when the page was left while the browser asked for the microphone', async () => {
+  const { track, started, getUserMedia } = microphone()
+  let allow = () => {}
+  getUserMedia.mockImplementation(() => new Promise(ok => { allow = () => ok({ getTracks: () => [track] }) }))
+  const field = createRef<HTMLTextAreaElement>()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  await act(async () => root.render(<main><DictateChip inputRef={field} onInsert={() => {}} /></main>))
+  await act(async () => host.querySelector('button')!.click())
+  host.querySelector('main')!.hidden = true
+  await act(async () => allow())
+  expect([started.mock.calls.length, track.stop.mock.calls.length]).toEqual([0, 1])
+  act(() => root.unmount())
+  host.remove()
+})

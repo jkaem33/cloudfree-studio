@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Cloudfree Studio</title>
+    <link rel="stylesheet" href="dialog.css">
+    <script src="dialog.js" defer></script>
+  </head>
+  <body>
+    <main id="dialog" class="dialog" role="dialog" aria-labelledby="title" aria-describedby="detail">
+      <div class="head">
+        <span class="mark" aria-hidden="true">
+          <picture>
+            <source srcset="mark-dark.svg" media="(prefers-color-scheme: dark)">
+            <img src="mark.svg" alt="" width="40" height="40">
+          </picture>
+          <span id="badge" class="badge" hidden></span>
+        </span>
+        <div class="words">
+          <h1 id="title" tabindex="-1">Cloudfree Studio</h1>
+          <p id="detail" class="detail"></p>
+        </div>
+      </div>
+      <form id="form" class="form" autocomplete="off" novalidate>
+        <div id="fields" class="fields" hidden></div>
+        <div id="actions" class="actions"></div>
+      </form>
+      <p id="live" class="live" role="status" aria-live="polite"></p>
+    </main>
+  </body>
+</html>

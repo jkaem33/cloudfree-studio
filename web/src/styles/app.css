@@ -157,6 +157,45 @@ textarea {
   color: var(--ink-3);
 }
 
+/* the page after an error while drawing (Crash.tsx) */
+.crash {
+  padding: var(--s-5);
+  overflow: auto;
+  text-align: center;
+  color: var(--ink-2);
+}
+.crash h1 {
+  font-size: 1.375rem;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.crash p,
+.crash details {
+  max-width: 34rem;
+}
+/* the same in the place of one tool in the workspace */
+.crash-tool {
+  display: grid;
+  justify-items: start;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+}
+.crash__ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-3);
+}
+.crash pre,
+.crash-tool pre {
+  margin-top: var(--s-3);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- shell layout ---------- */
 
 /* "Skip to input field": out of sight until it has keyboard focus */
@@ -511,10 +550,6 @@ textarea {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
-.tag--final {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
 
 /* segmented control: a white thumb slides under the active option (same family as Chat | Image) */
 .seg {
@@ -532,7 +567,7 @@ textarea {
   width: var(--thumb-w, 0);
   transform: translateX(var(--thumb-x, 0));
   border-radius: 7px;
-  background: var(--bg-raised);
+  background: var(--bg-thumb);
   box-shadow: var(--shadow-thumb);
   transition:
     transform var(--dur) var(--ease-out),
@@ -783,6 +818,20 @@ textarea {
   flex-direction: column;
   gap: var(--s-8);
 }
+.image-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings__body > .library-tools {
+  margin-block: 0;
+}
+.settings__none {
+  color: var(--ink-2);
+}
+.settings__clear {
+  align-self: flex-start;
+}
 .settings__loading {
   display: flex;
   align-items: center;
@@ -790,13 +839,9 @@ textarea {
   font-size: var(--fs-sm);
   color: var(--ink-3);
 }
-.pane-head__title:focus {
+/* Settings and Models move the focus here for screen readers. The heading does nothing, so it shows no ring. */
+.pane-head__title:is(:focus, :focus-visible) {
   outline: none;
-}
-.pane-head__title:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--r-xs);
 }
 .set-sec {
   display: flex;
@@ -826,7 +871,8 @@ textarea {
   padding: var(--s-4) 0;
   border-bottom: 1px solid var(--line);
 }
-.set-row:last-child {
+/* the last row of a section, also when a note or a closed dialog follows it */
+.set-row:nth-last-child(1 of .set-row) {
   border-bottom: none;
 }
 .set-row__text {
@@ -858,12 +904,16 @@ textarea {
   font-size: var(--fs-sm);
 }
 .set-row__control {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--s-2);
 }
+/* "saved" appears beside the control and takes no room: a control on its own line starts at the text's edge */
 .set-row__state {
+  position: absolute;
+  right: calc(100% + 4px);
   display: grid;
   place-items: center;
   width: 16px;
@@ -876,6 +926,21 @@ textarea {
 }
 .set-row__error {
   flex-basis: 100%;
+}
+/* as tall as the selects of the other rows (36px) */
+.set-row__control .seg__opt {
+  min-height: 30px;
+  padding-inline: var(--s-3);
+}
+@media (max-width: 743px) {
+  /* a select or a button goes below its text, with "saved" behind it; a switch stays next to its text */
+  .set-row:not(:has(.switch)) .set-row__state {
+    right: auto;
+    left: calc(100% + 4px);
+  }
+  .set-row:has(.switch) .set-row__text {
+    flex-basis: 60%;
+  }
 }
 /* compound selector: must win over .cs-select (44px, width auto), which comes later */
 .cs-select.set-select {
@@ -977,11 +1042,12 @@ textarea {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--bg-raised);
+  background: var(--knob);
   box-shadow: var(--shadow-knob);
   transition: transform var(--dur) var(--ease-out);
 }
 .switch[aria-checked='true'] .switch__thumb {
+  background: var(--on-accent);
   transform: translateX(16px);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1010,7 +1076,7 @@ textarea {
   left: 3px;
   width: calc(50% - 3px);
   border-radius: 7px;
-  background: var(--bg-raised);
+  background: var(--bg-thumb);
   box-shadow: var(--shadow-thumb);
   transition: transform var(--dur) var(--ease-out);
 }
@@ -1061,8 +1127,8 @@ textarea {
   height: 17px;
   padding: 0 5px;
   border-radius: var(--r-pill);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--accent-2-soft);
+  color: var(--accent-2-ink);
   font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 17px;
@@ -1070,11 +1136,11 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 .mode-switch__badge.is-running {
-  background: var(--accent-strong);
-  color: var(--on-accent);
+  background: var(--accent-2-ink);
+  color: var(--on-accent-2);
 }
 
-/* "New chat" / "New image": a plain row with a graphite icon, not a card (an action, so no signal blue) */
+/* "New chat" / "New image": a plain row with a graphite icon, not a card (an action, so no accent colour) */
 .new-chat {
   display: flex;
   align-items: center;
@@ -1357,9 +1423,6 @@ textarea {
   font-weight: 500;
   color: var(--ink-2);
 }
-.sys--warn .sys__name {
-  color: var(--wait-ink);
-}
 .sys--err .sys__name {
   color: var(--err-ink);
 }
@@ -1376,6 +1439,19 @@ textarea {
   border-radius: var(--r-sm);
   text-align: left;
 }
+/* Workspace and Models are places like the rows below them, not status notes: same text, same columns */
+.sys--nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 7px;
+  min-height: 36px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+.sys--nav svg { flex: 0 0 16px; }
 .sys--button .sys__hint {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -1405,8 +1481,9 @@ textarea {
   color: var(--ink-2);
   text-align: left;
 }
+/* the dot stands in the 16px column of the icons above it */
 .engine-row .dot {
-  margin: 0 1px 0 2px;
+  margin: 0 5px 0 4px;
 }
 .engine-row[aria-expanded='true'] {
   background: var(--bg-selected);
@@ -1421,11 +1498,24 @@ textarea {
   flex: none;
   color: var(--ink-3);
 }
-/* "not ready" / "not reachable" beside the name: the dot is not the only sign */
+/* "not ready" / "not reachable" under the name: the dot is not the only sign. Beside it, a name of
+   three words broke in the middle at the sidebar's normal width. */
+.engine-row:has(.engine-row__state) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  row-gap: 1px;
+}
 .engine-row__state {
-  flex: none;
+  grid-area: 2 / 2;
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--wait-ink);
+}
+.engine-row__state--mode {
+  color: var(--ink-3);
+}
+.engine-row__state + .engine-row__icon {
+  grid-area: 1 / 3;
 }
 .engine-row.is-err .engine-row__state {
   color: var(--err-ink);
@@ -1754,7 +1844,7 @@ textarea {
   background: var(--ok);
 }
 .mem--busy .mem__block {
-  background: var(--accent);
+  background: var(--accent-2);
   animation: mem-breathe 1.6s var(--ease-in-out) infinite;
 }
 .mem--wait .mem__block {
@@ -2425,6 +2515,14 @@ textarea {
 .md-code pre code {
   font-family: inherit;
 }
+.md-code:not(.md-code--text) pre code {
+  display: block;
+  width: max-content; /* its size tells when the block needs to scroll */
+}
+.md-code pre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 /* a fence without a language is prose (often an image prompt): wrap it, in the reading face */
 .md-code--text pre {
   white-space: pre-wrap;
@@ -2486,7 +2584,7 @@ textarea {
   margin-left: 2px;
   vertical-align: -0.15em;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--accent-2);
   animation: caret 1s steps(2, jump-none) infinite;
 }
 @keyframes caret {
@@ -2625,7 +2723,7 @@ textarea {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-2);
 }
 
 .send {
@@ -2706,7 +2804,7 @@ textarea {
   width: 100%;
   height: 42px;
   padding: 0 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-control);
   border-radius: var(--r-md);
   background: var(--bg-raised);
   color: var(--ink);
@@ -2738,14 +2836,14 @@ textarea {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--accent);
+  background: var(--accent-2);
   transform-origin: left center;
   transition: transform 600ms var(--ease-out);
 }
 .bar--indeterminate i {
   width: 36%;
   inset: 0 auto 0 0;
-  background: var(--accent-soft-2);
+  background: var(--accent-2-soft);
   animation: indeterminate 1.4s var(--ease-in-out) infinite;
 }
 @keyframes indeterminate {
@@ -2978,18 +3076,6 @@ textarea {
 .tile__meta .tag {
   flex: none;
 }
-/* tiny tiles: "Final" becomes a dot, nothing is clipped mid-glyph */
-@container (max-width: 100px) {
-  .tile__meta .tag--final {
-    width: 8px;
-    height: 8px;
-    padding: 0;
-    border-radius: 50%;
-    font-size: 0;
-    background: var(--accent);
-    box-shadow: 0 0 0 2px var(--on-image);
-  }
-}
 .tile__meta .tag--sheet {
   opacity: 0;
   transition: opacity var(--dur) ease;
@@ -3148,7 +3234,7 @@ textarea {
 .tile__more {
   font-size: var(--fs-xs);
 }
-/* narrow tiles (portrait jobs): the compact step line; the preset tag gives way, the sheet stays */
+/* narrow tiles (portrait jobs): the compact step line; the kind tag gives way, the sheet stays */
 @container (max-width: 200px) {
   .tile__job-long {
     display: none;
@@ -3176,7 +3262,7 @@ textarea {
   background: var(--bg-side);
   text-align: left;
 }
-/* one tag width, so the prompts of Draft and Final rows share an edge */
+/* one tag width, so the prompts of the tagged rows share an edge */
 .qrow > .tag {
   flex: none;
   min-width: 60px;
@@ -3457,9 +3543,9 @@ textarea {
   min-height: 52px;
 }
 .composer--image:has(.composer__input.is-streaming) {
-  border-color: var(--accent-soft-2);
+  border-color: var(--accent-2);
   box-shadow:
-    0 0 0 3px var(--accent-soft),
+    0 0 0 3px var(--accent-2-soft),
     var(--shadow-composer);
 }
 .composer__input.is-streaming {
@@ -3470,7 +3556,6 @@ textarea {
 }
 /* the image bar still overflows (phone, split view, 200 % zoom): ImageMode sets data-tight and
    it folds step by step; only if that is not enough (data-wrap) does it break into a second row */
-.composer__bar--image[data-tight] .seg__inline,
 .composer__bar--image[data-tight] .chip-select__dims,
 .composer__bar--image[data-tight] .composer__go .btn__kbd {
   display: none;
@@ -3510,12 +3595,6 @@ textarea {
 }
 .composer__bar .seg__label {
   white-space: nowrap;
-}
-.seg__inline {
-  margin-left: 3px;
-  font-weight: 400;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
 }
 .composer__go {
   margin-left: auto;
@@ -3759,7 +3838,7 @@ textarea {
   align-items: center;
   gap: 6px;
   font-size: var(--fs-xs);
-  color: var(--accent-ink);
+  color: var(--accent-2-ink);
 }
 .helper-card__actions {
   display: flex;
@@ -3970,6 +4049,10 @@ textarea {
   flex-direction: column;
   gap: var(--s-5);
 }
+/* In a low window the column scrolls; without this its buttons shrink to a line of text */
+.viewer__info > * {
+  flex-shrink: 0;
+}
 .viewer__info-head {
   display: flex;
   align-items: center;
@@ -4138,11 +4221,12 @@ textarea {
 }
 .confirm__actions {
   display: flex;
+  flex-wrap: wrap; /* long German labels on a phone */
   justify-content: flex-end;
   gap: var(--s-2);
 }
 
-/* ---------- Operations (footer row + dialog), "Render the final on battery?" ---------- */
+/* ---------- Operations (footer row + dialog), "Render on battery?" ---------- */
 
 .bt-dialog {
   width: min(640px, calc(100vw - 32px));
@@ -4184,7 +4268,7 @@ textarea {
   padding-top: var(--s-5);
 }
 .bt-sec + .bt-sec {
-  margin-top: var(--s-1);
+  margin-top: var(--s-4);
   border-top: 1px solid var(--line);
 }
 .bt-sec__title {
@@ -4234,6 +4318,18 @@ textarea {
 /* rows without a status dot keep the label edge of the rows with one (7px dot + 8px gap) */
 .bt-row:not(.is-ok, .is-warn, .is-idle) dt {
   padding-left: 15px;
+}
+@media (max-width: 743px) {
+  .bt-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .bt-row:is(.is-ok, .is-warn, .is-idle) dd {
+    padding-left: 15px;
+  }
+  .bt-row:not(.is-ok, .is-warn, .is-idle) :is(dt, dd) {
+    padding-left: 0;
+  }
 }
 .bt-sub {
   font-size: var(--fs-xs);
@@ -4401,7 +4497,7 @@ textarea {
   color: var(--wait-ink);
 }
 
-/* "Render later" toggle in a waiting Final row */
+/* "Render later" toggle in a waiting row */
 .qrow__later {
   flex: none;
 }
@@ -4531,8 +4627,8 @@ textarea {
   height: 17px;
   padding: 0 4px;
   border-radius: var(--r-pill);
-  background: var(--accent-strong);
-  color: var(--on-accent);
+  background: var(--accent-2-ink);
+  color: var(--on-accent-2);
   font-size: var(--fs-2xs);
   font-weight: 700;
   line-height: 17px;
@@ -4708,7 +4804,7 @@ textarea {
     color: var(--ink);
   }
   .input:hover:not(:focus) {
-    border-color: var(--line-strong);
+    border-color: var(--ink-3);
   }
   .tile--image:hover img {
     transform: scale(1.025);
@@ -4839,9 +4935,6 @@ textarea {
   .composer__bar--image {
     gap: 6px;
   }
-  .composer__bar .seg__inline {
-    display: none;
-  }
   .composer--image .composer__input {
     min-height: 44px;
   }
@@ -4888,11 +4981,15 @@ textarea {
   .feed__now--queue-only .feed__queue {
     max-width: none;
   }
-  .composer-warn__text {
-    -webkit-line-clamp: 1;
-  }
+  /* the sentence gets its own lines, the buttons stand below it */
   .composer-warn {
-    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 2px;
+  }
+  .composer-warn__text {
+    flex-basis: 100%;
+    -webkit-line-clamp: 5;
   }
   .feed__grid > li:is(.feed__item--running, .feed__item--failed) {
     flex: 1 1 100%;
@@ -4997,6 +5094,28 @@ textarea {
     height: 36px;
     padding: 0 12px;
   }
+  .btn,
+  .btn--sm,
+  .suggest {
+    min-height: 40px;
+  }
+  .cs-select.set-select {
+    height: 44px;
+    font-size: var(--fs-touch-input);
+  }
+  .set-row__control .seg__opt,
+  .pill {
+    min-height: 40px;
+  }
+  .sidebar .projekt-switch,
+  .sys--nav,
+  .side-search__input {
+    min-height: 44px;
+  }
+  /* the buttons under an own message are taller here than the gap to the answer */
+  .msg--user:has(.msg-user-actions) {
+    margin-bottom: 18px;
+  }
   .chip,
   .chip-select,
   .chip-seed {
@@ -5079,7 +5198,7 @@ textarea {
 @media (hover: none) {
   .btn__kbd,
   .new-chat__kbd,
-  .kbd {
+  .kbd:not(.keys-row__keys .kbd) {
     display: none;
   }
   .composer__go {
@@ -5315,6 +5434,12 @@ textarea {
 .chat-meter__text {
   min-width: 12.5ch;
   text-align: start;
+}
+/* a narrow window with the sidebar open: the bar stays (its popover has the numbers), so the model pill fits */
+@media (max-width: 900px) {
+  .chat-meter__text {
+    display: none;
+  }
 }
 .chat-meter__more {
   display: inline-grid;
@@ -5848,6 +5973,9 @@ textarea {
     max-height: none !important;
     overflow: visible !important;
     background: #fff !important;
+    /* the fade at the scroll edges would swallow the first and the last line on paper */
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
   }
   .sidebar-slot,
   .tabbar,
@@ -5860,11 +5988,13 @@ textarea {
   .msg-user-actions,
   .msg-cut .btn,
   .note-suggest,
+  .answer-history,
+  .md-code__actions,
   .carry__open,
   .carry .btn,
   .pane[hidden],
   .jump,
-  .toast-host,
+  .toasts,
   .scrim {
     display: none !important;
   }
@@ -5913,7 +6043,7 @@ textarea {
   height: 34px;
   padding: 0 32px 0 32px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-control);
   background: var(--bg-raised);
   font-size: var(--fs-base);
   color: var(--ink);
@@ -6073,10 +6203,10 @@ textarea {
 }
 .msg--ai.is-found {
   border-radius: var(--r-md);
-  box-shadow: 0 0 0 8px var(--bg), 0 0 0 10px var(--accent-soft-2);
+  box-shadow: 0 0 0 8px var(--bg), 0 0 0 10px var(--accent-2);
 }
 .msg--user.is-found .msg__bubble {
-  box-shadow: 0 0 0 2px var(--accent-soft-2);
+  box-shadow: 0 0 0 2px var(--accent-2);
 }
 
 /* ---------- code: colours, folding, sealed HTML preview ---------- */
@@ -6474,18 +6604,19 @@ textarea {
 }
 
 /* ==========================================================================
-   Image: refine, variants, photos, characters, favorites, trash,
-   change and retouch, compare (2026-12-16)
+   Image: variants, photos, characters, favorites, trash,
+   change and retouch (2026-12-16)
    ========================================================================== */
 
 /* ---------- search in the Image header ---------- */
 .gallery-search {
-  flex: none;
-  width: clamp(168px, 22vw, 240px);
+  /* gives way when title, pill and a narrow window leave no room */
+  flex: 0 1 clamp(188px, 22vw, 240px);
+  min-width: 140px;
   margin: 0;
 }
 
-/* ---------- tiles: kind, variant, favourite, pair ---------- */
+/* ---------- tiles: kind, variant, favourite ---------- */
 .tile__meta .tag--art,
 .tile__meta .tag--variant {
   flex: none;
@@ -6512,21 +6643,6 @@ textarea {
 }
 .tile__flag--fav svg {
   fill: currentColor;
-}
-/* a Final that lies on its draft: one hairline card edge peeks out below */
-.feed__item--image:has(.tile.is-pair) {
-  position: relative;
-}
-.feed__item--image:has(.tile.is-pair)::before {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -5px;
-  height: 14px;
-  border-radius: 0 0 var(--r-md) var(--r-md);
-  background: var(--bg-selected);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 @container (max-width: 100px) {
   .tile__flags {
@@ -6593,65 +6709,6 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- range slider (strength, brush) ---------- */
-.range {
-  flex: 1;
-  min-width: 96px;
-  height: 24px;
-  margin: 0;
-  background: transparent;
-  -webkit-appearance: none;
-  appearance: none;
-  cursor: pointer;
-}
-.range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: var(--r-pill);
-  background: var(--bg-muted);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.range::-moz-range-track {
-  height: 4px;
-  border-radius: var(--r-pill);
-  background: var(--bg-muted);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  margin-top: -7px;
-  border-radius: 50%;
-  background: var(--bg-raised);
-  border: 1.5px solid var(--ink-3);
-  box-shadow: var(--shadow-sm);
-  transition: transform var(--dur-press) var(--ease-out);
-}
-.range::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--bg-raised);
-  border: 1.5px solid var(--ink-3);
-  box-shadow: var(--shadow-sm);
-}
-.range:active::-webkit-slider-thumb {
-  transform: scale(0.94);
-  border-color: var(--accent);
-}
-.range:focus-visible {
-  outline: none;
-}
-/* the ring sits on the thumb: a white gap, then 2px --focus (at least 3:1 on paper and white) */
-.range:focus-visible::-webkit-slider-thumb {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--focus);
-}
-.range:focus-visible::-moz-range-thumb {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--focus);
-}
 .range-ends {
   flex: none;
   font-size: var(--fs-xs);
@@ -6922,7 +6979,7 @@ textarea {
   border-color: var(--err);
 }
 
-/* ---------- viewer: favourite, pair, Final, edit, compare ---------- */
+/* ---------- viewer: favourite, source of an edit, edit ---------- */
 .viewer .viewer__fav {
   margin-left: auto;
   color: var(--ink-3);
@@ -6945,17 +7002,9 @@ textarea {
   font-size: var(--fs-sm);
   color: var(--ink-3);
 }
-.viewer__pair-text {
-  min-width: 0;
-}
 .viewer__pair .link-btn {
   display: inline;
   font-variant-numeric: tabular-nums;
-}
-.btn.is-pressed {
-  background: var(--accent-soft);
-  border-color: var(--accent-soft-2);
-  color: var(--accent-ink);
 }
 .viewer__instruction {
   margin-top: 6px;
@@ -6980,69 +7029,6 @@ textarea {
 }
 .viewer__actions-row .menu-anchor .btn {
   width: 100%;
-}
-.final-act {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-}
-.final-act__row {
-  display: flex;
-  gap: var(--s-2);
-}
-.final-act__go {
-  flex: 1;
-  min-width: 0;
-}
-.viewer .final-act__more {
-  flex: none;
-  border: 1px solid var(--line);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-xs);
-}
-.final-act__chev {
-  transition: transform var(--dur) var(--ease-out);
-}
-.final-act__more.is-on .final-act__chev {
-  transform: rotate(180deg);
-}
-.final-act__panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding: var(--s-3);
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: var(--bg-inset);
-  animation: fade-in 160ms var(--ease-out);
-}
-.final-act__label {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--ink-3);
-}
-.final-act__value {
-  margin-left: 4px;
-  font-weight: 500;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-.final-act__range {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-}
-.final-act__note {
-  font-size: var(--fs-xs);
-  line-height: 1.45;
-  color: var(--ink-3);
-  text-wrap: pretty;
-}
-.final-act__free {
-  align-self: flex-start;
-  white-space: normal;
-  text-align: left;
-  font-size: var(--fs-xs);
 }
 
 .edit-panel {
@@ -7108,83 +7094,12 @@ textarea {
   inset: 0;
   width: 100%;
   height: 100%;
-  color: var(--accent);
+  color: var(--accent-2);
   opacity: 0.45;
   cursor: crosshair;
   touch-action: none;
 }
 
-.compare {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  cursor: ew-resize;
-  touch-action: none;
-}
-.compare__img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  clip-path: inset(0 calc(100% - var(--split)) 0 0);
-  -webkit-user-drag: none;
-  pointer-events: none;
-}
-.compare__tag {
-  position: absolute;
-  top: var(--s-2);
-  height: 22px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  border-radius: var(--r-xs);
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-  background: var(--image-tag);
-  color: var(--on-image);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-}
-.compare__tag--left {
-  left: var(--s-2);
-}
-.compare__tag--right {
-  right: var(--s-2);
-}
-.compare__handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--split);
-  width: 2px;
-  margin-left: -1px;
-  background: var(--on-image);
-  box-shadow: 0 0 0 1px var(--image-edge);
-  outline: none;
-}
-.compare__knob {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin: -16px 0 0 -16px;
-  border-radius: 50%;
-  background: var(--bg-raised);
-  color: var(--ink-2);
-  box-shadow:
-    0 0 0 1px var(--line),
-    var(--shadow-sm);
-}
-.compare__handle:focus-visible .compare__knob {
-  box-shadow:
-    0 0 0 2px var(--focus),
-    var(--shadow-sm);
-}
 /* "×4": a short text chip, never collapses to an icon */
 .chip--count {
   padding: 0 10px;
@@ -7482,6 +7397,7 @@ textarea {
   justify-content: space-between;
   gap: var(--s-4);
   min-height: 32px;
+  padding-block: 4px;
   border-bottom: 1px solid var(--line);
 }
 .keys-row:last-child {
@@ -7579,7 +7495,7 @@ textarea {
   }
 }
 
-/* gallery multi-select: signal blue (--accent) ring plus a check badge; every tile shows its circle while selecting */
+/* gallery multi-select: green (--accent) ring plus a check badge; every tile shows its circle while selecting */
 .tile--image.is-selected {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -7918,7 +7834,7 @@ textarea {
 }
 
 /* ---------- Knowledge (2026-12-16): passages from your folders, idle work, folder picker ---------- */
-/* source chip in an answer: "[W1]" becomes a small signal blue pill like the page chips */
+/* source chip in an answer: "[W1]" becomes a small green pill like the page chips */
 .md-source {
   display: inline-flex;
   align-items: center;
@@ -8117,7 +8033,7 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 .set-row__status.is-busy {
-  color: var(--accent-ink);
+  color: var(--accent-2-ink);
 }
 .set-row--stack {
   flex-direction: column;
@@ -8428,7 +8344,7 @@ textarea {
 .auftrag__bar > span {
   position: absolute;
   inset: 0;
-  background: var(--accent);
+  background: var(--accent-2);
   transform-origin: left center;
   transition: transform var(--dur-slow) var(--ease-out);
 }
@@ -9167,7 +9083,7 @@ textarea {
   height: 26px;
   padding: 0 10px 0 8px;
   border-radius: var(--r-pill);
-  /* a label, not a state: neutral paper, no signal blue */
+  /* a label, not a state: neutral paper, no accent colour */
   background: var(--bg-muted);
   color: var(--ink-2);
   font-size: var(--fs-xs);
@@ -9188,6 +9104,19 @@ textarea {
   .pane-head__title {
     min-width: min(6em, 30%);
   }
+  @media (max-width: 380px) {
+    /* the buttons and the state of the model stay on screen; a long state gives way after the title */
+    .pane-head__title {
+      min-width: 1.5em;
+    }
+    .pill-wrap {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+    .pill {
+      max-width: 100%;
+    }
+  }
   .projekt-tag {
     flex: none;
     padding: 0 8px;
@@ -9198,6 +9127,19 @@ textarea {
     height: 1px;
     margin: -1px;
     clip: rect(0 0 0 0);
+  }
+}
+/* just wide enough for the sidebar beside it: the model status gives way instead of leaving the screen */
+@media (min-width: 744px) and (max-width: 800px) {
+  .pane-head__title {
+    min-width: 4em;
+  }
+  .pill-wrap {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .pill {
+    max-width: 100%;
   }
 }
 
@@ -9406,7 +9348,7 @@ textarea {
 }
 .ns-status__icon {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-2);
 }
 .ns-status__text {
   flex: 1;
@@ -9465,10 +9407,10 @@ textarea {
   font-size: var(--fs-xs);
   color: var(--ink-3);
 }
-.ns-finals {
+.ns-best {
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }
-.ns-finals.sb-sheet--tall {
+.ns-best.sb-sheet--tall {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
 }
 .ns-score {
@@ -9494,7 +9436,7 @@ textarea {
 .ns-score.is-low {
   color: var(--ink-3);
 }
-.ns-tile__final {
+.ns-tile__pick {
   position: absolute;
   top: 8px;
   left: 8px;
@@ -9722,7 +9664,7 @@ textarea {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--accent);
+  background: var(--accent-2);
   transform-origin: left center;
   transition: transform 600ms var(--ease-out);
 }
@@ -9817,3 +9759,60 @@ textarea {
     transition: none;
   }
 }
+
+.app.is-collapsed { grid-template-columns: minmax(0, 1fr); }
+.app.is-collapsed .sidebar-slot { display: none; }
+.app.is-collapsed .pane-head__menu { display: inline-flex; }
+.app:not(.app--drawer) .sidebar-slot { position: relative; }
+.sidebar-resize {
+  position: absolute;
+  inset: 0 -3px 0 auto;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.sidebar-resize:is(:hover, :focus-visible) { background: var(--accent-soft); }
+.sidebar-collapse {
+  position: absolute;
+  top: 50%;
+  right: -12px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 44px;
+  border-radius: var(--r-pill);
+  background: var(--bg-raised);
+  border: 1px solid var(--line-control);
+  color: var(--ink-2);
+  z-index: 4;
+}
+@media (pointer: coarse) {
+  /* the track stays 24px high, a finger gets 44px around it */
+  .switch::after {
+    content: '';
+    position: absolute;
+    inset: -10px -4px;
+  }
+  /* the handle stays slim, a finger gets 44px around it */
+  .sidebar-collapse::after {
+    content: '';
+    position: absolute;
+    inset: -4px -10px;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-collapse:hover {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+}
+
+.prompt-list { max-height: 25vh; overflow: auto; padding: 6px 12px; }
+.prompt-list p { margin-block: 8px; color: var(--ink-3); font-size: var(--fs-sm); }
+.answer-history__item { padding-block: 12px; border-bottom: 1px solid var(--line); color: var(--ink); }
+.answer-history__bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.knowledge-collections { font-size: var(--fs-sm); padding: 6px 12px; overflow-wrap: anywhere; }
+.knowledge-collections summary { cursor: pointer; }
+.knowledge-collections fieldset { display: grid; gap: 10px; min-width: 0; max-height: 28vh; overflow: auto; padding: 8px; }
+.knowledge-collections :is(select,input) { max-width: 100%; }

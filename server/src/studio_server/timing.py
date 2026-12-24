@@ -30,7 +30,7 @@ from .storage import read_json, write_json
 ALPHA = 0.3  # Weight of the newest measurement in the exponential average
 
 # Guide values at 1216x896 from the engine's measurement table (only without an own measurement)
-# Plus the runs with an input image (final as refinement, editing, upscaling)
+# Plus the runs with an input image (editing, upscaling)
 START_SECONDS: dict[str, dict[str, float]] = {
     DRAWTHINGS_ID: {**{key: float(p["measured_seconds"]) for key, p in PRESETS.items()}, **RUN_KIND_SECONDS},
     # stable-diffusion.cpp (Windows, Linux): rough values for a mid-range GPU and the default
@@ -38,8 +38,6 @@ START_SECONDS: dict[str, dict[str, float]] = {
     # the installed model and build (register_guides) when it is created.
     "sdcpp": {
         "entwurf": 20.0,
-        "final": 30.0,
-        "final-verfeinern": 25.0,
         "entwurf-bild": 25.0,
         "hochskalieren-x2": 10.0,
         "hochskalieren-x4": 15.0,
@@ -202,7 +200,7 @@ class Waerme:
 
     File `waerme.json` next to jobs.json: {"faktor", "laeufe", "dauer_s_pro_schritt",
     "start_s_pro_schritt"}. Without a long run the lab value (1.8) applies. Short runs
-    (drafts, refining with ~10 steps) hardly throttle and do not count.
+    (Turbo: 8 steps) hardly throttle and do not count.
     """
 
     def __init__(self, path: Path, default_factor: float) -> None:

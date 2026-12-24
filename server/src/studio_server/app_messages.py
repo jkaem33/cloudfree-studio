@@ -23,31 +23,31 @@ i18n.register({
         "de": "Was ist auf diesen Bildern zu sehen? Beschreib sie kurz.",
     },
     # Reasons why something waits (shown in status and messages)
-    "app.idle.qwen_answering": {"en": "Qwen is answering", "de": "Qwen antwortet"},
+    "app.idle.qwen_answering": {"en": "An answer is being written", "de": "Eine Antwort entsteht"},
     "app.gate.engine_check_load": {
-        "en": "The image engine is being checked right now (verify-engine.sh). Qwen loads only "
+        "en": "The image engine is being checked right now (verify-engine.sh). The chat model loads only "
               "afterwards; try again in a moment.",
-        "de": "Die Bild-Engine wird gerade geprüft (verify-engine.sh). Qwen lädt erst danach; "
+        "de": "Die Bild-Engine wird gerade geprüft (verify-engine.sh). Das Chatmodell lädt erst danach; "
               "versuch es gleich noch einmal.",
     },
     "app.gate.engine_check": {"en": "Engine check running", "de": "Engine-Prüfung läuft"},
     "app.gate.image_job_waiting": {"en": "Image job waiting", "de": "Bildauftrag wartet"},
-    "app.gate.qwen_loading": {"en": "Qwen is loading", "de": "Qwen lädt"},
-    "app.gate.qwen_busy": {"en": "Qwen is working", "de": "Qwen arbeitet"},
+    "app.gate.qwen_loading": {"en": "The chat model is loading", "de": "Das Chatmodell lädt"},
+    "app.gate.qwen_busy": {"en": "The chat model is working", "de": "Das Chatmodell arbeitet"},
     "app.gate.memory_unmeasurable": {"en": "Memory cannot be measured", "de": "Arbeitsspeicher nicht messbar"},
     "app.gate.pressure_critical": {"en": "Memory pressure critical", "de": "Speicherdruck kritisch"},
     "app.gate.pressure_high": {"en": "Memory pressure high", "de": "Speicherdruck erhöht"},
     "app.gate.low_memory": {"en": "Not enough memory free", "de": "Zu wenig Arbeitsspeicher frei"},
     "app.gate.no_helper": {"en": "No helper model", "de": "Kein Helfer-Modell"},
-    "app.gate.qwen_ready": {"en": "Qwen is ready", "de": "Qwen ist bereit"},
+    "app.gate.qwen_ready": {"en": "The chat model is ready", "de": "Das Chatmodell ist bereit"},
     # Knowledge (shared folders) next to a chat question
     "app.knowledge.no_folders": {
         "en": "You have not shared any folders for knowledge yet.",
         "de": "Du hast noch keine Ordner für das Wissen freigegeben.",
     },
     "app.knowledge.no_model": {
-        "en": "The embedding model is missing, so the answer has no sources.",
-        "de": "Das Embedding-Modell fehlt, deshalb ohne Fundstellen.",
+        "en": "The model for the knowledge search is missing, so the answer has no sources.",
+        "de": "Das Modell für die Wissenssuche fehlt, deshalb ohne Fundstellen.",
     },
     "app.knowledge.not_indexed": {
         "en": "Your folders are not indexed yet. Cloudfree Studio does that when the computer is not "
@@ -78,8 +78,8 @@ i18n.register({
     "app.title_empty": {"en": "The title must not be empty.", "de": "Titel darf nicht leer sein."},
     "app.pinned_bool": {"en": "Pinning needs true or false.", "de": "Anheften braucht true oder false."},
     "app.no_vision_send": {
-        "en": "Qwen cannot look at images here. Send the question without an image.",
-        "de": "Qwen kann hier keine Bilder ansehen. Schick die Frage ohne Bild.",
+        "en": "The chat model cannot look at images here. Send the question without an image.",
+        "de": "Das Chatmodell kann hier keine Bilder ansehen. Schick die Frage ohne Bild.",
     },
     "app.message_empty": {"en": "The message is empty.", "de": "Die Nachricht ist leer."},
     "app.document_missing": {
@@ -87,8 +87,8 @@ i18n.register({
         "de": "Dieses Dokument gibt es nicht (mehr).",
     },
     "app.no_vision": {
-        "en": "Qwen cannot look at images here: the image part of the model is missing.",
-        "de": "Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells fehlt.",
+        "en": "The chat model cannot look at images here: its image part is missing.",
+        "de": "Das Chatmodell kann hier keine Bilder ansehen: Sein Bild-Teil fehlt.",
     },
     "app.image_not_found": {"en": "Image not found.", "de": "Bild nicht gefunden."},
     "app.chat_image_missing": {"en": "This image does not exist (anymore).", "de": "Dieses Bild gibt es nicht (mehr)."},
@@ -111,6 +111,12 @@ i18n.register({
     "app.chat_document_missing": {
         "en": "This document does not exist in this chat.",
         "de": "Dieses Dokument gibt es in diesem Chat nicht.",
+    },
+    "app.version_cards": {
+        "en": "The current answer shows images. They would disappear from the chat, so it stays in place. "
+              "You can still read the earlier answer here.",
+        "de": "Die aktuelle Antwort zeigt Bilder. Sie würden aus dem Chat verschwinden, deshalb bleibt sie "
+              "stehen. Die frühere Antwort kannst du hier weiterhin lesen.",
     },
     "app.message_missing": {
         "en": "This message does not exist (anymore).",
@@ -178,8 +184,8 @@ i18n.register({
     "app.validation.not_empty": {"en": "“{field}” must not be empty.", "de": "„{field}“ darf nicht leer sein."},
     "app.validation.too_long": {"en": "“{field}” is too long.", "de": "„{field}“ ist zu lang."},
     "app.validation.unknown_quality": {
-        "en": "Unknown quality. Allowed: entwurf (draft), final.",
-        "de": "Unbekannte Qualität. Erlaubt: entwurf, final.",
+        "en": "Unknown quality. Allowed: entwurf.",
+        "de": "Unbekannte Qualität. Erlaubt: entwurf.",
     },
     "app.validation.invalid_json": {"en": "Invalid JSON in the request.", "de": "Ungültiges JSON in der Anfrage."},
     "app.validation.invalid_value": {"en": "Invalid value for “{field}”.", "de": "Ungültiger Wert für „{field}“."},

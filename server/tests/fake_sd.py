@@ -13,6 +13,7 @@ the installed program, because Studio starts sd-cli with a filtered environment.
   exit code 0xC0000005 like an access violation)
 - blank: write a single-color image (Studio must reject it)
 - no_output: exit 0 without writing an image
+- frames_short: `vid_gen` writes this many frames fewer than asked for
 - ignore_term: ignore SIGTERM (Studio must escalate to SIGKILL)
 - hold_at_step: after this many steps wait until `fake-sd.gate` exists next to the
   program (and write `fake-sd.holding` while waiting), for cancel tests
@@ -24,7 +25,9 @@ on stdout ("[E]" on stderr), loading bars drawn with "#" (MB/s), sampling bars
 "\\r  |=====>   | k/N - 1.23s/it - ETA 00:05\\033[K" with "\\n" after the last step, then
 "[I] save result image 0 to '<path>' (success)" and "[I] 1/1 images saved". The image is a
 real PNG of exactly -W x -H (for `-M upscale`: the input times the factor in the upscaler's
-file name, x4 by default), written without Pillow.
+file name, x4 by default), written without Pillow. `-M vid_gen` writes the frames of a clip as
+numbered PNG files (`-o name-%04d.png`, from 0), 4n+1 of them like Wan. `<lora:name:weight>` tags
+count only with `--lora-model-dir`; a missing style is only a warning, as in the real program.
 
 Like the real program it refuses options it does not know, and (stricter than the real
 one) every option that could reach the network, with exit code 1 and an "[E]" line.
@@ -32,6 +35,7 @@ one) every option that could reach the network, with exit code 1 and an "[E]" li
 
 import json
 import os
+import re
 import signal
 import struct
 import sys
@@ -48,14 +52,15 @@ VALUE_FLAGS = {
     "--scheduler", "--sigmas", "-o", "--output", "-i", "--init-img", "--strength", "--mask",
     "-r", "--ref-image", "-M", "--mode", "--upscale-model", "--upscale-repeats", "--upscale-tile-size",
     "-t", "--threads", "--max-vram", "--max-ram", "--auto-fit", "--backend", "--attn-type",
-    "--log-level", "--vae-tile-size", "--rng",
+    "--log-level", "--vae-tile-size", "--rng", "--video-frames", "--fps", "--flow-shift", "--lora-model-dir",
+    "--control-net", "--control-image", "--control-strength",
 }
 BOOL_FLAGS = {
     "--offload-to-cpu", "--vae-tiling", "--disable-image-metadata", "-v", "--verbose", "--color",
     "--mmap", "--clip-on-cpu", "--vae-on-cpu", "--eager-load",
 }
 FORBIDDEN = ("--autodl", "--allow-download", "--download-threads", "--rpc-servers", "--preview", "--script")
-MODES = ("img_gen", "upscale")
+MODES = ("img_gen", "vid_gen", "upscale")
 
 
 def config():
@@ -184,7 +189,8 @@ def main():
     if mode not in MODES:
         error(f"error: invalid mode {mode}")
     output = get(values, "-o", "--output", default="output.png")
-    prompt_len = None
+    prompt_len = negative = None
+    styles = []
     if mode == "upscale":
         model = get(values, "--upscale-model")
         if not model:
@@ -202,7 +208,8 @@ def main():
         prompt_file = get(values, "--prompt-file")
         if prompt_file:
             try:
-                prompt_len = len(Path(prompt_file).read_text(encoding="utf-8"))
+                prompt = Path(prompt_file).read_text(encoding="utf-8")
+                prompt_len = len(prompt)
             except (OSError, UnicodeDecodeError):
                 error(f"failed to read prompt file '{prompt_file}'")
         elif get(values, "-p", "--prompt") is None:
@@ -211,12 +218,24 @@ def main():
         if not model:
             error("error: the following arguments are required: model_path/diffusion_model")
         for key in ("--diffusion-model", "-m", "--model", "--llm", "--llm_vision", "--vae", "-i", "--init-img",
-                    "--mask", "--negative-prompt-file"):
+                    "--mask", "--negative-prompt-file", "--t5xxl", "--control-net", "--control-image"):
             if key in values and not Path(values[key]).is_file():
                 error(f"failed to open '{values[key]}'")
         for r in refs:
             if not Path(r).is_file():
                 error(f"failed to load reference image '{r}'")
+        if "--negative-prompt-file" in values:
+            negative = len(Path(values["--negative-prompt-file"]).read_text(encoding="utf-8"))
+        if "--control-image" in values and "--control-net" not in values:
+            error("error: control_image requires control_net_path")
+        if "--lora-model-dir" in values and prompt_file:
+            for name, weight in re.findall(r"<lora:([^:>]+):([^>]+)>", prompt):
+                if (Path(values["--lora-model-dir"]) / f"{name}.safetensors").is_file():
+                    styles.append([name, float(weight)])
+                else:
+                    info(f"can not find lora {name}", "common.cpp:1")
+        if mode == "vid_gen" and not ("--t5xxl" in values and "--vae" in values):
+            error("error: Wan needs --t5xxl and --vae")
         if "--mask" in values and not get(values, "-i", "--init-img"):
             error("error: --mask needs --init-img")
         width = int(get(values, "-W", "--width", default="512"))
@@ -225,7 +244,7 @@ def main():
             error("error: width and height must be multiples of 16")
 
     if cfg.get("log"):
-        entry = {"argv": sys.argv[1:], "mode": mode, "prompt_len": prompt_len, "pid": os.getpid(),
+        entry = {"argv": sys.argv[1:], "mode": mode, "prompt_len": prompt_len, "negative_len": negative, "styles": styles, "pid": os.getpid(),
                  "cwd": os.getcwd(), "env_keys": sorted(os.environ)}
         with open(HERE / "fake-sd-log.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
@@ -238,10 +257,10 @@ def main():
         error(cfg.get("fail_text") or "generate failed: fake failure", int(cfg["fail_code"]))
 
     steps = 0
-    if mode == "img_gen":
+    if mode != "upscale":
         steps = int(get(values, "--steps", default="20"))
         strength = get(values, "--strength")
-        if get(values, "-i", "--init-img") and strength is not None:
+        if get(values, "-i", "--init-img") and strength is not None and mode == "img_gen":
             steps = max(1, int(steps * float(strength)))
     else:
         steps = 4  # upscale tiles
@@ -259,10 +278,17 @@ def main():
             die_hard()
         last = k == steps
         out(bar(k, steps, suffix(k, steps, "2.15s/it", "" if last else "00:05")) + ("\n" if last else ""))
-    if mode == "img_gen":
+    if mode != "upscale":
         info("decode_first_stage completed, taking 0.42s", "stable-diffusion.cpp:2210")
     if cfg.get("no_output"):
         info("0/1 images saved", "main.cpp:557")
+        return 0
+    if mode == "vid_gen":
+        count = (int(values["--video-frames"]) + 2) // 4 * 4 + 1 - int(cfg.get("frames_short") or 0)
+        for index in range(count):
+            write_png(output % index, width, height, blank=bool(cfg.get("blank")))
+            info(f"save result image {index} to '{output % index}' (success)", "main.cpp:481")
+        info(f"{count}/{count} images saved", "main.cpp:557")
         return 0
     write_png(output, width, height, blank=bool(cfg.get("blank")))
     info(f"save result image 0 to '{output}' (success)", "main.cpp:481")

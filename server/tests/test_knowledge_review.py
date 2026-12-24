@@ -174,6 +174,20 @@ def test_icloud_placeholders_and_big_files_are_not_read(wissen_app, knowledge_ho
     assert read == []
 
 
+def test_lock_files_of_open_office_documents_are_skipped(wissen_app, knowledge_home):
+    from test_office import LETTER
+
+    folder = knowledge_home / "Offen"
+    folder.mkdir()
+    (folder / "Brief.docx").write_bytes(LETTER)
+    (folder / "~$Brief.docx").write_bytes(b"\x04Anna" + b"\0" * 157)
+    app = wissen_app(start_workers=False)
+    studio = app.state.studio
+    added = studio.wissen.add_folder(str(folder))
+    todo, _ = studio.wissen.scan()
+    assert [t["name"] for t in todo if t["ordner"] == added["id"]] == ["Brief.docx"]
+
+
 # ---- Path rules ignoring case ------------------------------------------------------------------------
 def test_folder_rules_ignore_case(tmp_path, knowledge_home):
     studio_home = knowledge_home / "Projekte" / "studio"
@@ -423,6 +437,23 @@ def test_sent_images_go_when_no_chat_shows_them(make_app, settings, log, fake_en
         assert studio.prune_chat_images(now=time.time()) == 0  # only just sent: not yet
         assert studio.prune_chat_images(now=later) == 1
     assert not (folder / f"{img['id']}.jpg").exists() and not (folder / f"{img['id']}.json").exists()
+
+
+def test_images_of_replaced_messages_wait_with_them(settings, make_app):
+    studio = make_app().state.studio
+    img = studio.chat_images.save(png_bytes(), "foto.png")
+    pics = studio.chat_images.take([img["id"]], [])
+    chat = studio.chats.create()["id"]
+    first = studio.chats.append(chat, {"role": "user", "content": "Eins"})
+    studio.chats.append(chat, {"role": "user", "content": "Foto", "images": pics})
+    studio.chats.replace_user_message(chat, first["id"], "Neu")  # the new answer is being written
+    later = time.time() + 7200
+    assert studio.prune_chat_images(now=later) == 0
+    assert studio.chats.put_back(chat) and studio.chat_images.path(img["id"]) is not None
+    # a file with an odd shape does not stop the clean-up
+    for odd in ("x", {"messages": 5}, {"messages": ["x", None]}):
+        studio.chats.patch(chat, {"replaced": odd})
+        assert studio.prune_chat_images(now=later) == 0
 
 
 def test_render_retries_freeing_small_models(make_app, settings):

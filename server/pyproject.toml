@@ -1,6 +1,6 @@
 [project]
 name = "studio-server"
-version = "2.2.0"
+version = "3.0.0"
 description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and image generation (Draw Things or stable-diffusion.cpp)"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
@@ -8,6 +8,8 @@ authors = [
 license = "Apache-2.0"
 requires-python = ">=3.13"
 dependencies = [
+    # Reading and writing video and sound (film.py, temporal.py, guided.py) on every system
+    "av>=19.1,<20",
     "fastapi>=0.168.1",
     "httpx>=0.29.0",
     # MLX only on a Mac with Apple silicon (mlx has Linux/Windows wheels; Studio never uses them there)
@@ -16,11 +18,18 @@ dependencies = [
     "mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
     # knowledge.py (vector index); came only through mlx before 2.0
     "numpy>=2.5.5",
+    "onnxruntime>=1.23,<2",
     "pillow>=13.0.0",
     "pillow-heif>=1.9.0",
     "pydantic>=2.14.4",
     "pypdf>=7.4.0",
+    # Draws the pages of scanned PDFs for the text recognition (onnx_vision_worker.py); a Mac uses PDFKit
+    "pypdfium2>=5.0.0; sys_platform != 'darwin'",
+    "sherpa-onnx==1.13.8",
+    "sherpa-onnx-core==1.13.8",
     "sse-starlette>=4.0.1",
+    # Texts for the songs (song_worker.py); on a Mac also part of MLX
+    "tokenizers>=0.22,<1",
     "uvicorn[standard]>=0.57.0",
 ]
 
@@ -32,6 +41,9 @@ requires = ["uv_build>=0.13.7,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.uv]
+# The minimum docs/INSTALL.md names since 2.2.0. Do not raise it without need: an update with an older uv stops after
+# the new code is checked out, and Studio then does not start. CI and the release use one exact version.
+required-version = ">=0.13"
 # torch only comes in through mlx-whisper and is not needed (lab 2026-12-16: Whisper,
 # embedding, mlx-lm and mlx-vlm run without it). With torch, even `import mlx_lm` loads it via
 # transformers (~0.5 s and ~170 MB per process start); the venv shrinks from 1.6 to ~1 GB.

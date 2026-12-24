@@ -6,13 +6,13 @@ describe('chatToMarkdown in English', () => {
   it('writes title, turns, marks and sources like the server export', () => {
     const md = chatToMarkdown('Rent', [
       { role: 'user', content: 'How much is the rent?', wissen: [{ n: 1, rel: 'lease.pdf', seite: 3 }, { n: 2, rel: 'note.md', zeile: 4 }] },
-      { role: 'assistant', content: 'Half', stats: { finish_reason: 'length' } },
+      { role: 'assistant', content: 'Half', stats: { finish_reason: 'length', model: 'Gemma 3 12B' } },
       { role: 'assistant', content: 'Gone', interrupted: true },
       { role: 'user', content: 'See this', documents: [{ name: 'Lease.pdf', kind: 'pdf', pages_total: 1 }], images: [{ name: 'a.png' }, { name: 'b.png' }] },
     ])
     expect(md).toContain('# Rent\n\n## You\n\n_Sources: W1 lease.pdf, p. 3; W2 note.md, from line 4_')
-    expect(md).toContain('## Qwen\n\nHalf\n\n_(Answer cut short)_')
-    expect(md).toContain('## Qwen\n\nGone\n\n_(Stopped)_')
+    expect(md).toContain('## Gemma 3 12B\n\nHalf\n\n_(Answer cut short)_')
+    expect(md).toContain('## Answer\n\nGone\n\n_(Stopped)_')
     expect(md).toContain('_Attached: Lease.pdf (1 page)_\n\n_Images: a.png, b.png_\n\nSee this')
   })
   it('puts persona and summary of a continued chat on top', () => {
@@ -35,7 +35,7 @@ describe('chatToMarkdown in German', () => {
       { role: 'assistant', content: '' },
     ])
     expect(md).toBe(
-      '# Steuer\n\n## Du\n\nWie lange aufbewahren?\n\n## Qwen\n\nZehn Jahre.\n\n## Qwen\n\nHalb\n\n_(Antwort gekürzt)_\n\n## Qwen\n\nWeg\n\n_(Abgebrochen)_\n',
+      '# Steuer\n\n## Du\n\nWie lange aufbewahren?\n\n## Antwort\n\nZehn Jahre.\n\n## Antwort\n\nHalb\n\n_(Antwort gekürzt)_\n\n## Antwort\n\nWeg\n\n_(Abgebrochen)_\n',
     )
   })
 

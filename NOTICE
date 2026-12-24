@@ -4,7 +4,13 @@ Copyright 2026 jkaem33 and the Cloudfree Studio contributors
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 The models, engines and tools that setup.sh and the in-app model manager download
-are not part of this repository and come with their own licenses; see docs/LICENSES.md.
+are not part of this repository and come with their own licenses; see docs/LICENSES.md
+at https://github.com/jkaem33/cloudfree-studio.
+
+The release packages also contain software of other projects under their own licenses,
+among them libraries under the GNU General Public License; see THIRD_PARTY_NOTICES.md.
+Each release package as a whole is therefore passed on under the GPL, version 3
+(PACKAGE-LICENSE.md in the package).
 
 "Cloudfree" and "Cloudfree Studio" are names of this project. The Apache License does
 not grant permission to use them (section 6), except to describe the origin of the work.

@@ -26,6 +26,7 @@ Namespaces, one file each, so several people can work in parallel:
 - `models`: model manager page and first-run onboarding
 - `platform`: what runs on which computer (Windows/Linux in 2.0): reasons for features that are off,
   stable-diffusion.cpp, engine builds per graphics card (`src/lib/platform.ts`)
+- `look`: appearance, search on the settings page, the workspace in palette and shortcuts
 - `format`: texts built by `src/lib/format.ts` (presets, sizes, job progress)
 
 A new namespace: add `en/<ns>.ts` and `de/<ns>.ts` and list it in both `index.ts` files.
@@ -47,14 +48,14 @@ function SaveButton() {
   the active language when called. A component showing such text should still call `useT()` or
   `useLang()` so it re-renders on a switch.
 - Never translate at module load (`const LABEL = t(...)` at top level freezes the language).
-  Use a function, or a getter as `PRESET_LABEL` and `SIZES` in `lib/format.ts` do.
-- Keys built at runtime (from a server enum): `tDynamic('format.preset.' + preset, vars, fallback)`
+  Use a function, or a getter as `SIZES` in `lib/format.ts` does.
+- Keys built at runtime (from a server enum): `tDynamic('format.size.' + key, vars, fallback)`
   or check with `hasKey()` first. Prefer literal keys, so the compiler checks them.
 
 ## Adding keys
 
 1. Add the English text to `en/<ns>.ts`. Group by screen or component, camelCase names:
-   `composer: { placeholder: 'Ask Qwen …', send: 'Send' }` → `t('chat.composer.placeholder')`.
+   `composer: { placeholder: 'Message …', send: 'Send' }` → `t('chat.composer.placeholder')`.
 2. Add the German text at the same place in `de/<ns>.ts`. `npx tsc --noEmit -p tsconfig.app.json`
    fails until both match.
 3. Do not name a group `other` (that marks a plural).
@@ -114,9 +115,10 @@ Locales are `en-US` and `de-DE` (`LOCALES` in `core.ts`).
 - **Screen-reader text is UI text too.** Translate `aria-label`, `title`, `alt`, live-region
   announcements and `sr-only` text like visible text.
 - Text a person wrote (chats, prompts, names, notes) is never translated.
-- Brand and model names stay as they are (Cloudfree Studio, Draw Things Engine). The chat model
-  is swappable, so texts say “Qwen” (every catalog chat model is a Qwen model), never a version
-  such as “Qwen3.6”.
+- Brand and model names stay as they are (Cloudfree Studio, Draw Things Engine). The chat
+  model is swappable: texts say “the chat model” / „das Chatmodell“, or show the name of the active
+  one (`chatModelName()` in `lib/models.ts`), never a fixed name such as “Qwen”
+  (`neutralModel.test.ts` checks this).
 - English and German differ in length. Nothing may be truncated (see DESIGN.md, "Accessibility"):
   check both languages at narrow widths.
 - Do not rename stable identifiers (API routes, localStorage keys, data keys such as `entwurf`):

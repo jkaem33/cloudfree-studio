@@ -3,15 +3,16 @@ import { CircleAlert, FileText, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { ChatDocument, ChatDocumentFull } from '../api/types'
 import { errorText } from '../state/studio'
+import { keptFiles, useKeepFiles } from '../lib/attachments'
 import { tokensShort } from '../lib/chatExport'
 import { t as translate, useT } from '../i18n'
-import { ErrorNote, IconButton, Spinner, cx } from './ui'
+import { ErrorNote, IconButton, Spinner, cx, useToastHost } from './ui'
 
 /** What the file picker offers; the server checks the content again. */
-export const DOC_ACCEPT = '.pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown'
+export const DOC_ACCEPT = '.pdf,.docx,.xlsx,.txt,.md,.markdown,application/pdf,text/plain,text/markdown'
 export const DOC_MAX_BYTES = 25 * 1024 * 1024
 export const DOC_MAX_COUNT = 5
-const DOC_EXT = /\.(pdf|txt|text|md|markdown)$/i
+const DOC_EXT = /\.(pdf|docx|xlsx|txt|text|md|markdown)$/i
 
 /** "12 pages · ≈ 9.4k tokens", or for a text file just the tokens. */
 export function docMeta(d: ChatDocument): string {
@@ -46,18 +47,24 @@ function docLine(d: ChatDocument): string {
 
 export interface DocDraft {
   key: string
+  /** Name of the unsent message it belongs to (`chatDraft`): another chat does not show it. */
+  chat: string
   name: string
   state: 'uploading' | 'ready' | 'error'
   doc?: ChatDocument
   error?: string
   ctrl?: AbortController
+  /** Sent with the message that is being answered: hidden, dropped once the send is through. */
+  sending?: boolean
 }
 
 let draftSeq = 0
 
-/** Documents attached in the composer: uploaded (text extracted) right away, sent with the message. */
-export function useDocumentDrafts() {
-  const [drafts, setDrafts] = useState<DocDraft[]>([])
+/** Documents attached in the composer of `chat`: uploaded (text extracted) right away, sent with the message. */
+export function useDocumentDrafts(chat: string) {
+  const [drafts, setDrafts] = useState<DocDraft[]>(() =>
+    keptFiles<ChatDocument>('documents').map(({ chat, value }) => ({ key: `d${++draftSeq}`, chat, name: value.name, state: 'ready', doc: value })))
+  useKeepFiles('documents', drafts.flatMap((d) => (d.doc && !d.sending ? [{ chat: d.chat, value: d.doc }] : [])))
   const draftsRef = useRef(drafts)
   draftsRef.current = drafts
 
@@ -65,24 +72,24 @@ export function useDocumentDrafts() {
 
   const add = useCallback((files: Iterable<File>) => {
     const list = [...files]
-    const room = DOC_MAX_COUNT - draftsRef.current.filter((d) => d.state !== 'error').length
+    const room = DOC_MAX_COUNT - draftsRef.current.filter((d) => d.chat === chat && d.state !== 'error' && !d.sending).length
     const next: DocDraft[] = []
     list.forEach((file, i) => {
       const key = `d${++draftSeq}`
       if (i >= room) {
-        next.push({ key, name: file.name, state: 'error', error: translate('chat.docs.tooMany', { count: DOC_MAX_COUNT }) })
+        next.push({ key, chat, name: file.name, state: 'error', error: translate('chat.docs.tooMany', { count: DOC_MAX_COUNT }) })
         return
       }
       if (!DOC_EXT.test(file.name) && file.type !== 'application/pdf' && !file.type.startsWith('text/')) {
-        next.push({ key, name: file.name, state: 'error', error: translate('chat.docs.onlyTypes') })
+        next.push({ key, chat, name: file.name, state: 'error', error: translate('chat.docs.onlyTypes') })
         return
       }
       if (file.size > DOC_MAX_BYTES) {
-        next.push({ key, name: file.name, state: 'error', error: translate('chat.docs.tooLarge', { n: DOC_MAX_BYTES / 1024 / 1024 }) })
+        next.push({ key, chat, name: file.name, state: 'error', error: translate('chat.docs.tooLarge', { n: DOC_MAX_BYTES / 1024 / 1024 }) })
         return
       }
       const ctrl = new AbortController()
-      next.push({ key, name: file.name, state: 'uploading', ctrl })
+      next.push({ key, chat, name: file.name, state: 'uploading', ctrl })
       api
         .uploadDocument(file, ctrl.signal)
         .then((doc) => patch(key, (d) => ({ ...d, state: 'ready', doc, ctrl: undefined })))
@@ -92,7 +99,7 @@ export function useDocumentDrafts() {
         })
     })
     setDrafts((all) => [...all, ...next])
-  }, [])
+  }, [chat])
 
   const remove = useCallback((key: string) => {
     const d = draftsRef.current.find((x) => x.key === key)
@@ -103,16 +110,30 @@ export function useDocumentDrafts() {
     setDrafts((all) => all.filter((x) => x.key !== key))
   }, [])
 
-  /** After sending: the server took the documents into the message. */
-  const clear = useCallback(() => setDrafts([]), [])
+  /**
+   * Sending: the documents leave the composer at once (they show on the message), and so do the
+   * notes about refused files. Returns `done(sent)`: sent = drop them for good; otherwise (the
+   * send failed) they come back.
+   */
+  const take = useCallback(() => {
+    const keys = new Set(draftsRef.current.filter((d) => d.chat === chat && d.state !== 'uploading' && !d.sending).map((d) => d.key))
+    setDrafts((all) => all.map((d) => (keys.has(d.key) ? { ...d, sending: true } : d)))
+    return (sent: boolean) =>
+      setDrafts((all) => (sent ? all.filter((d) => !keys.has(d.key)) : all.map((d) => (keys.has(d.key) ? { ...d, sending: false } : d))))
+  }, [chat])
 
+  /** Another chat goes on with the message (see `moveDraft`). */
+  const move = useCallback((from: string, to: string) => setDrafts((all) => all.map((d) => (d.chat === from ? { ...d, chat: to } : d))), [])
+
+  const shown = drafts.filter((d) => d.chat === chat && !d.sending)
   return {
-    drafts,
+    drafts: shown,
     add,
     remove,
-    clear,
-    ready: drafts.filter((d) => d.state === 'ready' && d.doc).map((d) => d.doc as ChatDocument),
-    uploading: drafts.some((d) => d.state === 'uploading'),
+    take,
+    move,
+    ready: shown.filter((d) => d.state === 'ready' && d.doc).map((d) => d.doc as ChatDocument),
+    uploading: shown.some((d) => d.state === 'uploading'),
   }
 }
 
@@ -221,6 +242,7 @@ export function DocumentViewer({
     error: null,
   })
   const open = !!doc && !!chatId
+  useToastHost(ref, open)
   const key = open ? `${chatId}/${doc.id}` : ''
   const [reload, setReload] = useState(0)
 

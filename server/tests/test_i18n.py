@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -175,10 +176,10 @@ def test_base_instruction_default_follows_the_language_but_edits_stay(english, t
     assert view["is_default"] and view["placeholders"] == ["{weekday}", "{date}", "{time}"]
     now = datetime(2026, 12, 17, 9, 5)
     text, key_en = ctx.build({"messages": []}, now=now)
-    assert text.startswith("You are Qwen") and "Thursday, December 17, 2026" in text
+    assert text.startswith("You are the assistant in Cloudfree Studio") and "Thursday, December 17, 2026" in text
     with i18n.use_lang("de"):
         text, key_de = ctx.build({"messages": []}, now=now)
-        assert text.startswith("Du bist Qwen") and "Donnerstag, der 17. Dezember 2026" in text
+        assert text.startswith("Du bist der Assistent in Cloudfree Studio") and "Donnerstag, der 17. Dezember 2026" in text
         assert ctx.system.view()["placeholders"] == ["{wochentag}", "{datum}", "{uhrzeit}"]
     assert key_en != key_de
     # the file itself is untouched by switching
@@ -196,7 +197,28 @@ def test_stored_german_default_reads_as_english_default(english, tmp_path):
     (tmp_path / "grundanweisung.md").write_text(DEFAULT_SYSTEM_PROMPTS["de"] + "\n", encoding="utf-8")
     ctx = ChatContext(tmp_path)
     assert ctx.system.read() == DEFAULT_SYSTEM_PROMPTS["en"]
-    assert render_template(ctx.system.read()).startswith("You are Qwen")
+    assert render_template(ctx.system.read()).startswith("You are the assistant")
+
+
+def test_no_message_calls_the_chat_model_qwen():
+    """Studio runs any chat model: messages say "the chat model". Catalog names stay."""
+    for key, texts in i18n._catalog.items():
+        for lang, text in texts.items():
+            rest = re.sub(r"Qwen Image|Qwen3 Embedding|Qwen3\.5[ -]4B", "", text)
+            assert "qwen" not in rest.lower(), f"{key} ({lang}): {text}"
+
+
+def test_messages_and_catalog_use_plain_words():
+    """Nobody has to know how a model is built to read a message or a description."""
+    shown = [(key, texts) for key, texts in i18n._catalog.items()]
+    shown += [(m["id"], m["description"]) for m in json.loads(
+        (Path(i18n.__file__).parent / "catalog.json").read_text(encoding="utf-8"))["models"] if m.get("description")]
+    jargon = re.compile(r"\bembedding[- ]model|\bencoder|\bVAE\b|\bvocoder|\btransformer|\brepositor|\bGewicht|Chat-Modell|\bTextmodell|\btext model", re.I)
+    for key, texts in shown:
+        if key.startswith("localapi."):  # read by the programs that ask for "embeddings"
+            continue
+        for lang in ("en", "de"):
+            assert not jargon.search(texts[lang]), f"{key} ({lang}): {texts[lang]}"
 
 
 def test_built_in_personas_follow_the_language_until_edited(english, tmp_path):
@@ -294,7 +316,7 @@ def test_new_install_creates_only_english_folders(en_client, en_settings):
     assert (home / "data" / "chats").is_dir() and (home / "media" / "images").is_dir()
     for legacy in ("daten", "medien", "modelle"):
         assert not (home / legacy).exists()
-    assert (home / "data" / "system-prompt.md").read_text(encoding="utf-8").startswith("You are Qwen")
+    assert (home / "data" / "system-prompt.md").read_text(encoding="utf-8").startswith("You are the assistant")
     assert en_client.get("/api/grundanweisung").json()["file"] == "data/system-prompt.md"
 
 

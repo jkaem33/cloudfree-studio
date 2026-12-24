@@ -2,7 +2,7 @@
 
 - every studio_server module imports with mlx blocked, and the app starts and answers
   /api/status with sys.platform set to linux or win32 (in a subprocess);
-- POST /api/app/shutdown, the `features` report, dictation off the Mac;
+- POST /api/app/shutdown, the `features` report, dictation without a model off the Mac;
 - the Windows/Linux branches of operations, llm_llamacpp, netwatch, memory_usage,
   hardware, diagnostics and storage.
 """
@@ -82,7 +82,7 @@ def test_server_imports_and_starts_without_mlx(tmp_path, target, os_name):
     assert f["platform"]["key"] == f"{os_name}-{f['platform']['arch']}"
     assert f["chat"]["supported"] is True and f["chat"]["backend"] == "llamacpp" and data["llm_backend"] == "llamacpp"
     for name in ("dictation", "helper", "describe"):
-        assert f[name] == {**f[name], "supported": False, "available": False, "reason": "platform"}
+        assert f[name] == {**f[name], "supported": True, "available": False, "reason": "model_missing"}
         assert f[name]["detail"]
     assert f["knowledge"]["available"] is False
     assert f["images"]["available"] is False and f["images"]["reason"] is not None
@@ -141,7 +141,7 @@ def test_features_shape_on_the_test_app(make_app):
         f = client.get("/api/status").json()["features"]
     assert set(f) == {"platform", "chat", "images", "upscale", "knowledge", "dictation", "helper", "describe"}
     assert f["platform"]["os"] == ps.os_name() and f["platform"]["apple_silicon"] == ps.mlx_supported()
-    reasons = {None, "platform", "engine_missing", "model_missing", "license", "not_ready", "hardware"}
+    reasons = {None, "platform", "engine_missing", "model_missing", "license", "not_ready", "hardware", "not_approved"}
     for name, value in f.items():
         if name == "platform":
             continue
@@ -188,15 +188,22 @@ def test_features_on_simulated_linux(make_app, monkeypatch):
     with ps.simulate_os("linux"):
         f = studio.features_view()
     assert f["platform"]["os"] == "linux" and f["platform"]["apple_silicon"] is False
-    assert f["dictation"]["reason"] == "platform" and f["helper"]["supported"] is False
+    details = [f[name]["detail"] for name in ("dictation", "helper", "describe")]
+    for name in ("dictation", "helper", "describe"):
+        assert f[name] == {**f[name], "supported": True, "available": False, "reason": "model_missing"}
+    assert "Whisper Small" in details[0] and all("Qwen3.5 4B (GGUF)" in d for d in details[1:])
     assert f["knowledge"]["available"] is False
+    with ps.simulate_os("other"):
+        f = studio.features_view()
+    assert all(f[name]["reason"] == "platform" for name in ("dictation", "helper", "describe"))
 
 
-def test_dictation_off_the_mac_is_409(make_app, monkeypatch):
-    monkeypatch.setattr(ps, "mlx_supported", lambda: False)
+def test_dictation_without_a_model_is_409(make_app, monkeypatch):
     with _client(make_app(diktat_backend=None)) as client:
-        r = client.post("/api/diktat", content=b"RIFF....")
-    assert r.status_code == 409 and r.json()["detail"] == "Dictation needs a Mac with Apple silicon in this version."
+        for runtime, text in (("cpu", "the Whisper model is missing"), (None, "Not available on this computer")):
+            monkeypatch.setattr(ps, "small_model_runtime", lambda value=runtime: value)
+            r = client.post("/api/diktat", content=b"RIFF....")
+            assert r.status_code == 409 and text in r.json()["detail"]
 
 
 def test_mlx_services_are_not_built_off_the_mac(settings, monkeypatch, fake_llm, fake_engine):
@@ -312,7 +319,7 @@ def test_memory_gate_uses_the_engines_value():
                                                        "swap_used": 0})
     assert b.memory_gate("entwurf") is not None  # table: 10 GB
     assert b.memory_gate("entwurf", 4 * GB) is None
-    assert b.memory_gate("final", 8 * GB)[0] == "speicher"
+    assert b.memory_gate("entwurf", 8 * GB)[0] == "speicher"
 
 
 # ---- llama.cpp on Windows/Linux --------------------------------------------------------------

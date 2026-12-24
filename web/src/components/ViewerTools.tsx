@@ -1,149 +1,15 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Brush, ChevronDown, ChevronsLeftRight, Download, Eraser, Maximize, Sparkles, Undo2, WandSparkles, X } from 'lucide-react'
+import { Brush, ChevronDown, Download, Eraser, Maximize, Undo2, WandSparkles, X } from 'lucide-react'
 import { downloadUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
-import { FinalDeclined, errorText, useStudio } from '../state/studio'
-import { PRESET_STEPS, REFINE, approx, strengthText, expectedKind, expectedSeconds } from '../lib/format'
+import { errorText, useStudio } from '../state/studio'
+import { approx, expectedKind } from '../lib/format'
 import { MenuButton } from './ChatExtras'
-import { ErrorNote, IconButton, Spinner, cx, modKey, useToast } from './ui'
+import { ErrorNote, IconButton, Spinner, modKey, useToast } from './ui'
 import { useT } from '../i18n'
 import { englishFieldProps } from '../lib/promptTools'
+import { useUnsaved } from '../lib/unsaved'
 import { editMode, upscaleProblem } from '../lib/platform'
-
-/* ---------- Final from a draft: refine (default) or free ---------- */
-
-/**
- * "Refine as final": the draft goes in as the starting picture (img2img, LABOR.md b). The
- * slider sets "close to the draft ↔ free" (0.35–0.75); "Render from scratch" is the plain 40-step Final.
- */
-/** Lets the viewer's E key start the same refine run as the button (same strength, same busy state). */
-export interface FinalHandle {
-  refine: () => void
-}
-
-export function FinalAction({
-  img,
-  disabledLabel,
-  handle,
-}: {
-  img: StudioImage
-  disabledLabel: string | null
-  handle?: React.Ref<FinalHandle>
-}) {
-  const t = useT()
-  const { finalFromImage, status } = useStudio()
-  const toast = useToast()
-  const [open, setOpen] = useState(false)
-  const [strength, setStrength] = useState<number>(REFINE.strength)
-  const [busy, setBusy] = useState<'verfeinern' | 'text' | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const sliderId = useId()
-  const panelId = useId()
-  const estRefine = expectedKind('final-verfeinern', img.width, img.height, status) * (0.4 + (0.6 * strength) / REFINE.strength)
-  const estFree = expectedSeconds('final', img.width, img.height, status)
-
-  useEffect(() => {
-    setError(null)
-    setOpen(false)
-    setStrength(REFINE.strength)
-  }, [img.id])
-
-  const start = async (art: 'verfeinern' | 'text') => {
-    setBusy(art)
-    setError(null)
-    try {
-      const job = await finalFromImage(img, art === 'verfeinern' ? { art, strength } : { art })
-      toast(job.spaeter ? t('image.tools.final.later', { sheet: job.sheet }) : t('image.tools.final.queued', { sheet: job.sheet }))
-      setOpen(false)
-    } catch (err) {
-      if (!(err instanceof FinalDeclined)) setError(t('image.tools.final.failed', { error: errorText(err) }))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  useImperativeHandle(
-    handle,
-    () => ({
-      refine: () => {
-        if (!busy && !disabledLabel) void start('verfeinern')
-      },
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [busy, disabledLabel, strength, img],
-  )
-
-  if (disabledLabel)
-    return (
-      <button type="button" className="btn btn--primary btn--block" disabled>
-        <span className="menu__reason">{disabledLabel}</span>
-      </button>
-    )
-
-  return (
-    <div className="final-act">
-      <div className="final-act__row">
-        <button type="button" className="btn btn--primary final-act__go" disabled={!!busy} onClick={() => start('verfeinern')}>
-          {busy === 'verfeinern' ? <Spinner size={15} /> : <Sparkles width={16} height={16} strokeWidth={1.75} aria-hidden />}
-          {t('image.tools.final.refine')}
-          <span className="btn__hint">~{approx(estRefine)}</span>
-        </button>
-        <IconButton
-          label={t('image.tools.final.settings')}
-          className={cx('final-act__more', open && 'is-on')}
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => setOpen((o) => !o)}
-        >
-          <ChevronDown width={16} height={16} strokeWidth={1.75} aria-hidden className="final-act__chev" />
-        </IconButton>
-      </div>
-      {open && (
-        <div className="final-act__panel" id={panelId}>
-          <label htmlFor={sliderId} className="final-act__label">
-            {t('image.tools.final.howFree')} <span className="final-act__value">{strengthText(strength)}</span>
-          </label>
-          <div className="final-act__range">
-            <span className="range-ends" aria-hidden>
-              {t('image.tools.final.closeToDraft')}
-            </span>
-            <input
-              id={sliderId}
-              type="range"
-              className="range"
-              min={REFINE.min}
-              max={REFINE.max}
-              step={0.05}
-              value={strength}
-              aria-valuetext={t(
-                strength <= 0.45
-                  ? 'image.tools.final.valueClose'
-                  : strength >= 0.65
-                    ? 'image.tools.final.valueFree'
-                    : 'image.tools.final.valueRecommended',
-                { value: strengthText(strength) },
-              )}
-              onChange={(e) => setStrength(Number(e.target.value))}
-            />
-            <span className="range-ends" aria-hidden>
-              {t('image.tools.final.free')}
-            </span>
-          </div>
-          <p className="final-act__note">
-            {t('image.tools.final.note', { mid: strengthText(REFINE.strength), grainy: strengthText(0.7) })}
-          </p>
-          <button type="button" className="link-btn final-act__free" disabled={!!busy} onClick={() => start('text')}>
-            {busy === 'text' && <Spinner size={13} />}
-            {status?.engine?.id === 'sdcpp'
-              ? t('platform.tools.fresh', { time: approx(estFree) })
-              : t('image.tools.final.fresh', { steps: t('common.unit.steps', { count: PRESET_STEPS.final }), time: approx(estFree) })}
-          </button>
-        </div>
-      )}
-      {error && <ErrorNote>{error}</ErrorNote>}
-    </div>
-  )
-}
 
 /* ---------- download (with or without metadata) and upscale ---------- */
 
@@ -254,7 +120,7 @@ const UNDO_LIMIT = 15
 
 /**
  * Painting layer over the picture. Internal resolution is the image's own size, so the mask
- * matches pixel for pixel; strokes show as soft signal blue (--accent). Pointer events stay here (no swipe).
+ * matches pixel for pixel; strokes show as soft orange (--accent-2). Pointer events stay here (no swipe).
  */
 export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number; brush: number; onChange: (painted: boolean) => void }>(
   function MaskCanvas({ width, height, brush, onChange }, ref) {
@@ -313,7 +179,7 @@ export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number
       const c = canvas.current
       const ctx = c?.getContext('2d')
       if (!c || !ctx) return
-      // the stroke colour only shows on screen (signal blue from the CSS); the server reads the alpha channel
+      // the stroke colour only shows on screen (orange from the CSS); the server reads the alpha channel
       const ink = getComputedStyle(c).color
       ctx.strokeStyle = ink
       ctx.fillStyle = ink
@@ -394,31 +260,33 @@ export function EditPanel({
   const { editImage, status } = useStudio()
   const toast = useToast()
   const [text, setText] = useState('')
+  useUnsaved(!!text.trim())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fieldId = useId()
   const brushId = useId()
   const area = useRef<HTMLTextAreaElement>(null)
   const maskNoteId = useId()
+  const [outpaint, setOutpaint] = useState(false)
   // a model that can only change a marked area (Z-Image Turbo on Windows/Linux): painting is on
   const maskOnly = editMode(status?.features) === 'mask'
   useLayoutEffect(() => {
     area.current?.focus()
   }, [])
   useEffect(() => {
-    if (maskOnly && !masking) onMasking(true)
-  }, [maskOnly, masking, onMasking])
+    if (maskOnly && !masking && !outpaint) onMasking(true)
+  }, [maskOnly, masking, onMasking, outpaint])
   const est = approx(expectedKind('entwurf-bild', img.width, img.height, status))
   const submit = async () => {
     if (!text.trim()) return
-    if (masking && !painted) {
+    if (!outpaint && masking && !painted) {
       setError(t('image.tools.edit.markFirst'))
       return
     }
     setBusy(true)
     setError(null)
     try {
-      const blob = masking ? await mask.current?.toBlob() : null
+      const blob = outpaint ? 'outpaint' : masking ? await mask.current?.toBlob() : null
       const job = await editImage(img, text.trim(), blob ?? null)
       toast(t(masking ? 'image.tools.edit.retouchQueued' : 'image.tools.edit.changeQueued', { sheet: job.sheet }))
       onClose()
@@ -471,7 +339,14 @@ export function EditPanel({
         placeholder={masking ? t('image.tools.edit.placeholderMask') : t('image.tools.edit.placeholder')}
         onChange={(e) => setText(e.target.value)}
       />
-      {maskOnly ? (
+      <label className="edit-panel__check">
+        <input type="checkbox" checked={outpaint} onChange={event => {
+          setOutpaint(event.target.checked)
+          if (event.target.checked) onMasking(false)
+        }} />
+        {t('models.workspace.outpaint')}
+      </label>
+      {outpaint ? null : maskOnly ? (
         <p className="edit-panel__note" id={maskNoteId}>
           {t('platform.tools.maskOnly')}
         </p>
@@ -530,74 +405,5 @@ export function EditPanel({
         </button>
       </div>
     </form>
-  )
-}
-
-/* ---------- compare draft and Final (key V) ---------- */
-
-/** The draft over the Final, cut at a draggable line: left the draft, right the Final. */
-export function CompareOverlay({ src, label }: { src: string; label?: string }) {
-  const t = useT()
-  const [split, setSplit] = useState(50)
-  const box = useRef<HTMLDivElement>(null)
-  const dragging = useRef(false)
-  const move = (clientX: number) => {
-    const r = box.current?.getBoundingClientRect()
-    if (!r || r.width === 0) return
-    setSplit(Math.min(100, Math.max(0, ((clientX - r.left) / r.width) * 100)))
-  }
-  return (
-    <div
-      ref={box}
-      className="compare"
-      style={{ '--split': `${split}%` } as CSSProperties}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return
-        e.stopPropagation()
-        dragging.current = true
-        e.currentTarget.setPointerCapture(e.pointerId)
-        move(e.clientX)
-      }}
-      onPointerMove={(e) => {
-        e.stopPropagation()
-        if (dragging.current) move(e.clientX)
-      }}
-      onPointerUp={(e) => {
-        e.stopPropagation()
-        dragging.current = false
-      }}
-    >
-      <img className="compare__img" src={src} alt="" draggable={false} />
-      <span className="compare__tag compare__tag--left" aria-hidden>
-        {label ?? t('image.tools.compare.draft')}
-      </span>
-      <span className="compare__tag compare__tag--right" aria-hidden>
-        {t('image.tools.compare.final')}
-      </span>
-      <div
-        className="compare__handle"
-        role="slider"
-        tabIndex={0}
-        aria-label={t('image.tools.compare.label')}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(split)}
-        aria-valuetext={t('image.tools.compare.value', { percent: Math.round(split) })}
-        onKeyDown={(e) => {
-          const step = e.shiftKey ? 10 : 2
-          const d = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0
-          if (e.key === 'Home') setSplit(0)
-          else if (e.key === 'End') setSplit(100)
-          else if (!d) return
-          e.preventDefault()
-          e.stopPropagation()
-          if (d) setSplit((v) => Math.min(100, Math.max(0, v + d)))
-        }}
-      >
-        <span className="compare__knob" aria-hidden>
-          <ChevronsLeftRight width={16} height={16} strokeWidth={2} />
-        </span>
-      </div>
-    </div>
   )
 }

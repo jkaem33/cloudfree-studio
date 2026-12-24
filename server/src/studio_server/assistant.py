@@ -31,7 +31,7 @@ from . import chat_tool, i18n
 from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chat_context import ChatContext, history_key
-from .chats import ChatStore
+from .chats import ChatStore, has_foreign_text, last_message_id
 from .documents import estimate_tokens, message_text, prompt_chars
 from .config import MODEL_NAME
 from .events import sse
@@ -91,50 +91,96 @@ i18n.register({
         "de": "Dieser Chat ist voll ({limit} Token). Fass ihn zusammen und mach in einem neuen Chat weiter.",
     },
     "assistant.docs_too_big": {
-        "en": "That no longer fits into this chat: the documents need ≈ {need}k tokens, ≈ {free}k are free. "
-              "Start a new chat for the documents.",
-        "de": "Das passt nicht mehr in diesen Chat: Die Dokumente brauchen ≈ {need}k Token, frei sind ≈ {free}k. "
-              "Starte für die Dokumente einen neuen Chat.",
+        "en": "That no longer fits into this chat: your attachments need ≈ {need}k tokens, ≈ {free}k are free.",
+        "de": "Das passt nicht mehr in diesen Chat: Deine Anhänge brauchen ≈ {need}k Token, frei sind ≈ {free}k.",
+    },
+    "assistant.text_too_big": {
+        "en": "Your message is too long for this chat: it needs ≈ {need}k tokens, ≈ {free}k are free.",
+        "de": "Deine Nachricht ist zu lang für diesen Chat: Sie braucht ≈ {need}k Token, frei sind ≈ {free}k.",
+    },
+    # Appended to the two above: what helps in this situation
+    "assistant.room.think": {
+        "en": "Without “Think”, {more}k more are free.",
+        "de": "Ohne „Nachdenken“ sind {more}k mehr frei.",
+    },
+    "assistant.room.new_chat": {
+        "en": "Shorten it, or summarize this chat and continue in a new one.",
+        "de": "Kürze sie, oder fass diesen Chat zusammen und mach in einem neuen weiter.",
+    },
+    "assistant.room.docs_new_chat": {
+        "en": "Start a new chat for the attachments.",
+        "de": "Starte für die Anhänge einen neuen Chat.",
+    },
+    "assistant.room.shorter": {"en": "Send a shorter text.", "de": "Schick einen kürzeren Text."},
+    "assistant.room.fewer_docs": {
+        "en": "Attach fewer or shorter files.",
+        "de": "Häng weniger oder kürzere Dateien an.",
+    },
+    "assistant.passages_none": {
+        "en": "There was no room left in this chat for the passages from your folders. "
+              "The answer does not use them.",
+        "de": "Für die Stellen aus deinen Ordnern war in diesem Chat kein Platz mehr. "
+              "Die Antwort nutzt sie nicht.",
+    },
+    "assistant.passages_some": {
+        "en": "Only {n} of {total} passages from your folders still fit into this chat.",
+        "de": "Nur {n} von {total} Stellen aus deinen Ordnern passen noch in diesen Chat.",
     },
     "assistant.vision_missing": {
-        "en": "Qwen cannot look at images here: the image part of the model is missing. "
+        "en": "The chat model cannot look at images here: its image part is missing. "
               "Send the question without an image.",
-        "de": "Qwen kann hier keine Bilder ansehen: Der Bild-Teil des Modells fehlt. "
+        "de": "Das Chatmodell kann hier keine Bilder ansehen: Sein Bild-Teil fehlt. "
               "Schick die Frage ohne Bild.",
     },
-    "assistant.model_not_found": {"en": "Text model not found. {error}", "de": "Textmodell nicht gefunden. {error}"},
+    "assistant.model_not_found": {"en": "Chat model not found. {error}", "de": "Chatmodell nicht gefunden. {error}"},
     "assistant.out_of_memory": {
-        "en": "Not enough memory for the text model.",
-        "de": "Nicht genug Arbeitsspeicher für das Textmodell.",
+        "en": "Not enough memory for the chat model.",
+        "de": "Nicht genug Arbeitsspeicher für das Chatmodell.",
     },
     "assistant.failed": {"en": "Error while generating the answer: {error}", "de": "Fehler beim Erzeugen der Antwort: {error}"},
     "assistant.chat_not_found": {"en": "Chat not found.", "de": "Chat nicht gefunden."},
+    "assistant.messages_back": {
+        "en": "Earlier messages of this chat were missing here and are back now. Look at the chat and try again.",
+        "de": "In diesem Chat fehlten frühere Nachrichten, sie sind jetzt wieder da. Sieh dir den Chat an und versuch es noch einmal.",
+    },
+    "assistant.chat_changed": {
+        "en": "This chat has newer messages from another window. You see them now, and nothing was changed. "
+              "Check whether you still want this, then try again.",
+        "de": "In diesem Chat gibt es neuere Nachrichten aus einem anderen Fenster. Du siehst sie jetzt, und es wurde "
+              "nichts geändert. Prüf, ob du das noch willst, und versuch es dann noch einmal.",
+    },
+    "assistant.messages_waiting": {
+        "en": "Earlier messages of this chat are waiting to be put back, but that could not be saved. "
+              "Free some space on the drive and try again. Nothing is lost.",
+        "de": "Frühere Nachrichten dieses Chats sollen zurück an ihren Platz, aber das ließ sich nicht speichern. "
+              "Schaff etwas Speicherplatz und versuch es noch einmal. Es ist nichts verloren.",
+    },
     "assistant.already_answering": {
         "en": "An answer is already running in this chat.",
         "de": "In diesem Chat läuft bereits eine Antwort.",
     },
-    "assistant.summarizing": {"en": "Qwen is summarizing this chat right now.", "de": "Qwen fasst diesen Chat gerade zusammen."},
+    "assistant.summarizing": {"en": "This chat is being summarized right now.", "de": "Dieser Chat wird gerade zusammengefasst."},
     "assistant.nothing_to_regenerate": {
         "en": "There is no question in this chat yet that could be answered again.",
         "de": "In diesem Chat gibt es noch keine Frage, die sich neu beantworten ließe.",
     },
     "assistant.message_gone": {"en": "This message does not exist (anymore).", "de": "Diese Nachricht gibt es nicht (mehr)."},
     "assistant.nothing_to_continue": {
-        "en": "There is no shortened answer here that Qwen could continue.",
-        "de": "Hier gibt es keine gekürzte Antwort, die Qwen fortsetzen könnte.",
+        "en": "There is no shortened answer here that could be continued.",
+        "de": "Hier gibt es keine gekürzte Antwort, die sich fortsetzen ließe.",
     },
     "assistant.nothing_to_summarize": {
         "en": "There is nothing to summarize here yet.",
         "de": "Hier gibt es noch nichts zusammenzufassen.",
     },
     "assistant.summary_tool_only": {
-        "en": "Qwen wanted to order an image instead of summarizing. Try again.",
-        "de": "Qwen wollte ein Bild bestellen statt zusammenzufassen. Versuch es noch einmal.",
+        "en": "The chat model wanted to order an image instead of summarizing. Try again.",
+        "de": "Das Chatmodell wollte ein Bild bestellen statt zusammenzufassen. Versuch es noch einmal.",
     },
-    "assistant.summary_empty": {"en": "Qwen did not write a summary.", "de": "Qwen hat keine Zusammenfassung geschrieben."},
+    "assistant.summary_empty": {"en": "The chat model did not write a summary.", "de": "Das Chatmodell hat keine Zusammenfassung geschrieben."},
     "assistant.continuation_title": {"en": "{title} · Continued", "de": "{title} · Fortsetzung"},
-    "assistant.draft_failed": {"en": "The draft could not be created: {error}", "de": "Der Entwurf ließ sich nicht anlegen: {error}"},
-    "assistant.storyboard_running": {"en": "Qwen is already planning this storyboard.", "de": "Qwen plant dieses Storyboard schon."},
+    "assistant.draft_failed": {"en": "The image could not be ordered: {error}", "de": "Das Bild ließ sich nicht in Auftrag geben: {error}"},
+    "assistant.storyboard_running": {"en": "This storyboard is already being planned.", "de": "Dieses Storyboard wird schon geplant."},
     "assistant.storyboard_stopped": {"en": "You stopped the planning.", "de": "Du hast das Planen gestoppt."},
     "assistant.storyboard_aborted": {"en": "The planning was interrupted.", "de": "Das Planen ist abgebrochen."},
     "assistant.server_ending": {"en": "The server is shutting down.", "de": "Server wird beendet."},
@@ -150,7 +196,7 @@ i18n.register({
     "assistant.then.storyboard": {"en": "Planning starts afterwards", "de": "Planen startet danach"},
     "assistant.then.rating": {"en": "Rating starts afterwards", "de": "Bewerten startet danach"},
     "assistant.then.chat": {"en": "Chat starts afterwards", "de": "Chat startet danach"},
-    "assistant.qwen_unloaded": {"en": "Qwen is no longer loaded.", "de": "Qwen ist nicht mehr geladen."},
+    "assistant.qwen_unloaded": {"en": "The chat model is no longer loaded.", "de": "Das Chatmodell ist nicht mehr geladen."},
     # Notes for Qwen about images in the history (model-facing)
     "assistant.image_note_one": {"en": "[Image attached: {names}{why}]", "de": "[Bild angehängt: {names}{why}]"},
     "assistant.image_note_many": {"en": "[Images attached: {names}{why}]", "de": "[Bilder angehängt: {names}{why}]"},
@@ -206,6 +252,8 @@ class Run:
     closed: bool = False
     # tool calls (images in the chat): everything from the first <tool_call>, filtered from the stream
     tool_raw: str = ""
+    # "Regenerate" and "Edit": token of the messages this answer replaces (ChatStore.put_back)
+    replaced: str | None = None
 
     @property
     def last_seq(self) -> int:
@@ -252,10 +300,14 @@ class Run:
 
 
 class AssistantError(Exception):
-    def __init__(self, status: int, detail: str) -> None:
+    """`code` "busy": an answer or a summary is running in this chat. The interface waits then;
+    every other refusal is shown to the person."""
+
+    def __init__(self, status: int, detail: str, code: str | None = None) -> None:
         super().__init__(detail)
         self.status = status
         self.detail = detail
+        self.code = code
 
 
 class LoadBlocked(Exception):
@@ -301,6 +353,7 @@ class Assistant:
         on_stats: Callable[[str, dict[str, Any]], None] | None = None,
         partial_save_seconds: float = PARTIAL_SAVE_SECONDS,
         load_gate: Callable[[], str | None] | None = None,
+        missing_model: Callable[[], str | None] | None = None,
         context: ChatContext | None = None,
         on_first_answer: Callable[[str], None] | None = None,
         helper: HelperService | None = None,
@@ -340,6 +393,8 @@ class Assistant:
         self.summary_runs: dict[str, Run] = {}
         # reason why Qwen may not load right now (scripts/verify-engine.sh is computing), else None
         self.load_gate = load_gate
+        # why there is no chat model at all: says more than the path of the file that is missing
+        self.missing_model = missing_model
         self.workbench = workbench
         self.chats = chats
         # keep the Mac awake while an answer is being written (caffeinate)
@@ -352,6 +407,8 @@ class Assistant:
         self.api_runs: dict[str, Run] = {}
         # extra fields for the "done" event of a chat answer (context fill, meter), from the app
         self.chat_extras: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+        # an answer in a chat started or ended: (chat id, run id), for the other open windows
+        self.on_chat: Callable[[str, str], None] | None = None
         # finished chat runs (by run id), still resumable for a short while
         self._recent: dict[str, Run] = {}
         self.resume_keep_seconds = RESUME_KEEP_SECONDS
@@ -363,17 +420,48 @@ class Assistant:
     def is_summarizing(self, chat_id: str) -> bool:
         return chat_id in self.summary_runs
 
-    def check_can_start(self, chat_id: str) -> None:
-        """Up front (before knowledge search and images): chat there and free? Raises AssistantError (404/409)."""
+    def restore(self, chat_id: str) -> bool:
+        """Put messages back that a failed answer could not put back itself (disk full).
+
+        While no answer runs, everything that still waits in `replaced` is such a leftover."""
+        return chat_id not in self.chat_runs and self.chats.put_back(chat_id)
+
+    def _chat_changed(self, run: Run) -> None:
+        if self.on_chat is None or run.kind != "chat" or run.chat_id is None:
+            return
+        try:
+            self.on_chat(run.chat_id, run.id)
+        except Exception:  # noqa: BLE001 - only news for other windows, the answer goes on
+            log.exception("Could not report the change of the chat")
+
+    def check_can_start(self, chat_id: str, *, as_shown: bool = False, last_seen: str | None = None) -> dict[str, Any]:
+        """The chat, complete and free for a new answer. Raises AssistantError (404/409/507).
+
+        `as_shown`: the request means "the last answer" or "version 2" as the page shows them.
+        If messages just came back, that would hit something else: the person looks first.
+
+        `last_seen`: id of the last message the page shows. A page that missed newer messages must
+        not replace them unseen (409 `stale`). None: an older client that does not say."""
         self._check_free(chat_id)
-        if self.chats.get(chat_id) is None:
+        try:
+            restored = self.restore(chat_id)
+        except OSError as exc:
+            log.exception("Could not put the replaced messages back")
+            raise AssistantError(507, msg("assistant.messages_waiting")) from exc
+        if restored and as_shown:
+            raise AssistantError(409, msg("assistant.messages_back"))
+        chat = self.chats.get(chat_id)
+        if chat is None:
             raise AssistantError(404, msg("assistant.chat_not_found"))
+        if last_seen is not None and last_seen != last_message_id(chat):
+            raise AssistantError(409, msg("assistant.chat_changed"), "stale")
+        return chat
 
     def _check_free(self, chat_id: str) -> None:
         if chat_id in self.chat_runs:
-            raise AssistantError(409, msg("assistant.already_answering"))
+            raise AssistantError(409, msg("assistant.already_answering"), "busy")
         if chat_id in self.summary_runs:
-            raise AssistantError(409, msg("assistant.summarizing"))
+            raise AssistantError(409, msg("assistant.summarizing"), "busy")
 
     def find_run(self, chat_id: str, run_id: str | None = None) -> Run | None:
         """Run to resume: the running one or a just finished one of this chat.
@@ -467,6 +555,9 @@ class Assistant:
 
     def _tool(self) -> dict[str, Any] | None:
         """Tool "bild_erzeugen" if images in the chat are on (else None)."""
+        from . import enterprise
+        if not enterprise.tool_allowed("chat_image"):
+            return None
         if self.image_tool is None or self.order_image is None:
             return None
         try:
@@ -550,6 +641,62 @@ class Assistant:
         """Rough token count of the history while there is no measured one yet."""
         return estimate_tokens(sum(len(m["content"]) for m in self._history(chat)))
 
+    def _check_room(
+        self, chat: dict[str, Any], before: list[dict[str, Any]], question: dict[str, Any], thinking: bool
+    ) -> None:
+        """Does `question` fit into the context after the messages `before`? Raises 409 if not.
+
+        One rule for send, edit, regenerate and continue. Passages from the folders are only
+        an extra: the ones that do not fit are dropped from `question`, with a note.
+        """
+        limit = min(CONTEXT_LIMIT, self.llm.context_limit)
+        base = self.context_tokens({"messages": before})
+        if base is None:
+            # nothing measured yet (a measurement already contains base instruction and notes)
+            system, _ = self._system(chat)
+            base = self._estimate_history({"messages": before}) + estimate_tokens(sum(len(m["content"]) for m in system))
+        full = AssistantError(409, msg("assistant.full", limit=f"{limit // 1024}k"))
+        if base >= limit:
+            raise full
+        documents = question.get("documents") or []
+        images = question.get("images") or []
+        own_chars = prompt_chars(documents) + len(question.get("content") or "")
+        # room for the whole answer (8k, with thinking 16k) plus buffer
+        free = limit - base - max_tokens_for(thinking) - DOCS_RESERVE_TOKENS
+
+        def need(passages: list[dict[str, Any]]) -> int:
+            found = len(render_passages(passages)) if passages else 0
+            return estimate_tokens(own_chars + found) + TOKENS_PER_IMAGE * len(images)
+
+        found = question.get("wissen") or []
+        fitting = list(found)
+        while fitting and need(fitting) > free:
+            fitting.pop()  # the best passages come first
+        if len(fitting) < len(found):
+            question["wissen"] = fitting
+            question["wissen_hinweis"] = (
+                msg("assistant.passages_some", n=len(fitting), total=len(found)) if fitting
+                else msg("assistant.passages_none")
+            )
+        attached = bool(documents or images)
+        if not attached:
+            # plain text only has to leave room for some answer: a long chat may go on to its limit
+            free = limit - base - DOCS_RESERVE_TOKENS
+        if need([]) <= free:
+            return
+        if not attached and free <= 0:
+            raise full  # not even a short text would fit: that is not about the message
+        parts = [msg("assistant.docs_too_big" if attached else "assistant.text_too_big",
+                     need=max(1, round(need([]) / 1000)), free=max(0, free // 1000))]
+        more = max_tokens_for(True) - max_tokens_for(False)
+        if attached and thinking and need([]) <= free + more:
+            parts.append(msg("assistant.room.think", more=more // 1000))
+        elif attached:
+            parts.append(msg("assistant.room.docs_new_chat" if before else "assistant.room.fewer_docs"))
+        else:
+            parts.append(msg("assistant.room.new_chat" if before else "assistant.room.shorter"))
+        raise AssistantError(409, " ".join(parts))
+
     # ---- Start ------------------------------------------------------------
     def start_chat(
         self,
@@ -561,35 +708,11 @@ class Assistant:
         images: list[dict[str, Any]] | None = None,
         wissen: list[dict[str, Any]] | None = None,
         wissen_hinweis: str | None = None,
+        knowledge_folders: list[str] | None = None,
     ) -> Run:
-        self._check_free(chat_id)
-        chat = self.chats.get(chat_id)
-        if chat is None:
-            raise AssistantError(404, msg("assistant.chat_not_found"))
+        chat = self.check_can_start(chat_id)
         if images and not self.llm.vision:
             raise AssistantError(409, msg("assistant.vision_missing"))
-        used = self.context_tokens(chat)
-        if used is not None and used >= CONTEXT_LIMIT:
-            raise AssistantError(409, msg("assistant.full", limit=f"{CONTEXT_LIMIT // 1024}k"))
-        if documents or images or wissen:
-            # long documents: check first whether they still fit into the context with the answer
-            found_chars = len(render_passages(wissen)) if wissen else 0
-            need = (
-                estimate_tokens(prompt_chars(documents or []) + found_chars + len(content))
-                + TOKENS_PER_IMAGE * len(images or [])
-            )
-            if used is not None:
-                # measured: already contains base instruction and notes
-                base = used
-            else:
-                system, _ = self._system(chat)
-                base = self._estimate_history(chat) + estimate_tokens(sum(len(m["content"]) for m in system))
-            # room for the whole answer (8k, with thinking 16k) plus buffer
-            free = CONTEXT_LIMIT - base - max_tokens_for(thinking) - DOCS_RESERVE_TOKENS
-            if need > free:
-                raise AssistantError(
-                    409, msg("assistant.docs_too_big", need=max(1, round(need / 1000)), free=max(0, free // 1000))
-                )
         user_msg: dict[str, Any] = {"role": "user", "content": content, "thinking_requested": thinking}
         if profile:
             user_msg["profile"] = profile
@@ -600,24 +723,43 @@ class Assistant:
         if wissen is not None:
             # passages from your folders (also empty: the interface then shows the note)
             user_msg["wissen"] = wissen
+            if knowledge_folders is not None:
+                user_msg["knowledge_folders"] = knowledge_folders
         if wissen_hinweis:
             user_msg["wissen_hinweis"] = wissen_hinweis
+        self._check_room(chat, chat["messages"], user_msg, thinking)
         self.chats.append(chat_id, user_msg)
-        return self._start_chat_run(chat_id, thinking, profile)
+        run = self._start_chat_run(chat_id, thinking, profile)
+        if wissen is not None:
+            self._show_passages(run, user_msg)
+        return run
 
-    def start_regenerate(self, chat_id: str, thinking: bool | None = None, profile: str | None = None) -> Run:
+    @staticmethod
+    def _show_passages(run: Run, question: dict[str, Any]) -> None:
+        """The interface shows the passages right below the question, before the answer starts."""
+        run.emit("wissen", {"wissen": question.get("wissen") or [], "hinweis": question.get("wissen_hinweis")})
+
+    def start_regenerate(
+        self, chat_id: str, thinking: bool | None = None, profile: str | None = None, *, last_seen: str | None = None
+    ) -> Run:
         """"Regenerate": replace the answers after the last own message."""
-        self._check_free(chat_id)
-        if self.chats.get(chat_id) is None:
-            raise AssistantError(404, msg("assistant.chat_not_found"))
-        last_user = self.chats.truncate_after_last_user(chat_id)
-        if last_user is None:
+        chat = self.check_can_start(chat_id, as_shown=True, last_seen=last_seen)
+        msgs = chat["messages"]
+        at = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=None)
+        if at is None:
             raise AssistantError(409, msg("assistant.nothing_to_regenerate"))
+        last_user = msgs[at]
         if thinking is None:
             thinking = bool(last_user.get("thinking_requested"))
         if profile is None:
             profile = last_user.get("profile")
-        return self._start_chat_run(chat_id, thinking, profile)
+        question = dict(last_user)
+        self._check_room(chat, msgs[:at], question, thinking)
+        self.chats.truncate_after_last_user(chat_id)
+        if question.get("wissen") != last_user.get("wissen"):
+            self.chats.update_message(chat_id, last_user["id"],
+                                      {k: question[k] for k in ("wissen", "wissen_hinweis")})
+        return self._start_chat_run(chat_id, thinking, profile, replaces=True)
 
     def start_edit(
         self,
@@ -629,12 +771,10 @@ class Assistant:
         *,
         wissen: list[dict[str, Any]] | None = None,
         wissen_hinweis: str | None = None,
+        last_seen: str | None = None,
     ) -> Run:
         """Edit an own message: it changes, everything after it is answered again."""
-        self._check_free(chat_id)
-        chat = self.chats.get(chat_id)
-        if chat is None:
-            raise AssistantError(404, msg("assistant.chat_not_found"))
+        chat = self.check_can_start(chat_id, last_seen=last_seen)
         old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
         if old is None or old.get("role") != "user":
             raise AssistantError(404, msg("assistant.message_gone"))
@@ -649,23 +789,25 @@ class Assistant:
             # new question, newly searched passages (the old note no longer applies)
             extra["wissen"] = wissen
             extra["wissen_hinweis"] = wissen_hinweis
+        question = {**old, **extra, "content": content}
+        self._check_room(chat, chat["messages"][: chat["messages"].index(old)], question, thinking)
+        if question.get("wissen") != old.get("wissen"):
+            extra.update(wissen=question["wissen"], wissen_hinweis=question.get("wissen_hinweis"))
         if self.chats.replace_user_message(chat_id, message_id, content, extra) is None:
             raise AssistantError(404, msg("assistant.message_gone"))
-        return self._start_chat_run(chat_id, thinking, profile)
+        run = self._start_chat_run(chat_id, thinking, profile, replaces=True)
+        if "wissen" in extra:
+            self._show_passages(run, question)
+        return run
 
     def start_continue(self, chat_id: str) -> Run:
         """"Continue": continue a last answer cut at the length limit."""
-        self._check_free(chat_id)
-        chat = self.chats.get(chat_id)
-        if chat is None:
-            raise AssistantError(404, msg("assistant.chat_not_found"))
+        chat = self.check_can_start(chat_id, as_shown=True)
         msgs = chat["messages"]
         last = msgs[-1] if msgs else None
         if last is None or last.get("role") != "assistant" or (last.get("stats") or {}).get("finish_reason") != "length":
             raise AssistantError(409, msg("assistant.nothing_to_continue"))
-        used = self.context_tokens(chat)
-        if used is not None and used >= CONTEXT_LIMIT:
-            raise AssistantError(409, msg("assistant.full", limit=f"{CONTEXT_LIMIT // 1024}k"))
+        self._check_room(chat, msgs, {}, False)
         last_user = next((m for m in reversed(msgs[:-1]) if m.get("role") == "user"), None)
         thinking = bool(last.get("thinking")) or bool((last_user or {}).get("thinking_requested"))
         profile = (last_user or {}).get("profile")
@@ -673,10 +815,7 @@ class Assistant:
 
     def start_summary(self, chat_id: str) -> Run:
         """"Summarize and continue": Qwen summarizes, Studio creates a new chat."""
-        self._check_free(chat_id)
-        chat = self.chats.get(chat_id)
-        if chat is None:
-            raise AssistantError(404, msg("assistant.chat_not_found"))
+        chat = self.check_can_start(chat_id)
         tool = self._tool()
         history = self._as_text(self._history(chat), keep_auftraege=tool is not None)
         if not any(m["role"] == "assistant" for m in history):
@@ -717,8 +856,13 @@ class Assistant:
             new = self.chats.create(
                 msg("assistant.continuation_title", title=old_title),
                 persona_id=chat.get("persona_id"),
+                projekt_id=chat.get("projekt_id"),
                 summary=summary,
                 summary_of={"id": chat_id, "title": old_title},
+                # the summary may repeat text from a document: remember that for the image tool
+                foreign=has_foreign_text(chat) or any(
+                    m.get("documents") or m.get("wissen") or m.get("images") for m in chat["messages"]
+                ),
             )
             self.chats.patch(chat_id, {"continued_in": {"id": new["id"], "title": new["title"]}})
             return {"chat": {"id": new["id"], "title": new["title"], "updated_at": new["updated_at"]}}
@@ -729,7 +873,9 @@ class Assistant:
         )
         return run
 
-    def _start_chat_run(self, chat_id: str, thinking: bool, profile: str | None = None, mode: str = "answer") -> Run:
+    def _start_chat_run(
+        self, chat_id: str, thinking: bool, profile: str | None = None, mode: str = "answer", replaces: bool = False
+    ) -> Run:
         chat = self.chats.get(chat_id)
         if chat is None:
             raise AssistantError(404, msg("assistant.chat_not_found"))
@@ -751,7 +897,11 @@ class Assistant:
             else:
                 prefix = old_answer
         # images in the chat: tool "bild_erzeugen" (not for "continue", not in image mode)
-        tool = self._tool() if mode != "continue" else None
+        from . import enterprise
+        untrusted = enterprise.managed() and (has_foreign_text(chat) or any(
+            m.get("documents") or m.get("wissen") or m.get("images") for m in chat["messages"]
+        ))
+        tool = self._tool() if mode != "continue" and not untrusted else None
         fallback: list[dict[str, Any]] | None = None
         vision = any(m.get("images") for m in history)
         if vision and not self.llm.vision:
@@ -787,6 +937,9 @@ class Assistant:
         old_answer = (cont.get("content") or "") if cont else ""
         old_thought = (cont.get("thinking") or "") if cont else ""
         commit_key: str | None = None
+        # "Regenerate" and "Edit": messages that wait until this answer is saved (ChatStore.put_back)
+        replaced: str | None = (chat.get("replaced") or {}).get("token") if replaces else None
+        run.replaced = replaced
 
         def joined(answer: str, thought: str) -> tuple[str, str]:
             """With "continue" the new text is appended to the saved answer."""
@@ -815,6 +968,18 @@ class Assistant:
         def interrupted(answer: str, thought: str, error: str | None) -> None:
             """The answer broke off (error, server ending): keep the part and mark it."""
             save_partial(answer, thought)
+            if replaced is not None:
+                try:
+                    if self.chats.put_back(chat_id, replaced):
+                        return
+                except OSError:
+                    log.exception("Could not put the replaced messages back")
+            if partial_id is None and error:
+                # not a word came: the question keeps the reason, so that it survives a reload
+                try:
+                    self.chats.answer_failed(chat_id, error)
+                except OSError:
+                    log.exception("Could not save why the answer failed")
             if partial_id is None or cont is not None:
                 # with "continue" the answer stays shortened (with the new part): "continue" works again
                 return
@@ -829,7 +994,7 @@ class Assistant:
         # if foreign text is in the context (attached documents, passages from your folders),
         # it could make Qwen order images: calls then only become proposals that you order
         # with one click. Text pasted into your message counts as yours.
-        foreign = any(
+        foreign = has_foreign_text(chat) or any(
             m.get("role") == "user" and (m.get("documents") or m.get("wissen")) for m in chat.get("messages") or []
         )
 
@@ -878,6 +1043,8 @@ class Assistant:
                 if not answer and not thought and not auftraege:
                     if partial_id is not None:
                         self.chats.remove_message(chat_id, partial_id)
+                    if replaced is not None:
+                        self.chats.put_back(chat_id, replaced)
                     return {"message": None}
             else:
                 answer, thought = joined(answer, thought)
@@ -891,6 +1058,9 @@ class Assistant:
                     "seconds": round(float(prev.get("seconds") or 0) + float(stats.get("seconds") or 0), 2),
                     "continued": int(prev.get("continued") or 0) + 1,
                 }
+            if self.llm.model_name:
+                # the name above the answer and in exports: a chat can switch models in between
+                stats = {**stats, "model": self.llm.model_name}
             fields = {
                 "content": answer,
                 "thinking": thought or None,
@@ -906,6 +1076,8 @@ class Assistant:
                 saved = self.chats.update_message(chat_id, partial_id, fields, drop=("partial", "interrupted"))
             if saved is None:
                 saved = self.chats.append(chat_id, {"role": "assistant", **fields})
+            if replaced is not None:
+                self.chats.keep_new(chat_id, replaced)
             if (cache is not None and saved is not None and answer and stats.get("finish_reason") != "stopped"
                     and not run.tool_raw):
                 # the cache now holds history + this answer: confirm it for the next message.
@@ -949,6 +1121,7 @@ class Assistant:
             **({"images": images} if images else {}),
             **({"tools": [tool], "tools_fallback": fallback} if tool is not None else {}),
         )
+        self._chat_changed(run)
         return run
 
     def start_api(
@@ -957,20 +1130,27 @@ class Assistant:
         thinking: bool,
         max_tokens: int,
         profile: str | None = None,
+        *,
+        kind: str = "api",
+        prefix: str = "",
+        guest: tuple[str, Callable[[], Any]] | None = None,
     ) -> Run:
         """Local API (`/v1/chat/completions`): the active chat model answers `messages` as given.
 
         Same path as a chat answer (workbench wait, load gate, unloading small models before
         loading, keep awake, idle unloading afterwards, Stop), but no chat, no base
         instruction, no tools and no prompt cache; nothing is saved.
+
+        Workflow steps (`kind` "workflow") use it too: `prefix` is the start of an answer that was
+        cut off and goes on here, `guest` another model for this answer only (LLMService.borrow).
         """
-        run = Run(kind="api")
+        run = Run(kind=kind)
         self.api_runs[run.id] = run
 
         def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
             return {}
 
-        self._spawn(run, messages, thinking, finish, profile=profile, max_tokens=max_tokens)
+        self._spawn(run, messages, thinking, finish, profile=profile, max_tokens=max_tokens, prefix=prefix, guest=guest)
         task = run.task
         if task is not None:
             task.add_done_callback(lambda _t: self.api_runs.pop(run.id, None))
@@ -978,7 +1158,7 @@ class Assistant:
 
     def stop_api_runs(self) -> int:
         """Stop every running local-API answer (the API was switched off)."""
-        runs = list(self.api_runs.values())
+        runs = [run for run in self.api_runs.values() if run.kind == "api"]
         for run in runs:
             run.request_stop()
         return len(runs)
@@ -1203,6 +1383,10 @@ class Assistant:
             # more, the chat is free again at once. Otherwise every new message would get
             # 409 until the image job is done.
             del self.chat_runs[chat_id]
+            if run.replaced is not None:
+                # now, not when the task ends: the next message must land after the old ones
+                self.chats.put_back(chat_id, run.replaced)
+            self._chat_changed(run)
         return True
 
     async def shutdown(self) -> None:
@@ -1230,6 +1414,10 @@ class Assistant:
         # until the task ends: no unloading after idling or by button meanwhile.
         hold = self.llm.in_use()
         hold.__enter__()
+        # Remember a running unload before yielding. On a fast machine it can
+        # finish between spawning this task and acquiring the workbench.
+        if self.workbench.state == "text" and self.llm.unloading:
+            gen["initial_wait"] = self.workbench.wait_info()
         task = asyncio.create_task(self._run(run, messages, thinking, finish, save_partial, interrupted, **gen))
         run.task = task
         self._tasks.add(task)
@@ -1310,9 +1498,15 @@ class Assistant:
                 await asyncio.sleep(WAITING_REFRESH_SECONDS)
                 run.emit("waiting", waiting_event(self.workbench.wait_info(before=holder)))
 
+        guest = gen.pop("guest", None)
+        initial_wait = gen.pop("initial_wait", None)
+        if initial_wait:
+            run.emit("waiting", waiting_event(initial_wait))
+
         def on_wait(info: dict[str, Any]) -> None:
             nonlocal refresher
-            run.emit("waiting", waiting_event(info))
+            if not initial_wait or waiting_event(initial_wait) != waiting_event(info):
+                run.emit("waiting", waiting_event(info))
             refresher = asyncio.create_task(refresh_waiting())
 
         def end_stopped() -> None:
@@ -1332,16 +1526,18 @@ class Assistant:
                     awake.enter_context(self.keep_awake(run.kind))
                 except Exception:  # noqa: BLE001 - keeping awake is optional
                     log.exception("caffeinate for the answer failed")
+            if not (only_loaded and self.llm.guest_id):
+                await self.llm.borrow(guest)
             # text chat with prompt cache, but Qwen is still in image mode (no cache): with a
             # longer history back to mlx-lm, otherwise every message recomputes everything
             to_text = (
                 not vision
                 and gen.get("cache") is not None
-                and self.llm.loaded
-                and self.llm.mode == "vision"
+                and self.llm.text_reload
                 and estimate_tokens(sum(len(str(m.get("content") or "")) for m in messages)) >= TEXT_RELOAD_MIN_TOKENS
             )
-            if not self.llm.loaded or (vision and self.llm.mode != "vision") or to_text:
+            # A title is not worth sending a borrowed model away: it waits like for an unloaded one
+            if not self.llm.loaded or (vision and self.llm.mode != "vision") or to_text or (only_loaded and self.llm.guest_id):
                 if only_loaded:
                     raise LoadBlocked(msg("assistant.qwen_unloaded"))
                 blocked = self.load_gate() if self.load_gate is not None else None
@@ -1356,7 +1552,7 @@ class Assistant:
                 load_started = time.monotonic()
                 run.phase = "loading"
                 # image mode: Qwen is (re)loaded through mlx-vlm, a text Qwen is unloaded first
-                run.emit("loading", {"model": MODEL_NAME, **({"vision": True} if vision else {})})
+                run.emit("loading", {"model": self.llm.model_name or MODEL_NAME, **({"vision": True} if vision else {})})
                 loader = asyncio.ensure_future(self.llm.ensure_loaded(vision=vision, text=to_text))
                 stopper = asyncio.ensure_future(run.stop_async.wait())
                 try:
@@ -1448,9 +1644,10 @@ class Assistant:
             run.emit("error", {"detail": msg("assistant.server_ending")})
             raise
         except Exception as exc:  # noqa: BLE001
+            detail = isinstance(exc, FileNotFoundError) and self.missing_model and self.missing_model() or _error_text(exc)
             if interrupted is not None:
-                interrupted("".join(answer), "".join(thought), _error_text(exc))
-            error: dict[str, Any] = {"detail": _error_text(exc)}
+                interrupted("".join(answer), "".join(thought), detail)
+            error: dict[str, Any] = {"detail": detail}
             if isinstance(exc, LoadBlocked):
                 # stable code (the local API answers it with 503 model_blocked)
                 error["code"] = "load_blocked"
@@ -1460,7 +1657,11 @@ class Assistant:
             if refresher:
                 refresher.cancel()
             if acquired:
-                self.workbench.release()
+                try:
+                    if self.llm.guest_id and self.llm.state == "unloaded":
+                        await self.llm.unload()  # a borrowed model that did not load is not kept
+                finally:
+                    self.workbench.release()
             run.finished = True
             if run.chat_id and self.chat_runs.get(run.chat_id) is run:
                 del self.chat_runs[run.chat_id]
@@ -1470,6 +1671,7 @@ class Assistant:
                 del self.storyboard_runs[run.chat_id]
             run.close()
             self._remember(run)
+            self._chat_changed(run)
 
     async def stream(self, run: Run, stop_on_disconnect: bool, after: int = 0) -> AsyncIterator[dict[str, str]]:
         """SSE events from number `after` + 1; each carries the id "<run>-<n>"."""

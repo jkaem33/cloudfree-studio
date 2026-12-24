@@ -8,6 +8,7 @@ runs (skipif for the other systems).
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import signal
 import socket
@@ -657,6 +658,24 @@ def test_lock_instance_posix(tmp_path):
         os.close(fd)
     fd2 = ps.lock_instance(lock)  # free again after the holder ends
     os.close(fd2)
+
+
+@POSIX_ONLY
+def test_lock_instance_needs_no_space_for_an_existing_file(tmp_path, monkeypatch):
+    lock = tmp_path / "studio.lock"
+    lock.write_text("12345\n")  # left by the last start
+
+    def full(*_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(ps.os, "pwrite", full)
+    fd = ps.lock_instance(lock)
+    try:
+        with pytest.raises(ps.AlreadyRunning) as exc:
+            ps.lock_instance(lock)
+        assert str(exc.value) == ""  # no PID is better than the one of the last start
+    finally:
+        os.close(fd)
 
 
 def test_studio_server_lock_api_is_unchanged(tmp_path):

@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from . import i18n
-from .export import document_label, source_label
+from .export import answer_model, document_label, source_label
 from .i18n import msg
 from .markdown_html import esc, render
 
@@ -59,9 +59,9 @@ i18n.register({
 
 STYLE = """
 :root{color-scheme:light dark;--bg:#ffffff;--fg:#1c1c1e;--muted:#5b5b60;--line:#d4d4d8;--card:#f4f4f5;
---you:#eef2ff;--accent:#1d4ed8;--code:#f4f4f5;--quote:#52525b}
-@media (prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#f4f4f5;--muted:#a1a1aa;--line:#3f3f46;
---card:#27272a;--you:#1e2540;--accent:#93b4ff;--code:#27272a;--quote:#c4c4cc}}
+--you:#e2f1e9;--accent:#0a5f42;--code:#f4f4f5;--quote:#52525b}
+@media (prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#ffffff;--muted:#a1a1aa;--line:#3f3f46;
+--card:#27272a;--you:#17392d;--accent:#7fe0b9;--code:#27272a;--quote:#c4c4cc}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",
@@ -140,7 +140,6 @@ def chat_html(
     *,
     lang: str | None = None,
     version: str = "",
-    model: str | None = None,
     persona: str | None = None,
     chat_image: ChatImageLoader | None = None,
     gallery_image: ChatImageLoader | None = None,
@@ -158,8 +157,10 @@ def chat_html(
     now = now or datetime.now()
     parts: list[str] = []
     meta: list[str] = []
-    if model:
-        meta.append(msg("chathtml.model", lang, model=esc(model)))
+    # only the names stored with the answers: the model that is active now may have written none of them
+    names = dict.fromkeys(n for m in chat.get("messages") or [] if isinstance(m, dict) and (n := answer_model(m)))
+    if names:
+        meta.append(msg("chathtml.model", lang, model=esc(", ".join(names))))
     if persona:
         meta.append(msg("chathtml.persona", lang, persona=esc(persona)))
     created = _fmt_time(chat.get("created_at"))
@@ -183,7 +184,7 @@ def chat_html(
         role = m.get("role")
         if role not in ("user", "assistant") or m.get("partial"):
             continue
-        parts.append(_message(m, lang, model or "Qwen", chat_image, gallery_image, budget))
+        parts.append(_message(m, lang, chat_image, gallery_image, budget))
 
     parts.append(f"<footer><p>{esc(msg('chathtml.version_line', lang, version=version or ''))}</p></footer>")
     head = (
@@ -202,13 +203,12 @@ def chat_html(
 def _message(
     m: dict[str, Any],
     lang: str,
-    model: str,
     chat_image: ChatImageLoader | None,
     gallery_image: ChatImageLoader | None,
     budget: _Budget,
 ) -> str:
     you = m.get("role") == "user"
-    who = msg("chathtml.you", lang) if you else model
+    who = msg("chathtml.you", lang) if you else answer_model(m) or msg("export.answer", lang)
     stamp = _fmt_time(m.get("created_at"))
     time_html = f' <time datetime="{esc(stamp[0])}">{esc(stamp[1])}</time>' if stamp else ""
     out = [f'<article class="{"you" if you else "model"}">', f"<h2><span>{esc(who)}</span>{time_html}</h2>"]
@@ -280,11 +280,11 @@ def _figure(
     )
 
 
-def file_names(title: str, day: datetime) -> tuple[str, str]:
+def file_names(title: str, day: datetime, suffix: str = "html") -> tuple[str, str]:
     """(ASCII fallback, UTF-8 name) for Content-Disposition, cleaned like the web's markdownFileName."""
     import re
 
     base = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title or "")
     base = re.sub(r"\s+", " ", base).strip()[:80] or "Chat"
     stamp = day.strftime("%Y-%m-%d")
-    return f"chat-{stamp}.html", f"{base} {stamp}.html"
+    return f"chat-{stamp}.{suffix}", f"{base} {stamp}.{suffix}"

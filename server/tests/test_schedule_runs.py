@@ -1,0 +1,233 @@
+"""How scheduled workflows run: retries, reasons for waiting, whole answers and a useful history."""
+import json
+import time
+
+import pytest
+from fastapi import HTTPException
+
+from studio_server.schedules import RETRY_SECONDS, kept, with_passages
+
+PATH = "/api/workspace/schedules"
+BASIC = {"name": "Daily", "steps": ["Shorten"], "text": "source", "minutes": 1440, "approved": True}
+
+
+@pytest.fixture
+def tasks(client):
+    return client.app.state.schedules
+
+
+def add(client, tasks, due=True, **changes):
+    row = client.post(PATH, json={**BASIC, **changes}).json()[-1]
+    if due:
+        change(tasks, row["id"], next=time.time() - 1)
+    return row["id"]
+
+
+def change(tasks, uid, **values):
+    rows = tasks.read()
+    next(r for r in rows if r["id"] == uid).update(values)
+    tasks.save(rows)
+
+
+def view(client, uid):
+    return next(r for r in client.get(PATH).json() if r["id"] == uid)
+
+
+def tick(client, tasks):
+    client.portal.call(tasks.tick)
+
+
+def answers(tasks, *given):
+    """Replaces the model: each entry is an answer, or an error to raise."""
+    calls = []
+    left = list(given)
+
+    async def infer(instruction, text, profile, run, so_far=""):
+        calls.append((instruction, text, so_far))
+        answer = left.pop(0) if len(left) > 1 else left[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return {"model": "m", "truncated": False, **answer}
+
+    tasks.infer = infer
+    return calls
+
+
+def test_a_run_that_ended_with_studio_starts_again_soon(client, tasks):
+    answers(tasks, {"text": "fine"})
+    uid = add(client, tasks, due=False)
+    change(tasks, uid, started=time.time() - 30)
+    tick(client, tasks)
+    row = view(client, uid)
+    assert "beendet" in row["history"][0]["error"]
+    assert 0 < row["next"] - time.time() <= RETRY_SECONDS[0]
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    row = view(client, uid)
+    assert row["history"][0]["text"] == "fine" and "started" not in row and "tries" not in row
+    assert row["next"] > time.time() + 80000
+
+
+def test_a_busy_studio_is_asked_again_a_few_times_then_at_the_regular_time(client, tasks):
+    answers(tasks, HTTPException(503, "Not enough memory"))
+    uid = add(client, tasks)
+    waits = []
+    for _ in range(len(RETRY_SECONDS) + 1):
+        tick(client, tasks)
+        waits.append(round(view(client, uid)["next"] - time.time()))
+        change(tasks, uid, next=time.time() - 1)
+    assert waits == pytest.approx([*RETRY_SECONDS, 86400], abs=3)
+    assert view(client, uid)["history"][0]["error"] == "Not enough memory"
+    # a wrong workflow is not repeated: waiting would not help
+    answers(tasks, HTTPException(422, "Wrong"))
+    tick(client, tasks)
+    assert view(client, uid)["next"] > time.time() + 80000
+
+
+def test_a_clock_set_back_does_not_hold_a_schedule_for_years(client, tasks):
+    uid = add(client, tasks, due=False)
+    change(tasks, uid, next=time.time() + 10 * 365 * 86400)
+    tick(client, tasks)
+    assert view(client, uid)["next"] <= time.time() + 86400
+
+
+def test_a_due_schedule_says_why_it_waits(client, tasks):
+    calls = answers(tasks, {"text": "x"})
+    uid = add(client, tasks)
+    studio = client.app.state.studio
+    studio.betrieb.power = {**studio.betrieb.power, "source": "akku"}
+    studio.betrieb.power_reader = lambda: {**studio.betrieb.power, "source": "akku"}
+    tick(client, tasks)
+    assert view(client, uid)["waiting"] == "battery" and not calls
+    studio.betrieb.power = {**studio.betrieb.power, "source": "netzteil"}
+    studio.jobs.user_paused = True
+    assert view(client, uid)["waiting"] == "paused"
+    studio.jobs.user_paused = False
+    assert view(client, uid)["waiting"] is None
+    change(tasks, uid, next=time.time() + 60)
+    studio.jobs.user_paused = True
+    assert view(client, uid)["waiting"] is None  # not due yet: nothing to explain
+
+
+def test_a_due_schedule_notices_the_power_adapter_at_once(client, tasks):
+    calls = answers(tasks, {"text": "x"})
+    uid = add(client, tasks)
+    betrieb = client.app.state.studio.betrieb
+    betrieb.power = {**betrieb.power, "source": "akku"}
+    readings = []
+    betrieb.power_reader = lambda: readings.append(1) or {**betrieb.power, "source": "netzteil"}
+    change(tasks, uid, next=time.time() + 60)
+    tick(client, tasks)
+    assert not readings  # nothing is due: the usual poll is enough
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert calls
+
+
+def test_a_cut_answer_goes_on_and_half_a_text_never_reaches_the_next_step(client, tasks):
+    calls = answers(tasks, {"text": "one", "truncated": True}, {"text": "one two"}, {"text": "end"})
+    uid = add(client, tasks, steps=["A", "B"])
+    tick(client, tasks)
+    assert calls == [("A", "source", ""), ("A", "source", "one"), ("B", "one two", "")]
+    assert view(client, uid)["history"][0]["text"] == "end"
+
+    calls = answers(tasks, {"text": "half", "truncated": True})
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    entry = view(client, uid)["history"][0]
+    assert entry["truncated"] is True and entry["text"] == "half"
+    assert {c[0] for c in calls} == {"A"}
+
+
+def test_a_graph_without_an_active_branch_says_so(client, tasks):
+    node = {"id": 1, "parents": [], "kind": "infer", "instruction": "Do", "condition": "missing", "invert": False,
+            "repeat": 1, "retries": 0}
+    answers(tasks, {"text": "x"})
+    uid = add(client, tasks, steps=[], graph=[node])
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["empty"] is True
+
+
+def test_the_last_good_result_survives_a_row_of_failures(client, tasks):
+    good = {"at": 1, "text": "good"}
+    bad = [{"at": n, "error": "no"} for n in range(9, 2, -1)]
+    assert kept([*bad, good]) == [*bad[:4], good]
+    assert kept([good, *bad]) == [good, *bad[:4]]
+
+
+@pytest.mark.parametrize("mark", ["truncated", "empty"])
+def test_the_last_complete_result_survives_a_row_of_incomplete_ones(mark):
+    good = {"at": 1, "text": "good", "empty": False}
+    bad = [{"at": n, "text": "", mark: True} for n in range(9, 2, -1)]
+    assert kept([*bad, good]) == [*bad[:4], good]
+    history = [good]
+    for run in reversed(bad):  # one after the other, as they arrive
+        history = kept([run, *history])
+    assert history == [*bad[:4], good]
+    assert kept(bad) == bad[:5]
+
+
+def test_an_error_of_the_knowledge_search_is_passed_on(client, tasks):
+    from studio_server.knowledge import WissenError
+
+    async def search(*args, **kw):
+        raise WissenError(409, "No knowledge model")
+
+    client.app.state.studio.wissen.search = search
+    uid = add(client, tasks, knowledge=True)
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["error"] == "No knowledge model"
+
+
+def test_passages_stay_whole_and_name_their_place():
+    hits = [{"rel": "a.pdf", "seite": 3, "zeile": None, "text": "one"}, {"rel": "b.md", "seite": None, "zeile": 7, "text": "two"},
+            {"rel": "c.txt", "text": "x" * 20000}]
+    assert with_passages("q", hits) == ("q\na.pdf · 3\none\nb.md · 7\ntwo", ["a.pdf", "b.md"])
+    assert with_passages("q" * 99990, hits) == ("q" * 99990, [])
+
+
+def test_old_files_still_open(client, tasks, settings):
+    row = {**BASIC, "id": "old", "enabled": True, "next": time.time() + 60, "history": [{"at": 1, "text": "t", "model": "m"}]}
+    settings.data_path("schedules").write_text(json.dumps([row]))
+    assert view(client, "old")["history"] == row["history"]
+
+
+def test_a_run_tells_which_files_it_used_and_when_there_were_none(client, tasks):
+    found = [{"rel": "a.pdf", "seite": 3, "text": "one"}]
+
+    async def search(*args, **kw):
+        return found
+
+    client.app.state.studio.wissen.search = search
+    answers(tasks, {"text": "x"})
+    uid = add(client, tasks, knowledge=True)
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["sources"] == ["a.pdf"]
+    found = []
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["sources"] == []
+
+
+def test_a_slow_workflow_does_not_keep_the_others_back(client, tasks):
+    calls = answers(tasks, {"text": "x"})
+    slow = add(client, tasks, minutes=15, steps=["slow"])
+    other = add(client, tasks, steps=["other"])
+    change(tasks, slow, next=time.time() - 10)
+    change(tasks, other, next=time.time() - 60)
+    tick(client, tasks)
+    tick(client, tasks)
+    assert [c[0] for c in calls] == ["other", "slow"]
+
+
+def test_pausing_stops_the_model_that_is_writing(client, tasks):
+    async def infer(instruction, text, profile, run, so_far=""):
+        tasks.update(uid, "pause")
+        assert await run.is_disconnected()
+        return {"text": "late", "model": "m", "truncated": False}
+
+    tasks.infer = infer
+    uid = add(client, tasks)
+    tick(client, tasks)
+    row = view(client, uid)
+    assert row["history"] == [] and not row["enabled"]

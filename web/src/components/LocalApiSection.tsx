@@ -3,7 +3,7 @@ import { Copy, Eye, EyeOff, RotateCw } from 'lucide-react'
 import { api } from '../api/client'
 import type { LocalApiView } from '../api/types'
 import { errorText } from '../state/studio'
-import { formatBytes } from '../lib/models'
+import { formatMemory } from '../lib/models'
 import { integer } from '../lib/format'
 import { formatRelativeTime, useT } from '../i18n'
 import { ConfirmDialog, ErrorNote, Spinner, copyText, useAnnounce, useToast } from './ui'
@@ -25,7 +25,11 @@ export function curlExample(baseUrl: string, token: string | null): string {
  * computer, off by default. The token is hidden until asked for (show, copy) and can be
  * replaced; the old one stops working at once. Browsers are always refused by the server.
  */
-export function LocalApiSection({ active }: { active: boolean }) {
+export function LocalApiSection({ active, blocked }: {
+  active: boolean
+  /** The mode that switches the API off (the server refuses every request then). */
+  blocked?: 'offline' | 'enterprise'
+}) {
   const tr = useT()
   const toast = useToast()
   const announce = useAnnounce()
@@ -42,13 +46,14 @@ export function LocalApiSection({ active }: { active: boolean }) {
   const [newError, setNewError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
+    if (blocked) return
     try {
       setView(await api.localApi())
       setLoadFailed(false)
     } catch {
       setLoadFailed(true)
     }
-  }, [])
+  }, [blocked])
 
   useEffect(() => {
     if (!active) {
@@ -123,6 +128,12 @@ export function LocalApiSection({ active }: { active: boolean }) {
 
   const v = view
   const limits = v?.limits
+  if (blocked)
+    return (
+      <Section title={tr('shell.settings.localApi.title')}>
+        <p className="set-sec__intro">{tr(`chatMore.localApi.${blocked}`)}</p>
+      </Section>
+    )
   return (
     <Section title={tr('shell.settings.localApi.title')}>
       <p className="set-sec__intro">{tr('shell.settings.localApi.intro')}</p>
@@ -230,7 +241,7 @@ export function LocalApiSection({ active }: { active: boolean }) {
                 <p className="set-row__hint">
                   {tr('shell.settings.localApi.limits', {
                     rpm: limits.requests_per_minute,
-                    size: formatBytes(limits.max_body_bytes),
+                    size: formatMemory(limits.max_body_bytes),
                     tokens: integer(limits.max_tokens),
                   })}
                 </p>

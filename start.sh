@@ -55,7 +55,9 @@ cd "$REPO/server"
 uv sync --frozen --quiet
 # Folder layout as the server sees it: English (models/, engine/current) for new installs,
 # German (modelle/, engine/aktuell) for existing ones. config.py decides; we only read it.
-eval "$(uv run --quiet python -m studio_server.config --shell)"
+# In two steps: a wrong setting ends here with its one sentence instead of further down
+STUDIO_PATHS="$(uv run --quiet python -m studio_server.config --shell)"
+eval "$STUDIO_PATHS"
 
 # ---- Image engine (draw-things-cli, Mac only, runs without the app and offline) ----
 # The symlink engine/current (legacy: engine/aktuell) decides which version is used (update

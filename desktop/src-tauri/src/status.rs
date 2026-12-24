@@ -3,14 +3,31 @@
 //! Only `127.0.0.1` and `::1` are ever contacted, without proxy and without TLS: the shell never
 //! talks to the network. `Host` is `127.0.0.1:<port>` / `[::1]:<port>`, which the server accepts
 //! (security.py); no `Origin` header is sent.
+//!
+//! In Offline and Enterprise the server answers only to the session key of this app. Before the app sends a key or
+//! the shutdown token, whoever listens has to prove that it knows the key (`proven`), so another program that took
+//! the port learns nothing.
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::l10n::{self, Lang};
+use crate::sha256;
+
+/// The key of the server this app started (Offline and Enterprise), for the header and the cookie of the web view.
+static SESSION: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_session(key: String) {
+    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+}
+
+pub fn session() -> Option<String> {
+    SESSION.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 
@@ -43,11 +60,33 @@ pub fn request(
     headers: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<Response, RequestError> {
-    let addrs = [
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-        SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
-    ];
-    for addr in addrs {
+    let v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    let v6 = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port);
+    let Some(key) = session() else {
+        return send(&[v4, v6], method, path, headers, timeout);
+    };
+    let proof = send(&[v4], "GET", "/api/enterprise/proof", &[], timeout)?;
+    if proof.code != 200 || !proven(&proof.body, &key) {
+        return Err(RequestError::Exchange);
+    }
+    let mut all = headers.to_vec();
+    all.push(("X-Studio-Session", key.as_str()));
+    send(&[v4], method, path, &all, timeout)
+}
+
+/// The server shows the checksum of the key, never the key.
+fn proven(answer: &[u8], key: &str) -> bool {
+    answer == sha256::hex(key.as_bytes()).as_bytes()
+}
+
+fn send(
+    addrs: &[SocketAddr],
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<Response, RequestError> {
+    for &addr in addrs {
         if let Ok(stream) = TcpStream::connect_timeout(&addr, timeout) {
             return exchange(stream, addr, method, path, headers, timeout).map_err(|_| RequestError::Exchange);
         }
@@ -230,16 +269,33 @@ pub fn unload_chat_model(port: u16) -> Option<u16> {
 }
 
 /// `POST /api/app/shutdown` with the token only this shell knows. 202 = the server stops.
-pub fn request_shutdown(port: u16, token: &str) -> Option<u16> {
+pub fn request_shutdown(port: u16, token: &str, timeout: Duration) -> Option<u16> {
     request(
         port,
         "POST",
         "/api/app/shutdown",
         &[("X-Studio-Shutdown-Token", token)],
-        Duration::from_secs(5),
+        timeout,
     )
     .ok()
     .map(|r| r.code)
+}
+
+/// `GET /api/app/pending`: what the page asked for (another mode, the lock, a backup), or None.
+pub fn pending(port: u16, token: &str) -> Option<&'static str> {
+    let answer =
+        request(port, "GET", "/api/app/pending", &[("X-Studio-Shutdown-Token", token)], Duration::from_secs(2)).ok()?;
+    if answer.code != 200 {
+        return None;
+    }
+    pending_action(&serde_json::from_slice::<Value>(&answer.body).ok()?)
+}
+
+/// The actions the supervisor knows; anything else is ignored.
+fn pending_action(value: &Value) -> Option<&'static str> {
+    const ACTIONS: [&str; 6] = ["standard", "offline", "enterprise", "lock", "backup", "restore"];
+    let wanted = value.get("action")?.as_str()?;
+    ACTIONS.into_iter().find(|action| *action == wanted)
 }
 
 /// The essentials of /api/status: is something running, is a chat model loaded, which UI language?
@@ -293,6 +349,23 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_right_proof_counts() {
+        let key = "a".repeat(64);
+        assert!(proven(b"ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb", &key));
+        assert!(!proven(b"", &key));
+        assert!(!proven(key.as_bytes(), &key));
+    }
+
+    #[test]
+    fn pending_actions() {
+        let action = |text: &str| pending_action(&serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(action(r#"{"action": null}"#), None);
+        assert_eq!(action(r#"{"action": "lock"}"#), Some("lock"));
+        assert_eq!(action(r#"{"action": "lock\nswitch:standard"}"#), None);
+        assert_eq!(action("{}"), None);
+    }
 
     #[test]
     fn parses_content_length() {

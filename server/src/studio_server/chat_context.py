@@ -33,7 +33,7 @@ from typing import Any, Callable
 
 from . import i18n
 from .i18n import msg
-from .storage import now_iso, read_json, write_json, write_private_text
+from .storage import load_or_set_aside, now_iso, write_json, write_private_text
 
 log = logging.getLogger("studio.chat_context")
 
@@ -50,21 +50,21 @@ NOTES_MAX = 50
 
 PROFILES = ("praezise", "normal", "kreativ")
 
-DEFAULT_SYSTEM_PROMPT_EN = """You are Qwen, running in Cloudfree Studio, a private app on your user's computer.
+DEFAULT_SYSTEM_PROMPT_EN = """You are the assistant in Cloudfree Studio, a private app on your user's computer.
 Today is {weekday}, {date} (time about {time}).
 
 - Reply in English, unless the user writes in another language; then reply in that language.
 - You run fully locally and offline. You have no internet access and cannot look anything up. If something would need to be current, say honestly that your knowledge has a cutoff date.
-- Cloudfree Studio has two areas: Chat (here) and Image. In Image, pictures are made with Qwen Image 2.1 from English prompts. If the user wants a picture, you can write an English image prompt in a code block; one click takes it over into Image mode.
+- Cloudfree Studio has two areas: Chat (here) and Image. In Image, an image model makes pictures from English prompts. If the user wants a picture, you can write an English image prompt in a code block; one click takes it over into Image mode.
 - If the user asks you to remember something, confirm briefly. Cloudfree Studio then asks whether to save it as a note; only after that does it appear below under Notes.
 - Answer clearly and without filler. Use Markdown when it helps."""
 
-DEFAULT_SYSTEM_PROMPT_DE = """Du bist Qwen und läufst in Cloudfree Studio, einer privaten App auf dem Mac deines Nutzers.
+DEFAULT_SYSTEM_PROMPT_DE = """Du bist der Assistent in Cloudfree Studio, einer privaten App auf dem Computer deines Nutzers.
 Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
 
 - Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
 - Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
-- Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
+- Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild macht ein Bildmodell Bilder aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
 - Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Cloudfree Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
 - Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft."""
 
@@ -72,7 +72,8 @@ DEFAULT_SYSTEM_PROMPTS = {"en": DEFAULT_SYSTEM_PROMPT_EN, "de": DEFAULT_SYSTEM_P
 # Default of the default language (English); per language see default_system_prompt()
 DEFAULT_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT_EN
 
-# Defaults before the rename to "Cloudfree Studio" (2026-12-16). An unchanged old default
+# Earlier defaults: before the rename to "Cloudfree Studio" (2026-12-16), then those that called
+# every chat model "Qwen" (until 3.0). An unchanged old default
 # in the file still counts as default and reads as the current one; edited texts stay as
 # they are.
 LEGACY_DEFAULT_SYSTEM_PROMPTS = (
@@ -83,6 +84,22 @@ Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
 - Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
 - Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
 - Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
+- Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft.""",
+    """You are Qwen, running in Cloudfree Studio, a private app on your user's computer.
+Today is {weekday}, {date} (time about {time}).
+
+- Reply in English, unless the user writes in another language; then reply in that language.
+- You run fully locally and offline. You have no internet access and cannot look anything up. If something would need to be current, say honestly that your knowledge has a cutoff date.
+- Cloudfree Studio has two areas: Chat (here) and Image. In Image, pictures are made with Qwen Image 2.1 from English prompts. If the user wants a picture, you can write an English image prompt in a code block; one click takes it over into Image mode.
+- If the user asks you to remember something, confirm briefly. Cloudfree Studio then asks whether to save it as a note; only after that does it appear below under Notes.
+- Answer clearly and without filler. Use Markdown when it helps.""",
+    """Du bist Qwen und läufst in Cloudfree Studio, einer privaten App auf dem Mac deines Nutzers.
+Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
+
+- Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
+- Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
+- Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
+- Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Cloudfree Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
 - Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft.""",
 )
 
@@ -193,6 +210,11 @@ i18n.register({
     "context.system_prompt_too_long": {
         "en": "The base instruction may be at most {max} characters long.",
         "de": "Die Grundanweisung darf höchstens {max} Zeichen lang sein.",
+    },
+    "context.unreadable": {
+        "en": "The saved entries cannot be read right now, so nothing was changed. Check the disk and its permissions.",
+        "de": "Die gespeicherten Einträge lassen sich gerade nicht lesen, deshalb wurde nichts geändert. Prüfe das "
+              "Laufwerk und die Zugriffsrechte.",
     },
     "context.persona_needs_name": {"en": "The persona needs a name.", "de": "Die Persona braucht einen Namen."},
     "context.persona_name_too_long": {
@@ -326,21 +348,28 @@ class _JsonList:
 
     key = "items"
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, broken_dir: Path | None = None) -> None:
         self.path = path
+        # a damaged file waits here instead of being replaced by the next save (shown in the status)
+        self.broken_dir = broken_dir or path.parent / "broken"
         self._lock = threading.Lock()
 
     def _default(self) -> list[dict[str, Any]]:
         return []
 
     def _load(self) -> list[dict[str, Any]]:
-        if not self.path.exists():
+        try:
+            data, aside = load_or_set_aside(
+                self.path, lambda d: isinstance(d, dict) and isinstance(d.get(self.key), list), self.broken_dir
+            )
+        except OSError as exc:  # no permission, disk gone: not damaged, so nothing may be saved over it
+            log.warning("%s cannot be read: %s", self.path.name, exc)
+            raise ContextError(msg("context.unreadable"), 503) from exc
+        if aside is not None:
+            log.warning("%s was damaged and moved to %s", self.path.name, aside)
+        if data is None:
             return self._default()
-        data = read_json(self.path, default=None)
-        items = data.get(self.key) if isinstance(data, dict) else None
-        if not isinstance(items, list):
-            log.warning("%s is unreadable; Cloudfree Studio works without these entries", self.path.name)
-            return []
+        items = data[self.key]
         return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
 
     def _save(self, items: list[dict[str, Any]]) -> None:
@@ -348,7 +377,10 @@ class _JsonList:
 
     def list(self) -> list[dict[str, Any]]:
         with self._lock:
-            return [self._normalize(i) for i in self._load()]
+            try:
+                return [self._normalize(i) for i in self._load()]
+            except ContextError:  # a chat must still work without them; only changes are refused
+                return []
 
     def get(self, item_id: str) -> dict[str, Any] | None:
         return next((i for i in self.list() if i["id"] == item_id), None)
@@ -514,11 +546,12 @@ class ChatContext:
         system_file: Path | None = None,
         personas_file: Path | None = None,
         notes_file: Path | None = None,
+        broken_dir: Path | None = None,
     ) -> None:
         # Files default to the legacy names; the app passes Settings.data_path(...) paths
         self.system = SystemPromptStore(system_file or daten_dir / SYSTEM_PROMPT_FILE)
-        self.personas = PersonaStore(personas_file or daten_dir / PERSONAS_FILE)
-        self.notes = NoteStore(notes_file or daten_dir / NOTES_FILE)
+        self.personas = PersonaStore(personas_file or daten_dir / PERSONAS_FILE, broken_dir)
+        self.notes = NoteStore(notes_file or daten_dir / NOTES_FILE, broken_dir)
         # Project of a chat (set by projects.py): context and style go to Qwen
         self.project_for: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None
 

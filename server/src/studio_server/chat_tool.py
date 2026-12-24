@@ -13,8 +13,7 @@ a block after the answer
 
 (format of the Qwen3.6 template, checked with the real tokenizer: `<tool_call>` is a token
 of its own that stays visible when decoding). `ToolCallFilter` keeps these blocks out of
-the text stream, `parse_calls` reads them. Studio only creates drafts from them, never a
-final: for that Studio asks you (button "As final" on the job card).
+the text stream, `parse_calls` reads them. Studio orders an image for each of them.
 
 In the history a job appears as `tool_calls` on the answer, followed by a `tool` message
 with the result (`tool_result`). In image mode (mlx-vlm) there is no tool; then the job is
@@ -37,16 +36,16 @@ from .i18n import msg
 i18n.register({
     "tool.description": {
         "en": (
-            "Creates an image draft in Cloudfree Studio (Qwen Image 2.1 Turbo, about 45 s) from an English "
-            "prompt; the draft appears in the chat and in the gallery. Only call it when the user "
-            "explicitly wants an image, photo, illustration or draft, not for questions about images. "
+            "Creates an image in Cloudfree Studio (Qwen Image 2.1 Turbo, about 45 s) from an English "
+            "prompt; the image appears in the chat and in the gallery. Only call it when the user "
+            "explicitly wants an image, photo or illustration, not for questions about images. "
             "At most 4 calls per answer. Write nothing after the call: Cloudfree Studio reports the "
             "result itself."
         ),
         "de": (
-            "Erzeugt in Cloudfree Studio einen Bildentwurf (Qwen Image 2.1 Turbo, ca. 45 s) aus einem englischen "
-            "Prompt; der Entwurf erscheint im Chat und in der Galerie. Nur aufrufen, wenn der Nutzer "
-            "ausdrücklich ein Bild, Foto, eine Illustration oder einen Entwurf haben will, nicht bei "
+            "Erzeugt in Cloudfree Studio ein Bild (Qwen Image 2.1 Turbo, ca. 45 s) aus einem englischen "
+            "Prompt; das Bild erscheint im Chat und in der Galerie. Nur aufrufen, wenn der Nutzer "
+            "ausdrücklich ein Bild, Foto oder eine Illustration haben will, nicht bei "
             "Fragen über Bilder. Höchstens 4 Aufrufe pro Antwort. Nach dem Aufruf nichts mehr schreiben: "
             "Cloudfree Studio meldet das Ergebnis selbst."
         ),
@@ -59,30 +58,30 @@ i18n.register({
         "en": "quer 4:3 landscape (default), hoch 3:4 portrait, quadrat 1:1 square, breit 16:9 wide, story 9:16",
         "de": "quer 4:3 (Standard), hoch 3:4, quadrat 1:1, breit 16:9, story 9:16",
     },
-    # Reasons shown on a card when a call could not become a draft
+    # Reasons shown on a card when a call could not become an image
     "tool.unknown_tool": {"en": "Unknown tool “{name}”.", "de": "Unbekanntes Werkzeug „{name}“."},
     "tool.empty_prompt": {"en": "The prompt was empty.", "de": "Der Prompt war leer."},
     # Results for Qwen (in the history as tool messages)
     "tool.no_sheet": {"en": "without sheet", "de": "ohne Blatt"},
     "tool.result.proposed": {
-        "en": "Draft proposed; Cloudfree Studio only renders it when the user orders it.",
-        "de": "Entwurf vorgeschlagen; Cloudfree Studio rechnet ihn erst, wenn der Nutzer ihn bestellt.",
+        "en": "Image proposed; Cloudfree Studio only renders it when the user orders it.",
+        "de": "Bild vorgeschlagen; Cloudfree Studio rechnet es erst, wenn der Nutzer es bestellt.",
     },
     "tool.result.discarded": {
-        "en": "The user did not order the proposed draft.",
-        "de": "Der Nutzer hat den vorgeschlagenen Entwurf nicht bestellt.",
+        "en": "The user did not order the proposed image.",
+        "de": "Der Nutzer hat das vorgeschlagene Bild nicht bestellt.",
     },
-    "tool.result.failed": {"en": "Draft {sheet} failed: {error}", "de": "Entwurf {sheet} ist fehlgeschlagen: {error}"},
+    "tool.result.failed": {"en": "Image {sheet} failed: {error}", "de": "Bild {sheet} ist fehlgeschlagen: {error}"},
     "tool.result.done": {
-        "en": "Draft {sheet} is done ({width}×{height}) and is shown to the user in the chat. You do not see the image yourself.",
-        "de": "Entwurf {sheet} ist fertig ({width}×{height}) und wird dem Nutzer im Chat gezeigt. Du siehst das Bild selbst nicht.",
+        "en": "Image {sheet} is done ({width}×{height}) and is shown to the user in the chat. You do not see the image yourself.",
+        "de": "Bild {sheet} ist fertig ({width}×{height}) und wird dem Nutzer im Chat gezeigt. Du siehst das Bild selbst nicht.",
     },
-    "tool.result.cancelled": {"en": "Draft {sheet} was cancelled by the user.", "de": "Entwurf {sheet} wurde vom Nutzer abgebrochen."},
+    "tool.result.cancelled": {"en": "Image {sheet} was cancelled by the user.", "de": "Bild {sheet} wurde vom Nutzer abgebrochen."},
     "tool.result.running": {
-        "en": "Draft {sheet} has been ordered and is being rendered right now.",
-        "de": "Entwurf {sheet} ist in Auftrag gegeben und wird gerade gerechnet.",
+        "en": "Image {sheet} has been ordered and is being rendered right now.",
+        "de": "Bild {sheet} ist in Auftrag gegeben und wird gerade gerechnet.",
     },
-    "tool.note": {"en": "[Image draft ordered: “{prompt}” – {result}]", "de": "[Bildentwurf bestellt: „{prompt}“ – {result}]"},
+    "tool.note": {"en": "[Image ordered: “{prompt}” – {result}]", "de": "[Bild bestellt: „{prompt}“ – {result}]"},
 })
 
 TOOL_NAME = "bild_erzeugen"

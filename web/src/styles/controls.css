@@ -1,0 +1,350 @@
+/* Form elements without a class of their own: one look in both themes instead of the browser's.
+   Every selector counts as a plain element (:where adds nothing), so any class still wins. */
+
+select:where(:not([class])),
+input:where(:not([class], [type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])),
+textarea:where(:not([class])) {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-md);
+  background-color: var(--bg-raised);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+select:where(:not([class])),
+input:where(:not([class], [type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])) {
+  height: 36px;
+  padding: 0 12px;
+}
+textarea:where(:not([class])) {
+  padding: 8px 12px;
+}
+/* the class .input sets the frame of a select, the chevron comes from here */
+select:where(:not([class])),
+select.input:not(.cs-select) {
+  padding-right: 32px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+:is(select, input, textarea):where(:not([class])):disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* drawn here because the system's own empty box is almost invisible on a dark ground */
+input:where([type='checkbox'], [type='radio']):where(:not([class])) {
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid var(--line-control);
+  border-radius: 5px;
+  background: var(--bg-raised);
+  color: var(--on-accent);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+input:where([type='radio']):where(:not([class])) {
+  border-radius: 50%;
+}
+input:where([type='checkbox'], [type='radio']):where(:not([class])):is(:checked, :indeterminate) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+input:where([type='checkbox']):where(:not([class])):is(:checked, :indeterminate)::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+input:where([type='checkbox']):where(:not([class])):indeterminate::before {
+  height: 2px;
+  -webkit-mask: none;
+  mask: none;
+}
+input:where([type='radio']):where(:not([class])):checked::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* a file field shows its button like every secondary button */
+input:where([type='file']:not([class])) {
+  max-width: 100%;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+input:where([type='file']:not([class]))::file-selector-button {
+  height: 32px;
+  margin-inline-end: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg-raised);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+input:where([type='file']:not([class])):disabled::file-selector-button {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* the frame of a group is drawn by its section, never by the browser's grooved border */
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  padding: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* disclosure: one chevron that turns, with a hanging indent for a long title */
+summary:where(:not([class])) {
+  padding-block: 4px;
+  padding-inline-start: 20px;
+  list-style: none;
+  cursor: pointer;
+}
+summary:where(:not([class]))::-webkit-details-marker {
+  display: none;
+}
+summary:where(:not([class]))::before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-inline: -20px 6px;
+  vertical-align: -2px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform var(--dur) var(--ease-out);
+}
+details[open] > summary:where(:not([class]))::before {
+  transform: rotate(90deg);
+}
+
+/* ---------- range slider (strength, brush, speed) ---------- */
+input:where([type='range']) {
+  flex: 1;
+  min-width: 96px;
+  max-width: 100%;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+input:where([type='range'])::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--bg-muted);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+input:where([type='range'])::-moz-range-track {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--bg-muted);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+input:where([type='range'])::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  border: 1.5px solid var(--ink-3);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+input:where([type='range'])::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  border: 1.5px solid var(--ink-3);
+  box-shadow: var(--shadow-sm);
+}
+input:where([type='range']):active::-webkit-slider-thumb {
+  transform: scale(0.94);
+  border-color: var(--accent);
+}
+input:where([type='range']):focus-visible {
+  outline: none;
+}
+/* the ring sits on the thumb: a white gap, then 2px --focus (at least 3:1 on paper and white) */
+input:where([type='range']):focus-visible::-webkit-slider-thumb {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--focus);
+}
+input:where([type='range']):focus-visible::-moz-range-thumb {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--focus);
+}
+input:where([type='range']):disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* fingers: 44px targets, and 16px text so that iOS does not zoom into a field */
+@media (pointer: coarse) {
+  select:where(:not([class])),
+  input:where(:not([class], [type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])) {
+    height: 44px;
+    font-size: var(--fs-touch-input);
+  }
+  textarea:where(:not([class])) {
+    font-size: var(--fs-touch-input);
+  }
+  input:where([type='checkbox'], [type='radio']):where(:not([class])) {
+    width: 20px;
+    height: 20px;
+  }
+  input:where([type='file']:not([class]))::file-selector-button {
+    height: 44px;
+  }
+  input:where([type='range']) {
+    height: 44px;
+  }
+  summary:where(:not([class])) {
+    padding-block: 11px;
+  }
+}
+
+/* Windows contrast themes replace every colour: state that was only a fill needs a system colour or an outline */
+@media (forced-colors: active) {
+  input:where([type='checkbox'], [type='radio']):where(:not([class])) {
+    appearance: auto;
+    -webkit-appearance: auto;
+  }
+  input:where([type='checkbox'], [type='radio']):where(:not([class]))::before {
+    display: none;
+  }
+  select:where(:not([class])),
+  select.input {
+    appearance: auto;
+    -webkit-appearance: auto;
+    background-image: none;
+  }
+  .cs-select-wrap__chev {
+    display: none;
+  }
+  summary:where(:not([class]))::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .switch {
+    border: 1px solid ButtonText;
+  }
+  .switch__thumb {
+    top: 1px;
+    left: 1px;
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+  .switch[aria-checked='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .switch[aria-checked='true'] .switch__thumb {
+    background: HighlightText;
+  }
+  .dot,
+  .mm-dot--busy {
+    forced-color-adjust: none;
+  }
+  .bar,
+  .upd__progress {
+    border: 1px solid CanvasText;
+  }
+  .bar i,
+  .upd__progress i {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  input:where([type='range'])::-webkit-slider-runnable-track {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  input:where([type='range'])::-webkit-slider-thumb {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .seg__thumb,
+  .mode-switch__thumb {
+    display: none;
+  }
+  .seg__opt.is-on,
+  .mode-switch__opt.is-on,
+  .nav-item.is-on,
+  .chat-item.is-on .chat-item__main,
+  .chip.is-on,
+  .palette__item.is-active,
+  .ob__preset:has(input:checked),
+  .btn[aria-pressed='true'],
+  .btn[aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  summary:where(:not([class]))::before {
+    transition: none;
+  }
+}
+
+/* Choosing a file (FileField.tsx): caption, button, the chosen names. The whole field takes a dropped file. */
+.file-field {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-control);
+  border-radius: var(--r-md);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.file-field.is-over {
+  border-color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.file-field__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--ink-3);
+}
+.file-field__names {
+  min-width: 0;
+  color: var(--ink);
+}
+.file-field [role='alert'] {
+  margin: 0;
+  color: var(--err-ink);
+}

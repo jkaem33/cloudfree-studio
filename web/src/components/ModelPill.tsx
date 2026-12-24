@@ -8,7 +8,7 @@ import { bytes } from './Operations'
 import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
 import { formatList, t, useT } from '../i18n'
 import { openModelsPage } from '../state/models'
-import { formatPercent } from '../lib/models'
+import { chatModelName, formatPercent } from '../lib/models'
 import '../styles/models.css'
 
 type Holder = 'none' | 'text' | 'text-loading' | 'image' | 'unknown'
@@ -31,8 +31,8 @@ function derive(
 ): PillState {
   if (connection === 'offline') return { holder: 'unknown', tone: 'err', label: t('chat.pill.offline'), short: t('chat.pill.offlineShort') }
   if (!status) return { holder: 'unknown', tone: 'idle', label: t('chat.pill.connecting'), short: t('chat.pill.connectingShort') }
-  // the active chat model's family name ("Qwen3.6", "Qwen3.5"): the Models page can switch it
-  const name = status.llm.model?.split(' ')[0] || 'Qwen3.6'
+  // the active chat model's family name ("Qwen3.6", "Gemma"): the Models page can switch it
+  const name = chatModelName(status)?.split(' ')[0] || t('chat.memory.chatModel')
   if (status.workbench === 'bild') {
     const chatWaits = stream?.phase === 'waiting' || stream?.phase === 'sending'
     return {
@@ -51,14 +51,14 @@ function derive(
     case 'generating':
       return { holder: 'text', tone: 'busy', label: t('chat.pill.generating', { name }), short: t('chat.pill.generatingShort') }
     case 'ready': {
-      // "Qwen ready · unloads in 12 min": the label says which model, the sub when it goes
+      // "Qwen3.6 ready · unloads in 12 min": the label says which model, the sub when it goes
       const until = status.llm.unload_at ? minutesUntil(status.llm.unload_at, now) : null
       return {
         holder: 'text',
         tone: 'ok',
-        label: t('chat.pill.ready'),
+        label: t('chat.pill.ready', { name }),
         // the chat header on a phone has little room; in Image mode the model name stays
-        short: mode === 'bild' ? t('chat.pill.ready') : t('chat.pill.readyShort'),
+        short: mode === 'bild' ? t('chat.pill.ready', { name }) : t('chat.pill.readyShort'),
         sub: until == null ? null : until < 1 ? t('chat.pill.unloadsSoon') : t('chat.pill.unloadsIn', { n: until }),
       }
     }
@@ -66,6 +66,10 @@ function derive(
       // a fresh install without any chat model: say so (the popover links to the Models page)
       if (mode === 'chat' && status.models?.needs_setup && !status.models.active_chat)
         return { holder: 'none', tone: 'wait', label: t('models.pill.missing'), short: t('models.pill.missingShort') }
+      if (mode === 'chat' && status.models?.choose_chat)
+        return { holder: 'none', tone: 'wait', label: t('models.pill.choose'), short: t('models.pill.chooseShort') }
+      if (mode === 'chat' && status.models?.drive_missing)
+        return { holder: 'none', tone: 'wait', label: t('backup.drive.summary'), short: t('backup.drive.summary') }
       // nothing loaded: in Chat the next message loads Qwen, in Image mode the memory is simply free
       return mode === 'bild'
         ? { holder: 'none', tone: 'idle', label: t('chat.pill.memoryFree'), short: t('chat.pill.memoryFreeShort') }
@@ -407,6 +411,7 @@ function MemoryPanel({
 }) {
   const t = useT()
   const llmState = status?.llm.state ?? 'unloaded'
+  const chatName = chatModelName(status)
   const qwenLoaded = llmState === 'ready' || llmState === 'generating' || llmState === 'loading'
   const helperThere = !!status?.helper && status.helper.state !== 'fehlt'
   const studioBytes = mem?.studio.bytes ?? null
@@ -423,7 +428,7 @@ function MemoryPanel({
   const segments: Segment[] = [
     {
       key: 'qwen',
-      label: 'Qwen3.6',
+      label: chatName ? t('chat.memory.chatNamed', { name: chatName }) : t('chat.memory.chatModel'),
       bytes: qwenBytes,
       tone: 'text',
       state: status ? (vision ? t('chat.llmState.withVision', { state: llmStateText(llmState) }) : llmStateText(llmState)) : '–',
@@ -571,14 +576,17 @@ function ModelsHint({ status, onOpen }: { status: ReturnType<typeof useStudio>['
   const models = status?.models
   if (!models) return null
   const missing = models.needs_setup && !models.active_chat
+  const noDrive = models.drive_missing
   const running = models.downloads.find((d) => d.state === 'running') ?? null
   const open = () => {
     onOpen()
     openModelsPage()
   }
   return (
-    <div className={cx('pill-pop__models', missing && 'is-missing')}>
+    <div className={cx('pill-pop__models', (missing || noDrive || models.choose_chat) && 'is-missing')}>
+      {noDrive && <p className="pill-pop__models-text">{t('backup.drive.text', { path: noDrive })}</p>}
       {missing && <p className="pill-pop__models-text">{t('models.pill.missing')}</p>}
+      {models.choose_chat && <p className="pill-pop__models-text">{t('models.pill.chooseHint')}</p>}
       {!missing && running && (
         <p className="pill-pop__models-text">{t('models.pill.downloading', { name: running.name, percent: formatPercent(running.progress) })}</p>
       )}

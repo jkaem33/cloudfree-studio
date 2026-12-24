@@ -497,13 +497,7 @@ def detect(refresh: bool = False) -> Hardware:
 
 def disk_free(path: Path) -> int | None:
     """Free bytes on the volume of `path` (or its nearest existing parent)."""
-    p = Path(path).expanduser()
-    while not p.exists() and p.parent != p:
-        p = p.parent
-    try:
-        return shutil.disk_usage(p).free
-    except OSError:
-        return None
+    return platform_support.disk_free(Path(path).expanduser())
 
 
 # ---- Planning -----------------------------------------------------------------------

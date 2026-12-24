@@ -29,6 +29,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from .compatibility import ADAPTERS
 from .llm import LLMBackend, MlxBackend
 from .llm_llamacpp import GPU_LAYERS_ALL, LlamaCppBackend, find_llama_server
 
@@ -43,7 +44,7 @@ _ALIASES = {
     "gguf": "llamacpp",
 }
 # Catalog field `format` -> backend
-FORMAT_BACKEND = {"mlx": "mlx", "gguf": "llamacpp"}
+FORMAT_BACKEND = {fmt: spec.backend for fmt, spec in ADAPTERS.items() if "chat" in spec.roles}
 
 
 def normalize_backend(value: Any) -> str | None:

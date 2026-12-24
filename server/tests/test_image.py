@@ -1,4 +1,4 @@
-"""Image package (2026-12-16): final as refinement, variants, formats, upscaling,
+"""Image package (2026-12-16): variants, formats, upscaling,
 PNG metadata, favorites and search, Trash, templates, characters, editing and retouching.
 
 Everything with the fake engine (conftest.FAKE_ENGINE); no real model.
@@ -13,7 +13,6 @@ import time
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from PIL import ExifTags, Image
 
 from studio_server import image_tools
@@ -103,57 +102,28 @@ def test_new_formats_are_allowed_and_multiples_of_64(client):
     assert {"kino", "iphone", "vier-fuenf"} <= sizes
 
 
-# ---- Final as refinement ------------------------------------------------------
-def test_final_refines_the_draft_with_same_size_and_reads_real_steps(client, fake_engine):
+# ---- Images of older versions ----------------------------------------------------
+def test_a_draft_and_its_final_from_an_older_version_stay_a_pair(client):
     d = draft(client)
-    final = client.post(f"/api/jobs/{d['id']}/final", json={"strength": 0.4}).json()
-    assert final["art"] == "verfeinern" and final["strength"] == 0.4 and final["steps"] == 24
-    assert final["source_thumb_url"] and final["source_sheet"] == d["sheet"]
-    wait_for(lambda: job_state(client, final["id"]) == "fertig")
-    call = fake_engine.calls[-1]
-    assert call["image_sizes"] == [[1216, 896]] and call["image_modes"] == ["RGB"]
-    assert call["strength"] == 0.4
-    done = client.get(f"/api/jobs/{final['id']}").json()
-    image = client.get(f"/api/images/{done['image_id']}").json()
-    assert image["art"] == "verfeinern" and image["steps"] == 24 and image["steps_sampled"] == 6
-    assert image["model_name"] == "Qwen Image 2.1" and image["source_image_id"] == d["image_id"]
-    # pair: the final knows its draft, the draft its final
-    assert image["draft"]["id"] == d["image_id"]
-    assert client.get(f"/api/images/{d['image_id']}").json()["final_id"] == image["id"]
+    store = client.app.state.studio.images
+    final = store.save(png_bytes(), {"prompt": "x", "preset": "final", "art": "verfeinern", "steps": 24,
+                                     "source_image_id": d["image_id"], "model_name": "Qwen Image 2.1"}, "B-0002")
+    image = client.get(f"/api/images/{final['id']}").json()
+    assert image["draft"]["id"] == d["image_id"] and image["model_name"] == "Qwen Image 2.1"
+    assert client.get(f"/api/images/{d['image_id']}").json()["final_id"] == final["id"]
     stacked = client.get("/api/images?stapeln=true").json()
-    assert [i["id"] for i in stacked["items"]] == [image["id"]] and stacked["total_all"] == 2
-    assert len(client.get("/api/images").json()["items"]) == 2
-    counts = stacked["counts"]
-    assert counts["alle"] == 2 and counts["gestapelt"] == 1  # header and sidebar like the grid
+    assert [i["id"] for i in stacked["items"]] == [final["id"]] and stacked["total_all"] == 2
+    assert stacked["counts"]["alle"] == 2 and stacked["counts"]["gestapelt"] == 1
 
 
-def test_refine_strength_range_and_frei_option(client):
+def test_refining_a_draft_is_gone_and_says_why(client, fake_engine):
     d = draft(client)
-    r = client.post(f"/api/jobs/{d['id']}/final", json={"strength": 0.9})
-    assert r.status_code == 422 and "0,35" in r.json()["detail"]
-    frei = client.post(f"/api/jobs/{d['id']}/final", json={"art": "text"}).json()
-    assert frei["art"] == "text" and frei["steps"] == 40 and frei["expected_seconds"] == 257
-    # also directly through /api/jobs (like "As final" in the viewer)
-    direct = client.post("/api/jobs", json={"prompt": "x", "preset": "final", "art": "verfeinern",
-                                            "source_image_id": d["image_id"], "strength": 0.7}).json()
-    assert direct["width"] == 1216 and direct["seed"] == 42 and direct["parent_id"] == d["id"]
-
-
-def test_running_refine_progress_uses_cli_step_count(settings, make_app, fake_engine):
-    fake_engine.configure(hold_at=2)
-    with TestClient(make_app(), base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
-        fake_engine.configure(hold_at=None)
-        d = draft(c)
-        fake_engine.reset_gate()
-        fake_engine.configure(hold_at=2)
-        final = c.post(f"/api/jobs/{d['id']}/final").json()
-        wait_for(lambda: fake_engine.holding)
-        view = wait_for(lambda: (v := c.get(f"/api/jobs/{final['id']}").json()) and v.get("step") == 2 and v)
-        # Config 24 steps, the CLI reports "Sampling... k / 10"
-        assert view["steps"] == 10 and view["source_thumb_url"]
-        fake_engine.configure(hold_at=None)
-        fake_engine.release()
-        wait_for(lambda: job_state(c, final["id"]) == "fertig")
+    for r in (client.post(f"/api/jobs/{d['id']}/final", json={"strength": 0.4}),
+              client.post("/api/jobs", json={"prompt": "x", "art": "verfeinern", "source_image_id": d["image_id"]})):
+        assert r.status_code == 410 and "Qwen Image 2.1 Turbo" in r.json()["detail"]
+    # An older client that still orders "final" from text gets the one way there is
+    old = client.post("/api/jobs", json={"prompt": "x", "preset": "final"}).json()
+    assert old["preset"] == "entwurf" and old["steps"] == 8
 
 
 # ---- Variants -----------------------------------------------------------------
@@ -468,8 +438,39 @@ def test_upscale_needs_the_file_and_doubles_the_size(client, fake_engine):
     assert edit.status_code == 422
 
 
+def test_a_picture_of_any_size_can_be_upscaled(client, fake_engine, tmp_path):
+    """The image editor saves free sizes; the engines work only in steps of 64 pixels."""
+    install_upscaler(fake_engine)
+    picture = Image.effect_noise((100, 70), 80).convert("RGB")
+    picture.save(tmp_path / "frei.png")
+    client.post("/api/workspace/picture", content=(tmp_path / "frei.png").read_bytes(),
+                headers={"Content-Type": "image/png"}).raise_for_status()
+    source = client.get("/api/images").json()["items"][0]
+    assert (source["width"], source["height"]) == (100, 70)
+    job = client.post(f"/api/images/{source['id']}/hochskalieren", json={"faktor": 2}).json()
+    wait_for(lambda: job_state(client, job["id"]) in ("fertig", "fehler"))
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    assert done["state"] == "fertig", done["error"]
+    assert fake_engine.calls[-1]["image_sizes"] == [[128, 128]]
+    image = client.get(f"/api/images/{done['image_id']}").json()
+    assert (image["width"], image["height"]) == (200, 140)
+
+
+def test_the_added_edge_repeats_the_picture(tmp_path):
+    from studio_server.engine import _pad_canvas
+
+    picture = Image.new("RGB", (3, 2), (0, 0, 0))
+    picture.putpixel((2, 0), (200, 0, 0))
+    picture.putpixel((2, 1), (0, 200, 0))
+    picture.save(tmp_path / "in.png")
+    _pad_canvas(tmp_path / "in.png", tmp_path / "out.png", 64, 64)
+    with Image.open(tmp_path / "out.png") as out:
+        assert out.size == (64, 64) and out.getpixel((0, 0)) == (0, 0, 0)
+        assert out.getpixel((63, 0)) == (200, 0, 0) and out.getpixel((63, 63)) == (0, 200, 0)
+
+
 def test_engine_argv_with_images_stays_offline(tmp_path):
-    argv = build_argv(binary=tmp_path / "cli", models_dir=tmp_path, preset="final", width=1216, height=896, seed=1,
+    argv = build_argv(binary=tmp_path / "cli", models_dir=tmp_path, preset="entwurf", width=1216, height=896, seed=1,
                       prompt_file=tmp_path / "p", negative_prompt_file=None, output=tmp_path / "o.png",
                       options=RunOptions(images=[tmp_path / "a.png", tmp_path / "b.png"], strength=0.55, steps=24))
     assert offline_violation(argv) is None
@@ -487,7 +488,7 @@ def test_template_path_traversal_is_refused(client):
     assert client.post("/api/papierkorb/..%2Fx/wiederherstellen").status_code in (404, 405)
 
 
-@pytest.mark.parametrize("bad", [{"prompt": "x", "art": "bearbeiten"}, {"prompt": "x", "art": "verfeinern"}])
+@pytest.mark.parametrize("bad", [{"prompt": "x", "art": "bearbeiten"}, {"prompt": "x", "art": "retusche"}])
 def test_job_art_validation(client, bad):
     r = client.post("/api/jobs", json=bad)
     assert r.status_code == 422
@@ -502,3 +503,69 @@ def test_engine_upscaler_problem(fake_engine, settings, tmp_path):
     small = Path(fake_engine.models_dir / UPSCALERS[2])
     small.write_bytes(b"0")
     assert "unvollständig" in engine.upscaler_problem(2)
+
+
+def test_outpaint_scales_center_and_renders_edges(client, fake_engine, settings):
+    original = draft(client)
+    path = "/api/images/" + original["image_id"]
+    source = client.get(path).json()
+    fake_engine.configure(mode="invert")
+    job = client.post(path + "/aendern", json={"anweisung": "Extend the scene", "mask_id": "outpaint"}).json()
+    wait_for(lambda: job_state(client, job["id"]) == "fertig")
+    done = client.get("/api/jobs/" + job["id"]).json()
+    result = client.get("/api/images/" + done["image_id"]).json()
+    with Image.open(settings.images_dir / source["file"]) as a, Image.open(settings.images_dir / result["file"]) as b:
+        center = a.convert("RGB").resize((912, 672), Image.Resampling.LANCZOS)
+        assert b.size == a.size == (1216, 896)
+        assert b.convert("RGB").getpixel((400, 400)) == center.getpixel((248, 288))
+        assert b.convert("RGB").getpixel((20, 20)) != (0, 0, 0)
+
+
+def test_tuned_render_and_metadata(client, tmp_path):
+    opts = {"steps": 26, "guidance": 2.5, "detail": 25, "denoise": 40}
+    payload = {"prompt": "technical fixture", "preset": "entwurf", "tuning": opts}
+    done = run_job(client, payload)
+    assert done["steps"] == 26 and done["tuning"] == opts
+    image = client.get("/api/images/"+done["image_id"]).json()
+    assert image["tuning"] == opts and image["guidance_scale"] == 2.5
+    assert json.loads(image_tools.metadata_items(image)["studio"])["tuning"] == opts
+    argv = build_argv(binary=tmp_path/"cli", models_dir=tmp_path, preset="entwurf", width=1216,
+                      height=896, seed=2, prompt_file=tmp_path/"p", negative_prompt_file=None,
+                      output=tmp_path/"out.png", options=RunOptions(steps=26, tuning=opts))
+    config = json.loads(argv[argv.index("--config-json")+1])
+    assert config["steps"] == 26 and config["guidanceScale"] == 2.5
+    for bad in ({"steps": 1000}, {"detail": -1}, {"guidance": 12}, {"custom": "x"}):
+        assert client.post("/api/jobs", json={**payload, "tuning": bad}).status_code == 422
+
+
+def test_luminance_detail_edges_and_color():
+    import numpy as np
+
+    rng = np.random.default_rng(42)
+    flat = np.full((256, 256), 80)
+    flat[:, 128:] = 160
+    rgb = np.uint8((flat+rng.integers(-4, 5, size=flat.shape))[:, :, None]+[20, 0, -30])
+    source = Image.fromarray(rgb)
+    assert image_tools.enhance_details(source, 0, 0) is source
+    result = np.asarray(image_tools.enhance_details(source, 40, 65)).astype(int)
+    assert result[:, :120, 1].std() < rgb[:, :120, 1].std()*0.7
+    assert np.all(result[:, :, 0]-result[:, :, 1] == 20)
+    assert np.all(result[:, :, 1]-result[:, :, 2] == 30)
+    assert result[:, 127, 1].max() <= 84 and result[:, 128, 1].min() >= 156
+    assert result.min() >= rgb.min() and result.max() <= rgb.max()
+
+
+def test_normalize_photo_icc_alpha_and_invalid_profile():
+    import io
+    from PIL import ImageCms
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    for data in (profile, b"broken"):
+        buf = io.BytesIO()
+        source = Image.new("RGBA", (64, 64), (20, 40, 60, 255))
+        source.putpixel((1, 1), (255, 0, 0, 0))
+        source.save(buf, "PNG", icc_profile=data)
+        photo, _, _ = image_tools.normalize_photo(buf.getvalue())
+        with Image.open(io.BytesIO(photo)) as result:
+            assert "icc_profile" not in result.info
+            assert result.getpixel((1, 1)) == (255, 255, 255)
+            assert result.getpixel((0, 0)) == (20, 40, 60)

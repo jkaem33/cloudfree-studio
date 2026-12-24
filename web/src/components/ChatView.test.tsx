@@ -1,0 +1,748 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { Chat, Status } from '../api/types'
+import { anyUnsaved } from '../lib/unsaved'
+import { useChats } from '../state/chats'
+import { CHAT_EVENT } from '../state/studio'
+import { ChatView } from './ChatView'
+import { ToastProvider, copyText, setCopyOff } from './ui'
+
+/* The whole chat view against a small fake server: what a person sees and keeps when something
+   is refused, fails, or runs in another window. */
+
+const studio = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
+vi.mock('../state/studio', async (original) => ({
+  ...(await original<typeof import('../state/studio')>()),
+  useStudio: () => studio.value,
+}))
+
+const dictation = vi.hoisted(() => ({ insert: (_: (now: string) => string) => {} }))
+vi.mock('./Dictation', async (original) => ({
+  ...(await original<typeof import('./Dictation')>()),
+  DictateChip: ({ onInsert }: { onInsert: typeof dictation.insert }) => { dictation.insert = onInsert; return null },
+}))
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+type Call = { method: string; path: string; body: Record<string, unknown> | null }
+type Reply = Response | Promise<Response>
+let calls: Call[]
+let routes: { method: string; path: RegExp; reply: (call: Call) => Reply }[]
+let host: HTMLDivElement
+let root: Root
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
+const sse = (...events: [string, unknown][]) =>
+  new Response(events.map(([name, data], i) => `id: r1-${i + 1}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  })
+const on = (method: string, path: RegExp, reply: (call: Call) => Reply) => routes.unshift({ method, path, reply })
+
+const CHAT = (messages: unknown[], more = {}): Chat =>
+  ({ id: 'c1', title: 'Contracts', updated_at: '2026-12-20T08:00:00Z', messages, ...more }) as unknown as Chat
+const Q = (id: string, content: string, more = {}) => ({ id, role: 'user', content, ...more })
+const A = (id: string, content: string, more = {}) => ({ id, role: 'assistant', content, ...more })
+let chat: Chat
+
+let current: ReturnType<typeof useChats>
+const api = () => current
+function View() {
+  const chats = useChats(true, 'c1')
+  current = chats
+  const nothing = () => {}
+  return (
+    <ToastProvider>
+      <ChatView chats={chats} active onOpenDrawer={nothing} drawerOpen={false} showMenuButton={false}
+        onUsePrompt={nothing} onNewChat={nothing} composerFocus={0} incoming={null} />
+    </ToastProvider>
+  )
+}
+
+const settle = () => act(async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 5)) })
+async function open() {
+  act(() => root.render(<View />))
+  await settle()
+}
+const field = () => host.querySelector<HTMLTextAreaElement>('#composer-input')!
+function type(el: HTMLTextAreaElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+const button = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent)?.trim() === name)
+async function click(name: string) {
+  const b = button(name)
+  if (!b) throw new Error(`no button ${name}: ${[...document.querySelectorAll('button')].map((x) => x.getAttribute('aria-label') ?? x.textContent)}`)
+  act(() => b.click())
+  await settle()
+}
+async function send(text: string) {
+  type(field(), text)
+  await click('Send')
+}
+const sent = (path: RegExp) => calls.filter((c) => c.method === 'POST' && path.test(c.path))
+const alerts = () => [...host.querySelectorAll('[role=alert]')].map((e) => e.textContent).join(' ')
+
+beforeEach(() => {
+  localStorage.clear()
+  calls = []
+  routes = []
+  chat = CHAT([Q('q1', 'First'), A('a1', 'One'), Q('q2', 'Second'), A('a2', 'Two')])
+  studio.value = {
+    connection: 'live', runPromptHelper: () => {}, helper: { target: 'chat', running: false, phase: 'idle', note: null, error: null },
+    chatHelper: null, cancelPromptHelper: () => {}, dismissHelperResult: () => {}, jobs: [], images: [], view: { projekt: null }, setView: () => {},
+    status: { llm: { state: 'ready' }, leerlauf: { wissen: { available: true, folders: 2, files: 3, chunks: 9 } } } as unknown as Status,
+  }
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} })
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  Element.prototype.scrollTo = () => {}
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
+    const call: Call = { method: (init.method ?? 'GET').toUpperCase(), path: String(input), body: typeof init.body === 'string' ? JSON.parse(init.body) : null }
+    calls.push(call)
+    const route = routes.find((r) => r.method === call.method && r.path.test(call.path))
+    return route ? route.reply(call) : json({ detail: `no fake for ${call.method} ${call.path}` }, 500)
+  })
+  on('GET', /^\/api\/chats$/, () => json([{ id: 'c1', title: 'Contracts', updated_at: '2026-12-20T08:00:00Z' }]))
+  on('GET', /^\/api\/chats\/c1$/, () => json(chat))
+  on('GET', /^\/api\/personas$/, () => json({ personas: [] }))
+  on('GET', /^\/api\/projekte/, () => json({ projekte: [] }))
+  on('GET', /^\/api\/wissen$/, () => json({ ordner: [{ id: 'f1', name: 'Contracts' }, { id: 'f2', name: 'Private' }] }))
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  setCopyOff(false)
+  vi.unstubAllGlobals()
+})
+
+describe('a refused message', () => {
+  it('keeps the text and says why', async () => {
+    on('POST', /messages$/, () => json({ detail: 'Your message is too long for this chat.' }, 409))
+    await open()
+    await send('A long question')
+    expect(field().value).toBe('A long question')
+    expect(alerts()).toContain('Your message is too long for this chat.')
+    expect(host.querySelectorAll('.msg--user')).toHaveLength(2)
+  })
+
+  it('keeps the text when Studio cannot be reached', async () => {
+    on('POST', /messages$/, () => Promise.reject(new TypeError('network')))
+    await open()
+    await send('Still here')
+    expect(field().value).toBe('Still here')
+    expect(alerts()).toContain('Studio is not running')
+  })
+
+  it('waits quietly only when an answer is already running', async () => {
+    on('POST', /messages$/, () => json({ detail: 'An answer is already running in this chat.', code: 'busy' }, 409))
+    await open()
+    await send('Next')
+    expect(field().value).toBe('Next')
+    expect(alerts()).toBe('')
+  })
+
+  it('names the limit before sending', async () => {
+    await open()
+    await send('x'.repeat(100_001))
+    expect(sent(/messages$/)).toHaveLength(0)
+    expect(alerts()).toContain('100,001 characters. At most 100,000')
+    expect(field().value).toHaveLength(100_001)
+  })
+})
+
+describe('edit and regenerate', () => {
+  it('a refused edit shows the chat as the server has it and keeps the new text', async () => {
+    on('POST', /edit$/, () => json({ detail: 'Not now.' }, 503))
+    await open()
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, 'First, changed')
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+    expect(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!.value).toBe('First, changed')
+    expect(host.textContent).toContain('Two')
+    expect(alerts()).toContain('Not now.')
+  })
+
+  it('a failed new answer brings the old one back and is not announced as ready', async () => {
+    on('POST', /regenerate$/, () => sse(['loading', {}], ['error', { detail: 'Text model not found.' }]))
+    await open()
+    await click('Regenerate')
+    expect([...host.querySelectorAll('.msg--ai')].at(-1)?.textContent).toContain('Two')
+    expect(alerts()).toContain('Text model not found.')
+    expect(host.querySelector('p.sr-only[role=status]')?.textContent).not.toContain('Answer ready')
+  })
+
+  it('previous answers are formatted and can be used again', async () => {
+    chat = CHAT([Q('q1', 'First', { answer_versions: ['**Old** answer'] }), A('a1', 'New answer')])
+    on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: ['New answer'] }), A('a9', '**Old** answer')])))
+    await open()
+    expect(host.querySelector('.answer-history strong')?.textContent).toBe('Old')
+    await click('Use this answer')
+    expect(sent(/messages\/q1\/versions\/0\/use$/)).toHaveLength(1)
+    expect(host.querySelector('.msg--ai strong')?.textContent).toBe('Old')
+    expect(document.body.textContent).toContain('The other one is now under')
+  })
+
+  it('claims no other answer under “Previous answers” when there was none', async () => {
+    chat = CHAT([Q('q1', 'First', { answer_versions: ['Old'] }), A('a1', '', { stopped: true })])
+    on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: [] }), A('a9', 'Old')])))
+    await open()
+    await click('Use this answer')
+    expect(document.body.textContent).toContain('This answer is back in the chat.')
+    expect(document.body.textContent).not.toContain('The other one is now under')
+  })
+})
+
+describe('an edit that broke off', () => {
+  const kept = { message_id: 'q1', content: 'First, but longer', answer: 'Half an **ans' }
+  const card = () => host.querySelector('[data-interrupted-edit]')
+
+  it('shows question and answer, and can be taken over', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One')], { interrupted_edit: kept })
+    on('POST', /messages\/q1\/edit$/, () => {
+      chat = CHAT([Q('q1', 'First, but longer'), A('a9', 'New')])
+      return sse(['token', { text: 'New' }], ['done', { message: { id: 'a9' }, stats: {} }])
+    })
+    await open()
+    expect(card()?.textContent).toContain('First, but longer')
+    expect(card()?.textContent).toContain('Half an')
+    await click('Use this question')
+    expect(card()).toBeNull()
+    expect(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!.value).toBe('First, but longer')
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+    expect(sent(/edit$/)[0].body).toMatchObject({ content: 'First, but longer' })
+    expect(card()).toBeNull()
+  })
+
+  it('can be discarded', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One')], { interrupted_edit: kept })
+    on('PATCH', /c1$/, () => json(CHAT([Q('q1', 'First'), A('a1', 'One')])))
+    await open()
+    await click('Discard')
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ interrupted_edit: null })
+    expect(card()).toBeNull()
+    expect(host.textContent).toContain('One')
+  })
+})
+
+describe('messages the server put back late', () => {
+  it('appear once the next answer is there', async () => {
+    const all = chat.messages
+    chat = CHAT([Q('q1', 'First, changed')])
+    on('POST', /messages$/, () => {
+      chat = CHAT([...all, Q('q3', 'Next'), A('a3', 'Ok')])
+      return sse(['token', { text: 'Ok' }], ['done', { message: { id: 'a3' }, stats: {} }])
+    })
+    await open()
+    await send('Next')
+    expect([...host.querySelectorAll('[data-msg-id]')].map((e) => e.getAttribute('data-msg-id'))).toEqual(['q1', 'a1', 'q2', 'a2', 'q3', 'a3'])
+  })
+})
+
+describe('an answer another window started', () => {
+  it.each(['button', 'Escape'])('can be stopped with %s', async (how) => {
+    chat = CHAT([Q('q1', 'First')], { generating: true })
+    on('GET', /stream/, () => new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } }))
+    on('POST', /stop$/, () => {
+      chat = CHAT([Q('q1', 'First'), A('a1', 'Half', { stopped: true })])
+      return json({ stopped: true })
+    })
+    await open()
+    if (how === 'button') await click('Stop answer')
+    else {
+      act(() => field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+      await settle()
+    }
+    expect(sent(/c1\/stop$/)).toHaveLength(1)
+    expect(host.textContent).toContain('Half')
+    expect(button('Send')).toBeTruthy()
+  })
+})
+
+describe('a chat another window writes in', () => {
+  const ids = () => [...host.querySelectorAll('[data-msg-id]')].map((e) => e.getAttribute('data-msg-id'))
+  const news = async (detail: Record<string, unknown>) => {
+    act(() => void window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail })))
+    await settle()
+  }
+  const editFirst = async (text: string) => {
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, text)
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+  }
+  const stale = () => json({ detail: 'This chat has newer messages.', code: 'stale' }, 409)
+
+  it('an edit that would replace unseen messages is refused: they appear and the text stays', async () => {
+    await open()
+    on('POST', /edit$/, () => stale())
+    chat = CHAT([...chat.messages, Q('q3', 'Third'), A('a3', 'Three')])
+    await editFirst('First, changed')
+    expect(sent(/edit$/)[0].body).toMatchObject({ last_message_id: 'a2' })
+    expect(ids()).toEqual(['q1', 'a1', 'q2', 'a2', 'q3', 'a3'])
+    expect(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!.value).toBe('First, changed')
+    expect(alerts()).toContain('This chat has newer messages.')
+    // now the page knows them
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+    expect(sent(/edit$/)[1].body).toMatchObject({ last_message_id: 'a3' })
+  })
+
+  it('"Regenerate" says which answer it means', async () => {
+    await open()
+    on('POST', /regenerate$/, () => stale())
+    chat = CHAT([...chat.messages, Q('q3', 'Third'), A('a3', 'Three')])
+    await click('Regenerate')
+    expect(sent(/regenerate$/)[0].body).toEqual({ last_message_id: 'a2' })
+    expect(ids()).toHaveLength(6)
+    expect(alerts()).toContain('This chat has newer messages.')
+  })
+
+  it('the text of an edit is kept when its question is gone', async () => {
+    await open()
+    on('POST', /edit$/, () => stale())
+    chat = CHAT([Q('q9', 'Other'), A('a9', 'Nine')])
+    type(field(), 'a draft')
+    await editFirst('First, changed')
+    expect(host.querySelector('#msg-edit-input')).toBeNull()
+    expect(field().value).toBe('a draft\nFirst, changed')
+    expect(alerts()).toContain('Your text is in the message field now')
+  })
+
+  it('shows an answer that starts and ends elsewhere, and keeps draft and edit box', async () => {
+    await open()
+    type(field(), 'half a thought')
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, 'half an edit')
+    const box = host.querySelector('#msg-edit-input')
+    let live!: ReadableStreamDefaultController<Uint8Array>
+    on('GET', /stream/, () => new Response(new ReadableStream({ start: (c) => { live = c } }), { headers: { 'content-type': 'text/event-stream' } }))
+    const before = chat.messages
+    chat = CHAT([...before, Q('q3', 'Third')], { generating: true })
+    await news({ id: 'c1', generating: true, run: 'r7', last_message_id: 'q3' })
+    expect(ids()).toContain('q3')
+    expect(button('Stop answer')).toBeTruthy()
+
+    chat = CHAT([...before, Q('q3', 'Third'), A('a3', 'Three')])
+    act(() => {
+      live.enqueue(new TextEncoder().encode(`id: r7-1\nevent: done\ndata: ${JSON.stringify({ message: { id: 'a3' }, stats: {} })}\n\n`))
+      live.close()
+    })
+    await settle()
+    expect(ids().at(-1)).toBe('a3')
+    expect(button('Stop answer')).toBeUndefined()
+    expect(field().value).toBe('half a thought')
+    expect(host.querySelector('#msg-edit-input')).toBe(box)
+    expect((box as HTMLTextAreaElement).value).toBe('half an edit')
+  })
+
+  it('keeps an open edit while another chat is looked at', async () => {
+    on('GET', /^\/api\/chats\/c2$/, () => json({ ...CHAT([Q('p1', 'Elsewhere'), A('p2', 'Yes')]), id: 'c2' }))
+    await open()
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, 'half an edit')
+    act(() => current.selectChat('c2'))
+    await settle()
+    expect(ids()).toEqual(['p1', 'p2'])
+    expect(host.querySelector('#msg-edit-input')).toBeNull()
+    act(() => current.selectChat('c1'))
+    await settle()
+    expect(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!.value).toBe('half an edit')
+  })
+
+  it('says that the chat was deleted elsewhere, and keeps it readable with the text', async () => {
+    await open()
+    type(field(), 'a draft')
+    await news({ id: 'c1', deleted: true })
+    expect(alerts()).toContain('This chat was deleted in another window.')
+    expect(ids()).toHaveLength(4)
+    expect(field().value).toBe('a draft')
+    expect(current.chats).toEqual([])
+  })
+
+  it('says nothing about a chat deleted in this window', async () => {
+    on('DELETE', /chats\/c1$/, () => new Response(null, { status: 204 }))
+    await open()
+    await act(async () => { const gone = current.remove('c1'); window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: { id: 'c1', deleted: true } })); await gone })
+    await settle()
+    expect(alerts()).toBe('')
+  })
+
+  it('leaves the live text to one window: the browser has only six connections for all of them', async () => {
+    const taken = vi.fn(async (_name: string, _options: unknown, go: (lock: null) => unknown) => go(null))
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: taken } })
+    try {
+      await open()
+      const before = chat.messages
+      chat = CHAT([...before, Q('q3', 'Third')], { generating: true })
+      await news({ id: 'c1', generating: true, run: 'r7', last_message_id: 'q3' })
+      expect(taken).toHaveBeenCalled()
+      expect(calls.some((c) => c.path.includes('/stream'))).toBe(false)
+      expect(ids()).toContain('q3')
+      expect(button('Stop answer')).toBeTruthy()
+      // the end arrives over the status stream, not only with the next look
+      chat = CHAT([...before, Q('q3', 'Third'), A('a3', 'Three')])
+      await news({ id: 'c1', generating: false, run: 'r7', last_message_id: 'a3' })
+      expect(ids().at(-1)).toBe('a3')
+      expect(button('Stop answer')).toBeUndefined()
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks')
+    }
+  })
+
+  it('notices after a pause that another window continued the last answer', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One, cut')])
+    await open()
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One, cut and then finished')])
+    await news({ missed: true })
+    expect(host.textContent).toContain('and then finished')
+  })
+
+  it('catches up after a pause, and leaves a chat without news alone', async () => {
+    on('POST', /messages$/, () => {
+      chat = CHAT([...chat.messages, Q('q3', 'Third')])
+      return sse(['error', { detail: 'The model failed.' }])
+    })
+    await open()
+    await send('Third')
+    expect(host.textContent).toContain('The model failed.')
+    await news({ missed: true })
+    expect(host.textContent).toContain('The model failed.') // it exists only in this window
+    chat = CHAT([...chat.messages, A('a3', 'Three')])
+    await news({ missed: true })
+    expect(ids().at(-1)).toBe('a3')
+  })
+
+  it('knows its own questions after two failures in a row, so an edit is not refused as stale', async () => {
+    let n = 2
+    on('POST', /messages$/, (call) => {
+      chat = CHAT([...chat.messages, Q(`q${++n}`, String(call.body!.content))])
+      return sse(['error', { detail: 'The model failed.' }])
+    })
+    await open()
+    await send('Third')
+    await send('Fourth')
+    expect(ids().filter(Boolean)).toEqual(['q1', 'a1', 'q2', 'a2', 'q3', 'q4'])
+    expect(host.querySelectorAll('[data-act=edit]')).toHaveLength(4)
+    await editFirst('First, changed')
+    expect(sent(/edit$/)[0].body).toMatchObject({ last_message_id: 'q4' })
+  })
+
+  it('does not load the chat again for an answer this window streamed itself', async () => {
+    on('POST', /messages$/, () => sse(['done', { message: A('a3', 'Three') }]))
+    await open()
+    await send('Third')
+    const loads = calls.length
+    await news({ id: 'c1', generating: false, run: 'r1', last_message_id: 'a3' })
+    expect(calls).toHaveLength(loads)
+  })
+})
+
+describe('attachments and errors of a message', () => {
+  const attach = async (...names: string[]) => {
+    const input = host.querySelector<HTMLInputElement>('.composer input[type=file]')!
+    Object.defineProperty(input, 'files', { configurable: true, value: names.map((n) => new File(['x'], n, { type: 'text/plain' })) })
+    act(() => void input.dispatchEvent(new Event('change', { bubbles: true })))
+    await settle()
+  }
+  const attached = () => [...host.querySelectorAll('.doc-chip__name')].map((e) => e.textContent)
+  beforeEach(() => {
+    let n = 0
+    on('POST', /^\/api\/dokumente/, (call) => json({ id: `d${++n}`, name: new URLSearchParams(call.path.split('?')[1]).get('name'), kind: 'txt', tokens: 5 }, 201))
+    on('GET', /^\/api\/chats$/, () => json([{ id: 'c1', title: 'Contracts', updated_at: '2026-12-20T08:00:00Z' }, { id: 'c2', title: 'Beta', updated_at: '2026-12-19T08:00:00Z' }]))
+    on('GET', /^\/api\/chats\/c2$/, () => json({ ...CHAT([Q('b1', 'Beta'), A('b2', 'Two')]), id: 'c2' }))
+  })
+
+  it('stay with their chat and are there again', async () => {
+    on('POST', /c1\/messages$/, () => json({ detail: 'Together the documents are too long.' }, 422))
+    on('POST', /c2\/messages$/, () => sse(['done', { message: A('b4', 'Ok') }]))
+    await open()
+    await attach('a.txt', 'b.txt')
+    await send('Compare them')
+    expect([alerts(), attached()]).toEqual([expect.stringContaining('too long'), ['a.txt', 'b.txt']])
+    act(() => api().selectChat('c2'))
+    await settle()
+    expect([alerts(), attached()]).toEqual(['', []])
+    await send('Hello')
+    expect(sent(/c2\/messages$/)[0].body).not.toHaveProperty('documents')
+    act(() => api().selectChat('c1'))
+    await settle()
+    expect([field().value, attached()]).toEqual(['Compare them', ['a.txt', 'b.txt']])
+    expect(alerts()).toContain('too long')
+  })
+
+  it('are still there after a reload, until they are sent or removed', async () => {
+    on('POST', /c1\/messages$/, () => sse(['done', { message: A('a3', 'Ok') }]))
+    on('DELETE', /^\/api\/dokumente/, () => new Response(null, { status: 204 }))
+    const reload = async () => {
+      act(() => root.unmount())
+      root = createRoot(host)
+      await open()
+    }
+    await open()
+    await attach('a.txt', 'b.txt')
+    await reload()
+    expect(attached()).toEqual(['a.txt', 'b.txt'])
+    act(() => api().selectChat('c2'))
+    await settle()
+    expect(attached()).toEqual([])
+    act(() => api().selectChat('c1'))
+    await settle()
+    await click('Remove a.txt')
+    await reload()
+    expect(attached()).toEqual(['b.txt'])
+    await send('Read it')
+    expect(sent(/c1\/messages$/)[0].body).toMatchObject({ documents: ['d2'] })
+    await reload()
+    expect(attached()).toEqual([])
+    expect(Object.keys(localStorage).filter((k) => k.includes('files.'))).toEqual([])
+  })
+
+  it('so is the reason why no answer came', async () => {
+    chat = CHAT([Q('q1', 'First', { answer_error: 'Not enough memory.' })])
+    await open()
+    expect(host.textContent).toContain('Not enough memory.')
+    expect(host.querySelectorAll('.msg--user')).toHaveLength(1)
+    // only while the question is the last message
+    chat = CHAT([Q('q1', 'First', { answer_error: 'Not enough memory.' }), A('a1', 'One')])
+    act(() => root.unmount())
+    root = createRoot(host)
+    await open()
+    expect(host.textContent).not.toContain('Not enough memory.')
+  })
+
+  it('so does the text of an edit that failed while another chat was open', async () => {
+    let refuse!: (r: Response) => void
+    on('POST', /edit$/, () => new Promise<Response>((r) => { refuse = r }))
+    await open()
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, 'First, changed')
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    act(() => api().selectChat('c2'))
+    await settle()
+    refuse(json({ detail: 'Not now.' }, 503))
+    await settle()
+    expect([field().value, alerts()]).toEqual(['', ''])
+    act(() => api().selectChat('c1'))
+    await settle()
+    expect(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!.value).toBe('First, changed')
+    expect(alerts()).toContain('Not now.')
+  })
+
+  it('go on in the chat that was just made for them', async () => {
+    on('POST', /^\/api\/chats$/, () => json({ id: 'c3', title: 'New', updated_at: '2026-12-20T09:00:00Z', messages: [] }, 201))
+    on('POST', /c3\/messages$/, () => json({ detail: 'Too long.' }, 409))
+    on('GET', /^\/api\/chats\/c3$/, () => json({ ...CHAT([]), id: 'c3' }))
+    await open()
+    on('GET', /^\/api\/chats$/, () => json([{ id: 'c3', title: 'New', updated_at: '2026-12-20T09:00:00Z' }]))
+    act(() => api().newChat())
+    await settle()
+    await attach('a.txt')
+    await send('First words')
+    expect(api().activeId).toBe('c3')
+    expect([field().value, attached()]).toEqual(['First words', ['a.txt']])
+    expect(alerts()).toContain('Too long.')
+    act(() => api().newChat())
+    await settle()
+    expect([alerts(), attached()]).toEqual(['', []])
+  })
+
+  it('what was sent takes no room, and a refused file does not stay behind', async () => {
+    let done!: () => void
+    on('POST', /c1\/messages$/, () => new Response(new ReadableStream({ start: (c) => { done = () => {
+      c.enqueue(new TextEncoder().encode(`id: r1-1\nevent: done\ndata: ${JSON.stringify({ message: A('a3', 'Ok') })}\n\n`))
+      c.close()
+    } } }), { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    await attach('1.txt', '2.txt', '3.txt', '4.txt', '5.txt', '6.txt')
+    expect(host.querySelectorAll('.doc-chip')).toHaveLength(6) // the sixth says that five are the most
+    await send('Read them')
+    expect(attached()).toEqual([])
+    await attach('next.txt')
+    expect(host.querySelector('.composer')!.textContent).not.toContain('At most')
+    done()
+    await settle()
+    expect(attached()).toEqual(['next.txt'])
+  })
+
+  it('a document attached while an answer runs waits for the next message', async () => {
+    let done!: () => void
+    on('POST', /c1\/messages$/, () => new Response(new ReadableStream({ start: (c) => { done = () => {
+      c.enqueue(new TextEncoder().encode(`id: r1-1\nevent: done\ndata: ${JSON.stringify({ message: A('a3', 'Ok') })}\n\n`))
+      c.close()
+    } } }), { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    await attach('a.txt')
+    await send('Read it')
+    expect(attached()).toEqual([])
+    await attach('next.txt')
+    act(() => done())
+    await settle()
+    expect(attached()).toEqual(['next.txt'])
+  })
+})
+
+describe('folders for "Knowledge"', () => {
+  const ask = async () => {
+    on('POST', /messages$/, () => sse(['done', { message: { id: 'a9' }, stats: {} }]))
+    await send('What is in there?')
+    return sent(/messages$/).at(-1)!.body
+  }
+
+  it('a chat goes on with the folders of its last question', async () => {
+    localStorage.setItem('studio.wissen', '1')
+    chat = CHAT([Q('q1', 'First', { wissen: [], knowledge_folders: ['f1'] }), A('a1', 'One'), Q('q2', 'No folders'), A('a2', 'Two')])
+    await open()
+    expect(await ask()).toMatchObject({ wissen: true, folders: ['f1'] })
+  })
+
+  it('a removed folder is named and never widens the search to all folders', async () => {
+    localStorage.setItem('studio.wissen', '1')
+    chat = CHAT([Q('q1', 'First', { wissen: [], knowledge_folders: ['gone'] }), A('a1', 'One')])
+    await open()
+    expect(host.querySelector('.knowledge-collections summary')?.textContent).toContain('1 folder missing')
+    expect(await ask()).toMatchObject({ folders: ['gone'] })
+  })
+})
+
+describe('small things', () => {
+  it('a double click branches once', async () => {
+    on('POST', /branch/, () => new Promise((done) => setTimeout(() => done(json({ id: 'c2' }, 201)), 20)))
+    await open()
+    const b = button('Branch from here')!
+    act(() => b.click())
+    act(() => b.click())
+    await settle()
+    expect(sent(/branch/)).toHaveLength(1)
+  })
+
+  it('two windows keep each other\'s prompts, and removing can be undone', async () => {
+    localStorage.setItem('studio.prompts', JSON.stringify(['One', 'Two']))
+    await open()
+    await click('Prompt library')
+    const library = host.querySelector<HTMLElement>('#chat-prompts')!
+    expect(library.getAttribute('aria-label')).toBe('Prompt library')
+    localStorage.setItem('studio.prompts', JSON.stringify(['Three', 'One', 'Two'])) // another window
+    await click('Remove prompt: One')
+    expect(JSON.parse(localStorage.getItem('studio.prompts')!)).toEqual(['Three', 'Two'])
+    expect(library.contains(document.activeElement)).toBe(true)
+    await click('Undo')
+    expect(JSON.parse(localStorage.getItem('studio.prompts')!)).toContain('One')
+  })
+
+  it('offers no copying or printing in Enterprise, and copyText never claims a blocked copy', async () => {
+    await open()
+    expect(button('Copy answer')).toBeTruthy()
+    act(() => setCopyOff(true))
+    expect(button('Copy answer')).toBeUndefined()
+    await click('Chat actions')
+    expect(document.body.textContent).not.toContain('Copy whole chat')
+    act(() => setCopyOff(false))
+
+    const block = (e: Event) => { e.stopImmediatePropagation(); e.preventDefault() }
+    window.addEventListener('copy', block, true)
+    document.execCommand = () => {
+      document.activeElement!.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+      return true
+    }
+    expect(await copyText('secret')).toBe(false)
+    window.removeEventListener('copy', block, true)
+    expect(await copyText('text')).toBe(true)
+  })
+})
+
+describe('an unsent message', () => {
+  const key = (id: string) => localStorage.getItem('studio.text.chat.' + id)
+  const reload = async () => {
+    act(() => root.unmount())
+    root = createRoot(host)
+    await open()
+  }
+
+  it('is there again after a reload and leaves nothing behind once it was sent', async () => {
+    on('POST', /messages$/, () => sse(['done', { message: A('a3', 'Three') }]))
+    await open()
+    type(field(), 'half a thought')
+    await reload()
+    expect(field().value).toBe('half a thought')
+    await click('Send')
+    expect([field().value, key('c1')]).toEqual(['', null])
+  })
+
+  it('belongs to its chat, and a refusal puts it back there', async () => {
+    await open()
+    let refuse = (_: Response) => {}
+    on('POST', /messages$/, () => new Promise<Response>((ok) => { refuse = ok }))
+    await send('for the contracts')
+    act(() => api().newChat())
+    await settle()
+    expect(field().value).toBe('')
+    type(field(), 'for the new one')
+    refuse(json({ detail: 'Too long.' }, 409))
+    await settle()
+    expect(field().value).toBe('for the new one')
+    expect([key('c1'), key('new')]).toEqual(['for the contracts', 'for the new one'])
+  })
+
+  it('goes on in the chat that was just made for it', async () => {
+    await open()
+    act(() => api().newChat())
+    await settle()
+    let made = (_: Response) => {}
+    on('POST', /^\/api\/chats$/, () => new Promise<Response>((ok) => { made = ok }))
+    on('POST', /c2\/messages$/, () => json({ detail: 'Too long.' }, 409))
+    await send('first words')
+    type(field(), 'and more')
+    made(json({ id: 'c2', title: 'New', updated_at: '2026-12-20T09:00:00Z', messages: [] }, 201))
+    await settle()
+    expect([key('new'), key('c2')]).toEqual([null, 'first words\nand more'])
+    expect(field().value).toBe('first words\nand more')
+  })
+
+  it('takes what was still being dictated along into the chat that was made for it', async () => {
+    await open()
+    act(() => api().newChat())
+    await settle()
+    on('POST', /^\/api\/chats$/, () => json({ id: 'c2', title: 'New', updated_at: '2026-12-20T09:00:00Z', messages: [] }, 201))
+    on('POST', /c2\/messages$/, () => sse(['done', { message: A('a9', 'Fine') }]))
+    const spoken = dictation.insert
+    await send('typed and sent')
+    act(() => spoken((now) => now + 'spoken'))
+    expect([key('new'), key('c2'), field().value]).toEqual([null, 'spoken', 'spoken'])
+    // the next new chat is a new place again
+    act(() => api().newChat())
+    await settle()
+    act(() => dictation.insert(() => 'for the next one'))
+    expect([key('new'), key('c2')]).toEqual(['for the next one', 'spoken'])
+  })
+
+  it('goes with its chat when that is deleted, here or elsewhere', async () => {
+    localStorage.setItem('studio.text.chat.gone', 'of a chat another window deleted')
+    on('DELETE', /^\/api\/chats\/c1$/, () => new Response(null, { status: 204 }))
+    await open()
+    expect(key('gone')).toBeNull()
+    type(field(), 'private')
+    expect(key('c1')).toBe('private')
+    await act(async () => { await api().remove('c1') })
+    expect(key('c1')).toBeNull()
+  })
+
+  it('counts a started edit as unsaved', async () => {
+    await open()
+    await click('Edit message')
+    expect(anyUnsaved()).toBe(false)
+    type(host.querySelector<HTMLTextAreaElement>('.msg--user textarea')!, 'Second, changed')
+    expect(anyUnsaved()).toBe(true)
+  })
+})

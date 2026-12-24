@@ -3,6 +3,7 @@ import { ArrowRight, Check, ChevronDown, ChevronRight, ScrollText, Square } from
 import type { ChatContextInfo } from '../api/types'
 import { tokensShort } from '../lib/chatExport'
 import { meterLevel, type MeterLevel } from '../lib/meter'
+import { useUnsaved } from '../lib/unsaved'
 import { getLocale, useT } from '../i18n'
 import { ErrorNote, Spinner, cx, usePresence } from './ui'
 
@@ -248,26 +249,35 @@ export function contextLevel(ctx: ChatContextInfo | null | undefined): MeterLeve
   return meterLevel(ctx)
 }
 
+/** Tokens from which a chat noticeably adds to the memory in use (about a third of the full context). */
+const LONG_FOR_SHORT_MEMORY = 24_000
+
 /** Above the composer once a chat gets long: suggest "Summarize and continue in a new chat". */
 export function LongChatNote({
   ctx,
   onSummarize,
   disabled,
+  memoryShort = false,
 }: {
   ctx: ChatContextInfo
   onSummarize: () => void
   disabled: boolean
+  /** The computer is really out of memory (pressure critical): say so, but never block the chat. */
+  memoryShort?: boolean
 }) {
   const t = useT()
   const level = contextLevel(ctx)
-  if (level !== 'warn' && level !== 'full') return null
+  const lowMemory = memoryShort && level !== 'full' && (ctx.tokens ?? 0) >= LONG_FOR_SHORT_MEMORY
+  if (level !== 'warn' && level !== 'full' && !lowMemory) return null
   return (
     // no live region: the text changes after every answer; ChatView announces level changes once
     <div className={cx('long-note', level === 'full' && 'is-full')}>
       <span className="long-note__text">
         {level === 'full'
           ? t('chat.context.longFull', { limit: tokensShort(ctx.limit) })
-          : t('chat.context.longWarn', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })}
+          : lowMemory
+            ? t('chat.context.lowMemory', { used: tokensShort(ctx.tokens ?? 0) })
+            : t('chat.context.longWarn', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })}
       </span>
       <button type="button" className="btn btn--secondary btn--xs" onClick={onSummarize} disabled={disabled}>
         <ScrollText width={13} height={13} aria-hidden />
@@ -393,6 +403,7 @@ export function NoteSuggest({
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => setText(initial), [initial])
+  useUnsaved(text !== initial)
   useEffect(() => {
     if (!focus) return
     const el = inputRef.current

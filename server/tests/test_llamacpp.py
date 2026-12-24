@@ -706,6 +706,9 @@ async def test_set_active_while_answering_keeps_the_server_and_answers_409(setup
 
     class Manager:
         set_active = ModelManager.set_active
+        _check_imported = ModelManager._check_imported
+        _check_chat = ModelManager._check_chat
+        _chat_backend = ModelManager._chat_backend
         settings = SimpleNamespace(model_dir=tmp_path, engine_root=tmp_path / "engine", work_dir=tmp_path / "work")
         studio = SimpleNamespace(llm=svc)
         dirs = SimpleNamespace(install_dir=lambda e: first.model_path)

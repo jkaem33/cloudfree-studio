@@ -29,7 +29,6 @@ def test_status_engine_reports_version_and_guide_estimates(client):
     # Without own runs: explicitly reference values, not "measured"
     assert engine["estimates"] == {
         "entwurf": {"seconds": 45, "count": 0, "source": "Richtwert"},
-        "final": {"seconds": 257, "count": 0, "source": "Richtwert"},
     }
 
 
@@ -44,9 +43,8 @@ def test_status_engine_estimates_use_measured_runs_and_ignore_unknown_engines(ma
         status = c.get("/api/status").json()
     assert status["engine"]["estimates"] == {
         "entwurf": {"seconds": 44, "count": 3, "source": "gemessen"},
-        "final": {"seconds": 257, "count": 0, "source": "Richtwert"},
     }
-    assert {k: status["estimates"][k] for k in ("entwurf", "final")} == {"entwurf": 44, "final": 257}
+    assert status["estimates"]["entwurf"] == 44
 
 
 def test_status_engine_not_ready_keeps_version_and_estimates(make_app, fake_engine):
@@ -55,7 +53,7 @@ def test_status_engine_not_ready_keeps_version_and_estimates(make_app, fake_engi
         engine = c.get("/api/status").json()["engine"]
     assert engine["ready"] is False and engine["detail"].startswith("Bild-Engine nicht bereit")
     assert engine["version"] == "v26.1128.0"
-    assert set(engine["estimates"]) == {"entwurf", "final"}
+    assert set(engine["estimates"]) == {"entwurf"}
 
 
 def test_status_event_carries_engine_version_and_estimates(client):
@@ -65,7 +63,7 @@ def test_status_event_carries_engine_version_and_estimates(client):
         event, data = q.get_nowait()
     assert event == "status"
     assert data["engine"]["version"] == "v26.1128.0"
-    assert data["engine"]["estimates"]["final"] == {"seconds": 257, "count": 0, "source": "Richtwert"}
+    assert data["engine"]["estimates"]["entwurf"] == {"seconds": 45, "count": 0, "source": "Richtwert"}
 
 
 def test_settings_api_is_gone(client):
@@ -177,13 +175,27 @@ def test_timing_migrates_old_keys_and_drops_unknown_engines(settings):
     assert t.expected("entwurf", 1216, 896) == 52.0
     assert t.estimate("entwurf", 1216, 896, engine="drawthings") == {"seconds": 52, "count": 1, "source": "gemessen"}
     # unknown engines do not count and are dropped on the next write
-    assert t.estimate("final", 1216, 896) == {"seconds": 257, "count": 0, "source": "Richtwert"}
+    assert t.estimate("entwurf-bild", 1216, 896)["source"] == "Richtwert"
     assert set(t.data) == {"drawthings:entwurf@1.09"}
-    v = t.record("final", 1216, 896, 250.0)
+    v = t.record("entwurf-bild", 1216, 896, 250.0)
     assert v == pytest.approx(250.0)
     raw = json.loads(settings.timing_file.read_text())
-    assert set(raw) == {"drawthings:entwurf@1.09", "drawthings:final@1.09"}
+    assert set(raw) == {"drawthings:entwurf@1.09", "drawthings:entwurf-bild@1.09"}
     assert raw["drawthings:entwurf@1.09"] == {"seconds": 52.0, "count": 1, "runs": [52.0], "last": 52.0}
     assert mode_is(settings.timing_file, 0o600)
     # an unknown engine falls back to the Draw Things engine's reference values
     assert Timing(settings.timing_file).start_value("entwurf", 1216, 896, engine="gibtsnicht") == pytest.approx(45.0)
+
+
+def test_a_new_language_renews_the_engine_text_at_once(make_app, fake_engine):
+    """The state keeps finished sentences: without a new check they stayed in the old language for up to 10 s."""
+    fake_engine.binary.unlink()
+    with local_client(make_app()) as client:
+        texts = {}
+        for language in ("de", "en"):
+            # the header is still the old language in the moment of the change
+            old = {"X-Cloudfree-Lang": "en" if language == "de" else "de"}
+            assert client.patch("/api/einstellungen", json={"language": language}, headers=old).status_code == 200
+            texts[language] = client.get("/api/status").json()["engine"]["detail"]
+        assert "nicht bereit" in texts["de"] or "fehlt" in texts["de"]
+        assert "missing" in texts["en"] and "fehlt" not in texts["en"]

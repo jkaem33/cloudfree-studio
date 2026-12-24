@@ -498,6 +498,11 @@ class LlamaCppBackend:
 
     def _start(self, model: Path, port: int, mmproj: Path | None) -> None:
         assert self.server_bin is not None
+        from . import enterprise
+        enterprise.verify_engine(self.server_bin)
+        enterprise.verify_component(model)
+        if mmproj:
+            enterprise.verify_component(mmproj)
         self._api_key = secrets.token_urlsafe(32)
         self._tail.clear()
         argv = self.command(model, port, mmproj)
