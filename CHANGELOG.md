@@ -16,7 +16,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **Chat list:** 200 chats are drawn first, more when the end comes near. Opening a chat with 1,000 in the list takes about a third less time.
 - **Smaller on a Mac:** pandas, pyarrow and datasets are gone, about 170 MB on the disk. mlx-lm needs them only for training.
 
-## [3.1.0] – 2026-12-24
+## 3.1.0 – 2026-12-24
+
+Not published on its own; part of 3.2.0.
 
 ### Added
 - **Commands in the message field:** "/" at the start lists attaching, thinking, answer style, persona, a new chat and your saved prompts. Letters filter, the arrow keys choose, Enter runs.
@@ -31,7 +33,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **Sidebar:** image engine, power and security share one status line. A row comes back by itself when it has something to say; Offline and Enterprise always stay visible.
 - Disclosures open softly where the browser supports it, and at once with reduced motion.
 
-## [3.0.2] – 2026-12-24
+## 3.0.2 – 2026-12-24
+
+Not published on its own; part of 3.2.0.
 
 ### Added
 - **Notice before the Trash deletes images:** with a deadline set in Settings, Studio now announces a day ahead how many images it will delete for good, and "Keep" starts the deadline over. Images that became overdue while Studio was closed get this day too; before, they were gone at the next start.
@@ -243,7 +247,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.1...v3.2.0
 [3.0.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/jkaem33/cloudfree-studio/releases/tag/v2.2.0
