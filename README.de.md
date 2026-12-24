@@ -28,11 +28,9 @@
   <a href="CHANGELOG.md">Änderungen</a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/demo-de.webp" width="840" alt="Animation: Eine Frage im Chat bekommt vom lokalen Qwen-Modell eine Antwort in zwei Sätzen, danach macht der Bildmodus aus einer kurzen Beschreibung das Bild eines schwarzen Panthers in dunklem Wasser und öffnet es.">
-</p>
+https://github.com/user-attachments/assets/b925e0d4-d6bb-49f1-aa9e-b46aeed9b882
 
-<p align="center"><sub>Die Oberfläche von Version 3.0. Antwort und Bild haben Qwen3.5 4B und Qwen Image 2.1 Turbo auf einem Mac erzeugt; hier werden sie abgespielt. Das Bild brauchte 69 Sekunden; die Aufnahme kürzt diese Zeit, den Prompt und die Größe.</sub></p>
+<p align="center"><sub>Launch-Trailer: 45 Sekunden, mit Musik. Er zeigt die Oberfläche von Version 3.0 in einer 3D-Szene. Antworten und Bild haben Qwen3.5 und Qwen Image 2.1 Turbo auf einem Mac erzeugt; die Wartezeit auf das Bild ist herausgeschnitten.</sub></p>
 
 Die Dokumentation im Ordner `docs/` ist auf Englisch; die Oberfläche von Studio gibt es auf Englisch und Deutsch.
 
@@ -59,6 +57,12 @@ Was auf deinem Computer läuft, hängt von Arbeitsspeicher und Grafikkarte ab. D
 - Manche Modelle darfst du nicht gewerblich nutzen. Die App zeigt das vor dem Download, und [docs/LICENSES.md](docs/LICENSES.md) nennt alle Lizenzen.
 
 ## Bildschirmfotos
+
+<p align="center">
+  <img src="docs/assets/demo-de.webp" width="840" alt="Animation: Eine Frage im Chat bekommt vom lokalen Qwen-Modell eine Antwort in zwei Sätzen, danach macht der Bildmodus aus einer kurzen Beschreibung das Bild eines schwarzen Panthers in dunklem Wasser und öffnet es.">
+</p>
+
+<p align="center"><sub>Die Oberfläche von Version 3.0. Antwort und Bild haben Qwen3.5 4B und Qwen Image 2.1 Turbo auf einem Mac erzeugt; hier werden sie abgespielt. Das Bild brauchte 69 Sekunden; die Aufnahme kürzt diese Zeit, den Prompt und die Größe.</sub></p>
 
 <table>
   <tr>

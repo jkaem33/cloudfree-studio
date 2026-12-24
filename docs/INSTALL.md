@@ -50,7 +50,7 @@ Download the file for your system and `SHA256SUMS.txt` from the [release page](h
 | Windows | `Cloudfree-Studio_<version>_x64-setup.exe` | for your user account, no admin rights; without the Enterprise mode |
 | Windows | `Cloudfree-Studio_<version>_x64_en-US.msi` | for all users (needs admin rights); needed for the Enterprise mode |
 | Linux | `Cloudfree-Studio_<version>_amd64.AppImage` | `chmod +x` the file, then start it |
-| Linux (Debian, Ubuntu) | `cloudfree-studio_<version>_amd64.deb` | `sudo apt install ./cloudfree-studio_<version>_amd64.deb` |
+| Linux (Debian, Ubuntu) | `Cloudfree-Studio_<version>_amd64.deb` | `sudo apt install ./Cloudfree-Studio_<version>_amd64.deb` |
 
 Check a download against `SHA256SUMS.txt` (Windows: `Get-FileHash <file>`; Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`).
 
