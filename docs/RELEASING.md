@@ -9,7 +9,8 @@ A release is published by one thing only: pushing a version tag. `.github/workfl
 2. Move the `[Unreleased]` entries in `CHANGELOG.md` under `## [X.Y.Z] – <date>` and add the link at the bottom. The release check stops if the section or its date is missing; it does not look at the link.
 3. Write `docs/release-notes/vX.Y.Z.md`: the text of the GitHub release (highlights, install, known limits). Check that the pictures in `docs/assets/` still show the current interface and logo.
 4. Check locally: `python3 scripts/release_check.py vX.Y.Z` (versions, changelog section, notes) and the usual checks (`scripts/pre-commit.sh --all`).
-5. Before the tag, run CI on `main` by hand (Actions › CI › Run workflow, and Actions › Desktop app › Run workflow) and fix everything until it is green. The tag run repeats all of it.
+5. Before the tag, rehearse on `main`: Actions › Release › Run workflow, with the coming tag. It runs every check and builds every file, but publishes nothing. Fix everything until it is green; the tag run repeats all of it.
+   Then download the artifact `mac-app` of that run and start this app on a Mac with the newest macOS. A local build is not enough: the release is built with an older Xcode, and 3.0.0 ended right after the start only in that build.
 6. Commit, then tag and push:
    ```bash
    git tag -a vX.Y.Z -m "Cloudfree Studio X.Y.Z"
@@ -23,7 +24,7 @@ A release is published by one thing only: pushing a version tag. `.github/workfl
 | `versions` | the tag is `vX.Y.Z` and matches every version above; the changelog section and the release notes exist (`scripts/release_check.py`) |
 | `checks` | all of `ci.yml` (server on macOS, Linux and Windows, web, Mac app, real llama.cpp and stable-diffusion.cpp jobs, embeddings, installers) on the tagged commit |
 | `desktop` | all of `desktop.yml`: the Windows (`.msi`, `.exe`) and Linux (`.AppImage`, `.deb`) installers and the two archives with the source code |
-| `mac-app` | the Mac app zip: builds the interface, stages the portable server, builds with `mac-app/build.sh --release` (no machine path inside, version checked), starts the finished app once in Standard and once in Offline (`scripts/app_smoke.py`). It runs on macOS 15, so the app needs macOS 15 or later. uv, Node.js and Xcode have exact versions there; raise them on purpose and check the result. |
+| `mac-app` | the Mac app zip: builds the interface, stages the portable server, builds with `mac-app/build.sh --release` (no machine path inside, version checked), starts the finished app once in Standard and once in Offline and watches each for 20 seconds (`scripts/app_smoke.py`). It runs on macOS 15, so the app needs macOS 15 or later. uv, Node.js and Xcode have exact versions there; raise them on purpose and check the result. |
 | `gate` | passes only if every job above **succeeded**; failed, cancelled and skipped jobs all stop the release |
 | `publish` | collects the files (it stops if an installer or a source archive is missing), writes `SHA256SUMS.txt`, creates the release as a draft, uploads, downloads everything again and checks it against the checksums, then publishes it. It never overwrites an existing release. |
 

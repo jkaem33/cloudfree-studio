@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 PORTS = {"standard": 8790, "offline": 8886}
+STAY = 20  # seconds the app must go on running after the first answer
 
 
 def answer(port, path):
@@ -66,6 +67,12 @@ def start(app, mode, home):
             mode == "offline" and status == 403
         ):
             raise SystemExit(f"{mode}: unexpected answer {status}")
+        # The window loads its page only now. A crash there ends the server a moment later.
+        end = time.monotonic() + STAY
+        while time.monotonic() < end:
+            if proc.poll() is not None or free(port):
+                raise SystemExit(f"{mode}: the app ended by itself after its server had answered")
+            time.sleep(0.5)
         print(f"{mode}: ready after {time.monotonic() - begin:.1f} s, answer {status}")
     finally:
         if proc.poll() is None:

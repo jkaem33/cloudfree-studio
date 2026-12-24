@@ -54,9 +54,11 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
     }
 
     /// Only the status leaves the callback: UNNotificationSettings is not Sendable on older SDKs.
+    /// `@Sendable` is needed: macOS calls back on its own queue. The SDK of Xcode 16 does not say so, the compiler
+    /// then ties the closure to the main actor, and the app is stopped at its first notification query.
     private static func authorizationStatus() async -> UNAuthorizationStatus {
         await withCheckedContinuation { continuation in
-            UNUserNotificationCenter.current().getNotificationSettings { settings in
+            UNUserNotificationCenter.current().getNotificationSettings { @Sendable settings in
                 continuation.resume(returning: settings.authorizationStatus)
             }
         }
