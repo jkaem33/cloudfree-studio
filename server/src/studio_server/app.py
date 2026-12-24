@@ -572,7 +572,7 @@ class Studio:
         )
         self.prune_vorlagen()
         self.apply_settings()
-        self.purge_trash()
+        self.expire_trash()
         self.betrieb.on_change = self._resources_changed
         self.betrieb.on_resume = self.jobs.wake
         # First state right away, so /api/status is correct before the first 10 s pass
@@ -804,7 +804,7 @@ class Studio:
             await asyncio.to_thread(self.prune_documents)
             await asyncio.to_thread(self.prune_chat_images)
             await self.prune_vorlagen_async()
-            await self.purge_trash_async()
+            await self.expire_trash_async()
 
     # ---- Settings ----------------------------------------------------------
     def apply_settings(self) -> None:
@@ -821,7 +821,7 @@ class Studio:
         self.betrieb.cooldown_seconds = self._ops_defaults[1] if cooldown is None else float(cooldown) * 60
 
     def purge_trash(self) -> int:
-        """Trash retention (only when set): permanently delete older images."""
+        """The person just confirmed a deadline for the Trash: older images go at once."""
         days = self.einstellungen.get("papierkorb_tage")
         if not days:
             return 0
@@ -839,6 +839,29 @@ class Studio:
         if removed:
             self.bus.publish("gallery", {"counts": self.images.counts()})
         return removed
+
+    def expire_trash(self) -> tuple[int, int]:
+        """Trash deadline (only when set): announce images a day ahead, then delete them for good."""
+        days = self.einstellungen.get("papierkorb_tage")
+        if not days:
+            return 0, 0
+        try:
+            announced, removed = self.images.expire_trash(int(days))
+        except OSError:
+            log.exception("Could not work on the trash deadline")
+            return 0, 0
+        if announced:
+            log.info("Trash: announced that %d images will be deleted", announced)
+        if removed:
+            log.info("Trash: %d images permanently deleted after %d days", removed, days)
+        return announced, removed
+
+    async def expire_trash_async(self) -> None:
+        announced, removed = await asyncio.to_thread(self.expire_trash)
+        if removed:
+            self.bus.publish("gallery", {"counts": self.images.counts()})
+        if announced or removed:
+            self.publish_status()
 
     def settings_view(self) -> dict[str, Any]:
         view = self.einstellungen.view()
@@ -1168,6 +1191,8 @@ class Studio:
             "media_job": self.media_job,
             "estimates": self.estimates(),
             "images_total": self.images.count(),
+            # images that the trash deadline deletes next, or None
+            "trash_due": self.images.trash_due(self.einstellungen.get("papierkorb_tage")),
             # UI language (also for the Mac app: menus and alerts follow it)
             "language": self.einstellungen.language,
             # Model manager: active chat model, downloads, first-run onboarding (models.py)
@@ -1871,6 +1896,7 @@ def create_app(
             studio.wissen.wake()
             if "papierkorb_tage" in changed:
                 await studio.purge_trash_async()
+                await studio.expire_trash_async()
             if "language" in changed:
                 # the engine's state holds finished sentences: write them again in the new language
                 with i18n.use_lang(studio.einstellungen.language):
@@ -2683,6 +2709,13 @@ def create_app(
     @app.get("/api/papierkorb")
     async def list_trash():
         return {"items": await asyncio.to_thread(studio.images.trash_list)}
+
+    @app.post("/api/papierkorb/behalten")
+    async def keep_trash():
+        """Keep the images the deadline has announced: it starts over for them."""
+        count = await asyncio.to_thread(studio.images.keep_trash)
+        studio.publish_status()
+        return {"count": count}
 
     @app.post("/api/papierkorb/{entry_id}/wiederherstellen")
     async def restore_image(entry_id: str):

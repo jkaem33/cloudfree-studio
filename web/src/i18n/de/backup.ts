@@ -109,6 +109,11 @@ export const backup: Shape<typeof en> = {
     replaced: 'Deine Inhalte wurden aus einer Sicherung wiederhergestellt. Lade neu, um sie zu sehen.',
     joined: 'Abläufe, Werkzeuge oder Prompts wurden auch in einem anderen Fenster geändert. Alles ist gespeichert; was in beiden geändert wurde, ist doppelt da. Lade neu, um alles zu sehen.',
     failed: 'Deine letzte Änderung an Abläufen, Prompts oder Entwürfen ist noch nicht gespeichert. Studio versucht es weiter.',
+    trashTitle: { one: '{count} Bild im Papierkorb wird bald endgültig gelöscht', other: '{count} Bilder im Papierkorb werden bald endgültig gelöscht' },
+    trashText: 'Frühestens: {date}. Danach lässt sich nichts wiederherstellen.',
+    trashKeep: 'Behalten',
+    trashKept: { one: '{count} Bild bleibt noch {days} Tage im Papierkorb', other: '{count} Bilder bleiben noch {days} Tage im Papierkorb' },
+    trashKeepFailed: 'Behalten fehlgeschlagen: {error}',
     reload: 'Neu laden',
   },
   files: {

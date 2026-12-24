@@ -122,6 +122,8 @@ class ChatStore:
         # file name -> {"file", "copy", "since"}; only files that are broken right now
         self.broken: dict[str, dict[str, Any]] = {}
         self._broken_keys: dict[str, tuple[int, int]] = {}
+        # file name -> (file state, row of `list()`); a chat is read again only when its file changed
+        self._rows: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
         # brings waiting image cards up to date when a chat is read (big_ideas_api.py)
         self.refresh: Callable[[dict[str, Any]], None] | None = None
 
@@ -324,23 +326,37 @@ class ChatStore:
             if not ID_RE.match(path.stem):
                 continue  # not a Studio chat file
             seen.add(path.name)
+            try:
+                st = path.stat()
+            except OSError:
+                continue  # deleted a moment ago
+            # taken before reading: a write in between makes the next call read the file again
+            state = (st.st_ino, st.st_size, st.st_mtime_ns)
+            known = self._rows.get(path.name)
+            if known is not None and known[0] == state:
+                out.append({**known[1], "title": display_title(known[1]["title"])})
+                continue
+            self._rows.pop(path.name, None)
             chat = self._read(path)
             if chat is None:
                 continue
             messages = chat.get("messages") or []
             last = (messages[-1].get("content") or "") if messages and isinstance(messages[-1], dict) else ""
-            out.append(
-                {
-                    "id": chat["id"],
-                    "title": display_title(chat.get("title")),
-                    "created_at": chat.get("created_at"),
-                    "updated_at": chat.get("updated_at"),
-                    "preview": preview(last),
-                    "message_count": len(messages),
-                    "pinned": bool(chat.get("pinned")),
-                    "projekt_id": chat.get("projekt_id") if isinstance(chat.get("projekt_id"), str) else None,
-                }
-            )
+            row = {
+                "id": chat["id"],
+                "title": display_title(chat.get("title")),
+                "created_at": chat.get("created_at"),
+                "updated_at": chat.get("updated_at"),
+                "preview": preview(last),
+                "message_count": len(messages),
+                "pinned": bool(chat.get("pinned")),
+                "projekt_id": chat.get("projekt_id") if isinstance(chat.get("projekt_id"), str) else None,
+            }
+            self._rows[path.name] = (state, row)
+            out.append(dict(row))
+        for name in list(self._rows):
+            if name not in seen:
+                self._rows.pop(name, None)
         for name in list(self.broken):
             if name not in seen:  # file gone (deleted or moved)
                 self._forget_broken(name)

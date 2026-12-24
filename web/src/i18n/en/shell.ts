@@ -240,7 +240,7 @@ export const shell = {
     trash: {
       title: 'Trash',
       deleteForGood: 'Delete images for good',
-      hint: 'Without a deadline, everything stays in the Trash until you restore it. With a deadline, Cloudfree Studio deletes older images for good, with no way to restore them.',
+      hint: 'Without a deadline, everything stays in the Trash until you restore it. With a deadline, Cloudfree Studio deletes older images for good, with no way to restore them, and tells you a day ahead.',
       never: 'Never (default)',
       afterDays: { one: 'After {count} day', other: 'After {count} days' },
       confirmTitle: { one: 'Empty the Trash after {count} day?', other: 'Empty the Trash after {count} days?' },

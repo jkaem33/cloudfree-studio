@@ -164,6 +164,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   const toast = useToast()
   const tr = useT()
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -284,7 +285,17 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                       />
                     )
                   return (
-                    <div key={c.id} role="listitem" className={cx('chat-item', isOn && 'is-on', menuFor === c.id && 'has-menu')}>
+                    <div
+                      key={c.id}
+                      role="listitem"
+                      className={cx('chat-item', isOn && 'is-on', menuFor === c.id && 'has-menu')}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        // the context-menu key carries no pointer position: open at the button
+                        setMenuAt(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : null)
+                        setMenuFor(c.id)
+                      }}
+                    >
                       <a
                         href={`/chat/${encodeURIComponent(c.id)}`}
                         className="chat-item__main"
@@ -300,7 +311,11 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                       </a>
                       <ChatMenu
                         open={menuFor === c.id}
-                        onToggle={(o) => setMenuFor(o ? c.id : null)}
+                        at={menuFor === c.id ? menuAt : null}
+                        onToggle={(o) => {
+                          setMenuAt(null)
+                          setMenuFor(o ? c.id : null)
+                        }}
                         title={c.title}
                         pinned={!!c.pinned}
                         onPin={async () => {
@@ -451,9 +466,11 @@ function ImageNav({
 }
 
 const MENU_H = 160
+const MENU_W = 240 // a little more than the longest label needs
 
 function ChatMenu({
   open,
+  at,
   onToggle,
   title,
   pinned,
@@ -463,6 +480,8 @@ function ChatMenu({
   onDelete,
 }: {
   open: boolean
+  /** Where the pointer asked for the menu (right click); null: at the button. */
+  at: { x: number; y: number } | null
   onToggle: (open: boolean) => void
   title: string
   pinned: boolean
@@ -479,17 +498,22 @@ function ChatMenu({
   const tr = useT()
   const menuLabel = tr('shell.sidebar.actionsFor', { title: title || tr('shell.word.newChat') })
   const { mounted, closing } = usePresence(open, 120)
-  const [place, setPlace] = useState<{ top: number; right: number; up: boolean } | null>(null)
+  const [place, setPlace] = useState<{ top: number; left?: number; right?: number; up: boolean } | null>(null)
 
   // the menu lives in the top layer: no stacking context, no scroller clips it
   useLayoutEffect(() => {
     if (!open) return
+    if (at) {
+      const up = at.y + MENU_H > window.innerHeight - 8
+      setPlace({ top: at.y, left: Math.max(8, Math.min(at.x, window.innerWidth - MENU_W - 8)), up })
+      return
+    }
     const btn = ref.current?.querySelector<HTMLElement>('.chat-item__more')
     if (!btn) return
     const r = btn.getBoundingClientRect()
     const up = r.bottom + 4 + MENU_H > window.innerHeight - 8
     setPlace({ top: up ? r.top - 4 : r.bottom + 4, right: Math.max(8, window.innerWidth - r.right), up })
-  }, [open])
+  }, [open, at])
 
   useLayoutEffect(() => {
     const el = pop.current
@@ -570,7 +594,12 @@ function ChatMenu({
           role="menu"
           aria-label={menuLabel}
           data-closing={closing || undefined}
-          style={place.up ? { bottom: window.innerHeight - place.top, right: place.right } : { top: place.top, right: place.right }}
+          style={{
+            left: place.left,
+            right: place.right,
+            ...(place.up ? { bottom: window.innerHeight - place.top } : { top: place.top }),
+            transformOrigin: place.left === undefined ? undefined : place.up ? 'bottom left' : 'top left',
+          }}
         >
           <button type="button" role="menuitem" tabIndex={-1} className="menu__item" onClick={onPin}>
             {pinned ? (

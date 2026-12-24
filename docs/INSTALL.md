@@ -136,7 +136,7 @@ git clone https://github.com/jkaem33/cloudfree-studio.git
 cd cloudfree-studio
 ```
 
-This gives you the development state. For the latest release, run `git checkout` with its tag, for example `git checkout v3.0.1`. Only an install on a release tag can update itself.
+This gives you the development state. For the latest release, run `git checkout` with its tag, for example `git checkout v3.0.2`. Only an install on a release tag can update itself.
 
 ## 4. Choose a storage location (optional)
 

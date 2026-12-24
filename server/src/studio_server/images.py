@@ -12,7 +12,8 @@ import os
 import re
 import secrets
 import shutil
-from datetime import datetime, timezone
+import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,9 @@ ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")
 MEDIA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.(png|jpg|jpeg|webp)$", re.IGNORECASE)
 MAX_STARS = 5
 # Fields only the view needs (never written to the .json)
+# Automatic emptying of the Trash is announced this long before (see expire_trash)
+TRASH_NOTICE = timedelta(days=1)
+TRASH_DEADLINES = ".auto-delete.json"
 VIEW_FIELDS = ("url", "thumb_url", "draft", "final_id", "source")
 # Sheet number as people type it: "B-0012", "b12", "B 12", "0012" or "12"
 # b\s*(?:-\s*)? instead of b\s*-?\s*: two adjacent \s* could split a run of spaces in many ways
@@ -58,6 +62,8 @@ class ImageStore:
         self._index: dict[str, dict[str, Any]] = {}
         self._mtime: int | None = None
         self._trash_cache: tuple[int, list[tuple[str, dict[str, Any]]]] | None = None
+        self._deadlines: dict[str, dict[str, str]] | None = None
+        self._deadline_lock = threading.RLock()
 
     # ---- Index ------------------------------------------------------------
     def _refresh(self) -> None:
@@ -576,17 +582,22 @@ class ImageStore:
     def purge_trash(self, days: int, now: datetime | None = None) -> int:
         """Delete images for good that have been in the Trash for longer than `days` days.
 
-        Only on explicit request (setting "Empty trash after …"). Entries without a
-        readable date stay. Returns the number of deleted images.
+        At once, so only right after the person confirmed the deadline and the number of images in
+        Settings; everything later goes through `expire_trash`. Entries without a readable date
+        stay. Returns the number of deleted images.
         """
         if days <= 0:
             return 0
         current = now or datetime.now(timezone.utc)
+        return self._delete_for_good([
+            (entry_id, meta) for entry_id, meta in self._trash_entries()
+            if (trashed := _parse_time(meta.get("trashed_at"))) is not None
+            and (current - trashed).total_seconds() >= days * 86400
+        ])
+
+    def _delete_for_good(self, entries: list[tuple[str, dict[str, Any]]]) -> int:
         removed = 0
-        for entry_id, meta in list(self._trash_entries()):
-            trashed = _parse_time(meta.get("trashed_at"))
-            if trashed is None or (current - trashed).total_seconds() < days * 86400:
-                continue
+        for entry_id, meta in entries:
             file = meta.get("trash_file") or meta.get("file")
             try:
                 (self.trash / file).unlink(missing_ok=True)
@@ -601,6 +612,87 @@ class ImageStore:
         if removed:
             self._trash_cache = None
         return removed
+
+    # Deadline with notice. `.auto-delete.json` in the Trash remembers per entry when the notice
+    # came ("noticed") and when the person chose to keep it ("kept": the deadline starts over then).
+    # A lost or damaged file only means that the notice comes again.
+    def _load_deadlines(self) -> dict[str, dict[str, str]]:
+        if self._deadlines is None:
+            data = read_json(self.trash / TRASH_DEADLINES)
+            self._deadlines = {
+                key: {k: v for k, v in part.items() if isinstance(v, str)}
+                if isinstance(data, dict) and isinstance(part := data.get(key), dict) else {}
+                for key in ("noticed", "kept")
+            }
+        return self._deadlines
+
+    def _save_deadlines(self, state: dict[str, dict[str, str]]) -> None:
+        write_json(self.trash / TRASH_DEADLINES, state)
+        self._deadlines = state
+
+    def _deadline_of(self, entry_id: str, meta: dict[str, Any], days: int) -> tuple[datetime, datetime | None] | None:
+        """(when it may go, when the notice came); None without a readable date."""
+        state = self._load_deadlines()
+        since = _parse_time(meta.get("trashed_at"))
+        if since is None:
+            return None
+        kept = _parse_time(state["kept"].get(entry_id))
+        if kept is not None and kept > since:
+            since = kept
+        noticed = _parse_time(state["noticed"].get(entry_id))
+        if noticed is not None and noticed < since:
+            noticed = None  # from an earlier stay in the Trash
+        due = since + timedelta(days=days)
+        return (max(due, noticed + TRASH_NOTICE) if noticed is not None else due), noticed
+
+    def expire_trash(self, days: int, now: datetime | None = None) -> tuple[int, int]:
+        """The deadline of the Trash: announce images a day ahead, delete only announced ones.
+
+        An image that is overdue without a notice (Studio was closed for weeks) gets the notice
+        first and a full day after it. Returns (newly announced, deleted)."""
+        if days <= 0:
+            return 0, 0
+        current = now or datetime.now(timezone.utc)
+        with self._deadline_lock:
+            entries = list(self._trash_entries())
+            state = self._load_deadlines()
+            known = {entry_id for entry_id, _ in entries}
+            new = {key: {i: at for i, at in part.items() if i in known} for key, part in state.items()}
+            gone, announced = [], 0
+            for entry_id, meta in entries:
+                deadline = self._deadline_of(entry_id, meta, days)
+                if deadline is None or deadline[0] - TRASH_NOTICE > current:
+                    new["noticed"].pop(entry_id, None)  # not due (any more): a longer deadline, or kept
+                elif deadline[1] is None:
+                    new["noticed"][entry_id] = current.isoformat()
+                    announced += 1
+                elif deadline[0] <= current:
+                    gone.append((entry_id, meta))
+            if new != state:
+                self._save_deadlines(new)  # first the notice: without it nothing is deleted later
+            return announced, self._delete_for_good(gone)
+
+    def trash_due(self, days: int | None) -> dict[str, Any] | None:
+        """Announced images: how many, and when the first of them goes. For the notice on the page."""
+        if not days:
+            return None
+        with self._deadline_lock:
+            noticed = self._load_deadlines()["noticed"]
+            if not noticed:
+                return None
+            due = [d[0] for entry_id, meta in self._trash_entries()
+                   if entry_id in noticed and (d := self._deadline_of(entry_id, meta, days)) and d[1] is not None]
+        return {"count": len(due), "at": min(due).isoformat(), "days": days} if due else None
+
+    def keep_trash(self, now: datetime | None = None) -> int:
+        """Keep the announced images: their deadline starts over. Returns their number."""
+        at = (now or datetime.now(timezone.utc)).isoformat()
+        with self._deadline_lock:
+            state = self._load_deadlines()
+            kept = dict.fromkeys(state["noticed"], at)
+            if kept:
+                self._save_deadlines({"noticed": {}, "kept": {**state["kept"], **kept}})
+            return len(kept)
 
     @property
     def trash_thumbs(self) -> Path:

@@ -2,9 +2,12 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { createPortal } from 'react-dom'
 import { CircleAlert, CircleCheck } from 'lucide-react'
 import { backupApi, type RestoreResult } from '../api/backup'
+import { api } from '../api/client'
 import { useT } from '../i18n'
+import { fullDate } from '../lib/format'
 import { onPersistProblem, persistProblem } from '../lib/persist'
-import { useStudio } from '../state/studio'
+import { errorText, useStudio } from '../state/studio'
+import { useToast } from './ui'
 import './backup.css'
 
 const pageStart = Date.now()
@@ -12,12 +15,14 @@ const pageStart = Date.now()
 /** An open modal makes the page behind it inert: a notice has to be inside the topmost one. */
 const topmost = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body
 
-function Notice({ tone, title, children, action, onAction }: {
+function Notice({ tone, title, children, action, onAction, second, onSecond }: {
   tone: 'ok' | 'warn'
   title?: string
   children: ReactNode
   action?: string
   onAction?: () => void
+  second?: string
+  onSecond?: () => void
 }) {
   const [host, setHost] = useState(topmost)
   useEffect(() => {
@@ -38,6 +43,11 @@ function Notice({ tone, title, children, action, onAction }: {
           {action}
         </button>
       )}
+      {second && (
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onSecond}>
+          {second}
+        </button>
+      )}
     </div>,
     host,
   )
@@ -45,11 +55,12 @@ function Notice({ tone, title, children, action, onAction }: {
 
 /**
  * What a person must know about their saved content: it arrived late, it was replaced by a
- * restore, a change is not saved, or how the restore at the last start went.
+ * restore, a change is not saved, how the restore at the last start went, or that the trash
+ * deadline is about to delete images for good.
  */
 export function PersistNotice() {
   const t = useT()
-  const { connection } = useStudio()
+  const { connection, status } = useStudio()
   const problem = useSyncExternalStore(onPersistProblem, persistProblem)
   const [restored, setRestored] = useState<RestoreResult | null>(null)
   const reloading = useRef(false)
@@ -102,6 +113,56 @@ export function PersistNotice() {
           )}
         </Notice>
       )}
+      {!problem && !restored && <TrashNotice due={status?.trash_due ?? null} />}
     </>
+  )
+}
+
+const TRASH_SEEN = 'studio.papierkorbHinweis.v1'
+
+/** The trash deadline deletes for good: say so a day ahead, with a way to keep the images. */
+function TrashNotice({ due }: { due: { count: number; at: string; days: number } | null }) {
+  const t = useT()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const [seen, setSeen] = useState(() => {
+    try {
+      return localStorage.getItem(TRASH_SEEN)
+    } catch {
+      return null
+    }
+  })
+  // more images or another day is news: then the notice comes back
+  const key = due ? `${due.at}|${due.count}` : ''
+  if (!due || seen === key) return null
+  return (
+    <Notice
+      tone="warn"
+      title={t('backup.notice.trashTitle', { count: due.count })}
+      action={t('backup.notice.trashKeep')}
+      onAction={async () => {
+        if (busy) return
+        setBusy(true)
+        try {
+          const { count } = await api.keepTrash()
+          toast(t('backup.notice.trashKept', { count, days: due.days }))
+        } catch (err) {
+          toast(t('backup.notice.trashKeepFailed', { error: errorText(err) }), 'error')
+        } finally {
+          setBusy(false)
+        }
+      }}
+      second={t('backup.notice.ok')}
+      onSecond={() => {
+        try {
+          localStorage.setItem(TRASH_SEEN, key)
+        } catch {
+          /* private window: hidden until the next reload */
+        }
+        setSeen(key)
+      }}
+    >
+      <p>{t('backup.notice.trashText', { date: fullDate(due.at) })}</p>
+    </Notice>
   )
 }

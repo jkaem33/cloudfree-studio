@@ -233,7 +233,7 @@ export const shell: Shape<typeof en> = {
     trash: {
       title: 'Papierkorb',
       deleteForGood: 'Bilder endgültig löschen',
-      hint: 'Ohne Frist bleibt alles im Papierkorb, bis du es wiederherstellst. Mit Frist löscht Cloudfree Studio ältere Bilder endgültig, ohne Wiederherstellen.',
+      hint: 'Ohne Frist bleibt alles im Papierkorb, bis du es wiederherstellst. Mit Frist löscht Cloudfree Studio ältere Bilder endgültig, ohne Wiederherstellen, und sagt das einen Tag vorher.',
       never: 'Nie (Standard)',
       afterDays: { one: 'Nach {count} Tag', other: 'Nach {count} Tagen' },
       confirmTitle: { one: 'Papierkorb nach {count} Tag leeren?', other: 'Papierkorb nach {count} Tagen leeren?' },

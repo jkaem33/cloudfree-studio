@@ -30,30 +30,38 @@ SNIPPET_BEFORE = 48
 TERMS_MAX = 8
 
 
-def fold(text: str) -> tuple[str, list[int]]:
-    """Folded text and, for every character, its position in the original."""
-    out: list[str] = []
-    idx: list[int] = []
-    for i, ch in enumerate(text):
+class _FoldTable(dict):
+    """Code point -> folded text, filled on first use (for `str.translate`)."""
+
+    def __missing__(self, code: int) -> str:
+        ch = chr(code)
         if ch.isspace():
-            out.append(" ")
-            idx.append(i)
-            continue
-        if ch.isascii():
-            out.append(ch.lower())
-            idx.append(i)
-            continue
-        folded = unicodedata.normalize("NFKD", ch.casefold())
-        for c in folded:
-            if unicodedata.combining(c):
-                continue
-            out.append(c)
-            idx.append(i)
-    return "".join(out), idx
+            folded = " "
+        elif ch.isascii():
+            folded = ch.lower()
+        else:
+            folded = "".join(c for c in unicodedata.normalize("NFKD", ch.casefold()) if not unicodedata.combining(c))
+        self[code] = folded
+        return folded
+
+
+_FOLD = _FoldTable()
 
 
 def fold_plain(text: str) -> str:
-    return fold(text)[0]
+    """Folded text without positions: this is what the search keeps in memory."""
+    return text.translate(_FOLD)
+
+
+def fold(text: str) -> tuple[str, list[int]]:
+    """Folded text and, for every character, its position in the original.
+
+    The positions need far more memory than the text. They are worked out only for the few
+    texts whose snippet is shown, and never kept."""
+    idx: list[int] = []
+    for i, ch in enumerate(text):
+        idx.extend([i] * len(_FOLD[ord(ch)]))
+    return fold_plain(text), idx
 
 
 def parse_terms(query: str) -> list[str]:
@@ -140,11 +148,11 @@ class _Part:
     message_id: str | None
     role: str | None
     document: dict[str, Any] | None = None
-    _folded: tuple[str, list[int]] | None = field(default=None, repr=False)
+    _folded: str | None = field(default=None, repr=False)
 
-    def folded(self) -> tuple[str, list[int]]:
+    def folded(self) -> str:
         if self._folded is None:
-            self._folded = fold(self.text)
+            self._folded = fold_plain(self.text)
         return self._folded
 
 
@@ -155,12 +163,6 @@ class _Entry:
     updated_at: str
     pinned: bool
     parts: list[_Part]
-    _title_folded: tuple[str, list[int]] | None = None
-
-    def title_folded(self) -> tuple[str, list[int]]:
-        if self._title_folded is None:
-            self._title_folded = fold(self.title)
-        return self._title_folded
 
 
 def _entry(chat: dict[str, Any]) -> _Entry:
@@ -232,54 +234,45 @@ class ChatSearch:
             return {"query": query, "terms": terms, "results": [], "total": 0, "truncated": False}
         with self._lock:
             entries = self._entries()
-        results: list[tuple[tuple[int, str], dict[str, Any]]] = []
+        found: list[tuple[tuple[int, str], _Entry, list[_Part]]] = []
         for e in entries:
-            title_f, title_idx = e.title_folded()
-            covered = {t for t in terms if t in title_f}
+            title = fold_plain(e.title)
+            covered = {t for t in terms if t in title}
+            title_score = len(covered)
             matched: list[_Part] = []
             for p in e.parts:
-                f, _ = p.folded()
-                here = [t for t in terms if t in f]
+                text = p.folded()
+                here = [t for t in terms if t in text]
                 if here:
                     matched.append(p)
                     covered.update(here)
-            if len(covered) < len(terms):
-                continue
-            hits = []
-            for p in matched[:HITS_PER_CHAT]:
-                f, idx = p.folded()
-                text, marks = snippet(p.text, spans(f, idx, terms))
-                hit: dict[str, Any] = {
-                    "message_id": p.message_id,
-                    "role": p.role,
-                    "snippet": text,
-                    "marks": marks,
-                }
-                if p.document is not None:
-                    hit["document"] = p.document
-                hits.append(hit)
-            title_marks = [[s, en] for s, en in spans(title_f, title_idx, terms)]
-            title_score = sum(1 for t in terms if t in title_f)
-            results.append(
-                (
-                    (title_score, e.updated_at),
-                    {
-                        "id": e.id,
-                        "title": display_title(e.title),
-                        "updated_at": e.updated_at,
-                        "pinned": e.pinned,
-                        "title_marks": title_marks,
-                        "hits": hits,
-                        "hit_count": len(matched),
-                    },
-                )
-            )
-        results.sort(key=lambda r: r[0], reverse=True)
-        total = len(results)
+            if len(covered) == len(terms):
+                found.append(((title_score, e.updated_at), e, matched))
+        found.sort(key=lambda r: r[0], reverse=True)
+        total = len(found)
         return {
             "query": query,
             "terms": terms,
-            "results": [r[1] for r in results[:limit]],
+            "results": [self._result(e, matched, terms) for _, e, matched in found[:limit]],
             "total": total,
             "truncated": total > limit,
+        }
+
+    @staticmethod
+    def _result(e: _Entry, matched: list[_Part], terms: list[str]) -> dict[str, Any]:
+        hits = []
+        for p in matched[:HITS_PER_CHAT]:
+            text, marks = snippet(p.text, spans(*fold(p.text), terms))
+            hit: dict[str, Any] = {"message_id": p.message_id, "role": p.role, "snippet": text, "marks": marks}
+            if p.document is not None:
+                hit["document"] = p.document
+            hits.append(hit)
+        return {
+            "id": e.id,
+            "title": display_title(e.title),
+            "updated_at": e.updated_at,
+            "pinned": e.pinned,
+            "title_marks": [[s, en] for s, en in spans(*fold(e.title), terms)],
+            "hits": hits,
+            "hit_count": len(matched),
         }

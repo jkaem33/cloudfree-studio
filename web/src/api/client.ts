@@ -264,6 +264,8 @@ export const api = {
   trash: async () => (await json<{ items: TrashItem[] }>('/api/papierkorb')).items,
   /** Back from the trash; accepts the trash entry id or the old image id. */
   restoreImage: (id: string) => json<StudioImage>(`/api/papierkorb/${encodeURIComponent(id)}/wiederherstellen`, { method: 'POST' }),
+  /** Keep the images the trash deadline has announced: it starts over for them. */
+  keepTrash: () => json<{ count: number }>('/api/papierkorb/behalten', { method: 'POST' }),
   /** Own photo (PNG, JPEG, WebP, HEIC) or a painted mask (PNG) as raw body; stored without EXIF/GPS. */
   uploadVorlage: (file: Blob, name: string, zweck: 'foto' | 'maske' = 'foto', signal?: AbortSignal) =>
     json<Vorlage>(`/api/vorlagen?${new URLSearchParams({ name, zweck })}`, {

@@ -106,6 +106,11 @@ export const backup = {
     replaced: 'Your content was restored from a backup. Reload to see it.',
     joined: 'Workflows, tools or prompts were changed in another window too. Everything is saved; an entry changed in both is there twice. Reload to see all of it.',
     failed: 'Your last change to workflows, prompts or drafts is not saved yet. Studio keeps trying.',
+    trashTitle: { one: '{count} image in the trash will soon be deleted for good', other: '{count} images in the trash will soon be deleted for good' },
+    trashText: 'Earliest: {date}. After that, nothing can be restored.',
+    trashKeep: 'Keep',
+    trashKept: { one: '{count} image stays in the trash for {days} more days', other: '{count} images stay in the trash for {days} more days' },
+    trashKeepFailed: 'Keeping failed: {error}',
     reload: 'Reload',
   },
   files: {

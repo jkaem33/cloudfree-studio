@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from studio_server import memory_usage
 from studio_server.engine import PHASE_SAMPLING, THERMAL_FACTOR, EngineProgress
+from studio_server.images import ImageStore
 from studio_server.timing import Waerme
 
 from conftest import quiet_betrieb, wait_for, mode_is
@@ -307,6 +308,78 @@ def test_trash_purge_only_when_set(make_app, settings):
         assert (settings.bilder_trash_dir / f"{new_id}.png").exists()
         client.patch("/api/einstellungen", json={"papierkorb_tage": None})
         assert client.get("/api/einstellungen").json()["papierkorb_tage"] is None
+
+
+def _files(settings):
+    return sorted(p.stem for p in settings.bilder_trash_dir.glob("*.png"))
+
+
+def test_trash_deadline_announces_first(settings):
+    """Overdue images get a full day after the notice, also when Studio was closed for weeks."""
+    settings.ensure_dirs()
+    old, new = "20261101-100000-aaaa", "20261215-100000-bbbb"
+    _trash_entry(settings, old, 40)
+    _trash_entry(settings, new, 2)
+    now = datetime.now(timezone.utc)
+
+    def store():  # as after a restart
+        return ImageStore(settings.bilder_dir, settings.bilder_trash_dir)
+
+    assert store().expire_trash(30, now) == (1, 0)
+    due = store().trash_due(30)
+    assert due["count"] == 1 and due["days"] == 30
+    assert datetime.fromisoformat(due["at"]) == now + timedelta(days=1)
+    assert store().trash_due(None) is None
+    assert store().expire_trash(30, now + timedelta(hours=23)) == (0, 0)
+    assert _files(settings) == [old, new]
+    assert store().expire_trash(30, now + timedelta(hours=25)) == (0, 1)
+    assert _files(settings) == [new] and store().trash_due(30) is None
+    # the other one is announced a day before its 30 days are over
+    assert store().expire_trash(30, now + timedelta(days=26)) == (0, 0)
+    assert store().expire_trash(30, now + timedelta(days=27, hours=1)) == (1, 0)
+
+
+def test_trash_deadline_keep_starts_over(settings):
+    settings.ensure_dirs()
+    image = "20261101-100000-aaaa"
+    _trash_entry(settings, image, 40)
+    now = datetime.now(timezone.utc)
+    images = ImageStore(settings.bilder_dir, settings.bilder_trash_dir)
+    images.expire_trash(30, now)
+    assert images.keep_trash(now) == 1 and images.keep_trash(now) == 0
+    assert images.trash_due(30) is None
+    assert images.expire_trash(30, now + timedelta(days=28)) == (0, 0)
+    assert images.expire_trash(30, now + timedelta(days=29, hours=1)) == (1, 0)
+    assert images.expire_trash(30, now + timedelta(days=30, hours=2)) == (0, 1)
+
+
+def test_trash_deadline_longer_or_damaged_state_never_deletes(settings):
+    settings.ensure_dirs()
+    image = "20261101-100000-aaaa"
+    _trash_entry(settings, image, 40)
+    now = datetime.now(timezone.utc)
+    images = ImageStore(settings.bilder_dir, settings.bilder_trash_dir)
+    images.expire_trash(30, now)
+    assert images.expire_trash(90, now + timedelta(days=2)) == (0, 0) and images.trash_due(90) is None
+    # back to 30 days: the old notice is gone, so it comes again
+    assert images.expire_trash(30, now + timedelta(days=2)) == (1, 0)
+    (settings.bilder_trash_dir / ".auto-delete.json").write_text("{broken", encoding="utf-8")
+    fresh = ImageStore(settings.bilder_dir, settings.bilder_trash_dir)
+    assert fresh.expire_trash(30, now + timedelta(days=9)) == (1, 0) and _files(settings) == [image]
+
+
+def test_trash_deadline_at_start_and_keep_route(make_app, settings):
+    settings.ensure_dirs()
+    image = "20261101-100000-aaaa"
+    with open_client(make_app()) as client:
+        client.patch("/api/einstellungen", json={"papierkorb_tage": 30})
+        assert client.get("/api/status").json()["trash_due"] is None
+    _trash_entry(settings, image, 40)
+    with open_client(make_app()) as client:
+        assert _files(settings) == [image]
+        assert client.get("/api/status").json()["trash_due"]["count"] == 1
+        assert client.post("/api/papierkorb/behalten").json() == {"count": 1}
+        assert client.get("/api/status").json()["trash_due"] is None
 
 
 # ---- Prompt helper behind the image job ------------------------------------------------

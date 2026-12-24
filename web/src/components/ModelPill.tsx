@@ -312,6 +312,8 @@ export function ModelPill({
   }, [open])
 
   const text = compact ? s.short : s.label
+  // the spoken name begins with the visible text (voice control), then says the rest
+  const more = [text !== s.label && s.label, s.sub].filter(Boolean).join(', ')
   const hint = llm ? llmHint(llm, now) : null
   // the button exists whenever Qwen sits in memory; it can only act while Qwen is idle
   const canShowUnload = llmState === 'ready' || llmState === 'generating' || llmState === 'loading'
@@ -324,7 +326,7 @@ export function ModelPill({
         className={cx('pill', `pill--${s.tone}`)}
         aria-expanded={open}
         aria-controls={popId}
-        aria-label={s.sub ? t('chat.pill.ariaSub', { label: s.label, sub: s.sub }) : t('chat.pill.aria', { label: s.label })}
+        aria-label={more ? t('chat.pill.ariaSub', { label: text, sub: more }) : t('chat.pill.aria', { label: text })}
         onClick={() => setOpen((o) => !o)}
       >
         <span className={cx('mem', `mem--${s.holder}`, `mem--${s.tone}`)} aria-hidden>

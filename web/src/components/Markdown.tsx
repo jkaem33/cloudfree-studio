@@ -215,7 +215,7 @@ function useSideScroll<T extends HTMLElement>(label: string, content = '') {
   }, [content])
   return {
     ref,
-    ...(wide ? { tabIndex: 0, role: 'region', 'aria-label': label } : {}),
+    ...(wide ? { tabIndex: 0, role: 'group', 'aria-label': label } : {}),
     onKeyDown(e: React.KeyboardEvent<T>) {
       if (!wide || e.target !== e.currentTarget || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
       e.preventDefault()

@@ -4,6 +4,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.0.2] – 2026-12-24
+
+### Added
+- **Notice before the Trash deletes images:** with a deadline set in Settings, Studio now announces a day ahead how many images it will delete for good, and "Keep" starts the deadline over. Images that became overdue while Studio was closed get this day too; before, they were gone at the next start.
+- Right click on a chat in the sidebar opens its menu.
+
+### Changed
+- **Chat search needs far less memory.** With 1,000 chats, the server used 148 MB instead of 580 MB after a search, and the first search took 0.3 s instead of 0.9 s (MacBook Air M5).
+- The chat list reads only chats that changed: 12 ms instead of 66 ms with 1,000 chats.
+
+### Fixed
+- Narrow windows: the spoken name of the model button now begins with the text it shows.
+- Screen readers: wide code blocks and tables no longer appear as landmarks of the page.
+
 ## [3.0.1] – 2026-12-24
 
 ### Fixed

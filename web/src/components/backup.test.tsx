@@ -9,6 +9,7 @@ import { Automations } from './Automations'
 import { BackupSection } from './BackupSection'
 import { BetriebRow } from './Operations'
 import { PersistNotice } from './PersistNotice'
+import { ToastProvider } from './ui'
 
 const studio = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
 vi.mock('../state/studio', () => ({
@@ -146,6 +147,24 @@ it('shows a notice inside an open dialog, where the page behind cannot be used',
   expect(dialog.querySelector('.notice')!.textContent).toContain('Disk full.')
   await act(async () => root.render(null))
   dialog.remove()
+})
+
+it('announces that the trash deadline deletes images, and keeps them on request', async () => {
+  localStorage.removeItem('studio.papierkorbHinweis.v1')
+  answers['/api/papierkorb/behalten'] = { count: 2 }
+  const due = { count: 2, at: '2030-01-02T10:00:00Z', days: 30 }
+  studio.value = { connection: 'online', status: { trash_due: due } }
+  await show(<ToastProvider><PersistNotice /></ToastProvider>)
+  expect(document.querySelector('.notice')!.textContent).toContain('2 images in the trash will soon be deleted for good')
+  await click('Keep')
+  expect(calls.at(-1)!.url).toBe('/api/papierkorb/behalten')
+  expect(document.body.textContent).toContain('2 images stay in the trash for 30 more days')
+  // OK only hides this notice: another image is news
+  await click('OK')
+  expect(document.querySelector('.notice')).toBeNull()
+  studio.value = { connection: 'online', status: { trash_due: { ...due, count: 3 } } }
+  await show(<ToastProvider><PersistNotice /></ToastProvider>)
+  expect(document.querySelector('.notice')!.textContent).toContain('3 images')
 })
 
 it('shows a damaged schedule with its content and offers only to remove it', async () => {
