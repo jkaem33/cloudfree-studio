@@ -1597,6 +1597,13 @@ class Studio:
         self.keep_awake.stop_all()
         if hasattr(self, "voices"):
             self.voices.clear()
+        # Temporary chats end with Studio, and their images with them (after a crash: at the next start)
+        images = set().union(*map(chat_image_ids, self.chats.temp.values()))
+        self.chats.temp.clear()
+        try:
+            await self.forget_chat_images(images)
+        except OSError:
+            log.exception("Images of temporary chats could not be deleted")
         detach(self.errors)
 
     # ---- Diagnostics ----------------------------------------------------------------
@@ -2393,7 +2400,8 @@ def create_app(
         path = studio.chat_images.path(image_id)
         if path is None:
             raise HTTPException(404, msg("app.chat_image_missing"))
-        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+        # A copy in the browser's cache would outlive the chat (temporary, or deleted for good)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     # ---- Dictation ------------------------------------------------------------------
     @app.post(DIKTAT_PATH)
@@ -2969,15 +2977,14 @@ def create_app(
             return JSONResponse(api_error_payload(404, msg(key), key.split(".", 1)[1]), status_code=404)
         static = settings.static_dir.resolve()
         index = static / "index.html"
-        if full_path:
-            candidate = (static / full_path).resolve()
-            if candidate.is_file() and static in candidate.parents:
-                cache = (
-                    "public, max-age=31536000, immutable"
-                    if full_path.startswith("assets/")
-                    else "no-cache"
-                )
-                return FileResponse(candidate, headers={"Cache-Control": cache})
+        built = _built_file(static, full_path)
+        if built is not None:
+            cache = (
+                "public, max-age=31536000, immutable"
+                if full_path.startswith("assets/")
+                else "no-cache"
+            )
+            return FileResponse(built, headers={"Cache-Control": cache})
         if index.is_file():
             return FileResponse(index, headers={"Cache-Control": "no-cache"})
         lang = i18n.current_lang()
@@ -2990,6 +2997,18 @@ def create_app(
         )
 
     return app
+
+
+def _built_file(static: Path, name: str) -> Path | None:
+    """The file of the interface with this name, or None.
+
+    The name is checked before any file access: any web page may open such an address, and on Windows a
+    network path in it would make the server look for the file on another computer.
+    """
+    if any(c in name for c in "\\:\0") or any(part in ("", ".", "..") for part in name.split("/")):
+        return None
+    file = (static / name).resolve()
+    return file if static in file.parents and file.is_file() else None
 
 
 def _validation_message(exc: RequestValidationError) -> str:

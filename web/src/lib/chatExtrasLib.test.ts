@@ -3,7 +3,7 @@ import { findTerms, foldWithMap, markedParts } from './chatSearch'
 import { mightHaveMath, normalizeMath } from './math'
 import { pageFromHref, remarkPageLinks, splitPages } from './pageLinks'
 import { resolveLang } from './highlight'
-import { previewDocument } from '../components/Markdown'
+import { isOutsideLink, previewDocument } from '../components/Markdown'
 import { docCut, docMeta } from '../components/ChatDocuments'
 import type { ChatDocument } from '../api/types'
 import { setLang } from '../i18n'
@@ -88,6 +88,22 @@ describe('code', () => {
     const doc = previewDocument('<script>fetch("https://x")</script><p>Hi</p>')
     expect(doc).toContain("default-src 'none'")
     expect(doc.indexOf('Content-Security-Policy')).toBeLessThan(doc.indexOf('<script>'))
+  })
+  it('links only to addresses outside Studio', () => {
+    for (const href of ['https://a.example/x', 'HTTP://a.example', 'mailto:a@example.org', '#user-content-fn-1']) expect(isOutsideLink(href)).toBe(true)
+    for (const href of ['/api/chats/1/export', 'api/x', '//a.example', '../x', '', undefined]) expect(isOutsideLink(href)).toBe(false)
+  })
+  it('leaves no element in the preview that contacts a host by itself', () => {
+    const own = (doc: string) => doc.slice(doc.indexOf('</style>') + 8)
+    const hint = own(previewDocument('<LINK rel=preconnect href="https://a.example"><link\n rel=dns-prefetch href=//b.example>'))
+    expect(hint).toBe('<x-LINK rel=preconnect href="https://a.example"><x-link\n rel=dns-prefetch href=//b.example>')
+    const frames = own(previewDocument('<meta http-equiv=refresh content="0;url=https://a.example"><iframe srcdoc="&lt;link>"></iframe><object/><base href=x>'))
+    expect(frames).not.toMatch(/<\/?(meta|iframe|object|base)/i)
+    // everything else stays as it is
+    expect(own(previewDocument('<main><linkage></linkage><b>a < b</b></main>'))).toBe('<main><linkage></linkage><b>a < b</b></main>')
+    expect(previewDocument('')).toContain('x-dns-prefetch-control')
+    expect(previewDocument('')).not.toContain('user-select')
+    expect(previewDocument('', false)).toContain('user-select:none!important')
   })
 })
 

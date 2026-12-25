@@ -73,6 +73,7 @@ i18n.register({
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Chunks that carry text, time or EXIF: dropped for "without metadata"
 METADATA_CHUNKS = {b"tEXt", b"iTXt", b"zTXt", b"eXIf", b"tIME"}
+MAX_TEXT_BYTES = 1024 * 1024  # unpacked text of one chunk; the longest prompt is far below
 
 # Retouch: the mask is dilated and blurred by this much (lab f)
 MASK_DILATE_PX = 8
@@ -81,6 +82,9 @@ MASK_BLUR_PX = 8
 # Photos as templates: largest side after reading, largest pixel count before decoding
 PHOTO_MAX_SIDE = 4096
 PHOTO_MAX_PIXELS = 100_000_000
+# What the gallery and the own photos hold. A file from a restored backup may be anything under
+# such a name; Pillow must not try its many other formats on it.
+PICTURE_FORMATS = ("PNG", "JPEG", "WEBP")
 PHOTO_FORMATS = {"PNG", "JPEG", "MPO", "WEBP", "HEIF", "HEIC"}
 
 
@@ -137,7 +141,7 @@ def clean_png_from_image(data: bytes) -> bytes:
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     try:
-        with Image.open(io.BytesIO(data)) as im:
+        with Image.open(io.BytesIO(data), formats=PICTURE_FORMATS) as im:
             im.load()
             out = ImageOps.exif_transpose(im) or im.copy()
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
@@ -176,7 +180,7 @@ def finish_details(path, tuning):
 
     if not (tuning.get("detail") or tuning.get("denoise")):
         return
-    with Image.open(path) as im:
+    with Image.open(path, formats=("PNG",)) as im:
         rgb = im.convert("RGB")
     enhanced = enhance_details(rgb, tuning.get("detail", 0), tuning.get("denoise", 0))
     enhanced.save(path, "PNG")
@@ -203,7 +207,10 @@ def read_png_text(data: bytes) -> dict[str, str]:
             _lang, _, rest = rest.partition(b"\x00")
             _tkey, _, value = rest.partition(b"\x00")
             if flag == b"\x01":
-                value = zlib.decompress(value)
+                try:
+                    value = zlib.decompressobj().decompress(value, MAX_TEXT_BYTES)
+                except zlib.error:
+                    continue
             out[key.decode("latin-1")] = value.decode("utf-8", errors="replace")
     return out
 
@@ -415,7 +422,7 @@ def normalize_mask(data: bytes) -> tuple[bytes, int, int, float]:
     from PIL import Image, UnidentifiedImageError
 
     try:
-        im = Image.open(io.BytesIO(data))
+        im = Image.open(io.BytesIO(data), formats=PICTURE_FORMATS)
         with im:
             if (im.format or "").upper() != "PNG":
                 raise BildwerkError(msg("bildwerk.mask_png"))
@@ -444,7 +451,7 @@ def fit_cover(src: Path, width: int, height: int, dest: Path) -> None:
     """Crop to the center and scale to exactly width × height (source image, RGB PNG)."""
     from PIL import Image, ImageOps
 
-    with Image.open(src) as im:
+    with Image.open(src, formats=PICTURE_FORMATS) as im:
         rgb = im.convert("RGB")
     if rgb.size != (width, height):
         rgb = ImageOps.fit(rgb, (width, height), Image.Resampling.LANCZOS, centering=(0.5, 0.5))
@@ -462,7 +469,7 @@ def reference_crop(src: Path, width: int, height: int, dest: Path) -> tuple[int,
     from PIL import Image, ImageOps
 
     size = reference_size(width, height)
-    with Image.open(src) as im:
+    with Image.open(src, formats=PICTURE_FORMATS) as im:
         rgb = im.convert("RGB")
     rgb = ImageOps.fit(rgb, size, Image.Resampling.LANCZOS, centering=(0.5, 0.35))
     rgb.info = {}
@@ -476,7 +483,7 @@ def outpaint_canvas(src: Path, width: int, height: int, prep: Path) -> None:
 
     dx, dy = width // 8, height // 8
     center = (dx, dy, width - dx, height - dy)
-    with Image.open(src) as source:
+    with Image.open(src, formats=PICTURE_FORMATS) as source:
         small = source.convert("RGB").resize((width - 2 * dx, height - 2 * dy), Image.Resampling.LANCZOS)
     original = Image.new("RGB", (width, height))
     original.paste(small, center)
@@ -490,7 +497,7 @@ def masked_canvas(src: Path, mask_png: Path, dest: Path) -> None:
     """Source image with alpha 0 where it was painted over (for retouching at strength 1.0)."""
     from PIL import Image
 
-    with Image.open(src) as im:
+    with Image.open(src, formats=PICTURE_FORMATS) as im:
         rgba = im.convert("RGBA")
     mask = _load_mask(mask_png, rgba.size)
     if mask.getbbox() is None:
@@ -509,9 +516,9 @@ def blend_back(original: Path, result: Path, mask_png: Path, dest: Path,
     """
     from PIL import Image, ImageFilter
 
-    with Image.open(original) as a:
+    with Image.open(original, formats=("PNG",)) as a:
         orig = a.convert("RGB")
-    with Image.open(result) as b:
+    with Image.open(result, formats=("PNG",)) as b:
         new = b.convert("RGB")
     if new.size != orig.size:
         raise BildwerkError(msg("bildwerk.size_changed"))
@@ -530,7 +537,7 @@ def blend_back(original: Path, result: Path, mask_png: Path, dest: Path,
 def _load_mask(path: Path, size: tuple[int, int]):
     from PIL import Image
 
-    with Image.open(path) as m:
+    with Image.open(path, formats=("PNG",)) as m:
         mask = m.convert("L")
     if mask.size != size:
         mask = mask.resize(size, Image.Resampling.BILINEAR)

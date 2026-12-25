@@ -23,10 +23,10 @@ A release is published by one thing only: pushing a version tag. `.github/workfl
 |---|---|
 | `versions` | the tag is `vX.Y.Z` and matches every version above; the changelog section and the release notes exist (`scripts/release_check.py`) |
 | `checks` | all of `ci.yml` (server on macOS, Linux and Windows, web, Mac app, real llama.cpp and stable-diffusion.cpp jobs, embeddings, installers) on the tagged commit |
-| `desktop` | all of `desktop.yml`: the Windows (`.msi`, `.exe`) and Linux (`.AppImage`, `.deb`) installers and the two archives with the source code |
+| `desktop` | all of `desktop.yml`: the Windows (`.msi`, `.exe`) and Linux (`.AppImage`, `.deb`) installers and the two archives with the source code. Built without GitHub's caches, so it takes longer than in a pull request |
 | `mac-app` | the Mac app zip: builds the interface, stages the portable server, builds with `mac-app/build.sh --release` (no machine path inside, version checked), starts the finished app once in Standard and once in Offline and watches each for 20 seconds (`scripts/app_smoke.py`). It runs on macOS 15, so the app needs macOS 15 or later. uv, Node.js and Xcode have exact versions there; raise them on purpose and check the result. |
 | `gate` | passes only if every job above **succeeded**; failed, cancelled and skipped jobs all stop the release |
-| `publish` | collects the files (it stops if an installer or a source archive is missing), writes `SHA256SUMS.txt`, creates the release as a draft, uploads, downloads everything again and checks it against the checksums, then publishes it. It never overwrites an existing release. |
+| `publish` | collects the files (it stops if an installer or a source archive is missing), writes `SHA256SUMS.txt`, creates the release as a draft, uploads, downloads everything again and checks it against the checksums, then publishes it. It never overwrites an existing release. Before the draft and again before publishing it stops if the tag no longer names the checked commit or the commit is not on `main` (`.github/scripts/check_tag.sh`). |
 
 ## When something fails
 

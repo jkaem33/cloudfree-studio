@@ -49,20 +49,33 @@ function useHighlight(code: string, lang: string | undefined, enabled: boolean):
   return enabled && state.key === key ? state.lines : null
 }
 
+/** Links of an answer: only full web and mail addresses, and marks inside the answer (footnotes). */
+export const isOutsideLink = (href?: string) => /^(https?:\/\/|mailto:|#)/i.test(href ?? '')
+
 /**
  * HTML from an answer, shown in a fully sealed frame: `sandbox` without any allowance (no
  * scripts, forms, popups, same-origin access), plus a CSP inside the document that forbids
  * every network request. Inline styles and data: images still render.
+ *
+ * The CSP does not cover connection hints: WebKit opened a connection for `<link rel="preconnect">`,
+ * and a host name can carry text out. So elements that load, refer or open a frame by themselves
+ * become unknown elements, and links are not looked up before a click.
+ *
+ * `mayCopy`: where copying is not allowed, nothing in the frame can be selected, because the page's
+ * own script against copying does not run in here. The layer comes first, so no style of the answer undoes it.
  */
-export function previewDocument(code: string): string {
+export function previewDocument(code: string, mayCopy = true): string {
+  const inert = code.replace(/<(?=\/?(?:link|meta|base|i?frame|frameset|object|embed|portal|fencedframe)(?![a-z0-9-]))(\/?)/gi, '<$1x-')
   const csp =
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'"
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><style>html{font-family:-apple-system,system-ui,sans-serif;font-size:14px}body{margin:12px}</style>${code}`
+  const lock = mayCopy ? '' : '@layer lock{*{-webkit-user-select:none!important;user-select:none!important}}'
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>${lock}html{font-family:-apple-system,system-ui,sans-serif;font-size:14px}body{margin:12px}</style>${inert}`
 }
 
 function HtmlPreview({ code }: { code: string }) {
   const t = useT()
-  const srcDoc = useMemo(() => previewDocument(code), [code])
+  const mayCopy = useCopyAllowed()
+  const srcDoc = useMemo(() => previewDocument(code, mayCopy), [code, mayCopy])
   return (
     <div className="md-code__preview">
       <iframe
@@ -326,6 +339,8 @@ function makeComponents(opts: {
           </button>
         )
       }
+      // a relative link would lead to a path of Studio itself, such as an export
+      if (!isOutsideLink(href)) return <>{children}</>
       return (
         <a href={href} target="_blank" rel="noopener noreferrer">
           {children}

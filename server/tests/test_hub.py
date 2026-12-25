@@ -138,8 +138,37 @@ def test_mlx_bundles_and_rejected_code(client, settings, monkeypatch):
         assert entry.backend == "mlx" and entry.platforms == ("macos-arm64",)
         assert entry.files[0].sha256 == sha256(json.dumps(config).encode()).hexdigest()
         assert all(not f.path.endswith(".py") for f in entry.files)
+        for size in ({"num_hidden_layers": 10**9}, {"text_config": {"num_hidden_layers": 10**9}}):
+            config.update(size)
+            assert not client.post(path + "search", json=query).json()["files"]
+            config.pop(next(iter(size)))
+        assert client.post(path + "search", json=query).json()["files"]
         config["model_file"] = "custom.py"
         assert not client.post(path + "search", json=query).json()["files"]
+
+
+def test_a_config_nested_without_end_is_refused(client, monkeypatch):
+    raw = b"[" * 200_000
+    info = {"sha": "a" * 40, "cardData": {"license": "mit"}, "siblings": [
+        {"rfilename": "config.json", "size": len(raw)}, {"rfilename": "tokenizer.json", "size": 2},
+        {"rfilename": "model.safetensors", "size": 100, "lfs": {"sha256": "b" * 64}}]}
+    monkeypatch.setattr(hub, "fetch", lambda path, raw=False, _raw=raw, **_: _raw if raw else info)
+    assert hub.mlx_bundle("test/model", info, "mit", "mlx") is None
+
+
+def test_a_prepared_page_cannot_cause_thousands_of_requests(monkeypatch):
+    asked = []
+
+    def fetch(path, raw=False, **_):
+        asked.append(path)
+        return b"wrong size"
+
+    monkeypatch.setattr(hub, "fetch", fetch)
+    info = {"sha": "a" * 40, "siblings": [
+        {"rfilename": f"m{i}-{name}", "size": 20, **({} if name == "tokens.txt" else {"lfs": {"sha256": "b" * 64}})}
+        for i in range(300) for name in ("encoder.onnx", "decoder.onnx", "tokens.txt")]}
+    assert hub.whisper_packs("demo/sherpa-onnx-whisper-x", info, "mit") == []
+    assert len(asked) == 50
 
 
 def test_image_variants_use_only_the_matched_profile(client, monkeypatch, settings):

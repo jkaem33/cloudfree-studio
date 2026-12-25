@@ -6,12 +6,15 @@ import asyncio
 import inspect
 import json
 import logging
+import re
 import secrets
 import shutil
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
+
+from pydantic import BaseModel, Field, ValidationError
 
 from . import enterprise, i18n, image_tools
 from .engine import (
@@ -47,7 +50,7 @@ if TYPE_CHECKING:
     from .diagnostics import Metrics
     from .templates import FigurenStore, VorlagenStore
 from .llm import LLMService
-from .storage import now_iso, write_json
+from .storage import now_iso, replace, write_json
 from .timing import Timing, Waerme
 from .workbench import Holder, Workbench
 
@@ -215,6 +218,98 @@ def _blocking(status: Any, job: dict[str, Any]) -> str | None:
     return status.blocking(preset)
 
 
+class _Native(BaseModel, extra="allow"):
+    name: str
+
+
+class _Stored(BaseModel, extra="allow", strict=True, allow_inf_nan=False):
+    """What the queue relies on in a row of jobs.json, which can come from a restored backup.
+
+    `id` becomes part of a folder name and `model` an argument of the engine."""
+
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    state: Literal["wartet", "laedt_modell", "druckt", "fertig", "fehler", "abgebrochen"]
+    sheet: str
+    prompt: str
+    preset: str
+    width: int
+    height: int
+    seed: int
+    created_at: str | None = None
+    finished_at: str | None = None
+    art: str | None = None
+    run_preset: str | None = None
+    model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
+    engine: str | None = None
+    spaeter: str | None = None
+    note: str | None = None
+    hold: str | None = None
+    hold_kind: str | None = None
+    error: str | None = None
+    error_detail: str | None = None
+    source_image_id: str | None = None
+    parent_id: str | None = None
+    mask_id: str | None = None
+    group: str | None = None
+    image_id: str | None = None
+    chat_id: str | None = None
+    storyboard_id: str | None = None
+    shot_id: str | None = None
+    projekt_id: str | None = None
+    nachtschicht_id: str | None = None
+    prompt_raw: str | None = None
+    expected_seconds: float | None = None
+    progress: float | None = None
+    steps: int | None = None
+    strength: float | None = None
+    upscale: int | None = None
+    order: float | None = None
+    native: _Native | None = None
+    native_meta: dict[str, Any] | None = None
+    tuning: dict[str, Any] | None = None
+    vorlage: dict[str, Any] | None = None
+    references: list[dict[str, Any]] | None = None
+
+
+def _usable(row: Any) -> bool:
+    try:
+        _Stored.model_validate(row)
+    except (ValidationError, RecursionError):
+        return False
+    return True
+
+
+# Error texts that quote a program or an exception: catalog key -> placeholder of the quote
+QUOTING_ERRORS = {
+    "engine.error_code_detail": "detail",
+    "engine.model_files_missing": "files",
+    "jobs.unexpected": "error",
+    "jobs.unload_failed": "error",
+    "jobs.save_failed": "error",
+}
+
+
+def _without_quote(text: str) -> str:
+    """The error without the words of the engine, which can repeat the prompt.
+
+    Recognized by the text, so it also works for jobs that an older version stored."""
+    for key, name in QUOTING_ERRORS.items():
+        for template in i18n.all_langs(key):
+            pattern = re.escape(template).replace(re.escape("{" + name + "}"), "(?P<quote>.*)")
+            found = re.fullmatch(re.sub(r"\\{\w+\\}", ".*?", pattern), text, re.DOTALL)
+            if found:
+                return text[:found.start("quote")] + "…" + text[found.end("quote"):]
+    return text
+
+
+def _split_error(job: dict[str, Any]) -> None:
+    """Leave only Studio's own words in `error`: the diagnostics, chats and lists read it.
+
+    The whole text stays in `error_detail` for the job's own card (`JobManager.view`)."""
+    if job.get("error") and (short := _without_quote(job["error"])) != job["error"]:
+        job.update(error=short, error_detail=job["error"])
+
+
 def _to_turbo(job: dict[str, Any]) -> bool:
     """Rewrite a stored order for the former second quality level ("final": Qwen Image 2.1
     with 40 steps) so that it runs with Turbo. False if there is nothing to do."""
@@ -319,6 +414,8 @@ class JobManager:
         self.worker_heartbeat: float | None = None
 
         self.jobs: dict[str, dict[str, Any]] = {}
+        # jobs.json is there but could not be read: the first save moves it aside
+        self._unread = False
         self.next_sheet = 1
         self.engine_status = EngineStatus(ready=False, detail=msg("engine.checking"))
         self._started: dict[str, float] = {}  # job_id -> clock() when the engine started
@@ -331,32 +428,43 @@ class JobManager:
     def _read_jobs_file(self) -> dict[str, Any]:
         """Read jobs.json. If it is broken, a backup copy is left behind."""
         try:
-            text = self.jobs_file.read_text(encoding="utf-8")
+            data = self.jobs_file.read_bytes()
         except FileNotFoundError:
             return {}
         except OSError as exc:
-            log.error("jobs.json is not readable: %s", exc)
-            return {}
+            # Its jobs may only be out of reach for now: nothing new starts by itself, and the file stays
+            log.error("jobs.json is not readable, the queue is paused: %s", exc)
+            self._unread = True
+            return {"pausiert": True}
         try:
-            raw = json.loads(text)
-            if not isinstance(raw, dict):
-                raise ValueError("not an object")
-            return raw
-        except ValueError as exc:
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            backup = self.jobs_file.with_name(f"{self.jobs_file.name}.defekt-{stamp}")
-            try:
-                shutil.copy2(self.jobs_file, backup)
-                log.error("jobs.json is damaged (%s). Copy: %s", exc, backup)
-            except OSError as copy_exc:
-                log.error("jobs.json is damaged (%s), copy failed: %s", exc, copy_exc)
+            raw = json.loads(data.decode("utf-8"))
+            if not isinstance(raw, dict) or not isinstance(raw.get("jobs", []), list):
+                raise ValueError("not a list of jobs")
+        except (ValueError, RecursionError) as exc:
+            self._keep_copy(type(exc).__name__)
             return {}
+        rows = raw.get("jobs", [])
+        raw["jobs"] = [row for row in rows if _usable(row)]
+        if len(raw["jobs"]) < len(rows):
+            self._keep_copy(f"{len(rows) - len(raw['jobs'])} unusable jobs")
+        return raw
+
+    def _aside(self) -> Path:
+        return self.jobs_file.with_name(f"{self.jobs_file.name}.defekt-{datetime.now():%Y%m%d-%H%M%S}")
+
+    def _keep_copy(self, reason: str) -> None:
+        backup = self._aside()
+        try:
+            shutil.copy2(self.jobs_file, backup)
+            log.error("jobs.json is damaged (%s). Copy: %s", reason, backup)
+        except OSError as exc:
+            log.error("jobs.json is damaged (%s), copy failed: %s", reason, exc)
 
     def _load(self) -> None:
         raw = self._read_jobs_file()
         try:
             self.next_sheet = max(1, int(raw.get("next_sheet", 1) or 1))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             self.next_sheet = 1
         # Sheet numbers are never reused: existing images count too
         # (in case jobs.json is missing or broken).
@@ -368,8 +476,7 @@ class JobManager:
         requeued = False
         self.user_paused = raw.get("pausiert") is True
         for job in raw.get("jobs", []):
-            if not isinstance(job, dict) or "id" not in job:
-                continue
+            _split_error(job)  # an older version stored the whole text here
             if job.get("state") in ACTIVE_STATES:
                 # The server stopped during the job: queue it again
                 job.update(state=WAITING, started_at=None, progress=0.0, step_estimate=0,
@@ -415,6 +522,13 @@ class JobManager:
         drop = {j["id"] for j in terminal[:-KEEP_TERMINAL]} if len(terminal) > KEEP_TERMINAL else set()
         for jid in drop:
             self.jobs.pop(jid, None)
+        if self._unread:
+            # Renaming needs no right to read it. If even that fails, nothing is written over it.
+            try:
+                replace(self.jobs_file, self._aside())
+            except FileNotFoundError:
+                pass
+            self._unread = False
         write_json(
             self.jobs_file,
             {"next_sheet": self.next_sheet, "pausiert": self.user_paused,
@@ -425,6 +539,9 @@ class JobManager:
     def view(self, job: dict[str, Any]) -> dict[str, Any]:
         """Job for the API and events, with phase, step and remaining time."""
         out = dict(job)
+        detail = out.pop("error_detail", None)
+        if out.get("error") and detail:
+            out["error"] = detail  # the person's own view of the job shows what the engine said
         out["engine_label"] = self.engine.label if job.get("engine") == self.engine.id else None
         out.setdefault("art", "text")
         source = self.images.get(job["source_image_id"]) if job.get("source_image_id") else None
@@ -521,6 +638,7 @@ class JobManager:
 
     # ---- Events -----------------------------------------------------------
     def _publish(self, job: dict[str, Any], save: bool = True) -> None:
+        _split_error(job)  # every failure comes through here before anything stores or reads it
         if save and self.watchers and any(job.get(k) for k in ORIGIN_KEYS):
             # Chat card and storyboard remember the state of their jobs
             for watch in list(self.watchers):

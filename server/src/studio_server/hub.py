@@ -125,7 +125,7 @@ def fetch(path, *, raw=False, **params):
         raise HTTPException(502, i18n.msg("hub.moved" if 300 <= status < 400 else "hub.no_answer")) from None
     except (httpx.HTTPError, OSError):
         raise HTTPException(502, i18n.msg("hub.offline")) from None
-    except ValueError:  # too large or not JSON
+    except (ValueError, RecursionError):  # too large, not JSON or nested without end
         raise HTTPException(502, i18n.msg("hub.no_answer")) from None
 
 
@@ -664,9 +664,8 @@ def whisper_packs(repo, info, license_id):
         return []
     names = {i["rfilename"]: i for i in info.get("siblings", []) if isinstance(i, dict) and "rfilename" in i}
     packs = []
-    for name in names:
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}-decoder(\.int8)?\.onnx", name):
-            continue
+    decoders = [n for n in names if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}-decoder(\.int8)?\.onnx", n)]
+    for name in decoders[:50]:  # as in audio_packages: each one can cost a request more
         token = name.rsplit("-decoder.", 1)[0] + "-tokens.txt"
         try:
             parts = []
@@ -723,6 +722,16 @@ class Bundle(BaseModel):
         }, base.hosts)
 
 
+LAYERS = 1000  # the largest models have about 100
+
+
+def too_many_layers(config):
+    """MLX builds every layer the file names before it looks at the weights, and that in the server."""
+    parts = [config, config.get("text_config"), config.get("vision_config")]
+    return any(isinstance(part, dict) and isinstance(part.get(key), (int, float)) and part[key] > LAYERS
+               for part in parts for key in ("num_hidden_layers", "num_layers", "n_layers", "n_layer", "depth"))
+
+
 def mlx_bundle(repo, info, license_id, fmt):
     revision = info.get("sha", "")
     if not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{40}", revision):
@@ -771,9 +780,9 @@ def mlx_bundle(repo, info, license_id, fmt):
             if name in ("config.json", "tokenizer_config.json", "model.safetensors.index.json"):
                 try:
                     config = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):
                     return None
-                if not isinstance(config, dict) or any(k in config for k in ("auto_map", "model_file")):
+                if not isinstance(config, dict) or too_many_layers(config) or any(k in config for k in ("auto_map", "model_file")):
                     return None
                 if name == "config.json":
                     architecture = "Whisper" if whisper else config.get("model_type")

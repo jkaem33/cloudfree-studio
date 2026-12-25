@@ -2,9 +2,11 @@
 
 import json
 import os
+import sys
 
 import pytest
 
+from studio_server import engine as engine_module
 from studio_server.engine import (
     CUSTOM_MODELS,
     REQUIRED_MODELS,
@@ -254,3 +256,66 @@ def test_private_prompt_file_keeps_exact_bytes(tmp_path):
     text = "Zeile eins\nZeile zwei – Größe\n"
     path = _private_file(tmp_path / "prompt.txt", text)
     assert path.read_bytes() == text.encode("utf-8")
+
+
+# ---- the folder of Draw Things outside the work folder ------------------------------------------
+NAMES = [f"{i:08X}-1D2B-4C1E-9B7E-2A1B3C4D5E6F" for i in range(4)]
+
+
+@pytest.fixture
+def side(tmp_path, monkeypatch):
+    """A stand-in for the temporary folder of the user, and who has which file open."""
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    users = {}
+    monkeypatch.setattr(engine_module, "_opened_by", lambda files: {
+        pid for f in files for pid in users.get(f.parent.name, ())})
+    engine = Engine(binary=tmp_path / "cli", models_dir=tmp_path, work_dir=tmp_path / "work", cli_temp_dir=temp,
+                    side_effect_dir=tmp_path / "se")
+    engine.work_dir.mkdir()
+
+    def folder(name, *pids, file="config.sqlite3"):
+        (temp / name).mkdir()
+        (temp / name / file).write_bytes(b"x")
+        users[name] = pids
+
+    return engine, temp, users, folder
+
+
+@pytest.mark.anyio
+async def test_the_next_start_removes_the_folder_of_a_killed_run(side):
+    engine, temp, users, folder = side
+    folder(NAMES[0], 7)           # there before, of another program
+    state = engine._before_run()
+    folder(NAMES[1], 8)           # the person's own draw-things-cli, started meanwhile
+    folder(NAMES[2], 42)          # ours
+    folder(NAMES[3])              # nobody says whose
+    await engine._watch_side_files(42, state)
+    users.clear()                 # the server and every program were killed
+    engine.clean_work_dir()
+    assert sorted(p.name for p in temp.iterdir()) == [NAMES[0], NAMES[1], NAMES[3]]
+    assert not engine.side_files.exists()
+
+
+def test_a_noted_folder_stays_if_it_is_in_use_or_holds_more(side):
+    engine, temp, users, folder = side
+    folder(NAMES[0], 9)
+    folder(NAMES[1])
+    (temp / NAMES[1] / "picture.png").write_bytes(b"x")
+    folder("notes")
+    for names in ([NAMES[0]], [NAMES[1]], ["notes"], ["../temp/notes"], "x", [1]):
+        engine.side_files.write_text(json.dumps(names))
+        engine.clean_work_dir()
+    engine.side_files.write_text("{")
+    engine.clean_work_dir()
+    assert len(list(temp.iterdir())) == 3
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Draw Things and lsof of macOS")
+def test_lsof_names_the_program_that_has_the_file_open(tmp_path):
+    file = tmp_path / "config.sqlite3"
+    file.write_bytes(b"x")
+    assert engine_module._opened_by([file]) == set()
+    with file.open("rb"):
+        assert engine_module._opened_by([file]) == {os.getpid()}
+    assert engine_module._opened_by([tmp_path / "gone"]) is None

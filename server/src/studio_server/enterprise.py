@@ -17,7 +17,7 @@ import sys
 import time
 import threading
 
-from . import i18n, platform_support
+from . import guard_mac, i18n, platform_support
 
 i18n.register({
     "enterprise.changed": {
@@ -333,6 +333,7 @@ def check_sandbox():
         with socket.socket(family, socket.SOCK_DGRAM) as probe:
             if probe.connect_ex((address, 443)) != errno.EPERM:
                 raise RuntimeError("Enterprise network sandbox missing")
+    guard_mac.check_sandbox(())
 
 
 def initialize():
@@ -344,6 +345,8 @@ def initialize():
     os.umask(0o077)
     home = Path(os.environ["STUDIO_HOME"])
     token = os.environ.pop("STUDIO_ENTERPRISE_KEY", "")
+    if token == "stdin":  # the Mac app: the list of processes would go on showing a key from the environment
+        token = sys.stdin.readline(65).strip()
     if len(token) != 64 or not token.isalnum() or not token.isascii():
         raise RuntimeError("Use the managed launcher")
     if downloads():
@@ -375,8 +378,15 @@ def initialize():
           policy=hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16] if cfg else None)
 
 
-def proof():
-    return hashlib.sha256(_session.encode()).hexdigest() if _session else ""
+def proof(nonce):
+    """Shows the app that this server holds the key: HMAC-SHA-256 of 32 fresh random bytes of the app (as hex).
+
+    None without a session or for anything else. Every program on the computer may ask, so the answer must say
+    nothing about the key and be useless for the next question.
+    """
+    if not _session or not re.fullmatch(r"[0-9a-f]{64}", nonce):
+        return None
+    return hmac.new(_session.encode(), nonce.encode(), hashlib.sha256).hexdigest()
 
 
 def require_online():

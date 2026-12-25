@@ -33,7 +33,7 @@ if [ -f "$REPO/web/package.json" ]; then
   fi
   if [ ! -d "$REPO/web/node_modules" ]; then
     echo "Installing interface dependencies …"
-    (cd "$REPO/web" && npm install --no-fund --no-audit)
+    (cd "$REPO/web" && npm ci --no-fund --no-audit)
   fi
   INDEX="$REPO/server/static/index.html"
   NEEDS_BUILD=0

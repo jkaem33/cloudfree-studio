@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -377,7 +378,10 @@ async def test_failure_exit_code_marks_job_failed(settings, fake_llm, fake_engin
     job = new_job(mgr)
     await mgr.process(job)
     assert job["state"] == "fehler"
-    assert job["error"] == "Die Bild-Engine meldet einen Fehler (Code 1): Something went wrong in the sampler"
+    # The person sees what the engine said; everything else reads only Studio's own words
+    assert mgr.view(job)["error"] == "Die Bild-Engine meldet einen Fehler (Code 1): Something went wrong in the sampler"
+    assert "error_detail" not in mgr.view(job)
+    assert job["error"] == "Die Bild-Engine meldet einen Fehler (Code 1): …"
     assert list(settings.arbeit_dir.iterdir()) == []
     assert mgr.workbench.state == "frei"
 
@@ -400,7 +404,7 @@ async def test_engine_failures_have_german_messages(settings, fake_llm, fake_eng
     job = new_job(mgr)
     await mgr.process(job)
     assert job["state"] == "fehler"
-    assert expected in job["error"]
+    assert expected in mgr.view(job)["error"]
     assert mgr.images.count() == 0
     assert list(settings.arbeit_dir.iterdir()) == []
     assert not settings.timing_file.exists()
@@ -620,3 +624,63 @@ async def test_image_job_waits_for_running_chat(settings, fake_llm, fake_engine,
     await task
     assert job["state"] == "fertig"
     assert log == ["llm.load", "llm.unload", "engine.run"]
+
+
+# ---- jobs.json from elsewhere (a restored backup) ----------------------------------------
+@pytest.mark.parametrize("change", [
+    {"id": ["x"]}, {"id": "../../x"}, {"created_at": 5}, {"state": None}, {"state": "x"}, {"preset": None}, {"preset": []},
+    {"art": {}}, {"references": [1]}, {"expected_seconds": float("inf")}, {"model": "../fremd.ckpt"}, {"model": "--help"},
+    {"native": {}}, {"tuning": 3}, {"error": 7},
+])
+async def test_a_damaged_stored_job_goes_alone_and_leaves_a_copy(settings, fake_llm, fake_engine, change):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    good, bad = new_job(mgr), new_job(mgr)
+    raw = json.loads(settings.jobs_file.read_text())
+    raw["jobs"][1].update(change)
+    settings.jobs_file.write_text(json.dumps(raw))
+    again, *_ = make_manager(settings, fake_llm, fake_engine)
+    assert list(again.jobs) == [good["id"]]
+    assert [job["id"] for job in again.list()] == [good["id"]] and again.queue_status()["waiting"] == 1
+    copy, = settings.jobs_file.parent.glob("jobs.json.defekt-*")
+    assert bad["sheet"] in copy.read_text()
+
+
+@pytest.mark.parametrize("text", ['{"jobs": 5}', '{"jobs": [' + "[" * 100_000, "[]", b"\xff\xfe"])
+async def test_a_damaged_jobs_file_never_stops_the_start(settings, fake_llm, fake_engine, text):
+    settings.ensure_dirs()
+    settings.jobs_file.write_bytes(text if isinstance(text, bytes) else text.encode())
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    assert mgr.list() == [] and len(list(settings.jobs_file.parent.glob("jobs.json.defekt-*"))) == 1
+
+
+async def test_an_unreadable_jobs_file_is_kept_and_pauses_the_queue(settings, fake_llm, fake_engine, monkeypatch):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    old = new_job(mgr)
+    before = settings.jobs_file.read_bytes()
+    read = Path.read_bytes
+
+    def refuse(path):
+        if path == settings.jobs_file:
+            raise PermissionError(13, "no")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    assert mgr.user_paused and mgr.list() == []
+    monkeypatch.undo()
+    assert settings.jobs_file.read_bytes() == before  # nothing written yet: the next start finds everything
+    new = new_job(mgr)
+    aside, = settings.jobs_file.parent.glob("jobs.json.defekt-*")
+    assert aside.read_bytes() == before and old["id"] in aside.read_text()
+    assert [job["id"] for job in json.loads(settings.jobs_file.read_text())["jobs"]] == [new["id"]]
+
+
+async def test_an_old_stored_error_loses_the_words_of_the_engine(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    whole = "The image engine reports an error (code 1): cannot tokenize MARKER-4711\nMARKER-4711"
+    new_job(mgr).update(state="fehler", error=whole)
+    mgr._save()
+    again, *_ = make_manager(settings, fake_llm, fake_engine)
+    job, = again.jobs.values()
+    assert job["error"] == "The image engine reports an error (code 1): …"
+    assert again.view(job)["error"] == whole

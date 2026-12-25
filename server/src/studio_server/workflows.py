@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from . import i18n, local_api, onnx_vision, platform_support, schedules
+from . import engine, i18n, local_api, onnx_vision, platform_support, schedules
 from .security import PATH_BODY_LIMITS
 
 VISION = "/api/workspace/vision/"
@@ -57,6 +57,7 @@ def vision(data, action, manager=None, cancel=None):
         result = subprocess.run(
             [*command, action],
             input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90, check=True,
+            env=engine.reduced_env(),
         )
     except subprocess.CalledProcessError as exc:
         key = "workspace.subject" if action != "ocr" and exc.returncode == 2 else "workspace.vision"

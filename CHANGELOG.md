@@ -4,6 +4,45 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.3.1] – 2026-12-25
+
+A security release. A full audit of the code found 15 defects and 11 open questions. The first four entries are the most serious ones.
+
+### Security
+- **Backup (Windows):** a crafted backup could write files outside Studio's folder while it was being restored. Studio now refuses a backup whose list points to another drive.
+- **HTML preview:** an answer could make the sealed preview connect to a computer that the answer names. Elements that load or refer to something by themselves are now inert, and links are not looked up before a click.
+- **Offline and Enterprise on a Mac:** another program on the same Mac could get hold of the session key after the server had ended. Every server start now has a new key and a new page, and the app sends the key only to a server that signs a fresh random value with it. The app for Windows and Linux asks for the same proof.
+- **Offline and Enterprise on a Mac:** a program inside the lock could have macOS start another program outside it. The lock now denies this, together with name resolution, Apple events, new background jobs, and writing to start items, the app itself and Studio's list of approved engines. Studio tries these rules at every start and does not run without them.
+- **Chat:** after a picture, a document or a passage of your knowledge, the model can only suggest images and you confirm each one. This now also holds with an earlier answer brought back and after a change of the model.
+- **Temporary and deleted chats:** backups no longer contain their pictures, the pictures of a temporary chat are deleted when you quit Studio, and the browser keeps no copies of chat pictures. Deleting a chat for good also removes copies of its damaged file.
+- **Exports:** a message with special characters can no longer make its export grow without end, and many open brackets no longer take minutes.
+- **Windows:** a web page can no longer make Studio look for a file on another computer.
+- **Enterprise:** copying, dragging and the context menu are off in the HTML preview too. macOS keeps no picture of the windows for restoring them.
+- **Diagnostics** no longer contain text from the image engine. The job itself still shows it.
+- **Links** open the browser only after a click on them. In Offline and Enterprise the app for Windows and Linux always uses the server that came with it.
+- **Shared folders** from a restored backup must follow the same rules as newly added ones.
+- **Files:** clips that grow beyond the size limit at their end, and Word or Excel files with extreme nesting, are refused.
+- **Updates and installation:** they always take the release tag, `start.sh` installs exactly the locked packages, and two update requests start only one update.
+- **Releases** are built without caches, and each check compares the locked packages with the published advisories.
+- **Engines:** Studio checks llama.cpp and stable-diffusion.cpp before every start and refuses an engine that was changed after the install.
+- **Models from the search:** Stop now also works when the chat template of such a model never ends. Voice archives cannot unpack more than the allowed size.
+- **Pictures (Windows and Linux):** the picture tools no longer pass PostScript files to other programs.
+- **Enterprise:** styles and clips start only with approved image models. Leaving Enterprise after a crash and restoring a backup over a damaged workspace need an administrator, as everywhere else. A backup with unfinished changes is refused on Windows.
+- **Linux:** in Offline and Enterprise, the start files of your account are read-only for Studio. On Windows, crash reports of the server and the models are off in these modes.
+
+### Changed
+- **Show Logs** says where the logs are in Offline on a Mac, instead of opening the Finder.
+
+### Fixed
+- A damaged entry in the image queue no longer keeps Studio from starting. The other jobs stay, and a copy is kept. If the file cannot be read at all, Studio keeps it and starts with the queue paused.
+- A damaged projects file is set aside instead of being replaced.
+- One file that cannot be indexed no longer holds up the rest of your knowledge folders.
+- Damaged picture details no longer break the gallery.
+- A schedule that you paused or removed no longer runs once more, and the night shift waits after a restore.
+- A very large JSON schema in a request to the local API can no longer hold up Studio, and refused requests no longer flood the security log.
+- After a crash, Studio removes the leftover settings file of the image engine from the temporary folder at the next start.
+- Linux: a mounted folder with an unusual name no longer keeps Studio from recognizing the workspace.
+
 ## [3.3.0] – 2026-12-25
 
 ### Added
@@ -267,6 +306,7 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
 [Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...HEAD
+[3.3.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.1...v3.2.0
 [3.0.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.0...v3.0.1

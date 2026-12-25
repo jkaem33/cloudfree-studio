@@ -143,7 +143,9 @@ def dictate(tmp_path):
 
     def make(mode: str = "") -> SubprocessWhisper:
         env = {"PYTHONPATH": os.pathsep.join([str(tmp_path / "fake"), str(source)]), "FAKE_WHISPER": mode}
-        made.append(SubprocessWhisper(whisper(tmp_path / "models"), env=env))
+        folder = whisper(tmp_path / "models")
+        # Without -I, which ignores PYTHONPATH and with it the stand-in for sherpa-onnx
+        made.append(SubprocessWhisper(folder, [sys.executable, "-m", "studio_server.dictation_worker", str(folder)], env))
         return made[-1]
 
     yield make

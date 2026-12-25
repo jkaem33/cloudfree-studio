@@ -23,6 +23,8 @@
 $ErrorActionPreference = 'Stop'
 $RepoSlug = 'jkaem33/cloudfree-studio'
 $SetupArgs = @($args)
+# Exactly vX.Y.Z, the same rule as setup.ps1 -Update and the app's update check.
+$ReleaseTagPattern = '^v[0-9]+\.[0-9]+\.[0-9]+\z'
 
 function Invoke-Git([string[]]$GitArgs, [switch]$Capture) {
     # Windows PowerShell 5.1 turns every stderr line of a native program into a terminating error while
@@ -74,12 +76,14 @@ if (-not $Ref) {
         $Ref = (Invoke-RestMethod "https://api.github.com/repos/$RepoSlug/releases/latest" -Headers @{ 'User-Agent' = 'cloudfree-install' }).tag_name
     } catch { $Ref = $null }
     if (-not $Ref) { Stop-Install 'Could not find the latest release on GitHub (offline?). Set $env:CLOUDFREE_REF = ''main'' to use the main branch.' }
-    # Only a release tag vX.Y.Z (the same rule as setup.ps1 -Update and the app's update check).
-    if ($Ref -notmatch '^v\d+\.\d+\.\d+$') { Stop-Install "GitHub answered with an unexpected release tag: $Ref" }
+    if ($Ref -notmatch $ReleaseTagPattern) { Stop-Install "GitHub answered with an unexpected release tag: $Ref" }
 }
 Write-Host "Cloudfree Studio $Ref -> $Target"
 
-# 3. get it
+# 3. get it. A release is always named as refs/tags/..., because a branch may have the same name.
+$IsRelease = $Ref -match $ReleaseTagPattern
+$Source = $Ref
+if ($IsRelease) { $Source = "refs/tags/$Ref" }
 New-Item -ItemType Directory -Force -Path $StudioHome | Out-Null
 $git = Get-Command git -ErrorAction SilentlyContinue
 if ((Test-Path (Join-Path $Target '.git')) -and $git) {
@@ -87,7 +91,7 @@ if ((Test-Path (Join-Path $Target '.git')) -and $git) {
     if ($st.Code -ne 0) { Stop-Install "git status failed in $Target." }
     if (($st.Output -join '').Trim()) { Stop-Install "$Target has local changes; commit or stash them first." }
     if ((Invoke-Git @('-C', $Target, 'fetch', '--quiet', '--tags', 'origin')) -ne 0) { Stop-Install 'git fetch failed.' }
-    if ((Invoke-Git @('-C', $Target, 'checkout', '--quiet', $Ref)) -ne 0) { Stop-Install "git checkout $Ref failed." }
+    if ((Invoke-Git @('-C', $Target, 'checkout', '--quiet', $Source)) -ne 0) { Stop-Install "git checkout $Ref failed." }
     if (-not $Ref.StartsWith('v')) {
         if ((Invoke-Git @('-C', $Target, 'pull', '--quiet', '--ff-only', 'origin', $Ref)) -ne 0) { Stop-Install 'git pull failed.' }
     }
@@ -97,13 +101,23 @@ if ((Test-Path (Join-Path $Target '.git')) -and $git) {
 } elseif ($git) {
     $url = $env:CLOUDFREE_REPO_URL
     if (-not $url) { $url = "https://github.com/$RepoSlug.git" }
-    if ((Invoke-Git @('clone', '--quiet', '--depth', '1', '--branch', $Ref, $url, $Target)) -ne 0) { Stop-Install 'git clone failed.' }
+    if ($IsRelease) {
+        if ((Invoke-Git @('clone', '--quiet', '--depth', '1', '--no-checkout', $url, $Target)) -ne 0) { Stop-Install 'git clone failed.' }
+        $code = Invoke-Git @('-C', $Target, 'fetch', '--quiet', '--depth', '1', 'origin', "${Source}:$Source")
+        if ($code -eq 0) { $code = Invoke-Git @('-C', $Target, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', $Source) }
+        if ($code -ne 0) {
+            Remove-Item -Recurse -Force $Target   # just cloned and still without files: the next run starts again
+            Stop-Install "Could not get release $Ref."
+        }
+    } elseif ((Invoke-Git @('clone', '--quiet', '--depth', '1', '--branch', $Ref, $url, $Target)) -ne 0) {
+        Stop-Install 'git clone failed.'
+    }
 } else {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('cloudfree-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
         $zip = Join-Path $tmp 'src.zip'
-        Invoke-WebRequest "https://github.com/$RepoSlug/archive/$Ref.zip" -OutFile $zip -UseBasicParsing
+        Invoke-WebRequest "https://github.com/$RepoSlug/archive/$Source.zip" -OutFile $zip -UseBasicParsing
         Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'src')
         $inner = Get-ChildItem (Join-Path $tmp 'src') -Directory | Select-Object -First 1
         Move-Item $inner.FullName $Target

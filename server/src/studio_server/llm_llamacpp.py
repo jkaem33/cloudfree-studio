@@ -117,6 +117,8 @@ ENV_KEEP = {
     "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
     "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES",
     "VK_ICD_FILENAMES", "XDG_RUNTIME_DIR",
+    # Shader caches: on Linux, Enterprise puts them on the encrypted folder (modes_linux.environment)
+    "XDG_CACHE_HOME", "__GL_SHADER_DISK_CACHE_PATH",
 }
 _BIND_ERROR = re.compile(r"bind|address already in use|couldn't start|could not start server", re.I)
 _BUILD_DIR = re.compile(r"^b?(\d+)$")
@@ -498,8 +500,8 @@ class LlamaCppBackend:
 
     def _start(self, model: Path, port: int, mmproj: Path | None) -> None:
         assert self.server_bin is not None
-        from . import enterprise
-        enterprise.verify_engine(self.server_bin)
+        from . import engine_files, enterprise
+        engine_files.verify(self.server_bin)
         enterprise.verify_component(model)
         if mmproj:
             enterprise.verify_component(mmproj)
@@ -877,6 +879,8 @@ def _template_message(m: dict[str, Any], marker: str | None) -> dict[str, Any]:
     content = m.get("content")
     if content is None:
         content = ""
+    if marker and isinstance(content, str):
+        content = content.replace(marker, "<media>")  # in a text it would stand for an image that does not exist
     n = len(m.get("images") or []) if m.get("role") == "user" else 0
     if n and marker:
         content = (marker + "\n") * n + str(content)

@@ -909,9 +909,7 @@ class Assistant:
                 summary=summary,
                 summary_of={"id": chat_id, "title": old_title},
                 # the summary may repeat text from a document: remember that for the image tool
-                foreign=has_foreign_text(chat) or any(
-                    m.get("documents") or m.get("wissen") or m.get("images") for m in chat["messages"]
-                ),
+                foreign=has_foreign_text(chat),
                 temporary=bool(chat.get("temporary")),
             )
             self.chats.patch(chat_id, {"continued_in": {"id": new["id"], "title": new["title"]}})
@@ -948,10 +946,8 @@ class Assistant:
                 prefix = old_answer
         # tools: "bild_erzeugen" and the skills (not for "continue", not in image mode)
         from . import enterprise
-        untrusted = enterprise.managed() and (has_foreign_text(chat) or any(
-            m.get("documents") or m.get("wissen") or m.get("images") for m in chat["messages"]
-        ))
-        tools = self._tools(chat, images=not untrusted) if mode != "continue" else []
+        foreign = has_foreign_text(chat)
+        tools = self._tools(chat, images=not (enterprise.managed() and foreign)) if mode != "continue" else []
         fallback: list[dict[str, Any]] | None = None
         vision = any(m.get("images") for m in history)
         if vision and not self.llm.vision:
@@ -1048,16 +1044,11 @@ class Assistant:
             except OSError:
                 log.exception("Could not mark the interrupted answer")
 
-        # if foreign text is in the context (attached documents, passages from your folders),
-        # it could make Qwen order images: calls then only become proposals that you order
-        # with one click. Text pasted into your message counts as yours.
-        foreign = has_foreign_text(chat) or any(
-            m.get("role") == "user" and (m.get("documents") or m.get("wissen")) for m in chat.get("messages") or []
-        )
-
         def order(raw: str) -> tuple[list[dict[str, Any]], int]:
             """Turn the answer's tool calls into drafts (at most MAX_CALLS).
 
+            Foreign text (documents, passages, images) could make Qwen order images: calls then only
+            become proposals that you order with one click. Text pasted into your message counts as yours.
             Returns the cards and the number of calls dropped beyond that."""
             out: list[dict[str, Any]] = []
             calls = [c for c in chat_tool.parse_calls(raw) if c.get("name") != skills.TOOL_NAME]
@@ -1397,7 +1388,7 @@ class Assistant:
                     raise
                 # the helper did not start (loading failed, process ended):
                 # then as before through Qwen3.6 and the workbench
-                log.warning("Helper model not available for the prompt helper, Qwen3.6 takes over: %s", exc)
+                log.warning("Helper model not available for the prompt helper, Qwen3.6 takes over: %s", type(exc).__name__)
                 awake.close()
                 handed_over = True
                 with self.llm.in_use():

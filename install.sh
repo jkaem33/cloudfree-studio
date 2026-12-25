@@ -22,6 +22,11 @@ set -eu
 REPO_SLUG="jkaem33/cloudfree-studio"
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+# Exactly vX.Y.Z, the same rule as setup.sh --update and the app's update check.
+is_release() {
+    case "$1" in *[!v0-9.]*) return 1 ;; esac   # grep alone would accept a second line
+    printf '%s\n' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+}
 
 os="$(uname -s)"; arch="$(uname -m)"
 case "$os/$arch" in
@@ -59,29 +64,40 @@ if [ -z "$ref" ]; then
         ref="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp" | head -n 1)"
     fi
     rm -f "$tmp"
-    # Only a release tag vX.Y.Z (the same rule as setup.sh --update and the app's update check).
-    if [ -n "$ref" ] && ! printf '%s\n' "$ref" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    if [ -n "$ref" ] && ! is_release "$ref"; then
         die "GitHub answered with an unexpected release tag: $ref"
     fi
     [ -n "$ref" ] || die "could not find the latest release on GitHub (offline?). Set CLOUDFREE_REF=main to use the main branch."
 fi
 say "Cloudfree Studio $ref -> $target"
 
-# 3. get it
+# 3. get it. A release is always named as refs/tags/..., because a branch may have the same name.
 mkdir -p "$home"
+source="$ref"
+if is_release "$ref"; then source="refs/tags/$ref"; fi
 if [ -d "$target/.git" ] && command -v git >/dev/null 2>&1; then
     [ -z "$(git -C "$target" status --porcelain)" ] || die "$target has local changes; commit or stash them first"
     git -C "$target" fetch --quiet --tags origin
-    git -C "$target" checkout --quiet "$ref"
+    git -C "$target" checkout --quiet "$source"
     case "$ref" in v*) ;; *) git -C "$target" pull --quiet --ff-only origin "$ref" ;; esac
 elif [ -e "$target" ]; then
     [ -f "$target/setup.sh" ] || die "$target exists and is not Cloudfree Studio; move it away or set STUDIO_HOME"
     say "Keeping the existing copy in $target (not a git checkout; it is not updated)."
 elif command -v git >/dev/null 2>&1; then
-    git clone --quiet --depth 1 --branch "$ref" "${CLOUDFREE_REPO_URL:-https://github.com/$REPO_SLUG.git}" "$target"
+    url="${CLOUDFREE_REPO_URL:-https://github.com/$REPO_SLUG.git}"
+    if is_release "$ref"; then
+        git clone --quiet --depth 1 --no-checkout "$url" "$target"
+        if ! { git -C "$target" fetch --quiet --depth 1 origin "$source:$source" &&
+               git -C "$target" -c advice.detachedHead=false checkout --quiet "$source"; }; then
+            rm -rf "$target"   # just cloned and still without files: the next run starts again
+            die "could not get release $ref"
+        fi
+    else
+        git clone --quiet --depth 1 --branch "$ref" "$url" "$target"
+    fi
 else
     tmp="$(mktemp -d)"
-    fetch "https://github.com/$REPO_SLUG/archive/$ref.tar.gz" "$tmp/src.tar.gz"
+    fetch "https://github.com/$REPO_SLUG/archive/$source.tar.gz" "$tmp/src.tar.gz"
     mkdir -p "$tmp/src" && tar -xzf "$tmp/src.tar.gz" -C "$tmp/src"
     mv "$tmp"/src/* "$target"
     rm -rf "$tmp"

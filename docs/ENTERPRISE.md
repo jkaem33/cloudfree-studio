@@ -41,8 +41,9 @@ public notarization. Verify your distribution chain and apply organization
 signing, application control and MDM before production rollout. Block use of
 the ordinary edition and unapproved executables on restricted devices.
 
-The managed server listens on loopback port 8884. A per-launch proof and
-session credential protect UI access. The signed resources include a server
+The managed server listens on loopback port 8884. A session
+credential that is new for every server start protects UI access, and the app
+sends it only to a server that signed a fresh random value with it. The signed resources include a server
 marker. Server checks reject missing credentials, missing network restrictions,
 unprotected storage and storage path overrides. The shell blocks normal
 external navigation, browser handoff, the native notification bridge and
@@ -50,7 +51,8 @@ Web Inspector. The server disables remote model and update actions and the
 OpenAI-compatible API. Local catalog import remains possible.
 
 The sandbox-exec profile restricts IP traffic for the app and inherited
-children. It also restricts access to the named mDNSResponder service.
+children. It also denies name resolution, opening other programs, and writes
+to start items, the app itself and the supervisor's folder.
 Python rejects nonlocal resolution, binds, connections and datagrams.
 Startup checks kernel denial using IPv4 and IPv6 documentation addresses
 without transmitting a datagram. The server listens on loopback only.

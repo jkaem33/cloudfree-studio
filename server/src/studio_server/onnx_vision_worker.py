@@ -94,13 +94,16 @@ def checked(path, digest):
 # ---- pictures -------------------------------------------------------------------------------
 def read_picture(data):
     """An upright picture, at most SIDE pixels long."""
+    # Only formats that Pillow reads itself: for others it starts programs of the system (EPS: Ghostscript)
+    formats = ["PNG", "JPEG", "WEBP", "GIF", "TIFF", "BMP", "AVIF"]
     try:
         try:
             from pillow_heif import register_heif_opener
             register_heif_opener()
+            formats.append("HEIF")
         except ImportError:
             pass
-        image = Image.open(io.BytesIO(data))
+        image = Image.open(io.BytesIO(data), formats=formats)
         if image.width * image.height > PIXELS:
             raise Unreadable
         image.draft("RGB", (SIDE, SIDE))

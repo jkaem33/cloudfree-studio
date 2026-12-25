@@ -127,6 +127,8 @@ class Render(BaseModel):
 
 
 def checkpoints(folder):
+    if enterprise.managed():
+        return []  # rows written by hand are not in the approved catalog
     manifest = folder / "studio-creative.json"
     if not manifest.exists():
         return []
@@ -824,6 +826,8 @@ def register(app, studio):
                         report(estimate=round(seconds))
                         elapsed = await backend.shoot(shot, step, cancel)
                     else:
+                        if item.kind == "lora":  # the image model below the style; `command` checked the others
+                            await asyncio.to_thread(backend.verify_models, argv, engine.RunOptions())
                         progress = backend.new_progress(engine.DEFAULT_PRESET, *dims, steps)
                         elapsed, _ = await backend._run(argv, Path(work), output, progress, step, cancel)
                 finally:

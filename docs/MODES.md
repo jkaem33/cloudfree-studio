@@ -58,8 +58,8 @@ The volume is a sparse APFS image with AES-256 encryption at `~/Library/Applicat
 
 - **Wrong passphrase:** you can try again at once. Every third failure starts a pause of 1, 2, 4, 8 and then 15 minutes. A restart does not shorten it.
 - **Forgotten passphrase:** cancel. With an administrator's approval you can go back to Standard. The volume stays where it is.
-- **Damaged volume:** Studio says so and offers to restore a backup.
-- **Expired volume** (only with `retention_days`): Studio warns seven days before, and says where the old volume went when it expired. The period counts from the first day of the content; a backup keeps that date. Replaced volumes and backups in Studio's own folder expire in the same way. Backups in other places do not, but Studio refuses to restore one that is past the period.
+- **Damaged volume:** Studio says so and offers to restore a backup. That needs an administrator, like every restore.
+- **Expired volume** (only with `retention_days`): Studio warns seven days before, and says where the old volume went when it expired. The period counts from the first day of the content; a backup keeps that date. Replaced volumes, backups and unfinished restores in Studio's own folder expire in the same way (on Windows, an unfinished restore belongs to the administrator who started it). Backups in other places do not, but Studio refuses to restore one that is past the period.
 
 ### Locking
 
@@ -69,7 +69,7 @@ If a program keeps a file on the volume open, Studio tries again for a moment an
 
 ### Backup and restore
 
-With `"backup": true`, **Back up encrypted workspace** (in the menu: **Save Encrypted Backup …**) copies the closed, encrypted volume and compares the copy with SHA-256; a digest file lies next to it. **Restore encrypted backup** checks a backup against that digest, keeps the volume it replaces and asks for the passphrase of the backup. Both need an administrator. The normal backup under Settings › Backup is off in Enterprise, because its files would lie readable outside the volume.
+With `"backup": true`, **Back up encrypted workspace** (in the menu: **Save Encrypted Backup …**) copies the closed, encrypted volume and compares the copy with SHA-256; a digest file lies next to it. **Restore encrypted backup** checks a backup against that digest (without the digest file it cannot compare), keeps the volume it replaces and asks for the passphrase of the backup. Both need an administrator. The normal backup under Settings › Backup is off in Enterprise, because its files would lie readable outside the volume.
 
 ## Machine policy
 
@@ -146,7 +146,9 @@ In Enterprise, the app saves files only inside the encrypted volume; it refuses 
 
 **In Offline and Enterprise**
 
-- A macOS sandbox denies the server, the models and all their child processes every connection that does not stay on this Mac, over IPv4 and IPv6, and the system's name resolution. The server tests this at each start and refuses to run without it.
+- A macOS sandbox denies the server, the models and all their child processes every connection that does not stay on this Mac, over IPv4 and IPv6, and the system's name resolution under every name it has. The server tests this at each start and refuses to run without it.
+- The sandbox also closes the ways to have something done outside it: opening files, links or other programs through macOS, Apple events, new background jobs, mounting volumes and starting Studio's own app program a second time. The server and the models also cannot change settings of other programs or talk to sockets outside Studio's folders. For this reason **Show Logs** says in Offline where the logs are, instead of opening the Finder.
+- Nothing in the sandbox can write where macOS, a shell or Studio takes programs from later: the app itself, `/Applications`, `/usr/local`, `/opt`, start items and add-on folders in `~/Library`, files and folders in your home folder whose names start with a dot (except `.cache` and `.Trash`), and Studio's folder with the saved mode and the list of approved engine files. If your Studio folder or models folder lies in one of the general places, it stays writable.
 - The process of the app window keeps access to the system's DNS socket, because WebKit does not work without it. Its web view therefore sends everything except Studio's own address to a proxy that does not exist. A rule list also blocks every other address, and WebRTC and WebTransport are removed. If the rules cannot be loaded, the window does not open.
 - Every two seconds a check looks for connections to outside. If it finds one, it ends that program at once, writes it to the log and stops Studio with a message. Studio also stops if the check fails three times in a row. The security page keeps showing the time of the last finding.
 - Look Up, Translate, web search, Share and the Services menu of macOS are missing from the window, because they can hand text to other programs or to the network. In Offline, copy, paste and the spelling check stay.
@@ -162,12 +164,15 @@ In Enterprise, the app saves files only inside the encrypted volume; it refuses 
 
 **Not covered**
 
+- The sandbox lets Studio write in most other places of your user account. A manipulated model program could change a file there that you or another program open or run later, for example a script in a project folder, and that would then run without the sandbox. In Offline this includes the Studio folder, which Standard uses too: its settings, among them the switch and token of the local API. Look at Settings › Local API if you go back to Standard after an incident.
+- Programs that listen on this Mac itself (a proxy, SSH, a container service on a port) can be reached from the sandbox and could pass something on.
+- During a run, the image engine keeps a small file with its settings in the temporary folder that macOS gives your user account, outside the encrypted volume. Studio removes leftovers at the next start.
 - The check every two seconds can miss a very short connection. It does not see system services that work for WebKit. It cannot prove that nothing left the Mac.
 - The sandbox cannot tell this Mac's own addresses apart. A program that listens on a network address of the Mac could be reached from the network until the check finds it. Use the macOS firewall or your device management for that.
 - While the volume is open, every program of the same user account can read it. Screenshots, screen recording, the clipboard, Time Machine, sync services and removable drives are a matter for macOS and your device management.
 - The chained checksums show that somebody edited the log. A person with full rights could still replace the whole log. Copy it regularly to a place that person cannot change. A new file starts at 4 MB; old ones stay and you have to remove them yourself.
 - This build is signed only for local use and is not notarized. Set up your own trusted distribution before a rollout.
-- Studio relies on `sandbox-exec` and `hdiutil`, which Apple marks as deprecated. Test each macOS update before you allow it.
+- Studio relies on `sandbox-exec` and `hdiutil`, which Apple marks as deprecated, and some rules name services of macOS that Apple can rename. The test at each start finds a renamed name resolution, but not every new service. Test each macOS update before you allow it.
 
 ## Isolated downloads
 
@@ -201,7 +206,7 @@ Studio starts no weaker mode by itself: if a lock cannot be made or checked, not
 
 ### How the locks are checked
 
-- **At every start, on both:** the server tries to leave the lock and refuses to run if it can. On Windows it checks that its AppContainer has no right to use a network and that Windows refuses TCP connections over IPv4 and IPv6. It cannot check UDP this way, because Windows drops UDP without an error.
+- **At every start, on both:** the server tries to leave the lock and refuses to run if it can. On Windows it checks that its AppContainer has no right to use a network and that Windows refuses TCP connections over IPv4 and IPv6. It cannot check UDP this way, because Windows drops UDP without an error. On Linux it also checks that Studio's folder with the saved mode is read-only.
 - **While Studio runs, on both:** the check every two seconds looks for connections to outside, as on a Mac. On Windows the starting program does this from outside the AppContainer, because Windows shows the list of connections to no program inside one.
 - **For every change to Studio:** GitHub Actions tries the locks on Windows Server and Ubuntu, with UDP, name resolution, `curl` and PowerShell, and creates, unlocks and closes an encrypted workspace. These are virtual machines without a graphics card. Nobody has tried the modes on a normal PC yet, with the dialogs of Windows or a desktop session of Linux.
 
@@ -210,12 +215,17 @@ Studio starts no weaker mode by itself: if a lock cannot be made or checked, not
 - **Both:** while the workspace is open, every program of the same user account can read it, as on a Mac.
 - **Both:** the screenshots, clipboard and backup tools of the system are not Studio's to control.
 - **Windows:** the window (WebView2) is outside the AppContainer. It is kept offline by the proxy setting, the rules of the page and a block of every address except Studio's own, not by the lock itself. Microsoft's WebView2 Runtime updates itself through a service of its own.
+- **Windows:** a restore accepts only a virtual disk that Windows closed properly. If a backup is refused although it is complete, open and close the original workspace once and make a new one.
+- **Windows:** Studio turns off the crash reports of Windows for the server and the models, because they contain parts of the memory. Windows can still write one for some kinds of crash, and for the window. Your organization can switch off Windows Error Reporting.
+- **Windows:** if `%ProgramData%\Cloudfree Studio` belongs to an ordinary user, Studio starts in no mode until an administrator removes that folder.
 - **Windows:** when you sign out, Windows ends Studio at once. A task of the system then ejects the drive. The test checks that this task is set up, not a real sign-out; to be sure, quit Studio before you sign out.
 - **Windows:** Studio opens a workspace, and so a backup of it, only under the Windows account that created it. On another computer this works with the same company account (domain or Entra ID), not with a new local account, even if it has the same name. An administrator can still unlock the file in Windows with its passphrase and copy the data.
 - **Windows:** in Offline, folders outside the Studio folder (for example added knowledge folders) cannot be read, and a link inside the Studio folder stops the start with a message.
 - **Windows:** whether a graphics card works inside the AppContainer is not known yet. If it does not, chat runs on the processor.
 - **Windows:** the names of files on the drive are encrypted too, but Windows may note names of opened files in its own lists.
-- **Linux:** the window needs the session bus of the desktop. A program in the lock that knows how could ask another program of the desktop to act for it outside. The server and the models do not get the addresses of these services. The system bus and the sockets of name resolution, containers and virtual machines are hidden, but one that a service creates anew while Studio runs can become visible again.
+- **Linux:** on an X11 desktop, text selected in the window may be available to other programs by a middle click (the PRIMARY selection). Studio does not control this, also not in Enterprise.
+- **Linux:** the window needs the session bus of the desktop. A program in the lock that knows how could ask another program of the desktop to act for it outside. The server and the models do not get the addresses of these services. The system bus and the sockets of name resolution, containers (also those of Docker Desktop and Rancher Desktop in the home folder) and virtual machines are hidden, but one that a service creates anew while Studio runs can become visible again.
+- **Linux:** in the lock, the start files of your account are read-only: autostart entries, services of the user, profiles of the shells, `~/.ssh`, `~/.local/bin`, the entries of the program menu, the AppImage and Studio's folder with the saved mode. A single file that does not exist yet, a file that is a link, and the folders above are not protected. As on a Mac, a program in the lock can change other files of your account, and what you run from there later runs without the lock.
 - **Linux:** because the system bus is hidden, Studio cannot keep the computer awake during long jobs in Offline and Enterprise. Set that in the energy settings.
 - **Linux:** in a virtual machine a program could reach the host over a virtual socket (`AF_VSOCK`), which the network lock does not cover on many kernels.
 - **Both:** before the computer sleeps, the workspace is not closed. Studio locks right after it wakes up. While it sleeps, the key is in memory, and with hibernation or a swap area that is not encrypted, the key and content can reach the disk. Encrypt the whole drive as well.

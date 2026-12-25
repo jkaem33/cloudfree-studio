@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .image_tools import fold, search_text
+from .image_tools import PICTURE_FORMATS, fold, search_text
 from .storage import now_iso, read_json, unique_target, write_json
 
 SHEET_IN_NAME_RE = re.compile(r"B-(\d{1,9})(?![0-9])")
@@ -54,6 +54,27 @@ def _extension(data: bytes) -> str:
     return ".png"
 
 
+# Texts and lists the gallery sorts, compares and joins
+_TEXTS = ("job_id", "parent_id", "source_image_id", "preset", "art", "group", "projekt_id", "sheet", "trashed_at", "trash_file")
+_LISTS = ("tags", "figuren")
+
+
+def _readable(meta: Any) -> dict[str, Any] | None:
+    """Metadata without fields of the wrong kind: one damaged file (a restored backup, for
+    example) must not break the whole gallery. None if it is no metadata at all."""
+    if not isinstance(meta, dict):
+        return None
+    for key in (*_TEXTS, *_LISTS):
+        if meta.get(key) is not None and not isinstance(meta[key], list if key in _LISTS else str):
+            del meta[key]
+    if "sterne" in meta:
+        try:
+            meta["sterne"] = max(0, min(MAX_STARS, int(meta["sterne"] or 0)))
+        except (TypeError, ValueError, OverflowError):
+            meta["sterne"] = 0
+    return meta
+
+
 class ImageStore:
     def __init__(self, bilder_dir: Path, trash_dir: Path, thumbs_dir: Path | None = None) -> None:
         self.dir = bilder_dir
@@ -79,8 +100,8 @@ class ImageStore:
             image_id = meta_path.stem
             if not ID_RE.match(image_id):
                 continue
-            meta = read_json(meta_path)
-            if not isinstance(meta, dict):
+            meta = _readable(read_json(meta_path))
+            if meta is None:
                 continue
             file = meta.get("file")
             if not isinstance(file, str) or not MEDIA_RE.match(file) or not (self.dir / file).is_file():
@@ -490,8 +511,8 @@ class ImageStore:
             entry_id = meta_path.stem
             if not ID_RE.match(entry_id):
                 continue
-            meta = read_json(meta_path)
-            if not isinstance(meta, dict):
+            meta = _readable(read_json(meta_path))
+            if meta is None:
                 continue
             file = meta.get("trash_file") or meta.get("file")
             if not isinstance(file, str) or not MEDIA_RE.match(file) or not (self.trash / file).is_file():
@@ -742,7 +763,7 @@ class ImageStore:
             from PIL import Image
 
             folder.mkdir(parents=True, exist_ok=True)
-            with Image.open(source) as im:
+            with Image.open(source, formats=PICTURE_FORMATS) as im:
                 im.thumbnail((THUMB_SIZE, THUMB_SIZE))
                 out = im if im.mode in ("RGB", "RGBA") else im.convert("RGBA" if "A" in im.getbands() else "RGB")
                 out.save(tmp, "WEBP", quality=80, method=4)

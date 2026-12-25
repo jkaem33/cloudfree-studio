@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -103,6 +104,39 @@ def test_endless_schemas_end():
     with pytest.raises((RecursionError, Mismatch)):
         validate(value, wide)
     assert json_schema.MAX_STEPS <= 200_000
+
+
+@pytest.mark.parametrize("leaf", [
+    {"enum": [f"value {i}" for i in range(20_000)]}, {"const": list(range(20_000))}, {"type": ["string"] * 20_000},
+    {"$ref": "#/default" + "/x" * 5_000},
+])
+def test_a_large_rule_is_not_paid_for_at_every_test(leaf):
+    """2^14 tests of the same long rule: without a limit on its size this holds the server for minutes."""
+    place = {"type": "string"}
+    for _ in range(5_000):
+        place = {"x": place}
+    schema = {"$ref": "#/$defs/n0", "default": place if "$ref" in leaf else None, "$defs": {"n14": leaf}}
+    for i in range(14):
+        schema["$defs"][f"n{i}"] = {"anyOf": [{"$ref": f"#/$defs/n{i + 1}"}] * 2}
+    started = time.process_time()
+    with pytest.raises((Mismatch, RecursionError)):
+        validate(1, schema)
+    assert time.process_time() - started < 5
+
+
+def test_equality_of_whole_values():
+    pairs = [[1, 1.0, True], [{"a": [1, {"b": None}]}, {"a": [1.0, {"b": None}]}, {"a": [True, {"b": None}]}],
+             [[1, 2], [1.0, 2.0], [2, 1]], [0, -0.0, False], [1e30, 10**30 // 10**30 * int(1e30), "1e30"], [None, None, "None"]]
+    for value, equal, other in pairs:
+        validate(value, {"enum": ["x", equal]})
+        validate(value, {"const": equal})
+        for rule in ({"enum": ["x", other]}, {"const": other}):
+            with pytest.raises(Mismatch, match="must be"):
+                validate(value, rule)
+        validate([value, other], {"uniqueItems": True})
+        with pytest.raises(Mismatch, match="twice"):
+            validate([value, other, equal], {"uniqueItems": True})
+    validate(list(range(5_000)), {"uniqueItems": True, "items": {"type": "integer"}})  # a long list stays possible
 
 
 def test_schema_answer_in_a_code_fence(on, fake_llm):  # noqa: F811

@@ -1,4 +1,5 @@
 """One offline inference job. Only pinned audio models enter this subprocess."""
+import bz2
 import io
 import json
 import sys
@@ -6,6 +7,8 @@ import tarfile
 import tempfile
 import wave
 from pathlib import Path
+
+VOICE_BYTES = 300 * 1024**2  # of an unpacked voice
 
 
 def voiced_part(x, rate):
@@ -152,15 +155,25 @@ def perform_score(voice, payload):
 
 
 def unpack(archive, folder):
-    with tarfile.open(archive, "r:bz2") as tar:
-        members = []
-        total = 0
-        for member in tar:
-            total += member.size
-            if len(members) >= 4000 or total > 300 * 1024**2 or not (member.isfile() or member.isdir()):
-                raise ValueError("Invalid voice archive")
-            members.append(member)
-        tar.extractall(folder, members=members, filter="data")
+    # The sizes in the headers are only what the archive says about itself, and long names and other extra
+    # headers count nowhere. So the plain bytes are counted first, before tarfile reads any of them.
+    with tempfile.TemporaryFile(dir=folder.parent) as plain:
+        with bz2.open(archive) as source:
+            while block := source.read(1024**2):
+                if plain.tell() + len(block) > VOICE_BYTES + 16 * 1024**2:  # headers and padding on top
+                    raise ValueError("Invalid voice archive")
+                plain.write(block)
+        plain.seek(0)
+        with tarfile.open(fileobj=plain, mode="r:") as tar:
+            members = []
+            total = 0
+            for member in tar:
+                total += member.size
+                if (len(members) >= 4000 or member.size < 0 or total > VOICE_BYTES or member.issparse()
+                        or not (member.isfile() or member.isdir())):
+                    raise ValueError("Invalid voice archive")
+                members.append(member)
+            tar.extractall(folder, members=members, filter="data")
 
 
 def synthesize(s, archive, payload, work=None):

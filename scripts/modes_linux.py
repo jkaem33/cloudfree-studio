@@ -80,7 +80,7 @@ SIOCSIFFLAGS = 0x8914  # include/uapi/linux/sockios.h
 PR_SET_DUMPABLE, PR_CAPBSET_DROP, PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS = 4, 24, 38, 39  # linux/prctl.h
 PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL = 47, 4
 CAPABILITY_VERSION_3 = 0x20080522  # linux/capability.h
-MS_RDONLY, MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_BIND = 1, 2, 4, 8, 4096  # linux/mount.h
+MS_RDONLY, MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_REMOUNT, MS_BIND, MS_REC = 1, 2, 4, 8, 32, 4096, 16384  # linux/mount.h
 # Services outside the lock that answer on a socket with a path. glibc asks the first three for names (nss-resolve,
 # nscd, nss-mdns), so a name would leave the computer although the network is gone. The system bus offers the same
 # service (org.freedesktop.resolve1). The systemd of the person starts any program, the others start containers and
@@ -88,7 +88,15 @@ MS_RDONLY, MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_BIND = 1, 2, 4, 8, 4096  # linux/m
 HIDDEN = ("/run/systemd/resolve", "/run/nscd", "/run/avahi-daemon", "/run/dbus", "/run/user/{uid}/systemd",
           "/run/docker.sock", "/run/podman", "/run/containerd", "/run/user/{uid}/podman", "/run/user/{uid}/docker.sock",
           "/run/libvirt", "/run/user/{uid}/libvirt", "/run/snapd.socket", "/run/cups",
-          "/var/lib/lxd/unix.socket", "/var/snap/lxd/common/lxd/unix.socket", "/var/lib/incus/unix.socket")
+          "/var/lib/lxd/unix.socket", "/var/snap/lxd/common/lxd/unix.socket", "/var/lib/incus/unix.socket",
+          "{home}/.docker/desktop/docker.sock", "{home}/.docker/run/docker.sock", "{home}/.rd/docker.sock")
+# What the desktop session or a shell of this person starts later, without the lock. In the lock it is read-only.
+# The first two are made if they are missing: a locked program could make them itself. A missing file has no such lid.
+START_FOLDERS = ("{config}/autostart", "{config}/systemd/user")
+START_FILES = ("{config}/environment.d", "{config}/plasma-workspace", "{home}/.local/share/systemd", "{home}/.local/bin",
+               "{home}/.local/share/applications", "{home}/.local/share/dbus-1", "{home}/.ssh", "{home}/.profile",
+               "{home}/.bashrc", "{home}/.bash_profile", "{home}/.bash_login", "{home}/.zshenv", "{home}/.zprofile",
+               "{home}/.zshrc", "{home}/.xprofile", "{home}/.xsessionrc")
 # Not needed by the app, and each one leads to a program outside the lock or loads foreign code.
 UNWANTED = ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "DOCKER_HOST", "CONTAINER_HOST", "NOTIFY_SOCKET",
             "LISTEN_FDS", "LISTEN_PID", "LD_PRELOAD", "LD_AUDIT", "BASH_ENV", "ENV")
@@ -124,9 +132,14 @@ def write_once(path, text):
         os.close(fd)
 
 
+def place_of(name):
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return Path(name.format(uid=os.getuid(), home=home, config=os.environ.get("XDG_CONFIG_HOME") or home / ".config"))
+
+
 def hide_services():
     for name in HIDDEN:
-        place = Path(name.format(uid=os.getuid()))
+        place = place_of(name)
         if not os.path.exists(place):  # also False if this user cannot get there, and then nothing in the lock can
             continue
         if place.is_dir():
@@ -134,6 +147,25 @@ def hide_services():
             mount("tmpfs", place.resolve(), "tmpfs", flags, "size=4k,mode=0555")
         else:
             mount("/dev/null", place.resolve(), None, MS_BIND, None)
+
+
+def protect_files():
+    """Read-only in the lock: the folder of the supervisor (mode, engine list), the start files and the AppImage.
+
+    A folder mounted inside keeps its own rights, so the open workspace in `root()` stays writable.
+    """
+    root().mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in START_FOLDERS:
+        with contextlib.suppress(OSError):  # who cannot make it here cannot make it in the lock either
+            place_of(name).mkdir(mode=0o700, parents=True, exist_ok=True)
+    image = os.environ.get("APPIMAGE")
+    for place in (root(), *map(place_of, START_FOLDERS + START_FILES), *([Path(image)] if image else [])):
+        if not os.path.exists(place):
+            continue
+        place = place.resolve()
+        mount(place, place, None, MS_BIND | MS_REC, None)
+        kept = os.statvfs(place).f_flag & (MS_NOSUID | MS_NODEV | MS_NOEXEC)  # the kernel refuses to drop these
+        mount(None, place, None, MS_REMOUNT | MS_BIND | MS_RDONLY | kept, None)
 
 
 def loopback_up():
@@ -168,6 +200,7 @@ def isolate():
     write_once(guard.PROC / "self/uid_map", f"{user} {user} 1\n")
     write_once(guard.PROC / "self/gid_map", f"{group} {group} 1\n")
     hide_services()
+    protect_files()
     loopback_up()
     drop_rights()
     if os.readlink(guard.PROC / "self/ns/net") == outside or not guard.own_namespace() or not guard.own_network():
@@ -239,6 +272,9 @@ def prepare(mode):
             raise Problem("gocryptfs", "fusermount3")
         if not os.access("/dev/fuse", os.R_OK | os.W_OK):
             raise Problem("gocryptfs", "/dev/fuse")
+        # From here on this process and gocryptfs hold the passphrase or the key. `enter` explains the 1.
+        hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+        resource.setrlimit(resource.RLIMIT_CORE, (1 if hard else 0, hard))
 
 
 # ---- environment -----------------------------------------------------------------------

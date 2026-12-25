@@ -19,7 +19,8 @@ until it is deleted, kept (`keep`) or the server ends. `list()`, search, export 
 only files, so they never contain one.
 
 Deleted chats wait in the trash folder until the person brings them back (`trash_restore`) or
-deletes them for good (`trash_purge`). `deleted_at` is written into the file on the way there.
+deletes them for good (`trash_purge`), together with the copies in `broken/`. `deleted_at` is
+written into the file on the way there.
 
 The default title ("New chat") is stored in the language of the moment, but an untouched
 default title is shown in the current UI language (`display_title`).
@@ -98,12 +99,17 @@ def last_message_id(chat: dict[str, Any], generating: bool = False) -> str | Non
 
 
 def has_foreign_text(chat: dict[str, Any]) -> bool:
-    """True if text the person did not write may be in the context without a visible source.
+    """True if text the person did not write is or was in this chat: documents, passages, images.
 
-    "Summarize and continue" carries documents and passages over as plain summary text, so
-    the new chat stores `foreign`. Continued chats from before that field count as foreign.
+    The one rule for image orders, Enterprise and "Summarize and continue". An answer that quotes such
+    text can outlive its source (an edited question, a summary), so `ChatStore` stores `foreign` for
+    good. Messages in `replaced` may come back and count too. Continued chats from before that field
+    count as foreign.
     """
-    return bool(chat.get("foreign", "summary_of" in chat))
+    if chat.get("foreign", "summary_of" in chat):
+        return True
+    messages = [*(chat.get("messages") or []), *((chat.get("replaced") or {}).get("messages") or [])]
+    return any(m.get("documents") or m.get("wissen") or m.get("images") for m in messages if isinstance(m, dict))
 
 
 def chat_image_ids(chat: Any) -> set[str]:
@@ -115,6 +121,17 @@ def chat_image_ids(chat: Any) -> set[str]:
         for message in messages if isinstance(messages, list) else []:
             if isinstance(message, dict):
                 used.update(message_image_ids(message))
+    return used
+
+
+def shown_images(folder: Path) -> set[str]:
+    """Ids of the images the chats in `folder` show. A damaged file shows none."""
+    used: set[str] = set()
+    for path in folder.glob("*.json"):
+        try:
+            used |= chat_image_ids(read_json(path))
+        except (ValueError, RecursionError):
+            continue
     return used
 
 
@@ -187,6 +204,8 @@ class ChatStore:
             data = None
         if _valid_chat(data, chat_id if chat_id is not None else path.stem):
             self._forget_broken(path.name)
+            # what lies on the disk is a saved chat, whatever a file from elsewhere says
+            data.pop("temporary", None)
             if data.get("auto_title", True):
                 # untouched default title: shown in the UI language (not written back by itself)
                 data["title"] = display_title(data.get("title"))
@@ -233,6 +252,8 @@ class ChatStore:
         return self.dir / f"{chat_id}.json"
 
     def _write(self, chat: dict[str, Any]) -> None:
+        if has_foreign_text(chat):
+            chat["foreign"] = True
         if chat.get("temporary"):
             self.temp[chat["id"]] = copy.deepcopy(chat)
             return
@@ -664,7 +685,10 @@ class ChatStore:
             chat = read_json(path)
         except UnicodeDecodeError:
             return None
-        return chat if _valid_chat(chat) else None
+        if not _valid_chat(chat):
+            return None
+        chat.pop("temporary", None)  # as in _read
+        return chat
 
     def _trash_path(self, key: str) -> Path | None:
         path = self.trash / f"{key}.json"
@@ -715,4 +739,13 @@ class ChatStore:
             path.unlink(missing_ok=True)
             count += 1
             images |= chat_image_ids(chat)
+        for chat_id in {path.stem.partition("-")[0] for path in paths}:
+            self._drop_broken_copies(chat_id)
         return count, images
+
+    def _drop_broken_copies(self, chat_id: str) -> None:
+        """The copies of a damaged file go with the chat, unless another file of it is left."""
+        if self.defekt is None or (self.dir / f"{chat_id}.json").exists() or any(self.trash.glob(f"{chat_id}*.json")):
+            return
+        for path in (self.defekt / "chats").glob(f"{chat_id}.*.json"):
+            path.unlink(missing_ok=True)

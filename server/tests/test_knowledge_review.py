@@ -6,13 +6,16 @@ all with fakes, no real model."""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 
 import numpy as np
 import pytest
 
+from studio_server import enterprise
 from studio_server.describe import LOAD_FAILED_REASON, LOAD_FAILURES_MAX
+from studio_server.helper import HelperError
 from studio_server.knowledge import (
     DATALESS_REASON,
     EMBED_BATCH,
@@ -480,3 +483,60 @@ def test_render_retries_freeing_small_models(make_app, settings):
     jobs._cancelled_now = lambda job, run: False  # type: ignore[method-assign]
     assert asyncio.run(jobs._preflight(job, _Run())) is None
     assert len(calls) == 3
+
+
+# ---- A folder list from elsewhere (restored backup, edited by hand) -----------------------
+def test_stored_folders_follow_the_rules_of_new_ones(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    for name in ("Docs", ".ssh", "Library/Mail", "studio/data"):
+        (home / name).mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    os.symlink(home / ".ssh", home / "Link")
+    paths = [home / "Docs", home / "gone", home / ".ssh", home / "Library" / "Mail", home / "studio" / "data",
+             home / "Link", home, tmp_path / "outside", "a\0b"]
+    rows = [{"id": f"o-{i:08x}", "pfad": str(path), "name": "x"} for i, path in enumerate(paths)]
+    stored = tmp_path / "ordner.json"
+    stored.write_text(json.dumps({"ordner": [*rows, {"id": "o-000000ff", "pfad": str(home / "Docs"), "name": 5}, 7]}))
+    items = Folders(stored, home, [home / "studio" / "data"]).items
+    kept = [item["pfad"] for item in items]
+    assert kept[:2] == [str(home / "Docs"), str(home / "gone")]  # one that is only away for now stays
+    assert not set(kept) & {str(path) for path in paths[2:-1]}
+    monkeypatch.setattr(enterprise, "managed", lambda: True)
+    assert Folders(stored, home, []).items == []
+
+
+def test_a_folder_that_became_a_link_to_a_hidden_place_is_not_read(wissen_app, knowledge_home):
+    shared = knowledge_home / "Dokumente"
+    app = wissen_app(start_workers=False)
+    wissen = app.state.studio.wissen
+    folder = wissen.add_folder(str(shared))["id"]
+    assert wissen.scan()[0]
+    shared.rename(knowledge_home / "Verschoben")
+    (knowledge_home / ".ssh").mkdir()
+    (knowledge_home / ".ssh" / "notes.txt").write_text("secret")
+    os.symlink(knowledge_home / ".ssh", shared)
+    assert wissen.scan() == ([], [])
+    assert wissen.folders_view()[0]["gesperrt"] is True and wissen.folders_view()[0]["id"] == folder
+
+
+def test_a_file_the_model_cannot_take_does_not_hold_up_the_others(wissen_app, knowledge_home):
+    app = wissen_app(start_workers=False)
+    studio = app.state.studio
+    studio.wissen.add_folder(str(knowledge_home / "Dokumente"))
+    embed = wissen_app.emb.embed
+
+    def fail(texts, query=False):
+        if "Apfelkuchen" in texts[0]:
+            raise HelperError("no")
+        return embed(texts, query)
+
+    wissen_app.emb.embed = fail
+
+    async def main():
+        idle(studio)
+        for _ in range(4):
+            await studio.wissen.step()
+
+    asyncio.run(main())
+    assert [e["name"] for e in studio.wissen.index.snapshot().values()] == ["mietvertrag.md"]
+    assert [t["name"] for t in studio.wissen.todo] == ["rezepte.txt"]

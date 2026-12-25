@@ -332,14 +332,14 @@ class Describer:
                 if isinstance(exc, HelperError) and not self.service.loaded:
                     # the model quit meanwhile (crash, time limit): not an error of the image
                     self.load_failures += 1
-                    log.warning("Image model for descriptions quit (%d×): %s", self.load_failures, exc)
+                    log.warning("Image model for descriptions quit (%d×): %s", self.load_failures, type(exc).__name__)
                     if self.load_failures >= LOAD_FAILURES_MAX:
                         self._set("fehlt", msg("describe.load_failed"))
                         return None
                     self._set("wartet", msg("describe.load_failed"))
                     return min(LOAD_BACKOFF_MAX, self.poll_seconds * 6 * 2 ** (self.load_failures - 1))
                 self.failures[image_id] = self.failures.get(image_id, 0) + 1
-                log.warning("Image description for %s failed: %s", meta.get("sheet"), exc)
+                log.warning("Image description for %s failed: %s", meta.get("sheet"), type(exc).__name__)
                 self._set("wartet", msg("describe.one_failed"))
                 return self.poll_seconds
             finally:

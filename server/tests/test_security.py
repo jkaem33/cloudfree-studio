@@ -7,13 +7,14 @@ import hashlib
 import json
 import os
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from fastapi.testclient import TestClient
 
 import studio_server
 from studio_server import engine as engine_mod
+from studio_server import enterprise, security
 from studio_server.engine import PRESETS, DrawThingsEngine, build_argv, offline_violation
 from studio_server.integrity import ModelManifest, sha256_file
 from studio_server.netwatch import NetWatch, Socket, classify, is_loopback, parse_lsof
@@ -150,6 +151,7 @@ def _assert_security_headers(r):
     assert h["cross-origin-resource-policy"] == "same-origin"
     assert h["referrer-policy"] == "no-referrer"
     assert h["x-frame-options"] == "DENY"
+    assert h["x-dns-prefetch-control"] == "off"
 
 
 def test_security_headers_on_every_response(client, settings):
@@ -165,6 +167,74 @@ def test_security_headers_on_every_response(client, settings):
         _assert_security_headers(c.get("/api/status"))
     with client.stream("GET", "/api/events") as r:
         _assert_security_headers(r)
+
+
+# ---- Addresses of the interface ----------------------------------------------------
+
+NAVIGATION = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+
+
+@pytest.mark.parametrize("path", [
+    "/%5C%5Chost%5Cshare%5Cx", "///host/share/x", "/C:/x", "/%5C%5C%3F%5CUNC%5Chost%5Cshare%5Cx", "/assets/%5C%5Chost%5Cx",
+    "/assets//host/x", "/%2E%2E/%2E%2E/x", "/assets/%2E%2E%5Cx", "/index.html%3A%3A$DATA",
+])
+def test_an_address_never_leads_outside_the_interface_folder(client, settings, path):
+    """On Windows, looking for a network path would already connect to a host that a web page chose."""
+    looked_at = []
+
+    class Folder(PureWindowsPath):
+        def resolve(self):
+            looked_at.append(str(self))
+            return self
+
+        def is_file(self):
+            looked_at.append(str(self))
+            return False
+
+    object.__setattr__(settings, "static_dir", Folder("C:/Studio/static"))
+    assert client.get(f"http://localhost:8790{path}", headers=NAVIGATION).status_code == 503  # the interface is not built
+    assert set(looked_at) == {"C:\\Studio\\static", "C:\\Studio\\static\\index.html"}
+
+
+def test_files_of_the_interface_are_delivered(client, settings):
+    (settings.static_dir / "assets").mkdir(parents=True)
+    (settings.static_dir / "index.html").write_text("PAGE")
+    (settings.static_dir / "assets" / "a-1.js").write_text("SCRIPT")
+    (settings.static_dir.parent / "outside.txt").write_text("OUTSIDE")
+    assert client.get("/assets/a-1.js").text == "SCRIPT"
+    assert "immutable" in client.get("/assets/a-1.js").headers["cache-control"]
+    for path in ("/", "/bild", "/assets", "/assets/", "/%2E%2E/outside.txt", f"/{settings.static_dir.parent}/outside.txt"):
+        assert client.get(f"http://localhost:8790{path}").text == "PAGE", path
+
+
+# ---- Requests no browser sends, floods and limits -----------------------------------
+
+@pytest.mark.parametrize("name,values", [("Host", ("evil.example", "localhost:8790")), ("Host", ("localhost:8790",) * 2),
+                                         ("Origin", ("http://evil.example", "http://localhost:8790"))])
+def test_repeated_host_or_origin_is_refused(client, name, values):
+    headers = [*([] if name == "Host" else [("Host", "localhost:8790")]), *((name, value) for value in values)]
+    r = client.post("/api/chats", json={}, headers=headers)
+    assert r.status_code == 400 and r.json()["detail"] == "Ungültige Anfrage."
+
+
+def test_refused_requests_share_a_row_of_the_security_log(client, monkeypatch):
+    rows, clock = [], [1000.0]
+    monkeypatch.setattr(enterprise, "_session", "k" * 64)
+    monkeypatch.setattr(enterprise, "audit", lambda event, **details: rows.append((event, details)))
+    monkeypatch.setattr(security.time, "monotonic", lambda: clock[0])
+    image = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+    for _ in range(50):
+        assert client.get("/media/x.png", headers=image).status_code == 403
+    assert rows == [("access_denied", {"count": 1})]
+    clock[0] += security.DENIED_ROW_SECONDS
+    client.get("/media/x.png", headers=image)
+    assert rows[1:] == [("access_denied", {"count": 50})]  # nothing is lost, only combined
+
+
+def test_only_a_model_file_may_be_huge():
+    assert security.body_limit("/api/models/import/some-model/0") == 2**42
+    for path in ("/api/models/import/license", "/api/models/import/download", "/api/models/import/a/0/x"):
+        assert security.body_limit(path) == security.BODY_LIMIT, path
 
 
 # ---- No login any more --------------------------------------------------------------
@@ -560,3 +630,9 @@ def test_v1_paths_never_serve_the_interface(client, settings):
     for path in ("/v1", "/v1/", "/v1/models", "/v1/chat/completions"):
         r = client.get(path)
         assert r.status_code == 404 and "UI" not in r.text and r.json()["error"]["code"] == "not_enabled", path
+
+
+def test_answers_with_content_leave_no_copy_in_the_browser_cache(client):
+    chat = client.post("/api/chats", json={"temporary": True}).json()
+    for path in ("/api/chats", f"/api/chats/{chat['id']}", "/api/einstellungen"):
+        assert client.get(path).headers.get_list("cache-control") == ["no-store"], path

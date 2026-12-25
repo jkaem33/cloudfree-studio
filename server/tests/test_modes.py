@@ -761,6 +761,125 @@ def test_crash_lock_and_open_volume(studio, modes, monkeypatch):
 
 
 @mac
+def test_a_crash_of_enterprise_does_not_skip_the_administrator(studio, modes, monkeypatch):
+    """The mode ran, so the way back to Standard after a cancelled passphrase is `transition`, like at every other time."""
+    asked, passphrases = [], [True, False]
+    names = modes["main"].__globals__
+    monkeypatch.setitem(names, "authorize", lambda: asked.append(1) or len(asked) == 1)  # the first is for the switch
+    monkeypatch.setitem(names, "unlock", lambda image: Path("/Volumes/Studio") if passphrases.pop(0) else None)
+    studio.answers["crashed"] = "restart"
+    studio.answers["leave"] = None
+    studio.run("enterprise", studio.Problem("crashed", -9))
+    assert studio.modes() == ["standard", "enterprise"] and studio.saved() == "enterprise"
+    assert ("leave",) in studio.asked
+
+
+@mac
+@pytest.mark.parametrize("policy", [{}, {"force_enterprise": True}])
+def test_restore_of_a_damaged_volume_needs_the_administrator(studio, modes, monkeypatch, tmp_path, policy):
+    names = modes["main"].__globals__
+    restored = []
+    studio.policy = policy
+    studio.root.mkdir(mode=0o700)
+    (studio.root / "mode").write_text("enterprise")
+
+    def unlock(image):
+        if not restored:
+            raise studio.Problem("damaged", "checksum")
+        return Path("/Volumes/Studio")
+
+    monkeypatch.setitem(names, "unlock", unlock)
+    monkeypatch.setitem(names, "restore", lambda image, source, days: restored.append(source))
+    backup = tmp_path / "Backup.sparsebundle"
+    studio.answers |= {"archive": backup, "damaged": ["restore", None], "leave": None}
+    studio.allowed = False
+    studio.run()
+    assert not restored and not studio.started
+    assert [kind for kind, *_ in studio.asked].count("damaged") == 2  # a refusal leads back to the question
+    studio.allowed, studio.answers["damaged"] = True, ["restore"]
+    studio.run()
+    assert restored == [backup] and studio.modes() == ["enterprise"]
+
+
+@mac
+def test_the_retention_period_also_counts_for_a_half_restored_copy(studio, modes, monkeypatch):
+    seen = []
+    monkeypatch.setitem(modes["main"].__globals__, "rotate", lambda image, days: seen.append(image.name))
+    studio.root.mkdir(mode=0o700)
+    left = ["Replaced-1.sparsebundle", "Incoming-1.sparsebundle", ".Incoming-2.sparsebundle.partial"]
+    for name in [*left, "Incoming-3.txt"]:
+        (studio.root / name).mkdir()
+    studio.run("enterprise")
+    assert sorted(seen[1:]) == sorted(left)
+
+
+@mac
+def test_offline_starts_with_the_folders_of_the_lock(modes, monkeypatch, tmp_path):
+    """The whole command, with a harmless program in the place of the app."""
+    app = tmp_path / "Cloudfree.app/Contents/MacOS/Cloudfree"
+    app.parent.mkdir(parents=True)
+    app.write_text("")
+    home = tmp_path / "home"
+    home.mkdir()
+    started = []
+
+    class Window:
+        def __init__(self, command, env, **_):
+            started.append((command, env))
+            self.stdout, self.pid, self.returncode = io.BytesIO(b""), os.getpid(), 0
+            code = "import os; open(os.path.join(os.environ['TMPDIR'], 'x'), 'w').close(); print('ran')"
+            lock = command[:command.index("-p") + 2]
+            started.append(subprocess.run([*lock, sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    names = modes["launch"].__globals__
+    monkeypatch.setitem(names, "APP", app)
+    monkeypatch.setitem(names, "subprocess", SimpleNamespace(**{**vars(subprocess), "Popen": Window}))
+    modes["launch"]("offline", {}, home)
+    (command, env), done = started
+    given = {command[i + 1] for i, word in enumerate(command) if word == "-D"}
+    assert command[-1] == str(app) and command[0] == "/usr/bin/sandbox-exec"
+    assert {f"APP={app.resolve()}", f"BUNDLE={app.parents[2].resolve()}", f"STUDIO={home.resolve()}",
+            f"STATE={modes['ROOT']}"} <= given
+    assert done.stdout == "ran\n", done.stderr
+
+
+@mac
+def test_verify_policy_also_checks_the_lock(modes, monkeypatch, tmp_path):
+    from studio_server import guard_mac
+
+    names, checked = modes["verify_policy"].__globals__, []
+    monkeypatch.setitem(names, "policy", lambda: {})
+    monkeypatch.setitem(names, "ROOT", tmp_path / "root")
+    monkeypatch.setattr(guard_mac, "check_sandbox", checked.append)
+    modes["verify_policy"]("standard", {})
+    assert not checked
+    with pytest.raises(RuntimeError, match="cannot be checked"):
+        modes["verify_policy"]("offline", {})  # no folder: nobody could say that it is protected
+    (tmp_path / "root").mkdir()
+    with pytest.raises(RuntimeError, match="does not protect"):
+        modes["verify_policy"]("offline", {})
+    assert not list((tmp_path / "root").iterdir()) and "com.apple.dnssd.service" in checked[0]
+    (tmp_path / "root").chmod(0o500)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "root")
+    try:
+        modes["verify_policy"]("enterprise", {})
+    finally:
+        (tmp_path / "root").chmod(0o700)
+
+
+@mac
 def test_second_start(studio, modes):
     import fcntl
 

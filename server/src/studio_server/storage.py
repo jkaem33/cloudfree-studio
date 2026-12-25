@@ -45,9 +45,7 @@ def read_json(path: Path, default: Any = None) -> Any:
     try:
         with path.open("r", encoding="utf-8") as f:
             return json.load(f)
-    except FileNotFoundError:
-        return default
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, RecursionError, OSError):  # not UTF-8, no JSON, nested without end, not there
         return default
 
 

@@ -42,9 +42,12 @@ def _unescape(text):
 def mounts():
     """Every mount this process sees, in the order they were made (proc_pid_mountinfo(5))."""
     found = []
-    text = (PROC / "self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape")
-    for line in text.splitlines():
-        left, _, right = line.partition(" - ")
+    # Only "\n" ends a line. The kernel writes every other character of a folder name as it is, and `splitlines` would
+    # break the line at some of them (CR, U+0085, U+2028): then no mount could be read any more, also not our own.
+    for line in (PROC / "self/mountinfo").read_bytes().split(b"\n"):
+        if not line:
+            continue
+        left, _, right = line.decode("utf-8", "surrogateescape").partition(" - ")
         fields, rest = left.split(" "), right.split(" ")
         if len(fields) < 6 or len(rest) < 3:
             raise RuntimeError("Unreadable list of mounts")

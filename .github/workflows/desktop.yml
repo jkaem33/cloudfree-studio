@@ -135,7 +135,9 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
+      # The caches only make pull requests faster. A release (release.yml calls this workflow) is built without them.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.workflow != 'Release'
         with:
           workspaces: desktop/src-tauri -> target
           key: ${{ matrix.label }}
@@ -143,6 +145,7 @@ jobs:
 
       - name: Cache the Tauri CLI
         id: tauri-cli
+        if: github.workflow != 'Release'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -157,6 +160,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.7"
+          enable-cache: ${{ github.workflow != 'Release' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.15.0"

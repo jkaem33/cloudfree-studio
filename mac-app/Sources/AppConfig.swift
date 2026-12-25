@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import os
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -21,22 +22,48 @@ struct AppConfig: Sendable {
     /// Same file as `POLICY` in `scripts/enterprise_launcher.py`.
     static let policyURL = URL(filePath: "/Library/Application Support/Cloudfree Studio/policy.json")
     @MainActor static let policy = (try? JSONSerialization.jsonObject(with: Data((ProcessInfo.processInfo.environment["STUDIO_POLICY"] ?? "{}").utf8)) as? [String:Any]) ?? [:]
-    static let secret = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
+    /// The session key of the server this app runs, "" without one. A server that has ended takes its key with it, so
+    /// a program that takes the port afterwards learns nothing that opens the next server.
+    static var secret: String { key.withLock { $0 } }
+    private static let key = OSAllocatedUnfairLock(initialState: "")
+    static func renewSecret() { setSecret(hex(randomBytes())) }
+    static func dropSecret() { setSecret("") }
+    private static func setSecret(_ value: String) { key.withLock { $0 = value } }
+
+    private static func randomBytes() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
+    private static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    /// Switches for tests (`mac-app/README.md`). They write what the window shows to a file, so the protected modes have none.
+    static func testSwitch(_ name: String) -> String? {
+        restricted ? nil : ProcessInfo.processInfo.environment[name].flatMap { $0.isEmpty ? nil : $0 }
+    }
     private static let privateSession = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
 
     static func send(_ input: URLRequest) async throws -> (Data, URLResponse) {
         guard restricted else { return try await URLSession.shared.data(for: input) }
         guard let url = input.url, url.host == "127.0.0.1", url.scheme == "http" else { throw URLError(.badURL) }
-        let proof = url.deletingLastPathComponent().absoluteURL
-        guard let endpoint = URL(string: "/api/enterprise/proof", relativeTo: proof) else { throw URLError(.badURL) }
-        let (body, response) = try await privateSession.data(for: URLRequest(url: endpoint, timeoutInterval: input.timeoutInterval))
-        let expected = SHA256.hash(data: Data(secret.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard (response as? HTTPURLResponse)?.statusCode == 200, body == Data(expected.utf8) else {
+        guard let endpoint = URL(string: "/api/enterprise/proof", relativeTo: url) else { throw URLError(.badURL) }
+        let key = secret
+        let nonce = hex(randomBytes())
+        var question = URLRequest(url: endpoint, timeoutInterval: input.timeoutInterval)
+        question.setValue(nonce, forHTTPHeaderField: "X-Studio-Nonce")
+        let (body, response) = try await privateSession.data(for: question)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, proven(body, nonce: nonce, key: key) else {
             throw URLError(.userAuthenticationRequired)
         }
         var request = input
-        request.setValue(secret, forHTTPHeaderField: "X-Studio-Session")
+        request.setValue(key, forHTTPHeaderField: "X-Studio-Session")
         return try await privateSession.data(for: request)
+    }
+
+    /// Whoever answers holds the key only if it can sign a fresh random value with it (`enterprise.proof`). An answer
+    /// that was seen earlier does not fit the next question. Without a key nobody can prove anything.
+    static func proven(_ answer: Data, nonce: String, key: String) -> Bool {
+        let digits = Array(answer)
+        guard !key.isEmpty, digits.count == 64 else { return false }
+        let code = stride(from: 0, to: 64, by: 2).compactMap { UInt8(String(decoding: digits[$0..<$0 + 2], as: UTF8.self), radix: 16) }
+        // compares in constant time
+        return HMAC<SHA256>.isValidAuthenticationCode(code, authenticating: Data(nonce.utf8), using: SymmetricKey(data: Data(key.utf8)))
     }
 
     var serverHost: String { Self.restricted ? "127.0.0.1" : "localhost" }

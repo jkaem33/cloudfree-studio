@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Smoke test of `./setup.sh --update` without network, uv or npm.
+# Smoke test of `./setup.sh --update` and of the download step of install.sh without network, uv or npm.
 #
 # Builds a throwaway "origin" (bare repo) and a clone in a temp folder, both holding this repo's
 # setup.sh, with two release tags. uv and npm are stubs on PATH that only record their arguments.
 # Then it checks the marker lines and exit codes of setup.sh --update:
 #   0 updated, 0 already up to date, 2 confirmation needed (no tty, no --yes), 3 local changes,
 #   4 not exactly on a release tag / not a git checkout, 6 unknown tag, 7 a build step failed.
+# At the end install.sh gets a release from an origin that also has a branch of the same name.
 #
 # Usage: scripts/ci/setup_update_smoke.sh            (temp folder is removed at the end)
 #        SMOKE_WORK=<dir> scripts/ci/setup_update_smoke.sh   (use and keep this folder)
@@ -132,6 +133,7 @@ run_update 6 --tag v9.9.9 --yes || true
 expect_line "::error 6"
 expect_version "1.0.0"
 run_update 2 --tag v1.2.0-rc1 --yes || true
+run_update 2 --tag $'v1.1.0\nx' --yes || true   # one valid line is not enough
 
 # Local change of a tracked file -> 3.
 echo "changed" >> "$CLONE/VERSION"
@@ -159,7 +161,8 @@ fi
 unset SMOKE_FAIL_TOOL
 git -C "$CLONE" checkout -q v1.0.0
 
-# The update itself: v1.0.0 -> v1.1.0 (v1.2.0-rc1 and the branch tip are ignored).
+# The update itself: v1.0.0 -> v1.1.0 (v1.2.0-rc1, the branch tip and a local branch named like the release are ignored).
+git -C "$CLONE" branch -q v1.1.0 origin/main
 if run_update 0 --yes; then
   for line in "::previous v1.0.0" "::step fetch" "::step checkout" "::step python" "::step web" "::done v1.1.0"; do
     expect_line "$line"
@@ -209,6 +212,41 @@ code=0
 code=0
 (cd "$CLONE" && ./setup.sh --tag v1.1.0) > "$OUT" 2>&1 < /dev/null || code=$?
 [ "$code" = 2 ] && echo "ok:   --tag without --update -> exit 2" || { echo "FAIL: --tag alone exited $code"; FAILS=$((FAILS + 1)); }
+
+# ---- install.sh: a branch named like the release never wins, not in a new copy and not in an update ----
+RELEASES="$WORK/releases"
+mkdir -p "$RELEASES"
+git -C "$RELEASES" init -q
+printf '#!/bin/sh\nexit 0\n' > "$RELEASES/setup.sh"
+chmod +x "$RELEASES/setup.sh"
+for version in 1.0.0 1.1.0; do
+  echo "$version" > "$RELEASES/VERSION"
+  git -C "$RELEASES" add -A
+  git -C "$RELEASES" commit -q -m "Release $version"
+  git -C "$RELEASES" tag "v$version"
+done
+echo "from a branch" > "$RELEASES/VERSION"
+git -C "$RELEASES" commit -q -am "Not a release"
+git -C "$RELEASES" branch v1.0.0
+git -C "$RELEASES" branch v1.1.0
+
+expect_install() {   # expect_install REF EXPECTED_CODE VERSION
+  local got code=0
+  STUDIO_HOME="$WORK/installed" CLOUDFREE_REPO_URL="file://$RELEASES" CLOUDFREE_REF="$1" \
+    sh "$SOURCE_REPO/install.sh" > "$OUT" 2>&1 < /dev/null || code=$?
+  got="$(cat "$WORK/installed/website/VERSION" 2>/dev/null || echo nothing)"
+  if [ "$code" = "$2" ] && [ "$got" = "$3" ]; then
+    echo "ok:   install.sh $1 -> $3"
+  else
+    echo "FAIL: install.sh $1 exited $code and installed: $got, expected $2 and $3"
+    sed 's/^/    | /' "$OUT"
+    FAILS=$((FAILS + 1))
+  fi
+}
+expect_install v9.9.9 1 nothing
+expect_install v1.0.0 0 1.0.0
+git -C "$WORK/installed/website" branch -q v1.1.0 origin/main
+expect_install v1.1.0 0 1.1.0
 
 if [ "$FAILS" -gt 0 ]; then
   echo "setup --update smoke test: $FAILS failure(s)"

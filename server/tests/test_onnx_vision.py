@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw
 
 from studio_server import (catalog, compatibility, documents, enterprise, i18n, lipsync, native_media, onnx_vision,
                            platform_support, workflows)
+from conftest import process_gone
 from studio_server import onnx_vision_worker as worker
 
 PC = {"linux-x64", "windows-x64", "linux-arm64", "windows-arm64"}
@@ -447,6 +448,27 @@ def test_pictures_are_bounded_and_upright(monkeypatch):
 
 
 # ---- the catalog -----------------------------------------------------------------------------------
+@pytest.mark.skipif(sys.platform == "win32", reason="a stand-in with a shebang")
+def test_a_picture_never_starts_another_program(tmp_path, monkeypatch):
+    """Pillow gives PostScript to Ghostscript, whatever the name of the file says."""
+    from PIL import EpsImagePlugin
+
+    program = tmp_path/"gs"
+    program.write_text(f"#!/bin/sh\ntouch {tmp_path}/started\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setattr(EpsImagePlugin, "gs_binary", None)
+    monkeypatch.setattr(EpsImagePlugin, "gs_windows_binary", None)
+    eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n%%EndComments\nshowpage\n%%EOF\n"
+    with pytest.raises(worker.Unreadable):
+        worker.read_picture(eps)
+    assert not (tmp_path/"started").exists()
+    for kind in ("PNG", "JPEG", "WEBP", "TIFF", "GIF", "BMP", "HEIF"):
+        if kind == "HEIF":
+            pytest.importorskip("pillow_heif").register_heif_opener()
+        assert worker.read_picture(picture(kind=kind)).size == (320, 240)
+
+
 def test_entries_are_pinned_and_only_for_pcs():
     cat = catalog.load()
     entries = [e for e in cat.entries if e.backend == "vision"]
@@ -617,6 +639,25 @@ def test_cancel_and_time_limit_end_the_process(scripted, monkeypatch):
     with pytest.raises(HTTPException) as caught:
         onnx_vision.run(scripted.models, "ocr", b"sleep")
     assert caught.value.detail == i18n.msg("vision.time") and onnx_vision._worker is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups")
+def test_a_program_the_worker_started_ends_with_it(scripted, monkeypatch, tmp_path):
+    """It holds the pipe open: only the worker would end, and the page would wait for the other one."""
+    note = tmp_path/"pid"
+    monkeypatch.setattr(onnx_vision, "command", lambda *_: [sys.executable, "-c", f"""
+import pathlib, subprocess
+pathlib.Path({str(note)!r}).write_text(str(subprocess.Popen(["/bin/sleep", "20"]).pid))
+"""])
+    monkeypatch.setitem(onnx_vision.SECONDS, "ocr", 1)
+    began = time.monotonic()
+    with pytest.raises(HTTPException) as caught:
+        onnx_vision.run(scripted.models, "ocr", b"x")
+    assert caught.value.detail == i18n.msg("vision.time") and time.monotonic() - began < 10
+    until = time.monotonic() + 5
+    while not process_gone(int(note.read_text())) and time.monotonic() < until:
+        time.sleep(.05)
+    assert process_gone(int(note.read_text()))
 
 
 def test_the_process_ends_when_nobody_asks_again(scripted, monkeypatch):

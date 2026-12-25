@@ -35,6 +35,7 @@ the browser.
 from __future__ import annotations
 
 import json
+import time
 from typing import Iterable
 from urllib.parse import urlsplit
 
@@ -96,11 +97,14 @@ def api_error_payload(status: int, message: str, code: str | None = None, param:
 BODY_LIMIT = 512 * 1024  # enough for a 100,000 character chat message
 # Larger limits for single paths (prefix, bytes), e.g. uploads. First match wins.
 PATH_BODY_LIMITS: list[tuple[str, int]] = [(API_PREFIX + "/", API_BODY_LIMIT)]
+# Only {id}/{index} below it carries a model file. A single part, such as /license, is a JSON route of an entry
+# that happens to be named "import".
+MODEL_IMPORT_PREFIX = "/api/models/import/"
 
 
 def body_limit(path: str) -> int:
     for prefix, limit in PATH_BODY_LIMITS:
-        if path.startswith(prefix):
+        if path.startswith(prefix) and (prefix != MODEL_IMPORT_PREFIX or path.count("/") == prefix.count("/") + 1):
             return limit
     return BODY_LIMIT
 
@@ -109,6 +113,8 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 # Allowed values for STUDIO_HOST: loopback only
 LOOPBACK_BIND = {"127.0.0.1", "::1", "localhost"}
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Refused requests share one row of the security log per this many seconds
+DENIED_ROW_SECONDS = 60
 
 CONTENT_SECURITY_POLICY = "; ".join(
     [
@@ -136,6 +142,8 @@ SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"cross-origin-opener-policy", b"same-origin"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-frame-options", b"DENY"),
+    # A link in an answer must not make the browser look up its host name before a click
+    (b"x-dns-prefetch-control", b"off"),
     # Microphone only for Studio itself (dictation), everything else off
     (b"permissions-policy", b"camera=(), geolocation=(), payment=(), usb=(), microphone=(self)"),
 ]
@@ -234,6 +242,16 @@ class LocalOnlyMiddleware:
     def __init__(self, app, port: int):
         self.app = app
         self.port = int(port)
+        self._denied = 0
+        self._denied_row_at: float | None = None
+
+    def _log_denied(self) -> None:
+        """Any open web page can cause refused requests, and old logs are never deleted: one row stands for many."""
+        self._denied += 1
+        now = time.monotonic()
+        if self._denied_row_at is None or now - self._denied_row_at >= DENIED_ROW_SECONDS:
+            enterprise.audit("access_denied", count=self._denied)
+            self._denied, self._denied_row_at = 0, now
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -247,6 +265,11 @@ class LocalOnlyMiddleware:
         if not client or client[0] not in LOOPBACK_CLIENTS:
             return await _reject(send, 403, msg("security.local_only"), path, "local_only")
 
+        # Of two equal headers only one would be checked. No browser sends them twice.
+        names = [name.lower() for name, _ in scope.get("headers", [])]
+        if names.count(b"host") > 1 or names.count(b"origin") > 1:
+            return await _reject(send, 400, msg("security.bad_request"), path, "bad_request")
+
         if not host_allowed(headers.get("host"), port):
             return await _reject(send, 421, msg("security.wrong_host", port=port), path, "wrong_host")
 
@@ -256,11 +279,14 @@ class LocalOnlyMiddleware:
 
         if enterprise.enabled():
             if path == "/api/enterprise/proof" and method == "GET":
+                answer = enterprise.proof(headers.get("x-studio-nonce", ""))
+                if answer is None:
+                    return await _reject(send, 400, msg("security.bad_request"), path, "bad_nonce")
                 await send({"type": "http.response.start", "status": 200,
                             "headers": _with_security_headers([(b"cache-control", b"no-store")])})
-                return await send({"type": "http.response.body", "body": enterprise.proof().encode()})
+                return await send({"type": "http.response.body", "body": answer.encode()})
             if not enterprise.authorized(headers) or enterprise.blocked(method, path):
-                enterprise.audit("access_denied")
+                self._log_denied()
                 return await _reject(send, 403, msg(enterprise.denied()), path, "enterprise")
 
         site = headers.get("sec-fetch-site")
@@ -297,7 +323,7 @@ class LocalOnlyMiddleware:
                 if declared > limit:
                     return await _reject(send, 413, msg("security.too_large"), path, "too_large")
             else:
-                if limit and path.startswith(("/api/workspace/adapter", "/api/workspace/transform", "/api/models/import/")):
+                if limit and path.startswith(("/api/workspace/adapter", "/api/workspace/transform", MODEL_IMPORT_PREFIX)):
                     return await _reject(send, 411, msg("security.bad_request"), path)
                 # without Content-Length (chunked): count along and buffer within the limit
                 body = await _read_limited(receive, limit)
@@ -310,6 +336,9 @@ class LocalOnlyMiddleware:
                 message = {**message, "headers": _with_security_headers(message.get("headers", []))}
                 if enterprise.enabled():
                     message["headers"] = [(k,v) for k,v in message["headers"] if k.lower()!=b"cache-control"]
+                    message["headers"].append((b"cache-control", b"no-store"))
+                elif path.startswith("/api") and all(k.lower() != b"cache-control" for k, _ in message["headers"]):
+                    # chats and other content: no copy in the browser's cache (a temporary chat would outlive itself there)
                     message["headers"].append((b"cache-control", b"no-store"))
             await send(message)
 

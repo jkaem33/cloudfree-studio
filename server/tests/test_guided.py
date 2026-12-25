@@ -94,6 +94,16 @@ def test_rejects_bad_inputs_and_unapproved_models(client, monkeypatch):
     assert not studio.workbench.holder
 
 
+def test_a_preview_by_a_video_model_needs_the_video_tool(client, monkeypatch):
+    allowed = {"image"}
+    monkeypatch.setattr(guided.enterprise, "tool_allowed", lambda name: name in allowed)
+    preview = payload(b"x", model="wan-2.2-ti2v-5b", kind="preview")
+    assert client.post(PATH, content=preview).status_code == 403
+    assert client.post(PATH, content=payload(b"x")).status_code != 403
+    allowed.add("video")
+    assert client.post(PATH, content=preview).status_code != 403
+
+
 def test_motion_compensation_and_cuts():
     image = Image.new("RGB", (256, 256), "black")
     painted = Image.new("RGB", image.size, "blue")

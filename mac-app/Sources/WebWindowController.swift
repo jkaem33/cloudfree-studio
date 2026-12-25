@@ -22,8 +22,15 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     private let dockProgress = DockProgress()
     private let blockedHint = BlockedHint()
     private var webView: WKWebView?
-    /// The content rules of the protected modes are in place.
-    private var fenced = false
+    /// The web view that has the content rules of the protected modes.
+    private weak var fenced: WKWebView?
+    /// Kept for as long as the app runs: a new web view (`forgetPage`) finds its unsent texts here. Standard and Offline
+    /// each keep their own localStorage (settings, drafts, language). Enterprise leaves nothing outside the encrypted
+    /// volume; the server keeps its saved content there.
+    private lazy var store: WKWebsiteDataStore = AppConfig.enterprise ? .nonPersistent()
+        : AppConfig.offline ? WKWebsiteDataStore(forIdentifier: Self.offlineStore) : .default()
+    /// Protected modes: the key the open page shows to the server.
+    private var cookie: HTTPCookie?
     private var tools: [ObjectIdentifier: NSWindow] = [:]
     private var titles: [ObjectIdentifier: NSKeyValueObservation] = [:]
 
@@ -63,6 +70,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window.backgroundColor = .white
         window.minSize = NSSize(width: 900, height: 600)
         window.isReleasedWhenClosed = false
+        // macOS would keep a picture of the window in the Library folder. The size and position are stored by name below.
+        window.isRestorable = false
         window.tabbingMode = .disallowed
         window.center()
         window.setFrameAutosaveName("CloudfreeHauptfenster")
@@ -143,11 +152,10 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         closeTools()
         window?.contentView = recovery
         window?.makeFirstResponder(recovery.retryButton)
-        let env = ProcessInfo.processInfo.environment
         // Tests only: CLOUDFREE_TEST_DIAGNOSE=1 runs the diagnostics at once (the dump then has them).
-        if env["CLOUDFREE_TEST_DIAGNOSE"] == "1" { recovery.runDiagnostics() }
+        if AppConfig.testSwitch("CLOUDFREE_TEST_DIAGNOSE") == "1" { recovery.runDiagnostics() }
         // Tests only: CLOUDFREE_SNAPSHOT=/path.png saves an image of the recovery screen after 4 s.
-        if let path = env["CLOUDFREE_SNAPSHOT"], !path.isEmpty {
+        if let path = AppConfig.testSwitch("CLOUDFREE_SNAPSHOT") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(4))
                 if window?.contentView === recovery { recovery.writeSnapshot(to: path) }
@@ -170,6 +178,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     /// Shows Studio. `reload`: load the page again even if the web view shows Studio already
     /// (after the server restarted for an update, the interface may be new).
     func showStudio(reload: Bool = false) {
+        if let cookie, cookie.value != AppConfig.secret { forgetPage() } // it belongs to an earlier server
         let web = webView ?? makeWebView()
         webView = web
         window?.contentView = web
@@ -177,6 +186,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             Task { @MainActor in
                 do {
                     if AppConfig.restricted { try await fence(web) }
+                    guard web === webView else { return } // the server ended in the meantime
                     open(web)
                 } catch {
                     showError(.launchFailed(reason: error.localizedDescription), logTail: "")
@@ -185,10 +195,24 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         }
     }
 
+    /// Protected modes: the server has ended, and another program may take its port. The open page would go on asking
+    /// there, with its cookie and its texts, so it goes away. The next server gets a new page and a new key.
+    func forgetPage() {
+        guard AppConfig.restricted, let web = webView else { return }
+        closeTools()
+        web.stopLoading()
+        web.navigationDelegate = nil
+        web.uiDelegate = nil
+        if window?.contentView === web { window?.contentView = placeholder }
+        webView = nil
+        if let cookie { store.httpCookieStore.delete(cookie) }
+        cookie = nil
+    }
+
     /// Protected modes: every page, frame and tool window may load only from Studio itself. A rule set that
     /// WebKit does not accept stops the start instead of leaving the page without it.
     private func fence(_ web: WKWebView) async throws {
-        guard !fenced else { return }
+        guard fenced !== web else { return }
         let own = NSRegularExpression.escapedPattern(for: "http://127.0.0.1:\(config.port)/").replacingOccurrences(of: "\\", with: "\\\\")
         let allowed = ["^" + own, "^blob:", "^data:", "^about:"]
             .map { #"{"trigger":{"url-filter":"\#($0)"},"action":{"type":"ignore-previous-rules"}}"# }
@@ -196,7 +220,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "studio-\(config.port)", encodedContentRuleList: rules) else { throw CocoaError(.featureUnsupported) }
         web.configuration.userContentController.add(list)
-        fenced = true
+        fenced = web
     }
 
     private func open(_ web: WKWebView) {
@@ -209,6 +233,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             .name: "studio_session", .value: AppConfig.secret, .domain: "127.0.0.1", .path: "/",
             HTTPCookiePropertyKey("HttpOnly"): "TRUE", HTTPCookiePropertyKey("SameSite"): "Strict"
         ]) else { return }
+        self.cookie = cookie
         web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { web.load(request) }
     }
 
@@ -261,10 +286,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     private func makeWebView() -> WKWebView {
         let conf = WKWebViewConfiguration()
-        // Standard and Offline each keep their own localStorage (settings, drafts, language). Enterprise leaves
-        // nothing outside the encrypted volume; the server keeps its saved content there.
-        conf.websiteDataStore = AppConfig.enterprise ? .nonPersistent()
-            : AppConfig.offline ? WKWebsiteDataStore(forIdentifier: Self.offlineStore) : .default()
+        conf.websiteDataStore = store
         if AppConfig.restricted {
             // macOS does not apply the app's sandbox to the network process of WebKit. A proxy that does not
             // exist, without a way round it, keeps every request and name lookup of the page on this Mac.
@@ -305,7 +327,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             """
             conf.userContentController.addUserScript(WKUserScript(source:block,injectionTime:.atDocumentStart,forMainFrameOnly:false))
         }
-        let web = StudioWebView(frame: .zero, configuration: conf)
+        let web = StudioWebView.make(conf)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = false
@@ -339,9 +361,16 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             decisionHandler(.allow)
             return
         }
-        // everything outside Studio belongs in the real browser
-        if ["http", "https", "mailto"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
+        openOutside(action)
         decisionHandler(.cancel)
+    }
+
+    /// Everything outside Studio belongs in the real browser, but only after a click on a link of the page itself:
+    /// neither a script nor the frame with HTML from an answer may open an address.
+    private func openOutside(_ action: WKNavigationAction) {
+        guard !AppConfig.restricted, action.navigationType == .linkActivated, action.targetFrame?.isMainFrame != false,
+              let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme ?? "") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
@@ -366,7 +395,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         enterpriseRetry = false
-        guard let path = ProcessInfo.processInfo.environment["CLOUDFREE_SNAPSHOT"], !path.isEmpty else { return }
+        guard let path = AppConfig.testSwitch("CLOUDFREE_SNAPSHOT") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
             guard let image = try? await webView.takeSnapshot(configuration: nil),
@@ -452,7 +481,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 640),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                  backing: .buffered, defer: false)
-            let tool = StudioWebView(frame: .zero, configuration: configuration)
+            let tool = StudioWebView.make(configuration)
             tool.uiDelegate = self
             tool.navigationDelegate = self
             tool.pageZoom = webView.pageZoom
@@ -461,6 +490,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             child.tabbingMode = .disallowed
             child.minSize = NSSize(width: 350, height: 300)
             child.isReleasedWhenClosed = false
+            child.isRestorable = false // as the main window
             child.delegate = self
             child.center()
             child.setFrameOrigin(NSPoint(x: child.frame.minX + CGFloat(tools.count * 24),
@@ -476,8 +506,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             return tool
         }
         if let url = action.request.url {
-            if config.isStudio(url) { webView.load(action.request) }
-            else if !AppConfig.restricted && ["https", "http", "mailto"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
+            if config.isStudio(url) { webView.load(action.request) } else { openOutside(action) }
         }
         return nil
     }
@@ -632,7 +661,7 @@ final class LanguageBridge: NSObject, WKScriptMessageHandler {
             (NSApp.delegate as? AppDelegate)?.selectMode(mode)
             return
         }
-        guard let lang = AppLanguage.parse(message.body as? String) else { return }
+        guard message.frameInfo.isMainFrame, let lang = AppLanguage.parse(message.body as? String) else { return }
         onLanguage?(lang)
     }
 

@@ -136,7 +136,7 @@ git clone https://github.com/jkaem33/cloudfree-studio.git
 cd cloudfree-studio
 ```
 
-This gives you the development state. For the latest release, run `git checkout` with its tag, for example `git checkout v3.3.0`. Only an install on a release tag can update itself.
+This gives you the development state. For the latest release, run `git checkout` with its tag, for example `git checkout v3.3.1`. Only an install on a release tag can update itself.
 
 ## 4. Choose a storage location (optional)
 
@@ -396,7 +396,7 @@ A copy from a release archive (no `.git`) cannot update itself: download the new
 1. Quit Studio (⌘Q in the Mac app, Quit in the desktop app's tray, `Ctrl+C` in the terminal).
 2. Remove the app. Mac: move Cloudfree to the Trash. Windows: Settings › Apps › Cloudfree Studio › Uninstall. Linux: delete the AppImage, or `sudo apt remove cloudfree-studio`.
 3. Move `STUDIO_HOME` to the Trash. **It contains your chats and images**, so save what you want to keep first.
-4. Mac app only: move `~/Library/Application Support/Cloudfree Studio Enterprise` to the Trash. **If you used Enterprise, the encrypted volume with all its data is in there.** Linux, if you used Enterprise: the same for `~/.local/share/cloudfree-studio-enterprise`. Windows, if you used Enterprise: open PowerShell as administrator in the program folder and run `powershell -ExecutionPolicy Bypass -File enterprise-setup.ps1 -Action Remove`. It removes the scheduled tasks, keeps the encrypted drive and prints where it is. Do this before you uninstall the app.
+4. Move the folder with the checksums of the engines and the chosen security mode to the Trash. Mac: `~/Library/Application Support/Cloudfree Studio Enterprise`. Linux: `~/.local/share/cloudfree-studio-enterprise`. Windows: `%LOCALAPPDATA%\Cloudfree Studio Enterprise`. **If you used Enterprise on a Mac or on Linux, the encrypted volume with all its data is in there.** Windows, if you used Enterprise, first: open PowerShell as administrator in the program folder and run `powershell -ExecutionPolicy Bypass -File enterprise-setup.ps1 -Action Remove`. It removes the scheduled tasks, keeps the encrypted drive and prints where it is. Do this before you uninstall the app.
 5. If you set `STUDIO_MODELS_DIR`, delete that folder too.
 6. Delete the repo folder, if you have one outside `STUDIO_HOME`.
 

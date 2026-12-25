@@ -948,10 +948,13 @@ def test_a_task_that_never_answers(windows, workspace):
         m.task(m.vault(), "Attach", seconds=0.3)
 
 
-def vhdx(parent=False, tables=2):
-    """The parts of a VHDX that `valid` reads."""
+def vhdx(parent=False, tables=2, logs=(b"", b""), damaged=()):
+    """The parts of a VHDX that `valid` reads. The second header is the newer one."""
     data = bytearray(0x210000)
     data[:8] = b"vhdxfile"
+    for number, (place, log) in enumerate(zip(m.HEADERS, logs)):
+        struct.pack_into("<4sIQ32x16s", data, place, b"head", 0, 7 + number, log)
+        struct.pack_into("<I", data, place + 4, m.crc32c(data[place:place + 4096]) ^ (number in damaged))
     for table in m.REGION_TABLES[:tables]:
         struct.pack_into("<4sIII", data, table, b"regi", 0, 1, 0)
         struct.pack_into("<16sQII", data, table + 16, m.METADATA_REGION, 0x200000, 0x10000, 1)
@@ -964,12 +967,20 @@ def vhdx(parent=False, tables=2):
 def test_valid_backup(tmp_path):
     file = tmp_path / "a.vhdx"
     for content, good in ((vhdx(), True), (vhdx(tables=1), True), (vhdx(parent=True), False), (vhdx(tables=0), False),
-                          (b"vhdxfile", False), (b"other", False)):
+                          (b"vhdxfile", False), (b"other", False),
+                          # Windows writes a waiting log into the file first: it could add the name of a parent
+                          (vhdx(logs=(b"", b"x" * 16)), False), (vhdx(logs=(b"x" * 16, b"")), True),
+                          (vhdx(logs=(b"x" * 16, b""), damaged=[1]), False), (vhdx(logs=(b"", b"x" * 16), damaged=[1]), True),
+                          (vhdx(damaged=[0, 1]), False)):
         file.write_bytes(content)
         assert m.valid(file) is good
     file.write_bytes(vhdx())
     (tmp_path / "link.vhdx").symlink_to(file)
     assert not m.valid(tmp_path / "link.vhdx") and not m.valid(tmp_path / "none") and not m.valid(tmp_path)
+
+
+def test_checksum_of_a_disk_header():
+    assert m.crc32c(b"123456789") == 0xE3069283  # the check value of CRC-32C
 
 
 def test_copy_keeps_the_content_and_the_first_day(windows, tmp_path):
@@ -1577,15 +1588,20 @@ def box(windows, monkeypatch, tmp_path):
         monkeypatch.setattr(studio_server, name, getattr(studio_server, name))
     monkeypatch.setattr(guard, "check_sandbox", lambda: None)
     monkeypatch.setattr(guard, "null_device", lambda: None)
+    modes = []
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(
+        SEM_FAILCRITICALERRORS=1, SEM_NOGPFAULTERRORBOX=2, SetErrorMode=modes.append))
     started = []
     monkeypatch.setattr(m, "Inside", lambda name, port: started.append((name, port)) or SimpleNamespace(active=m.Counter()))
-    return SimpleNamespace(temp=temp, pipes=pipes, server=studio_server, started=started, monkeypatch=monkeypatch)
+    return SimpleNamespace(temp=temp, pipes=pipes, server=studio_server, started=started, error_modes=modes,
+                           monkeypatch=monkeypatch)
 
 
 def test_inside_becomes_the_server(box):
     def main():
         assert os.environ["TEMP"] == os.environ["LOCALAPPDATA"] == str(box.temp) and "STUDIO_INSIDE" not in os.environ
         assert box.server.port_answers(8820) is False
+        assert box.error_modes == [3]  # before the server starts an engine
         with box.server.loopback_sockets("127.0.0.1", 8820)[0] as sock:
             port = sock.getsockname()[1]
             assert port != 8820 and box.started[0][1]() == port

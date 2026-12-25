@@ -13,7 +13,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import catalog, platform_support
+from . import catalog, engine_files, platform_support
 from .model_download import DISK_MARGIN_BYTES, disk_free, missing_bytes
 from .workbench import Holder
 
@@ -242,7 +242,7 @@ async def check_files(manager, entry):
         arch = await asyncio.to_thread(inspect_files, manager, entry)
         if entry.role == "chat" and entry.format == "gguf" and not_chat(arch):
             raise ValueError
-    except (ValueError, KeyError, TypeError, OSError, struct.error):
+    except (ValueError, KeyError, TypeError, OSError, RecursionError, struct.error):
         manager.record_probe(entry, "invalid")
         return False, None
     manager.record_probe(entry, "checked", arch)
@@ -304,6 +304,7 @@ async def run_probe(manager, entry):
                         manager.record_probe(entry, "mapped", arch)
                     return
                 argv = [str(studio.engine.binary), "models", "list", "--offline", "--models-dir", tmp]
+                await asyncio.to_thread(engine_files.verify, argv[0])
             else:
                 argv = [sys.executable, "-IB", "-m", "studio_server.compatibility", entry.role, entry.format,
                         str(manager.dirs.install_dir(entry)), str(manager.settings.engine_root), tmp,
@@ -313,6 +314,7 @@ async def run_probe(manager, entry):
                 return
             proc = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE,
                                                        stderr=asyncio.subprocess.DEVNULL,
+                                                       env=studio.engine.environment() if runtime.probe == "mapping" else None,
                                                        **platform_support.popen_group_kwargs())
             talk = asyncio.create_task(proc.communicate())
             stopped = asyncio.create_task(stop.wait())

@@ -109,6 +109,23 @@ def test_a_due_schedule_says_why_it_waits(client, tasks):
     assert view(client, uid)["waiting"] is None  # not due yet: nothing to explain
 
 
+@pytest.mark.parametrize("action", ["pause", "remove"])
+def test_a_schedule_changed_during_the_power_reading_stays_changed(client, tasks, action):
+    calls = answers(tasks, {"text": "x"})
+    uid = add(client, tasks)
+    betrieb = client.app.state.studio.betrieb
+    betrieb.power = {**betrieb.power, "source": "akku"}
+
+    def reader():
+        tasks.update(uid, action)  # the person clicks while Studio waits for the reading
+        return {**betrieb.power, "source": "netzteil"}
+
+    betrieb.power_reader = reader
+    tick(client, tasks)
+    assert not calls
+    assert [row["enabled"] for row in tasks.read()] == ([False] if action == "pause" else [])
+
+
 def test_a_due_schedule_notices_the_power_adapter_at_once(client, tasks):
     calls = answers(tasks, {"text": "x"})
     uid = add(client, tasks)

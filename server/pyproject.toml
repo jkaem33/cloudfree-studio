@@ -1,6 +1,6 @@
 [project]
 name = "studio-server"
-version = "3.3.0"
+version = "3.3.1"
 description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and image generation (Draw Things or stable-diffusion.cpp)"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
@@ -37,7 +37,9 @@ dependencies = [
 studio-server = "studio_server:main"
 
 [build-system]
-requires = ["uv_build>=0.13.7,<0.15.0"]
+# The same minimum as required-version below and no maximum: every uv that may run here then uses its built-in
+# backend. With a range that leaves one out, that uv would load uv_build from PyPI, which uv.lock does not cover.
+requires = ["uv_build>=0.13"]
 build-backend = "uv_build"
 
 [tool.uv]

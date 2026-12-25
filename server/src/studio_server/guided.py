@@ -522,7 +522,11 @@ def register(app, studio):
             temp = tempfile.TemporaryDirectory(prefix="eingabe-", dir=studio.settings.work_dir)
             folder = Path(temp.name)
             body = await upload(request, folder/"source")
-            if not enterprise.tool_allowed("video" if body.kind == "video" else "image"):
+            entry = studio.models.cat.get(body.model)
+            tools = {"video" if body.kind == "video" else "image"}
+            if entry is not None and entry.role == "video":
+                tools.add("video")  # a preview is one picture, but the video model makes it
+            if not all(map(enterprise.tool_allowed, tools)):
                 raise HTTPException(403, i18n.msg(enterprise.denied()))
             media = f"video/{body.container}" if body.kind == "video" else "image/png"
             report = creative.Progress(studio, body.model)

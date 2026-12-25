@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -150,3 +151,25 @@ def test_deep_nesting_and_long_input_stay_bounded():
     out = render(long_text)
     assert out.count("<li>") == 2000
     assert "<math" not in render("$" + "x" * 3000 + "$")
+
+
+def test_marks_of_the_renderer_cannot_come_from_the_text():
+    text = "[AAAAAAAAAA](http://x.test)"
+    for _ in range(4):
+        text = "[" + text + "\x010\x02" * 15 + "](http://x.test)"
+    for out in (render(text), render_inline(text)):
+        assert len(out) < 2 * len(text) + 100
+    assert render("a\x00BR\x00b\x1fc") == "<p>aBRbc</p>"
+    assert "\x01" not in render("```\n\x010\x02\n```")
+
+
+@pytest.mark.parametrize("text", ["[" * 50000, "[a](" * 20000])
+def test_open_brackets_take_linear_time(text):
+    start = time.perf_counter()
+    assert render(text) == f"<p>{text}</p>"
+    assert time.perf_counter() - start < 5  # a search per bracket took 8 seconds for 8,000 of "[a]("
+
+
+def test_brackets_still_pair_like_before():
+    out = render("[a [b] \\] c](http://x.test/(1)) [open [d](http://y.test) (e\n[f](z\n)")
+    assert out.count("<a ") == 2 and 'href="http://x.test/(1)"' in out and 'href="http://y.test"' in out

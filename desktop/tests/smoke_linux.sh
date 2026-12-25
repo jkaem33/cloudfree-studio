@@ -20,12 +20,19 @@ touch "$REPO/server/pyproject.toml"
 cp "$HERE/fake_studio.py" "$REPO/fake_studio.py"
 cat > "$REPO/start.sh" <<'EOF'
 #!/usr/bin/env bash
+sleep "${FAKE_DELAY:-0}"
 exec python3 "$(dirname "$0")/fake_studio.py"
 EOF
 
+# In Offline and Enterprise a server that lies next to the app wins over CLOUDFREE_REPO, and target/release has one.
+mkdir "$WORK/app"
+cp "$BIN" "$WORK/app/cloudfree-studio"
+BIN="$WORK/app/cloudfree-studio"
+
 export STUDIO_HOME="$HOME_DIR" CLOUDFREE_REPO="$REPO" STUDIO_PORT="$PORT" CLOUDFREE_LANG=en
 
-dbus-run-session -- xvfb-run -a "$BIN" > "$WORK/app-output.log" 2>&1 &
+# The delay leaves the start page time to load before the page of Studio takes its place.
+FAKE_DELAY=8 dbus-run-session -- xvfb-run -a "$BIN" > "$WORK/app-output.log" 2>&1 &
 APP=$!
 
 cleanup() {
@@ -49,6 +56,7 @@ if [ "$ok" != 1 ]; then echo "::error::the app did not start the fake server"; e
 
 sleep 3
 grep -q "Starting Cloudfree Studio" "$LOG"
+grep -q "The start page is open." "$LOG" || { echo "::error::the start page may not call its commands (capabilities)"; exit 1; }
 python3 - "$HOME_DIR/fake-env.json" "$HOME_DIR" <<'EOF'
 import json, sys
 env = json.load(open(sys.argv[1], encoding="utf-8"))

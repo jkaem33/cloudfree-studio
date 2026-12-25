@@ -450,6 +450,10 @@ enum Text {
     static var logTailLabel: String { t("Last lines of the server log", "Letzte Zeilen des Server-Protokolls") }
     static var logEmpty: String { t("The log is empty.", "Das Protokoll ist leer.") }
     static var openLogFolder: String { t("Open Log Folder", "Protokollordner öffnen") }
+    static var logFolderTitle: String { t("Studio cannot open folders in this mode", "In diesem Modus kann Studio keine Ordner öffnen") }
+    static func logFolderText(_ path: String) -> String {
+        t("The logs are here:\n\(path)", "Die Protokolle liegen hier:\n\(path)")
+    }
     static var runDiagnostics: String { t("Run Diagnostics", "Diagnose ausführen") }
     static var copyDetails: String { t("Copy Details", "Details kopieren") }
     static var diagnosticsTitle: String { t("Diagnostics", "Diagnose") }

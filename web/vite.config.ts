@@ -4,13 +4,14 @@ import react from '@vitejs/plugin-react'
 const backend = 'http://127.0.0.1:8790'
 
 // Studio answers only to its own Host and Origin (local-only protection). The dev server on
-// :5173 forwards with the backend's Host and rewrites a present Origin to the backend's.
+// :5173 forwards with the backend's Host and turns its own Origin into the backend's. Any other Origin
+// stays as it is, so that Studio still refuses it.
 const proxy: ProxyOptions = {
   target: backend,
   changeOrigin: true,
   configure: (p) => {
-    p.on('proxyReq', (req) => {
-      if (req.getHeader('origin')) req.setHeader('origin', backend)
+    p.on('proxyReq', (forwarded, req) => {
+      if (req.headers.origin === `http://${req.headers.host}`) forwarded.setHeader('origin', backend)
     })
   },
 }

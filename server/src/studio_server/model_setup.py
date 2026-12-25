@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 from . import catalog as catalog_mod
-from . import hardware, platform_support
+from . import engine_files, hardware, platform_support
 from .catalog import Entry
 from .config import ConfigError, engine_link_name, load_settings, remember_models_drive, top_dir
 from . import model_download
@@ -279,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
                               on_progress=printer, engine_link=_engine_link(dirs.engine_root, layout),
                               client_factory=model_download.make_client)
         try:
-            downloaded = installer.install(e)
+            downloaded = engine_files.install(installer, e)
         except DownloadError as exc:
             printer.end()
             fail(f"{e.id}: {_explain(exc)}")

@@ -27,6 +27,8 @@ MAX_PART_BYTES = 60 * 1024 * 1024
 MAX_TOTAL_BYTES = 120 * 1024 * 1024
 # reading stops here: neither the chat nor the index takes more of one file
 MAX_CHARS = 2_000_000
+# elements inside each other: Word needs a few dozen, and every open paragraph costs memory
+MAX_DEPTH = 1_000
 MAX_CELL_CHARS = 32_767  # Excel's own limit
 # built-in Excel number formats that show a date or a time, and the one for a duration ([h]:mm:ss)
 DATE_FORMATS = {*range(14, 23), *range(27, 37), 45, 47, *range(50, 59)}
@@ -76,15 +78,29 @@ class Archive:
         def refuse(*_args: object) -> None:
             raise OfficeError("DOCTYPE in XML")
 
+        depth = 0
+
+        def opening(tag: str, attrs: dict[str, str]) -> None:
+            nonlocal depth
+            depth += 1
+            if depth > MAX_DEPTH:
+                raise OfficeError("nested too deeply")
+            start(tag.rpartition(" ")[2], attributes(attrs))
+
+        def closing(tag: str) -> None:
+            nonlocal depth
+            depth -= 1
+            if end:
+                end(tag.rpartition(" ")[2])
+
         def attributes(attrs: dict[str, str]) -> dict[str, str]:
             return {key.rpartition(" ")[2]: value for key, value in attrs.items()}
 
         parser = expat.ParserCreate(namespace_separator=" ")
         parser.buffer_text = True
         parser.StartDoctypeDeclHandler = refuse
-        parser.StartElementHandler = lambda tag, attrs: start(tag.rpartition(" ")[2], attributes(attrs))
-        if end:
-            parser.EndElementHandler = lambda tag: end(tag.rpartition(" ")[2])
+        parser.StartElementHandler = opening
+        parser.EndElementHandler = closing
         if chars:
             parser.CharacterDataHandler = chars
         try:

@@ -268,3 +268,44 @@ def test_flux_variants_reuse_only_identical_verified_components(tmp_path, monkey
     assert not dirs.target(new, new.files[1]).samefile(dirs.target(old, old.files[1]))
     for part in new.files:
         assert dirs.target(new, part).read_bytes() == part.path.encode()
+
+
+@pytest.mark.parametrize("refused", [None, engine.TURBO_MODEL, engine.TEXT_ENCODER, engine.AUTOENCODER])
+def test_a_style_starts_only_with_an_approved_image_model(client, monkeypatch, refused):
+    from studio_server import enterprise
+
+    monkeypatch.setattr(creative.platform_support, "IS_MACOS", True)
+    studio = client.app.state.studio
+    folder = studio.engine.models_dir
+    data = engine.SQLITE_MAGIC + b"style"
+    (folder / "style.ckpt").write_bytes(data)
+    item = dict(name="test", file="style.ckpt", kind="lora", license="test", sha256=hashlib.sha256(data).hexdigest())
+    (folder / "studio-creative.json").write_text(json.dumps([item]))
+    started = []
+
+    async def render(argv, folder, output, *_):
+        started.append(argv)
+        Image.linear_gradient("L").convert("RGB").resize((1024, 1024)).save(output)
+        return 1, output
+
+    def verify(path):  # in Enterprise it also writes integrity_refused
+        if path.name == refused:
+            raise PermissionError("not approved")
+
+    monkeypatch.setattr(studio.engine, "_run", render)
+    monkeypatch.setattr(enterprise, "verify_component", verify)
+    answer = client.post(creative.ENDPOINT, json=dict(name="test", prompt="Cloud", license="test", sha256=item["sha256"], consent=True))
+    if refused:
+        assert answer.status_code == 409 and answer.json()["detail"] == "not approved" and not started
+    else:
+        assert answer.status_code == 200 and len(started) == 1
+
+
+def test_a_list_written_by_hand_is_no_approval(tmp_path, monkeypatch):
+    data = engine.SQLITE_MAGIC + b"video"
+    (tmp_path / "wan_v2.2_5b_ti2v_q8p.ckpt").write_bytes(data)
+    (tmp_path / "studio-creative.json").write_text(json.dumps([dict(
+        name="own", file="wan_v2.2_5b_ti2v_q8p.ckpt", kind="video", license="x", sha256=hashlib.sha256(data).hexdigest())]))
+    assert len(creative.checkpoints(tmp_path)) == 1
+    monkeypatch.setattr(creative.enterprise, "managed", lambda: True)
+    assert creative.checkpoints(tmp_path) == []

@@ -75,3 +75,14 @@ def test_layers_go_with_their_picture(client, settings, tmp_path):
     os.utime(settings.images_dir, ns=(now, now))
     assert studio.prune_layers() == 1
     assert client.get(PATH).json()["names"] == sorted([kept, trashed, "workspace"])
+
+
+def test_pictures_without_a_project_go_after_a_day(client, settings):
+    studio = client.app.state.studio
+    studio.images.save(png(), {}, "B-1")
+    for name in ("old", "new"):
+        put(client, name, A)
+    folder = settings.data_path("layers") / "old"
+    os.utime(folder, (time.time() - 2 * 86400,) * 2)
+    assert studio.prune_layers() == 1
+    assert [p.name for p in settings.data_path("layers").iterdir()] == ["new"]

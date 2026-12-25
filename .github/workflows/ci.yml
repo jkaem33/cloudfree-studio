@@ -160,12 +160,17 @@ jobs:
       - run: npm ci --no-fund --no-audit --prefix tools/eslint
       # Dependency advisories: moderate or higher fail unless accepted with a reason and an expiry
       # date in .github/scripts/npm_audit.py (an expired acceptance fails too). Asks the npm registry.
-      - name: npm audit gate (unit tests of the gate, then web, web/tools/eslint and web/tools/browser)
+      - name: npm audit gate (unit tests of .github/scripts, then web, web/tools/eslint and web/tools/browser)
         run: |
           python3 -m unittest discover -s ../.github/scripts -p 'test_*.py'
           python3 ../.github/scripts/npm_audit.py --dir .
           python3 ../.github/scripts/npm_audit.py --dir tools/eslint
           python3 ../.github/scripts/npm_audit.py --dir tools/browser
+      # The same for the locked Python packages and Rust crates. Asks api.osv.dev.
+      - name: Advisory gate (server/uv.lock, desktop/src-tauri/Cargo.lock)
+        run: |
+          python3 ../.github/scripts/lock_audit.py ../server/uv.lock
+          python3 ../.github/scripts/lock_audit.py ../desktop/src-tauri/Cargo.lock
       - run: npx tsc -b --noEmit
       - run: npm run lint
       - run: npx vitest run

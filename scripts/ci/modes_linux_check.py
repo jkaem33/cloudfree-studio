@@ -104,9 +104,18 @@ def inside(facts):
         report["dns_error"] = str(exc)
     report["hidden"] = {}
     for name in modes.HIDDEN:
-        place = Path(name.format(uid=os.getuid()))
+        place = modes.place_of(name)
         if os.path.exists(place):  # an empty folder, or /dev/null in the place of a socket
             report["hidden"][str(place)] = bool(list(place.iterdir())) if place.is_dir() else place.is_socket()
+    report["protected"] = {}
+    for place in (modes.root(), *map(modes.place_of, modes.START_FOLDERS)):
+        probe = place / f".lock-check-{os.getpid()}"
+        try:
+            probe.touch()
+            probe.unlink()
+            report["protected"][str(place)] = 0
+        except OSError as exc:
+            report["protected"][str(place)] = exc.errno
     report["interfaces"] = guard.interfaces_up()
     report["status"] = {k: v for k, v in guard.status().items() if k.startswith("Cap") or k == "NoNewPrivs"}
     try:
@@ -190,6 +199,8 @@ def network():
         check(f"refused: {name}", code != 0, number(code))
     check("refused: name resolution", report["dns"] is None, report["dns"] or report["dns_error"])
     check("services outside are hidden", not any(report["hidden"].values()), report["hidden"])
+    check("start files and the supervisor's folder are read-only", set(report["protected"].values()) == {errno.EROFS},
+          report["protected"])
     check("loopback works in the lock", report["loopback"] == 0, number(report["loopback"]))
     check("only the loopback interface is up", report["interfaces"] == ["lo"], report["interfaces"])
     caps = {k: v for k, v in report["status"].items() if k != "NoNewPrivs"}
@@ -324,6 +335,15 @@ def workspace_checks(vault, text, name, good, bad):
         done = subprocess.run(command, capture_output=True, text=True, timeout=60)
         return done.stdout.strip() == f"True {text}", done.stdout.strip() or done.stderr[-300:]
 
+    def writable_in_lock():
+        code = ("import sys; from pathlib import Path; import modes_linux as m; point = Path(sys.argv[1]); "
+                "m.root = lambda: point.parent; m.isolate(); (point / 'in-lock').write_text('x'); "
+                "print((point / 'in-lock').read_text()); (point.parent / 'mode').write_text('standard')")
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(point)], capture_output=True, text=True, timeout=60, env=env)
+        refused = f"Errno {errno.EROFS}" in done.stderr and not (point.parent / "mode").exists()
+        return done.stdout.strip() == "x" and refused, (done.stdout + done.stderr)[-300:]
+
     attempt("prepare for Enterprise", lambda: (modes.prepare("enterprise") is None, ""))
     attempt("create and open the workspace", lambda: opens(vault, good))
     point = modes.mount_point(vault)
@@ -333,6 +353,7 @@ def workspace_checks(vault, text, name, good, bad):
     (point / name).write_text(text)
     (point / "link").symlink_to(name)
     attempt("the content is readable in the lock", in_lock)
+    attempt("the workspace is writable in the lock, the folder around it is not", writable_in_lock)
     attempt("the content is not readable in the vault", unreadable)
     with (point / name).open():
         attempt("a busy workspace is not closed", lambda: (modes.detach(vault) is False, ""))

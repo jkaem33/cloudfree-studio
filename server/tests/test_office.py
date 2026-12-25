@@ -126,6 +126,28 @@ def test_zip_bombs_are_refused(monkeypatch):
         extract("viele.docx", LETTER)
 
 
+def test_deep_nesting_is_refused_before_it_costs_memory():
+    def nested(depth):
+        return docx("<w:p><w:r><w:t>x</w:t></w:r>" * depth + "</w:p>" * depth)
+
+    assert "x" in extract("a.docx", nested(100))["pages"][0]["text"]
+    with pytest.raises(DocumentError) as err:
+        extract("a.docx", nested(office_text.MAX_DEPTH + 1))
+    assert err.value.key == "docs.broken_office"
+
+
+def test_the_reader_writes_nothing_of_a_document_to_the_log(monkeypatch, caplog):
+    start = asyncio.create_subprocess_exec
+
+    async def crash(program, *_args, **options):  # a hard crash after a line that quotes the document
+        return await start(program, "-c", "import os; os.write(2, b'MARKER'); os._exit(3)", **options)
+
+    monkeypatch.setattr(documents.asyncio, "create_subprocess_exec", crash)
+    with pytest.raises(DocumentError):
+        asyncio.run(extract_isolated("a.docx", docx(p("Text"))))
+    assert "ended without a result (code 3)" in caplog.text and "MARKER" not in caplog.text
+
+
 def sheet(rows, strings="", styles="", book="") -> bytes:
     return pack({
         "_rels/.rels": rels(r1=("officeDocument", "xl/workbook.xml")),
@@ -298,6 +320,13 @@ def test_excel_export_has_table_cells_with_types_and_no_formulas():
     assert speakers == ["Du", "Qwen"]
     assert ["1. Erstens"] in cells and ["    • Unterpunkt"] in cells
     assert "| Miete | 840 | 007 |" in extract("chat.xlsx", data)["pages"][0]["text"]
+
+
+def test_only_plain_digits_become_a_number_in_excel():
+    from studio_server.office_export import _cell
+
+    assert "<v>12</v>" in _cell("12") and "<v>1.5</v>" in _cell("1,5")
+    assert all("inlineStr" in _cell(text) for text in ("1\u0662", "1.\u0665"))
 
 
 def test_office_download_is_named_like_the_other_exports(client):

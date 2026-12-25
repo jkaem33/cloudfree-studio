@@ -1,0 +1,12 @@
+{
+  "identifier": "dialog",
+  "description": "The bundled page of the supervisor's dialogs only (src/dialog.rs).",
+  "windows": ["dialog"],
+  "permissions": [
+    "allow-dialog-view",
+    "allow-dialog-ready",
+    "allow-dialog-answer",
+    "allow-dialog-cancel",
+    "allow-dialog-pick"
+  ]
+}

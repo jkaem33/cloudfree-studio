@@ -151,6 +151,47 @@ def test_images_of_temporary_chats_are_gone_after_a_restart(seeing, tmp_path):
     assert images.get(lost) is None and images.get(kept) is not None
 
 
+def test_images_of_temporary_chats_go_when_studio_quits(vision_app, tmp_path):  # noqa: F811
+    app = vision_app()
+    with open_client(app) as client:
+        lost, kept = upload_image(client, tmp_path), upload_image(client, tmp_path)
+        send(client, new_chat(client, temporary=True), "x", images=[lost])
+        send(client, new_chat(client), "x", images=[kept])
+    images = app.state.studio.chat_images
+    assert images.get(lost) is None and images.get(kept) is not None
+
+
+def test_the_browser_keeps_no_copy_of_a_chat_image(seeing, tmp_path):
+    for temporary in (True, False):
+        img = upload_image(seeing, tmp_path)
+        send(seeing, new_chat(seeing, temporary=temporary), "x", images=[img])
+        assert seeing.get(f"/api/chatbilder/{img}").headers["cache-control"] == "no-store"
+
+
+def test_a_saved_file_cannot_call_itself_temporary(client, settings):
+    cid = new_chat(client)
+    path = settings.chats_dir / f"{cid}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "temporary": True}))
+    client.patch(f"/api/chats/{cid}", json={"title": "Neu"})
+    assert [c["id"] for c in client.get("/api/chats").json()] == [cid]
+    client.delete(f"/api/chats/{cid}")
+    assert client.get("/api/chats").json() == [] and not path.exists()
+
+
+def test_deleting_for_good_takes_the_copy_of_a_damaged_file_along(client, settings):
+    lost, other = new_chat(client), new_chat(client)
+    for cid in (lost, other):
+        (settings.chats_dir / f"{cid}.json").write_text("{ secret")
+    client.get("/api/chats")
+    copies = settings.broken_dir / "chats"
+    assert len(list(copies.iterdir())) == 2
+    client.delete(f"/api/chats/{lost}")
+    assert len(list(copies.iterdir())) == 2  # in the Trash: still there
+    client.delete(f"/api/chats/papierkorb/{lost}")
+    [left] = copies.iterdir()
+    assert left.name.startswith(other)
+
+
 def test_temporary_chat_has_no_image_tool(client, fake_llm):
     send(client, new_chat(client), "Hallo")
     assert fake_llm.tools[-1]

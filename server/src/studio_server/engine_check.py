@@ -9,7 +9,7 @@ Steps for a new draw-things-cli version (e.g. v27.0101.0):
 3. Result: "identical", "within noise" (at most 2/255 in at most 0.5 % of the
    pixels; two runs of the same version differ that much in the lab) or
    "different" (with PSNR and share of changed pixels).
-4. `--release` (`--freigeben`) records the checksum in `engine/freigaben.json` and
+4. `--release` (`--freigeben`) records the checksum (`engine/freigaben.json` and `engine_files`) and
    points the symlink `engine/current` (legacy: `engine/aktuell`) at the new
    version, but only if nothing was "different" (or with `--force`). Restart
    Studio afterwards. Going back works the same way:
@@ -45,7 +45,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import i18n
+from . import engine_files, i18n
 from .engine import (
     DEFAULT_PRESET,
     ENGINE_BINARY_NAME,
@@ -456,6 +456,7 @@ def _run_presets(
         tmp_file = root / f".{ENGINE_RELEASES_FILE}.tmp"
         tmp_file.write_text(json.dumps(releases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp_file, root / ENGINE_RELEASES_FILE)
+        engine_files.release(root, version, sha)
         switch_current(root, version)
         report["released"] = True
         say(msg("enginecheck.released", link=current_link(root).name, version=version))

@@ -309,6 +309,7 @@ class Schedules:
         if why == "battery" and any(r["enabled"] and r["next"] <= now for r in rows):
             # the last reading can be half a minute old, and somebody may just have plugged in the adapter
             await asyncio.to_thread(s.betrieb.refresh)
+            rows = self.read()  # the person may have paused or removed one meanwhile
             why = self.waiting()
         if why:
             return

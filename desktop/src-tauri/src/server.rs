@@ -117,7 +117,7 @@ pub fn spawn(cfg: &Config, log: &AppLog) -> Result<Owned, StartError> {
         return Err(StartError::ScriptMissing(script));
     }
     let (out, err) = log.child_stdio().map_err(|e| StartError::Launch(e.to_string()))?;
-    let token = random_token();
+    let token = random_token().map_err(|e| StartError::Launch(e.to_string()))?;
 
     let mut cmd = base_command(&cfg.repo, &script, restricted);
     cmd.current_dir(&cfg.repo)
@@ -533,50 +533,32 @@ pub mod win {
     }
 }
 
-/// 32 random bytes as hex (64 characters) for STUDIO_SHUTDOWN_TOKEN.
-pub fn random_token() -> String {
+/// 32 random bytes as hex (64 characters) for STUDIO_SHUTDOWN_TOKEN, the session key and the question to the server.
+/// Without the random source of the system there is no secret, so nothing starts.
+pub fn random_token() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
-    if !os_random(&mut bytes) {
-        fallback_random(&mut bytes);
-    }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    os_random(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(windows)]
-fn os_random(buf: &mut [u8]) -> bool {
+fn os_random(buf: &mut [u8]) -> std::io::Result<()> {
     #[link(name = "advapi32")]
     extern "system" {
         // RtlGenRandom
         fn SystemFunction036(buffer: *mut u8, length: u32) -> u8;
     }
     // SAFETY: writes exactly buf.len() bytes into buf.
-    unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len() as u32) != 0 }
+    if unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len() as u32) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
-fn os_random(buf: &mut [u8]) -> bool {
+fn os_random(buf: &mut [u8]) -> std::io::Result<()> {
     use std::io::Read;
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(buf))
-        .is_ok()
-}
-
-/// Only if the OS random source failed: hashers seeded by the OS (std's RandomState) plus the time.
-fn fallback_random(buf: &mut [u8]) {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    for (i, chunk) in buf.chunks_mut(8).enumerate() {
-        let mut hasher = RandomState::new().build_hasher();
-        hasher.write_u128(nanos);
-        hasher.write_usize(i);
-        hasher.write_u32(std::process::id());
-        let value = hasher.finish().to_le_bytes();
-        chunk.copy_from_slice(&value[..chunk.len()]);
-    }
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf))
 }
 
 #[cfg(test)]
@@ -585,8 +567,8 @@ mod tests {
 
     #[test]
     fn token_is_64_hex() {
-        let a = random_token();
-        let b = random_token();
+        let a = random_token().unwrap();
+        let b = random_token().unwrap();
         assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);

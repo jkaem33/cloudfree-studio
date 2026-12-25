@@ -37,18 +37,24 @@ def esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
+# The renderer marks finished pieces and hard breaks with control characters: none may come from the text
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
 # ---- public ------------------------------------------------------------------------------
 def render(text: str) -> str:
     """Markdown -> HTML fragment (block level)."""
+    text = _CONTROL.sub("", text or "")
     try:
-        lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
         return _Blocks(lines, 0).render()
     except Exception:  # noqa: BLE001 - an export must never fail on odd Markdown
         log.exception("Markdown could not be rendered; exported as plain text")
-        return "<p>" + esc(text or "").replace("\n", "<br>\n") + "</p>"
+        return "<p>" + esc(text).replace("\n", "<br>\n") + "</p>"
 
 
 def render_inline(text: str) -> str:
+    text = _CONTROL.sub("", text or "")
     try:
         return _inline(text)
     except Exception:  # noqa: BLE001
@@ -437,6 +443,8 @@ class _Inline:
         self.out: list[str] = []
         # finished HTML pieces, protected from the emphasis pass by placeholders
         self.tokens: list[str] = []
+        self.brackets = _pairs(text, "[", "]")
+        self.parens = _pairs(text, "(", ")", stop="\n")
 
     def _token(self, html_text: str) -> str:
         self.tokens.append(html_text)
@@ -580,50 +588,37 @@ class _Inline:
     def _link(self, i: int) -> tuple[int, str, str] | None:
         """[label](url "title") starting at s[i] == '['. Returns (end, label, url)."""
         s = self.s
-        depth = 0
-        j = i
-        while j < len(s):
-            ch = s[j]
-            if ch == "\\":
-                j += 2
-                continue
-            if ch == "[":
-                depth += 1
-            elif ch == "]":
-                depth -= 1
-                if depth == 0:
-                    break
-            j += 1
-        else:
-            return None
-        if j + 1 >= len(s) or s[j + 1] != "(":
+        j = self.brackets.get(i)
+        k = self.parens.get(j + 1) if j is not None else None
+        if j is None or k is None:
             return None
         label = s[i + 1:j]
-        k = j + 2
-        depth = 1
-        start = k
-        while k < len(s):
-            ch = s[k]
-            if ch == "\\":
-                k += 2
-                continue
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            elif ch == "\n":
-                return None
-            k += 1
-        else:
-            return None
-        target = s[start:k].strip()
+        target = s[j + 2:k].strip()
         if target.startswith("<") and ">" in target:
             url = target[1:target.index(">")]
         else:
             url = target.split()[0] if target else ""
         return k + 1, label, url
+
+
+def _pairs(s: str, opening: str, closing: str, stop: str = "") -> dict[int, int]:
+    """Where each opening bracket closes, found in one pass. A pair never spans `stop`."""
+    pairs: dict[int, int] = {}
+    waiting: list[int] = []
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == opening:
+            waiting.append(i)
+        elif ch == closing and waiting:
+            pairs[waiting.pop()] = i
+        elif ch == stop:
+            waiting.clear()
+        i += 1
+    return pairs
 
 
 _TOKEN_RE = re.compile("\x01(\\d+)\x02")

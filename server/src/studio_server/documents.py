@@ -141,6 +141,8 @@ CHARS_PER_TOKEN = 3.2
 STAGING_MAX_AGE = 24 * 3600.0
 # extraction may take at most this long (broken or malicious PDFs)
 EXTRACT_TIMEOUT = 60.0
+# address space of the reader on Linux; a small file can unpack to many gigabytes of objects
+EXTRACT_MEMORY = 2 * 1024**3
 NAME_MAX = 120
 ID_RE = re.compile(r"^[a-f0-9]{16}$")
 TEXT_EXTENSIONS = {".txt": "txt", ".text": "txt", ".md": "md", ".markdown": "md"}
@@ -381,13 +383,13 @@ async def extract_isolated(
         i18n.current_lang(),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,  # one line per defect, without an end; can quote the document
         **platform_support.no_window_kwargs(),
     )
     try:
         header = json.dumps({"name": name}).encode("utf-8") + b"\n"
         try:
-            out, err = await asyncio.wait_for(proc.communicate(header + data), timeout)
+            out, _ = await asyncio.wait_for(proc.communicate(header + data), timeout)
         except asyncio.TimeoutError:
             raise _error(422, "docs.timeout") from None
     finally:
@@ -400,8 +402,7 @@ async def extract_isolated(
     try:
         result = json.loads(out.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        tail = err.decode("utf-8", errors="replace")[-400:].strip()
-        log.warning("Document reader ended without a result (code %s): %s", proc.returncode, tail)
+        log.warning("Document reader ended without a result (code %s)", proc.returncode)
         raise _error(422, _broken_key(kind)) from None
     if isinstance(result, dict) and isinstance(result.get("error"), dict):
         e = result["error"]
@@ -427,6 +428,8 @@ def _child_main(argv: list[str]) -> int:
 
         limit = int(argv[1]) if len(argv) > 1 else int(EXTRACT_TIMEOUT) + 5
         resource.setrlimit(resource.RLIMIT_CPU, (limit, limit + 5))
+        if platform_support.IS_LINUX:  # macOS does not keep to this limit
+            resource.setrlimit(resource.RLIMIT_AS, (EXTRACT_MEMORY, EXTRACT_MEMORY))
     except (ImportError, ValueError, OSError):
         pass
     raw = sys.stdin.buffer.read()

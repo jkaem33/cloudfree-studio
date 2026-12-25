@@ -51,7 +51,7 @@ from .documents import (
     clean_text,
     extract_isolated,
 )
-from . import i18n, platform_support
+from . import enterprise, i18n, platform_support
 from .helper import HelperError, HelperService
 from .i18n import msg
 from .idle import POLL_SECONDS, IdleGate, Waker, watch
@@ -525,10 +525,26 @@ class Folders:
         self.root = root.expanduser()
         self.excluded = [p.expanduser() for p in excluded]
         data = read_json(path, {})
-        items = data.get("ordner") if isinstance(data, dict) else None
-        self.items: list[dict[str, Any]] = [
-            i for i in (items or []) if isinstance(i, dict) and ID_RE.match(str(i.get("id") or "")) and isinstance(i.get("pfad"), str)
-        ]
+        rows = data.get("ordner") if isinstance(data, dict) else None
+        rows = rows if isinstance(rows, list) else []
+        # Enterprise shares no folders; a list on the volume was not made with Studio
+        self.items: list[dict[str, Any]] = [] if enterprise.managed() else [i for i in rows if self._shared(i)]
+        if len(self.items) < len(rows):
+            log.warning("%d shared folders in the list are not allowed and stay out", len(rows) - len(self.items))
+
+    def _shared(self, row: Any) -> bool:
+        """May this row of the file stay? The same rule as for a new folder: the list can come from a backup."""
+        if not (isinstance(row, dict) and isinstance(row.get("id"), str) and ID_RE.match(row["id"])
+                and isinstance(row.get("pfad"), str) and isinstance(row.get("name", ""), str)):
+            return False
+        return self.allowed(row) is not None or not os.path.isdir(row["pfad"])
+
+    def allowed(self, item: dict[str, Any]) -> Path | None:
+        """The folder of an entry as it is now, or None: not there, or not (any more) one to share."""
+        try:
+            return self.check(item["pfad"])
+        except (WissenError, ValueError):  # ValueError: a zero byte in the path
+            return None
 
     def _save(self) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1311,10 +1327,15 @@ class Wissen:
         todo: list[dict[str, Any]] = []
         configured = {i["id"] for i in self.folders.items}
         for item in list(self.folders.items):
-            base = Path(item["pfad"])
-            if not os.path.isdir(base):
+            if not os.path.isdir(item["pfad"]):
                 # folder not there right now (external disk, for example): keep the index
                 seen.update(k for k, e in entries.items() if e.get("ordner") == item["id"])
+                continue
+            base = self.folders.allowed(item)
+            if base is None:
+                # hidden meanwhile, or a link to another place: nothing of it is read, its passages go
+                log.warning("Shared folder %s may not be read any more", item["id"])
+                self.scanned[item["id"]] = {"uebersprungen": 0, "andere": 0, "gesperrt": True}
                 continue
             count = other = 0
             blocked: list[Path] = []
@@ -1470,6 +1491,8 @@ class Wissen:
             except HelperError as exc:
                 # the model did not start: again later, the file stays in the list
                 log.warning("Embedding model not available: %s", exc)
+                if self.todo is todo:  # behind the others: one file it cannot take must not hold them up
+                    todo.append(todo.pop(0))
                 self._set("wartet", msg("wissen.status.embed_failed"))
                 return self.poll_seconds * 6
             except Exception:  # noqa: BLE001 - one broken file must not stop the loop

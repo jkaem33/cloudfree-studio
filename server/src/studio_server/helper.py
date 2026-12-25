@@ -117,7 +117,7 @@ class SubprocessHelper:
 
     def __init__(self, model_dir: Path, argv: list[str] | None = None, env: dict[str, str] | None = None) -> None:
         self.model_dir = Path(model_dir)
-        self.argv = argv or [sys.executable, "-m", "studio_server.helper_worker", str(self.model_dir)]
+        self.argv = argv or [sys.executable, "-IB", "-m", "studio_server.helper_worker", str(self.model_dir)]
         self.env = env
         self.proc: subprocess.Popen | None = None
         self._ready = False

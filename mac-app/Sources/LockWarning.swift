@@ -53,6 +53,7 @@ final class LockWarning {
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Cloudfree Studio"
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.worksWhenModal = true // also while a question of Studio is open

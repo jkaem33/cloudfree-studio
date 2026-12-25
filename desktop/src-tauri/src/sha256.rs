@@ -1,5 +1,6 @@
-//! SHA-256 (FIPS 180-4), for one purpose: the server proves with the checksum of the session key that it is the one
-//! this app started, before the app sends the key (`status::proven`). Written here to keep the dependency list short.
+//! SHA-256 (FIPS 180-4) and HMAC (RFC 2104), for one purpose: the server signs a random value with the session key and
+//! so proves that it is the one this app started, before the app sends the key (`status::proven`). Written here to keep
+//! the dependency list short.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
@@ -12,8 +13,26 @@ const K: [u32; 64] = [
     0xc67178f2,
 ];
 
-/// The checksum of `data` as 64 lowercase hex characters.
-pub fn hex(data: &[u8]) -> String {
+/// HMAC-SHA-256 of `message` under `key` as 64 lowercase hex characters.
+pub fn hmac_hex(key: &[u8], message: &[u8]) -> String {
+    let mut block = [0u8; 64];
+    if key.len() > block.len() {
+        block[..32].copy_from_slice(&digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner: Vec<u8> = block.iter().map(|byte| byte ^ 0x36).collect();
+    inner.extend_from_slice(message);
+    let mut outer: Vec<u8> = block.iter().map(|byte| byte ^ 0x5c).collect();
+    outer.extend_from_slice(&digest(&inner));
+    hex(&digest(&outer))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn digest(data: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
@@ -48,12 +67,20 @@ pub fn hex(data: &[u8]) -> String {
             *sum = sum.wrapping_add(value);
         }
     }
-    h.iter().map(|word| format!("{word:08x}")).collect()
+    let mut out = [0u8; 32];
+    for (bytes, word) in out.chunks_exact_mut(4).zip(h) {
+        bytes.copy_from_slice(&word.to_be_bytes());
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::hex;
+    use super::{digest, hmac_hex};
+
+    fn hex(data: &[u8]) -> String {
+        super::hex(&digest(data))
+    }
 
     #[test]
     fn known_values() {
@@ -66,5 +93,18 @@ mod tests {
         );
         // the length of a session key
         assert_eq!(hex(&[b'a'; 64]), "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb");
+    }
+
+    #[test]
+    fn known_signatures() {
+        // RFC 4231, test cases 2 and 6 (a key longer than a block)
+        assert_eq!(
+            hmac_hex(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert_eq!(
+            hmac_hex(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First"),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
     }
 }

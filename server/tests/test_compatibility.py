@@ -122,6 +122,49 @@ def test_real_probe_process_against_fake_engine(settings, monkeypatch):
     assert manager.entry_view(model)["compatibility"]["level"] != "tested"
 
 
+def test_the_model_check_starts_only_an_approved_image_engine(settings, monkeypatch, tmp_path):
+    from studio_server import engine_files
+    from studio_server.workbench import Workbench
+
+    manager = models.ModelManager(settings)
+    model = next(e for e in manager.cat.entries if compatibility.adapter(e).probe == "mapping" and e.role == "video")
+    model = replace(model, requires=(), license={})
+
+    async def checked(*_):
+        return True, None
+
+    def refuse(binary):
+        raise PermissionError(binary)
+
+    program = tmp_path / "cli"
+    program.write_text(f"#!/bin/sh\ntouch {tmp_path}/started\n")
+    program.chmod(0o755)
+    monkeypatch.setattr(compatibility, "check_files", checked)
+    monkeypatch.setattr(compatibility, "unsupported_architecture", lambda e: False)
+    monkeypatch.setattr(compatibility.catalog, "entry_fit", lambda *_: {})
+    monkeypatch.setattr(engine_files, "verify", refuse)
+    seen = []
+    monkeypatch.setattr(manager, "record_probe", lambda e, result, *a: seen.append(result))
+    manager.studio = SimpleNamespace(
+        workbench=Workbench(), llm=SimpleNamespace(loaded=False, busy=False), jobs=SimpleNamespace(user_paused=False),
+        update_locked=lambda: False, betrieb=SimpleNamespace(queue_gate=lambda: None),
+        engine=SimpleNamespace(binary=program, environment=dict, check=lambda: SimpleNamespace(problems={}, ready=True)))
+    asyncio.run(compatibility.run_probe(manager, model))
+    assert seen == ["failed"] and not (tmp_path / "started").exists()
+    assert manager.studio.workbench.holder is None
+
+
+def test_a_header_nested_without_end_is_invalid(settings, monkeypatch):
+    manager = models.ModelManager(settings)
+    entry = manager.cat.get("qwen3.5-4b-mlx")
+    monkeypatch.setattr(manager, "entry_verified", lambda e: True)
+    monkeypatch.setattr(type(entry), "supports", lambda self, platform: True)
+    seen = []
+    monkeypatch.setattr(manager, "record_probe", lambda e, result, *a: seen.append(result))
+    monkeypatch.setattr(compatibility, "inspect_files", lambda *_: json.loads("[" * 200_000))
+    assert asyncio.run(compatibility.check_files(manager, entry)) == (False, None) and seen == ["invalid"]
+
+
 def test_invalid_safetensors_rejected(tmp_path):
     path = tmp_path / "model.safetensors"
     header = json.dumps({"foo": {"data_offsets": [0, 100000]}}).encode()

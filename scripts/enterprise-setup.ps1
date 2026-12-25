@@ -197,6 +197,43 @@ function Read-Mark([IO.BinaryReader]$Reader, [int]$Length) {
     return [Text.Encoding]::ASCII.GetString($Reader.ReadBytes($Length))
 }
 
+function Get-Crc32c([byte[]]$Data) {
+    [long]$value = 4294967295
+    foreach ($byte in $Data) {
+        $value = $value -bxor [long]$byte
+        for ($bit = 0; $bit -lt 8; $bit++) {
+            $low = $value -band 1
+            $value = $value -shr 1
+            if ($low) { $value = $value -bxor 2197175160 }
+        }
+    }
+    return $value -bxor 4294967295
+}
+
+function Test-Closed($Stream, $Reader) {
+    # Windows writes a waiting log into the file before it opens it, and that can add the name of a parent file.
+    # [MS-VHDX]: two copies of the header with a CRC-32C, the valid one with the higher sequence number counts.
+    $newest = $null
+    $empty = $false
+    foreach ($place in 0x10000, 0x20000) {
+        [void]$Stream.Seek($place, 'Begin')
+        $header = $Reader.ReadBytes(4096)
+        if ($header.Length -ne 4096 -or [Text.Encoding]::ASCII.GetString($header, 0, 4) -cne 'head') { continue }
+        [long]$checksum = [BitConverter]::ToUInt32($header, 4)
+        [Array]::Clear($header, 4, 4)
+        if ((Get-Crc32c $header) -ne $checksum) { continue }
+        $number = [BitConverter]::ToUInt64($header, 8)
+        $none = @($header[48..63] -ne 0).Count -eq 0  # LogGuid
+        if ($null -eq $newest -or $number -gt $newest) {
+            $newest = $number
+            $empty = $none
+        } elseif ($number -eq $newest) {
+            $empty = $empty -and $none
+        }
+    }
+    return $empty
+}
+
 function Test-Independent([string]$Image) {
     # A VHDX can name a parent file, and SYSTEM would open that as well.
     # [MS-VHDX]: region table (two copies), metadata table, file parameters with the bit HasParent.
@@ -207,6 +244,7 @@ function Test-Independent([string]$Image) {
     $found = $false
     try {
         if ((Read-Mark $reader 8) -cne 'vhdxfile') { return $false }
+        if (-not (Test-Closed $stream $reader)) { return $false }
         foreach ($table in 0x30000, 0x40000) {
             [void]$stream.Seek($table, 'Begin')
             if ((Read-Mark $reader 4) -cne 'regi') { continue }
@@ -267,6 +305,7 @@ function Restore-Workspace([string]$Image, [string]$From) {
     $incoming = Join-Path $folder ('Incoming-' + [guid]::NewGuid().ToString('N') + '.vhdx')
     try {
         Write-Host (Text 'Copying the backup ...' 'Die Sicherung wird kopiert ...')
+        Write-Host $From
         Copy-Private $From $incoming
         if ((Get-FileHash -LiteralPath $From -Algorithm SHA256).Hash -ne
             (Get-FileHash -LiteralPath $incoming -Algorithm SHA256).Hash) { throw 'The copy is not the same' }

@@ -417,3 +417,39 @@ def test_all_routes_check_memory_and_updates_and_promise_nothing(client, monkeyp
     for route, body in routes.items():
         assert client.post(audio_tools.PREFIX+route, **body).status_code == 409
     assert studio.workbench.holder is None
+
+
+def voice_archive(path, *members):
+    import tarfile
+    with tarfile.open(path, "w:bz2", format=tarfile.PAX_FORMAT) as tar:
+        for name, data, change in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            for key, value in change.items():
+                setattr(info, key, value)
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+@pytest.mark.parametrize("bad", ["large", "headers", "negative", "link"])
+def test_a_voice_archive_cannot_unpack_more_than_the_limit(tmp_path, monkeypatch, bad):
+    import bz2
+    import tarfile
+    monkeypatch.setattr(audio_worker, "VOICE_BYTES", 4 * 1024**2)
+    good = ("voice/model.onnx", b"model", {})
+    audio_worker.unpack(voice_archive(tmp_path/"good", good), tmp_path/"fine")
+    assert (tmp_path/"fine/voice/model.onnx").read_bytes() == b"model"
+    archive = tmp_path/"bad"
+    if bad == "large":
+        voice_archive(archive, good, ("voice/big", bytes(5 * 1024**2), {}))
+    elif bad == "headers":  # sizes that no member shows
+        voice_archive(archive, good, ("voice/a", b"a", {"pax_headers": {"comment": "x" * 24 * 1024**2}}))
+    elif bad == "link":
+        voice_archive(archive, good, ("voice/a", b"", {"type": tarfile.SYMTYPE, "linkname": "/etc"}))
+    else:  # a folder with a size below zero makes room for more
+        folder = tarfile.TarInfo("voice/dir")
+        folder.type, folder.size = tarfile.DIRTYPE, -8 * 1024**2
+        archive.write_bytes(bz2.compress(folder.tobuf(tarfile.GNU_FORMAT) + bytes(10240)))
+    with pytest.raises((ValueError, tarfile.TarError)):
+        audio_worker.unpack(archive, tmp_path/"out")
+    assert not list((tmp_path/"out").rglob("*"))

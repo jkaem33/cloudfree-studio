@@ -29,6 +29,17 @@ def _no_stop_code(monkeypatch):
     monkeypatch.setattr(enterprise, "stop_code", 0)
 
 
+@pytest.fixture(autouse=True)
+def _supervisor_dir(monkeypatch, tmp_path_factory):
+    """The list of engine files lies outside STUDIO_HOME: never write to the one of the person."""
+    from studio_server import engine_files, platform_support
+
+    folder = tmp_path_factory.mktemp("supervisor") / "own"
+    monkeypatch.setattr(platform_support, "supervisor_dir", lambda: folder)
+    monkeypatch.setattr(engine_files, "_unsaved", {})
+    return folder
+
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-data"
 
 # ---- Portability (the suite runs on macOS, Linux and Windows in CI) -------------------------------

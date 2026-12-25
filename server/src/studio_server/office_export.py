@@ -321,7 +321,7 @@ def _sheet_styles() -> str:
 
 def _cell(value: str, bold: bool = False) -> str:
     """A number only if it reads the same in every language ("1.234" is a thousand in German); else text."""
-    number = re.fullmatch(r"-?(?:0|[1-9]\d{0,14})(?:[.,](\d{1,2}))?", value)
+    number = re.fullmatch(r"-?(?:0|[1-9][0-9]{0,14})(?:[.,]([0-9]{1,2}))?", value)
     if number and not bold:
         style = (INTEGER, ONE_DECIMAL, TWO_DECIMALS)[len(number[1] or "")]
         return f'<c s="{style}"><v>{value.replace(",", ".")}</v></c>'

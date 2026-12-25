@@ -116,6 +116,33 @@ def test_webm_without_a_frame_rate_and_uneven_60_fps(tmp_path):
     assert film.scan(uneven)[1] > 60
 
 
+@pytest.mark.parametrize("size", [(640, 480), (1280, 720)])
+def test_a_clip_that_grows_too_large_at_its_end_is_refused(tmp_path, monkeypatch, size):
+    """The header and the first ten seconds are small. The first size is refused by `scan`, the second one
+    (more than four times the limit) by the decoder itself."""
+    source = tmp_path/"growing.webm"
+    with av.open(str(source), "w", format="webm") as out:
+        track = out.add_stream("libvpx", rate=10)
+        track.cctx.width, track.cctx.height, track.cctx.pix_fmt = 64, 64, "yuv420p"
+        large = av.CodecContext.create("libvpx", "w")
+        large.width, large.height, large.pix_fmt, large.time_base = *size, "yuv420p", Fraction(1, 10)
+        for encoder, shape, times in ((track.cctx, (64, 64), range(100)), (large, size, range(100, 105))):
+            made = []
+            for i in times:
+                frame = av.VideoFrame.from_image(scene(shape, i))
+                frame.pts, frame.time_base = i, Fraction(1, 10)
+                made += encoder.encode(frame)
+            for packet in (*made, *encoder.encode()):
+                packet.stream = track
+                out.mux(packet)
+    assert film.scan(source)[0] == 105
+    monkeypatch.setattr(film, "MAX_PIXELS", 100_000)
+    with film.opened(source) as clip:
+        assert clip.streams.video[0].cctx.width == 64
+    with pytest.raises(film.MediaError):
+        film.scan(source)
+
+
 @pytest.mark.parametrize("seconds", [(3, 9), (9, 3), (3, 4)])
 def test_a_longer_second_audio_track_is_no_missing_end(tmp_path, seconds):
     source = tmp_path/"two.webm"

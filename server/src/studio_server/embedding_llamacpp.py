@@ -264,9 +264,12 @@ class LlamaCppEmbedder:
             raise HelperError(msg("embedding.llama.port"))
 
     def _start(self, binary: Path, model: Path, port: int) -> None:
-        from . import enterprise
-        enterprise.verify_engine(binary)
-        enterprise.verify_component(model)
+        from . import engine_files, enterprise
+        try:
+            engine_files.verify(binary)
+            enterprise.verify_component(model)
+        except PermissionError as exc:
+            raise HelperError(str(exc)) from exc
         self._api_key = secrets.token_urlsafe(32)
         self._tail.clear()
         argv = self.command(binary, model, port)

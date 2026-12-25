@@ -4,6 +4,7 @@ A backup is a plain folder: the files under the same names as in STUDIO_HOME plu
 `cloudfree-backup.json` with a sha256 for each of them. It holds the parts in `PARTS` and the
 images; `EXCLUDED` names everything else in the data folder and why it stays out.
 
+- **Temporary and deleted chats** are not in a backup, and neither are their images (`_unsaved`).
 - **Create** works while Studio runs. Studio replaces its files in one step, so a file that was
   read without a change in between is complete; a file that changed is read again. The copy grows
   in a hidden folder next to the destination and gets its name only when it is complete.
@@ -30,11 +31,13 @@ import tempfile
 import threading
 import time
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Iterator
 from uuid import uuid4
 
 from . import AlreadyRunning, acquire_instance_lock, i18n, platform_support
+from .chat_images import ChatImageStore
+from .chats import shown_images
 from .config import LAYOUTS, ConfigError, Settings, load_settings
 from .i18n import msg
 from .storage import now_iso, read_json, unique_target, write_json
@@ -57,6 +60,7 @@ EXCLUDED = {
     "backup_auto": "about this computer's drives",
 }
 MANIFEST = "cloudfree-backup.json"
+MANIFEST_BYTES = 100 * 1024 * 1024  # more than half a million files
 VERSION = 2
 STAGE = ".restore"
 KEPT = "before-restore-"
@@ -214,6 +218,29 @@ def content(settings: Settings, parts: tuple[str, ...] = PARTS) -> dict[str, Pat
     return found
 
 
+def _unsaved(settings: Settings) -> set[PurePosixPath]:
+    """What `content` lists although its chat or picture is not in a backup: images of temporary chats
+    and of chats in the Trash (without their suffix), and folders with layers of pictures in the Trash."""
+    images, layers = (PurePosixPath(part_name(settings, part)) for part in ("chat_images", "layers"))
+    marked = ChatImageStore(part_path(settings, "chat_images")).temporary()
+    # A saved chat that shows an image decides, whatever its mark says (ChatImageStore.drop_temporary)
+    hidden = (marked | shown_images(settings.chats_trash_dir)) - shown_images(settings.chats_dir)
+    return {images / name for name in hidden} | {
+        layers / name for name in _trashed_pictures(settings) if not (settings.images_dir / f"{name}.json").exists()}
+
+
+def _trashed_pictures(settings: Settings) -> set[str]:
+    return {path.stem for path in settings.images_trash_dir.glob("*.json")}
+
+
+def shared_content(settings: Settings) -> dict[str, Path]:
+    """The files of a new backup."""
+    found = content(settings)
+    unsaved = _unsaved(settings)  # after the list: an image sent meanwhile is already known here
+    return {name: path for name, path in found.items()
+            if not {PurePosixPath(name).with_suffix(""), PurePosixPath(name).parent} & unsaved}
+
+
 def _folders(settings: Settings) -> dict[Path, tuple[int, int]]:
     """The folders that hold the parts, and which ones they are. A link into nowhere is an error."""
     found = {}
@@ -254,7 +281,7 @@ def measure(settings: Settings, folder: Path) -> dict[str, int]:
     """Number of files, their size, and the space a copy needs on the drive of `folder`."""
     sizes = []
     with _connected(settings):
-        for path in content(settings).values():
+        for path in shared_content(settings).values():
             with contextlib.suppress(FileNotFoundError):  # just removed
                 sizes.append(path.stat().st_size)
     return {"files": len(sizes), "bytes": sum(sizes), "needed": space_needed(sizes, folder)}
@@ -411,13 +438,13 @@ def create(settings: Settings, destination: Path, control: Control | None = None
         done: dict[str, tuple[tuple[int, int, int], str]] = {}
         with _connected(settings):
             old = _links(previous, stage)
-            now = {name: path.stat().st_size for name, path in content(settings).items() if path.exists()}
+            now = {name: path.stat().st_size for name, path in shared_content(settings).items() if path.exists()}
             # What seems unchanged needs no space; if it did change, a full drive ends the run with its own message
             _check_space([size for name, size in now.items() if name not in old or old[name][0].stat().st_size != size], stage)
             control.total = sum(now.values())
             for _ in range(MAX_ROUNDS):
                 # Studio went on working: also take what is new, and drop what the person deleted
-                now = content(settings)
+                now = shared_content(settings)
                 for name in done.keys() - now.keys():
                     (stage / name).unlink(missing_ok=True)
                     del done[name]
@@ -477,14 +504,29 @@ def is_backup(folder: Path) -> bool:
     return (folder / MANIFEST).is_file()
 
 
+def _allowed(name: str, roots: list[PurePosixPath]) -> bool:
+    """The name leads to a place inside the copy on every system, and to a file where Studio expects one."""
+    path = PurePosixPath(name)
+    if path.as_posix() != name or ".." in path.parts or "\\" in name:
+        return False
+    # Windows would leave the copy for the drive in "data/chats/C:/x"
+    if any(PureWindowsPath(part).drive for part in path.parts):
+        return False
+    # A part is one file or a folder of files, never the other way round
+    return any(path == root if root.suffix else root in path.parents for root in roots)
+
+
 def read_manifest(folder: Path) -> tuple[Settings, dict[str, Any]]:
     """The list of files in a backup. Every name in it is checked before it is used as a path."""
     folder = folder.expanduser().absolute()
     try:
-        raw = (folder / MANIFEST).read_bytes()
+        with (folder / MANIFEST).open("rb") as stream:
+            raw = stream.read(MANIFEST_BYTES + 1)
     except (FileNotFoundError, NotADirectoryError):
         raise BackupError(msg("backup.not_a_backup", path=folder)) from None
     try:
+        if len(raw) > MANIFEST_BYTES:
+            raise ValueError("Too large")
         data = json.loads(raw.decode("utf-8"))
         version, layout, files = data["version"], data["layout"], data["files"]
         if isinstance(version, int) and version > VERSION:
@@ -497,13 +539,11 @@ def read_manifest(folder: Path) -> tuple[Settings, dict[str, Any]]:
         source = load_settings(home=folder, layout=layout)
         roots = [PurePosixPath(part_name(source, part)) for part in (*parts, IMAGES)]
         for name, digest in files.items():
-            path = PurePosixPath(name)
-            if (path.as_posix() != name or ".." in path.parts or "\\" in name or not re.fullmatch("[0-9a-f]{64}", digest)
-                    or not any(path == root or root in path.parents for root in roots)):
+            if not re.fullmatch("[0-9a-f]{64}", digest) or not _allowed(name, roots):
                 raise ValueError(f"Unexpected entry {name!r}")
     except BackupError:
         raise
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError):
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise BackupError(msg("backup.manifest", name=MANIFEST)) from None
     # Version 1 also listed files Finder had added to the data folder, and the Trash of the storyboards
     kept = {name: digest for name, digest in files.items()
@@ -547,6 +587,7 @@ def verify(folder: Path, control: Control | None = None) -> tuple[Settings, dict
 def _adapt(settings: Settings, folder: Callable[[str], Path]) -> None:
     """What must not simply go on in another place or at another time. `folder(part)`: the copy."""
     from .jobs import TERMINAL_STATES
+    from .night_shift import ACTIVE_PHASES
 
     path = folder("schedules")
     rows = read_json(path)
@@ -555,8 +596,11 @@ def _adapt(settings: Settings, folder: Callable[[str], Path]) -> None:
         write_json(path, [{**row, "enabled": False} if isinstance(row, dict) else row for row in rows], mode=0o600)
     path = folder("jobs")
     data = read_json(path)
-    if isinstance(data, dict) and any(isinstance(job, dict) and job.get("state") not in TERMINAL_STATES
-                                      for job in data.get("jobs") or []):
+    shifts = [read_json(file) for file in folder("night_shift").glob("ns-*.json")]
+    # The night shift waits with the queue until the person resumes it, also when only its rating is left
+    if isinstance(data, dict) and (any(isinstance(job, dict) and job.get("state") not in TERMINAL_STATES
+                                       for job in data.get("jobs") or [])
+                                   or any(isinstance(ns, dict) and ns.get("phase") in ACTIVE_PHASES for ns in shifts)):
         write_json(path, {**data, "pausiert": True})
     path = folder("model_state")
     data = read_json(path)
@@ -624,7 +668,10 @@ def stage_restore(settings: Settings, folder: Path, control: Control | None = No
             """The other install may use the other folder names (config.LAYOUTS)."""
             path = PurePosixPath(name)
             part = next(p for p, root in names.items() if path == PurePosixPath(root) or PurePosixPath(root) in path.parents)
-            return stage / part_name(settings, part) / path.relative_to(names[part])
+            place = stage / part_name(settings, part) / path.relative_to(names[part])
+            if not place.is_relative_to(stage):  # read_manifest refuses such names; never write one outside
+                raise BackupError(msg("backup.manifest", name=MANIFEST))
+            return place
 
         _copy_verified(source, manifest["files"], target, control)
         _adapt(settings, lambda part: stage / part_name(settings, part))
@@ -692,6 +739,24 @@ def _fill_gaps(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
     write_json(stage / "plan.json", plan, mode=0o600)
 
 
+def _keep_for_trash(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
+    """The Trash stays in place, but a backup has neither the images of its chats nor the layers of its pictures.
+
+    They come along into the staged copy. Images of temporary chats go now: they would stay in the
+    folder with the content from before. Runs again after a crash, with the same result.
+    """
+    trash = shown_images(settings.chats_trash_dir) | shown_images(stage / part_name(settings, "chats_trash"))
+    ChatImageStore(part_path(settings, "chat_images")).drop_temporary(shown_images(settings.chats_dir) | trash)
+    for part, names in (("chat_images", {image + end for image in trash for end in (".jpg", ".json")}),
+                        ("layers", _trashed_pictures(settings))):
+        current, staged = part_path(settings, part), stage / part_name(settings, part)
+        if part not in plan["parts"] or plan["parts"][part] and not staged.exists():
+            continue  # stays as it is, or was done before a crash
+        for path in [path for name in sorted(names) for path in _files(current / name)]:
+            _copy_file(path, staged / path.relative_to(current), Control())
+            plan["parts"][part] = True
+
+
 def _remove_if_empty(kept: Path) -> None:
     """A kept folder without any content goes away again."""
     if not any(path.is_file() for path in kept.rglob("*") if path != kept / KEPT_NOTE):
@@ -723,6 +788,7 @@ def apply_pending(settings: Settings) -> None:
         source.rename(target)
 
     try:
+        _keep_for_trash(settings, plan, stage)
         _fill_gaps(settings, plan, stage)
         _make_folder(kept)
         write_json(kept / KEPT_NOTE, {"layout": settings.layout, "parts": [part for part in plan["parts"] if part != IMAGES]})

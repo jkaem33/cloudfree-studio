@@ -177,6 +177,9 @@ def opened(path):
         size = source.streams.video[0].cctx
         if size.width*size.height > MAX_PIXELS:
             raise MediaError(i18n.msg("film.pixels"))
+        # The size can change on the way: `scan` and `packets` refuse such a frame, and the decoder does
+        # not even unpack one that is far larger
+        size.options = {"max_pixels": str(4*MAX_PIXELS)}
         yield source
 
 
@@ -187,7 +190,7 @@ def scan(path):
     list hides. A file whose end is missing or damaged is refused here and not after hours of rendering.
     """
     import av
-    from av.error import InvalidDataError
+    from av.error import ArgumentError, InvalidDataError
     with opened(path) as source:
         track = source.streams.video[0]
         shown, video_end, end = 0, None, None
@@ -223,9 +226,10 @@ def scan(path):
         try:
             # The last second is where a broken copy or transfer shows; everything else stays unread here
             source.seek(max(0, round((video_end-1)*av.time_base)))
-            for _ in source.decode(track):
-                pass
-        except InvalidDataError as exc:
+            for frame in source.decode(track):
+                if frame.width*frame.height > MAX_PIXELS:
+                    raise MediaError(i18n.msg("film.pixels"))
+        except (InvalidDataError, ArgumentError) as exc:  # the second one: far too large for `max_pixels`
             raise MediaError(i18n.msg("film.damaged")) from exc
         return shown, rate or Fraction(30)
 

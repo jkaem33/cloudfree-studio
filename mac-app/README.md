@@ -28,10 +28,12 @@ There are two builds of it:
 - **Restart:** when a server the app started exits with code **75** (after an update or a restore), the app
   starts it again at once and reloads the page when it answers. If the server ends unexpectedly, the Standard
   mode starts it again once within five minutes. In Offline and Enterprise, code **76** (a connection to the
-  outside was found) and **77** (the check failed three times) end in a message instead.
+  outside was found) and **77** (the check failed three times) end in a message instead. There every server start gets
+  a new session key and a new page: the page of a server that has ended is closed, so it never asks another program
+  that took the port. The server proves with a signature over a fresh random value that it holds the key.
 - **Menu bar:** an icon with the current state (ready, chat model loaded, rendering), "Unload Chat Model" and Quit.
 - Provides what a browser does on its own: file pickers, downloads (save dialog), microphone access for
-  dictation, JavaScript dialogs, external links (opened in the default browser) and web notifications
+  dictation, JavaScript dialogs, external links (opened in the default browser after a click) and web notifications
   (turned into macOS notifications; clicking one opens the image).
 - No autostart. Data stays in `~/Projekte/studio/` (or `STUDIO_HOME`). The app never downloads anything itself; models are managed on Studio's Models page. Log: `app.log` in the server's log folder,
   `daten/logs/` in existing installs (German folder layout) and `data/logs/` in new ones.
@@ -67,7 +69,8 @@ Developer ID. The icon and the menu bar symbol come from the logo kit.
 Set `STUDIO_HOME=<test home>` at launch (start the binary directly from `Contents/MacOS/Cloudfree`) and, in the
 Info.plist of a copy of the app, change `CloudfreePort` and `CFBundleIdentifier` (e.g. `local.cloudfree.studio.test`,
 so the copy has its own defaults and web storage); re-sign the copy with `codesign --force --sign - <copy>.app`.
-`CloudfreeRepoPath` may point to a folder whose `start.sh` starts a test server. Test-only switches:
+`CloudfreeRepoPath` may point to a folder whose `start.sh` starts a test server. Test-only switches (the first three do
+nothing in Offline and Enterprise, because they write what the window shows to a file):
 - `CLOUDFREE_SNAPSHOT=/path.png` saves an image of the window content 4 s after the page has loaded, or of the
   recovery screen 4 s after a start failure. To see it, point `CloudfreeRepoPath` at a folder whose `start.sh`
   prints a few lines and exits with an error.

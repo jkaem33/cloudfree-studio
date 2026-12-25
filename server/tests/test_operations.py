@@ -527,6 +527,9 @@ def test_diagnose_has_versions_metrics_and_no_prompts(client, settings, fake_eng
     d = r.json()
     text = json.dumps(d, ensure_ascii=False)
     assert prompt not in text and "vertrauliche Frage" not in text and "abcdef123456" not in text
+    # A line of the engine can quote the prompt: the job shows it, the diagnostics do not
+    assert "Something went wrong in the sampler" in client.get(f"/api/jobs/{failed['id']}").json()["error"]
+    assert "Something went wrong" not in text and "(Code 1)" in d["job_errors"][0]["message"]
     names = {v["name"] for v in d["versions"]}
     assert {"Cloudfree Studio", "Python"} <= names
     assert d["engine"]["version"] == ENGINE_VERSION

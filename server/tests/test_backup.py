@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -117,7 +118,8 @@ def test_damage_is_named(settings, tmp_path, change):
     assert backup.pending(settings) is None
 
 
-@pytest.mark.parametrize("name", ["../outside.json", "/etc/passwd", "{data}/local-api.json", "{data}/chats/../local-api.json", "other/x"])
+@pytest.mark.parametrize("name", ["../outside.json", "/etc/passwd", "{data}/local-api.json", "{data}/chats/../local-api.json", "other/x",
+                                  "{data}/chats/C:/x", "{data}/chats/C:x", "{data}/chats", "{data}/schedules.json/x"])
 def test_a_manifest_cannot_name_other_places(settings, tmp_path, name):
     fill(settings)
     backup.create(settings, tmp_path / "copy")
@@ -126,6 +128,34 @@ def test_a_manifest_cannot_name_other_places(settings, tmp_path, name):
     data["files"][name.format(data=settings.data_dir.name)] = "0" * 64
     path.write_text(json.dumps(data))
     with pytest.raises(backup.BackupError, match=backup.MANIFEST):
+        backup.verify(tmp_path / "copy")
+
+
+def test_a_name_that_leaves_the_stage_is_never_written(settings, tmp_path, monkeypatch):
+    """The second lock behind the check of the manifest: on Windows "C:/x" replaces the folder it is joined to."""
+    fill(settings)
+    backup.create(settings, tmp_path / "copy")
+    outside = tmp_path / "outside.json"
+    original = backup.part_name
+
+    def elsewhere(current, part):
+        return str(outside) if part == "notes" and current.home == settings.home else original(current, part)
+
+    monkeypatch.setattr(backup, "part_name", elsewhere)
+    with pytest.raises(backup.BackupError, match=backup.MANIFEST):
+        backup.stage_restore(settings, tmp_path / "copy")
+    assert not outside.exists() and backup.pending(settings) is None
+
+
+def test_a_huge_or_deeply_nested_manifest_is_refused(settings, tmp_path, monkeypatch):
+    fill(settings)
+    backup.create(settings, tmp_path / "copy")
+    monkeypatch.setattr(backup, "MANIFEST_BYTES", 100)
+    with pytest.raises(backup.BackupError, match=backup.MANIFEST):
+        backup.verify(tmp_path / "copy")
+    monkeypatch.undo()
+    (tmp_path / "copy" / backup.MANIFEST).write_text("[" * 200_000)
+    with pytest.raises(backup.BackupError, match=re.escape(backup.MANIFEST)):
         backup.verify(tmp_path / "copy")
 
 
@@ -306,6 +336,102 @@ def test_the_trash_stays_where_it_is_during_a_restore(settings, tmp_path, empty)
     backup.apply_pending(settings)
     assert (settings.data_path("chats") / "new.json").is_file()
     assert [[p.name for p in folder.iterdir()] for folder in trash] == [["deleted.json"]] * 3
+
+
+def picture(settings, number, *folders, temporary=False):
+    """A chat picture, shown by one chat in each of `folders`."""
+    name = f"cb-{number:016x}"
+    root = settings.data_path("chat_images")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / f"{name}.jpg").write_bytes(name.encode())
+    write_json(root / f"{name}.json", {"id": name, "sent": True, **({"temporary": True} if temporary else {})})
+    for folder in folders:
+        write_json(folder / f"{number:032x}.json", {"id": f"{number:032x}", "messages": [{"role": "user", "images": [{"id": name}]}]})
+    return name
+
+
+def pictures(settings):
+    return {p.stem for p in settings.data_path("chat_images").glob("cb-*.jpg")}
+
+
+@pytest.fixture
+def shown(settings):
+    """Pictures of a saved, a temporary and a deleted chat, and two that a saved chat shows as well."""
+    fill(settings)
+    chats, trash = settings.chats_dir, settings.chats_trash_dir
+    found = {
+        "saved": picture(settings, 1, chats), "temporary": picture(settings, 2, temporary=True),
+        "deleted": picture(settings, 3, trash), "both": picture(settings, 4, chats, trash),
+        "marked": picture(settings, 5, chats, temporary=True),
+    }
+    # A picture of the gallery in the Trash, with unfinished layers, and one that is still there
+    write_json(settings.images_trash_dir / "B-1.json", {"id": "B-1"})
+    write_json(settings.images_dir / "B-2.json", {"id": "B-2"})
+    for name in ("B-1", "B-2", "workspace"):
+        write_json(settings.data_path("layers") / name / "project.json", {"layers": name})
+    (settings.chats_dir / f"{9:032x}.json").write_bytes(b"\xff damaged")
+    return found
+
+
+def test_a_backup_has_no_pictures_of_temporary_and_deleted_chats(settings, tmp_path, shown):
+    measured = backup.measure(settings, tmp_path)["files"]
+    count = backup.create(settings, tmp_path / "copy")
+    copy, _ = backup.verify(tmp_path / "copy")
+    assert pictures(copy) == {shown["saved"], shown["both"], shown["marked"]} and count == measured
+    assert not {p.stem for p in copy.data_path("chat_images").glob("cb-*.json")} - pictures(copy)
+    assert {p.parent.name for p in copy.data_path("layers").glob("*/project.json")} == {"B-2", "workspace"}
+
+
+def test_a_chat_deleted_during_the_copy_takes_its_picture_along(settings, tmp_path, monkeypatch, shown):
+    original, sent = backup._copy_file, []
+
+    def copy(path, target, control):
+        result = original(path, target, control)
+        if path.name == f"{shown['saved']}.json" and not sent:
+            sent.append(1)
+            settings.chats_dir.joinpath(f"{1:032x}.json").rename(settings.chats_trash_dir / f"{1:032x}.json")
+        return result
+
+    monkeypatch.setattr(backup, "_copy_file", copy)
+    backup.create(settings, tmp_path / "copy")
+    assert sent and pictures(backup.verify(tmp_path / "copy")[0]) == {shown["both"], shown["marked"]}
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_a_restore_keeps_what_the_trash_needs_and_drops_temporary_pictures(settings, tmp_path, shown, empty):
+    if empty:  # the backup has neither chat pictures nor layers
+        for part in ("chat_images", "layers"):
+            settings.data_path(part).rename(tmp_path / part)
+    backup.create(settings, tmp_path / "copy")
+    if empty:
+        for part in ("chat_images", "layers"):
+            (tmp_path / part).rename(settings.data_path(part))
+    new = picture(settings, 6, settings.chats_dir)
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("restored"))["ok"] is True
+    restored = set() if empty else {shown["saved"], shown["marked"]}
+    assert pictures(settings) == {shown["deleted"], shown["both"]} | restored
+    assert read_json(settings.data_path("layers") / "B-1" / "project.json") == {"layers": "B-1"}
+    kept, = backup.kept_folders(settings)
+    old = load_settings(home=kept, layout=settings.layout)
+    assert pictures(old) == set(shown.values()) - {shown["temporary"]} | {new}
+    # The way back: everything but the temporary picture
+    backup.finish_kept(settings)
+    backup.stage_restore(settings, kept)
+    backup.apply_pending(settings)
+    assert pictures(settings) == set(shown.values()) - {shown["temporary"]} | {new}
+
+
+def test_a_night_shift_that_only_rates_waits_after_a_restore(settings, tmp_path):
+    fill(settings)
+    write_json(settings.data_path("jobs"), {"next_sheet": 3, "pausiert": False, "jobs": [{"id": "a", "state": "fertig"}]})
+    for number, (phase, paused) in enumerate((("fertig", False), ("bewerten", True))):
+        write_json(settings.data_path("night_shift") / "ns-0123456789ab.json", {"id": "ns-0123456789ab", "phase": phase})
+        backup.create(settings, tmp_path / str(number))
+        backup.restore_to(tmp_path / str(number), tmp_path / f"back{number}")
+        back = load_settings(home=tmp_path / f"back{number}", layout=settings.layout)
+        assert read_json(back.data_path("jobs"))["pausiert"] is paused
 
 
 def test_all_kept_content_becomes_a_backup_also_after_another_restore(settings, tmp_path, monkeypatch):

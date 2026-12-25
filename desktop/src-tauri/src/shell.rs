@@ -108,12 +108,10 @@ pub fn studio_url(port: u16) -> Url {
 }
 
 /// The bundled page (`tauri://localhost` on Linux, `http://tauri.localhost` on Windows).
+/// Only the form of this system: the other one, or one with a port, is an address that any program could serve.
 pub fn is_local(url: &Url) -> bool {
-    match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost"),
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        _ => false,
-    }
+    let (scheme, host) = if cfg!(windows) { ("http", "tauri.localhost") } else { ("tauri", "localhost") };
+    url.scheme() == scheme && url.host_str() == Some(host) && url.port().is_none()
 }
 
 /// Studio itself: http on localhost, 127.0.0.1 or [::1] with the Studio port.
@@ -165,16 +163,11 @@ pub fn open_external(app: &AppHandle, url: &Url) {
     });
 }
 
-/// `on_navigation`: Studio and the bundled page stay in the window, other links go to the browser.
-pub fn on_navigation(app: &AppHandle, s: &Shared, url: &Url) -> bool {
-    match classify(url, s.port(), modes::restricted()) {
-        Nav::Allow => true,
-        Nav::External => {
-            open_external(app, url);
-            false
-        }
-        Nav::Block => false,
-    }
+/// `on_navigation`: only Studio and the bundled page load in the window. Nothing opens the browser from here: the call
+/// does not say whether a person clicked, and on Linux it also comes from the frame that shows HTML from an answer. All
+/// links of Studio to the outside ask for a new window (`on_new_window`).
+pub fn on_navigation(s: &Shared, url: &Url) -> bool {
+    classify(url, s.port(), modes::restricted()) == Nav::Allow
 }
 
 /// `on_new_window` (target=_blank, window.open): Studio pages load in the main window, everything
@@ -482,7 +475,14 @@ fn run_start(app: &AppHandle, s: &Shared) {
             return;
         }
         // A new key for every server: whoever takes the port of an old one knows nothing.
-        let key = if restricted { Some(server::random_token()) } else { None };
+        let key = match restricted.then(server::random_token).transpose() {
+            Ok(key) => key,
+            Err(err) => {
+                s.log.line(&format!("No random numbers from the system: {err}"));
+                set_view(app, s, View::Failed(StartError::Launch(err.to_string())));
+                return;
+            }
+        };
         if let Some(key) = &key {
             status::set_session(key.clone());
         }
@@ -1184,8 +1184,7 @@ mod tests {
         assert_eq!(classify(&url("http://localhost:8790/chat"), 8790, false), Nav::Allow);
         assert_eq!(classify(&url("http://127.0.0.1:8790/"), 8790, false), Nav::Allow);
         assert_eq!(classify(&url("http://[::1]:8790/"), 8790, false), Nav::Allow);
-        assert_eq!(classify(&url("tauri://localhost/index.html"), 8790, false), Nav::Allow);
-        assert_eq!(classify(&url("http://tauri.localhost/index.html"), 8790, false), Nav::Allow);
+        assert_eq!(classify(&splash_url(), 8790, false), Nav::Allow);
         assert_eq!(classify(&url("about:blank"), 8790, false), Nav::Allow);
         assert_eq!(classify(&url("http://localhost:3000/"), 8790, false), Nav::External);
         assert_eq!(classify(&url("https://huggingface.co/Qwen"), 8790, false), Nav::External);
@@ -1195,9 +1194,18 @@ mod tests {
     }
 
     #[test]
+    fn only_the_bundled_page_is_local() {
+        assert!(is_local(&splash_url()));
+        let foreign = if cfg!(windows) { "tauri://localhost/index.html" } else { "http://tauri.localhost/index.html" };
+        for other in [foreign, "http://tauri.localhost:8080/", "tauri://localhost:8080/", "https://tauri.localhost/", "tauri://other/"] {
+            assert!(!is_local(&url(other)), "{other}");
+        }
+    }
+
+    #[test]
     fn navigation_policy_of_offline_and_enterprise() {
         assert_eq!(classify(&url("http://127.0.0.1:8884/chat"), 8884, true), Nav::Allow);
-        assert_eq!(classify(&url("tauri://localhost/index.html"), 8884, true), Nav::Allow);
+        assert_eq!(classify(&splash_url(), 8884, true), Nav::Allow);
         assert_eq!(classify(&url("blob:http://127.0.0.1:8884/x"), 8884, true), Nav::Allow);
         for other in [
             "http://localhost:8884/",

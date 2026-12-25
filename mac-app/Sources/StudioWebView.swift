@@ -6,7 +6,12 @@ import WebKit
 /// macOS offers functions for a selected text or picture that hand it to services outside this Mac: Look Up,
 /// Translate, Search with …, Share and Services. They run in system processes, where neither the app's sandbox nor
 /// the proxy of the page applies. In Offline and Enterprise they are left out.
-final class StudioWebView: WKWebView {
+class StudioWebView: WKWebView {
+    static func make(_ configuration: WKWebViewConfiguration) -> StudioWebView {
+        AppConfig.enterprise ? SealedWebView(frame: .zero, configuration: configuration)
+            : StudioWebView(frame: .zero, configuration: configuration)
+    }
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         if AppConfig.restricted { LocalMenu.reduce(menu) { LocalMenu.webTags.contains($0.tag) } }
@@ -22,6 +27,24 @@ final class StudioWebView: WKWebView {
     override func quickLook(with event: NSEvent) {
         if !AppConfig.restricted { super.quickLook(with: event) }
     }
+}
+
+/// Enterprise: no context menu, no copy and no drag out of the window. A script does the same in the page and says why
+/// (`BlockedHint`), but no script runs in the sealed frame that shows HTML from an answer. So macOS is told as well.
+final class SealedWebView: StudioWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        menu.removeAllItems()
+        menu.cancelTrackingWithoutAnimation() // an empty menu still shows its frame
+    }
+
+    /// The actions of the Edit menu, wherever they come from. WebKit has them, its headers do not name them.
+    @objc func copy(_ sender: Any?) {}
+    @objc func cut(_ sender: Any?) {}
+
+    /// A drag that starts here may be dropped nowhere.
+    @objc(draggingSession:sourceOperationMaskForDraggingContext:)
+    func operations(_ session: NSDraggingSession, for context: NSDraggingContext) -> NSDragOperation { [] }
 }
 
 /// Context menus in Offline and Enterprise. The lists name what may stay, so an entry that a later macOS adds does

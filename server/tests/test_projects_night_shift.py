@@ -159,6 +159,8 @@ def test_parse_rating_variants():
     assert parse_rating("Ich gebe 6/10, die Hände sind verzogen.")[0] == 6
     assert parse_rating('{"punkte": 12}')[0] is None
     assert parse_rating("kein Urteil")[0] is None
+    assert parse_rating('{"punkte": 1e999, "grund": "x"}') == (None, "x")
+    assert parse_rating('{"a":' * 5000 + "1" + "}" * 5000)[0] is None
 
 
 def test_pick_finals_spreads_over_prompts_and_needs_min_score():
@@ -351,6 +353,21 @@ def test_drafts_and_rating_wait_for_power(night_app, settings):
         power["source"] = "netzteil"
         studio.betrieb.refresh()
         assert studio.nachtschicht._rate_gate() is None
+
+
+def test_rating_waits_for_a_paused_queue_and_follows_the_policy(night_app, monkeypatch):
+    from studio_server import enterprise
+
+    app = night_app()
+    with open_client(app) as client:
+        gate = app.state.studio.nachtschicht._rate_gate
+        assert gate() is None
+        client.patch("/api/warteschlange", json={"pausiert": True})
+        assert "pausiert" in gate()
+        client.patch("/api/warteschlange", json={"pausiert": False})
+        assert gate() is None
+        monkeypatch.setattr(enterprise, "tool_allowed", lambda name: name != "image")
+        assert gate()
 
 
 # ---- Review-Korrekturen ------------------------------------------------------------------

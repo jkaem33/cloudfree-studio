@@ -24,7 +24,7 @@ mod shell;
 mod status;
 mod tray;
 
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -50,6 +50,10 @@ fn local_only(webview: &Webview) -> Result<(), String> {
 #[tauri::command]
 async fn get_view(webview: Webview, state: tauri::State<'_, Arc<Shared>>) -> Result<serde_json::Value, String> {
     local_only(&webview)?;
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if !ASKED.swap(true, Ordering::SeqCst) {
+        state.log.line("The start page is open."); // desktop/tests/smoke_linux.sh waits for it
+    }
     Ok(shell::view_json(&state))
 }
 
@@ -157,8 +161,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let bundled = handle.path().resource_dir().ok().map(|dir| dir.join("Studio"));
     let source = if modes::restricted() {
-        // Never a folder that a file in STUDIO_HOME names: only the server that came with the app.
-        paths::env_repo().or(bundled.map(paths::RepoSource::Guess))
+        // Never a folder that a file in STUDIO_HOME names: only the server that came with the app. CLOUDFREE_REPO
+        // counts only in a build without one (desktop/tests).
+        match bundled {
+            Some(dir) if dir.is_dir() => Some(paths::RepoSource::Guess(dir)),
+            missing => paths::env_repo().or(missing.map(paths::RepoSource::Guess)),
+        }
     } else {
         match (paths::find_repo(&home), bundled) {
             (Some(explicit @ paths::RepoSource::Env(_)), _) => Some(explicit),
@@ -190,7 +198,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let (menus, window_menu) = tray::build(&handle)?;
     *shell::lock(&shared.menus) = Some(menus);
 
-    let nav = (handle.clone(), shared.clone());
+    let nav = shared.clone();
     let popup = (handle.clone(), shared.clone());
     let downloads = (handle.clone(), shared.clone());
     let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
@@ -200,7 +208,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .maximized(ui.maximized)
         .center()
         .menu(window_menu)
-        .on_navigation(move |url| shell::on_navigation(&nav.0, &nav.1, url))
+        .on_navigation(move |url| shell::on_navigation(&nav, url))
         .on_new_window(move |url, _features| {
             shell::on_new_window(&popup.0, &popup.1, url);
             NewWindowResponse::Deny

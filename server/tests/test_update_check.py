@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import shutil
 import subprocess
 import sys
 import threading
+import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -122,6 +125,8 @@ async def test_up_to_date_only_after_a_successful_check(tmp_path, version, newer
     (Api(body=[1, 2]), "bad_response", None),
     (Api(body=release(tag="latest")), "bad_response", None),
     (Api(body=release(tag="v2.1")), "bad_response", None),
+    (Api(body=release(tag="v2.1.0\n", html_url=f"{RELEASES_URL}/tag/v2.1.0")), "bad_response", None),
+    (Api(body=release(tag="v2.1.\u0663")), "bad_response", None),
     (Api(body=release(html_url="https://evil.example/x")), "bad_response", None),
     (Api(body=release(html_url="javascript:alert(1)")), "bad_response", None),
     (Api(body=release(prerelease=True)), "bad_response", None),
@@ -632,3 +637,28 @@ async def test_close_stops_the_setup_child_and_its_children(tmp_path):
         os.kill(grandchild, 9)
     assert not alive
     assert m.apply_state["state"] == "failed"
+
+
+@pytest.mark.anyio
+async def test_two_updates_at_once_start_only_one(tmp_path, monkeypatch):
+    started = []
+
+    def command(tag):
+        started.append(tag)
+        return [sys.executable, "-c", "pass"]
+
+    (tmp_path / "archive").mkdir()
+    m = manager(tmp_path, command=command)
+    monkeypatch.setattr(m, "detect_install", lambda: {"kind": "git", "can_apply": True, "head": "v2.0.0"})
+    await m.run_check()
+    results = await asyncio.gather(m.start_apply("v2.1.0"), m.start_apply("v2.1.0"), return_exceptions=True)
+    await m.wait()
+    refused = [r for r in results if isinstance(r, UpdateError)]
+    assert [r.code for r in refused] == ["update.busy"] and started == ["v2.1.0"]
+
+
+def test_every_allowed_uv_builds_studio_without_a_download():
+    """A uv outside the range in build-system would load uv_build from PyPI, without a checksum of ours."""
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    allowed = project["tool"]["uv"]["required-version"]
+    assert re.fullmatch(r">=[0-9.]+", allowed) and project["build-system"]["requires"] == [f"uv_build{allowed}"]

@@ -126,6 +126,8 @@ ENV_KEEP = (
     "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "OS",
     "XDG_RUNTIME_DIR", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "GGML_VK_VISIBLE_DEVICES",
     "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL",
+    # Shader caches: on Linux, Enterprise puts them on the encrypted folder (modes_linux.environment)
+    "XDG_CACHE_HOME", "__GL_SHADER_DISK_CACHE_PATH",
 )
 POSIX_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -1155,10 +1157,10 @@ class SdCppEngine(ImageEngine):
         canvas = Path(opts.images[0])
         if not canvas.is_file():
             raise EngineError(msg("engine.input_missing"))
-        with Image.open(canvas) as im:
+        with Image.open(canvas, formats=("PNG",)) as im:
             rgba = im.convert("RGBA")
         if opts.mask is not None and Path(opts.mask).is_file():
-            with Image.open(opts.mask) as m:
+            with Image.open(opts.mask, formats=("PNG",)) as m:
                 mask = m.convert("L")
             if mask.size != rgba.size:
                 mask = mask.resize(rgba.size, Image.Resampling.NEAREST)
@@ -1190,7 +1192,7 @@ def _downscale(src: Path, size: tuple[int, int], dest: Path) -> None:
     """2x from an x4 upscaler: Lanczos to exactly the target size."""
     from PIL import Image
 
-    with Image.open(src) as im:
+    with Image.open(src, formats=("PNG",)) as im:
         im.load()
         out = im.convert("RGB").resize(size, Image.Resampling.LANCZOS)
     out.save(dest, "PNG")

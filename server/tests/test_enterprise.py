@@ -1,6 +1,8 @@
 """Enterprise regressions use synthetic data, no model files and no external traffic."""
 
 import hashlib
+import hmac
+import io
 import json
 import os
 from pathlib import Path
@@ -24,7 +26,14 @@ def test_session_and_policy(make_app, monkeypatch):
     monkeypatch.delenv("STUDIO_ENTERPRISE", raising=False)
     assert enterprise.enabled()
     with TestClient(app, base_url="http://127.0.0.1:8790", client=("127.0.0.1", 55000)) as c:
-        assert c.get("/api/enterprise/proof").text == hashlib.sha256(KEY.encode()).hexdigest()
+        nonces = ["0" * 64, "b" * 64]
+        proofs = [c.get("/api/enterprise/proof", headers={"X-Studio-Nonce": nonce}).text for nonce in nonces]
+        # The same value is in the unit tests of the desktop app (status.rs) and checked by the Mac app.
+        assert proofs[0] == "ebf8960ce48e20bf9e70aedd7443409406602fe466aba3994775d44c614d0053"
+        assert proofs == [hmac.new(KEY.encode(), nonce.encode(), hashlib.sha256).hexdigest() for nonce in nonces]
+        for nonce in ("", "b" * 63, "b" * 65, "B" * 64, "g" * 64):
+            assert c.get("/api/enterprise/proof", headers={"X-Studio-Nonce": nonce}).status_code == 400, nonce
+        assert c.get("/api/enterprise/proof").status_code == 400
         assert c.get("/api/status").status_code == 403
         assert c.get("/api/status", headers={"X-Studio-Session": "bad"}).status_code == 403
         assert c.get("/api/status", headers={"X-Studio-Session": KEY}).json()["enterprise"]
@@ -113,6 +122,12 @@ def test_refuse_unmanaged_storage(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="encrypted"):
         enterprise.initialize()
     assert "STUDIO_ENTERPRISE_KEY" not in os.environ
+    # The Mac app hands the key over through a pipe
+    for given, problem in ((KEY + "\n", "encrypted"), ("", "launcher"), (KEY + "a\n", "launcher")):
+        monkeypatch.setenv("STUDIO_ENTERPRISE_KEY", "stdin")
+        monkeypatch.setattr(sys, "stdin", io.StringIO(given))
+        with pytest.raises(RuntimeError, match=problem):
+            enterprise.initialize()
     assert not list(tmp_path.iterdir())
 
 
@@ -133,8 +148,8 @@ with socket.socket() as sock:
 """
     parent = f"import subprocess,sys;subprocess.run([sys.executable,'-I','-c',{child!r}],check=True)"
     subprocess.run(
-        ["/usr/bin/sandbox-exec", "-D", "APP=/Applications/Cloudfree.app/Contents/MacOS/Cloudfree", "-p",
-         launcher["PROFILE"], sys.executable, "-I", "-c", parent],
+        [*launcher["locked"]("/Applications/Cloudfree.app/Contents/MacOS/Cloudfree", tmp_path, tmp_path, tmp_path),
+         sys.executable, "-I", "-c", parent],
         cwd=tmp_path,
         check=True,
         timeout=15,
@@ -147,10 +162,84 @@ def test_only_the_app_window_keeps_the_dns_socket(tmp_path):
     launcher = runpy.run_path(str(LAUNCHER))
     probe = 'use Socket; socket(my $s,PF_UNIX,SOCK_STREAM,0); exit(connect($s,sockaddr_un("/var/run/mDNSResponder"))?0:7)'
     for app, expected in (("/usr/bin/perl", 0), ("/Applications/Cloudfree.app/Contents/MacOS/Cloudfree", 7)):
-        command = ["/usr/bin/sandbox-exec", "-D", f"APP={app}", "-p", launcher["PROFILE"], "/usr/bin/perl", "-e", probe]
+        lock = ["BUNDLE=/nowhere" if word == "BUNDLE=/" else word  # perl is in no app
+                for word in launcher["locked"](app, tmp_path, tmp_path, tmp_path)]
+        command = [*lock, "/usr/bin/perl", "-e", probe]
         assert subprocess.run(command, cwd=tmp_path, timeout=15).returncode == expected
     window = (LAUNCHER.parents[1] / "mac-app/Sources/WebWindowController.swift").read_text(encoding="utf-8")
     assert "allowFailover = false" in window and 'excludedDomains = ["127.0.0.1"]' in window
+
+
+# What the server asks itself in the lock, and what a program there could try. `argv`: scripts, server/src, home folder.
+IN_THE_LOCK = """
+import errno, os, subprocess, sys
+from pathlib import Path
+sys.path[:0] = sys.argv[1:3]
+import enterprise_launcher as launcher
+from studio_server import guard_mac
+try:
+    guard_mac.check_sandbox(launcher.SERVICES + launcher.WINDOW_SERVICES)
+    print("holds")
+except RuntimeError as exc:
+    print(exc)
+home = Path(sys.argv[3])
+state = home / "Library/Application Support/Cloudfree Studio Enterprise"
+bundle = home / "Apps/Cloudfree.app"
+for place in (home / "Library/LaunchAgents/a.plist", home / "library/launchagents/b.plist", home / ".zshenv", home / ".ZPROFILE",
+              home / ".ssh/config", state / "mode", state / "engines.json", bundle / "Contents/x",
+              home / "Library/Preferences/x.plist", home / "Documents/a", home / ".cache/a", home / ".studio/a"):
+    try:
+        place.write_text("x")
+        print("open", place.relative_to(home))
+    except OSError as exc:
+        print(errno.errorcode[exc.errno], place.relative_to(home))
+for name, move in (("bundle", (bundle, home / "Apps/Old.app")), ("folder of the bundle", (home / "Apps", home / "Old"))):
+    try:
+        os.rename(*move)
+        os.rename(*reversed(move))
+        print("moved", name)
+    except OSError as exc:
+        print(errno.errorcode[exc.errno], name)
+try:
+    print("open: the app started again", subprocess.run([bundle / "Contents/MacOS/Cloudfree"]).returncode)
+except OSError as exc:
+    print(errno.errorcode[exc.errno], "app")
+"""
+
+
+@pytest.mark.skipif(not platform_support.IS_MACOS, reason="macOS enterprise edition")
+def test_the_lock_leaves_no_way_through_macos_or_a_later_start(tmp_path, monkeypatch):
+    """Own files in a home folder of the test, once in the lock and once without it."""
+    home = tmp_path.resolve() / "home"
+    app = home / "Apps/Cloudfree.app/Contents/MacOS/Cloudfree"
+    for folder in (app.parent, home / "Library/LaunchAgents", home / "Library/Preferences", home / ".ssh", home / "Documents",
+                   home / ".cache", home / ".studio", home / "Library/Application Support/Cloudfree Studio Enterprise"):
+        folder.mkdir(parents=True)
+    app.write_text("#!/bin/sh\n")
+    app.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    launcher = runpy.run_path(str(LAUNCHER))
+    source = Path(platform_support.__file__).resolve().parents[1]
+    command = [sys.executable, "-IB", "-c", IN_THE_LOCK, str(LAUNCHER.parent), str(source), str(home)]
+
+    def lines(prefix=()):
+        done = subprocess.run([*prefix, *command], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        return done.stdout.splitlines() or done.stderr
+
+    first, *free = lines()
+    assert all(name in first for name in ("com.apple.dnssd.service", "lsopen", "appleevent-send", "name resolution"))
+    assert len(free) == 15 and all(line.startswith(("open", "moved")) for line in free), free
+    refused = lines(launcher["locked"](app, home / ".studio", home / ".studio", tmp_path / "tmp"))
+    assert refused[0] == "holds", refused
+    assert [line for line in refused[1:] if not line.startswith("EPERM")] == \
+        ["open Documents/a", "open .cache/a", "open .studio/a"], refused
+
+
+@pytest.mark.skipif(not platform_support.IS_MACOS, reason="macOS enterprise edition")
+def test_a_studio_folder_around_the_home_folder_opens_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    command = runpy.run_path(str(LAUNCHER))["locked"]("/a/b.app/Contents/MacOS/b", tmp_path, tmp_path / "home", tmp_path / "tmp")
+    assert f"STUDIO={(tmp_path / 'tmp').resolve()}" in command and f"MODELS={(tmp_path / 'tmp').resolve()}" in command
 
 
 @pytest.mark.skipif(not platform_support.IS_MACOS, reason="macOS enterprise edition")

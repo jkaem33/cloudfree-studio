@@ -5,6 +5,7 @@ The steps are the same on every system. What macOS does with `sandbox-exec` and 
 """
 
 import contextlib
+import errno
 import hashlib
 import hmac
 import tempfile
@@ -33,8 +34,7 @@ if SYSTEM == "darwin":
     import enterprise_launcher as vault  # noqa: E402
 
     APP = BASE.parents[1] / "MacOS/Cloudfree"
-    ROOT = Path.home() / "Library/Application Support/Cloudfree Studio Enterprise"
-    POLICY = vault.POLICY
+    ROOT, POLICY = vault.ROOT, vault.POLICY
 else:
     if SYSTEM == "win32":
         import modes_windows as PC  # noqa: E402
@@ -99,12 +99,33 @@ def policy(path=POLICY):
 
 
 def verify_policy(mode, handed_over):
-    """The server's side checks the machine policy again, right before Studio runs under it."""
+    """The server's side checks the machine policy again, and the lock, right before Studio runs under them."""
     machine = policy()
     if mode not in MODES or machine.get("force_enterprise") and mode != "enterprise":
         raise PermissionError("Managed mode required")
     if mode == "enterprise" and machine != handed_over:
         raise PermissionError("Security policy changed")
+    if mode != "standard" and SYSTEM != "win32":  # on Windows this runs outside the lock; the container has no right in ROOT
+        verify_lock()
+
+
+def verify_lock():
+    """In the lock: the rules `enterprise.check_sandbox` does not know must hold too. Raises RuntimeError otherwise."""
+    if not PC:
+        from studio_server import guard_mac
+
+        guard_mac.check_sandbox(vault.SERVICES + vault.WINDOW_SERVICES)
+    # Whoever can write here chooses the mode and the engines of the next start.
+    for folder in (ROOT,) if PC else (ROOT, Path.home()):
+        probe = folder / f".lock-check-{secrets.token_hex(8)}"
+        try:
+            probe.touch(exist_ok=False)
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):
+                raise RuntimeError(f"The lock cannot be checked: {exc}") from exc
+        else:
+            probe.unlink()
+            raise RuntimeError(f"The lock does not protect {folder}")
 
 
 def unique(pairs):
@@ -577,7 +598,6 @@ def launch(mode, config, home):
     command = [str(APP)]
     jobs = {}
     if mode != "standard":
-        command = ["/usr/bin/sandbox-exec", "-D", f"APP={APP.resolve()}", "-p", vault.PROFILE, *command]
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     if mode == "enterprise":
         tmp = home / "tmp"
@@ -610,6 +630,8 @@ def launch(mode, config, home):
         try:
             with tempfile.TemporaryDirectory(dir=env.get("TMPDIR"), ignore_cleanup_errors=True) as work:
                 env["TMPDIR"] = work + "/"
+                if mode != "standard":
+                    command = [*vault.locked(APP, home, env.get("STUDIO_MODELS_DIR") or home, work), *command]
                 with subprocess.Popen(command, cwd=APP.parent, env=env, stdout=subprocess.PIPE, start_new_session=True) as ui:
                     previous = signal.signal(signal.SIGTERM, lambda *_: ui.terminate())
                     try:
@@ -713,7 +735,7 @@ def launch_pc(mode, config, home):
     base = Path(tempfile.gettempdir())
     if mode != "standard":  # inside the folder of the mode, where the locked programs may write
         base = Path(home) / "tmp"
-        if base.is_symlink():
+        if base.is_symlink() or base.is_junction():
             raise Problem("folder", base)
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
@@ -948,8 +970,11 @@ def open_workspace(image, config):
     if left is not None and 0 <= left < WARN_DAYS:
         notice("expires", left)
     rotate(image, days)
-    for old in [*image.parent.glob(f"Replaced-*{SUFFIX}"), *image.parent.glob(f"Cloudfree-Enterprise-*{SUFFIX}")]:
-        if not mounted(old):
+    names = ["Replaced-*", "Cloudfree-Enterprise-*"]
+    if SYSTEM != "win32":  # a restore that was killed halfway leaves its copy; on Windows that one belongs to the administrator
+        names += ["Incoming-*", ".Incoming-*"]
+    for old in [item for name in names for item in image.parent.glob(name)]:
+        if old.name.endswith((SUFFIX, SUFFIX + ".partial")) and not mounted(old):
             rotate(old, days)
     if left is not None and not image.exists():
         notice("expired", days)
@@ -965,7 +990,7 @@ def open_workspace(image, config):
             if answer is None:
                 return None
             source = ask("archive") if answer == "restore" else None
-            if source:
+            if source and authorize():
                 try:
                     restore(image, source, days)
                 except Problem as problem:
@@ -1103,6 +1128,8 @@ def run():
                 finished, target = session(mode, config, image, saved)
             except Problem as exc:
                 if exc.key == "crashed":
+                    if mode == "enterprise":
+                        before = None  # the mode did run: only `transition` leads out of it again
                     if ask("crashed", exc.detail) is None:
                         return
                     continue

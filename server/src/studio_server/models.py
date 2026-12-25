@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from . import catalog as catalog_mod
-from . import compatibility, hardware, hub, i18n, platform_support
+from . import compatibility, engine_files, hardware, hub, i18n, platform_support
 from .catalog import Catalog, CatalogFile, Entry
 from .config import Settings
 from .i18n import msg
@@ -1473,7 +1473,7 @@ class ModelManager:
                     s.helper._set("unloaded")
                 if getattr(s, "seher", None) is not None and s.seher.backend is None and vision_capable(folder):
                     s.seher.backend = SubprocessHelper(
-                        folder, argv=[sys.executable, "-m", "studio_server.helper_worker", str(folder), "--sehen"])
+                        folder, argv=[sys.executable, "-IB", "-m", "studio_server.helper_worker", str(folder), "--sehen"])
                     s.seher._set("unloaded")
             elif e.role == "dictation" and getattr(s, "diktat", None) is not None and s.diktat.backend is None:
                 self._use_dictation(e)
@@ -1610,6 +1610,11 @@ class ModelManager:
             self._wake.set()
         await asyncio.to_thread(self.clear_imports)
         try:
+            # Now and not at the first chat: until then a locked start could come in between
+            await asyncio.to_thread(engine_files.adopt, self.settings.engine_root, self.cat.entries, self.dirs)
+        except OSError:
+            log.exception("The installed engines could not be noted")
+        try:
             while True:
                 await self._wake.wait()
                 self._wake.clear()
@@ -1647,7 +1652,7 @@ class ModelManager:
                     engine_link=self.settings.engine_link_name,
                     **({"retry_delays": self.retry_delays} if self.retry_delays is not None else {}),
                 )
-                await asyncio.to_thread(installer.install, e)
+                await asyncio.to_thread(engine_files.install, installer, e)
                 from . import enterprise
                 enterprise.audit("download_finished", model=e.id)
                 if e.is_archive:

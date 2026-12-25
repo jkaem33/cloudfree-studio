@@ -12,7 +12,8 @@ SOURCES = ROOT / "src/studio_server"
 # These files run only on a Mac; the server never imports them elsewhere.
 MAC_ONLY = {"flux_worker.py", "helper_worker.py", "dictation_worker.py", "llm.py"}
 # Inside functions that only run for an MLX model.
-MAC_BRANCHES = {("compatibility.py", "mlx_whisper"), ("resident_worker.py", "mlx")}
+MAC_BRANCHES = {("compatibility.py", "mlx_whisper"), ("resident_worker.py", "mlx"),
+                ("chat_template.py", "mlx_lm"), ("chat_template.py", "mlx_vlm")}
 NAMES = {"PIL": "pillow", "cv2": "opencv-python", "mlx_lm": "mlx-lm", "mlx_vlm": "mlx-vlm", "mlx_whisper": "mlx-whisper",
          "sse_starlette": "sse-starlette", "sherpa_onnx": "sherpa-onnx", "pillow_heif": "pillow-heif"}
 

@@ -190,7 +190,7 @@ class SubprocessWhisper(SubprocessHelper):
     def __init__(self, model_dir: Path, argv: list[str] | None = None, env: dict[str, str] | None = None) -> None:
         super().__init__(
             model_dir,
-            argv or [sys.executable, "-m", "studio_server.dictation_worker", str(Path(model_dir))],
+            argv or [sys.executable, "-IB", "-m", "studio_server.dictation_worker", str(Path(model_dir))],
             env,
         )
         files = onnx_files(self.model_dir)

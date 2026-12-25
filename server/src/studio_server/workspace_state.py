@@ -106,7 +106,7 @@ def drafted_ids(settings: Settings, kind: str) -> set[str]:
         if key.startswith(f"studio.text.files.{kind}.") and isinstance(value, str):
             try:
                 files = json.loads(value)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             found.update(str(f["id"]) for f in (files if isinstance(files, list) else []) if isinstance(f, dict) and "id" in f)
     return found

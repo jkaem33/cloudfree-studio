@@ -8,6 +8,7 @@ input images and characters, scene prompt for edits.
 from __future__ import annotations
 
 import io
+import json
 import struct
 import threading
 import time
@@ -21,6 +22,7 @@ from studio_server.jobs import JobError
 
 from conftest import wait_for
 from test_image import draft, jpeg_with_gps, job_state, upload
+from test_knowledge import png_bytes
 from test_jobs import make_manager, new_job, wait_until
 
 
@@ -217,3 +219,39 @@ def test_edited_image_keeps_the_scene_prompt_for_retouch(client, fake_engine):
     # Edit of an edit: the scene stays that of the original
     again = client.post(f"/api/images/{edited_id}/aendern", json={"anweisung": "add snow"}).json()
     assert again["prompt_scene"] == "a watchmaker in his workshop"
+
+
+# ---- Files of a restored backup ---------------------------------------------------------
+def test_damaged_metadata_does_not_break_the_gallery(client, settings):
+    images = client.app.state.studio.images
+    ids = [images.save(png_bytes(), {"prompt": "p", "preset": "entwurf"}, f"B-{i:04d}")["id"] for i in range(1, 5)]
+    for image_id, change in zip(ids, ({"sterne": "viele"}, {"sterne": 1e999}, {"job_id": [], "parent_id": {}, "tags": 4},
+                                      {"sheet": 7, "figuren": 1, "trashed_at": 3}), strict=True):
+        path = settings.images_dir / f"{image_id}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+    images._mtime = None
+    page = client.get("/api/images", params={"q": "p"}).json()
+    assert {i["id"] for i in page["items"]} == set(ids) and {i["sterne"] for i in page["items"]} <= {0, 5}
+    assert images.by_sheet(99) == (None, False)
+    assert images.delete_many(ids) == ids and len(images.trash_list()) == 4
+
+
+def test_only_gallery_formats_are_decoded(client, settings):
+    images = client.app.state.studio.images
+    out = io.BytesIO()
+    Image.new("RGB", (600, 400)).save(out, "BMP")
+    file = images.save(out.getvalue(), {}, "B-0001")["file"]
+    assert images.thumb_path(file) == settings.images_dir / file  # no preview: the file as it is
+    with pytest.raises(OSError):
+        image_tools.fit_cover(settings.images_dir / file, 64, 64, settings.images_dir / "x.png")
+
+
+def test_compressed_png_text_is_unpacked_up_to_a_limit():
+    def text(body):
+        chunk = b"Description\x00\x01\x00\x00\x00" + body
+        plain = image_tools.png_chunks(png_bytes())
+        return image_tools.read_png_text(image_tools.build_png([plain[0], (b"iTXt", chunk), *plain[1:]]))
+
+    assert text(zlib.compress("Füchse".encode())) == {"Description": "Füchse"}
+    assert len(text(zlib.compress(bytes(50_000_000)))["Description"]) == image_tools.MAX_TEXT_BYTES
+    assert text(b"no zlib") == {}

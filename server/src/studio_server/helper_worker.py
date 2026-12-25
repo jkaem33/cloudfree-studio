@@ -141,6 +141,8 @@ def _generate(model: Any, tokenizer: Any, req: dict[str, Any], reader: LineReade
 def main(argv: list[str]) -> int:
     global _PROTO
     _PROTO = sys.stdout
+    if hasattr(_PROTO, "reconfigure"):
+        _PROTO.reconfigure(encoding="utf-8")  # -I ignores PYTHONUTF8
     sys.stdout = sys.stderr
     vision = "--sehen" in argv
     args = [a for a in argv if a != "--sehen"]

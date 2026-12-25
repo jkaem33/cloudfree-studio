@@ -50,3 +50,77 @@ def test_everything_enterprise_blocks_has_a_text():
     assert named == events - {"dragover"} | {"print"}  # dragover comes many times before one drop
     assert "e.isTrusted" in script, "a page cannot raise the message by itself"
     assert "if !event.isARepeat" in source("AppDelegate.swift")
+
+
+def body(name: str, start: str) -> str:
+    """The function that begins with `start`, up to its closing brace."""
+    text = source(name)
+    begin = text.index(start)
+    indent = begin - (text.rfind("\n", 0, begin) + 1)
+    return text[begin:text.index("\n" + " " * indent + "}\n", begin)]
+
+
+def test_enterprise_stops_copying_without_the_page_script():
+    """No script runs in the sealed frame that shows HTML from an answer, so macOS has to refuse as well."""
+    sealed = body("StudioWebView.swift", "final class SealedWebView: StudioWebView {")
+    assert "menu.removeAllItems()" in sealed and "menu.cancelTrackingWithoutAnimation()" in sealed
+    assert "func copy(_ sender: Any?) {}" in sealed and "func cut(_ sender: Any?) {}" in sealed
+    assert re.search(r"draggingSession:sourceOperationMaskForDraggingContext:\)\n.*NSDragOperation \{ \[\] \}", sealed)
+    assert "AppConfig.enterprise ? SealedWebView(" in source("StudioWebView.swift")
+    for file in SOURCES.glob("*.swift"):
+        if file.name != "StudioWebView.swift":
+            assert "StudioWebView(frame" not in file.read_text(encoding="utf-8"), f"{file.name}: use StudioWebView.make"
+
+
+def test_every_server_start_has_its_own_key():
+    config, server = source("AppConfig.swift"), source("ServerController.swift")
+    assert "static let secret" not in config
+    launch = body("ServerController.swift", "private func launch()")
+    assert launch.index("AppConfig.renewSecret()") < launch.index("AppConfig.secret +")
+    assert 'env["STUDIO_ENTERPRISE_KEY"] = "stdin"' in launch, "not in the environment, which other programs can read"
+    assert "AppConfig.dropSecret()" in body("ServerController.swift", "private func processExited(")
+    assert "!AppConfig.restricted || process?.isRunning == true, await StudioStatus.fetch" in server
+
+
+def test_the_key_goes_only_to_a_server_that_signed_a_fresh_value():
+    send = body("AppConfig.swift", "static func send(")
+    assert send.index("let nonce = hex(randomBytes())") < send.index("guard (response as?") < send.index("X-Studio-Session")
+    assert "proven(body, nonce: nonce, key: key)" in send
+    proven = body("AppConfig.swift", "static func proven(")
+    assert "!key.isEmpty" in proven and "HMAC<SHA256>.isValidAuthenticationCode" in proven
+
+
+def test_the_page_ends_with_its_server():
+    app = source("AppDelegate.swift")
+    for event in ("onRestartRequested", "onEnded"):
+        assert "forgetPage()" in re.search(rf"server\.{event} = \{{(.*?)\n        \}}", app, re.S)[1], event
+    forget = body("WebWindowController.swift", "func forgetPage()")
+    assert "webView = nil" in forget and "httpCookieStore.delete(cookie)" in forget
+    assert "cookie.value != AppConfig.secret { forgetPage() }" in body("WebWindowController.swift", "func showStudio(")
+
+
+def test_macos_keeps_no_picture_of_a_window():
+    for file in SOURCES.glob("*.swift"):
+        text = file.read_text(encoding="utf-8")
+        for made in re.finditer(r"let (\w+) = NS(?:Window|Panel)\(", text):
+            assert f"{made[1]}.isRestorable = false" in text[made.end():made.end() + 1000], f"{file.name}: {made[1]}"
+    assert 'setFrameAutosaveName("CloudfreeHauptfenster")' in source("WebWindowController.swift")
+
+
+def test_only_the_page_itself_talks_to_the_app():
+    for name in ("BlockedHint.swift", "NotificationBridge.swift", "WebWindowController.swift"):
+        text = source(name)
+        handlers = text.split("didReceive message: WKScriptMessage")[1:]
+        assert handlers, name
+        for handler in handlers:
+            assert "message.frameInfo.isMainFrame" in handler[:500], name
+    outside = body("WebWindowController.swift", "private func openOutside(")
+    assert "!AppConfig.restricted" in outside and ".linkActivated" in outside and "isMainFrame != false" in outside
+    assert source("WebWindowController.swift").count("NSWorkspace.shared.open(url)") == 1
+
+
+def test_switches_for_tests_do_nothing_in_the_protected_modes():
+    assert "restricted ? nil" in body("AppConfig.swift", "static func testSwitch(")
+    for file in SOURCES.glob("*.swift"):
+        assert not re.search(r'environment\["CLOUDFREE_(SNAPSHOT|MENU_DUMP|TEST_\w+)"\]|env\["CLOUDFREE_(SNAPSHOT|MENU_DUMP|TEST)',
+                             file.read_text(encoding="utf-8")), file.name

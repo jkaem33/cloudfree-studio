@@ -26,7 +26,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 - **Long chats:** the meter in the header shows how full the context is, for example "12k of 64k". Click it for speed and time. From 75 % on, Studio suggests **Summarize and continue in a new chat**. A full chat takes no more messages.
 - **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. **Deleted chats** at the end of the list shows what you deleted: read it, restore it, or delete it for good together with its images.
 - **Save and print:** ⋯ in the header offers Markdown, HTML, Word (.docx), Excel (.xlsx), copy, and print or PDF. The HTML file is one page without scripts.
-- **Temporary chat:** the dashed bubble at the top of a new chat starts one that is never written to the disk. It is gone when you delete it or quit Studio; **Keep this chat** saves it after all. It does not look into earlier chats by itself.
+- **Temporary chat:** the dashed bubble at the top of a new chat starts one that is never written to the disk. It is gone, with the pictures you attached, when you delete it or quit Studio; **Keep this chat** saves it after all. It does not look into earlier chats by itself.
 - **Edit an answer as a document:** the pencil on the page under an answer opens it as text. Mark a passage and say what should change, and the chat model rewrites only that passage. You see the difference first and decide. The version before stays under the question.
 - **Charts and diagrams:** ask for a chart, or let the model decide. Studio draws bars, lines, areas and pies from the numbers of the answer, and flowcharts and sequences from Mermaid code. **Table** and **Code** show what is behind it. Check the numbers: they come from the model. Exports contain the table instead of the picture; other Mermaid diagrams stay code.
 - **Prompt library:** save a message you use often and insert it later.
@@ -292,7 +292,7 @@ Studio stops following a face at a cut, when two similar people cross, when anot
 - **Mac:** a Draw Things file (`.ckpt`) for Qwen Image 2.1.
 - **Windows and Linux:** a `.safetensors` file made for the same model family as the image model in use, for example Z-Image Turbo. Studio reads the family from the file and refuses a style that does not match.
 
-**By hand (Mac):** put the file into the Draw Things model folder (`models/drawthings`, in older installs `modelle/drawthings`) and list it there in `studio-creative.json`:
+**By hand (Mac):** put the file into the Draw Things model folder (`models/drawthings`, in older installs `modelle/drawthings`) and list it there in `studio-creative.json` (Enterprise ignores this list):
 
 ```json
 [
@@ -407,11 +407,11 @@ Settings › **Backup**. You can keep working meanwhile.
 - **Back up …** copies your content into a new folder, best on another drive, and compares the copy.
 - **Automatic backup** makes the same backup by itself, every day or every week, when Studio is idle. It is off until you choose a folder. Studio has to be open. If the drive is not connected, the backup follows later. Files that did not change take no extra space, except on exFAT drives. Older automatic backups are deleted for good after a new one succeeded; you choose how many stay. Backups you made yourself are never deleted, and neither is an automatic one that you renamed.
 - **Check …** reads a backup again and finds missing or changed files.
-- **Restore …** checks the backup first and puts it in place at the next start. Your present content moves to a folder named `before-restore-<time>`; **Go back to this** brings it back. The Trash and the lists of your community models and own style files stay. Schedules are paused afterwards.
+- **Restore …** checks the backup first and puts it in place at the next start. Your present content moves to a folder named `before-restore-<time>`; **Go back to this** brings it back. The Trash and the lists of your community models and own style files stay. Schedules are paused afterwards, and so is the queue if the backup has unfinished jobs or a night shift that was still running.
 
 **In the backup:** chats, documents, images, videos, sound, projects, storyboards, workflows, prompts, settings, and the list of your knowledge folders.
 
-**Not in it:** models and style files, the Trash, the files in your knowledge folders, the token of the local API, logs and measurements, files Studio set aside as damaged, and saved frames of unfinished clips. Studio builds the knowledge index and the previews again.
+**Not in it:** models and style files, the Trash with the pictures of deleted chats, temporary chats and their pictures, the files in your knowledge folders, the token of the local API, logs and measurements, files Studio set aside as damaged, and saved frames of unfinished clips. Studio builds the knowledge index and the previews again.
 
 A backup is **not encrypted**. In the Enterprise mode this backup is off; [MODES.md](MODES.md#backup-and-restore) describes the encrypted one.
 

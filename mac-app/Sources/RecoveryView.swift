@@ -210,6 +210,7 @@ final class RecoveryView: NSView, NSTextViewDelegate {
 
     /// Shows app.log (or else studio.log) selected in the Finder; the folder if neither exists yet.
     @objc private func logTapped() {
+        guard !AppConfig.restricted else { return AppDelegate.tellLogFolder(config.logDirectory) }
         let fm = FileManager.default
         if let file = [config.appLog, config.studioLog].first(where: { fm.fileExists(atPath: $0.path) }) {
             NSWorkspace.shared.activateFileViewerSelecting([file])

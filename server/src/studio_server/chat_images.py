@@ -172,12 +172,17 @@ class ChatImageStore:
         """Their chat was deleted for good, and no other chat shows them."""
         return sum(self._delete(i) for i in ids if ID_RE.match(i))
 
+    def temporary(self) -> set[str]:
+        """Ids with the mark of a temporary chat."""
+        metas = ((path.stem, read_json(path)) for path in self.root.glob("cb-*.json"))
+        return {image_id for image_id, meta in metas if isinstance(meta, dict) and meta.get("temporary")}
+
     def drop_temporary(self, in_use: Collection[str] = ()) -> int:
         """At start: images of temporary chats that ended with the last run.
 
         `in_use`: images that saved or deleted chats show. They stay, whatever their mark says:
         a chat can be kept at any moment of a send."""
-        ids = {p.stem for p in self.root.glob("cb-*.json") if (read_json(p) or {}).get("temporary")}
+        ids = self.temporary()
         self.keep(ids & set(in_use))
         return self.forget(ids - set(in_use))
 
@@ -251,5 +256,5 @@ def public(meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def message_image_ids(message: dict[str, Any]) -> list[str]:
-    images = message.get("images") or []
-    return [str(i.get("id")) for i in images if isinstance(i, dict) and ID_RE.match(str(i.get("id") or ""))]
+    images = message.get("images")
+    return [str(i.get("id")) for i in (images if isinstance(images, list) else []) if isinstance(i, dict) and ID_RE.match(str(i.get("id") or ""))]

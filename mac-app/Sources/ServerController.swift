@@ -77,7 +77,8 @@ final class ServerController {
 
     func ensureRunning(_ done: @escaping @MainActor (StartResult) -> Void) {
         Task { @MainActor in
-            if await StudioStatus.fetch(config: config) != nil {
+            // Protected modes: without a server of its own the app has nobody to ask.
+            if !AppConfig.restricted || process?.isRunning == true, await StudioStatus.fetch(config: config) != nil {
                 // The unified app shows only a server of its own: another one may use other data or another mode.
                 guard !AppConfig.unified || ownsServer else {
                     log("Another Studio answers on port \(config.port).")
@@ -90,7 +91,8 @@ final class ServerController {
                 return
             }
             do {
-                try launch()
+                // A server that is slow to answer goes on starting. A second one would only fail on the data folder.
+                if process?.isRunning != true { try launch() }
             } catch let failure as StartFailureError {
                 done(.failure(failure.failure))
                 return
@@ -141,14 +143,21 @@ final class ServerController {
         // A server from the repo finds its data folder itself, as in 2.2.
         if config.hasRuntime { env["STUDIO_HOME"] = config.studioHome.path }
         env["STUDIO_PORT"] = String(config.port)
+        var input: Pipe?
         if AppConfig.restricted {
-            env["STUDIO_ENTERPRISE_KEY"] = AppConfig.secret
+            AppConfig.renewSecret()
+            // Through a pipe: the list of processes shows the environment a program was started with.
+            env["STUDIO_ENTERPRISE_KEY"] = "stdin"
+            let pipe = Pipe()
+            try pipe.fileHandleForWriting.write(contentsOf: Data((AppConfig.secret + "\n").utf8))
+            try pipe.fileHandleForWriting.close()
+            input = pipe
             env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         }
         p.environment = env
         p.standardOutput = handle
         p.standardError = handle
-        p.standardInput = FileHandle.nullDevice
+        if let input { p.standardInput = input } else { p.standardInput = FileHandle.nullDevice }
         p.terminationHandler = { [weak self] proc in
             let code = proc.terminationStatus
             let pid = proc.processIdentifier
@@ -166,6 +175,7 @@ final class ServerController {
         // Only the server started last counts, and only once it had answered: exit code 75 during
         // the start is an ordinary start failure (ensureRunning reports it).
         guard let current = process, current.processIdentifier == pid else { return }
+        AppConfig.dropSecret()
         let wasUp = serverUp
         serverUp = false
         guard wasUp, !stopping else { return }

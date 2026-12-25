@@ -39,7 +39,7 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from . import i18n
+from . import enterprise, i18n
 from .engine import SIZES
 from .i18n import msg
 from .jobs import ACTIVE_STATES, DONE, TERMINAL_STATES, WAITING, JobError
@@ -150,6 +150,10 @@ i18n.register({
         "en": "{count} finals could not be rendered.",
         "de": "{count} Finals ließen sich nicht rechnen.",
     },
+    "nightshift.gate.paused": {
+        "en": "The queue is paused. Resume it, then the images are rated.",
+        "de": "Die Warteschlange ist pausiert. Setz sie fort, dann werden die Bilder bewertet.",
+    },
     "nightshift.gate.cooldown": {
         "en": "Cool-down pause after the last image, then the rating starts.",
         "de": "Abkühlpause nach dem letzten Bild, dann beginnt die Bewertung.",
@@ -230,7 +234,7 @@ def parse_rating(text: str) -> tuple[int | None, str]:
     if 0 <= a < b:
         try:
             data = json.loads(raw[a : b + 1])
-        except ValueError:
+        except (ValueError, RecursionError):
             data = None
     score: Any = None
     grund = ""
@@ -246,7 +250,7 @@ def parse_rating(text: str) -> tuple[int | None, str]:
             grund = _line(re.sub(r"[{}\"]", "", raw), 240)
     try:
         value = int(round(float(str(score).replace(",", "."))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 1e999 is infinite
         return None, grund
     if not 1 <= value <= 10:
         return None, grund
@@ -552,8 +556,12 @@ class Nachtschicht:
                 self.store.save(ns)
 
     def _rate_gate(self) -> str | None:
-        """Why Qwen may not rate yet (power, cool-down, your jobs, engine check, memory)."""
+        """Why Qwen may not rate yet (policy, pause, power, cool-down, your jobs, engine check, memory)."""
         studio = self.studio
+        if not enterprise.tool_allowed("image"):
+            return msg(enterprise.denied())
+        if studio.jobs.user_paused:  # also after a restore (backup._adapt)
+            return msg("nightshift.gate.paused")
         blocked = studio._load_gate()
         if blocked:
             return blocked

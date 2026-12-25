@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from studio_server import workspace_state
+from studio_server.storage import read_json
 
 PATH = "/api/workspace/state"
 
@@ -142,3 +143,30 @@ def test_a_damaged_schedules_file_is_set_aside(client, settings):
     assert notice["file"] == "schedules.json"
     assert (settings.home / notice["copy"]).read_text(encoding="utf-8") == '[{"id":'
     assert len(client.post(SCHEDULES, json=BODY).json()) == 1
+
+
+def test_a_nested_draft_does_not_stop_the_start(settings, make_app):
+    settings.ensure_dirs()
+    settings.data_path("workspace").write_text(json.dumps({"version": 1, "id": "x", "values": {
+        "studio.text.files.documents.a": "[" * 100_000,
+        "studio.text.files.documents.b": '[{"id": "d1"}]',
+    }}), encoding="utf-8")
+    assert workspace_state.drafted_ids(settings, "documents") == {"d1"}
+    make_app(start_workers=False)
+
+
+@pytest.mark.parametrize("raw", [b"[" * 100_000, b"\xff\xfe{}", b"{"])
+def test_a_file_that_is_no_json_reads_as_the_default(tmp_path, raw):
+    path = tmp_path / "x.json"
+    path.write_bytes(raw)
+    assert read_json(path, "default") == "default"
+
+
+def test_a_damaged_projects_file_is_set_aside(client, settings):
+    path = settings.data_path("projects")
+    path.write_text('[{"id": "p-0123456789", "name": "Alt"', encoding="utf-8")
+    assert client.post("/api/projekte", json={"name": "Neu"}).status_code in (200, 201)
+    assert [p["name"] for p in json.loads(path.read_text(encoding="utf-8"))] == ["Neu"]
+    notice, = client.get("/api/status").json()["betrieb"]["broken_files"]
+    assert notice["file"] == path.name
+    assert "Alt" in (settings.home / notice["copy"]).read_text(encoding="utf-8")

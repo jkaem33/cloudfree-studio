@@ -7,6 +7,7 @@ again when it opens the project, as with a file.
 """
 import shutil
 import threading
+import time
 from typing import Annotated, Any
 
 from fastapi import HTTPException, Path as PathParam, Request
@@ -23,6 +24,7 @@ WORKSPACE = "workspace"
 PROJECT = "project.json"
 LAYERS = 12  # as in layerProject.ts
 PICTURE_BYTES = 100 * 1024 * 1024  # 18 megapixels that do not compress at all, and some room
+UNSAVED_SECONDS = 24 * 3600
 _PICTURE = r"^[0-9a-f]{32}$"
 Name = Annotated[str, PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")]
 Picture = Annotated[str, PathParam(pattern=_PICTURE)]
@@ -49,11 +51,22 @@ def names(settings) -> list[str]:
     return sorted(path.parent.name for path in root.glob(f"*/{PROJECT}")) if root.is_dir() else []
 
 
+def _abandoned(folder) -> bool:
+    """Pictures without a project: the page was closed before it saved one. A page still at it is quick."""
+    try:
+        return (folder.is_dir() and not folder.is_symlink() and not (folder / PROJECT).exists()
+                and time.time() - folder.stat().st_mtime > UNSAVED_SECONDS)
+    except OSError:
+        return False
+
+
 def prune(settings, exists) -> int:
     """Layers of pictures that are gone for good. Those of a picture in the Trash wait with it."""
+    root = settings.data_path("layers")
     gone = [name for name in names(settings) if name != WORKSPACE and not exists(name)]
+    gone += [folder.name for folder in (root.iterdir() if root.is_dir() else ()) if _abandoned(folder)]
     for name in gone:
-        shutil.rmtree(settings.data_path("layers") / name, ignore_errors=True)
+        shutil.rmtree(root / name, ignore_errors=True)
     return len(gone)
 
 

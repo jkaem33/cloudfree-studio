@@ -24,6 +24,7 @@ API: `GET /api/projekte` · `POST /api/projekte` {name, kontext?, stil?} · `GET
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import secrets
 from pathlib import Path
@@ -35,10 +36,12 @@ from pydantic import BaseModel, Field
 
 from . import i18n
 from .i18n import msg
-from .storage import now_iso, read_json, write_json
+from .storage import load_or_set_aside, now_iso, write_json
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
+
+log = logging.getLogger("studio.projects")
 
 ID_RE = re.compile(r"^p-[0-9a-f]{10}$")
 
@@ -151,15 +154,27 @@ def helper_context(projekt: dict[str, Any] | None, lang: str | None = None) -> s
 
 
 class ProjektStore:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, broken_dir: Path) -> None:
         self.path = path
         self.trash_path = path.with_name(path.stem + "-papierkorb.json")
+        self.broken_dir = broken_dir
+
+    def _load(self, path: Path) -> list[Any]:
+        """A damaged file moves aside, so that the next save does not replace what is in it."""
+        data, aside = load_or_set_aside(path, lambda value: isinstance(value, list), self.broken_dir)
+        if aside is not None:
+            log.error("The projects file was damaged and moved to %s", aside.name)
+        return data or []
 
     def list(self) -> list[dict[str, Any]]:
-        raw = read_json(self.path, [])
-        if not isinstance(raw, list):
+        try:
+            return self._items()
+        except OSError:
             return []
-        items = [p for p in raw if isinstance(p, dict) and ID_RE.match(str(p.get("id") or ""))]
+
+    def _items(self) -> list[dict[str, Any]]:
+        """For a change: a file that cannot be read right now is an error, not an empty list to write back."""
+        items = [p for p in self._load(self.path) if isinstance(p, dict) and ID_RE.match(str(p.get("id") or ""))]
         items.sort(key=lambda p: str(p.get("name") or "").casefold())
         return items
 
@@ -203,7 +218,7 @@ class ProjektStore:
 
     def create(self, data: dict[str, Any]) -> dict[str, Any]:
         fields = self.check(data)
-        items = self.list()
+        items = self._items()
         if len(items) >= MAX_PROJEKTE:
             raise ProjektError(409, msg("projects.too_many", max=str(MAX_PROJEKTE)))
         if self._name_taken(items, fields["name"]):
@@ -216,7 +231,7 @@ class ProjektStore:
 
     def update(self, projekt_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
         fields = self.check(data, partial=True)
-        items = self.list()
+        items = self._items()
         projekt = next((p for p in items if p["id"] == projekt_id), None)
         if projekt is None:
             return None
@@ -228,13 +243,11 @@ class ProjektStore:
         return projekt
 
     def delete(self, projekt_id: str) -> bool:
-        items = self.list()
+        items = self._items()
         projekt = next((p for p in items if p["id"] == projekt_id), None)
         if projekt is None:
             return False
-        trash = read_json(self.trash_path, [])
-        if not isinstance(trash, list):
-            trash = []
+        trash = self._load(self.trash_path)
         trash.append({**projekt, "deleted_at": now_iso()})
         write_json(self.trash_path, trash[-200:], mode=0o600)
         self._write([p for p in items if p["id"] != projekt_id])
@@ -264,7 +277,7 @@ class ZuordnenIn(BaseModel):
 class Projekte:
     def __init__(self, studio: "Studio") -> None:
         self.studio = studio
-        self.store = ProjektStore(studio.settings.data_path("projects"))
+        self.store = ProjektStore(studio.settings.data_path("projects"), studio.settings.broken_dir)
         # Qwen gets the context of a chat's project; image jobs get the style
         studio.context.project_for = self.for_chat
         studio.jobs.project_style = self.store.style

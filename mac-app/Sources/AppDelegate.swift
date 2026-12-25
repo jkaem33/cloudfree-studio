@@ -205,8 +205,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let wc = WebWindowController(config: config, notifications: notifications)
         wc.onRetry = { [weak self] in self?.startServer() }
         wc.onRecoveryChanged = { [weak self] in self?.dumpTexts() }
-        server.onRestartRequested = { [weak self] in self?.startServer(reloadPage: true) }
-        server.onEnded = { [weak self] code in self?.serverEnded(code: code) }
+        server.onRestartRequested = { [weak self] in
+            self?.windowController?.forgetPage()
+            self?.startServer(reloadPage: true)
+        }
+        server.onEnded = { [weak self] code in
+            self?.windowController?.forgetPage()
+            self?.serverEnded(code: code)
+        }
         wc.onPageLanguage = { [weak self] lang in
             self?.pageReportedLanguage = true
             self?.applyLanguage(lang)
@@ -291,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Tests only: CLOUDFREE_MENU_DUMP=/path.txt writes the language, every menu title and the start screen text
     /// to that file at launch, after a start failure and after each language change.
     private func dumpTexts() {
-        guard let path = ProcessInfo.processInfo.environment["CLOUDFREE_MENU_DUMP"], !path.isEmpty else { return }
+        guard let path = AppConfig.testSwitch("CLOUDFREE_MENU_DUMP") else { return }
         var lines = ["language: \(L10n.current.rawValue)"]
         func walk(_ menu: NSMenu, _ depth: Int) {
             for item in menu.items where !item.isSeparatorItem && !item.isHidden && !item.isAlternate {
@@ -395,6 +401,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openInBrowser() { if !AppConfig.restricted { NSWorkspace.shared.open(config.studioURL) } }
 
     @objc func openLog() {
-        NSWorkspace.shared.open(config.logDirectory)
+        if AppConfig.restricted { Self.tellLogFolder(config.logDirectory) } else { NSWorkspace.shared.open(config.logDirectory) }
+    }
+
+    /// The lock of Offline lets nothing open the Finder, so the window says where the logs are.
+    static func tellLogFolder(_ folder: URL) {
+        let alert = NSAlert()
+        alert.messageText = Text.logFolderTitle
+        alert.informativeText = Text.logFolderText(folder.path)
+        alert.runModal()
     }
 }

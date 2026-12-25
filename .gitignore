@@ -13,3 +13,10 @@ __pycache__/
 *.broken-*
 .env
 .env.*
+*.pem
+*.key
+# personal data, if STUDIO_HOME points into the repository
+/data/
+/media/
+/daten/
+/medien/

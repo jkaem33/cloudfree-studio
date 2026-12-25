@@ -987,9 +987,38 @@ def valid(path):
         return False
     try:
         with path.open("rb") as stream:
-            return stream.read(8) == b"vhdxfile" and has_parent(stream) is False
+            return stream.read(8) == b"vhdxfile" and closed_properly(stream) and has_parent(stream) is False
     except (OSError, struct.error):
         return False
+
+
+# [MS-VHDX]: two copies of the header, each with a CRC-32C. The valid one with the higher sequence number counts.
+HEADERS = (0x10000, 0x20000)
+
+
+def crc32c(data):
+    value = 0xFFFFFFFF
+    for byte in data:
+        value ^= byte
+        for _ in range(8):
+            value = value >> 1 ^ (0x82F63B78 if value & 1 else 0)
+    return value ^ 0xFFFFFFFF
+
+
+def closed_properly(stream):
+    """False if a log is waiting. Windows would write it into the file first, and it can add the name of a parent.
+
+    Windows empties the log when it closes a virtual disk, so a finished backup never has one.
+    """
+    found = []
+    for offset in HEADERS:
+        stream.seek(offset)
+        header = stream.read(4096)
+        mark, checksum, number = struct.unpack_from("<4sIQ", header)
+        if len(header) == 4096 and mark == b"head" and checksum == crc32c(header[:4] + bytes(4) + header[8:]):
+            found.append((number, header[48:64] == bytes(16)))  # LogGuid
+    newest = max((number for number, _ in found), default=None)
+    return bool(found) and all(empty for number, empty in found if number == newest)
 
 
 # [MS-VHDX]: two copies of the region table, an entry in it leads to the metadata, an entry there to the file parameters.
@@ -1764,7 +1793,10 @@ def inside():
         guard.open_new_folders()
         guard.null_device()
         import asyncio.windows_utils as pipes
+        import msvcrt
 
+        # Error reports of Windows hold pieces of the memory. All engines inherit this from the server.
+        msvcrt.SetErrorMode(msvcrt.SEM_FAILCRITICALERRORS | msvcrt.SEM_NOGPFAULTERRORBOX)
         pipes._winapi = LocalPipes(pipes._winapi)
         import studio_server
     except Exception as exc:  # noqa: BLE001 - whatever failed, the server must not run

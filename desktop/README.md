@@ -25,7 +25,8 @@ Python and the interface (`scripts/portable.py`); a repo and setup are not neede
 - **Window menu:** File (Open in Browser, Show Logs, Quit) and View (Reload Ctrl+R, Zoom In Ctrl+=,
   Zoom Out Ctrl+-, Actual Size Ctrl+0, Full Screen F11). F5 reloads as well. Studio's own shortcuts
   (Ctrl+K, Ctrl+1, Ctrl+2, Ctrl+,) are never taken by the app.
-- **Links** to other sites open in the default browser; links inside Studio stay in the window.
+- **Links** to other sites open in the default browser, but only links that ask for a new window, as all of Studio's do;
+  links inside Studio stay in the window.
   **Downloads** (image export, ZIP) are saved into the Downloads folder (`name (2).png` if the name
   is taken). File pickers are the native ones of the web view.
 - Single instance: starting the app again brings the open window to the front.
@@ -62,7 +63,8 @@ What the modes promise is in [docs/MODES.md](../docs/MODES.md); this is the part
   it reads `lock` and `policy`. The end of that pipe means that the supervisor is gone, and the window ends too.
   The page asks for a change through the server, which the app polls every second (`GET /api/app/pending`).
 - **Offline and Enterprise:** the ports are 8886 and 8884. The app makes a session key for every server it starts, sets
-  it as an HttpOnly cookie for `http://127.0.0.1:<port>` and sends it only to a server that proved it knows it. It never
+  it as an HttpOnly cookie for `http://127.0.0.1:<port>` and sends it only to a server that signed a fresh random value
+  with it (HMAC-SHA-256, `GET /api/enterprise/proof`), so repeating an earlier answer does not help. It never
   attaches to a server it did not start, opens no browser and does not start a crashed server again by itself.
   On Windows the server runs in an AppContainer (`modes_windows.py serve`) and the web view, which stays outside, gets
   a proxy that does not exist, with Studio's address as the only exception. On Linux the whole app is inside the lock.
@@ -81,7 +83,8 @@ What the modes promise is in [docs/MODES.md](../docs/MODES.md); this is the part
   `data/`, `daten/`, `models/` or `modelle/` (v1.0 installs), else
   `${XDG_DATA_HOME:-~/.local/share}/cloudfree-studio`.
 - **Which server and port:** the app uses the server from its own resources (`Studio/`). Only `CLOUDFREE_REPO`
-  is stronger. A build without that folder reads `<STUDIO_HOME>/desktop.json` =
+  is stronger, and not in Offline and Enterprise: there the server that came with the app always wins. A build without
+  that folder reads `<STUDIO_HOME>/desktop.json` =
   `{"repo": "<absolute repo path>", "port": 8790}`, written by setup. A `desktop.json` next to the executable works as well (portable copy).
   `STUDIO_PORT` overrides the port. Without a server the app shows a first-run
   page with "Choose Folder …" and writes `desktop.json` itself.
@@ -145,6 +148,7 @@ The installers are not code-signed.
 ## Testing without the real Studio
 Start the app with `STUDIO_HOME=<test home>`, `STUDIO_PORT=<free port>` and
 `CLOUDFREE_REPO=<repo>`; it then never touches the person's Studio on 8790. With `STUDIO_UNIFIED=1` and `STUDIO_MODE=offline`
-it opens as the window of that mode, but without the lock, which only the supervisor makes.
+a build without a server of its own opens as the window of that mode, but without the lock, which only the supervisor
+makes.
 `CLOUDFREE_LANG=en|de` sets the language the app starts with (Studio's setting still wins once it
 answers).

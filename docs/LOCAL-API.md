@@ -182,7 +182,7 @@ The context window is the one of the active chat model in Studio; a request whos
 - **Browsers are blocked.** Any request with an `Origin` header, a `Sec-Fetch-Site` header other than `none`, or a `Sec-Fetch-Mode` header gets `403`, and so does every `OPTIONS` request. Studio sends no CORS headers. A web page you visit therefore cannot use the API, even if it guessed the token.
 - The `Host` header must name the local address (`127.0.0.1`, `localhost` or `[::1]` with Studio's port), as for the app itself (`421` otherwise).
 - The log records only method, path, status and duration, never the content of a request.
-- Every program you give the token to can use your chat model as long as the API is on. Programs running as your user could also read the token file; see [SECURITY.md](../SECURITY.md) for what Studio does and does not protect against.
+- Every program you give the token to can use your chat model as long as the API is on. Programs running as your user could also read the token file. While Studio runs, every program on this computer, also in another user account, can ask it for the token like the settings page does (`GET /api/local-api/token`), because Studio has no login; see [SECURITY.md](../SECURITY.md) for what Studio does and does not protect against.
 
 ## Errors
 

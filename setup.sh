@@ -189,17 +189,18 @@ run_update() {
   fi
 
   # uv refuses an older version only after the checkout, and Studio would then not start
-  answer="$(uv_too_old "$(git -C "$REPO" show "$target:server/pyproject.toml" 2>/dev/null || true)")"
+  answer="$(uv_too_old "$(git -C "$REPO" show "refs/tags/$target:server/pyproject.toml" 2>/dev/null || true)")"
   [ -z "$answer" ] || update_fail 7 "uv $answer. Nothing was changed. Update uv first: brew upgrade uv, or uv self update."
 
-  # 4. check out the release (fails without touching anything if untracked files are in the way)
+  # 4. check out the release (fails without touching anything if untracked files are in the way);
+  #    refs/tags/, because a local branch may have the same name
   marker "::step checkout"
-  git -C "$REPO" -c advice.detachedHead=false checkout --quiet "$target" \
+  git -C "$REPO" -c advice.detachedHead=false checkout --quiet "refs/tags/$target" \
     || update_fail 3 "git checkout $target failed (files in the way are listed above)."
   ok "Checked out $target"
 
   # 5. dependencies and the interface, exactly as the release pins them
-  local back="To go back: ./setup.sh --update --tag $previous --yes (or: git checkout $previous)"
+  local back="To go back: ./setup.sh --update --tag $previous --yes (or: git checkout refs/tags/$previous)"
   marker "::step python"
   (cd "$REPO/server" && uv sync --frozen) || update_fail 7 "uv sync failed (see above). $back"
   ok "Python environment (server/.venv)"
@@ -215,7 +216,7 @@ run_update() {
 
 if [ "$UPDATE" = 1 ]; then
   [ "$OTHER_OPTS" = 0 ] || { echo "--update cannot be combined with other setup options (see ./setup.sh --help)" >&2; exit 2; }
-  if [ -n "$UPDATE_TAG" ] && ! printf '%s\n' "$UPDATE_TAG" | grep -Eq "$RELEASE_TAG_RE"; then
+  if [ -n "$UPDATE_TAG" ] && ! [[ "$UPDATE_TAG" =~ $RELEASE_TAG_RE ]]; then
     echo "--tag needs a release tag such as v2.1.0 (got: $UPDATE_TAG)" >&2; marker "::error 2"; exit 2
   fi
   # One line on purpose: bash has read it completely before git checkout replaces this file.

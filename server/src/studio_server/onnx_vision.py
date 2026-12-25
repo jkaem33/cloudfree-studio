@@ -114,15 +114,14 @@ class Worker:
             self.errors = folder/"worker-errors.txt"
             with self.errors.open("wb") as stderr:
                 self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
-                                             cwd=folder, **platform_support.no_window_kwargs())
+                                             cwd=folder, **platform_support.popen_group_kwargs())
             platform_support.kill_with_parent(self.proc)
             stack.callback(self._end)
             stack.callback(studio.keep_awake.release, studio.keep_awake.for_pid(self.proc.pid, "bild"))
             self._stack = stack.pop_all()
 
     def _end(self):
-        if self.proc.poll() is None:
-            self.proc.kill()
+        platform_support.kill_group(self.proc)
         self.proc.wait()
         for pipe in (self.proc.stdin, self.proc.stdout):
             try:
@@ -144,7 +143,7 @@ class Worker:
                 late = time.monotonic() > until
                 if late or cancel is not None and cancel.is_set():
                     stopped.append(HTTPException(422, i18n.msg("vision.time")) if late else HTTPException(499))
-                    self.proc.kill()
+                    platform_support.kill_group(self.proc)  # a program it started would keep the pipe open
                     return
 
         watcher = threading.Thread(target=watch, daemon=True)

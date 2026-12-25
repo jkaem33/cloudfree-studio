@@ -112,7 +112,11 @@ class Kernel:
         (proc.own / "ns/user").symlink_to("user:[1]")
         monkeypatch.setattr(os, "unshare", self.unshare, raising=False)
         monkeypatch.setattr(m, "write_once", lambda path, text: self.step(Path(path).name, text.strip()))
-        monkeypatch.setattr(m, "mount", lambda source, target, kind, flags, data: self.step("mount", str(target)))
+        monkeypatch.setattr(m, "mount", lambda source, target, kind, flags, data: self.step("mount", (str(target), flags)))
+        home = proc.folder.parent / "home"
+        monkeypatch.setattr(m, "root", lambda: home / "supervisor")
+        monkeypatch.setattr(m, "place_of", lambda name: Path(name.format(uid=UID, home=home, config=home / ".config")))
+        monkeypatch.delenv("APPIMAGE", raising=False)
         monkeypatch.setattr(m, "loopback_up", lambda: self.step("lo"))
         monkeypatch.setattr(m, "prctl", self.prctl)
         monkeypatch.setattr(m, "libc", lambda: SimpleNamespace(capset=self.capset))
@@ -169,7 +173,7 @@ def test_the_lock_is_built_in_this_order(proc, monkeypatch):
     kernel = Kernel(proc, monkeypatch)
     m.isolate()
     names = [name for name, _ in kernel.steps]
-    assert names == ["unshare", "setgroups", "uid_map", "gid_map", "lo", *["bounding"] * 41, "ambient", "capset", "nnp"]
+    assert names == ["unshare", "setgroups", "uid_map", "gid_map", *["mount"] * 6, "lo", *["bounding"] * 41, "ambient", "capset", "nnp"]
     steps = dict(kernel.steps)
     assert steps["unshare"] == 0x10000000 | 0x40000000 | 0x00020000
     assert steps["setgroups"] == "deny"
@@ -226,6 +230,37 @@ def test_name_services_and_container_sockets_are_hidden(proc, monkeypatch, tmp_p
     assert calls == [("tmpfs", folder.resolve(), "tmpfs", 15, "size=4k,mode=0555"), ("/dev/null", file.resolve(), None, 4096, None)]
 
 
+def test_start_files_and_the_folder_of_the_supervisor_are_read_only(proc, monkeypatch):
+    kernel = Kernel(proc, monkeypatch)
+    home = m.root().parent
+    home.mkdir()
+    (home / ".bashrc").touch()
+    (home / "Studio.AppImage").touch()
+    monkeypatch.setenv("APPIMAGE", str(home / "Studio.AppImage"))
+    m.protect_files()
+    places = [home / name for name in ("supervisor", ".config/autostart", ".config/systemd/user", ".bashrc", "Studio.AppImage")]
+    mounts = [detail for _, detail in kernel.steps]
+    assert [target for target, _ in mounts] == [str(p.resolve()) for p in places for _ in range(2)]
+    assert {flags for _, flags in mounts[::2]} == {4096 | 16384}  # bind, with the mounts inside: the open workspace
+    assert all(flags & (32 | 4096 | 1) == 32 | 4096 | 1 and not flags & 16384 for _, flags in mounts[1::2])
+
+
+def test_unknown_folders_are_not_made(proc, monkeypatch):
+    Kernel(proc, monkeypatch)
+    m.protect_files()
+    assert sorted(p.name for p in m.root().parent.iterdir()) == [".config", "supervisor"]
+
+
+def test_places_of_the_person(monkeypatch):
+    home = Path(m.pwd.getpwuid(os.getuid()).pw_dir)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert m.place_of("{config}/autostart") == home / ".config/autostart"
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/elsewhere")
+    assert m.place_of("{config}/autostart") == Path("/elsewhere/autostart")
+    assert m.place_of("{home}/.docker/run/docker.sock") == home / ".docker/run/docker.sock"
+    assert m.place_of("/run/user/{uid}/systemd") == Path(f"/run/user/{UID}/systemd")
+
+
 def test_enter_as_a_real_process_ends_with_the_exit_code(tmp_path):
     """On a Mac there is no `unshare`; on Linux the program does not exist. Either way nothing may start."""
     done = subprocess.run([*m.command(tmp_path / "app", "offline")], capture_output=True, timeout=60)
@@ -260,8 +295,13 @@ def test_prepare_needs_gocryptfs_only_for_enterprise(monkeypatch):
     present = {"gocryptfs", "fusermount"}
     monkeypatch.setattr(m, "tool", lambda *names: next((n for n in names if n in present), None))
     monkeypatch.setattr(m.os, "access", lambda *a: True)
+    limits = []
+    monkeypatch.setattr(m.resource, "getrlimit", lambda kind: (-1, -1))
+    monkeypatch.setattr(m.resource, "setrlimit", lambda *a: limits.append(a))
     m.prepare("offline")
+    assert limits == []
     m.prepare("enterprise")
+    assert limits == [(m.resource.RLIMIT_CORE, (1, -1))]  # no memory image of the program with the passphrase
     monkeypatch.setattr(m.os, "access", lambda *a: False)
     m.prepare("offline")
     for missing in ("/dev/fuse", "fusermount3", ""):
@@ -365,6 +405,18 @@ def test_unreadable_mounts_are_an_error(proc):
     (proc.own / "mountinfo").write_text("nonsense\n")
     with pytest.raises(RuntimeError):
         guard.mounts()
+
+
+@pytest.mark.parametrize("odd", ["\r", "\f", "\x1c", "\x85", "\u2028"])
+def test_a_mount_with_an_odd_name_does_not_hide_the_workspace(proc, tmp_path, odd):
+    """Every program can mount something in its own folder. That must not keep Studio from closing the workspace."""
+    home = tmp_path.resolve() / "mount"
+    home.mkdir()
+    proc.mount(home, source=home.parent / "Workspace.gocryptfs/data")
+    proc.mount(f"/media/a{odd}b", kind="fuse.sshfs", source=f"host:{odd}x")
+    found = guard.mounts()
+    assert (found[-1].point, found[-1].source) == (f"/media/a{odd}b", f"host:{odd}x")
+    assert guard.encrypted_image(home)
 
 
 # ---- socket audit ------------------------------------------------------------------------

@@ -14,23 +14,76 @@ import uuid
 import warnings
 from pathlib import Path
 
+
+def anycase(text):
+    """For a regular expression of the sandbox: the disk of a Mac does not tell `.zshenv` from `.ZSHENV`."""
+    return "".join(f"[{c.upper()}{c.lower()}]" if c.isalpha() else c for c in text)
+
+
+def _named(services):
+    return " ".join(f'(global-name "{name}")' for name in services)
+
+
+# System services that would use the network, start a program or change a setting outside the lock for the caller:
+# name resolution, downloads in the background, start items, shortcuts, the settings of other programs.
+WINDOW_SERVICES = ("com.apple.nsurlsessiond", "com.apple.cfprefsd.agent")  # WebKit ends without the first, tested on macOS 27
+SERVICES = ("com.apple.mDNSResponder", "com.apple.dnssd.service", "com.apple.xpc.smd", "com.apple.backgroundtaskmanagement",
+            "com.apple.siri.VoiceShortcuts", "com.apple.siri.VoiceShortcuts.xpc")
+# Folders in ~/Library whose contents macOS or another program starts or loads.
+STARTED = ("LaunchAgents", "LaunchDaemons", "Python", "Services", "Scripts", "Application Scripts", "Input Methods",
+           "PreferencePanes", "Internet Plug-Ins", "QuickLook", "Spotlight", "Screen Savers", "Automator", "Audio/Plug-Ins",
+           "Application Support/com.apple.backgroundtaskmanagementagent")
 # The rule for the DNS socket must stand before the localhost rule: after it, it would block localhost as well.
 # WebKit stops working without the DNS socket, also for 127.0.0.1. So only the program of the app window
 # keeps it (its web view sends everything else to a dead proxy); the server and its tools do not get it.
-PROFILE = """(version 1)
+# The window also keeps its own settings and macOS services of the web view. The app has no hardened runtime, so whoever
+# starts its program can load a library into it and would get these exceptions. Therefore nothing in the lock may start
+# it: only `sandbox-exec` does, once, from outside.
+# The last rules keep the lock from being left later: nothing in it may write where macOS, a shell or Studio itself
+# takes programs and settings from. The Studio folder and the models may lie in such a place.
+PROFILE = f"""(version 1)
 (allow default)
+(define window (process-path (param "APP")))
+(define (home path) (regex (string-append "^" (regex-quote (param "HOME")) path)))
+(define data (require-any (subpath (param "STUDIO")) (subpath (param "MODELS"))))
 (deny network-outbound (remote ip "*:*"))
-(deny network-outbound (require-all (literal "/private/var/run/mDNSResponder") (require-not (process-path (param "APP")))))
+(deny network-outbound (require-all (literal "/private/var/run/mDNSResponder") (require-not window)))
 (allow network-outbound (remote ip "localhost:*"))
 (deny network-inbound (local ip "*:*"))
 (allow network-inbound (local ip "localhost:*"))
 (deny network-bind (local ip "*:*"))
 (allow network-bind (local ip "localhost:*"))
-(deny mach-lookup (global-name "com.apple.mDNSResponder"))
+(deny network-outbound (require-all (remote unix-socket) (require-not window) (require-not data) (require-not (subpath (param "TMP")))))
+(deny mach-lookup {_named(SERVICES)})
+(deny mach-lookup (require-all (require-not window) (require-any
+  {_named(WINDOW_SERVICES)} (xpc-service-name-prefix "com.apple.WebKit."))))
+(deny lsopen appleevent-send job-creation file-mount)
+(deny process-exec* (require-all (literal (param "APP")) (require-not (process-path "/usr/bin/sandbox-exec"))))
+(deny file-write* file-link (require-all (require-not data) (require-any
+  (subpath "/Applications") (subpath "/opt") (subpath "/usr/local") (home "/{anycase("Applications")}(/|$)")
+  (require-all (home "/\\\\.") (require-not (home "/\\\\.({anycase("cache|Trash")})(/|$)"))))))
+(deny file-write* file-link
+  (subpath (param "BUNDLE")) (subpath (param "STATE")) (home "/{anycase("Library")}/({anycase("|".join(STARTED))})(/|$)"))
+(deny file-write* (require-all (require-not window) (home "/{anycase("Library/Preferences")}(/|$)")))
+(deny file-write-unlink (path-ancestors (param "BUNDLE")) (path-ancestors (param "STATE")))
 """
 HDI = "/usr/bin/hdiutil"
 POLICY = Path("/Library/Application Support/Cloudfree Studio/policy.json")
+ROOT = Path.home() / "Library/Application Support/Cloudfree Studio Enterprise"
 DE = os.getenv("LANG", "").startswith("de")
+
+
+def locked(app, studio, models, tmp):
+    """The start of a command that runs `app` and all its children under PROFILE.
+
+    The sandbox compares real paths. A folder it does not know stops the start: `sandbox-exec` needs every value.
+    """
+    app, home = Path(app).resolve(), Path.home().resolve()
+    # A Studio folder that contains the whole home folder must not open the start files in it.
+    studio, models = (tmp if home.is_relative_to(Path(path).resolve()) else path for path in (studio, models))
+    values = dict(APP=app, BUNDLE=app.parents[2], HOME=home, STATE=ROOT, STUDIO=studio, MODELS=models, TMP=tmp)
+    options = [word for name, path in values.items() for word in ("-D", f"{name}={Path(path).resolve()}")]
+    return ["/usr/bin/sandbox-exec", *options, "-p", PROFILE]
 
 
 def t(en, de):
@@ -147,9 +200,7 @@ def run(app, mount):
         HF_HUB_DISABLE_TELEMETRY="1",
         STUDIO_ENTERPRISE="1",
     )
-    return subprocess.call(
-        ["/usr/bin/sandbox-exec", "-D", f"APP={app.resolve()}", "-p", PROFILE, str(app)], env=env, cwd=app.parent
-    )
+    return subprocess.call([*locked(app, mount, mount, tmp), str(app)], env=env, cwd=app.parent)
 
 
 def main():
@@ -162,7 +213,7 @@ def main():
         )
     warnings.simplefilter("error", getpass.GetPassWarning)
     os.umask(0o077)
-    root = Path.home() / "Library/Application Support/Cloudfree Studio Enterprise"
+    root = ROOT
     if root.is_symlink():
         raise PermissionError(root)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)

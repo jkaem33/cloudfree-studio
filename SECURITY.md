@@ -11,9 +11,10 @@ Please **do not open a public issue**. Use GitHub's private reporting instead: *
 - **Address:** the server listens only on this computer (`127.0.0.1`, `::1`). Any other address in `STUDIO_HOST` stops the start.
 - **Other websites:** requests with a foreign `Host` header get 421, requests from other websites 403. A web page in your browser cannot control Studio.
 - **Downloads:** every model and engine file has a fixed source, size and SHA-256. Studio checks them before it uses the file. It refuses archives with paths outside their folder.
+- **Engines after the install:** llama.cpp and stable-diffusion.cpp are archives. Studio notes the checksum of every unpacked file in a list outside the Studio folder and compares before each start. If a file was changed, added or removed, or if Studio did not install the engine, it does not start; download it again under Models. The list also holds the checksum of each version of Draw Things that you released yourself. The list is first written when a version with this check starts in Standard. If the archive is gone by then, as usual, the first list only holds what is there: it shows later changes, but it does not prove that the engine was unchanged before. This check does not apply to a program you name yourself (`STUDIO_LLAMA_SERVER`, `STUDIO_SDCPP_BIN`), and a program with the rights of your account can change the list too.
 - **Untrusted text:** text from chats, documents, knowledge folders and workspace files is data. It can lead to a proposal, for example an image, but you have to confirm it. Studio does not run code that a model writes.
-- **Uploaded files:** documents are read in a separate process with limits for size and time. Clips are opened as MP4, MOV or Matroska only, without network protocols and without references to other files.
-- **Engines and models** run as child processes with a reduced environment, in offline mode. `llama-server` gets a random key and a free port on `127.0.0.1`. Studio never uses a server it did not start.
+- **Uploaded files:** documents are read in a separate process with limits for size and time, on Linux also for memory. Clips are opened as MP4, MOV or Matroska only, without network protocols and without references to other files.
+- **Engines** run as child processes with a reduced environment, in offline mode. Studio's own model processes also work offline and ignore Python's environment variables; the chat model in MLX format runs in the server itself. `llama-server` gets a random key and a free port on `127.0.0.1`. Studio never uses a server it did not start.
 - **Hardware detection** reads chip, memory, graphics card and free space, no serial numbers, and sends nothing.
 
 **Out of scope:** other users or malware on the same computer. Whoever can run programs in your account can also read Studio's data.
@@ -34,13 +35,13 @@ As with every connection, the other side also sees your IP address and the time.
 
 While Studio renders or answers, a self-test looks at its network connections every few seconds and reports what it did not expect. It is a sample: it can miss a very short connection.
 
-An update runs only in a git install on a release tag without changed files, after a second confirmation. Versions and checksums come from `server/uv.lock` and `web/package-lock.json`. Studio never replaces the Mac app or the desktop app itself. Compare their downloads with `SHA256SUMS.txt`.
+An update runs only in a git install on a release tag without changed files, after a second confirmation. Versions and checksums come from `server/uv.lock` and `web/package-lock.json`; Studio's own Python package is built by uv itself. Studio never replaces the Mac app or the desktop app itself. Compare their downloads with `SHA256SUMS.txt`.
 
 ### Models from the search
 
-A model you add from Hugging Face is pinned to one revision, needs a stated license, and each of its files needs a SHA-256 from Hugging Face. For some formats Studio reads small text files (configuration, chat template) to check whether the model fits. It never loads Python code or programs from such a repository. The checksum proves that you got the file Hugging Face lists. It says nothing about the quality or the intentions of its author.
+A model you add from Hugging Face is pinned to one revision, needs a stated license, and each of its files needs a SHA-256 from Hugging Face. For some formats Studio reads small text files (configuration, chat template) to check whether the model fits. It never loads Python code or programs from such a repository. A chat template is a small program too, in a language without access to files or the network: for MLX models Studio runs it in a process of its own, which ends when you press Stop and after 10 seconds at the latest. The checksum proves that you got the file Hugging Face lists. It says nothing about the quality or the intentions of its author.
 
-`studio-creative.json` is a list you write yourself for your own video models and styles. Studio compares the main file with the checksum in the list. Everything else in it is your own responsibility. See the [manual](docs/MANUAL.md#your-own-video-models-and-styles).
+`studio-creative.json` is a list you write yourself for your own video models and styles. Studio compares the main file with the checksum in the list. Everything else in it is your own responsibility. Enterprise ignores the list. See the [manual](docs/MANUAL.md#your-own-video-models-and-styles).
 
 ## Security modes
 
@@ -55,7 +56,7 @@ The [local API](docs/LOCAL-API.md) is off by default. When it is on:
 - It answers on this computer only and needs the token.
 - It refuses everything that comes from a browser: any `Origin`, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` and every `OPTIONS` request. It sends no CORS headers.
 - Limits: 60 requests a minute, 1 MiB per request, one answer plus two waiting, 60 seconds pause after more than 10 wrong tokens in a minute.
-- The token is in the data folder in plain text, readable only for your account (`data/local-api.json`). It is not in backups, exports or logs. Every program that has it can use the chat model. If it got out, choose **New token …**.
+- The token is in the data folder in plain text, readable only for your account (`data/local-api.json`). It is not in backups, exports or logs. The token stops web pages and programs that call the API unasked. It is no barrier against a program that looks for it: Studio has no login, so every program on this computer, also in another account, can ask the running Studio for the token as the settings page does. Every program that has it can use the chat model. If it got out, choose **New token …**.
 
 In Offline and Enterprise the local API does not exist.
 

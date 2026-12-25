@@ -1008,6 +1008,21 @@ def change_time(path: Path) -> int | None:
     return path.stat().st_ctime_ns
 
 
+def supervisor_dir() -> Path:
+    """The folder of scripts/studio_modes.py (`ROOT`): outside the Studio folder, private to the person.
+
+    A server that is locked in Offline can write to the Studio folder, but not here.
+    """
+    if IS_WINDOWS:
+        base = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(base) / "Cloudfree Studio Enterprise"
+    if IS_MACOS:
+        return Path.home() / "Library/Application Support/Cloudfree Studio Enterprise"
+    import pwd  # HOME can differ between a terminal and the menu of the desktop
+
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/share/cloudfree-studio-enterprise"
+
+
 def read_past_cache(stream: Any) -> None:
     """macOS: reading this file does not fill the file cache (large models before a render)."""
     if not IS_MACOS:

@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
+import os
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -51,6 +52,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterator, Protocol
 
 from . import i18n, platform_support
+from .chat_template import Stopped, TemplateProcess
 from .config import clamp_idle_minutes
 from .i18n import msg
 from .workbench import Holder, Workbench
@@ -230,6 +232,36 @@ class MlxBackend:
         self.session: _Session | None = None
         self._vision: bool | None = None
         self._vision_only: bool | None = None
+        # Applies the chat template of a model from outside the catalog (chat_template.py)
+        self._templates: Any = None
+
+    @property
+    def render_stops(self) -> bool:
+        """The chat template is not from the catalog: it runs in a process that Stop can end."""
+        own = os.environ.get("STUDIO_MODEL_DIR")
+        return self.model_dir.name.startswith("hf-") or bool(own) and Path(own).expanduser() == self.model_dir
+
+    def _template_process(self, mode: str) -> Any:
+        if self._templates is None or self._templates.mode != mode:
+            self.close()
+            self._templates = TemplateProcess(self.model_dir, mode)
+        return self._templates
+
+    @contextmanager
+    def _templates_beside(self, mode: str) -> Iterator[None]:
+        """Start the process of the chat template while the weights load, so the first message does not wait for it."""
+        if self.render_stops:
+            self._template_process(mode).start()
+        try:
+            yield
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """End the process of the chat template; the next message starts it again."""
+        if self._templates is not None:
+            self._templates.unload()
 
     @property
     def vision_only(self) -> bool:
@@ -273,7 +305,8 @@ class MlxBackend:
                 self.unload()
             from mlx_vlm import load as vlm_load
 
-            model, processor = vlm_load(str(self.model_dir))
+            with self._templates_beside("vision"):
+                model, processor = vlm_load(str(self.model_dir))
             self.model = model
             self.processor = processor
             self.tokenizer = getattr(processor, "tokenizer", processor)
@@ -283,13 +316,15 @@ class MlxBackend:
             return  # text works in image mode too
         from mlx_lm import load
 
-        model, tokenizer = load(str(self.model_dir))
+        with self._templates_beside("text"):
+            model, tokenizer = load(str(self.model_dir))
         self.model = model
         self.tokenizer = tokenizer
         self.processor = None
         self.mode = "text"
 
     def unload(self) -> None:
+        self.close()
         if self.model is None and not platform_support.mlx_supported():
             return  # never loaded (no MLX on this platform): nothing to free
         import mlx.core as mx
@@ -312,8 +347,11 @@ class MlxBackend:
             log.exception("Cleanup after unloading failed")
 
     def render_prompt(
-        self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None
+        self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None,
+        stop: threading.Event | None = None,
     ) -> str:
+        if self.render_stops:
+            return self._template_process(self.mode or "text").render(messages, enable_thinking, tools, stop)
         if self.mode == "vision" and self.model is not None and self.processor is not None:
             # No tools in image mode (the mlx-vlm path is not checked for them)
             return self._vision_prompt(messages, enable_thinking)
@@ -1100,11 +1138,20 @@ class LLMService:
         started = time.monotonic()
         backend = self._live
         limit = max_tokens if max_tokens is not None else max_tokens_for(thinking)
-        if tools and not images:
-            # Tools (images in the chat) only work through the text template
-            prompt = await self._run(lambda: backend.render_prompt(messages, thinking, tools=tools))
-        else:
-            prompt = await self._run(backend.render_prompt, messages, thinking)
+        # Tools (images in the chat) only work through the text template
+        extra: dict[str, Any] = {"tools": tools} if tools and not images else {}
+        if getattr(backend, "render_stops", False):
+            extra["stop"] = stop
+        try:
+            prompt = await self._run(lambda: backend.render_prompt(messages, thinking, **extra))
+        except asyncio.CancelledError:
+            stop.set()  # nobody waits for the template any more
+            raise
+        except Stopped:
+            yield ("stats", {"tokens": 0, "prompt_tokens": 0, "tokens_per_second": 0.0,
+                             "seconds": round(time.monotonic() - started, 2), "finish_reason": "stopped",
+                             "profile": profile or DEFAULT_PROFILE, "max_tokens": limit})
+            return
         if prefix:
             prompt += prefix
             cache = None
@@ -1149,7 +1196,8 @@ class LLMService:
                     if close:
                         close()
             except BaseException as exc:  # noqa: BLE001 - hand over to the stream
-                put(("error", exc))
+                # A tokenizer written in Rust can fail with a PanicException, which is no Exception: nobody would report it
+                put(("error", exc if isinstance(exc, Exception) else RuntimeError(type(exc).__name__)))
             finally:
                 put(("end", last))
 

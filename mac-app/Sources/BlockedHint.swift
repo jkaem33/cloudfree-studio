@@ -24,7 +24,7 @@ final class BlockedHint: NSObject, WKScriptMessageHandler {
     private var shown: [String: Date] = [:]
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let name = message.body as? String { show(name, over: message.webView?.window) }
+        if message.frameInfo.isMainFrame, let name = message.body as? String { show(name, over: message.webView?.window) }
     }
 
     /// `name`: an event of the page or "print". The same text comes back after ten seconds at the earliest,
@@ -73,6 +73,7 @@ final class BlockedHint: NSObject, WKScriptMessageHandler {
         box.contentView = stack
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

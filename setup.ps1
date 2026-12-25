@@ -265,7 +265,7 @@ function Get-Gpus {
 # Exit codes: 0 updated or already up to date, 2 usage or confirmation needed, 3 local changes,
 # 4 not a git checkout / not exactly on a release tag / git missing, 5 fetch failed,
 # 6 release tag not found, 7 a dependency or build step failed.
-$ReleaseTagPattern = '^v\d+\.\d+\.\d+$'
+$ReleaseTagPattern = '^v[0-9]+\.[0-9]+\.[0-9]+\z'   # \z: $ would accept a line break at the end
 $ReleasesUrl = 'https://github.com/jkaem33/cloudfree-studio/releases'
 
 function Write-Marker([string]$Text) { Write-Host $Text }
@@ -387,13 +387,14 @@ function Invoke-Update {
     # uv refuses an older version only after the checkout, and Studio would then not start
     $uvExe = Find-Tool 'uv.exe' @((Join-Path $HOME '.local\bin\uv.exe'), (Join-Path $HOME '.cargo\bin\uv.exe'))
     if ($uvExe) {
-        $uvProblem = Get-UvProblem $uvExe ((Invoke-Git @('show', "${target}:server/pyproject.toml")) -join "`n")
+        $uvProblem = Get-UvProblem $uvExe ((Invoke-Git @('show', "refs/tags/${target}:server/pyproject.toml")) -join "`n")
         if ($uvProblem) { Stop-Update 7 "uv $uvProblem. Nothing was changed. Update uv first: winget upgrade --id=astral-sh.uv -e, or uv self update." }
     }
 
-    # 4. check out the release (fails without touching anything if untracked files are in the way)
+    # 4. check out the release (fails without touching anything if untracked files are in the way);
+    #    refs/tags/, because a local branch may have the same name
     Write-Marker '::step checkout'
-    $checkoutOut = @(Invoke-Git @('-c', 'advice.detachedHead=false', 'checkout', '--quiet', $target))
+    $checkoutOut = @(Invoke-Git @('-c', 'advice.detachedHead=false', 'checkout', '--quiet', "refs/tags/$target"))
     if ($LASTEXITCODE -ne 0) {
         foreach ($line in $checkoutOut) { Write-Host "  $line" }
         Stop-Update 3 "git checkout $target failed (files in the way are listed above)."
@@ -401,7 +402,7 @@ function Invoke-Update {
     Write-Ok "Checked out $target"
 
     # 5. dependencies and the interface, exactly as the release pins them
-    $back = "To go back: .\setup.ps1 -Update -Tag $previous -Yes (or: git checkout $previous)"
+    $back = "To go back: .\setup.ps1 -Update -Tag $previous -Yes (or: git checkout refs/tags/$previous)"
     $npmExe = Find-Tool 'npm.cmd' @((Join-EnvPath 'ProgramFiles' 'nodejs\npm.cmd'))
     Write-Marker '::step python'
     if (-not $uvExe) { Stop-Update 7 "uv is missing. $back" }

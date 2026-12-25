@@ -101,6 +101,17 @@ def test_chat_tool_call_orders_a_draft_and_hides_the_call(client, fake_llm, fake
     assert fake_llm.calls[-1]["cache"].key is None
 
 
+def test_a_proposal_cannot_be_ordered_against_the_policy(client, monkeypatch):
+    from studio_server import enterprise
+
+    chat = client.post("/api/chats").json()
+    order = lambda aktion: client.post(  # noqa: E731
+        f"/api/chats/{chat['id']}/auftraege", json={"message_id": "x", "index": 0, "aktion": aktion}).status_code
+    assert order("bestellen") == 404
+    monkeypatch.setattr(enterprise, "tool_allowed", lambda name: name != "chat_image")
+    assert order("bestellen") == 403 and order("verwerfen") == 404
+
+
 def test_tool_can_be_switched_off_and_stop_orders_nothing(client, fake_llm, fake_engine):
     chat = client.post("/api/chats").json()
     assert client.patch("/api/einstellungen", json={"bilder_im_chat": False}).status_code == 200

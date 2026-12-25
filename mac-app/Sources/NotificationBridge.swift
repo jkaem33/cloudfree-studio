@@ -24,7 +24,7 @@ final class NotificationBridge: NSObject, WKScriptMessageHandlerWithReply, UNUse
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return (nil, "invalid") }
+        guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let action = body["action"] as? String else { return (nil, "invalid") }
         let center = UNUserNotificationCenter.current()
         switch action {
         case "permission":

@@ -23,7 +23,7 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 | Server (ruff, pytest) (`server`) | macOS | always | The Mac as users have it: `uv sync --frozen`, ruff, the whole pytest suite with fakes (MLX installed, no model loaded). Required check. |
 | Server (Linux) (`server-linux`) | Linux | `server` | The same tests without MLX (fails if MLX got installed), then a real server start that must report Linux in `/api/status` and stop through `/api/app/shutdown` (`tests/ci_smoke.py`). |
 | Server (Windows) (`server-windows`) | Windows | `server` | ruff, the Windows-specific tests, the real start/shutdown smoke test, then the full suite. |
-| Web (`web`) | Linux | always | `npm ci` for `web` and `web/tools/eslint`; the **npm audit gate** (also for `web/tools/browser`); `tsc`, ESLint, Vitest, `npm run build`. |
+| Web (`web`) | Linux | always | `npm ci` for `web` and `web/tools/eslint`; the **npm audit gate** (also for `web/tools/browser`) and the **advisory gate** for `server/uv.lock` and `desktop/src-tauri/Cargo.lock`; `tsc`, ESLint, Vitest, `npm run build`. |
 | Browser (`browsers`) | Linux | always | The built interface on the real server with made-up chats and pictures, in Chromium, Firefox and WebKit (`scripts/ci/browser_check.py`, `web/tools/browser/check.mjs`): errors, axe, sideways scrolling, gallery rows, focus after the viewer, the growing chat list; light, dark and phone. Pictures of failures are attached to the run. |
 | Mac app (`mac-app`) | macOS | always | `./mac-app/build.sh` (swiftc). |
 | llama.cpp build (macOS) (`llama-cpp-macos`) | macOS | always | Installs the catalog's macOS llama.cpp build the way the app does (download, sha256, unpack) and starts `llama-server --version`. No model. |
@@ -32,7 +32,7 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 | Knowledge embeddings (Linux) (`embeddings-linux`) | Linux | `server` | llama.cpp CPU build and Qwen3-Embedding-0.6B GGUF from the catalog; vectors, ranking, index and search end to end. |
 | stable-diffusion.cpp (Linux) (`sdcpp-linux`) | Linux | `server` | Catalog CPU build plus Real-ESRGAN; one real 256×256 render with a tiny CI-only model (SDXS-512). |
 | stable-diffusion.cpp (Windows) (`sdcpp-windows`) | Windows | `server` | CPU build renders, Vulkan build must start (`--help`) on a runner without a GPU. |
-| install.sh (Linux) (`install-linux`) | Linux | `scripts` | First the `setup.sh --update` smoke test (`scripts/ci/setup_update_smoke.sh`: a temporary repository with two release tags, uv and npm replaced by stubs, no network; checks the marker lines and exit codes). Then the one-line install from this checkout into a fresh `STUDIO_HOME` and a real server start. |
+| install.sh (Linux) (`install-linux`) | Linux | `scripts` | First the `setup.sh --update` smoke test (`scripts/ci/setup_update_smoke.sh`: a temporary repository with two release tags, uv and npm replaced by stubs, no network; checks the marker lines and exit codes, and that `install.sh` takes a release tag and not a branch of the same name). Then the one-line install from this checkout into a fresh `STUDIO_HOME` and a real server start. |
 | setup.ps1 / start.ps1 (`powershell-scripts`) | Windows | `scripts` | Parses the PowerShell scripts with Windows PowerShell 5.1 and PowerShell 7 (ASCII only), runs `install.ps1`, `setup.ps1 -Models none/-List/-Verify`, then `start.ps1` and stops it through `/api/app/shutdown`. |
 
 ### npm audit gate
@@ -41,6 +41,10 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 
 To fix a failure: update the dependency (`npm update <pkg>` or `npm audit fix` in that folder, then commit the lockfile). If the advisory does not apply to Studio (for example a dev-server problem in a build tool), add an entry like `{"package": "esbuild", "range": "<0.25.0", "reason": "dev server only, never shipped", "expires": "2027-03-31"}` and keep the expiry within 90 days. The gate's own tests: `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`.
 
+### Advisory gate for Python and Rust
+
+`.github/scripts/lock_audit.py` asks the OSV database (`api.osv.dev`) about every package in `server/uv.lock` and `desktop/src-tauri/Cargo.lock` and judges the answer by the same rules. Its `ACCEPTED` list names single advisories by their id, with a reason and an expiry date, so a new advisory for the same package still fails. An advisory without a rating counts as moderate. Notices that a crate is unmaintained are only shown. If OSV does not answer, the gate fails; re-run the job.
+
 ## desktop.yml – "Desktop app"
 
 Triggers: pull requests that change `desktop/**`, this workflow, `start.ps1`, `start.sh`, `scripts/portable.py`, the scripts and lists for the source code, the files of the security modes in `scripts/` and `server/src/studio_server/`, `server/pyproject.toml` or `server/uv.lock`; `workflow_dispatch`; `workflow_call` from the release.
@@ -48,7 +52,7 @@ Triggers: pull requests that change `desktop/**`, this workflow, `start.ps1`, `s
 | Job | Runner | What it does |
 |---|---|---|
 | Desktop (static checks) (`check`) | Linux | Versions of `tauri.conf.json` and `Cargo.toml` match, icons exist, the updater stays off, no remote URL in the bundled UI, every crate pinned exactly (`=x.y.z`), the files of the `.deb` exist, shell syntax. |
-| Desktop (windows-x64 / linux-x64) (`build`) | Windows, Linux | Pinned Rust toolchain and Tauri CLI, `cargo tauri build --locked` (`.msi` and `.exe`; `.AppImage` and `.deb`), `cargo test`, on Linux a smoke test of the built app under Xvfb against a fake Studio (`desktop/tests/smoke_linux.sh`), also as the window of Offline and Enterprise (`smoke_modes.sh`). Before that, the locks of the security modes are proven on the real kernel with the Python of the package: `scripts/ci/modes_linux_check.py` (refused without the AppArmor profile, then the lock, the transfer worker and an encrypted workspace) and `scripts/ci/modes_windows_check.py`. The `.deb` is installed and removed. Uploads the installers as artifacts `installers-*`. |
+| Desktop (windows-x64 / linux-x64) (`build`) | Windows, Linux | Pinned Rust toolchain and Tauri CLI, `cargo tauri build --locked` (`.msi` and `.exe`; `.AppImage` and `.deb`), `cargo test`, on Linux a smoke test of the built app under Xvfb against a fake Studio (`desktop/tests/smoke_linux.sh`), also as the window of Offline and Enterprise (`smoke_modes.sh`). Before that, the locks of the security modes are proven on the real kernel with the Python of the package: `scripts/ci/modes_linux_check.py` (refused without the AppArmor profile, then the lock, the transfer worker and an encrypted workspace) and `scripts/ci/modes_windows_check.py`. The `.deb` is installed and removed. Uploads the installers as artifacts `installers-*`. A release run uses none of GitHub's caches. |
 | Desktop (source code of the packages) (`sources`) | Linux | Collects Studio and the source code of the GPL and LGPL libraries (`scripts/source_bundle.py`), every file checked by SHA-256. The Linux build does the same for the system libraries in the AppImage (`scripts/ci/appimage_sources.py`). |
 | Desktop (.deb on Ubuntu 24.04) (`ubuntu-24`) | Linux | Offline and Enterprise are refused without the AppArmor profile, work with the installed package, and the profile is gone after the removal. |
 
@@ -60,7 +64,7 @@ The build first stages the portable server (`scripts/portable.py --smoke`), so t
 
 ## release.yml – "Release"
 
-Trigger: pushing a tag `v*`. It is the only way to publish a release. **Run workflow** with the coming tag is a rehearsal: everything except `publish`; see [RELEASING.md](RELEASING.md) for the steps. Jobs: `versions` (tag matches every version, changelog and notes exist), `checks` (all of `ci.yml` on the tagged commit), `desktop` (all of `desktop.yml`), `mac-app` (release zip, started once in Standard and once in Offline), `gate` (every job succeeded; failed, cancelled or skipped stops the release), `publish` (collects the files, writes `SHA256SUMS.txt`, creates a draft, uploads, verifies the uploaded files against the checksums, publishes).
+Trigger: pushing a tag `v*`. It is the only way to publish a release. **Run workflow** with the coming tag is a rehearsal: everything except `publish`; see [RELEASING.md](RELEASING.md) for the steps. Jobs: `versions` (tag matches every version, changelog and notes exist), `checks` (all of `ci.yml` on the tagged commit), `desktop` (all of `desktop.yml`), `mac-app` (release zip, started once in Standard and once in Offline), `gate` (every job succeeded; failed, cancelled or skipped stops the release), `publish` (collects the files, writes `SHA256SUMS.txt`, creates a draft, uploads, verifies the uploaded files against the checksums, publishes; stops if the tag was moved or its commit is not on `main`).
 
 ## Re-running
 
@@ -74,8 +78,9 @@ Trigger: pushing a tag `v*`. It is the only way to publish a release. **Run work
 
 ```bash
 scripts/pre-commit.sh --all                                   # ruff, pytest, tsc, ESLint, Vitest
-python3 -m unittest discover -s .github/scripts -p 'test_*.py' # npm audit gate tests
+python3 -m unittest discover -s .github/scripts -p 'test_*.py' # tests of the gates and of the tag check
 python3 .github/scripts/npm_audit.py --dir web                 # the gate itself (contacts the npm registry)
+python3 .github/scripts/lock_audit.py server/uv.lock           # Python and Rust (contacts api.osv.dev)
 bash scripts/ci/setup_update_smoke.sh                          # setup.sh --update, offline
 ./mac-app/build.sh                                             # Mac app
 ```

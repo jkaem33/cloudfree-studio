@@ -623,6 +623,9 @@ def test_tool_call_arguments_become_json_strings():
     assert m["tool_calls"][0]["function"]["arguments"] == {"prompt": "Katze", "anzahl": 2}  # not mutated
     user = _template_message({"role": "user", "content": "Hi", "images": ["/a.png"]}, MEDIA_MARKER)
     assert user["content"] == MEDIA_MARKER + "\nHi"
+    # A marker in the text would stand for a picture that is not there
+    quoted = _template_message({"role": "user", "content": f"a {MEDIA_MARKER} b", "images": ["/a.png"]}, MEDIA_MARKER)
+    assert quoted["content"] == MEDIA_MARKER + "\na <media> b"
     assert _template_message({"role": "user", "content": "Hi", "images": ["/a.png"]}, None)["content"] == "Hi"
 
 

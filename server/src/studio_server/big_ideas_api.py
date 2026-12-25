@@ -30,7 +30,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 from sse_starlette import EventSourceResponse
 
-from . import chat_tool, i18n
+from . import chat_tool, enterprise, i18n
 from .engine import SIZES
 from .jobs import ACTIVE_STATES, DONE, TERMINAL_STATES, WAITING, JobError
 from .storyboard import (
@@ -420,6 +420,8 @@ def register(app: FastAPI, studio: "Studio") -> None:
     @app.post("/api/chats/{chat_id}/auftraege")
     async def decide_chat_proposal(chat_id: str, body: AuftragAktionIn):
         """A proposed draft from the chat: order or discard it."""
+        if body.aktion == "bestellen" and not enterprise.tool_allowed("chat_image"):
+            raise HTTPException(403, i18n.msg(enterprise.denied()))
         return {"auftrag": gross.decide_proposal(chat_id, body.message_id, body.index, body.aktion)}
 
     @app.get("/api/storyboards")

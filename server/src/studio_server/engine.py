@@ -323,6 +323,8 @@ WARM_RATIO = 1.25
 # Only these environment variables reach the engine process (no DRAWTHINGS_API_KEY or the like).
 ENV_KEEP = ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "__CF_USER_TEXT_ENCODING")
 SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+PICTURE_FORMATS = ("PNG", "JPEG", "WEBP")  # what Studio and the engines write; Pillow knows many more
+SIDE_FILE_SECONDS = 120  # how long a run is watched for its folder outside the work folder
 
 PHASE_WAITING = "wartet"
 PHASE_LOADING = "laedt_modell"
@@ -779,7 +781,7 @@ def _as_rgb(source):
 
     if isinstance(source, Image.Image):
         return source.convert("RGB")
-    with Image.open(source) as im:
+    with Image.open(source, formats=PICTURE_FORMATS) as im:
         return im.convert("RGB")
 
 
@@ -879,7 +881,7 @@ class ImageEngine:
         return EngineProgress(steps=n, width=width, height=height, started=self.clock())
 
     def environment(self) -> dict[str, str]:
-        return _engine_env()
+        return reduced_env()
 
     def error_message(self, code: int, tail: list[str]) -> str:
         return _error_message(code, tail)
@@ -959,6 +961,9 @@ class ImageEngine:
 
     def _after_run(self, state: Any, normal_exit: bool) -> None:
         return None
+
+    async def _watch_side_files(self, pid: int, state: Any) -> None:
+        """While the program runs: remember what it creates outside the work folder."""
 
     # ---- Work folder ----------------------------------------------------
     def clean_work_dir(self) -> None:
@@ -1148,9 +1153,11 @@ class ImageEngine:
         if violation:
             # Never to the network: rather let the job fail
             raise EngineError(msg("engine.not_offline", violation=violation))
-        from . import enterprise
-        if enterprise.managed():
-            await asyncio.to_thread(enterprise.verify_engine, argv[0])
+        from . import engine_files
+        try:
+            await asyncio.to_thread(engine_files.verify, argv[0])
+        except PermissionError as exc:
+            raise EngineError(str(exc)) from exc
         hook_state = self._before_run()
         started = self.clock()
         try:
@@ -1185,6 +1192,7 @@ class ImageEngine:
                 tail if name in self.tail_streams else None))
             for name, stream in (("stdout", proc.stdout), ("stderr", proc.stderr))
         ]
+        side_task = asyncio.create_task(self._watch_side_files(proc.pid, hook_state))
         wait_task = asyncio.create_task(proc.wait())
         cancel_task = asyncio.create_task(cancel.wait()) if cancel is not None else None
         normal_exit = False
@@ -1219,7 +1227,7 @@ class ImageEngine:
                 await self._terminate(proc)
             if proc.returncode is not None:
                 self._clear_pid(proc.pid)
-            for t in (*readers, wait_task, cancel_task):
+            for t in (*readers, side_task, wait_task, cancel_task):
                 if t is not None and not t.done():
                     t.cancel()
             if awake is not None and self.keep_awake_release is not None:
@@ -1308,22 +1316,33 @@ def read_releases(engine_root: Path) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict)}
 
 
-def release_sha256(engine_root: Path, version: str) -> str | None:
-    """Released checksum of a version (built-in or from freigaben.json).
-
-    For the built-in version ENGINE_SHA256 always applies: whoever can swap the
-    program in the engine folder can also change freigaben.json. The file only
-    counts for versions without a built-in checksum.
-    """
+def listed_sha256(engine_root: Path, version: str) -> str | None:
+    """The checksum of a version in freigaben.json, if it is one."""
     entry = read_releases(engine_root).get(version)
     sha = entry.get("sha256") if entry else None
-    listed = sha.strip().lower() if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha.strip().lower()) else None
+    return sha.strip().lower() if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha.strip().lower()) else None
+
+
+def release_sha256(engine_root: Path, version: str) -> str | None:
+    """Released checksum of a version (built-in or noted by engine_check).
+
+    Whoever can swap the program in the engine folder can also change freigaben.json. So for
+    the built-in version ENGINE_SHA256 always applies, and for another one the list outside
+    the Studio folder (`engine_files`).
+    """
+    listed = listed_sha256(engine_root, version)
     if version == ENGINE_VERSION:
         if listed is not None and listed != ENGINE_SHA256:
             log.warning("engine/%s lists a different checksum for %s than Cloudfree Studio; the built-in one applies",
                         ENGINE_RELEASES_FILE, version)
         return ENGINE_SHA256
-    return listed
+    from . import engine_files
+
+    checksum = engine_files.released_sha256(engine_root, version)
+    if checksum != listed:
+        log.warning("engine/%s lists a different checksum for %s than the one noted at the release: it does not count",
+                    ENGINE_RELEASES_FILE, version)
+    return checksum
 
 
 def current_link(engine_root: Path) -> Path:
@@ -1584,6 +1603,7 @@ class DrawThingsEngine(ImageEngine):
         temp_before, side_effect_existed = state
         if not normal_exit:
             self._cleanup_cli_temp(temp_before)
+        self._clean_side_files()
         self._cleanup_side_effect(side_effect_existed)
 
     def _cli_temp_root(self) -> Path | None:
@@ -1610,14 +1630,65 @@ class DrawThingsEngine(ImageEngine):
         except OSError:
             return
         for entry in entries:
-            try:
-                if not entry.is_dir() or entry.is_symlink():
+            self._remove_side_folder(entry)
+
+    @staticmethod
+    def _remove_side_folder(entry: Path) -> bool:
+        """Remove <UUID>/config.sqlite3* if nothing else lies in it and no program has it open. True if it is gone."""
+        try:
+            if entry.is_symlink() or not entry.is_dir():
+                return not entry.exists()
+            files = list(entry.iterdir())
+            # The person can run draw-things-cli too: while it runs, it has its own file open
+            if files and all(f.name.startswith("config.sqlite3") for f in files) and _opened_by(files) == set():
+                shutil.rmtree(entry)
+                return True
+        except OSError:
+            pass
+        return False
+
+    @property
+    def side_files(self) -> Path:
+        return self.work_dir / "side-files.json"
+
+    async def _watch_side_files(self, pid: int, state: tuple[set[str], bool]) -> None:
+        """Note the folder of this run outside the work folder: a server that is killed cannot remove it any more,
+        but the next one can. Only a folder whose files this very program has open counts as its own."""
+        root = self._cli_temp_root()
+        if root is None:
+            return
+        looks: dict[str, int] = {}
+        for _ in range(SIDE_FILE_SECONDS):
+            for name in self._cli_temp_snapshot() - state[0]:
+                looks[name] = looks.get(name, 0) + 1
+                if looks[name] > 10:  # of another program; lsof costs some tenths of a second each time
                     continue
-                names = [c.name for c in entry.iterdir()]
-                if names and all(n.startswith("config.sqlite3") for n in names):
-                    shutil.rmtree(entry, ignore_errors=True)
-            except OSError:
-                continue
+                files = await asyncio.to_thread(lambda folder=root / name: list(folder.glob("config.sqlite3*")))
+                if files and pid in (await asyncio.to_thread(_opened_by, files) or ()):
+                    try:
+                        self.side_files.write_text(json.dumps([name]), encoding="utf-8")
+                    except OSError:
+                        log.exception("Could not write %s", self.side_files.name)
+                    return
+            await asyncio.sleep(1)
+
+    def _clean_side_files(self) -> None:
+        """Remove the noted folder of the last run, now or at the next start of the server."""
+        try:
+            names = json.loads(self.side_files.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            names = []
+        root = self._cli_temp_root()
+        for name in names if isinstance(names, list) and root else ():
+            if isinstance(name, str) and UUID_RE.match(name) and not self._remove_side_folder(root / name):
+                log.warning("A folder of the image engine in the temporary folder was left: it is in use or holds other files")
+        self.side_files.unlink(missing_ok=True)
+
+    def clean_work_dir(self) -> None:
+        super().clean_work_dir()
+        self._clean_side_files()
 
     def _cleanup_side_effect(self, existed_before: bool) -> None:
         """The engine creates an empty folder ~/Documents/Models. New and empty: remove it again."""
@@ -1682,10 +1753,24 @@ def _private_file(path: Path, text: str) -> Path:
     return path
 
 
-def _engine_env() -> dict[str, str]:
+def reduced_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}
     env["PATH"] = SAFE_PATH
     return env
+
+
+def _opened_by(files: list[Path]) -> set[int] | None:
+    """The programs that have one of these files open. None if macOS does not say."""
+    if not platform_support.IS_MACOS:  # Draw Things runs only there
+        return set()
+    try:
+        out = subprocess.run(["/usr/sbin/lsof", "-w", "-t", "--", *map(str, files)],
+                             capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode and out.stderr.strip():
+        return None
+    return {int(line) for line in out.stdout.split() if line.isdecimal()}
 
 
 def _darwin_user_temp_dir() -> Path | None:
@@ -1779,7 +1864,7 @@ def _pad_canvas(source: Path, target: Path, width: int, height: int) -> None:
     from PIL import Image
 
     try:
-        with Image.open(source) as im:
+        with Image.open(source, formats=PICTURE_FORMATS) as im:
             picture = im.convert("RGB")
     except Exception as exc:  # noqa: BLE001
         raise EngineError(msg("engine.input_missing")) from exc
@@ -1809,7 +1894,7 @@ def _finalize_png(
     from PIL import Image
 
     try:
-        with Image.open(raw) as im:
+        with Image.open(raw, formats=PICTURE_FORMATS) as im:
             im.load()
             size = im.size
             rgb = im.convert("RGB")

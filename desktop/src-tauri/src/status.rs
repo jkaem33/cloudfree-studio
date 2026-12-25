@@ -5,8 +5,8 @@
 //! (security.py); no `Origin` header is sent.
 //!
 //! In Offline and Enterprise the server answers only to the session key of this app. Before the app sends a key or
-//! the shutdown token, whoever listens has to prove that it knows the key (`proven`), so another program that took
-//! the port learns nothing.
+//! the shutdown token, whoever listens has to sign a fresh random value with it (`proven`), so another program that
+//! took the port learns nothing, even if it repeats an answer of the server it saw earlier.
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::l10n::{self, Lang};
+use crate::server;
 use crate::sha256;
 
 /// The key of the server this app started (Offline and Enterprise), for the header and the cookie of the web view.
@@ -65,8 +66,9 @@ pub fn request(
     let Some(key) = session() else {
         return send(&[v4, v6], method, path, headers, timeout);
     };
-    let proof = send(&[v4], "GET", "/api/enterprise/proof", &[], timeout)?;
-    if proof.code != 200 || !proven(&proof.body, &key) {
+    let nonce = server::random_token().map_err(|_| RequestError::Exchange)?;
+    let proof = send(&[v4], "GET", "/api/enterprise/proof", &[("X-Studio-Nonce", nonce.as_str())], timeout)?;
+    if proof.code != 200 || !proven(&proof.body, &nonce, &key) {
         return Err(RequestError::Exchange);
     }
     let mut all = headers.to_vec();
@@ -74,9 +76,11 @@ pub fn request(
     send(&[v4], method, path, &all, timeout)
 }
 
-/// The server shows the checksum of the key, never the key.
-fn proven(answer: &[u8], key: &str) -> bool {
-    answer == sha256::hex(key.as_bytes()).as_bytes()
+/// The answer is the HMAC of the random value under the key (`enterprise.proof`). Compared in constant time.
+fn proven(answer: &[u8], nonce: &str, key: &str) -> bool {
+    let expected = sha256::hmac_hex(key.as_bytes(), nonce.as_bytes());
+    let differences = answer.iter().zip(expected.as_bytes()).fold(0u8, |all, (a, b)| all | (a ^ b));
+    answer.len() == expected.len() && differences == 0
 }
 
 fn send(
@@ -352,10 +356,15 @@ mod tests {
 
     #[test]
     fn only_the_right_proof_counts() {
-        let key = "a".repeat(64);
-        assert!(proven(b"ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb", &key));
-        assert!(!proven(b"", &key));
-        assert!(!proven(key.as_bytes(), &key));
+        let (key, nonce) = ("a".repeat(64), "0".repeat(64));
+        // the same value as in server/tests/test_enterprise.py
+        let answer = b"ebf8960ce48e20bf9e70aedd7443409406602fe466aba3994775d44c614d0053";
+        assert!(proven(answer, &nonce, &key));
+        assert!(!proven(answer, &"1".repeat(64), &key), "an answer to an earlier question proves nothing");
+        assert!(!proven(answer, &nonce, &"b".repeat(64)));
+        assert!(!proven(b"", &nonce, &key));
+        assert!(!proven(&answer[..63], &nonce, &key));
+        assert!(!proven(key.as_bytes(), &nonce, &key));
     }
 
     #[test]

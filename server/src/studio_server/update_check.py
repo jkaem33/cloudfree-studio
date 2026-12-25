@@ -53,7 +53,7 @@ REPO_SLUG = "jkaem33/cloudfree-studio"
 REPO_URL = f"https://github.com/{REPO_SLUG}"
 RELEASES_URL = f"{REPO_URL}/releases"
 API_URL = f"https://api.github.com/repos/{REPO_SLUG}/releases/latest"
-RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 CHECK_TIMEOUT = 10.0
 MAX_BODY_BYTES = 1024 * 1024
 MIN_CHECK_INTERVAL = 10.0
@@ -238,7 +238,7 @@ def version_tuple(value: str) -> tuple[int, int, int] | None:
 
 
 def is_release_tag(tag: Any) -> bool:
-    return isinstance(tag, str) and RELEASE_TAG.match(tag) is not None
+    return isinstance(tag, str) and RELEASE_TAG.fullmatch(tag) is not None
 
 
 def shell_kind(env: dict[str, str] | None = None) -> str | None:
@@ -571,6 +571,8 @@ class UpdateManager:
         if self.running:
             raise UpdateError(409, "update.busy")
         install = await self.install(refresh=True)
+        if self.running:  # again: a second call may have started while this one waited
+            raise UpdateError(409, "update.busy")
         if not install.get("can_apply"):
             raise UpdateError(409, "update.cannot_apply")
         check = self.check

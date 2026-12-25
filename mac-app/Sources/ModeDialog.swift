@@ -64,7 +64,7 @@ enum ModeDialog {
 
     /// Tests only: CLOUDFREE_SNAPSHOT=/path.png saves an image of the open dialog after a second.
     private static func snapshotForTests() {
-        guard let path = ProcessInfo.processInfo.environment["CLOUDFREE_SNAPSHOT"], !path.isEmpty else { return }
+        guard let path = AppConfig.testSwitch("CLOUDFREE_SNAPSHOT") else { return }
         let timer = Timer(timeInterval: 1, repeats: false) { _ in
             MainActor.assumeIsolated {
                 guard let view = NSApp.modalWindow?.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }

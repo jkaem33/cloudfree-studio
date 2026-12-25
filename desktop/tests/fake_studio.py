@@ -14,6 +14,7 @@ Binds 127.0.0.1 only.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -67,8 +68,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - http.server API
         if KEY and self.path == "/api/enterprise/proof":
-            data = hashlib.sha256(KEY.encode()).hexdigest().encode()
-            self.send_response(200)
+            nonce = self.headers.get("X-Studio-Nonce", "")
+            data = hmac.new(KEY.encode(), nonce.encode(), hashlib.sha256).hexdigest().encode()
+            self.send_response(200 if len(nonce) == 64 else 400)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
