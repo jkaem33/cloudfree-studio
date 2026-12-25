@@ -270,6 +270,15 @@ def _penalty_with_context(penalty: Callable, held: list[int]) -> Callable:
     return process
 
 
+def names_of(tools: list[dict[str, Any]]) -> list[str]:
+    """The names a thinking may plan a call with: the tools and the choices of `name` (the skills)."""
+    out = []
+    for f in (t["function"] for t in tools):
+        name = ((f.get("parameters") or {}).get("properties") or {}).get("name") or {}
+        out += [f["name"], *name.get("enum", [])]
+    return out
+
+
 def unplanned_tools(thinking: str, names: Sequence[str]) -> bool:
     """May a tool call not follow the cut? Qwen, cut off, likes to order a picture nobody asked for
     (measured: up to 44 % for some questions). If it wants a tool, it names it early in its thinking."""
@@ -1556,7 +1565,7 @@ class LLMService:
             opts["stop"] = stop
         if budget is not None:
             opts["thinking_budget"] = budget
-            opts["tool_names"] = [t["function"]["name"] for t in tools or []]
+            opts["tool_names"] = names_of(tools or [])
 
         def put(item) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, item)

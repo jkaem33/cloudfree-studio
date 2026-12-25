@@ -630,6 +630,11 @@ class JobManager:
             "paused": self.user_paused,
         }
 
+    def may_start(self) -> bool:
+        """Could a waiting job start now? Not in a queue paused by hand, for "Later" or without its model."""
+        return not self.user_paused and any(
+            not j.get("spaeter") and _blocking(self.engine_status, j) is None for j in self.waiting())
+
     def remaining_seconds(self, job: dict[str, Any]) -> float | None:
         if job["state"] == RUNNING:
             return float(self.view(job)["remaining_seconds"])

@@ -413,6 +413,11 @@ def memory(studio, available=None, pressure="normal"):
     studio.betrieb.memory_reader = lambda: {"available": available, "pressure": pressure}
 
 
+def queue(studio, m, *jobs, problems=None):
+    m.setattr(studio.jobs, "waiting", lambda: [{"preset": "entwurf", **j} for j in jobs])
+    m.setattr(studio.jobs, "engine_status", EngineStatus(ready=not problems, problems=problems or {}))
+
+
 def broken_reader():
     raise OSError
 
@@ -424,8 +429,10 @@ def broken_reader():
     ("load_blocked", lambda s, m: m.setattr(s.models, "load_block", lambda: "changed")),
     ("load_blocked", lambda s, m: m.setattr(s.models, "needs_setup", lambda *_: True)),
     ("image_job", lambda s, m: m.setattr(s, "media_job", {"id": "x"})),
-    ("image_job", lambda s, m: m.setattr(s.jobs, "queue_status", lambda: {"running": {"id": "x"}, "waiting": 0, "later": 0})),
-    ("image_job", lambda s, m: m.setattr(s.jobs, "queue_status", lambda: {"running": None, "waiting": 2, "later": 1})),
+    ("image_job", lambda s, m: m.setattr(s.jobs, "running", lambda: {"id": "x"})),
+    ("image_job", lambda s, m: queue(s, m, {"spaeter": "nacht"}, {})),
+    # one file is missing, but this job does not need it
+    ("image_job", lambda s, m: queue(s, m, {"native": True}, problems={"model.ckpt": "missing"})),
     ("busy", lambda s, m: m.setattr(s.workbench, "holder", Holder("text"))),
     ("busy", lambda s, m: m.setattr(s.llm, "_holds", 1)),
     ("busy", lambda s, m: m.setattr(s.llm, "_unloads", 1)),
@@ -436,11 +443,10 @@ def broken_reader():
     ("memory", lambda s, m: memory(s, 5 * GB)),
     ("memory", lambda s, m: memory(s, None)),
     ("memory", lambda s, m: setattr(s.betrieb, "memory_reader", broken_reader)),
-    (None, lambda s, m: m.setattr(s.jobs, "queue_status", lambda: {"running": None, "waiting": 1, "later": 1})),
+    (None, lambda s, m: queue(s, m, {"spaeter": "nacht"})),
     # nothing of this can start now: a queue paused by hand, a missing image engine
-    (None, lambda s, m: m.setattr(s.jobs, "queue_status", lambda: {"running": None, "waiting": 2, "later": 0, "paused": True})),
-    (None, lambda s, m: (m.setattr(s.jobs, "queue_status", lambda: {"running": None, "waiting": 2, "later": 0}),
-                         m.setattr(s.jobs, "engine_status", EngineStatus(ready=False, detail="missing")))),
+    (None, lambda s, m: (queue(s, m, {}), m.setattr(s.jobs, "user_paused", True))),
+    (None, lambda s, m: queue(s, m, {}, {"native": True}, problems={"_engine": "missing"})),
     (None, lambda s, m: memory(s, 100 * GB)),
     (None, lambda s, m: None),  # no reader: unknown is allowed
 ])

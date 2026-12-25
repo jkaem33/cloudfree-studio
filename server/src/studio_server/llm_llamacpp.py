@@ -833,10 +833,15 @@ class LlamaCppBackend:
         return True
 
     def _tool_call_token(self) -> int | None:
-        """Its id, if the model has one token for it. (`logit_bias` with a text would block "<" as well.)"""
-        r = self._require().post("/tokenize", json={"content": TOOL_CALL, "add_special": False, "parse_special": True})
-        _raise_for(r)
-        ids = r.json().get("tokens") or []
+        """Its id, if the model has one token for it. (`logit_bias` with a text would block "<" as well.)
+
+        An answer is already running: an error here only leaves out the block, the next request reports a crash."""
+        try:
+            r = self._require().post(
+                "/tokenize", json={"content": TOOL_CALL, "add_special": False, "parse_special": True}, timeout=5.0)
+            ids = r.json().get("tokens") or [] if r.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            return None
         return ids[0] if len(ids) == 1 else None
 
     def _complete(

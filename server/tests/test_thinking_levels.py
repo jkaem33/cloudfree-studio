@@ -9,9 +9,11 @@ import json
 import sys
 import threading
 
+import httpx
 import pytest
 from conftest import read_sse
 from fake_llama_server import SPECIAL as FAKE_SPECIAL
+from studio_server import skills
 from studio_server.assistant import AssistantError, _join_stats
 from studio_server.documents import estimate_tokens
 from studio_server.llm import (
@@ -28,7 +30,9 @@ from studio_server.llm import (
     MlxBackend,
     ThinkingBudget,
     max_tokens_for,
+    names_of,
     sampling_for,
+    unplanned_tools,
 )
 from test_llamacpp import configure, make_model, read_log
 from test_llamacpp import setup as fake_llama  # noqa: F401
@@ -280,6 +284,28 @@ def test_after_a_cut_no_tool_call_that_was_not_planned(fake_llama, thought, name
     first, second = completions(log_path)
     assert "logit_bias" not in first
     assert second.get("logit_bias") == ([[FAKE_SPECIAL["<tool_call>"], False]] if blocked else None)
+
+
+@requires_posix_fake
+def test_an_error_while_asking_for_the_token_does_not_end_the_answer(fake_llama, monkeypatch):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), scripts=[["Ich ", "rechne ", "x"], ["Ja"]])
+    b = make()
+    b.load()
+
+    def gone(*_, **__):
+        raise httpx.ReadError("gone")
+
+    monkeypatch.setattr(b._require(), "post", gone)
+    out = list(b.stream(PROMPT, 100, thinking_budget=2, tool_names=["bild_erzeugen"]))
+    assert "".join(c.text for c in out).endswith("Ja")
+    assert "logit_bias" not in completions(log_path)[1]
+
+
+def test_a_skill_named_in_the_thinking_is_planned():
+    names = names_of([skills.tool_spec([{"name": "Rechnungen", "when": "x"}])])
+    assert names == [skills.TOOL_NAME, "Rechnungen"]
+    assert not unplanned_tools("Ich lade zuerst Rechnungen.", names) and unplanned_tools("Ich rechne.", names)
 
 
 @requires_posix_fake

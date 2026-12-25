@@ -1031,11 +1031,7 @@ class Studio:
             return "engine_check"
         if self._load_gate() or not self._chat_feature(True)["available"]:
             return "load_blocked"
-        queue = self.jobs.queue_status()
-        # Waiting jobs count only if one of them could start now
-        starts = not queue.get("paused") and self.jobs.engine_status.ready
-        if (self.media_job or queue.get("running")
-                or starts and int(queue.get("waiting") or 0) > int(queue.get("later") or 0)):
+        if self.media_job or self.jobs.running() or self.jobs.may_start():
             return "image_job"
         if (self.workbench.holder is not None or self.workbench.waiting
                 or self.llm.busy or self.llm.unloading or self.llm.guest_id):
