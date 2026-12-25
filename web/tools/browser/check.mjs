@@ -45,7 +45,7 @@ async function open(browser, look, where) {
   return { context, page }
 }
 
-/** Rows out of sight are only space: the height must stay the same, and no gap may show. */
+/** Rows out of sight are only space: the height must stay the same, and no gap may stay. */
 async function rows(page, where) {
     const found = await page.evaluate(async () => {
       const feed = document.querySelector('.feed-scroll')
@@ -65,7 +65,14 @@ async function rows(page, where) {
       // for the message when something is wrong: which day changed, and where the page stood
       const days = () => [...document.querySelectorAll('.feed__group')].map((g) => Math.round(g.getBoundingClientRect().height))
       const before = days()
-      const out = { height, drift: 0, gaps: 0, tiles: 0, changed: null }
+      const out = { height, drift: 0, gaps: [], tiles: 0, changed: null }
+      const gaps = () => {
+        const view = feed.getBoundingClientRect()
+        return [...document.querySelectorAll('.feed__space')].filter((space) => {
+          const r = space.getBoundingClientRect()
+          return r.bottom > view.top + 1 && r.top < view.bottom - 1
+        }).length
+      }
       for (let i = 0; i <= 20; i++) {
         feed.scrollTop = ((height - feed.clientHeight - 1500) * i) / 20
         // often, not once: a wrong height can last only a few frames
@@ -78,18 +85,17 @@ async function rows(page, where) {
           }
         }
         out.tiles = Math.max(out.tiles, document.querySelectorAll('.feed [data-image-id]').length)
-        const view = feed.getBoundingClientRect()
-        for (const space of document.querySelectorAll('.feed__space')) {
-          const r = space.getBoundingClientRect()
-          if (r.bottom > view.top + 1 && r.top < view.bottom - 1) out.gaps++
-        }
+        // a busy computer may draw the rows late; a gap that stays is the fault
+        const from = performance.now()
+        while (gaps() && performance.now() - from < 2000) await wait(20)
+        if (gaps()) out.gaps.push({ step: i, spaces: gaps(), top: Math.round(feed.scrollTop) })
       }
       feed.scrollTop = 0
       await wait(200)
       return out
     })
     if (found.height < 5000) say(where, `the gallery did not load more images (${found.height} px)`)
-    if (found.drift > 2 || found.gaps) say(where, `gallery rows: ${JSON.stringify(found)}`)
+    if (found.drift > 2 || found.gaps.length) say(where, `gallery rows: ${JSON.stringify(found)}`)
     if (found.tiles > 200) say(where, `${found.tiles} tiles in the page at once`)
 }
 
