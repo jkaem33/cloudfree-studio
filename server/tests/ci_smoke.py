@@ -92,8 +92,15 @@ def main(argv: list[str] | None = None) -> int:
     home = args.home.resolve()
     home.mkdir(parents=True, exist_ok=True)
     token = secrets.token_hex(32)
+    # The list of engine files lies in the user's folder, outside STUDIO_HOME: never write to the one of the person.
+    # (Linux asks the system for that folder and ignores HOME.)
+    user = home / "user"
+    user.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("STUDIO_")}
     env.update({
+        "HOME": str(user),
+        "USERPROFILE": str(user),
+        "LOCALAPPDATA": str(user / "AppData" / "Local"),
         "STUDIO_HOME": str(home),
         "STUDIO_PORT": str(args.port),
         "STUDIO_SHUTDOWN_TOKEN": token,
