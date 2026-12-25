@@ -4,7 +4,7 @@
   "description": "Opens the built interface in Chromium, Firefox and WebKit (scripts/ci/browser_check.py). A separate folder, so that nobody needs browsers to work on web/.",
   "type": "module",
   "devDependencies": {
-    "axe-core": "4.14.0",
+    "axe-core": "4.14.1",
     "playwright": "1.66.1"
   }
 }
