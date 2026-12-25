@@ -369,7 +369,9 @@ def shown(settings):
     write_json(settings.images_dir / "B-2.json", {"id": "B-2"})
     for name in ("B-1", "B-2", "workspace"):
         write_json(settings.data_path("layers") / name / "project.json", {"layers": name})
-    (settings.chats_dir / f"{9:032x}.json").write_bytes(b"\xff damaged")
+    # A damaged chat: its picture stays, although the Trash shows it as well
+    found["damaged"] = picture(settings, 7, trash)
+    (settings.chats_dir / f"{9:032x}.json").write_bytes(b'\xff damaged {"id": "%s"' % found["damaged"].encode())
     return found
 
 
@@ -377,7 +379,7 @@ def test_a_backup_has_no_pictures_of_temporary_and_deleted_chats(settings, tmp_p
     measured = backup.measure(settings, tmp_path)["files"]
     count = backup.create(settings, tmp_path / "copy")
     copy, _ = backup.verify(tmp_path / "copy")
-    assert pictures(copy) == {shown["saved"], shown["both"], shown["marked"]} and count == measured
+    assert pictures(copy) == {shown["saved"], shown["both"], shown["marked"], shown["damaged"]} and count == measured
     assert not {p.stem for p in copy.data_path("chat_images").glob("cb-*.json")} - pictures(copy)
     assert {p.parent.name for p in copy.data_path("layers").glob("*/project.json")} == {"B-2", "workspace"}
 
@@ -394,7 +396,7 @@ def test_a_chat_deleted_during_the_copy_takes_its_picture_along(settings, tmp_pa
 
     monkeypatch.setattr(backup, "_copy_file", copy)
     backup.create(settings, tmp_path / "copy")
-    assert sent and pictures(backup.verify(tmp_path / "copy")[0]) == {shown["both"], shown["marked"]}
+    assert sent and pictures(backup.verify(tmp_path / "copy")[0]) == {shown["both"], shown["marked"], shown["damaged"]}
 
 
 @pytest.mark.parametrize("empty", [False, True])
@@ -411,7 +413,7 @@ def test_a_restore_keeps_what_the_trash_needs_and_drops_temporary_pictures(setti
     backup.apply_pending(settings)
     assert read_json(settings.data_path("restored"))["ok"] is True
     restored = set() if empty else {shown["saved"], shown["marked"]}
-    assert pictures(settings) == {shown["deleted"], shown["both"]} | restored
+    assert pictures(settings) == {shown["deleted"], shown["both"], shown["damaged"]} | restored
     assert read_json(settings.data_path("layers") / "B-1" / "project.json") == {"layers": "B-1"}
     kept, = backup.kept_folders(settings)
     old = load_settings(home=kept, layout=settings.layout)

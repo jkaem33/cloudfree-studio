@@ -125,13 +125,17 @@ def chat_image_ids(chat: Any) -> set[str]:
 
 
 def shown_images(folder: Path) -> set[str]:
-    """Ids of the images the chats in `folder` show. A damaged file shows none."""
+    """Ids of the images the chats in `folder` show. In a damaged file, every id in its text counts."""
     used: set[str] = set()
     for path in folder.glob("*.json"):
         try:
-            used |= chat_image_ids(read_json(path))
-        except (ValueError, RecursionError):
+            raw = path.read_bytes()
+        except FileNotFoundError:
             continue
+        try:
+            used |= chat_image_ids(json.loads(raw))
+        except (ValueError, RecursionError):
+            used.update(match.decode() for match in re.findall(rb"cb-[0-9a-f]{16}", raw))
     return used
 
 

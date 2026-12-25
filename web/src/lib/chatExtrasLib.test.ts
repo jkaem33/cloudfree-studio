@@ -102,8 +102,6 @@ describe('code', () => {
     // everything else stays as it is
     expect(own(previewDocument('<main><linkage></linkage><b>a < b</b></main>'))).toBe('<main><linkage></linkage><b>a < b</b></main>')
     expect(previewDocument('')).toContain('x-dns-prefetch-control')
-    expect(previewDocument('')).not.toContain('user-select')
-    expect(previewDocument('', false)).toContain('user-select:none!important')
   })
 })
 

@@ -112,7 +112,12 @@ def test_temporary_chat_leaves_no_trace_on_disk(client, settings):
     assert client.get("/api/chats/suche", params={"q": "Zitronenfalter"}).json().get("total", 0) == 0
     for path in settings.home.rglob("*"):
         if path.is_file():
-            assert b"Zitronenfalter" not in path.read_bytes(), path
+            try:
+                found = path.read_bytes()
+            except (FileNotFoundError, PermissionError):
+                assert path.suffix == ".tmp", path  # Studio is replacing a file: Windows locks it meanwhile
+                continue
+            assert b"Zitronenfalter" not in found, path
     assert client.delete(f"/api/chats/{cid}").status_code == 204
     assert client.get(f"/api/chats/{cid}").status_code == 404
     assert client.get("/api/chats/papierkorb").json()["chats"] == []

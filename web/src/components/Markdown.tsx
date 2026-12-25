@@ -60,32 +60,42 @@ export const isOutsideLink = (href?: string) => /^(https?:\/\/|mailto:|#)/i.test
  * The CSP does not cover connection hints: WebKit opened a connection for `<link rel="preconnect">`,
  * and a host name can carry text out. So elements that load, refer or open a frame by themselves
  * become unknown elements, and links are not looked up before a click.
- *
- * `mayCopy`: where copying is not allowed, nothing in the frame can be selected, because the page's
- * own script against copying does not run in here. The layer comes first, so no style of the answer undoes it.
  */
-export function previewDocument(code: string, mayCopy = true): string {
+export function previewDocument(code: string): string {
   const inert = code.replace(/<(?=\/?(?:link|meta|base|i?frame|frameset|object|embed|portal|fencedframe)(?![a-z0-9-]))(\/?)/gi, '<$1x-')
   const csp =
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'"
-  const lock = mayCopy ? '' : '@layer lock{*{-webkit-user-select:none!important;user-select:none!important}}'
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>${lock}html{font-family:-apple-system,system-ui,sans-serif;font-size:14px}body{margin:12px}</style>${inert}`
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>html{font-family:-apple-system,system-ui,sans-serif;font-size:14px}body{margin:12px}</style>${inert}`
 }
 
+/**
+ * Where copying is off, the frame is inert: the page's own script against copying does not run in there, and a
+ * style of the answer could make its text selectable again. An inert frame cannot scroll, so the box around it does.
+ */
 function HtmlPreview({ code }: { code: string }) {
   const t = useT()
   const mayCopy = useCopyAllowed()
-  const srcDoc = useMemo(() => previewDocument(code, mayCopy), [code, mayCopy])
+  const srcDoc = useMemo(() => previewDocument(code), [code])
+  const frame = (
+    <iframe
+      className="md-code__frame"
+      title={t('chat.md.previewFrame')}
+      sandbox=""
+      srcDoc={srcDoc}
+      referrerPolicy="no-referrer"
+      loading="lazy"
+      inert={!mayCopy}
+    />
+  )
   return (
     <div className="md-code__preview">
-      <iframe
-        className="md-code__frame"
-        title={t('chat.md.previewFrame')}
-        sandbox=""
-        srcDoc={srcDoc}
-        referrerPolicy="no-referrer"
-        loading="lazy"
-      />
+      {mayCopy ? (
+        frame
+      ) : (
+        <div className="md-code__still" role="group" aria-label={t('chat.md.previewFrame')} tabIndex={0}>
+          {frame}
+        </div>
+      )}
       <p className="md-code__seal">{t('chat.md.sealed')}</p>
     </div>
   )

@@ -6394,6 +6394,15 @@ textarea {
   border: 0;
   background: var(--bg);
 }
+/* Enterprise: the frame takes no input, so this box scrolls a taller frame */
+.md-code__still {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.md-code__still .md-code__frame {
+  height: 400%;
+}
 .md-code__seal {
   flex: none;
   padding: 6px 14px;

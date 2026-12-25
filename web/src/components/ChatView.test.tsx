@@ -642,6 +642,18 @@ describe('small things', () => {
     expect(JSON.parse(localStorage.getItem('studio.prompts')!)).toContain('One')
   })
 
+  it('takes no input in the HTML preview where copying is off', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', '```html\n<p style="user-select:text!important">secret</p>\n```')])
+    await open()
+    await click('Preview')
+    const frame = () => host.querySelector('iframe')!
+    expect(frame().hasAttribute('inert')).toBe(false)
+    act(() => setCopyOff(true))
+    expect(frame().hasAttribute('inert')).toBe(true)
+    // the frame cannot scroll then, so the box around it does, also by keyboard
+    expect(frame().parentElement!.tabIndex).toBe(0)
+  })
+
   it('offers no copying or printing in Enterprise, and copyText never claims a blocked copy', async () => {
     await open()
     expect(button('Copy answer')).toBeTruthy()
