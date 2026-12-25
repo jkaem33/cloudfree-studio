@@ -24,7 +24,7 @@ serde_json = "=1.0.157"
 sys-locale = "=0.3.2"
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.191"
+libc = "=0.2.192"
 
 [profile.release]
 codegen-units = 1
