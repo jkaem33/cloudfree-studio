@@ -49,6 +49,30 @@
         ],
         "createdAt": "2026-12-15T21:40:24.600Z",
         "reason": "Claude triage: gitignored build output; hashed name changes per build. Same divider false positive."
+      },
+      {
+        "rule": "design-system-font",
+        "value": "calibri",
+        "createdAt": "2026-12-25T13:19:32.893Z",
+        "reason": "Excel's default font in the sheet view: the document is shown as it is, not in Studio's own type"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "*",
+        "files": [
+          "web/src/lib/documentFrame.test.ts"
+        ],
+        "createdAt": "2026-12-25T13:49:12.233Z",
+        "reason": "Test data: fonts of made-up Word files, never shown in Studio's own interface"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "*",
+        "files": [
+          "web/src/lib/docx.test.ts"
+        ],
+        "createdAt": "2026-12-25T14:15:05.961Z",
+        "reason": "Test data: fonts of made-up Word files, never shown in Studio's own interface"
       }
     ]
   }

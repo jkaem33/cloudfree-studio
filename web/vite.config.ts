@@ -1,4 +1,5 @@
-import { defineConfig, type ProxyOptions } from 'vite'
+import { readFileSync, readdirSync } from 'node:fs'
+import { defineConfig, type Plugin, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 
 const backend = 'http://127.0.0.1:8790'
@@ -16,8 +17,34 @@ const proxy: ProxyOptions = {
   },
 }
 
+/**
+ * What pdf.js loads while it draws a PDF: character maps, the standard fonts and the image decoders without
+ * WebAssembly (the CSP allows none). They become files of the interface, each with its license beside it.
+ * The version is part of the path, because everything under assets/ is cached for good. In the dev server
+ * they come from node_modules (src/lib/pdf.ts).
+ */
+const pdfFiles: Plugin = {
+  name: 'studio-pdf-files',
+  apply: 'build',
+  generateBundle() {
+    const root = new URL('./node_modules/pdfjs-dist/', import.meta.url)
+    const { version } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as { version: string }
+    const add = (file: string) =>
+      this.emitFile({ type: 'asset', fileName: `assets/pdfjs-${version}/${file}`, source: readFileSync(new URL(file, root)) })
+    add('LICENSE')
+    const wanted: Record<string, RegExp> = {
+      cmaps: /./,
+      // not Liberation Sans (GPL-2.0): it stands in for Arial, for which every system has a font of its own
+      standard_fonts: /^(?!.*Liberation)/i,
+      wasm: /^LICENSE_(PDFJS_)?(JBIG2|OPENJPEG)$|^(jbig2|openjpeg)_nowasm_fallback\.js$/,
+    }
+    for (const [folder, files] of Object.entries(wanted))
+      for (const name of readdirSync(new URL(folder, root))) if (files.test(name)) add(`${folder}/${name}`)
+  },
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), pdfFiles],
   server: {
     port: 5173,
     proxy: {

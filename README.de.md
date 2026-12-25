@@ -40,7 +40,7 @@ Die Dokumentation im Ordner `docs/` ist auf Englisch; die Oberfläche von Studio
 
 Cloudfree Studio führt KI-Modelle auf dem Computer aus, vor dem du sitzt. Deine Chats, Dokumente und Bilder bleiben dort.
 
-- **Chat** mit einem lokalen Sprachmodell. Du kannst Dokumente (PDF, Word, Excel, Text) und Bilder anhängen, Antworten mit Quellen aus deinen eigenen Ordnern bekommen, zu früheren Antworten zurückkehren und nach Word, Excel, Markdown oder HTML exportieren.
+- **Chat** mit einem lokalen Sprachmodell. Du kannst Dokumente (PDF, Word, Excel, Text) und Bilder anhängen, die Dokumente so, wie sie aussehen, neben dem Chat ansehen, Antworten mit Quellen aus deinen eigenen Ordnern bekommen, zu früheren Antworten zurückkehren und nach Word, Excel, Markdown oder HTML exportieren.
 - **Bilder:** aus einem Prompt oder einem eigenen Foto in einem Schritt. Dazu Varianten, Retusche, Vergrößern, Storyboards, Projekte und eine Nachtschicht, die eine Liste von Ideen abarbeitet, solange der Computer am Strom hängt.
 - **Arbeitsbereich:** Texte und Code vergleichen, Text in Bildern und Scans erkennen, mehrere Schritte nacheinander oder nach Zeitplan ausführen, Bildebenen kombinieren, Clips auf einer Zeitleiste schneiden, Aufnahmen in Text umwandeln, Texte vorlesen lassen, Melodien schreiben.
 - **Videos:** kurze Videos, Bilder oder Clips nach einer Vorlage verändern. Videos brauchen einen Mac oder einen x64-PC und sind auf einem echten PC noch nicht getestet.

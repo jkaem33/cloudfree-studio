@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import platform as _platform
+import re
 import secrets
 import sys
 import time
@@ -46,14 +47,16 @@ from .dictation import (
     whisper_folder,
 )
 from .chat_context import PROFILES, ChatContext, ContextError
-from .chats import ChatStore, chat_image_ids, last_message_id
+from .chats import ChatStore, chat_file_ids, last_message_id, shown_files
 from .chat_search import QUERY_MAX, ChatSearch, asks_back
 from .documents import (
     EXTRACT_TIMEOUT,
     MAX_DOCS_PER_MESSAGE,
     MAX_UPLOAD_BYTES,
+    ORPHAN_AGE,
     DocumentError,
     DocumentStore,
+    clean_name,
     extract_isolated,
     find_in_chat,
     public as public_document,
@@ -114,7 +117,7 @@ from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware, api_error_payload, 
 from . import memory_usage
 from . import backup, backup_api
 from .backup_api import BackupService
-from .storage import read_json, set_aside_view
+from .storage import set_aside_view
 from .timing import Timing
 from .templates import (
     MAX_PHOTO_BYTES,
@@ -167,6 +170,12 @@ log = logging.getLogger("studio.app")
 
 # Documents in the chat: the upload may be larger than normal requests
 DOC_UPLOAD_PATH = "/api/dokumente"
+# Media types of documents, uploaded or made from a chat; every other kind is only a download
+DOC_TYPES = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
 # Compare two documents: below the 2,000,000 at which office_text stops reading, so a cut always shows
 COMPARE_MAX_CHARS = 1_900_000
 if not any(prefix == DOC_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
@@ -494,9 +503,11 @@ class Studio:
         self.images = ImageStore(settings.images_dir, settings.images_trash_dir, settings.previews_dir)
         self.chats = ChatStore(settings.chats_dir, settings.chats_trash_dir, settings.broken_dir)
         self.search = ChatSearch(self.chats)
-        # Documents in the chat: uploaded but not sent yet (text only)
+        # Documents in the chat: uploaded but not sent yet, and the original files
         self.documents = DocumentStore(settings.data_path("documents"))
         self.prune_documents()
+        # Those of temporary chats too, if the last run crashed
+        self.prune_originals(min_age=0)
         # Answers a crash interrupted: "Interrupted" with "Regenerate"
         try:
             self.chats.recover_interrupted()
@@ -677,7 +688,7 @@ class Studio:
         # Chat images: those of temporary chats of the last run, never sent ones after 24 h, sent ones
         # without a chat (not in the trash either)
         try:
-            self.chat_images.drop_temporary(self.chat_image_ids_in_use())
+            self.chat_images.drop_temporary(self.file_ids_in_use())
         except OSError:
             log.exception("Images of temporary chats could not be deleted")
         self.prune_chat_images()
@@ -760,9 +771,20 @@ class Studio:
 
         Those of a message that is still being written stay."""
         try:
-            return self.documents.prune(now=now, keep=workspace_state.drafted_ids(self.settings, "documents"))
+            removed = self.documents.prune(now=now, keep=workspace_state.drafted_ids(self.settings, "documents"))
         except OSError:
             log.exception("Old document uploads could not be cleaned up")
+            return 0
+        if removed:
+            self.prune_originals(now, min_age=0)
+        return removed
+
+    def prune_originals(self, now: float | None = None, min_age: float = ORPHAN_AGE) -> int:
+        """Remove the files of documents that are neither staged nor shown by a chat (at start and hourly)."""
+        try:
+            return self.documents.prune_originals(self.file_ids_in_use, now=now, min_age=min_age)
+        except OSError:
+            log.exception("Original documents could not be cleaned up")
             return 0
 
     def prune_chat_images(self, now: float | None = None) -> int:
@@ -770,7 +792,7 @@ class Studio:
         soon as no chat shows them anymore, neither a chat nor one in the chat trash."""
         try:
             removed = self.chat_images.prune(now=now, keep=workspace_state.drafted_ids(self.settings, "images"))
-            removed += self.chat_images.prune_orphans(self.chat_image_ids_in_use(), now=now)
+            removed += self.chat_images.prune_orphans(self.file_ids_in_use(), now=now)
             return removed
         except OSError:
             log.exception("Old chat images could not be cleaned up")
@@ -781,24 +803,31 @@ class Studio:
         # Not a single picture: more likely the folder is out of reach than empty
         return layers.prune(self.settings, known.__contains__) if known else 0
 
-    def chat_image_ids_in_use(self) -> set[str]:
-        """Ids of all chat images a chat shows (temporary chats and chats in the trash included)."""
+    def file_ids_in_use(self) -> set[str]:
+        """Ids of all chat images and documents a chat shows (temporary chats and chats in the trash included).
+
+        OSError if a folder or a chat cannot be read: then nothing may be removed."""
         used: set[str] = set()
         for chat in list(self.chats.temp.values()):
-            used |= chat_image_ids(chat)
-        for folder in (self.settings.chats_dir, self.settings.chats_trash_dir):
-            try:
-                files = list(folder.glob("*.json"))
-            except OSError:
-                continue
-            for path in files:
-                used |= chat_image_ids(read_json(path))
+            used |= chat_file_ids(chat)
+        # The trash twice: a chat can move in either direction meanwhile
+        for folder in (self.settings.chats_trash_dir, self.settings.chats_dir, self.settings.chats_trash_dir):
+            used |= shown_files(folder)
         return used
 
-    async def forget_chat_images(self, ids: set[str]) -> None:
-        """A chat is gone for good: its images too, unless another chat (a branch) shows them."""
+    async def forget_files(self, ids: set[str]) -> None:
+        """A chat is gone for good: its images and original documents too, unless another chat (a branch)
+        shows them. What cannot be removed now goes with the hourly clean-up or at the next start."""
+        def forget() -> None:
+            unused = ids - self.file_ids_in_use()
+            self.chat_images.forget(unused)
+            self.documents.forget(unused)
+
         if ids:
-            await asyncio.to_thread(lambda: self.chat_images.forget(ids - self.chat_image_ids_in_use()))
+            try:
+                await asyncio.to_thread(forget)
+            except OSError:
+                log.exception("Images and documents of a deleted chat could not be removed")
 
     def vorlagen_keep(self) -> set[str]:
         """Reference images that jobs or characters still need (compute on the event loop)."""
@@ -825,6 +854,7 @@ class Studio:
         while True:
             await asyncio.sleep(DOC_PRUNE_SECONDS)
             await asyncio.to_thread(self.prune_documents)
+            await asyncio.to_thread(self.prune_originals)
             await asyncio.to_thread(self.prune_chat_images)
             await self.prune_vorlagen_async()
             await self.expire_trash_async()
@@ -1597,13 +1627,10 @@ class Studio:
         self.keep_awake.stop_all()
         if hasattr(self, "voices"):
             self.voices.clear()
-        # Temporary chats end with Studio, and their images with them (after a crash: at the next start)
-        images = set().union(*map(chat_image_ids, self.chats.temp.values()))
+        # Temporary chats end with Studio, and their files with them (after a crash: at the next start)
+        files = set().union(*map(chat_file_ids, self.chats.temp.values()))
         self.chats.temp.clear()
-        try:
-            await self.forget_chat_images(images)
-        except OSError:
-            log.exception("Images of temporary chats could not be deleted")
+        await self.forget_files(files)
         detach(self.errors)
 
     # ---- Diagnostics ----------------------------------------------------------------
@@ -2053,7 +2080,7 @@ def create_app(
             # `replaced` only waits on disk for the new answer (ChatStore.put_back)
             **{k: v for k, v in chat.items() if k != "replaced"},
             # Documents without their text (that comes via /api/chats/{id}/dokumente/{doc})
-            "messages": [public_message(m) for m in messages],
+            "messages": [public_message(m, studio.documents.has_original) for m in messages],
             "pinned": bool(chat.get("pinned")),
             "generating": generating,
             "summarizing": studio.assistant.is_summarizing(chat["id"]),
@@ -2101,8 +2128,8 @@ def create_app(
     @app.delete("/api/chats/papierkorb")
     async def empty_chat_trash():
         """Delete all of them for good."""
-        count, images = await asyncio.to_thread(studio.chats.trash_purge)
-        await studio.forget_chat_images(images)
+        count, files = await asyncio.to_thread(studio.chats.trash_purge)
+        await studio.forget_files(files)
         return {"deleted": count}
 
     @app.get("/api/chats/papierkorb/{key}")
@@ -2112,7 +2139,7 @@ def create_app(
         if chat is None:
             raise HTTPException(404, msg("app.chat_trash_missing"))
         return {"key": key, "title": chat.get("title"), "deleted_at": chat.get("deleted_at"),
-                "messages": [public_message(m) for m in chat.get("messages") or []]}
+                "messages": [public_message(m, studio.documents.has_original) for m in chat.get("messages") or []]}
 
     @app.post("/api/chats/papierkorb/{key}/wiederherstellen")
     async def restore_deleted_chat(key: str):
@@ -2126,10 +2153,10 @@ def create_app(
 
     @app.delete("/api/chats/papierkorb/{key}", status_code=204)
     async def purge_deleted_chat(key: str):
-        count, images = studio.chats.trash_purge(key)
+        count, files = studio.chats.trash_purge(key)
         if not count:
             raise HTTPException(404, msg("app.chat_trash_missing"))
-        await studio.forget_chat_images(images)
+        await studio.forget_files(files)
         return Response(status_code=204)
 
     @app.post("/api/chats/{chat_id}/behalten")
@@ -2138,7 +2165,7 @@ def create_app(
         chat = studio.chats.keep(chat_id)
         if chat is None:
             raise HTTPException(409, msg("app.chat_not_temporary"))
-        await asyncio.to_thread(studio.chat_images.keep, chat_image_ids(chat))
+        await asyncio.to_thread(studio.chat_images.keep, chat_file_ids(chat))
         studio.publish_chat(chat_id)
         return chat_view(chat)
 
@@ -2197,24 +2224,47 @@ def create_app(
             "Cache-Control": "no-store",
         }
 
-    @app.get("/api/chats/{chat_id}/office/{fmt}")
-    def office_chat(chat_id: str, fmt: Literal["docx", "xlsx"], lang: Literal["en", "de"] | None = None):
-        """The chat as a Word or Excel file: the same content as the HTML export (office_export.py)."""
+    def office_response(chat_id: str, message_id: str | None, fmt: str, lang: str | None) -> Response:
+        """The chat as a Word or Excel file with the content of the HTML export, or only what one answer says."""
         from . import office_export
 
         chat = studio.chats.get(chat_id)
         if chat is None:
             raise HTTPException(404, msg("app.chat_not_found"))
         now = datetime.now()
-        page = chat_html(
-            chat, lang=lang or i18n.current_lang(), version=studio.version,
-            persona=chat_persona(chat), chat_image=office_export.name_only, gallery_image=office_export.name_only, now=now,
-        )
-        kind = "wordprocessingml.document" if fmt == "docx" else "spreadsheetml.sheet"
-        return Response(
-            office_export.export(page, fmt), media_type=office_export.MIME + kind,
-            headers=download_headers(html_file_names(str(chat.get("title") or ""), now, fmt)),
-        )
+        if message_id is not None:
+            answer = next((m for m in chat["messages"] if m.get("id") == message_id), None)
+            if answer is None or answer["role"] != "assistant" or answer.get("partial"):
+                raise HTTPException(404, msg("app.answer_missing"))
+            with i18n.use_lang(lang or i18n.current_lang()):  # numbers of a chart
+                title, data = office_export.answer(answer.get("content") or "", str(chat.get("title") or ""), fmt)
+        else:
+            title = str(chat.get("title") or "")
+            data = office_export.export(chat_html(
+                chat, lang=lang or i18n.current_lang(), version=studio.version, persona=chat_persona(chat),
+                chat_image=office_export.name_only, gallery_image=office_export.name_only, now=now,
+            ), fmt)
+        return Response(data, media_type=DOC_TYPES[fmt], headers=download_headers(html_file_names(title, now, fmt)))
+
+    async def sheets_view(data: bytes) -> dict[str, Any]:
+        from .office_view import sheets_isolated
+
+        return await sheets_isolated(data)
+
+    @app.get("/api/chats/{chat_id}/office/{fmt}")
+    def office_chat(chat_id: str, fmt: Literal["docx", "xlsx"], lang: Literal["en", "de"] | None = None):
+        return office_response(chat_id, None, fmt, lang)
+
+    @app.get("/api/chats/{chat_id}/messages/{message_id}/office/{fmt}")
+    def office_answer(chat_id: str, message_id: str, fmt: Literal["docx", "xlsx"], lang: Literal["en", "de"] | None = None):
+        return office_response(chat_id, message_id, fmt, lang)
+
+    @app.get("/api/chats/{chat_id}/office/xlsx/tabellen")
+    @app.get("/api/chats/{chat_id}/messages/{message_id}/office/xlsx/tabellen")
+    async def office_sheets(chat_id: str, message_id: str | None = None, lang: Literal["en", "de"] | None = None):
+        """The sheets of the Excel file these routes make, for the view in the page (office_view.py)."""
+        made = await asyncio.to_thread(office_response, chat_id, message_id, "xlsx", lang)
+        return await sheets_view(bytes(made.body))
 
     @app.get("/api/chats/{chat_id}/export.html")
     async def export_chat_html(chat_id: str, lang: Literal["en", "de"] | None = None):
@@ -2280,10 +2330,10 @@ def create_app(
     @app.delete("/api/chats/{chat_id}", status_code=204)
     async def delete_chat(chat_id: str):
         studio.assistant.stop_chat(chat_id)
-        images = chat_image_ids(studio.chats.temp.get(chat_id))
+        files = chat_file_ids(studio.chats.temp.get(chat_id))
         if not studio.chats.delete(chat_id):
             raise HTTPException(404, msg("app.chat_not_found"))
-        await studio.forget_chat_images(images)
+        await studio.forget_files(files)
         studio.bus.publish("chat", {"id": chat_id, "deleted": True})
         return Response(status_code=204)
 
@@ -2340,14 +2390,14 @@ def create_app(
     # ---- Documents in the chat ---------------------------------------------------
     @app.post(DOC_UPLOAD_PATH, status_code=201)
     async def upload_document(request: Request, name: str = Query(min_length=1, max_length=255)):
-        """PDF, TXT or MD as raw body; Studio extracts the text and stores only that."""
-        studio.prune_documents()
+        """The file as raw body; Studio extracts the text and stores both."""
+        await asyncio.to_thread(studio.prune_documents)
         data = await request.body()
         # PDFs are read by an own process that is stopped after EXTRACT_TIMEOUT; storing
         # happens only afterwards, so a late result never lands in the documents folder.
         extracted = await extract_isolated(name, data, EXTRACT_TIMEOUT)
-        doc = await asyncio.to_thread(studio.documents.save, extracted)
-        return public_document(doc)
+        doc = await asyncio.to_thread(studio.documents.save, extracted, data)
+        return public_document(doc, studio.documents.has_original(doc["id"]))
 
     @app.post(DOC_UPLOAD_PATH + "/text")
     async def read_document(request: Request, name: str = Query(min_length=1, max_length=255)):
@@ -2360,7 +2410,65 @@ def create_app(
         """Attached but not sent: remove again."""
         if not studio.documents.discard(doc_id):
             raise HTTPException(404, msg("app.document_missing"))
+        await studio.forget_files({doc_id})
         return Response(status_code=204)
+
+    def staged_document(doc_id: str) -> dict[str, Any]:
+        doc = studio.documents.get(doc_id)
+        if doc is None:
+            raise HTTPException(404, msg("app.document_missing"))
+        return doc
+
+    def chat_document(chat_id: str, doc_id: str) -> dict[str, Any]:
+        chat = studio.chats.get(chat_id)
+        if chat is None:
+            raise HTTPException(404, msg("app.chat_not_found"))
+        doc = find_in_chat(chat, doc_id)
+        if doc is None:
+            raise HTTPException(404, msg("app.chat_document_missing"))
+        return doc
+
+    def document_pages(doc: dict[str, Any]) -> dict[str, Any]:
+        return {**{k: v for k, v in doc.items() if k != "sha256"}, "original": studio.documents.has_original(doc["id"])}
+
+    def original_response(doc: dict[str, Any]) -> Response:
+        """The uploaded file. Always a download: the page itself decides how to show it."""
+        name = clean_name(str(doc.get("name") or ""))
+        return Response(
+            studio.documents.read_original(doc["id"]), media_type=DOC_TYPES.get(str(doc.get("kind")), "application/octet-stream"),
+            headers=download_headers((re.sub(r'[^ -~]|["\\%]', "_", name), name)),
+        )
+
+    async def document_sheets(doc: dict[str, Any]) -> dict[str, Any]:
+        if doc.get("kind") != "xlsx":
+            raise HTTPException(409, msg("docs.not_xlsx"))
+        return await sheets_view(await asyncio.to_thread(studio.documents.read_original, doc["id"]))
+
+    @app.get(DOC_UPLOAD_PATH + "/{doc_id}")
+    def get_document(doc_id: str):
+        """An attached document that is not sent yet, with the text of its pages."""
+        return document_pages(staged_document(doc_id))
+
+    @app.get(DOC_UPLOAD_PATH + "/{doc_id}/original")
+    def get_document_original(doc_id: str):
+        return original_response(staged_document(doc_id))
+
+    @app.get(DOC_UPLOAD_PATH + "/{doc_id}/tabellen")
+    async def get_document_sheets(doc_id: str):
+        return await document_sheets(staged_document(doc_id))
+
+    @app.get("/api/chats/{chat_id}/dokumente/{doc_id}")
+    async def get_chat_document(chat_id: str, doc_id: str):
+        """A sent document with the text of all taken-over pages (for the page view)."""
+        return document_pages(chat_document(chat_id, doc_id))
+
+    @app.get("/api/chats/{chat_id}/dokumente/{doc_id}/original")
+    def get_chat_document_original(chat_id: str, doc_id: str):
+        return original_response(chat_document(chat_id, doc_id))
+
+    @app.get("/api/chats/{chat_id}/dokumente/{doc_id}/tabellen")
+    async def get_chat_document_sheets(chat_id: str, doc_id: str):
+        return await document_sheets(chat_document(chat_id, doc_id))
 
     # ---- Images in the chat ---------------------------------------------------------
     @app.post(CHAT_IMAGE_UPLOAD_PATH, status_code=201)
@@ -2438,17 +2546,6 @@ def create_app(
             raise HTTPException(503, msg("app.dictation_failed")) from exc
         text = clean_transcript(str(result.get("text") or ""))
         return {"text": text, "leer": not text, "sekunden": seconds, "dauer": result.get("seconds")}
-
-    @app.get("/api/chats/{chat_id}/dokumente/{doc_id}")
-    async def get_chat_document(chat_id: str, doc_id: str):
-        """A sent document with the text of all taken-over pages (for the page view)."""
-        chat = studio.chats.get(chat_id)
-        if chat is None:
-            raise HTTPException(404, msg("app.chat_not_found"))
-        doc = find_in_chat(chat, doc_id)
-        if doc is None:
-            raise HTTPException(404, msg("app.chat_document_missing"))
-        return {k: v for k, v in doc.items() if k != "sha256"}
 
     @app.post("/api/chats/{chat_id}/regenerate")
     async def regenerate(chat_id: str, body: RegenerateIn | None = None):

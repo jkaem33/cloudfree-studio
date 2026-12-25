@@ -411,7 +411,11 @@ export interface Skill {
 export interface ChatDocument {
   id: string
   name: string
-  kind: 'pdf' | 'txt' | 'md'
+  kind: 'pdf' | 'docx' | 'xlsx' | 'txt' | 'md'
+  /** The uploaded file is still there and can be shown as it is. Older documents have only their text. */
+  original?: boolean
+  /** A Word file too large to show: only its text was kept. */
+  text_only?: boolean
   size: number
   /** PDF: pages Qwen gets (from page 1); null for text files. */
   page_count: number | null
@@ -429,6 +433,57 @@ export interface ChatDocument {
 
 export interface ChatDocumentFull extends ChatDocument {
   pages: { n: number; text: string }[]
+}
+
+type SheetLine = { w: number; style: 'solid' | 'dashed' | 'dotted' | 'double'; color: string }
+
+/** Look of a cell; what is missing is Excel's default. */
+export interface SheetStyle {
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  color?: string
+  fill?: string
+  /** In points. */
+  size?: number
+  align?: 'left' | 'center' | 'right'
+  valign?: 'top' | 'middle' | 'bottom'
+  wrap?: boolean
+  indent?: number
+  border?: { t?: SheetLine; r?: SheetLine; b?: SheetLine; l?: SheetLine }
+}
+
+export interface SheetCell {
+  /** Visible column, from 0. */
+  c: number
+  text: string
+  /** Index into `styles`. */
+  s: number | null
+  /** Columns and rows a merged cell covers. */
+  cs?: number
+  rs?: number
+}
+
+export interface Sheet {
+  name: string
+  /** Widths in pixels. */
+  columns: number[]
+  /** `n` is the row number in Excel; empty rows are left out. */
+  rows: { n: number; height: number | null; cells: SheetCell[] }[]
+  truncated: boolean
+  gridlines: boolean
+  hidden_rows?: [number, number][]
+  hidden_columns?: number[]
+}
+
+/** An Excel file for the document panel. */
+export interface Sheets {
+  sheets: Sheet[]
+  styles: SheetStyle[]
+  truncated: boolean
+  /** What the file has and the panel does not show. */
+  omitted: ('charts' | 'images' | 'conditional')[]
 }
 
 /** One place in a chat where the search terms occur. Marks are [start, end) in `snippet`. */

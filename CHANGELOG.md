@@ -4,7 +4,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Added
+- **See documents as they are:** a click on an attached PDF, Word, Excel, text or Markdown file opens it in a panel beside the chat, with its pages, tables and pictures. A page number in an answer opens the PDF at that page. **Text for the model** still shows what the model got. Word files look close to Word, not identical. Charts, pictures and conditional formatting in Excel files are not shown, and the panel says so. An extremely large Word file is attached as text only.
+- **Created files too:** Word, Excel and HTML in the chat menu open in the same panel before you save them, and **Open as document** shows a single answer as a Word or Excel file, without names and dates.
+
 ### Changed
+- Studio now keeps the documents you attach as files with the chat, also in backups. Before, it kept only their text, so documents from earlier versions still open as text. Deleting the last chat that shows a document for good removes its file.
 - Updated packages: FastAPI 0.168.4, pypdf 7.4.2 (a lower memory limit for one kind of compressed data in PDFs), mlx-vlm 0.8.6, Shiki 4.8.1, Lucide 1.95.0, libc 0.2.192.
 
 ## [3.3.1] – 2026-12-25

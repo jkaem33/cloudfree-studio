@@ -2,10 +2,16 @@
 
 Flow: the interface uploads the file (`POST /api/dokumente?name=…`, raw body). Studio
 extracts the text right away (PDF via pypdf, page by page; DOCX/XLSX via office_text.py;
-TXT/MD as UTF-8 or Windows-1252) and stores only the text in `data/documents/<id>.json` (legacy:
-`daten/dokumente/`, 0600). The file itself is never stored. On sending, the text moves
-into the own message (`documents`) and the staged copy disappears. Staged documents that
+TXT/MD as UTF-8 or Windows-1252) and stores the text in `data/documents/<id>.json` (legacy:
+`daten/dokumente/`, 0600) and beside it the unchanged file as `<id>.original`. On sending, the
+text moves into the own message (`documents`) and `<id>.json` disappears; the original stays as
+long as a chat shows the document (also one in the chats' trash folder). Staged documents that
 were never sent are removed after `STAGING_MAX_AGE`.
+
+Of a Word file that is too much for the page (`office_text.fits_in_page`) only the text is kept (`text_only`).
+
+An original without its `<id>.json` was therefore sent, and it is no longer needed when no chat
+shows it: `forget` (a chat was deleted for good) and `prune_originals` (at start and hourly).
 
 Qwen sees each document before the question, PDFs with page markers ("=== Page 3 ===",
 German: "=== Seite 3 ===") and the request to cite pages as "(p. 3)" / "(S. 3)". The
@@ -35,10 +41,11 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Collection
+from typing import Any, Callable, Collection
 
 from . import i18n, platform_support
 from .i18n import msg
+from .office_text import fits_in_page
 from .storage import now_iso, write_json
 
 log = logging.getLogger("studio.documents")
@@ -98,6 +105,14 @@ i18n.register({
         "en": "An attached document is no longer there. Please attach it again.",
         "de": "Ein angehängtes Dokument ist nicht mehr da. Hänge es bitte neu an.",
     },
+    "docs.original_missing": {
+        "en": "The original file is not there (anymore). Cloudfree Studio only has its text.",
+        "de": "Die Originaldatei ist nicht (mehr) da. Cloudfree Studio hat nur ihren Text.",
+    },
+    "docs.not_xlsx": {
+        "en": "Only Excel files (.xlsx) can be shown as sheets.",
+        "de": "Nur Excel-Dateien (.xlsx) lassen sich als Tabellen zeigen.",
+    },
     "docs.too_many": {"en": "At most {max} documents per message.", "de": "Höchstens {max} Dokumente pro Nachricht."},
     "docs.too_long_together": {
         "en": "Together the documents are too long (≈ {need}k tokens, at most ≈ {max}k). Send them one by one.",
@@ -139,6 +154,9 @@ MAX_DOCS_PER_MESSAGE = 5
 # rough estimate for German text with the Qwen tokenizer (rather cautious)
 CHARS_PER_TOKEN = 3.2
 STAGING_MAX_AGE = 24 * 3600.0
+# The hourly clean-up leaves younger originals alone
+ORPHAN_AGE = 3600.0
+ORIGINAL = ".original"
 # extraction may take at most this long (broken or malicious PDFs)
 EXTRACT_TIMEOUT = 60.0
 # address space of the reader on Linux; a small file can unpack to many gigabytes of objects
@@ -341,6 +359,8 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
             chars_total=total_chars,
             truncated=len(text) < total_chars,
         )
+        if kind == "docx" and not fits_in_page(data):
+            doc["text_only"] = True
     doc["tokens"] = estimate_tokens(doc["chars"])
     return doc
 
@@ -453,11 +473,14 @@ def _child_main(argv: list[str]) -> int:
     return 0
 
 
-def public(doc: dict[str, Any]) -> dict[str, Any]:
-    """For the interface: everything except the page texts, plus a short beginning."""
+def public(doc: dict[str, Any], original: bool = False) -> dict[str, Any]:
+    """For the interface: everything except the page texts, plus a short beginning.
+
+    `original`: the file itself is there (`DocumentStore.has_original`)."""
     out = {k: v for k, v in doc.items() if k not in ("pages", "sha256")}
     first = next((p.get("text") or "" for p in doc.get("pages") or [] if p.get("text")), "")
     out["preview"] = " ".join(first.split())[:200]
+    out["original"] = original
     return out
 
 
@@ -511,26 +534,42 @@ def prompt_chars(docs: list[dict[str, Any]]) -> int:
 
 
 class DocumentStore:
-    """Staging area for uploaded documents not sent yet (text only)."""
+    """Uploaded documents not sent yet (text), and the original files of these and of sent ones."""
 
     def __init__(self, directory: Path) -> None:
         self.dir = directory
 
-    def _path(self, doc_id: str) -> Path | None:
+    def _path(self, doc_id: str, suffix: str = ".json") -> Path | None:
         if not ID_RE.match(doc_id or ""):
             return None
-        return self.dir / f"{doc_id}.json"
+        return self.dir / f"{doc_id}{suffix}"
 
     def add(self, name: str, data: bytes) -> dict[str, Any]:
-        return self.save(extract(name, data))
+        return self.save(extract(name, data), data)
 
-    def save(self, extracted: dict[str, Any]) -> dict[str, Any]:
-        """Store an extracted document (0600) and return it with its id."""
+    def save(self, extracted: dict[str, Any], data: bytes | None = None) -> dict[str, Any]:
+        """Store an extracted document and its file `data` (both 0600), return it with its id. Of a
+        `text_only` document the file is not kept.
+
+        The file comes last: an original without `<id>.json` always means "sent". Nobody knows the
+        id before both are complete."""
         doc = {"id": secrets.token_hex(8), "created_at": now_iso(), **extracted}
         self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self._path(doc["id"])
         assert path is not None
         write_json(path, doc, mode=0o600)
+        if data is not None and not doc.get("text_only"):
+            original = path.with_suffix(ORIGINAL)
+            try:
+                fd = os.open(original, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+            except BaseException:  # full disk: neither of them stays
+                original.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
+                raise
         return doc
 
     def get(self, doc_id: str) -> dict[str, Any] | None:
@@ -569,7 +608,50 @@ class DocumentStore:
             )
         return out
 
+    def has_original(self, doc_id: Any) -> bool:
+        path = self._path(str(doc_id or ""), ORIGINAL)
+        return path is not None and path.is_file()
+
+    def read_original(self, doc_id: str) -> bytes:
+        """The uploaded file, unchanged. 404 for documents from before Studio kept it."""
+        path = self._path(doc_id, ORIGINAL)
+        try:
+            if path is not None:
+                return path.read_bytes()
+        except FileNotFoundError:
+            pass
+        raise _error(404, "docs.original_missing")
+
+    def sent(self, now: float | None = None, min_age: float = 0.0) -> set[str]:
+        """Ids of the originals (at least `min_age` old) whose document is not staged any more."""
+        now = time.time() if now is None else now
+        ids = set()
+        for path in self.dir.glob(f"*{ORIGINAL}"):
+            try:
+                if ID_RE.match(path.stem) and not path.with_suffix(".json").exists() and now - path.stat().st_mtime >= min_age:
+                    ids.add(path.stem)
+            except OSError:
+                continue
+        return ids
+
+    def forget(self, ids: Collection[str]) -> int:
+        """Remove the originals no chat shows. Those of staged documents stay."""
+        removed = 0
+        for doc_id in ids:
+            path = self._path(doc_id, ORIGINAL)
+            if path is not None and path.is_file() and not path.with_suffix(".json").exists():
+                path.unlink(missing_ok=True)
+                removed += 1
+        return removed
+
+    def prune_originals(self, in_use: Callable[[], set[str]], now: float | None = None, min_age: float = ORPHAN_AGE) -> int:
+        """Remove originals of sent documents that no chat shows any more. `in_use` reads the chats, after
+        this looked for the originals: a document sent in between is staged for the one or shown for the other."""
+        ids = self.sent(now, min_age)
+        return self.forget(ids - in_use()) if ids else 0
+
     def discard(self, doc_id: str) -> bool:
+        """Sent, or taken off the message: not staged any more. The original stays (`forget`)."""
         path = self._path(doc_id)
         if path is None:
             return False
@@ -580,7 +662,7 @@ class DocumentStore:
             return False
 
     def prune(self, max_age: float = STAGING_MAX_AGE, now: float | None = None, keep: Collection[str] = ()) -> int:
-        """Remove staged documents never sent after a while, except `keep` (text only; the original stays with the person)."""
+        """Remove staged documents never sent after a while, except `keep`. Their originals: `prune_originals`."""
         now = time.time() if now is None else now
         removed = 0
         if not self.dir.is_dir():
@@ -605,11 +687,11 @@ def find_in_chat(chat: dict[str, Any], doc_id: str) -> dict[str, Any] | None:
     return None
 
 
-def public_message(message: dict[str, Any]) -> dict[str, Any]:
+def public_message(message: dict[str, Any], has_original: Callable[[Any], bool]) -> dict[str, Any]:
     docs = message.get("documents")
     if not docs:
         return message
-    return {**message, "documents": [public(d) for d in docs if isinstance(d, dict)]}
+    return {**message, "documents": [public(d, has_original(d.get("id"))) for d in docs if isinstance(d, dict)]}
 
 
 if __name__ == "__main__":

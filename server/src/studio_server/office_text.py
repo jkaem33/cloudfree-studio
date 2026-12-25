@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import posixpath
 import re
+import struct
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -29,6 +30,10 @@ MAX_TOTAL_BYTES = 120 * 1024 * 1024
 MAX_CHARS = 2_000_000
 # elements inside each other: Word needs a few dozen, and every open paragraph costs memory
 MAX_DEPTH = 1_000
+# a Word file the page unpacks to show it: all parts together, pictures included, and the "<" in them.
+# Measured in Chromium: 119 MB take 1 GB of memory there, a million empty paragraphs 1.6 GB
+MAX_SHOWN_BYTES = 120 * 1024 * 1024
+MAX_SHOWN_TAGS = 1_000_000
 MAX_CELL_CHARS = 32_767  # Excel's own limit
 # built-in Excel number formats that show a date or a time, and the one for a duration ([h]:mm:ss)
 DATE_FORMATS = {*range(14, 23), *range(27, 37), 45, 47, *range(50, 59)}
@@ -126,6 +131,38 @@ class Archive:
         if part not in self.names:
             raise OfficeError("no document part")
         return part
+
+
+def fits_in_page(data: bytes) -> bool:
+    """Whether the page can take a Word file: it unpacks all of it with JSZip and has no limits of its own.
+
+    Counts what really comes out, in the parts JSZip sees; `zipfile` can be led to another list of them. What is
+    unusual (ZIP64, data before or behind the parts, unknown compression, damage) does not fit."""
+    size = tags = 0
+    end = data.rfind(b"PK\5\6")
+    try:
+        *numbers, length, at = struct.unpack_from("<4H2L", data, end + 4)
+        if end < 0 or 0xFFFF in numbers or at + length != end:
+            return False
+        while data[at:at + 4] == b"PK\1\2":
+            method, packed, claimed, *lengths, offset = struct.unpack_from("<10xH8x2L3H8xL", data, at)
+            if 0xFFFFFFFF in (packed, claimed, offset) or method not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                return False
+            at += 46 + sum(lengths)
+            start = offset + 30 + sum(struct.unpack_from("<2H", data, offset + 26))
+            inflate = zlib.decompressobj(-zlib.MAX_WBITS)
+            for i in range(start, start + packed, 65_536):
+                chunk = data[i:min(i + 65_536, start + packed)]
+                while chunk and not inflate.eof:
+                    out = chunk if method == zipfile.ZIP_STORED else inflate.decompress(chunk, 1024 * 1024)
+                    chunk = b"" if method == zipfile.ZIP_STORED else inflate.unconsumed_tail
+                    size += len(out)
+                    tags += out.count(b"<")
+                    if size > MAX_SHOWN_BYTES or tags > MAX_SHOWN_TAGS:
+                        return False
+    except (struct.error, zlib.error):
+        return False
+    return True
 
 
 class _Lines:
@@ -243,7 +280,8 @@ def docx_text(data: bytes) -> str:
     return "\n".join(out.lines)
 
 
-def _shared_strings(archive: Archive, part: str) -> list[str]:
+def _shared_strings(archive: Archive, part: str, lines: bool = False) -> list[str]:
+    """`lines`: keep the line breaks and spaces inside a cell (office_view.py)."""
     strings: list[str] = []
     parts: list[str] = []
     in_text = phonetic = False
@@ -261,7 +299,8 @@ def _shared_strings(archive: Archive, part: str) -> list[str]:
         nonlocal in_text, phonetic
         if tag == "si":
             # one line, as in a row; done once here, because any number of cells may show it
-            strings.append(" ".join("".join(parts)[:MAX_CELL_CHARS].split()))
+            text = "".join(parts)[:MAX_CELL_CHARS]
+            strings.append(text if lines else " ".join(text.split()))
         elif tag == "rPh":
             phonetic = False
         elif tag == "t":
@@ -273,7 +312,8 @@ def _shared_strings(archive: Archive, part: str) -> list[str]:
 
 def _time_kind(code: str) -> str:
     """"duration", "date" (or a time of day) or "" for a custom number format."""
-    code = re.sub(r'"[^"]*"|\\.', "", code)  # without "quoted text" and \escaped characters
+    # without "quoted text", \escaped characters, _x (as wide as x) and *x (filled with x)
+    code = re.sub(r'"[^"]*"|[\\_*].', "", code)
     if re.search(r"\[(h+|m+|s+)\]", code, re.I):  # [h]:mm goes on after 24 hours
         return "duration"
     code = re.sub(r"\[[^\]]*\]", "", code)  # without [colour] and [$-407]

@@ -112,8 +112,8 @@ def has_foreign_text(chat: dict[str, Any]) -> bool:
     return any(m.get("documents") or m.get("wissen") or m.get("images") for m in messages if isinstance(m, dict))
 
 
-def chat_image_ids(chat: Any) -> set[str]:
-    """Ids of the images a chat shows. Messages of a running "Edit" or "Regenerate" wait in
+def chat_file_ids(chat: Any) -> set[str]:
+    """Ids of the images ("cb-…") and documents a chat shows. Messages of a running "Edit" or "Regenerate" wait in
     `replaced` and may come back, so theirs count too."""
     used: set[str] = set()
     for part in (chat, chat.get("replaced")) if isinstance(chat, dict) else ():
@@ -121,21 +121,31 @@ def chat_image_ids(chat: Any) -> set[str]:
         for message in messages if isinstance(messages, list) else []:
             if isinstance(message, dict):
                 used.update(message_image_ids(message))
+                docs = message.get("documents")
+                used.update(str(d.get("id")) for d in (docs if isinstance(docs, list) else []) if isinstance(d, dict))
     return used
 
 
-def shown_images(folder: Path) -> set[str]:
-    """Ids of the images the chats in `folder` show. In a damaged file, every id in its text counts."""
+def file_ids_in(raw: bytes) -> set[str]:
+    """`chat_file_ids` of a chat file. In a damaged one, every id in its text counts."""
+    try:
+        chat = json.loads(raw)
+    except (ValueError, RecursionError):
+        chat = None
+    if _valid_chat(chat):
+        return chat_file_ids(chat)
+    return {match.decode() for match in re.findall(rb"(?:cb-)?[0-9a-f]{16}", raw)}
+
+
+def shown_files(folder: Path) -> set[str]:
+    """Ids of the images and documents the chats in `folder` show. OSError if the folder or a chat cannot be
+    read: nobody may take that for "not shown"."""
     used: set[str] = set()
-    for path in folder.glob("*.json"):
+    for path in [p for p in folder.iterdir() if p.suffix == ".json"]:  # glob would hide the error
         try:
-            raw = path.read_bytes()
+            used |= file_ids_in(path.read_bytes())
         except FileNotFoundError:
             continue
-        try:
-            used |= chat_image_ids(json.loads(raw))
-        except (ValueError, RecursionError):
-            used.update(match.decode() for match in re.findall(rb"cb-[0-9a-f]{16}", raw))
     return used
 
 
@@ -731,21 +741,23 @@ class ChatStore:
         return chat
 
     def trash_purge(self, key: str | None = None) -> tuple[int, set[str]]:
-        """Delete for good: one chat, or all of them. Returns how many, and the ids of their images."""
+        """Delete for good: one chat, or all of them. Returns how many, and the ids of their images and documents."""
         if key is None:
             paths = [p for p in self.trash.glob("*.json") if TRASH_KEY_RE.match(p.stem)]
         else:
             one = self._trash_path(key)
             paths = [one] if one is not None else []
-        count, images = 0, set()
+        count, files = 0, set()
         for path in paths:
-            chat = self._trash_read(path)
+            try:
+                files |= file_ids_in(path.read_bytes())
+            except OSError:  # it goes all the same; its files wait for the hourly clean-up
+                log.exception("Chat %s: could not read which files it shows", path.name)
             path.unlink(missing_ok=True)
             count += 1
-            images |= chat_image_ids(chat)
         for chat_id in {path.stem.partition("-")[0] for path in paths}:
             self._drop_broken_copies(chat_id)
-        return count, images
+        return count, files
 
     def _drop_broken_copies(self, chat_id: str) -> None:
         """The copies of a damaged file go with the chat, unless another file of it is left."""

@@ -24,10 +24,10 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 - **Another answer:** **Regenerate** below the last answer writes a new one. Up to ten earlier answers stay under **Previous answers**; **Use this answer** brings one back, but not while the current answer shows images.
 - **Change a question:** the pencil on your message. Everything after it is replaced. If the new answer breaks off, the old messages come back, and your changed question with the start of its answer waits above them to be used or discarded. A change you have started stays open when you look at another chat. To keep the old version, use **Branch from here** first: it copies the chat up to that message into a new one.
 - **Long chats:** the meter in the header shows how full the context is, for example "12k of 64k". Click it for speed and time. From 75 % on, Studio suggests **Summarize and continue in a new chat**. A full chat takes no more messages.
-- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. **Deleted chats** at the end of the list shows what you deleted: read it, restore it, or delete it for good together with its images.
-- **Save and print:** ⋯ in the header offers Markdown, HTML, Word (.docx), Excel (.xlsx), copy, and print or PDF. The HTML file is one page without scripts.
-- **Temporary chat:** the dashed bubble at the top of a new chat starts one that is never written to the disk. It is gone, with the pictures you attached, when you delete it or quit Studio; **Keep this chat** saves it after all. It does not look into earlier chats by itself.
-- **Edit an answer as a document:** the pencil on the page under an answer opens it as text. Mark a passage and say what should change, and the chat model rewrites only that passage. You see the difference first and decide. The version before stays under the question.
+- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. **Deleted chats** at the end of the list shows what you deleted: read it, restore it, or delete it for good together with its images and documents.
+- **Save and print:** ⋯ in the header offers Markdown, Word (.docx), Excel (.xlsx), HTML, copy, and print or PDF. Word, Excel and HTML open beside the chat first; the arrow at the top saves the file. The page symbol **Open as document** under an answer does the same with this one answer, as Word or Excel. That file holds only the answer itself, without names and dates; it is named after the heading the answer starts with, or else after the chat. In Excel, a table starts in the first column. The HTML file is one page without scripts.
+- **Temporary chat:** the dashed bubble at the top of a new chat starts one that is never written to the disk; only pictures and documents you attach are there meanwhile. All of it is gone when you delete the chat or quit Studio; **Keep this chat** saves it after all. It does not look into earlier chats by itself.
+- **Edit an answer as a document:** the page with a pencil under an answer opens it as text. Mark a passage and say what should change, and the chat model rewrites only that passage. You see the difference first and decide. The version before stays under the question.
 - **Charts and diagrams:** ask for a chart, or let the model decide. Studio draws bars, lines, areas and pies from the numbers of the answer, and flowcharts and sequences from Mermaid code. **Table** and **Code** show what is behind it. Check the numbers: they come from the model. Exports contain the table instead of the picture; other Mermaid diagrams stay code.
 - **Prompt library:** save a message you use often and insert it later.
 - **Titles:** with the helper model, Studio writes a short title after the first answer. It never replaces a title you chose.
@@ -41,7 +41,11 @@ Attach files with **+** › **Attach document** or drag them onto the chat. Type
 | Documents | PDF, Word (.docx), Excel (.xlsx), TXT, Markdown | 25 MB per file, 5 per message; about 60,000 characters of each document are used, 90,000 per message |
 | Images | PNG, JPEG, WebP, HEIC, also pasted | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
 
-- Studio keeps only the text of a document, not the file. The model gives page numbers such as "(p. 3)"; click one to see the page. If a document was too long, a note on it says which part was used.
+- **See a document as it is:** click it, before or after sending. It opens beside the chat, or over it if the window is small. Drag the edge to change the width; Esc closes it. **Text for the model** shows what the model got from it.
+- The model gives page numbers such as "(p. 3)"; click one to see that page of the PDF. If a document was too long, a note on it says which part was used.
+- Word files look close to Word, but not identical: lines and pages can break elsewhere, and pictures in formats only Office knows (EMF, WMF, TIFF) or far too large are missing. Text boxes lose their background color. Excel files show values, formats, table styles and merged cells, but no charts, pictures or conditional formatting, and very large ones only in part. Very large pictures in a PDF (over 75 million pixels) are left out. The panel says when something is missing; download the file to see everything.
+- A Word file that unpacks to more than 120 MB, or is extremely long, is attached as text only. Studio does not keep the file then, so keep your own copy. A Word file with more than about 1,600 full pages is kept, but shows only its text.
+- Studio keeps the file with the chat and removes it once the last chat that shows it is deleted for good. Documents you attached before Studio kept files open only as text.
 - A scanned PDF has no text. Read it first with **Text from image or PDF** in the [workspace](#texts-and-code).
 - Images need a chat model that understands them; the Models page marks these. Studio stores a copy of 1024 pixels without location data.
 
@@ -411,7 +415,7 @@ Settings › **Backup**. You can keep working meanwhile.
 
 **In the backup:** chats, documents, images, videos, sound, projects, storyboards, workflows, prompts, settings, and the list of your knowledge folders.
 
-**Not in it:** models and style files, the Trash with the pictures of deleted chats, temporary chats and their pictures, the files in your knowledge folders, the token of the local API, logs and measurements, files Studio set aside as damaged, and saved frames of unfinished clips. Studio builds the knowledge index and the previews again.
+**Not in it:** models and style files, the Trash with the pictures and documents of deleted chats, temporary chats with theirs, the files in your knowledge folders, the token of the local API, logs and measurements, files Studio set aside as damaged, and saved frames of unfinished clips. Studio builds the knowledge index and the previews again.
 
 A backup is **not encrypted**. In the Enterprise mode this backup is off; [MODES.md](MODES.md#backup-and-restore) describes the encrypted one.
 

@@ -45,6 +45,8 @@ GNU_TEXTS = {
     "pillow-heif": ("GPL-2.0", "GPL-3.0", "LGPL-3.0"),  # x265; libheif, libde265
     "sherpa-onnx": ("GPL-3.0",),  # eSpeak NG
 }
+# Code inside npm packages that do not bring its text; also in scripts/licenses/
+WEB_TEXTS = {"node_modules/pdfjs-dist": ("core-js",)}
 
 
 def run(*args, **kw):
@@ -101,6 +103,23 @@ def python_notices(packages, target, texts=ROOT / "scripts/licenses"):
         + "No text in this package:\n" + "".join(f"    {m}\n" for m in missing or ["none"]) + "\n" + "\n".join(rows),
         encoding="utf-8")
     return missing
+
+
+def web_notices(web, target, texts=ROOT / "scripts/licenses"):
+    """Copy the license texts of the npm packages in the interface to `target`."""
+    deps = json.loads((web / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    for name, metadata in deps.items():
+        if not name or metadata.get("dev"):
+            continue
+        folder = web / name
+        if not folder.resolve().is_relative_to(web.resolve()):
+            raise ValueError(f"Unexpected package path: {name}")
+        docs = [(doc, doc.name) for doc in folder.glob("*")
+                if doc.name.lower().startswith(("license", "licence", "copyright", "notice", "copying")) and doc.is_file()]
+        docs += [(texts / f"{text}.txt", f"LICENSE-{text}.txt") for text in WEB_TEXTS.get(name, ())]
+        for doc, copy in docs:
+            (target / name).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(doc, target / name / copy)
 
 
 def mode_files(windows):
@@ -168,19 +187,7 @@ def package(out):
         shutil.copy2(ROOT / "scripts/licenses/GPL-3.0.txt", stage)
         # Settings and the notices point to these
         shutil.copytree(ROOT / "docs", stage / "docs", ignore=shutil.ignore_patterns("assets", "release-notes", "CI.md", "RELEASING.md"))
-        web = ROOT / "web"
-        deps = json.loads((web / "package-lock.json").read_text(encoding="utf-8"))["packages"]
-        for name, metadata in deps.items():
-            if not name or metadata.get("dev"):
-                continue
-            folder = web / name
-            if not folder.resolve().is_relative_to(web.resolve()):
-                raise ValueError(f"Unexpected package path: {name}")
-            for doc in folder.glob("*"):
-                if doc.name.lower().startswith(("license", "licence", "copyright", "notice", "copying")) and doc.is_file():
-                    target = stage / "notices" / name / doc.name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(doc, target)
+        web_notices(ROOT / "web", stage / "notices")
         missing = python_notices(packages, stage / "notices/python")
         for entry in missing:
             print(f"No license text: {entry}")

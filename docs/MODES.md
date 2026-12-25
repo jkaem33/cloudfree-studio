@@ -156,7 +156,7 @@ In Enterprise, the app saves files only inside the encrypted volume; it refuses 
 
 **In Enterprise also**
 
-- Copying, dragging, printing and sharing from the window are off, and so are links to other apps, the writing tools of macOS, the context menu and files dropped on the window. A short message in the window says so when you try.
+- Copying, dragging, printing and sharing from the window are off, and so are links to other apps, the writing tools of macOS, the context menu and files dropped on the window. A short message in the window says so when you try. Documents open beside the chat as in the other modes, but nothing in them can be selected, and uploaded files and single answers have no download button.
 - Studio compares the files of the audio tools with the catalog again before each run. Installed models the policy does not list stay on the disk and are shown as not approved.
 - A damaged security log does not hide earlier findings: Studio keeps the damaged file and goes on with a new one.
 - **Redact** in the text field finds mail addresses, IBANs, card numbers, typical access keys and values after words such as "password". It does not find names or confidential statements, and it looks at neither attachments nor earlier messages.

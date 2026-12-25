@@ -1,4 +1,4 @@
-import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, ChatMessage, DeletedChat, Skill, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
+import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, ChatMessage, DeletedChat, Skill, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Sheets, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
 import { LANG_HEADER, getLang, t } from '../i18n'
 
 /** Server answered with an error status. `detail` is the server's text, in the UI language it was sent (X-Cloudfree-Lang). */
@@ -163,7 +163,7 @@ export const api = {
   /** Full text over titles, messages and attached documents of all chats. */
   searchChats: (q: string, signal?: AbortSignal) =>
     json<SearchResponse>(`/api/chats/suche?${new URLSearchParams({ q })}`, { signal }),
-  /** Upload a PDF, TXT or MD; the server extracts the text and keeps only that until it is sent. */
+  /** Upload a document; the server reads its text and keeps the file, so that it can be shown as it is. */
   uploadDocument: (file: File, signal?: AbortSignal) =>
     json<ChatDocument>(`/api/dokumente?${new URLSearchParams({ name: file.name })}`, {
       method: 'POST',
@@ -220,9 +220,11 @@ export const api = {
     }),
   /** Attached but not sent: drop it again. */
   discardDocument: (id: string) => json<unknown>(`/api/dokumente/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  /** A sent document with the text of its pages (for the page view). */
-  chatDocument: (chatId: string, docId: string) =>
-    json<ChatDocumentFull>(`/api/chats/${encodeURIComponent(chatId)}/dokumente/${encodeURIComponent(docId)}`),
+  /** The text of a document, page by page. `base` is a `documentUrl`. */
+  documentPages: (base: string) => json<ChatDocumentFull>(base),
+  /** A file as it is, for the document panel. */
+  fileBytes: async (url: string) => (await request(url)).arrayBuffer(),
+  sheets: (url: string) => json<Sheets>(url),
   stopChat: (id: string) => json<unknown>(`/api/chats/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
 
   jobs: async () => unwrapList<Job>(await json('/api/jobs'), 'jobs'),
@@ -365,6 +367,16 @@ export const api = {
   localApiToken: async () => (await json<{ token: string }>('/api/local-api/token')).token,
   /** A new token; the old one stops working at once. */
   regenerateLocalApiToken: async () => (await json<{ token: string }>('/api/local-api/token', { method: 'POST' })).token,
+}
+
+/** A document of a chat, or (no chat) one that is attached and not sent yet. `/original` below it is the file. */
+export function documentUrl(chatId: string | null, id: string): string {
+  return `/api/${chatId ? `chats/${encodeURIComponent(chatId)}/` : ''}dokumente/${encodeURIComponent(id)}`
+}
+
+/** A chat, or one answer of it, as a Word or Excel file. */
+export function officeUrl(chatId: string, messageId: string | null, format: 'docx' | 'xlsx', lang: 'en' | 'de', part = ''): string {
+  return `/api/chats/${encodeURIComponent(chatId)}${messageId ? `/messages/${encodeURIComponent(messageId)}` : ''}/office/${format}${part}?lang=${lang}`
 }
 
 /** One chat as a single offline HTML file (inline styles and images, no scripts). */

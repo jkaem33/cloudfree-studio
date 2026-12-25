@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/b925e0d4-d6bb-49f1-aa9e-b46aeed9b882
 
 Cloudfree Studio runs AI models on the computer in front of you. Your chats, documents and pictures stay there.
 
-- **Chat** with a local language model. You can add documents (PDF, Word, Excel, text) and images, let it answer from your own folders with sources, go back to earlier answers, and export to Word, Excel, Markdown or HTML.
+- **Chat** with a local language model. You can add documents (PDF, Word, Excel, text) and images, see the documents as they look beside the chat, let it answer from your own folders with sources, go back to earlier answers, and export to Word, Excel, Markdown or HTML.
 - **Images:** from a prompt or your own photo in one step. With variants, retouching, enlarging, storyboards, projects, and a night shift that works through a list of ideas while the computer is plugged in.
 - **Workspace:** compare texts and code, read the text in pictures and scans, run several steps one after another or on a schedule, combine image layers, cut clips on a timeline, transcribe and speak text, write melodies.
 - **Video:** short videos, changing a picture or clip with a guide image. Video needs a Mac or an x64 PC, and is not yet tested on a real PC.

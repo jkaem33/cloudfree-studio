@@ -434,7 +434,7 @@ def test_image_shown_by_a_saved_chat_survives_whatever_its_mark(seeing, tmp_path
     cid = new_chat(client, temporary=True)
     send(client, cid, "Was ist das?", images=[img])
     studio.chats.keep(cid)  # ended before the mark was taken off
-    assert studio.chat_images.drop_temporary(studio.chat_image_ids_in_use()) == 0
+    assert studio.chat_images.drop_temporary(studio.file_ids_in_use()) == 0
     assert "temporary" not in studio.chat_images.get(img)
 
 

@@ -4,7 +4,8 @@ A backup is a plain folder: the files under the same names as in STUDIO_HOME plu
 `cloudfree-backup.json` with a sha256 for each of them. It holds the parts in `PARTS` and the
 images; `EXCLUDED` names everything else in the data folder and why it stays out.
 
-- **Temporary and deleted chats** are not in a backup, and neither are their images (`_unsaved`).
+- **Temporary and deleted chats** are not in a backup, and neither are their images
+  and the original files of their documents (`_unsaved`).
 - **Create** works while Studio runs. Studio replaces its files in one step, so a file that was
   read without a change in between is complete; a file that changed is read again. The copy grows
   in a hidden folder next to the destination and gets its name only when it is complete.
@@ -37,8 +38,9 @@ from uuid import uuid4
 
 from . import AlreadyRunning, acquire_instance_lock, i18n, platform_support
 from .chat_images import ChatImageStore
-from .chats import shown_images
+from .chats import shown_files
 from .config import LAYOUTS, ConfigError, Settings, load_settings
+from .documents import ORIGINAL, DocumentStore
 from .i18n import msg
 from .storage import now_iso, read_json, unique_target, write_json
 
@@ -218,14 +220,20 @@ def content(settings: Settings, parts: tuple[str, ...] = PARTS) -> dict[str, Pat
     return found
 
 
+def _shown(folder: Path) -> set[str]:
+    return shown_files(folder) if folder.is_dir() else set()
+
+
 def _unsaved(settings: Settings) -> set[PurePosixPath]:
-    """What `content` lists although its chat or picture is not in a backup: images of temporary chats
-    and of chats in the Trash (without their suffix), and folders with layers of pictures in the Trash."""
-    images, layers = (PurePosixPath(part_name(settings, part)) for part in ("chat_images", "layers"))
+    """What `content` lists although its chat or picture is not in a backup: images and original documents
+    of temporary chats and of chats in the Trash (without their suffix), and folders with layers of
+    pictures in the Trash."""
+    images, documents, layers = (PurePosixPath(part_name(settings, part)) for part in ("chat_images", "documents", "layers"))
+    sent = DocumentStore(part_path(settings, "documents")).sent()  # before the chats, see prune_originals
     marked = ChatImageStore(part_path(settings, "chat_images")).temporary()
     # A saved chat that shows an image decides, whatever its mark says (ChatImageStore.drop_temporary)
-    hidden = (marked | shown_images(settings.chats_trash_dir)) - shown_images(settings.chats_dir)
-    return {images / name for name in hidden} | {
+    trash, saved = _shown(settings.chats_trash_dir), _shown(settings.chats_dir)
+    return {images / name for name in (marked | trash) - saved} | {documents / name for name in sent - saved} | {
         layers / name for name in _trashed_pictures(settings) if not (settings.images_dir / f"{name}.json").exists()}
 
 
@@ -740,14 +748,18 @@ def _fill_gaps(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
 
 
 def _keep_for_trash(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
-    """The Trash stays in place, but a backup has neither the images of its chats nor the layers of its pictures.
+    """The Trash stays in place, but a backup has neither the images and original documents of its chats
+    nor the layers of its pictures.
 
-    They come along into the staged copy. Images of temporary chats go now: they would stay in the
+    They come along into the staged copy. Those of temporary chats go now: they would stay in the
     folder with the content from before. Runs again after a crash, with the same result.
     """
-    trash = shown_images(settings.chats_trash_dir) | shown_images(stage / part_name(settings, "chats_trash"))
-    ChatImageStore(part_path(settings, "chat_images")).drop_temporary(shown_images(settings.chats_dir) | trash)
+    trash = _shown(settings.chats_trash_dir) | _shown(stage / part_name(settings, "chats_trash"))
+    ChatImageStore(part_path(settings, "chat_images")).drop_temporary(_shown(settings.chats_dir) | trash)
+    if not (settings.home / (KEPT + plan["stamp"])).exists():  # else the chats may have moved there before a crash
+        DocumentStore(part_path(settings, "documents")).prune_originals(lambda: _shown(settings.chats_dir) | trash, min_age=0)
     for part, names in (("chat_images", {image + end for image in trash for end in (".jpg", ".json")}),
+                        ("documents", {doc + ORIGINAL for doc in trash}),
                         ("layers", _trashed_pictures(settings))):
         current, staged = part_path(settings, part), stage / part_name(settings, part)
         if part not in plan["parts"] or plan["parts"][part] and not staged.exists():

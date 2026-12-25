@@ -44,7 +44,7 @@ uv run --no-project --python 3.13 python scripts/portable.py build/Studio --smok
 STUDIO_PORTABLE_RUNTIME="$PWD/build/Studio" ./mac-app/build.sh --release   # Mac
 ```
 
-`portable.py` copies CPython, the frozen packages, the interface and the license files into the new folder. On a Mac it writes the macOS version that the native libraries need to `macos.txt`; `build.sh` puts it into `Info.plist`. `--smoke` checks the imports and starts the server on port 8887. License texts that a Python package does not bring along come from `scripts/licenses/` into `notices/python/`; `LIST.txt` there names every package and the ones whose text is still missing.
+`portable.py` copies CPython, the frozen packages, the interface and the license files into the new folder. On a Mac it writes the macOS version that the native libraries need to `macos.txt`; `build.sh` puts it into `Info.plist`. `--smoke` checks the imports and starts the server on port 8887. License texts that a Python package does not bring along come from `scripts/licenses/` into `notices/python/`; `LIST.txt` there names every package and the ones whose text is still missing. Texts for code inside npm packages (`scripts/licenses/core-js.txt`) go to `notices/node_modules/<package>/`. After an update of `pdfjs-dist`, look at the version of core-js in it; `test_packaging.py` reports a difference.
 
 **License of the packages.** Each package as a whole is passed on under the GPL-3.0, because the server loads GPL libraries ([THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#libraries-under-the-gpl)). `portable.py` puts `PACKAGE-LICENSE.md` and `GPL-3.0.txt` into every package. The source code goes into the same release:
 

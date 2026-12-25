@@ -897,3 +897,74 @@ describe('a temporary chat', () => {
     expect(button('Keep this chat')).toBeUndefined()
   })
 })
+
+describe('the document panel', () => {
+  const DOC = { id: 'd1', name: 'Terms.txt', kind: 'txt', tokens: 5, original: true }
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+    chat = CHAT([Q('q1', 'Read this', { documents: [DOC] }), A('a1', 'One')])
+    on('GET', /^\/api\/chats\/c1\/dokumente\/d1\/original$/, () => new Response('The terms, as they are'))
+    on('GET', /office\/xlsx\/tabellen/, () => json({ sheets: [], styles: [], truncated: false, omitted: [] }))
+    on('GET', /office\/docx/, () => json({ detail: 'No Word file today.' }, 500))
+  })
+  afterEach(() => vi.restoreAllMocks())
+  const panel = () => host.querySelector('.dp:not(.is-closing)')
+
+  it('opens a sent document as it is and closes with the chat', async () => {
+    on('GET', /^\/api\/chats\/c2$/, () => json({ ...CHAT([]), id: 'c2' }))
+    await open()
+    act(() => host.querySelector<HTMLElement>('.msg-doc')!.click())
+    await settle()
+    expect(panel()!.textContent).toContain('The terms, as they are')
+    act(() => api().selectChat('c2'))
+    await settle()
+    expect(panel()).toBeNull()
+  })
+
+  it('stays open when the first message gives a new chat its id', async () => {
+    on('POST', /^\/api\/chats$/, () => json({ id: 'c3', title: 'New', updated_at: '2026-12-20T09:00:00Z', messages: [] }, 201))
+    on('GET', /^\/api\/chats\/c3$/, () => json({ ...CHAT([Q('n1', 'Read', { documents: [DOC] }), A('n2', 'Ok')]), id: 'c3' }))
+    on('POST', /c3\/messages$/, () => sse(['done', { message: A('n2', 'Ok') }]))
+    on('POST', /^\/api\/dokumente/, () => json(DOC, 201))
+    on('GET', /^\/api\/dokumente\/d1\/original$/, () => new Response('The terms, as they are'))
+    await open()
+    act(() => api().newChat())
+    await settle()
+    const input = host.querySelector<HTMLInputElement>('.composer input[type=file]')!
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'Terms.txt', { type: 'text/plain' })] })
+    act(() => void input.dispatchEvent(new Event('change', { bubbles: true })))
+    await settle()
+    act(() => host.querySelector<HTMLElement>('button.doc-chip__open')!.click())
+    await settle()
+    expect(panel()!.textContent).toContain('The terms, as they are')
+    await send('Read')
+    expect(api().activeId).toBe('c3')
+    expect(panel()!.textContent).toContain('The terms, as they are')
+  })
+
+  it('closes when the attached document it shows is removed, not for another one', async () => {
+    let n = 0
+    on('POST', /^\/api\/dokumente/, () => json({ ...DOC, id: `n${++n}`, name: `${n}.txt` }, 201))
+    on('DELETE', /^\/api\/dokumente/, () => new Response(null, { status: 204 }))
+    on('GET', /^\/api\/dokumente\/n1\/original$/, () => new Response('The terms, as they are'))
+    await open()
+    const input = host.querySelector<HTMLInputElement>('.composer input[type=file]')!
+    Object.defineProperty(input, 'files', { configurable: true, value: ['1.txt', '2.txt'].map((name) => new File(['x'], name, { type: 'text/plain' })) })
+    act(() => void input.dispatchEvent(new Event('change', { bubbles: true })))
+    await settle()
+    act(() => host.querySelector<HTMLElement>('button.doc-chip__open')!.click())
+    await settle()
+    await click('Remove 2.txt')
+    expect(panel()!.textContent).toContain('The terms, as they are')
+    await click('Remove 1.txt')
+    expect(panel()).toBeNull()
+  })
+
+  it('shows an answer as a file, asked for that answer only', async () => {
+    await open()
+    await click('Open as document')
+    expect(calls.some((c) => c.path === '/api/chats/c1/messages/a1/office/docx?lang=en')).toBe(true)
+    expect(panel()!.textContent).toContain('Answer from “Contracts”')
+    expect(panel()!.textContent).toContain('No Word file today.')
+  })
+})

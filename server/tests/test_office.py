@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import zipfile
+import zlib
 
 import pytest
 
@@ -126,6 +128,57 @@ def test_zip_bombs_are_refused(monkeypatch):
         extract("viele.docx", LETTER)
 
 
+def with_picture(size, **changes):
+    """A letter with a picture of zeros; `changes`: fields of its entry in the directory of the archive."""
+    buf = io.BytesIO(LETTER)
+    with zipfile.ZipFile(buf, "a", zipfile.ZIP_DEFLATED) as z:
+        with z.open("word/media/image1.png", "w") as part:
+            for start in range(0, size, 1_000_000):
+                part.write(bytes(min(1_000_000, size - start)))
+    data = bytearray(buf.getvalue())
+    entry = data.rfind(b"PK\1\2")
+    for field, value in changes.items():
+        at, length = {"method": (10, 2), "crc": (16, 4), "claimed": (24, 4), "offset": (42, 4)}[field]
+        data[entry + at:entry + at + length] = value.to_bytes(length, "little")
+    return bytes(data)
+
+
+def test_the_whole_archive_is_counted_as_the_page_unpacks_it(monkeypatch):
+    fits = office_text.fits_in_page
+    with zipfile.ZipFile(io.BytesIO(LETTER)) as z:
+        letter = sum(info.file_size for info in z.infolist())
+        tags = sum(z.read(name).count(b"<") for name in z.namelist())
+    stored = io.BytesIO()
+    with zipfile.ZipFile(stored, "w") as z:
+        z.writestr("a", b"<" * 100_000)
+    for data, size in ((LETTER, letter), (with_picture(5_000_000), letter + 5_000_000), (stored.getvalue(), 100_000)):
+        monkeypatch.setattr(office_text, "MAX_SHOWN_BYTES", size)
+        assert fits(data)
+        monkeypatch.setattr(office_text, "MAX_SHOWN_BYTES", size - 1)
+        assert not fits(data)
+    # the sizes in the archive may lie
+    assert not fits(with_picture(50_000_000, claimed=1, crc=zlib.crc32(b"\0")))
+    # a second directory that `zipfile` reads and the page does not
+    end = LETTER.rfind(b"PK\5\6")
+    bad = with_picture(5_000_000)
+    hidden = bad[:bad.rfind(b"PK\5\6")] + LETTER[LETTER.find(b"PK\1\2"):]
+    for data in (hidden, b"front" + LETTER, with_picture(10, method=12), with_picture(10, offset=0xFFFFFFFF),
+                 with_picture(10, offset=2**31), LETTER[:end + 10] + b"\xff\xff" + LETTER[end + 12:], LETTER[:end + 8], b"", b"nichts"):
+        assert not fits(data)
+    for limit in (tags, tags - 1):
+        monkeypatch.setattr(office_text, "MAX_SHOWN_TAGS", limit)
+        assert fits(LETTER) is (limit == tags)
+
+
+def test_a_word_file_too_big_for_the_page_keeps_only_its_text(monkeypatch):
+    for data in (with_picture(office_text.MAX_SHOWN_BYTES), docx(p("Größe zählt") + "<w:p/>" * office_text.MAX_SHOWN_TAGS)):
+        doc = asyncio.run(extract_isolated("a.docx", data))
+        assert doc["text_only"] is True and "Größe zählt" in doc["pages"][0]["text"]
+    assert "text_only" not in asyncio.run(extract_isolated("a.docx", with_picture(office_text.MAX_SHOWN_BYTES - 100_000)))
+    monkeypatch.setattr(office_text, "MAX_SHOWN_BYTES", 10)
+    assert "text_only" not in extract("a.xlsx", BOOK)  # the server reads its cells and never unpacks the rest
+
+
 def test_deep_nesting_is_refused_before_it_costs_memory():
     def nested(depth):
         return docx("<w:p><w:r><w:t>x</w:t></w:r>" * depth + "</w:p>" * depth)
@@ -197,6 +250,20 @@ def test_excel_durations_are_hours_not_dates():
     # also in workbooks that count from 1904
     text = office_text.xlsx_text(sheet(row, styles=styles, book='<workbookPr date1904="1"/>')).splitlines()[1]
     assert text.startswith("| 36:30 | 36:30 | 48:00 | -06:00 |")
+
+
+@pytest.mark.parametrize(("code", "kind"), [
+    (r"#,##0.00\ _D_M_-", ""), (r"_-* #,##0.00\ _D_M_-;\-* #,##0.00\ _D_M_-", ""), ("_(* 0_h", ""), ("*d0", ""), (r'0\d" Std. h"', ""),
+    ("_-dd/mm/yyyy_-", "date"), ("*-[h]:mm_h", "duration"), (r'\"d', "date"), ("0_", ""),
+])
+def test_padding_in_a_number_format_is_no_date(code, kind):
+    assert office_text._time_kind(code) == kind
+
+
+def test_excel_amounts_in_marks_stay_amounts():
+    styles = ('<numFmts><numFmt numFmtId="170" formatCode="#,##0.00\\ _D_M_-"/></numFmts>'
+              '<cellXfs><xf numFmtId="0"/><xf numFmtId="170"/></cellXfs>')
+    assert office_text.xlsx_text(sheet('<row><c s="1"><v>1234.5</v></c></row>', styles=styles)).splitlines()[1] == "| 1234.5 |"
 
 
 def test_attach_and_index(make_app, tmp_path):
@@ -320,6 +387,63 @@ def test_excel_export_has_table_cells_with_types_and_no_formulas():
     assert speakers == ["Du", "Qwen"]
     assert ["1. Erstens"] in cells and ["    • Unterpunkt"] in cells
     assert "| Miete | 840 | 007 |" in extract("chat.xlsx", data)["pages"][0]["text"]
+
+
+def answer_rows(content, title="Chat"):
+    """(name, rows as text, the XML) of one answer as an Excel file."""
+    from xml.etree import ElementTree
+
+    from studio_server import office_export
+
+    name, data = office_export.answer(content, title, "xlsx")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        xml = z.read("xl/worksheets/sheet1.xml").decode()
+    rows = [row for row in ElementTree.fromstring(xml).iter() if row.tag.endswith("}row")]
+    return name, [["".join(c.itertext()) for c in row] for row in rows], xml
+
+
+def test_one_answer_in_word_is_only_its_content():
+    from studio_server import office_export
+
+    name, data = office_export.answer(ANSWER, "Büro", "docx")
+    text = extract("a.docx", data)["pages"][0]["text"]
+    assert name == "Angebot" and text.startswith("# Angebot\n\nDas ist wichtig und code") and text.endswith("Formel \\frac{a}{b} fertig.")
+    assert text.count("Angebot") == 1 and "Büro" not in text
+    name, data = office_export.answer("Nur **Text**.\n\n```\n# kein Titel\n```", "Büro & Umzug", "docx")
+    assert name == "Büro & Umzug" and extract("a.docx", data)["pages"][0]["text"] == "# Büro & Umzug\n\nNur Text.\n\n# kein Titel"
+    # a heading further down names only its own part
+    name, data = office_export.answer("Kurz: ja.\n\n## Nächste Schritte\n\nLos.", "Wohnung", "docx")
+    assert name == "Wohnung" and extract("a.docx", data)["pages"][0]["text"].startswith("# Wohnung\n\nKurz: ja.\n\n## Nächste Schritte")
+    assert office_export.answer("", "", "docx")[1] and office_export.answer("", "", "xlsx")[1]
+
+
+def test_an_answer_that_is_a_table_is_that_table_in_excel():
+    table = "| Posten | Betrag |\n|---|---|\n| Miete | 840 |\n| Strom und Wasser | 12,50 |"
+    name, rows, xml = answer_rows(table, "Kosten")
+    assert name == "Kosten" and rows == [["Posten", "Betrag"], ["Miete", "840"], ["Strom und Wasser", "12.50"]]
+    assert "mergeCell" not in xml and 'min="1" max="1" width="18"' in xml and 'min="2" max="2" width="10"' in xml
+    # each table is a range of its own
+    name, rows, xml = answer_rows(f"## Plan\n\n{table}\n\n{table}\n\nEnde")
+    assert name == "Plan" and [len(row) for row in rows] == [1, 0, 2, 2, 2, 0, 2, 2, 2, 0, 1]
+    assert '<mergeCell ref="A1:H1"/><mergeCell ref="A11:H11"/>' in xml and xml.index("</sheetData>") < xml.index("<mergeCells") < xml.index("<pageSetup")
+    # and a wide one needs no more room than it takes
+    name, rows, xml = answer_rows("| " + " | ".join("x" * 60 for _ in range(3)) + " |\n|---|---|---|\n| a |\n\n" + "Wort " * 60)
+    assert xml.count("<col ") == 3 and 'ref="A4:B4"' in xml and 'ht="45"' in xml
+
+
+def test_a_long_paragraph_beside_a_table_is_not_cut_off_in_excel():
+    text = " ".join(f"Wort{i}" for i in range(700))  # 6,189 characters
+    name, rows, xml = answer_rows(f"| A | B |\n|---|---|\n| 1 | 2 |\n\n{text}\n\n{'x' * 5_000}\n\n## Ende")
+    heights = [int(ht) for ht in re.findall(r' ht="([0-9]+)"', xml)]
+    parts = [row[0] for row in rows[3:] if row]
+    assert name == "Chat" and "".join(parts) == text + "x" * 5_000 + "Ende" and all(part.endswith(" ") for part in parts[:2])
+    assert max(heights) <= 409 and all(ht // 15 > len(part) // 92 for ht, part in zip(heights, parts, strict=True))
+
+
+def test_an_answer_without_a_table_stands_in_column_a():
+    name, rows, xml = answer_rows("Erstens\n\n1. Eins\n   - Zwei\n\n```\nx = 1\n\n  y = 2\n```\n\n" + "ä" * 20_000, "Titel")
+    assert name == "Titel" and rows[:7] == [["Titel"], ["Erstens"], ["1. Eins"], ["    • Zwei"], ["x = 1"], [""], ["  y = 2"]]
+    assert [len(row[0]) for row in rows[7:]] == [16_000, 4_000] and "mergeCell" not in xml and xml.count("<col ") == 1
 
 
 def test_only_plain_digits_become_a_number_in_excel():

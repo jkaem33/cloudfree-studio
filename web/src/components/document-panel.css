@@ -1,0 +1,582 @@
+/* The document panel (DocumentPanel.tsx): a document as it is, beside the conversation. Where there is no
+   room for both, it is a dialog over everything. */
+
+/* the chat makes room at once, only the panel itself moves: no line of text wraps again in every frame */
+.pane[data-doc] {
+  padding-right: var(--doc-w);
+}
+/* less room in the header: the bar of the meter stays (its popover has the numbers) */
+.pane[data-doc] .chat-meter__text {
+  display: none;
+}
+.pane[data-doc] .pill-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.pane[data-doc] .pill {
+  max-width: 100%;
+}
+.dp {
+  position: absolute;
+  z-index: 7; /* over the header and the composer while it slides out */
+  inset: 0 0 0 auto;
+  /* shows without the `open` attribute too: beside the chat the <dialog> is not open (DocumentPanel.tsx) */
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  outline: none;
+  /* a spring without a bounce: fast away, long to settle */
+  animation: dp-in 380ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.dp.is-closing {
+  animation: dp-out 200ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+}
+@keyframes dp-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes dp-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+.dp--over {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100%;
+  height: var(--app-h, 100dvh);
+  overflow: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: 0;
+}
+.dp--over::backdrop {
+  background: var(--scrim);
+  animation: fade-in 200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dp,
+  .dp.is-closing,
+  .dp--over::backdrop {
+    animation: none;
+  }
+}
+
+/* the edge between chat and document: a line, with a grip in the middle */
+.dp-edge {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  left: -8px;
+  width: 15px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.dp-edge::before,
+.dp-edge::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  border-radius: var(--r-pill);
+  transition: background-color var(--dur-fast) ease;
+}
+.dp-edge::before {
+  inset-block: 0;
+  width: 3px;
+}
+.dp-edge::after {
+  top: calc(50% - 20px);
+  width: 5px;
+  height: 40px;
+  background: var(--line-control);
+}
+@media (hover: hover) and (pointer: fine) {
+  .dp-edge:hover::before {
+    background: var(--accent-soft-2);
+  }
+}
+.dp-edge:is(:active, :focus-visible)::before,
+.dp-edge:is(:active, :focus-visible)::after {
+  background: var(--accent);
+}
+.dp-edge:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---------- head ---------- */
+
+.dp-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: var(--header-h);
+  padding: 6px var(--s-3) 6px var(--s-5);
+  border-bottom: 1px solid var(--line);
+}
+.dp-head__title {
+  flex: 1;
+  min-width: 0;
+}
+.dp-name {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.3;
+  /* two lines, then an end with …; the title has the whole name */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.dp-meta {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.dp-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--s-3);
+  padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+.dp-bar > .seg {
+  flex: none;
+  margin-right: auto;
+}
+.dp-bar .seg__label {
+  white-space: nowrap;
+}
+.dp-nav,
+.dp-zoom {
+  display: flex;
+  align-items: center;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.dp-nav__page {
+  height: 28px;
+  min-width: 34px;
+  padding: 0 4px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-xs);
+  background: var(--bg-raised);
+  text-align: center;
+  font: inherit;
+  color: var(--ink);
+}
+.dp-nav__of {
+  padding: 0 4px 0 6px;
+  white-space: nowrap;
+}
+.dp-zoom__value {
+  min-width: 46px;
+  text-align: center;
+}
+.dp-zoom .icon-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+/* nothing more to do in this direction; it keeps the focus */
+.dp-bar .icon-btn.icon-btn[aria-disabled='true'] {
+  background: none;
+  color: var(--ink-3);
+  opacity: 0.4;
+}
+@media (pointer: coarse) {
+  .dp-bar .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .dp-nav__page {
+    height: 40px;
+    font-size: var(--fs-touch-input);
+  }
+  .dp-bar .seg__opt {
+    min-height: 38px;
+  }
+}
+
+.dp-choices {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-5);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.dp-choices .chip {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dp-choices .chip svg {
+  flex: none;
+}
+.dp-note {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--s-2);
+  padding: var(--s-2) var(--s-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-inset);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.dp-note--cut {
+  flex-wrap: nowrap;
+  border-color: var(--wait-line);
+  background: var(--wait-soft);
+  color: var(--wait-ink);
+}
+.dp-note--cut svg {
+  flex: none;
+}
+.dp-failed {
+  flex: none;
+  padding: var(--s-3) var(--s-5);
+}
+
+/* ---------- the document ---------- */
+
+.dp-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* where copying is off, nothing can be selected */
+.dp-body.is-sealed {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.dp-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dp-scroll:focus-visible {
+  outline-offset: -2px;
+}
+/* the desk the pages lie on */
+.dp-ground {
+  background: var(--viewer-bg);
+}
+.dp-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: var(--s-5);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.dp-ground ~ .dp-loading,
+.dp-loading:has(~ .dp-ground) {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+}
+.dp-frame {
+  display: block;
+  border: 0;
+  color-scheme: only light;
+}
+
+.pdf-pages {
+  position: relative;
+  /* the place is kept by hand when a size changes (PdfPages.tsx) */
+  overflow-anchor: none;
+}
+.pdf-page {
+  position: absolute;
+  inset-inline: 0;
+  margin-inline: auto;
+  color-scheme: only light;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(28, 28, 30, 0.22);
+}
+.pdf-page__paper canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.pdf-page__mark {
+  position: absolute;
+  inset: 0;
+  border: 3px solid #0c6b4a;
+  pointer-events: none;
+  opacity: 0;
+  animation: pdf-mark 1.8s ease-out;
+}
+@keyframes pdf-mark {
+  0%,
+  55% {
+    opacity: 1;
+  }
+}
+/* invisible words over the picture, so that text can be marked and copied (rules of pdf.js) */
+.pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.pdf-text > :not(.markedContent),
+.pdf-text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text .markedContent {
+  display: contents;
+}
+.pdf-text ::selection {
+  background: rgba(12, 107, 74, 0.28);
+}
+
+/* ---------- text ---------- */
+
+.dp-text {
+  padding: var(--s-5) var(--s-6) var(--s-6);
+}
+.dp-text > pre {
+  font: var(--fs-sm) / 1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 4200px;
+}
+.dp-page {
+  padding-bottom: var(--s-5);
+}
+.dp-page + .dp-page {
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+.dp-page__label {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin: 0 0 var(--s-2) -8px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.dp-page.is-target .dp-page__label {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.dp-page__text {
+  max-width: 72ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-base);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.dp-page__empty {
+  color: var(--ink-3);
+  font-style: italic;
+}
+.dp-foot {
+  flex: none;
+  padding: var(--s-2) var(--s-5);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.dp-empty {
+  flex: 1;
+  padding: var(--s-6);
+  color: var(--ink-3);
+}
+
+/* Excel's usual font is on few computers without Office. Arial, drawn narrower, fits its columns. */
+@font-face {
+  font-family: 'Like Calibri';
+  src: local('Arial'), local('Liberation Sans');
+  size-adjust: 91%;
+}
+@font-face {
+  font-family: 'Like Calibri';
+  font-weight: bold;
+  src: local('Arial Bold'), local('Liberation Sans Bold');
+  size-adjust: 91%;
+}
+
+/* ---------- Excel: paper is white in both themes, so its colors are fixed ---------- */
+
+.sheets {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sheet {
+  --cell-line: transparent;
+  color-scheme: only light;
+  background: #ffffff;
+  color: #000000;
+}
+.sheet__table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: Calibri, Carlito, 'Like Calibri', sans-serif;
+  font-size: 11pt;
+  line-height: 1.22;
+  font-variant-numeric: tabular-nums;
+}
+.sheet__table.has-grid {
+  --cell-line: #e1e1e1;
+}
+.sheet td {
+  padding: 0 3px;
+  border-right: 1px solid var(--cell-line);
+  border-bottom: 1px solid var(--cell-line);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.sheet td.is-wrapped {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.sheet__text {
+  overflow: hidden;
+}
+.sheet__text.is-open {
+  overflow: visible;
+}
+.sheet :is(th, .sheet__corner) {
+  position: sticky;
+  z-index: 1;
+  padding: 0 4px;
+  border-right: 1px solid #cecece;
+  border-bottom: 1px solid #cecece;
+  background: #f0f0f0;
+  color: #484848;
+  font: 400 12px / 20px var(--font-sans);
+  text-align: center;
+  vertical-align: middle;
+}
+.sheet thead :is(th, td) {
+  top: 0;
+  z-index: 2;
+}
+.sheet tbody th {
+  left: 0;
+}
+.sheet .sheet__corner {
+  left: 0;
+  z-index: 3;
+}
+.sheet td.sheet__gap {
+  background: #f7f7f7;
+  color: #5a5a5a;
+  font: 12px / 20px var(--font-sans);
+}
+.sheet__more {
+  height: 1px;
+}
+.sheets__tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 6px var(--s-3);
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+  background: var(--bg-side);
+}
+.sheets__tab {
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.sheets__tab.is-on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.sheets__tab:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sheets__tab:not(.is-on):hover {
+    background: var(--bg-hover);
+  }
+}
+@media (pointer: coarse) {
+  .sheets__tab {
+    min-height: 40px;
+  }
+}
+
+@media print {
+  .dp {
+    display: none;
+  }
+  .pane[data-doc] {
+    padding-right: 0;
+  }
+}

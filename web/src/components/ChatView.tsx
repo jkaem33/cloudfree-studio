@@ -20,6 +20,7 @@ import {
   Ellipsis,
   FileCode,
   FilePenLine,
+  FileText,
   History,
   Hourglass,
   ImagePlus,
@@ -44,17 +45,18 @@ import {
   WandSparkles,
   X,
 } from 'lucide-react'
-import { api, chatHtmlUrl } from '../api/client'
+import { api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile, Skill } from '../api/types'
 import { BusyError, CHATS_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
-import { chatToMarkdown, downloadLink, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
+import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { approx, decimal, loadingText } from '../lib/format'
 import { chatModelName } from '../lib/models'
 import { ChatSettings, profileLabel, type SettingsTab } from './ChatSettings'
 import { ChipMenu, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, NoteSuggest, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
 import { Markdown } from './Markdown'
-import { ComposerDocs, DOC_ACCEPT, DocumentViewer, MessageDocs, useDocumentDrafts } from './ChatDocuments'
+import { ComposerDocs, DOC_ACCEPT, MessageDocs, useDocumentDrafts } from './ChatDocuments'
+import { DocumentPanel, type MadeFormat, type PanelView } from './DocumentPanel'
 import { ChatImageViewer, ComposerImages, IMAGE_ACCEPT, MessageImages, isImageFile, useImageDrafts } from './ChatImages'
 import { DictateChip } from './Dictation'
 import { FilePicker } from './FileField'
@@ -68,7 +70,7 @@ import { ProjektTag, useActiveProjekt } from './Projects'
 import { useSlashMenu } from './SlashMenu'
 import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, modKey, useAnnounce, useMediaQuery, useCopyAllowed, useNow, useToast, useToastClearance } from './ui'
 import { promptLang } from '../lib/promptTools'
-import { getLang, t as translate, useT, type MessageKey } from '../i18n'
+import { t as translate, useT, type MessageKey } from '../i18n'
 import { ChatMeter } from './ChatMeter'
 import { meterFromMessages } from '../lib/meter'
 
@@ -252,12 +254,22 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
   }, [])
   const [dropping, setDropping] = useState(false)
-  /** Page view of a sent document ("(p. 3)" in an answer, or a click on the card). */
-  const [viewer, setViewer] = useState<{ doc: ChatDocument; page: number | null; choices?: ChatDocument[] } | null>(null)
+  /** The document panel: an attached or sent document, or a file made from the chat. */
+  const [panel, setPanel] = useState<PanelView | null>(null)
+  const pane = useRef<HTMLElement>(null)
+  /** What was clicked last: Safari does not focus a button on a click, so the focus alone does not name the opener. */
+  const clicked = useRef<HTMLElement | null>(null)
+  const opened = useRef(0)
+  const opening = () => {
+    const focused = document.activeElement
+    return { seq: ++opened.current, opener: focused instanceof HTMLElement && focused !== document.body ? focused : clicked.current }
+  }
   const openPage = useCallback(
-    (doc: ChatDocument, page: number | null, choices?: ChatDocument[]) => setViewer({ doc, page, choices }),
+    (doc: ChatDocument, page: number | null, choices?: ChatDocument[]) => setPanel({ type: 'document', doc, page, choices, ...opening() }),
     [],
   )
+  /** The first message of a new chat gives it its id: the panel stays, it is still the same chat. */
+  const keepPanel = useRef<string | null>(null)
   /** Focus to restore once the edit box is gone (keyboard users keep their place). */
   const focusAfterEdit = useRef<string | null>(null)
   /** Think and answer style before a persona set its own defaults; "Default" restores them. */
@@ -315,7 +327,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   // another chat: no note draft from the previous one
   useEffect(() => {
     setNoteFor(null)
-    setViewer(null)
+    if (!activeId || keepPanel.current !== activeId) setPanel(null)
+    keepPanel.current = null
   }, [activeId])
 
   // a search hit in the sidebar: remember it until its chat is open
@@ -540,6 +553,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       chooseSkill(home, skill)
     }
     const created = (id: string) => {
+      keepPanel.current = id
       carryOver(home, chatDraft(id))
       home = chatDraft(id)
       late.follow(home)
@@ -782,6 +796,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   const pinned = !!activeSummary?.pinned
   const temporaryHere = !!activeId && chats.temporary
+  const openMade = (format: MadeFormat, messageId: string | null = null) => {
+    if (activeId) setPanel({ type: 'made', chatId: activeId, messageId, name: messageId ? t('chat.docs.answerFile', { title }) : title, format, ...opening() })
+  }
   const headerItems: MenuEntry[] = [
     temporaryHere ? {
       key: 'keep',
@@ -816,22 +833,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       disabled: messages.length === 0,
       onSelect: () => downloadText(markdownFileName(title), exportMarkdown()),
     },
-    ...['docx', 'xlsx'].map(format => ({
+    ...(['docx', 'xlsx'] as const).map(format => ({
       key: format,
       label: format === 'docx' ? 'Word (.docx)' : 'Excel (.xlsx)',
-      icon: <Download size={15} aria-hidden />,
+      icon: <FileText width={15} height={15} strokeWidth={1.75} aria-hidden />,
       disabled: messages.length === 0 || !activeId,
-      onSelect: () => { if (activeId) downloadLink(`/api/chats/${activeId}/office/${format}`) },
+      onSelect: () => openMade(format),
     })),
     {
       key: 'html',
       label: t('chat.menu.html'),
       icon: <FileCode width={15} height={15} strokeWidth={1.75} aria-hidden />,
       disabled: messages.length === 0 || !activeId,
-      // a real link with `download`: the browser saves it, the Mac app shows its save panel
-      onSelect: () => {
-        if (activeId) downloadLink(chatHtmlUrl(activeId, getLang()))
-      },
+      onSelect: () => openMade('html'),
     },
     ...(mayCopy ? [{
       key: 'copy',
@@ -929,9 +943,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   return (
     <main
+      ref={pane}
       className={cx('pane chat', empty && 'chat--empty')}
       aria-label={t('chat.view.label')}
       hidden={!visible || undefined}
+      onClickCapture={(e) => { clicked.current = (e.target as Element).closest('button') }}
       // the whole chat takes files (not just the composer); the composer shows the ring
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return
@@ -982,7 +998,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         <MenuButton label={t('chat.view.actions')} className="icon-btn" items={headerItems}>
           <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
         </MenuButton>
-        <ModelPill stream={stream} compact={compact} />
+        <ModelPill stream={stream} compact={compact || !!panel} />
         {compact && (
           <IconButton label={t('chat.view.newChatShortcut', { keys: `${modKey()}⇧O` })} onClick={onNewChat}>
             <SquarePen width={20} height={20} strokeWidth={1.75} aria-hidden />
@@ -1026,6 +1042,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     minHeight={tail?.key === m.key ? tail.px : undefined}
                     onUsePrompt={onUsePrompt}
                     onEdit={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => setAnswerEdit({ chatId: activeId, id: m.id!, content: m.content }) : undefined}
+                    onOpenFile={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => openMade('docx', m.id) : undefined}
                     onBranch={activeId && m.id && !m.pending ? () => void branchFrom(m.id!) : undefined}
                     branching={branching}
                     onRegenerate={isLastMsg && !m.pending ? regenerate : undefined}
@@ -1074,7 +1091,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 )}
                 {!!m.images?.length && !isEditing && <MessageImages images={m.images} onOpen={setShownImage} />}
                 {!!m.documents?.length && !isEditing && (
-                  <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, d.kind === 'pdf' ? 1 : null)} />
+                  <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, null)} />
                 )}
                 {m.wissen && !isEditing && <MessageSources passages={m.wissen} hint={m.wissen_hinweis} onOpen={setShownPassage} />}
                 {m.skill && !isEditing && <SkillsUsed skills={[m.skill]} />}
@@ -1197,7 +1214,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             onClick={()=>{setText(redacted);inputRef.current?.focus()}}>{t('models.workspace.redactDraft')}</button>}
           {slash.menu}
           <ComposerImages drafts={images.drafts} onRemove={images.remove} />
-          <ComposerDocs drafts={docs.drafts} onRemove={docs.remove} />
+          <ComposerDocs drafts={docs.drafts} onOpen={(d) => openPage(d, null)} onRemove={(key) => {
+            const gone = docs.drafts.find((d) => d.key === key)?.doc
+            if (gone) setPanel((v) => (v?.type === 'document' && v.doc.id === gone.id ? null : v))
+            docs.remove(key)
+          }} />
           {skill && (
             <p className="skill-chosen">
               <SkillIcon width={14} height={14} strokeWidth={1.75} aria-hidden />
@@ -1348,13 +1369,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       >
         {t('chat.resend.body', { count: confirmResend?.after ?? 0 })}
       </ConfirmDialog>
-      <DocumentViewer
-        chatId={activeId}
-        doc={viewer?.doc ?? null}
-        page={viewer?.page ?? null}
-        choices={viewer?.choices}
-        onChoose={(doc) => setViewer((v) => (v ? { ...v, doc } : v))}
-        onClose={() => setViewer(null)}
+      <DocumentPanel
+        view={panel}
+        chatId={panel?.type === 'document' && messages.some((m) => m.documents?.some((d) => d.id === panel.doc.id)) ? activeId : null}
+        pane={pane}
+        focusAfter={inputRef}
+        onChoose={(doc) => setPanel((v) => (v?.type === 'document' ? { ...v, doc } : v))}
+        onClose={() => setPanel(null)}
       />
       <ChatImageViewer image={shownImage} onClose={() => setShownImage(null)} />
       <AnswerEditor
@@ -1654,6 +1675,7 @@ function AssistantMessage({
   minHeight,
   onUsePrompt,
   onEdit,
+  onOpenFile,
   onBranch,
   branching,
   onRegenerate,
@@ -1674,8 +1696,10 @@ function AssistantMessage({
   last: boolean
   minHeight?: number
   onUsePrompt: (prompt: string) => void
-  /** Open the answer as a document. */
+  /** Edit the answer as a document. */
   onEdit?: () => void
+  /** Show the answer as a Word or Excel file. */
+  onOpenFile?: () => void
   /** Only for the last answer: "Regenerate" (in the foot, and in the "Interrupted" strip). */
   onBranch?: () => void
   branching?: boolean
@@ -1932,6 +1956,11 @@ function AssistantMessage({
             {onEdit && (
               <button type="button" className="msg__copy" onClick={onEdit} title={t('chatTools.editor.open')} aria-label={t('chatTools.editor.open')}>
                 <FilePenLine width={15} height={15} strokeWidth={1.75} aria-hidden />
+              </button>
+            )}
+            {onOpenFile && (
+              <button type="button" className="msg__copy" onClick={onOpenFile} title={t('chat.docs.openAnswer')} aria-label={t('chat.docs.openAnswer')}>
+                <FileText width={15} height={15} strokeWidth={1.75} aria-hidden />
               </button>
             )}
             {onBranch && <button type="button" className="msg__copy" onClick={onBranch} disabled={branching}

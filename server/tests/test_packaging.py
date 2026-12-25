@@ -139,6 +139,34 @@ def test_the_package_collects_license_texts_and_names_the_missing_ones(tmp_path)
     assert "tokenizers 1.0: Something new" in listed and "good/LICENSE" in listed and "studio-server" not in listed
 
 
+def test_the_package_brings_the_license_texts_of_the_interface(tmp_path):
+    module = runpy.run_path(str(ROOT / "scripts/portable.py"))
+    lock = json.loads((ROOT / "web/package-lock.json").read_text(encoding="utf-8"))["packages"]
+    assert all(name in lock and not lock[name].get("dev") for name in module["WEB_TEXTS"])
+    web, pdf = tmp_path / "web", "node_modules/pdfjs-dist"
+    for name in (pdf, "node_modules/tool"):
+        (web / name).mkdir(parents=True)
+        (web / name / "LICENSE").write_text("own text")
+        (web / name / "index.js").write_text("code")
+    (web / "package-lock.json").write_text(json.dumps({"packages": {"": {}, pdf: {}, "node_modules/tool": {"dev": True}}}))
+    module["web_notices"](web, tmp_path / "notices")
+    found = {p.relative_to(tmp_path / "notices").as_posix(): p.read_text(encoding="utf-8") for p in (tmp_path / "notices").rglob("*.*")}
+    found[f"{pdf}/LICENSE"] = (tmp_path / "notices" / pdf / "LICENSE").read_text()
+    assert set(found) == {f"{pdf}/LICENSE", f"{pdf}/LICENSE-core-js.txt"}
+    text = found[f"{pdf}/LICENSE-core-js.txt"]
+    assert "Denis Pushkarev" in text and "CoreJS Company" in text and "Permission is hereby granted, free of charge" in text
+
+
+@pytest.mark.skipif(not (ROOT / "web/node_modules/pdfjs-dist").is_dir(), reason="needs the npm packages")
+def test_the_notices_name_the_core_js_inside_pdf_js():
+    """An update of pdfjs-dist can bring another one: then its version and its text need a look."""
+    notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    for file in ("pdf.mjs", "pdf.worker.min.mjs"):
+        code = (ROOT / "web/node_modules/pdfjs-dist/legacy/build" / file).read_text(encoding="utf-8")
+        version, = set(re.findall(r"core-js/blob/v([\d.]+)/LICENSE", code))
+        assert f"core-js {version} (MIT" in notices
+
+
 @pytest.mark.parametrize("name,start", [("GPL-2.0", "GNU GENERAL PUBLIC LICENSE Version 2, June 1991"),
                                         ("GPL-3.0", "GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007"),
                                         ("LGPL-3.0", "GNU LESSER GENERAL PUBLIC LICENSE Version 3, 29 June 2007")])

@@ -69,7 +69,7 @@ The owner asked for a system prompt, personas and "Remember that …" notes. The
 
 ## Decided 2026-12-16: search, pinning, documents
 
-Chats are searchable in full text from the sidebar and can be pinned. PDFs, text and Markdown files can be attached to a message; only their extracted text is kept, Qwen cites pages, and a size limit keeps prefill time bounded. Scanned PDFs are refused honestly (no OCR). Code gets colours and folding, formulas KaTeX, both loaded only on demand; HTML previews run in a sealed sandbox without scripts or network.
+Chats are searchable in full text from the sidebar and can be pinned. PDFs, text and Markdown files can be attached to a message; Qwen gets their extracted text and cites pages, the file itself is kept as well and opens as it looks in a panel beside the chat (the owner's decision, 2026-12-25; before, only the text was kept), and a size limit keeps prefill time bounded. Scanned PDFs are refused honestly (no OCR). Code gets colours and folding, formulas KaTeX, both loaded only on demand; HTML previews run in a sealed sandbox without scripts or network.
 
 ## Decided 2026-12-16: helper model, images in the chat, dictation
 

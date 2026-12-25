@@ -13,7 +13,7 @@ Studio's own code is under the [Apache License 2.0](LICENSE) (see also [NOTICE](
 | CPython 3.13 and the Python packages of the server | yes, under `runtime/` | downloaded from PyPI by `uv sync` |
 | npm packages of the interface | yes, built into `server/static`; their license files are in `notices/` | downloaded by `npm ci` |
 | Engines and models | no, downloaded when you ask for it | no, downloaded when you ask for it |
-| Fonts | only the KaTeX fonts for formulas; everything else uses the system fonts | the same |
+| Fonts | the KaTeX fonts for formulas and the replacement fonts of PDF.js for PDF files without their own; everything else uses the system fonts | the same |
 
 ## Logo and the Bricolage Grotesque font
 
@@ -56,7 +56,7 @@ The Mac app (`Cloudfree-<version>-macOS-arm64.zip`) is written in Swift and uses
 
 ## Interface (npm)
 
-`web/package.json` names these runtime packages; with their dependencies they are 141 packages, all under permissive licenses (137 MIT, 3 ISC, 1 BSD-2-Clause, according to `web/package-lock.json`):
+`web/package.json` names these runtime packages; with their dependencies they are 156 packages, all under permissive licenses (147 MIT, 4 ISC, 2 Apache-2.0, 1 BSD-2-Clause, 1 MIT and Zlib, and JSZip, which offers a choice, see below; according to `web/package-lock.json`):
 
 | Package | License | Note |
 |---|---|---|
@@ -65,6 +65,11 @@ The Mac app (`Cloudfree-<version>-macOS-arm64.zip`) is written in Swift and uses
 | katex | MIT | includes the KaTeX fonts (MIT), which the build copies into `server/static/assets` |
 | shiki | MIT | syntax highlighting; the bundled TextMate grammars and themes come from their original projects, mostly under MIT, with their notices in the `@shikijs/langs` and `@shikijs/themes` packages |
 | lucide-react | ISC | icons |
+| pdfjs-dist (PDF.js by Mozilla) | Apache-2.0 | shows PDF files. The build copies these parts with their license files into `server/static/assets/pdfjs-<version>/`: Adobe's character maps (BSD-3-Clause), the Foxit fonts (BSD-3-Clause) for PDF files without their own fonts, and the decoders for JBIG2 (PDFium, BSD-3-Clause) and JPEG 2000 (OpenJPEG, BSD-2-Clause). It leaves out the Liberation Sans fonts of the package (GPL-2.0 with exceptions): a font of the system takes their place. Its files contain core-js 3.51.0 (MIT, © 2013–2025 Denis Pushkarev, 2025–2026 CoreJS Company); the text is in [scripts/licenses/core-js.txt](scripts/licenses/core-js.txt), in the release files in `notices/node_modules/pdfjs-dist/` |
+| docx-preview | Apache-2.0 | shows Word files |
+| jszip | MIT or GPL-3.0-or-later; used here under MIT | unpacks Word files, also for docx-preview; its dependency pako is under MIT and Zlib |
+
+npm also installs `@napi-rs/canvas` (MIT) with pdfjs-dist. Only Node.js uses it, it is not part of the bundle and not in the count above.
 
 The development tools (TypeScript, Vite, Vitest, jsdom, ESLint) are only used to build and test and are not part of the bundle.
 

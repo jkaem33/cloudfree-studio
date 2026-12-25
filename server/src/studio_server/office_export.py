@@ -1,9 +1,10 @@
-"""A chat as a Word (.docx) or Excel (.xlsx) file.
+"""A chat, or one answer of it, as a Word (.docx) or Excel (.xlsx) file.
 
 The content is the HTML export (`chat_html.py`): the same title, speakers, summary,
 attachments, sources and notes, with the Markdown already parsed. `Blocks` reads that page
 into a flat list of headings, paragraphs, list items, code and tables; `word` and `sheet`
-write the list with real styles. Text in a spreadsheet is always literal text or a plain
+write the list with real styles. One answer (`answer`) is a document of its own: only its content,
+without speaker, dates and the other lines of the export. Text in a spreadsheet is always literal text or a plain
 number, never a formula.
 """
 
@@ -11,10 +12,13 @@ from __future__ import annotations
 
 import io
 import re
+from collections.abc import Callable
 from html.parser import HTMLParser
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
+
+from .markdown_html import render
 
 XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 BASE = "http://schemas.openxmlformats.org/"
@@ -23,6 +27,10 @@ MIME = "application/vnd.openxmlformats-officedocument."
 # Excel allows 32,767 UTF-16 units per cell; an emoji takes two
 CELL_CHARS = 16_000
 LIST_DEPTH = 9
+# characters that fit into a line of text on the sheet of one answer
+TEXT_WIDTH = 90
+# lines in one row of merged cells: Excel makes a row at most 409 points high, a line takes 15
+ROW_LINES = 26
 
 Run = tuple[str, frozenset[str]]  # text and its formats: "b", "i", "s", "code"
 
@@ -329,6 +337,14 @@ def _cell(value: str, bold: bool = False) -> str:
     return f'<c s="{BOLD if bold else TEXT}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>'
 
 
+def _line(block: dict[str, Any]) -> str:
+    text = plain(block["runs"])
+    if block["kind"] == "item":
+        mark = (f"{block['n']}. " if block["list"] else "• ") if block["first"] else ""
+        text = "    " * block["depth"] + mark + text
+    return text
+
+
 def sheet(page: Blocks) -> str:
     """Columns: speaker, time, text. A table starts in the text column and takes one cell per value."""
     rows: list[str] = []
@@ -344,19 +360,59 @@ def sheet(page: Blocks) -> str:
             for i, cells in enumerate(block["rows"]):
                 row(*(_cell(plain(cell)[:CELL_CHARS], bold=i == 0) for cell in cells))
             continue
-        text = plain(block["runs"])
+        text = _line(block)
         if block["kind"] == "heading" and block["level"] == 2:
             who, when = text, block.get("time", "")
             continue
-        if block["kind"] == "item":
-            mark = (f"{block['n']}. " if block["list"] else "• ") if block["first"] else ""
-            text = "    " * block["depth"] + mark + text
         for start in range(0, len(text), CELL_CHARS):
             # long text goes on in the next row
             row(_cell(text[start:start + CELL_CHARS], bold=block["kind"] == "heading"))
-    return (XML + f'<worksheet xmlns="{BASE}spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><cols><col min="1" max="2" width="18" customWidth="1"/>'
-            '<col min="3" max="3" width="80" customWidth="1"/><col min="4" max="20" width="24" customWidth="1"/></cols>'
-            f'<sheetData>{"".join(rows)}</sheetData><pageSetup orientation="landscape" fitToHeight="0"/></worksheet>')
+    return _worksheet([18, 18, 80] + [24] * 17, rows)
+
+
+def _worksheet(widths: list[int], rows: list[str], merged: str = "") -> str:
+    columns = "".join(f'<col min="{i}" max="{i}" width="{width}" customWidth="1"/>' for i, width in enumerate(widths, 1))
+    return (XML + f'<worksheet xmlns="{BASE}spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+            f'<cols>{columns}</cols><sheetData>{"".join(rows)}</sheetData>{merged}'
+            '<pageSetup orientation="landscape" fitToHeight="0"/></worksheet>')
+
+
+def answer_sheet(page: Blocks) -> str:
+    """Everything starts in column A. A table has an empty row above and below, so Excel sorts and filters it as
+    one range; text runs over merged cells and leaves the columns as wide as the tables need them."""
+    tables = [row for block in page.blocks if block["kind"] == "table" for row in block["rows"]]
+    widths = [min(50, max(10, *(len(plain(row[i])) + 2 for row in tables if i < len(row))))
+              for i in range(max(map(len, tables), default=0))]
+    while sum(widths) < TEXT_WIDTH:
+        widths.append(12 if tables else TEXT_WIDTH)
+    span = next(n for n in range(1, len(widths) + 1) if sum(widths[:n]) >= TEXT_WIDTH)
+    line_chars = sum(widths[:span])
+    most = ROW_LINES * line_chars if span > 1 else CELL_CHARS
+    rows: list[str] = []
+    merged: list[str] = []
+    after_table = False
+    for block in page.blocks:
+        table = block["kind"] == "table"
+        if rows and (table or after_table):
+            rows.append("<row/>")
+        after_table = table
+        if table:
+            rows += ["<row>" + "".join(_cell(plain(cell)[:CELL_CHARS], bold=i == 0) for cell in cells) + "</row>"
+                     for i, cells in enumerate(block["rows"])]
+            continue
+        for line in _line(block).split("\n"):
+            while True:  # long text goes on in the next row
+                end = len(line) if len(line) <= most else line.rfind(" ", 0, most) + 1 or most
+                part, line = line[:end], line[end:]
+                height = ""
+                if span > 1:  # Excel does not fit the height of merged cells
+                    merged.append(f'<mergeCell ref="A{len(rows) + 1}:{chr(64 + span)}{len(rows) + 1}"/>')
+                    height = f' ht="{15 * (len(part) // line_chars + 1)}" customHeight="1"'
+                rows.append(f"<row{height}>{_cell(part, bold=block['kind'] == 'heading')}</row>")
+                if not line:
+                    break
+    rows = [f'<row r="{n}"{row[4:]}' for n, row in enumerate(rows, 1)]  # what is merged is named by number
+    return _worksheet(widths, rows, f'<mergeCells count="{len(merged)}">{"".join(merged)}</mergeCells>' if merged else "")
 
 
 # ---- Package -----------------------------------------------------------------------------------
@@ -368,6 +424,24 @@ def _relationships(*targets: tuple[str, str]) -> str:
 
 def export(page_html: str, fmt: str) -> bytes:
     page = Blocks(page_html)
+    return _package(page, fmt, sheet)
+
+
+def answer(content: str, title: str, fmt: str) -> tuple[str, bytes]:
+    """One answer (Markdown) as (name, file). The name is the heading it starts with, or else `title`, which then
+    stands above the text; not in Excel when the answer has a table, which can start in the first row then."""
+    page = Blocks(f"<main>{render(content)}</main>")
+    for block in page.blocks:
+        if block["kind"] == "heading":
+            block["level"] -= 1  # `render` starts at 3, below title and speaker
+    if page.blocks and page.blocks[0]["kind"] == "heading":
+        title = plain(page.blocks[0]["runs"])
+    elif fmt == "docx" or not any(block["kind"] == "table" for block in page.blocks):
+        page.blocks.insert(0, {"kind": "heading", "level": 1, "runs": [(title, frozenset())]})
+    return title, _package(page, fmt, answer_sheet)
+
+
+def _package(page: Blocks, fmt: str, sheet: Callable[[Blocks], str]) -> bytes:
     if fmt == "docx":
         main = "word/document.xml"
         parts = {
