@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Security
+- **Offline and Enterprise on a Mac:** a program inside the lock could attach a disk image or a RAM disk, and macOS then mounted it under `/Volumes`. The documentation said that mounting was closed. Nothing left the Mac this way, and no protected folder could be covered. The lock now refuses the system services and drivers that attach an image. Ejecting a volume stays possible.
+
 ## [3.4.0] – 2026-12-25
 
 ### Added

@@ -6,6 +6,8 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
+import re
 import runpy
 import subprocess
 import sys
@@ -233,6 +235,51 @@ def test_the_lock_leaves_no_way_through_macos_or_a_later_start(tmp_path, monkeyp
     assert refused[0] == "holds", refused
     assert [line for line in refused[1:] if not line.startswith("EPERM")] == \
         ["open Documents/a", "open .cache/a", "open .studio/a"], refused
+
+
+HDIUTIL = "/usr/bin/hdiutil"
+
+
+def _attached(image):
+    listed = plistlib.loads(subprocess.check_output([HDIUTIL, "info", "-plist"], timeout=60))
+    return any(Path(item["image-path"]) == image for item in listed["images"])
+
+
+@pytest.mark.skipif(not platform_support.IS_MACOS, reason="macOS enterprise edition")
+def test_the_lock_attaches_no_disk_image_but_still_ejects_one(tmp_path, monkeypatch):
+    """macOS mounts an attached image itself, outside the lock. So the lock has to refuse the attaching.
+
+    Listing and ejecting must stay possible: in the lock the server asks whether its volume is encrypted, and the app
+    ejects that volume when its supervisor is gone.
+    """
+    home, mount = tmp_path.resolve() / "home", tmp_path.resolve() / "mount"
+    home.mkdir()
+    mount.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    lock = runpy.run_path(str(LAUNCHER))["locked"](home / "Apps/Cloudfree.app/Contents/MacOS/Cloudfree", home, home, home)
+    image = tmp_path.resolve() / "probe.dmg"
+
+    def run(*command, locked=True):
+        return subprocess.run([*(lock if locked else ()), *command], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+
+    if run(HDIUTIL, "create", "-size", "5m", "-fs", "HFS+", "-volname", "StudioLockProbe", image, locked=False).returncode:
+        pytest.skip("this computer makes no disk image")
+    try:
+        # Without a mount point of its own: then macOS does the mounting, under /Volumes.
+        for attempt in ((HDIUTIL, "attach", "-nobrowse", image), (HDIUTIL, "attach", "-nomount", "ram://2048"),
+                        ("/usr/sbin/diskutil", "image", "attach", image)):
+            done = run(*attempt)
+            for disk in re.findall(r"^/dev/disk\d+\b", done.stdout if done.returncode == 0 else "", re.MULTILINE)[:1]:
+                run(HDIUTIL, "detach", "-force", disk, locked=False)  # the lock failed: leave nothing behind
+            assert done.returncode and not _attached(image), attempt
+        assert run(HDIUTIL, "attach", "-nobrowse", "-mountpoint", mount, image, locked=False).returncode == 0
+        listed = run(HDIUTIL, "info", "-plist")
+        assert listed.returncode == 0 and str(image) in listed.stdout, listed.stderr
+        ejected = run(HDIUTIL, "detach", mount)
+        assert ejected.returncode == 0 and not _attached(image), ejected.stderr
+    finally:
+        if _attached(image):
+            run(HDIUTIL, "detach", "-force", mount, locked=False)
 
 
 @pytest.mark.skipif(not platform_support.IS_MACOS, reason="macOS enterprise edition")
