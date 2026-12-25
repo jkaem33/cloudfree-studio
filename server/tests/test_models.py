@@ -788,9 +788,9 @@ async def test_shutdown_pauses_a_running_download(settings, server):
     await until(lambda: partial.exists() and partial.stat().st_size > 0)
     task = mgr._task
     task.cancel()
-    server.gate.set()
     with pytest.raises(asyncio.CancelledError):
         await task
+    server.gate.set()  # only now: the transfer thread must find the stop, however slow the computer is
     state = json.loads(settings.data_path("model_state").read_text())
     assert state["jobs"]["tiny-gguf"]["state"] == "paused"
     assert 0 < (settings.models_dir / "Tiny-GGUF" / "a.gguf.part").stat().st_size < 300_000
