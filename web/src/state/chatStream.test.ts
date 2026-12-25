@@ -189,6 +189,11 @@ describe('parseDone / parseStats', () => {
     expect(parseDone({ message_id: 'old' }).id).toBe('old')
   })
 
+  it('takes over how the thinking ended, only when the server says so', () => {
+    expect(parseStats({ tokens: 3, thinking_cut: true, thinking_unlimited: true })).toMatchObject({ thinking_cut: true, thinking_unlimited: true })
+    expect(parseStats({ tokens: 3, thinking_cut: 'no' })).not.toHaveProperty('thinking_cut')
+  })
+
   it('returns null stats when nothing was measured', () => {
     expect(parseStats({ stats: { finish_reason: 'stop' } })).toBeNull()
     expect(parseStats({ tps: 3 })).toEqual({ tokens: undefined, tokens_per_second: 3, seconds: undefined, thinking_seconds: undefined })

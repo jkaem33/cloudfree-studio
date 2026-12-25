@@ -122,16 +122,16 @@ function llmHint(llm: LlmStatus, now: number): string | null {
     case 'loading':
       return t('chat.llmHint.loading')
     case 'ready': {
-      if (minutes === 0) return t('chat.llmHint.staysLoaded')
+      // first the time: a model loaded only because somebody typed goes even with the idle rule off
       const until = llm.unload_at ? untilText(llm.unload_at, now) : null
       if (until) return until
+      if (minutes === 0) return t('chat.llmHint.staysLoaded')
       // held for work (e.g. a chat title) or an older server: no countdown to show
       return minutes ? t('chat.llmHint.unloadsAfter', { n }) : null
     }
     default:
-      if (reason === 'leerlauf') {
-        return minutes ? t('chat.llmHint.idleUnloadedAfter', { n }) : t('chat.llmHint.idleUnloaded')
-      }
+      // without a number: on battery, in short memory or unused after typing it goes earlier
+      if (reason === 'leerlauf') return t('chat.llmHint.idleUnloaded')
       if (reason === 'manuell') return t('chat.llmHint.manual')
       if (reason === 'absturz') return t('chat.llmHint.crashed')
       if (reason === 'wechsel') return t('chat.llmHint.switched')

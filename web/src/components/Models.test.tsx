@@ -411,6 +411,17 @@ it('says that an installed chat model has to be chosen', async () => {
   expect(host.textContent).toContain('select “Use for chat”')
 })
 
+it.each([
+  ['a model loaded while typing goes even with the idle rule off', { state: 'ready', idle_unload_minutes: 0, unload_at: new Date(Date.now() + 170_000).toISOString() }, 'Unloads automatically in ~3 min.'],
+  ['without such a time it stays', { state: 'ready', idle_unload_minutes: 0, unload_at: null }, 'Stays loaded until'],
+  ['after that no time is named, it can have been a shorter one', { state: 'unloaded', idle_unload_minutes: 15, last_unload_reason: 'leerlauf' }, 'Unloaded because it was not used.'],
+])('the model display: %s', async (_, llm, hint) => {
+  studio.value = { connection: 'online', status: { llm, workbench: 'frei' } }
+  await show(<ModelPill stream={null} />)
+  await click((b) => b.className.includes('pill'))
+  expect(host.querySelector('.mem-legend__hint')!.textContent).toContain(hint)
+})
+
 it('says when memory is short in a long chat, and does not call the chat full', async () => {
   const note = (tokens: number, memoryShort: boolean) =>
     show(<LongChatNote ctx={{ tokens, limit: 65536, warn_at: 49152 }} onSummarize={() => {}} disabled={false} memoryShort={memoryShort} />)

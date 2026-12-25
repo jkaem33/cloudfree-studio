@@ -359,7 +359,7 @@ def test_chat_runs_pass_cache_keys_and_commit_after_saving(client, fake_llm):
     chat = client.post("/api/chats").json()
     send(client, chat["id"], "Eins")
     first = fake_llm.calls[-1]["cache"]
-    assert first.chat_id == chat["id"] and first.key is None and first.append_user == "Eins"
+    assert first.chat_id == chat["id"] and first.append_user == "Eins"
     assert fake_llm.commits and fake_llm.commits[-1][0] == chat["id"]
     committed = fake_llm.commits[-1][1]
 
@@ -396,7 +396,7 @@ def test_mlx_backend_appends_raw_tokens_when_the_key_matches(monkeypatch):
             self.text, self.token, self.generation_tokens = "x", token, n
             self.generation_tps, self.prompt_tokens, self.finish_reason = 1.0, 0, finish
 
-    def fake_stream_generate(model, tok, prompt, max_tokens, sampler, logits_processors=None, prompt_cache=None):
+    def fake_stream_generate(model, tok, prompt, max_tokens, sampler, logits_processors=None, prompt_cache=None, **_kw):
         calls.append({"prompt": list(prompt), "cache": prompt_cache, "processors": logits_processors})
         yield R(ord("a"), 1)
         yield R(0, 2, "stop")  # <|im_end|>

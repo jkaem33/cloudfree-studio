@@ -487,7 +487,8 @@ function Shell() {
     }
   }
 
-  const applyHelperPrompt = (prompt: string) => {
+  const helperPrompt = useRef<(prompt: string) => void>(() => {})
+  helperPrompt.current = (prompt) => {
     const before = studio.draft.prompt
     studio.setDraft({ prompt })
     studio.dismissHelperResult()
@@ -500,6 +501,8 @@ function Shell() {
       })
     }
   }
+  // Always the same function: the Markdown of every answer depends on it and would render again with each token
+  const applyHelperPrompt = useCallback((prompt: string) => helperPrompt.current(prompt), [])
 
   /* ---------- drawer (phone) ---------- */
 

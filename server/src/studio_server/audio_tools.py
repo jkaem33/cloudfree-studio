@@ -307,6 +307,7 @@ def register(app, studio):
             raise HTTPException(409, i18n.msg("audio.install"))
         if not body.caption.strip() or bool(body.lyrics.strip()) == (body.mode == "instrumental"):
             raise HTTPException(422, i18n.msg("audio.failed"))
+        await studio.assistant.preload_ended()
         # Never hold the workbench only to wait for another audio job
         if (lock.locked() or studio.jobs.user_paused or studio.update_locked() or studio.betrieb.queue_gate()
                 or not studio.workbench.try_acquire(Holder("text", entry.name))):
@@ -342,6 +343,7 @@ def register(app, studio):
         except ValueError as exc:
             raise HTTPException(422, i18n.msg("audio.syllables")) from exc
         payload["digests"] = [part.sha256 for part in entry.files]
+        await studio.assistant.preload_ended()
         # Never hold the workbench only to wait for another audio job
         if (lock.locked() or studio.jobs.user_paused or studio.update_locked() or studio.betrieb.queue_gate()
                 or not studio.workbench.try_acquire(Holder("text", entry.name))):

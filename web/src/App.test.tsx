@@ -9,13 +9,13 @@ import type { StudioImage } from './api/types'
 
 const picture = (patch: Partial<StudioImage>) => ({ id: 'one', sheet: 'B-0001', prompt: 'a red bridge', preset: 'entwurf', width: 1216, height: 896, seed: 7,
   created_at: '2026-12-16T12:00:00Z', ...patch }) as StudioImage
-const seen = vi.hoisted(() => ({ image: {} as object, setDraft: vi.fn(), focus: vi.fn(), toast: vi.fn(), render: () => {} }))
+const seen = vi.hoisted(() => ({ image: {} as object, setDraft: vi.fn(), focus: vi.fn(), toast: vi.fn(), render: () => {}, draft: 'mine', forChat: [] as ((prompt: string) => void)[] }))
 const nothing = vi.hoisted(() => () => null)
 
 vi.mock('./state/studio', async original => {
   const real = await original<typeof import('./state/studio')>()
   return { ...real, StudioProvider: ({ children }: { children: React.ReactNode }) => children, useStudio: () => ({
-    view: { filter: 'alle', q: '' }, draft: { prompt: 'mine' }, jobs: [], gallery: { images: [seen.image], loaded: true }, imageById: new Map(), missingImages: new Set(),
+    view: { filter: 'alle', q: '' }, draft: { prompt: seen.draft }, dismissHelperResult: () => {}, jobs: [], gallery: { images: [seen.image], loaded: true }, imageById: new Map(), missingImages: new Set(),
     subscribeJobTransitions: () => () => {}, ensureImage: () => {}, setDraft: seen.setDraft, requestPromptFocus: seen.focus,
   }) }
 })
@@ -30,7 +30,7 @@ vi.mock('./components/ImageMode', () => ({ ImageMode: ({ onOpenImage }: { onOpen
 vi.mock('./components/Viewer', () => ({ Viewer: ({ onUsePrompt }: { onUsePrompt: (img: object) => void }) => <button onClick={() => onUsePrompt(seen.image)}>use prompt</button> }))
 vi.mock('./components/BigIdeas', async original => ({ ...await original<object>(), StoryboardPage: nothing, useStoryboards: () => ({}) }))
 vi.mock('./components/Sidebar', () => ({ Sidebar: nothing }))
-vi.mock('./components/ChatView', () => ({ ChatView: nothing }))
+vi.mock('./components/ChatView', () => ({ ChatView: ({ onUsePrompt }: { onUsePrompt: (prompt: string) => void }) => { seen.forChat.push(onUsePrompt); return null } }))
 vi.mock('./components/Settings', () => ({ SettingsPage: nothing }))
 vi.mock('./components/NightShift', () => ({ NachtschichtPage: nothing }))
 vi.mock('./components/Models', () => ({ ModelsPage: nothing }))
@@ -82,4 +82,20 @@ it.each([undefined, 7])('leaves the written prompt alone when the picture has no
   expect(seen.setDraft).not.toHaveBeenCalled()
   expect(seen.toast).toHaveBeenCalledWith('This picture has no prompt.')
   expect(host.textContent).toContain('use prompt')
+})
+
+it('gives the chat the same function with every render, and it knows the draft of now', async () => {
+  seen.forChat.length = 0
+  window.history.replaceState(null, '', '/bild')
+  await act(async () => root.render(<App />))
+  act(() => seen.render())
+  seen.draft = 'written since'
+  act(() => seen.render())
+  expect(seen.forChat.length).toBeGreaterThan(2)
+  expect(new Set(seen.forChat).size).toBe(1)
+  act(() => seen.forChat[0]('a green bridge'))
+  expect(seen.setDraft).toHaveBeenLastCalledWith({ prompt: 'a green bridge' })
+  seen.toast.mock.lastCall![2].onClick()
+  expect(seen.setDraft).toHaveBeenLastCalledWith({ prompt: 'written since' })
+  seen.draft = 'mine'
 })

@@ -2425,6 +2425,7 @@ textarea {
   border-radius: var(--r-xs);
   font-size: var(--fs-sm);
   font-weight: 500;
+  text-align: left;
   color: var(--ink-3);
 }
 .think__secs {
@@ -3851,14 +3852,18 @@ textarea {
   border-top: 0;
 }
 /* chat composer: when the row would overflow (mic and Knowledge present, recording), ChatView sets
-   data-tight and the style menu, persona menu and prompt helper fold into icon chips */
+   data-tight, the style menu, persona menu and prompt helper fold into icon chips, and the thinking
+   chip says only its level */
 .composer__bar[data-tight] .chip--fold {
   width: 32px;
   padding: 0;
   justify-content: center;
 }
 .composer__bar[data-tight] .chip--fold .chip-label,
-.composer__bar[data-tight] .chip--fold .chip__chev {
+.composer__bar[data-tight] .chip--fold .chip__chev,
+.composer__bar[data-tight] .chip--thinking .chip__chev,
+.composer__bar[data-tight] .chip-label--roomy,
+.composer__bar:not([data-tight]) .chip-label--tight {
   display: none;
 }
 /* still too wide after folding (extreme zoom): the bar wraps, Send stays at the end */
@@ -5489,6 +5494,10 @@ textarea {
   max-width: 14ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* its names are Studio's own and short: never cut them */
+.chip--thinking .chip-label {
+  max-width: none;
 }
 .chip__chev {
   flex: none;

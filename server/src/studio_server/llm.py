@@ -24,7 +24,10 @@ MLX, checked against mlx-lm 0.32.2 / mlx 0.32.5:
   appended as raw tokens (`<|im_end|>` if needed, `\\n<|im_start|>user\\n...<|im_end|>\\n
   <|im_start|>assistant\\n` + thinking head); rendering the template again breaks the prefix.
   After an answer the cache holds the prompt + all generated tokens (generate_step puts
-  every emitted token into the cache before it is emitted).
+  every emitted token into the cache before it is emitted). A mark (`_Mark`) keeps the state
+  right before the last question, so the answer can be written again or the question changed.
+- `prompt_progress_callback` (generate_step) runs between the parts of a prompt (2048 tokens)
+  and may raise: that is Stop while reading. mlx-vlm 0.8.6 has no such callback.
 - Images in the chat (lab 2026-12-16, test i): Qwen3.6 ships an image encoder
   (`vision_config`, 333 `vision_tower` tensors). `mlx_vlm.load(path) -> (model, processor)`,
   `mlx_vlm.apply_chat_template(processor, model.config, messages, num_images=n,
@@ -46,10 +49,10 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Iterator, Protocol
+from typing import Any, AsyncIterator, Callable, Iterator, Protocol, Sequence
 
 from . import i18n, platform_support
 from .chat_template import Stopped, TemplateProcess
@@ -64,6 +67,7 @@ i18n.register({
         "en": "The chat model is busy right now. Unloading works as soon as the answer is finished.",
         "de": "Das Chatmodell ist gerade beschäftigt. Entladen geht, sobald die Antwort fertig ist.",
     },
+    "llm.loading": {"en": "The chat model is loading.", "de": "Das Chatmodell lädt."},
     "llm.unloading": {"en": "The chat model is being unloaded.", "de": "Das Chatmodell wird entladen."},
     "llm.model_missing": {"en": "Model folder missing: {path}", "de": "Modellordner fehlt: {path}"},
     "llm.no_vision": {
@@ -82,6 +86,16 @@ i18n.register({
 # "Answer cut off" with "Continue".
 MAX_TOKENS = 8192
 MAX_TOKENS_THINKING = 16384
+# Thinking levels. "short": after this many tokens the closing text ends the thinking and the answer
+# begins. The text is the one from Qwen's documentation; with Qwen's tokenizer it has 25 tokens.
+THINKING_LEVELS = ("off", "short", "full")
+THINKING_BUDGET_SHORT = 1024
+THINKING_CLOSING = (
+    "\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now."
+    "\n</think>\n\n"
+)
+THINKING_CLOSING_TOKENS = 25
+TOOL_CALL = "<tool_call>"
 # Upper limit for the context of one chat. Qwen3.6 could do more, but the memory for
 # the history grows with it (roughly 2.6 GB at 128k next to a ~20 GB model).
 CONTEXT_LIMIT = 65536
@@ -90,6 +104,8 @@ CONTEXT_LIMIT = 65536
 VISION_MEMORY_NEEDED_BYTES = 24 * 1024**3
 # A borrowed model waits this long for the next step that uses it, then its memory is free again
 GUEST_SECONDS = 20
+# A model loaded while somebody was typing goes after this time if no question came
+PRELOAD_SECONDS = 180
 # A text Qwen (mlx-lm) takes roughly this much; it is unloaded before image mode.
 TEXT_MEMORY_BYTES = 20 * 1024**3
 # From this share on, Studio suggests "Summarize and continue in a new chat"
@@ -122,8 +138,17 @@ def sampling_for(profile: str | None, thinking: bool) -> dict[str, float]:
     return dict(table[bool(thinking)])
 
 
-def max_tokens_for(thinking: bool) -> int:
-    return MAX_TOKENS_THINKING if thinking else MAX_TOKENS
+def thinking_level(thinking: bool | None, level: str | None) -> str | None:
+    """The level a request asks for: `level`, else the plain switch (on = full). None: it says nothing."""
+    if level in THINKING_LEVELS or thinking is None:
+        return level
+    return "full" if thinking else "off"
+
+
+def max_tokens_for(level: str) -> int:
+    if level == "short":
+        return MAX_TOKENS + THINKING_BUDGET_SHORT + THINKING_CLOSING_TOKENS
+    return MAX_TOKENS_THINKING if level == "full" else MAX_TOKENS
 
 # German texts as constants only for old imports; the UI text comes from msg("llm.busy")
 BUSY_DETAIL = msg("llm.busy", "de")
@@ -149,6 +174,8 @@ class Chunk:
     finish_reason: str | None = None
     # Tokens in the context after this chunk (prompt cache + generated); None = unknown
     context_tokens: int | None = None
+    # The thinking was ended by `thinking_budget`, not by the model
+    thinking_cut: bool = False
 
 
 @dataclass
@@ -159,7 +186,8 @@ class CacheUse:
     the cache held, the backend only appends `append_user` as raw tokens (warm). Otherwise
     it computes the whole prompt again (cold) and then holds the cache of this chat until
     `commit_cache` confirms it with the new fingerprint. Backends with their own prefix
-    cache (llama.cpp) may ignore it.
+    cache (llama.cpp) may ignore it. A backend may also go back to the state right before
+    the last question if `key` is the fingerprint of that state (regenerate, changed question).
     """
 
     chat_id: str
@@ -179,9 +207,12 @@ class LLMBackend(Protocol):
     Optional (looked up with getattr): `backend_id` ("mlx" | "llamacpp"),
     `display_name` (model name for the UI), `mode` ("text" | "vision" | None),
     `vision_available()`, `load(vision=True)`, `commit_cache(chat_id, key)`,
+    `forget(chat_id)` (drop what is kept of a deleted chat),
+    `read_ahead(messages, tools, cache, stop, limit, first)` (see `MlxBackend.read_ahead`),
     `images_in_text_mode` (True: images work without reloading, see `ensure_loaded`),
     `vision_only` (True: there is no text mode to reload into, see `text_reload`),
     `accepts_stop` (True: `stream(..., stop=threading.Event)` aborts promptly),
+    `limits_thinking()` (True: `stream(..., thinking_budget=n)` ends the thinking after n tokens),
     `alive()` (False: the backend died while loaded, e.g. a crashed subprocess),
     `close()` (stop everything on server shutdown) and `pids()` (child processes).
     """
@@ -193,30 +224,99 @@ class LLMBackend(Protocol):
 
 
 @dataclass
+class _Mark:
+    """The cache right before the last question. Keys and values stay in the cache itself."""
+
+    key: str  # fingerprint of the history up to here
+    position: int
+    states: list[list[Any] | None]  # per layer: the arrays of an ArraysCache, None for a KVCache
+
+
+@dataclass
 class _Session:
     chat_id: str
     cache: Any
     tokens: list[int]
     key: str | None = None  # None: not confirmed yet (answer running or aborted)
+    mark: _Mark | None = None
+    # `read_ahead` was interrupted: these tokens are still to be read before `key` holds
+    rest: list[int] = field(default_factory=list)
 
 
 IM_END = "<|im_end|>"
 
 
 def append_suffix(user_text: str, thinking: bool, closed: bool) -> str:
-    """Raw text for the next user message behind a held cache (ChatML)."""
+    """Raw text for the next user message behind a held cache (ChatML), trimmed as in the template."""
     head = "<think>\n" if thinking else "<think>\n\n</think>\n\n"
     return (
         ("" if closed else IM_END)
-        + f"\n<|im_start|>user\n{user_text}{IM_END}\n<|im_start|>assistant\n"
+        + f"\n<|im_start|>user\n{user_text.strip()}{IM_END}\n<|im_start|>assistant\n"
         + head
     )
+
+
+def _penalty_with_context(penalty: Callable, held: list[int]) -> Callable:
+    """mlx-lm shows the penalty only the tokens of this call; the window also covers what the cache holds."""
+    if not held:
+        return penalty
+    import mlx.core as mx
+
+    before = mx.array(held)
+
+    def process(tokens: Any, logits: Any) -> Any:
+        return penalty(tokens if len(tokens) >= PRESENCE_CONTEXT else mx.concatenate([before, tokens]), logits)
+
+    return process
+
+
+def unplanned_tools(thinking: str, names: Sequence[str]) -> bool:
+    """May a tool call not follow the cut? Qwen, cut off, likes to order a picture nobody asked for
+    (measured: up to 44 % for some questions). If it wants a tool, it names it early in its thinking."""
+    return bool(names) and not any(name in thinking for name in names)
+
+
+class ThinkingBudget:
+    """Logits processor of one answer: after `budget` tokens only the closing text can follow, unless
+    the thinking ended before. After a cut, the tokens of `block(thinking)` cannot follow either.
+    Everything stays lazy: only the thinking is read back, once, at the cut."""
+
+    def __init__(
+        self, budget: int, closing: list[int], end: int, block: Callable[[list[int]], list[int]] | None = None
+    ) -> None:
+        self.budget, self.closing, self.end = budget, closing, end
+        self._block = block
+        self._blocked: list[int] | None = None
+        self._start: int | None = None
+
+    def __call__(self, tokens: Any, logits: Any) -> Any:
+        if self._start is None:
+            self._start = tokens.size  # the prompt, or with a held cache only its last part
+        n = tokens.size - self._start - self.budget
+        if n < 0:
+            return logits
+        import mlx.core as mx
+
+        if n >= len(self.closing):
+            if self._blocked is None:
+                thought = tokens[self._start : self._start + self.budget].tolist()
+                self._blocked = self._block(thought) if self._block and self.end not in thought else []
+            for token in self._blocked:
+                logits = mx.where(mx.arange(logits.shape[-1]) == token, -mx.inf, logits)
+            return logits
+        ended = mx.any(tokens[self._start : self._start + self.budget] == self.end)
+        forced = mx.where(mx.arange(logits.shape[-1]) == self.closing[n], 0.0, -mx.inf).astype(logits.dtype)
+        return mx.where(ended, logits, forced)
+
+    def cut(self, written: list[int]) -> bool:
+        return len(written) > self.budget and self.end not in written[: self.budget]
 
 
 class MlxBackend:
     """MLX model (Apple silicon). All calls run in the same worker thread."""
 
     backend_id = "mlx"
+    accepts_stop = True
 
     def __init__(self, model_dir: Path, display_name: str | None = None) -> None:
         self.model_dir = Path(model_dir)
@@ -377,6 +477,21 @@ class MlxBackend:
     def _encode(self, text: str) -> list[int]:
         return list(self.tokenizer.encode(text, add_special_tokens=False))
 
+    def limits_thinking(self) -> bool:
+        """The end of the thinking must be one token, or `ThinkingBudget` cannot see it."""
+        self._ensure_tokenizer()
+        return len(self._encode(ThinkParser.CLOSE)) == 1
+
+    def _thinking_budget(self, budget: int | None, tool_names: Sequence[str]) -> ThinkingBudget | None:
+        if budget is None:
+            return None
+
+        def block(thought: list[int]) -> list[int]:
+            call = self._encode(TOOL_CALL)
+            return call if len(call) == 1 and unplanned_tools(self.tokenizer.decode(thought), tool_names) else []
+
+        return ThinkingBudget(budget, self._encode(THINKING_CLOSING), self._encode(ThinkParser.CLOSE)[0], block)
+
     def _continuation(self, prompt: str, tokens: list[int], cache: CacheUse) -> list[int] | None:
         if self.model_dir.name.startswith("hf-"):
             # A different chat template may rewrite earlier turns or omit reasoning.
@@ -401,8 +516,170 @@ class MlxBackend:
     def drop_cache(self) -> None:
         self.session = None
 
+    def forget(self, chat_id: str) -> None:
+        """Drop the cache of a deleted chat."""
+        if self.session is None or self.session.chat_id != chat_id:
+            return
+        import mlx.core as mx
+
+        self.session = None
+        mx.clear_cache()
+
+    def _open_session(
+        self, prompt: str, cache: CacheUse, progress: Callable[[int, int], None]
+    ) -> tuple[_Session, list[int], int]:
+        """The session for this answer, the tokens still to read, and how many were read here already."""
+        session = self.session
+        if (session is not None and session.chat_id == cache.chat_id
+                and cache.key is not None and cache.append_user is not None):
+            if session.key != cache.key and session.mark is not None and session.mark.key == cache.key:
+                self._rewind(session, session.mark)
+            if session.key == cache.key:
+                read = len(session.rest)
+                self._read_rest(session, progress)
+                ids = self._continuation(prompt, session.tokens, cache)
+                if ids is not None:
+                    self._set_mark(session, cache.key)
+                    session.key = None  # valid again only after commit_cache
+                    return session, ids, read
+        ids = self._encode(prompt)
+        start = self._question_start(prompt, ids, cache)
+        if session is None or not start or session.tokens + session.rest != ids[:start] or not self._can_mark(session):
+            from mlx_lm.models.cache import make_prompt_cache
+
+            # Cold: drop the old cache (also another chat's), new one for this chat
+            session = self.session = None
+            session = self.session = _Session(cache.chat_id, make_prompt_cache(self.model), [])
+            if not self._can_mark(session):
+                start = 0
+            session.rest = ids[:start]
+        # else the system message of a first question, read ahead with the same clock time
+        session.chat_id, session.key = cache.chat_id, None
+        read = len(session.rest)
+        self._read_rest(session, progress)
+        if start and cache.key is not None:
+            self._set_mark(session, cache.key)
+        return session, ids[start:], read
+
+    def _question_start(self, prompt: str, ids: list[int], cache: CacheUse) -> int:
+        """Where the last question begins in `ids`. 0: not certain, then there is no mark."""
+        if cache.key is None or cache.append_user is None:
+            return 0
+        suffix = append_suffix(cache.append_user, cache.thinking, closed=True)
+        if not prompt.endswith(IM_END + suffix):
+            return 0
+        tail = self._encode(suffix)
+        start = len(ids) - len(tail)
+        return start if start > 0 and ids[start:] == tail and self._closed(ids[:start]) else 0
+
+    def _can_mark(self, session: _Session) -> bool:
+        """Only caches whose earlier state is certain. Models from the search have their own chat template."""
+        if self.model_dir.name.startswith("hf-") or not isinstance(session.cache, list):
+            return False
+        from mlx_lm.models.cache import ArraysCache, KVCache
+
+        return bool(session.cache) and all(type(c) in (KVCache, ArraysCache) for c in session.cache)
+
+    def _set_mark(self, session: _Session, key: str) -> None:
+        session.mark = None
+        if not self._can_mark(session):
+            return
+        import mlx.core as mx
+        from mlx_lm.models.cache import ArraysCache
+
+        # Evaluated: otherwise the mark would hold on to the whole calculation before it
+        mx.eval([c.state for c in session.cache])
+        session.mark = _Mark(
+            key, len(session.tokens), [list(c.cache) if type(c) is ArraysCache else None for c in session.cache]
+        )
+
+    @staticmethod
+    def _rewind(session: _Session, mark: _Mark) -> None:
+        """Back to the mark. What was read or written after it is overwritten by the next answer."""
+        for c, states in zip(session.cache, mark.states, strict=True):
+            if states is None:
+                c.offset = mark.position
+            else:
+                c.cache = list(states)
+        del session.tokens[mark.position:]
+        session.key = mark.key
+
+    def _read_rest(self, session: _Session, progress: Callable[[int, int], None]) -> None:
+        """Read `session.rest` into the cache without writing an answer.
+
+        After a stop the session holds what was read so far; going on from there reads the same parts."""
+        if not session.rest:
+            return
+        import mlx.core as mx
+        from mlx_lm.generate import generate_step, generation_stream, wired_limit
+
+        rest, done = session.rest, 0
+
+        def note(n: int, total: int) -> None:
+            nonlocal done
+            done = n
+            progress(n, total)
+
+        try:
+            with wired_limit(self.model, [generation_stream]):
+                for _ in generate_step(
+                    mx.array(rest), self.model, max_tokens=0, prompt_cache=session.cache, prompt_progress_callback=note
+                ):
+                    pass
+        finally:
+            session.tokens.extend(rest[:done])
+            session.rest = rest[done:]
+        # The last token is only computed when somebody needs it: now, not with the question
+        mx.eval([c.state for c in session.cache])
+
+    def read_ahead(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, cache: CacheUse,
+        stop: threading.Event, limit: int, first: bool,
+    ) -> None:
+        """Read what comes before the next question (the last of `messages` stands for it), text mode only.
+
+        The cache is then as after a saved answer: `cache.key` matches. For the `first` question there is
+        no key, because a key does not know the clock time in the system message: that text must be the same.
+        Nothing is read if it is there already, from `limit` tokens on, or for a `first` question while the
+        cache holds a chat: that chat is worth more than a system message."""
+        if self.model is None or self.mode != "text" or self.model_dir.name.startswith("hf-"):
+            return
+        from mlx_lm.models.cache import make_prompt_cache
+
+        def progress(done: int, total: int) -> None:
+            if stop.is_set():
+                raise Stopped
+
+        try:
+            prompt = self.render_prompt(messages, cache.thinking, tools, stop)
+            ids = self._encode(prompt)
+            ids = ids[: self._question_start(prompt, ids, cache)]
+            if stop.is_set() or not 0 < len(ids) < limit:
+                return
+            session = self.session
+            if first:
+                if session is not None and (session.key is not None or session.mark is not None):
+                    return
+                there = session is not None and session.tokens + session.rest == ids
+            else:
+                there = session is not None and session.chat_id == cache.chat_id and (
+                    session.key == cache.key or session.mark is not None and session.mark.key == cache.key)
+            if not there:
+                session = _Session(cache.chat_id, make_prompt_cache(self.model), [], None if first else cache.key, rest=ids)
+                if not self._can_mark(session):
+                    return
+                self.session = session  # before reading: never the caches of two chats
+            self._read_rest(session, progress)
+        except Stopped:
+            pass
+        except BaseException as exc:
+            self.session = None  # nobody knows what the cache holds
+            # Only the kind of error: its text could quote the chat, and this one ends up in the log
+            raise RuntimeError(type(exc).__name__) from None
+
     def _stream_vision(
-        self, prompt: str, max_tokens: int, cfg: dict[str, float], images: list[str] | None
+        self, prompt: str, max_tokens: int, cfg: dict[str, float], images: list[str] | None,
+        limit: ThinkingBudget | None,
     ) -> Iterator[Chunk]:
         from mlx_vlm import stream_generate as vlm_stream_generate
 
@@ -417,9 +694,14 @@ class MlxBackend:
         if cfg.get("presence_penalty"):
             kwargs["presence_penalty"] = cfg["presence_penalty"]
             kwargs["presence_context_size"] = PRESENCE_CONTEXT
+        if limit is not None:
+            kwargs["logits_processors"] = [limit]  # mlx-vlm runs it after its own penalty
+        seen: list[int] = []
         gen = vlm_stream_generate(self.model, self.processor, prompt, image=list(images or []) or None, **kwargs)
         try:
             for r in gen:
+                if limit is not None and r.token is not None:
+                    seen.append(int(r.token))
                 yield Chunk(
                     text=r.text,
                     tokens=r.generation_tokens,
@@ -427,6 +709,7 @@ class MlxBackend:
                     prompt_tokens=r.prompt_tokens,
                     finish_reason=r.finish_reason,
                     context_tokens=(r.prompt_tokens + r.generation_tokens) or None,
+                    thinking_cut=limit is not None and limit.cut(seen),
                 )
         finally:
             close = getattr(gen, "close", None)
@@ -441,15 +724,20 @@ class MlxBackend:
         sampling: dict[str, float] | None = None,
         cache: CacheUse | None = None,
         images: list[str] | None = None,
+        stop: threading.Event | None = None,
+        thinking_budget: int | None = None,
+        tool_names: Sequence[str] = (),
     ) -> Iterator[Chunk]:
+        """With `stop`, reading the prompt ends between two parts and nothing is yielded (not in image mode)."""
         from mlx_lm import stream_generate
         from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
         if self.model is None:
             raise RuntimeError(msg("llm.not_loaded"))
         cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
+        limit = self._thinking_budget(thinking_budget, tool_names)
         if self.mode == "vision":
-            yield from self._stream_vision(prompt, max_tokens, cfg, images)
+            yield from self._stream_vision(prompt, max_tokens, cfg, images, limit)
             return
         if images:
             raise RuntimeError(msg("llm.images_need_vision"))
@@ -459,38 +747,35 @@ class MlxBackend:
             processors = make_logits_processors(
                 presence_penalty=cfg["presence_penalty"], presence_context_size=PRESENCE_CONTEXT
             )
-        extra: dict[str, Any] = {}
-        session = self.session
-        if cache is not None:
-            warm = (
-                session is not None
-                and session.chat_id == cache.chat_id
-                and session.key is not None
-                and cache.key is not None
-                and session.key == cache.key
-                and cache.append_user is not None
-            )
-            ids = self._continuation(prompt, session.tokens, cache) if warm and session is not None else None
-            if ids is None:
-                from mlx_lm.models.cache import make_prompt_cache
 
-                # Cold: drop the old cache (also another chat's), new one for this chat
-                self.session = None
-                ids = self._encode(prompt)
-                session = _Session(chat_id=cache.chat_id, cache=make_prompt_cache(self.model), tokens=[])
-            session.key = None  # valid again only after commit_cache
-            self.session = session
+        def progress(done: int, total: int) -> None:
+            if stop is not None and stop.is_set():
+                raise Stopped
+
+        extra: dict[str, Any] = {"prompt_progress_callback": progress}
+        session: _Session | None = None
+        read = 0
+        if cache is not None:
+            try:
+                session, ids, read = self._open_session(prompt, cache, progress)
+            except BaseException as exc:
+                self.session = None  # read in part: nobody knows what the cache holds
+                if isinstance(exc, Stopped):
+                    return
+                raise
             extra["prompt_cache"] = session.cache
-            gen_prompt: Any = ids
+            if processors:
+                processors = [_penalty_with_context(p, session.tokens[-PRESENCE_CONTEXT:]) for p in processors]
         else:
             ids = self._encode(prompt)
-            gen_prompt = ids
-        base = len(session.tokens) if (cache is not None and session is not None) else 0
+        if limit is not None:
+            processors = [*(processors or []), limit]  # last, so nothing changes the closing text any more
+        base = len(session.tokens) if session is not None else 0
         seen: list[int] = []
         gen = stream_generate(
             self.model,
             self.tokenizer,
-            gen_prompt,
+            ids,
             max_tokens=max_tokens,
             sampler=sampler,
             logits_processors=processors,
@@ -504,13 +789,24 @@ class MlxBackend:
                     text=r.text,
                     tokens=r.generation_tokens,
                     tps=r.generation_tps,
-                    prompt_tokens=r.prompt_tokens,
+                    prompt_tokens=read + r.prompt_tokens,
                     finish_reason=r.finish_reason,
                     context_tokens=base + len(ids) + len(seen),
+                    thinking_cut=limit is not None and limit.cut(seen),
                 )
+        except Stopped:
+            # While reading, before the first token: the cache holds a part of the question
+            if session is not None:
+                if session.mark is not None:
+                    self._rewind(session, session.mark)
+                else:
+                    self.session = None
+        except Exception:
+            self.session = None  # nobody knows what the cache holds
+            raise
         finally:
             gen.close()
-            if cache is not None and session is not None:
+            if session is not None and seen:
                 # The cache now holds the prompt + every emitted token
                 session.tokens.extend(ids)
                 session.tokens.extend(seen)
@@ -688,6 +984,8 @@ class LLMService:
         # backend. `backend` stays the model the person chose, so no answer, setting or restart
         # can mistake the borrowed one for it.
         self._guest: tuple[str, LLMBackend] | None = None
+        self._preloaded = False  # loaded by `preload`, and nobody has asked it anything yet
+        self._ahead: tuple[str, threading.Event] | None = None  # `read_ahead` runs: chat and its stop flag
 
     def _notify(self) -> None:
         if self._on_change:
@@ -696,6 +994,8 @@ class LLMService:
     def _set(self, state: str) -> None:
         if state != self.state:
             self.state = state
+            if state == "unloaded":
+                self._preloaded = False
             self._reschedule()
             self._notify()
 
@@ -815,6 +1115,16 @@ class LLMService:
             return
         if self.busy or self.unloading:
             raise LLMBusy()
+        # A question sent meanwhile waits here instead of meeting a model that is just leaving
+        holder = Holder(kind="text", label=msg("llm.unloading"))
+        held = self.workbench is not None and self.workbench.try_acquire(holder)
+        try:
+            await self._swap(backend)
+        finally:
+            if held:
+                self.workbench.release()
+
+    async def _swap(self, backend: LLMBackend) -> None:
         if self._guest:
             await self.unload("wechsel")
         stamp = self._stamp(backend) if self._can_keep() else None
@@ -886,7 +1196,7 @@ class LLMService:
         return self._unloads > 0
 
     def _idle_due(self) -> bool:
-        return ((self.idle_minutes > 0 or self._guest is not None) and self.state == "ready"
+        return ((self.idle_minutes > 0 or self._guest is not None or self._preloaded) and self.state == "ready"
                 and not self.busy and self._unloads == 0)
 
     def _cancel_timer(self) -> bool:
@@ -913,6 +1223,8 @@ class LLMService:
 
     def _idle_seconds(self) -> float:
         seconds = GUEST_SECONDS if self._guest else self.idle_minutes * 60
+        if self._preloaded:
+            seconds = min(seconds or PRELOAD_SECONDS, PRELOAD_SECONDS)
         if self.resources is not None:
             if self.resources.on_battery:
                 seconds = min(seconds, 180)
@@ -1048,6 +1360,27 @@ class LLMService:
         return (self.mode == "vision" and not getattr(self._live, "images_in_text_mode", False)
                 and not getattr(self._live, "vision_only", False))
 
+    def fits(self, vision: bool = False, text: bool = False) -> bool:
+        """Loaded, and in the mode that `ensure_loaded` with the same arguments would load."""
+        unified = bool(getattr(self._live, "images_in_text_mode", False))
+        return (self.loaded and (not vision or self.mode == "vision" or unified)
+                and not (text and not vision and self.text_reload))
+
+    async def preload(self, vision: bool = False, text: bool = False) -> None:
+        """Load before a question comes. If none comes, the model goes again after PRELOAD_SECONDS."""
+        fresh = self.state == "unloaded"
+        if await self.ensure_loaded(vision=vision, text=text) and fresh:
+            self._preloaded = True
+
+    async def drop_preloaded(self) -> bool:
+        """Free the memory of a preloaded model nobody has asked anything yet. True if it is gone."""
+        if not self._preloaded or not self._idle_due():
+            return False
+        self._fire()
+        if self._unloads and self._auto_task is not None:
+            await asyncio.shield(self._auto_task)
+        return self.state == "unloaded"
+
     async def ensure_loaded(self, vision: bool = False, text: bool = False) -> bool:
         """Load the model if needed (with `vision` in image mode). True if it was loaded.
 
@@ -1057,10 +1390,9 @@ class LLMService:
         """
         if self._warm and (vision or not self._can_keep()):
             self.expire_warm()
-        unified = bool(getattr(self._live, "images_in_text_mode", False))
-        switch_to_text = text and not vision and self.text_reload
-        if self.loaded and (not vision or self.mode == "vision" or unified) and not switch_to_text:
+        if self.fits(vision, text):
             return False
+        switch_to_text = text and not vision and self.text_reload
         self._set("loading")
         try:
             from . import enterprise
@@ -1083,6 +1415,8 @@ class LLMService:
     async def unload(self, reason: str | None = None) -> bool:
         """Unload. Concurrent calls run one after the other; the second does nothing."""
         self._unloads += 1
+        if self._ahead is not None:
+            self._ahead[1].set()
         if self._reschedule():
             self._notify()
         try:
@@ -1115,6 +1449,43 @@ class LLMService:
             log.exception("Prompt cache could not be confirmed")
             return False
 
+    def forget(self, chat_id: str) -> None:
+        """Drop what the model keeps of a deleted chat. Does not wait for a running load or answer."""
+        def work() -> None:
+            fn = getattr(self._live, "forget", None)
+            if fn is None:
+                return
+            try:
+                fn(chat_id)
+            except Exception:  # noqa: BLE001 - it also goes with the next chat or the next unloading
+                log.exception("Prompt cache of a deleted chat could not be dropped")
+
+        if self._ahead is not None and self._ahead[0] == chat_id:
+            self._ahead[1].set()
+        if not self._closed:
+            self._executor.submit(work)
+
+    @property
+    def reads_ahead(self) -> bool:
+        """Can `read_ahead` do anything as the model is loaded now?"""
+        return self._guest is None and hasattr(self.backend, "read_ahead") and self.mode == "text"
+
+    async def read_ahead(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, cache: CacheUse,
+        stop: threading.Event, *, limit: int, first: bool,
+    ) -> None:
+        """Read what comes before the next question (`MlxBackend.read_ahead`), until `stop` is set.
+
+        It is no use of the model: the idle time goes on, and an unload only sets `stop`."""
+        self._ahead = (cache.chat_id, stop)
+        try:
+            await self._run(self.backend.read_ahead, messages, tools, cache, stop, limit, first)
+        except asyncio.CancelledError:
+            stop.set()
+            raise
+        finally:
+            self._ahead = None
+
     async def generate(
         self,
         messages: list[dict[str, str]],
@@ -1128,16 +1499,20 @@ class LLMService:
         prefix_thinking: bool = False,
         images: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        level: str | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("thinking", text), ("token", text) and finally ("stats", dict).
 
         `prefix`: text appended to the rendered prompt before Qwen continues writing
         ("Continue" after a cut-off answer). There is no prompt cache then.
+        `level`: how long the model may think; without it `thinking` means full.
         """
         loop = asyncio.get_running_loop()
         started = time.monotonic()
+        self._preloaded = False
         backend = self._live
-        limit = max_tokens if max_tokens is not None else max_tokens_for(thinking)
+        level = level or ("full" if thinking else "off")
+        limit = max_tokens if max_tokens is not None else max_tokens_for(level)
         # Tools (images in the chat) only work through the text template
         extra: dict[str, Any] = {"tools": tools} if tools and not images else {}
         if getattr(backend, "render_stops", False):
@@ -1155,7 +1530,18 @@ class LLMService:
         if prefix:
             prompt += prefix
             cache = None
-        parser = ThinkParser(thinking=prefix_thinking if prefix else starts_in_thinking(prompt), lstrip=not prefix)
+        in_thinking = prefix_thinking if prefix else starts_in_thinking(prompt)
+        budget: int | None = None
+        unlimited = False
+        if level == "short" and (in_thinking or not prefix):
+            limits = getattr(backend, "limits_thinking", None)
+            if in_thinking and limits is not None and await self._run(limits):
+                budget = min(THINKING_BUDGET_SHORT, limit // 2)
+            else:
+                # It thinks as long as it wants, so it also gets the room for that
+                unlimited = True
+                limit = max_tokens if max_tokens is not None else max_tokens_for("full")
+        parser = ThinkParser(thinking=in_thinking, lstrip=not prefix)
         queue: asyncio.Queue = asyncio.Queue()
         opts: dict[str, Any] = {"sampling": sampling_for(profile, thinking)}
         if images:
@@ -1168,6 +1554,9 @@ class LLMService:
             # The backend watches the stop flag itself (e.g. closes its HTTP stream),
             # so Stop works even while it is still reading a long prompt
             opts["stop"] = stop
+        if budget is not None:
+            opts["thinking_budget"] = budget
+            opts["tool_names"] = [t["function"]["name"] for t in tools or []]
 
         def put(item) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, item)
@@ -1259,6 +1648,8 @@ class LLMService:
                         if think_start is not None
                         else {}
                     ),
+                    **({"thinking_cut": True} if last is not None and last.thinking_cut else {}),
+                    **({"thinking_unlimited": True} if unlimited else {}),
                 },
             )
         finally:

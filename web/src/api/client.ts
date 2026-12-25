@@ -96,6 +96,10 @@ export const api = {
   changeMode: (action: ProtectionAction) => json<{ action: ProtectionAction }>('/api/app/mode', body({ action })),
   /** Frees Qwen's memory now. Answers status.llm; 409 while Qwen is busy (detail in the UI language). */
   unloadLlm: () => json<LlmStatus>('/api/llm/unload', { method: 'POST' }),
+  /** The person writes a question: load the model already. `state` "skipped" is an answer, not an error. */
+  preloadLlm: (chatId: string | null, images: boolean, knowledge: boolean) =>
+    json<{ state: 'started' | 'ready' | 'skipped'; reason: string | null }>(
+      '/api/llm/preload', body({ ...(chatId ? { chat_id: chatId } : {}), images, ...(knowledge ? { wissen: true } : {}) })),
   /** Local-only checks: loopback bind, network self-test, engine and model checksums. */
   security: () => json<SecurityStatus>('/api/sicherheit'),
   /** Recompute every model checksum in the background (202; 409 while one runs). */

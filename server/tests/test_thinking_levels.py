@@ -1,0 +1,495 @@
+"""Thinking levels: off, short (`thinking_budget`) and full.
+
+First what a chat stores and asks the model for, then the two requests to llama-server (fake), then
+`MlxBackend` with the tiny random model of test_prompt_marks.py (only on a Mac with Apple silicon)."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+
+import pytest
+from conftest import read_sse
+from fake_llama_server import SPECIAL as FAKE_SPECIAL
+from studio_server.assistant import AssistantError, _join_stats
+from studio_server.documents import estimate_tokens
+from studio_server.llm import (
+    CONTEXT_LIMIT,
+    MAX_TOKENS,
+    MAX_TOKENS_THINKING,
+    PRESENCE_CONTEXT,
+    THINKING_BUDGET_SHORT,
+    THINKING_CLOSING,
+    THINKING_CLOSING_TOKENS,
+    CacheUse,
+    Chunk,
+    LLMService,
+    MlxBackend,
+    ThinkingBudget,
+    max_tokens_for,
+    sampling_for,
+)
+from test_llamacpp import configure, make_model, read_log
+from test_llamacpp import setup as fake_llama  # noqa: F401
+from test_prompt_marks import SPECIAL, SYSTEM, Letters, backend, held, tiny, user  # noqa: F401
+
+SHORT_LIMIT = MAX_TOKENS + THINKING_BUDGET_SHORT + THINKING_CLOSING_TOKENS
+END = SPECIAL["</think>"]
+
+
+def stream(client, path, body=None):
+    with client.stream("POST", path, json=body or {}) as r:
+        assert r.status_code == 200, r.read()
+        return read_sse(r)
+
+
+def new_chat(client):
+    return client.post("/api/chats").json()["id"]
+
+
+def ask(client, chat, **body):
+    return stream(client, f"/api/chats/{chat}/messages", {"content": "Hallo", **body})[-1][1]
+
+
+def messages(client, chat):
+    return client.get(f"/api/chats/{chat}").json()["messages"]
+
+
+@pytest.fixture
+def limited(fake_llm):
+    fake_llm.limits_thinking = lambda: True
+    fake_llm.script = ["Plan", "</think>", "Antwort"]
+    return fake_llm
+
+
+def level_of(fake):
+    """What the model was last asked for."""
+    call = fake.calls[-1]
+    if call["prompt"].endswith("</think>\n\n"):
+        return "off"
+    budget = call.get("thinking_budget")
+    assert (budget, call["max_tokens"]) in ((None, MAX_TOKENS_THINKING), (THINKING_BUDGET_SHORT, SHORT_LIMIT))
+    return "short" if budget else "full"
+
+
+# ---- Chats ----------------------------------------------------------------------------------
+def test_the_level_sets_budget_and_room():
+    assert [max_tokens_for(level) for level in ("off", "short", "full")] == [MAX_TOKENS, SHORT_LIMIT, MAX_TOKENS_THINKING]
+
+
+@pytest.mark.parametrize(("body", "level"), [
+    ({}, "off"), ({"thinking": False}, "off"), ({"thinking": True}, "full"),
+    ({"thinking_level": "short"}, "short"), ({"thinking": True, "thinking_level": "short"}, "short"),
+    ({"thinking": True, "thinking_level": "off"}, "off"), ({"thinking": False, "thinking_level": "full"}, "full"),
+])
+def test_the_level_wins_over_the_switch(client, limited, body, level):
+    chat = new_chat(client)
+    done = ask(client, chat, **body)
+    assert level_of(limited) == level
+    question = messages(client, chat)[0]
+    assert (question["thinking_requested"], question["thinking_level"]) == (level != "off", level)
+    assert "thinking_unlimited" not in done["stats"] and "thinking_cut" not in done["stats"]
+
+
+def test_an_unknown_level_is_refused(client, limited):
+    chat = new_chat(client)
+    ask(client, chat)
+    last = messages(client, chat)[0]["id"]
+    for path in ("messages", "regenerate", f"messages/{last}/edit"):
+        r = client.post(f"/api/chats/{chat}/{path}", json={"content": "x", "thinking_level": "medium"})
+        assert r.status_code == 422, path
+
+
+def test_regenerate_and_edit_keep_the_level(client, limited):
+    chat = new_chat(client)
+    ask(client, chat, thinking=True, thinking_level="short")
+    question = messages(client, chat)[0]["id"]
+    edit = f"/api/chats/{chat}/messages/{question}/edit"
+    for body, level in (({}, "short"), ({"thinking": True}, "full"), ({"thinking": False}, "off"),
+                        ({"thinking": False, "thinking_level": "short"}, "short")):
+        stream(client, f"/api/chats/{chat}/regenerate", body)
+        assert level_of(limited) == level
+    stream(client, edit, {"content": "Neu"})
+    assert level_of(limited) == "short"
+    # the plain switch of an older page replaces the stored level
+    stream(client, edit, {"content": "Neu", "thinking": True})
+    assert level_of(limited) == "full" and messages(client, chat)[0]["thinking_level"] == "full"
+
+
+@pytest.mark.parametrize(("requested", "level"), [(True, "full"), (False, "off")])
+def test_chats_from_before_the_levels(client, limited, requested, level):
+    chat = new_chat(client)
+    store = client.app.state.studio.chats
+    store.append(chat, {"role": "user", "content": "Alt", "thinking_requested": requested})
+    store.append(chat, {"role": "assistant", "content": "Ja"})
+    stream(client, f"/api/chats/{chat}/regenerate")
+    assert level_of(limited) == level
+    question = messages(client, chat)[0]
+    stream(client, f"/api/chats/{chat}/messages/{question['id']}/edit", {"content": "Neu"})
+    assert level_of(limited) == level
+
+
+@pytest.mark.parametrize(("thought", "answer", "budget"), [("Erst", "", THINKING_BUDGET_SHORT), ("Erst", "Dann", None)])
+def test_continue_limits_only_thinking_that_is_still_open(client, limited, thought, answer, budget):
+    chat = new_chat(client)
+    store = client.app.state.studio.chats
+    store.append(chat, {"role": "user", "content": "Alt", "thinking_requested": True, "thinking_level": "short"})
+    store.append(chat, {"role": "assistant", "content": answer, "thinking": thought,
+                        "stats": {"finish_reason": "length", "thinking_cut": True}})
+    if answer:
+        limited.script = [" weiter"]
+    done = stream(client, f"/api/chats/{chat}/continue")[-1][1]
+    assert limited.calls[-1].get("thinking_budget") == budget and limited.calls[-1]["max_tokens"] == SHORT_LIMIT
+    # the thinking above the answer is still the one that was cut
+    assert done["message"]["stats"]["thinking_cut"] is True and "thinking_unlimited" not in done["message"]["stats"]
+
+
+def test_a_model_that_cannot_be_limited_thinks_in_full_and_says_so(client, limited):
+    for limits in (lambda: False, None):
+        limited.limits_thinking = limits
+        chat = new_chat(client)
+        done = ask(client, chat, thinking_level="short")
+        assert "thinking_budget" not in limited.calls[-1] and limited.calls[-1]["max_tokens"] == MAX_TOKENS_THINKING
+        assert done["stats"]["thinking_unlimited"] is True
+        assert messages(client, chat)[1]["stats"]["thinking_unlimited"] is True
+
+
+def test_short_leaves_more_room_for_documents_than_full(client, limited):
+    text = "x" * 1000
+    while estimate_tokens(len(text)) < CONTEXT_LIMIT - MAX_TOKENS_THINKING:
+        text += "x" * 1000
+    assistant = client.app.state.studio.assistant
+
+    def fits(level):
+        question = {"content": "Was steht da?", "documents": [{"id": "d", "name": "a.txt", "pages": [{"n": 1, "text": text}]}]}
+        try:
+            assistant._check_room({"messages": []}, [], question, level)
+        except AssistantError:
+            return False
+        return True
+
+    assert fits("off") and fits("short") and not fits("full")
+
+
+@pytest.mark.anyio
+async def test_the_budget_is_at_most_half_the_limit_and_the_cut_is_reported(fake_llm):
+    calls = []
+
+    def written(prompt, limit, **opts):
+        calls.append(opts)
+        yield Chunk("Plan", tokens=1)
+        yield Chunk("\n</think>\n\nJa", tokens=2, finish_reason="stop", thinking_cut=True)
+
+    fake_llm.stream, fake_llm.limits_thinking = written, lambda: True
+    svc = LLMService(fake_llm)
+    events = [e async for e in svc.generate([user("x")], True, threading.Event(), max_tokens=100, level="short")]
+    assert calls[-1]["thinking_budget"] == 50
+    assert events[-1][1]["thinking_cut"] is True and [e[0] for e in events] == ["thinking", "thinking", "token", "stats"]
+    _ = [e async for e in svc.generate([user("x")], True, threading.Event(), max_tokens=100)]
+    assert "thinking_budget" not in calls[-1]
+    svc.shutdown()
+
+
+requires_posix_fake = pytest.mark.skipif(sys.platform == "win32", reason="fake server is installed with a #! line")
+
+
+def test_a_cut_in_any_round_of_an_answer_counts():
+    cut, free = {"tokens": 3, "thinking_cut": True}, {"tokens": 4}
+    assert _join_stats(cut, free) == _join_stats(free, cut) == {"tokens": 7, "thinking_cut": True}
+
+
+# ---- llama.cpp: two requests ----------------------------------------------------------------
+def completions(log_path):
+    return [e["body"] for e in read_log(log_path) if e.get("path") == "/completion"]
+
+
+PROMPT = "<|im_start|>user\nx<|im_end|>\n<|im_start|>assistant\n<think>\n"
+
+
+@requires_posix_fake
+def test_without_a_budget_the_request_is_the_same_as_before(fake_llama):  # noqa: F811
+    make, _exe, log_path = fake_llama
+    b = make()
+    b.load()
+    list(b.stream(PROMPT, 40, sampling=sampling_for("normal", True)))
+    [body] = completions(log_path)
+    assert json.dumps(body) == json.dumps({
+        "prompt": PROMPT, "n_predict": 40, "stream": True, "cache_prompt": True, "temperature": 1.0, "top_p": 0.95,
+        "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "repeat_last_n": PRESENCE_CONTEXT, "repeat_penalty": 1.0,
+        "timings_per_token": True,
+    })
+
+
+@requires_posix_fake
+def test_the_second_request_goes_on_behind_the_closing_text(fake_llama):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), scripts=[["Ich ", "denke ", "noch ", "lange"], ["Die ", "Antwort"]])
+    b = make()
+    b.load()
+    chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
+    assert "".join(c.text for c in chunks) == "Ich denke noch " + THINKING_CLOSING + "Die Antwort"
+    first, second = completions(log_path)
+    assert (first["prompt"], first["n_predict"], first["return_tokens"]) == (PROMPT, 3, True)
+    assert second["prompt"] == [PROMPT, 101, 102, 103, THINKING_CLOSING]
+    assert second["n_predict"] == 100 - 3 - THINKING_CLOSING_TOKENS and "return_tokens" not in second
+    end = chunks[-1]
+    assert (end.tokens, end.finish_reason, end.thinking_cut) == (5, "stop", True)
+    assert [c.finish_reason for c in chunks[:-1]] == [None] * (len(chunks) - 1)
+    assert end.prompt_tokens == len(PROMPT) // 4 < end.context_tokens
+
+
+@requires_posix_fake
+@pytest.mark.parametrize("script", [["Kurz", "</think>", "\n\nJa"], ["Kurz", "</think>"]])
+def test_an_answer_that_ends_within_the_budget_takes_one_request(fake_llama, script):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), script=script)
+    b = make()
+    b.load()
+    chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
+    assert "".join(c.text for c in chunks) == "".join(script) and chunks[-1].finish_reason == "stop"
+    assert len(completions(log_path)) == 1 and not chunks[-1].thinking_cut
+
+
+@requires_posix_fake
+def test_thinking_that_ended_in_time_gets_no_closing_text(fake_llama):  # noqa: F811
+    make, exe, log_path = fake_llama
+    # the end of the thinking is the last token of the budget
+    configure(exe, log=str(log_path), scripts=[["Kurz ", "nach", "</think>", "x"], ["Die ", "Antwort"]])
+    b = make()
+    b.load()
+    chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
+    assert "".join(c.text for c in chunks) == "Kurz nach</think>Die Antwort"
+    second = completions(log_path)[1]
+    assert second["prompt"] == [PROMPT, 101, 102, 103] and second["n_predict"] == 97
+    assert not any(c.thinking_cut for c in chunks)
+
+
+@requires_posix_fake
+@pytest.mark.parametrize(("thought", "names", "blocked"), [
+    (["Ich ", "rechne "], ["bild_erzeugen"], True),
+    (["Also ", "bild_erzeugen "], ["bild_erzeugen"], False),  # the picture was planned
+    (["Ich ", "rechne "], [], False),
+])
+def test_after_a_cut_no_tool_call_that_was_not_planned(fake_llama, thought, names, blocked):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), scripts=[[*thought, "x"], ["Ja"]])
+    b = make()
+    b.load()
+    list(b.stream(PROMPT, 100, thinking_budget=2, tool_names=names))
+    first, second = completions(log_path)
+    assert "logit_bias" not in first
+    assert second.get("logit_bias") == ([[FAKE_SPECIAL["<tool_call>"], False]] if blocked else None)
+
+
+@requires_posix_fake
+def test_missing_ids_send_the_text_back(fake_llama):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), lost_ids=1, scripts=[["漢", "字", "x", "y"], ["Ja"]])
+    b = make()
+    b.load()
+    chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
+    assert completions(log_path)[1]["prompt"] == PROMPT + "漢字x" + THINKING_CLOSING
+    assert "".join(c.text for c in chunks) == "漢字x" + THINKING_CLOSING + "Ja"
+
+
+@requires_posix_fake
+def test_with_pictures_the_second_request_carries_them_again(fake_llama, tmp_path):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), scripts=[["Ich ", "sehe ", "<__media__>", "x"], ["Ja"]])
+    b = make(model_path=make_model(tmp_path / "v", mmproj=True))
+    b.load(vision=True)
+    (tmp_path / "a.png").write_bytes(b"picture")
+    chunks = list(b.stream("<__media__>\n" + PROMPT, 100, thinking_budget=3, images=[str(tmp_path / "a.png")]))
+    first, second = completions(log_path)
+    assert second["prompt"]["multimodal_data"] == first["prompt"]["multimodal_data"] and len(first["prompt"]["multimodal_data"]) == 1
+    assert second["prompt"]["prompt_string"] == "<__media__>\n" + PROMPT + "Ich sehe <media>" + THINKING_CLOSING
+    assert chunks[-1].text == "" and chunks[-1].thinking_cut
+
+
+@requires_posix_fake
+def test_stop_or_a_full_context_at_the_budget_sends_no_second_request(fake_llama):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), script=["a", "b", "c", "d"])
+    b = make()
+    b.load()
+    stop = threading.Event()
+    got = []
+    for chunk in b.stream(PROMPT, 100, thinking_budget=3, stop=stop):
+        got.append(chunk.text)
+        if len(got) == 3:
+            stop.set()
+    assert got == ["a", "b", "c"] and len(completions(log_path)) == 1
+    b.ctx_size = len(PROMPT) // 4 + 3 + THINKING_CLOSING_TOKENS
+    chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
+    assert chunks[-1].finish_reason == "length" and not chunks[-1].thinking_cut and len(completions(log_path)) == 2
+
+
+# ---- MLX: the logits processor --------------------------------------------------------------
+CLOSING = Letters().encode(THINKING_CLOSING)
+
+
+def write(b, budget, limit=160, *, cache=None, question="Eins", seed=3, thinking=True):
+    """One answer: (token ids, last chunk). TinyBackend would end it after 12 tokens."""
+    import mlx.core as mx
+
+    mx.random.seed(seed)
+    prompt = b.render_prompt([{"role": "system", "content": SYSTEM}, *([user(question)] if isinstance(question, str) else question)], thinking)
+    chunks = list(MlxBackend.stream(b, prompt, limit, sampling=sampling_for("normal", True), cache=cache, thinking_budget=budget))
+    return Letters().encode("".join(c.text for c in chunks)), chunks[-1]
+
+
+@pytest.fixture
+def ends_at(monkeypatch):
+    """The model ends its thinking as its n-th token (counted from 0), and never by itself."""
+    def arrange(at):
+        import mlx.core as mx
+        from mlx_lm import sample_utils
+
+        def make(**_):
+            start = None
+
+            def process(tokens, logits):
+                nonlocal start
+                start = tokens.size if start is None else start
+                ids = mx.arange(logits.shape[-1])
+                if tokens.size - start == at:
+                    return mx.where(ids == END, 0.0, -mx.inf).astype(logits.dtype)[None]
+                return mx.where(ids >= 990, -mx.inf, logits)
+
+            return [process]
+
+        monkeypatch.setattr(sample_utils, "make_logits_processors", make)
+
+    return arrange
+
+
+@pytest.mark.parametrize("budget", [0, 1, 20])
+def test_the_closing_text_comes_exactly_at_the_budget(backend, ends_at, budget):  # noqa: F811
+    ends_at(None)
+    free, last = write(backend, None)
+    out, end = write(backend, budget)
+    assert len(free) == len(out) == end.tokens == 160 and not last.thinking_cut
+    assert out[:budget] == free[:budget]
+    assert out[budget : budget + len(CLOSING)] == CLOSING and end.thinking_cut
+    assert END not in out[budget + len(CLOSING):]
+
+
+@pytest.mark.parametrize(("at", "same"), [(4, True), (19, True), (20, False)])
+def test_thinking_that_ends_in_time_changes_nothing(backend, ends_at, at, same):  # noqa: F811
+    ends_at(at)  # 19: the last token of the budget
+    free, _ = write(backend, None)
+    out, end = write(backend, 20)
+    assert (out == free) is same and end.thinking_cut is not same
+    assert free[at] == END
+
+
+@pytest.mark.parametrize(("names", "at", "called"), [
+    (["erzeugen"], None, False),  # cut, and the thinking names no tool
+    (["a"], None, True),  # it names one
+    ([], None, True),
+    (["erzeugen"], 4, True),  # not cut
+])
+def test_after_a_cut_a_tool_call_must_have_been_planned(names, at, called):
+    mx = pytest.importorskip("mlx.core", reason="MLX exists only on macOS arm64")
+
+    call, end = SPECIAL["<tool_call>"], SPECIAL["</think>"]
+    b = MlxBackend.__new__(MlxBackend)
+    b.tokenizer = Letters()
+    limit = b._thinking_budget(10, names)
+    text = [Letters().encode("a")[0]] * 10
+    if at is not None:
+        text[at] = end
+    written = [7, 7, 7]  # the prompt
+    limit(mx.array(written), mx.zeros((1, 1000)))
+    for token in [*text, *CLOSING]:
+        written.append(token)
+        logits = limit(mx.array(written), mx.zeros((1, 1000)))
+    assert (logits[0, call].item() == 0) is called
+    assert mx.isinf(logits).sum().item() == (0 if called else 1)
+
+
+def test_the_penalty_does_not_touch_the_closing_text(backend):  # noqa: F811
+    out, end = write(backend, 8)
+    assert out[8 : 8 + len(CLOSING)] == CLOSING and end.thinking_cut
+
+
+def test_cold_and_warm_cache_hold_prompt_and_output(backend, ends_at):  # noqa: F811
+    from mlx_lm.models.cache import KVCache
+
+    ends_at(None)
+    first, _ = write(backend, 20, cache=CacheUse("c1", "k0", "Eins", True))
+    assert first[20 : 20 + len(CLOSING)] == CLOSING
+    before = list(backend.session.tokens)
+    assert before[-160:] == first
+    assert [c.offset for c in backend.session.cache if type(c) is KVCache] == [len(before)]
+    assert backend.commit_cache("c1", "k1")
+
+    # the next question reads only itself, and the budget counts from there
+    history = [user("Eins"), {"role": "assistant", "content": "x"}, user("Zwei")]
+    second, end = write(backend, 20, cache=CacheUse("c1", "k1", "Zwei", True), question=history)
+    assert end.prompt_tokens < 100 and second[20 : 20 + len(CLOSING)] == CLOSING and end.thinking_cut
+    after = list(backend.session.tokens)
+    assert after[: len(before)] == before and after[-160:] == second
+    assert [c.offset for c in backend.session.cache if type(c) is KVCache] == [len(after)]
+
+    # and so does an answer from the mark
+    again, _ = write(backend, 20, cache=CacheUse("c1", "k1", "Zwei", True), question=history)
+    assert again == second and held(backend)[0] == after
+
+
+def test_a_model_whose_end_tag_is_several_tokens_is_not_limited(backend, monkeypatch):  # noqa: F811
+    assert backend.limits_thinking() is True
+    monkeypatch.delitem(SPECIAL, "</think>")
+    assert backend.limits_thinking() is False
+
+
+def test_each_answer_has_its_own_processor(backend):  # noqa: F811
+    assert backend._thinking_budget(None, []) is None
+    one, two = backend._thinking_budget(5, []), backend._thinking_budget(5, [])
+    assert isinstance(one, ThinkingBudget) and one is not two
+
+
+def test_picture_mode_runs_it_after_its_own_penalty(backend, monkeypatch):  # noqa: F811
+    """The real generation loop of mlx-vlm around the tiny model."""
+    import mlx.core as mx
+
+    pytest.importorskip("mlx_vlm", reason="mlx-vlm exists only on macOS arm64")
+    from mlx_vlm.generate import ar
+    from mlx_vlm.models.base import InputEmbeddingsFeatures, LanguageModelOutput
+
+    model = backend.model
+
+    class Language:
+        layers = model.layers
+
+        def make_cache(self):
+            return model.make_cache()
+
+        def __call__(self, inputs, inputs_embeds=None, cache=None, **_):
+            return LanguageModelOutput(logits=model(inputs, cache=cache))
+
+    class Vision:
+        language_model = Language()
+
+        def get_input_embeddings(self, input_ids, pixel_values=None, mask=None, **_):
+            return InputEmbeddingsFeatures(inputs_embeds=mx.zeros((*input_ids.shape, 4)))
+
+    class Result:
+        def __init__(self, token, n, prompt):
+            self.token, self.text, self.generation_tokens, self.prompt_tokens = token, Letters().decode([token]), n, prompt
+            self.generation_tps, self.finish_reason = 1.0, None
+
+    def stream_generate(_model, _processor, prompt, image=None, **kwargs):
+        ids = Letters().encode(prompt)
+        for n, (token, _) in enumerate(ar.generate_step(mx.array([ids]), Vision(), None, None, **kwargs), 1):
+            yield Result(token, n, len(ids))
+
+    monkeypatch.setattr("mlx_vlm.stream_generate", stream_generate)
+    backend.mode = "vision"
+    prompt = Letters().apply_chat_template([user("Was ist das?")], enable_thinking=True)
+    mx.random.seed(3)
+    chunks = list(MlxBackend.stream(backend, prompt, 160, sampling=sampling_for("normal", True), thinking_budget=8))
+    out = Letters().encode("".join(c.text for c in chunks))
+    assert out[8 : 8 + len(CLOSING)] == CLOSING and chunks[-1].thinking_cut and len(chunks) == 160
+    assert not chunks[7].thinking_cut

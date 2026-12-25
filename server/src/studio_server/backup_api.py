@@ -302,6 +302,7 @@ def register(app: FastAPI, studio: Any) -> None:
         if not update_check.shell_kind():
             # Nobody would start the server again: the person does it
             raise HTTPException(409, msg("backup.restart_manual"))
+        await studio.assistant.preload_ended()
         if studio._update_busy():
             raise HTTPException(409, msg("backup.work_running"))
         update_check._set_restart(True)

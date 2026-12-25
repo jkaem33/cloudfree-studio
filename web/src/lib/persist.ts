@@ -57,7 +57,7 @@ const HISTORY_LENGTH = 50
 const MIRRORED = new Set([
   FLOWS, GRAPH, TOOLS, COLLECTIONS, LAYOUTS, PROMPTS, FAVORITES, HISTORY, FACTS, NOTES, LEARN, COMPOSITION,
   'studio.flow.recovery.v1', 'studio.draft.v2', 'studio.imageProfile', 'studio.split', 'studio.expert',
-  'studio.lang', 'studio.theme', 'studio.glass', 'studio.thinking.v1', 'studio.profile.v1', 'studio.wissen', 'studio.knowledge.folders', 'studio.projekt',
+  'studio.lang', 'studio.theme', 'studio.glass', 'studio.thinking.v1', 'studio.thinking.level.v1', 'studio.profile.v1', 'studio.wissen', 'studio.knowledge.folders', 'studio.projekt',
 ])
 
 export function mirrored(key: string): boolean {

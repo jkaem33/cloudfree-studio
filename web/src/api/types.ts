@@ -523,6 +523,10 @@ export interface MessageStats {
   seconds?: number
   /** How long Qwen thought before answering (only with Denken on). */
   thinking_seconds?: number
+  /** "Short": Studio ended the thinking at its limit. */
+  thinking_cut?: boolean
+  /** "Short" was chosen, but this model can only think without a limit. */
+  thinking_unlimited?: boolean
   /** Tokens in Qwen's context after this answer (prompt cache + generated). */
   context_tokens?: number
   /** Seconds from sending to the first token of this answer. */
@@ -534,6 +538,9 @@ export interface MessageStats {
   /** Name of the model that wrote this answer (chats from before 3.0: missing). */
   model?: string
 }
+
+/** How long the model may think before it answers. */
+export type ThinkingLevel = 'off' | 'short' | 'full'
 
 /** Answer style: "Precise · Normal · Creative" (sampler settings on the server). */
 export type SamplerProfile = 'praezise' | 'normal' | 'kreativ'
@@ -586,6 +593,7 @@ export interface ChatMessage {
   edited_at?: string | null
   /** Own message: Denken and answer style it was sent with. */
   thinking_requested?: boolean
+  thinking_level?: ThinkingLevel
   profile?: SamplerProfile | null
   /** Own message: attached documents (text only, shown as cards above the bubble). */
   documents?: ChatDocument[]

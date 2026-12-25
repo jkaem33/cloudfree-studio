@@ -39,7 +39,7 @@ from collections import deque
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -308,6 +308,8 @@ class UpdateManager:
         self.clock = clock
         # set by the app (Studio._update_busy) when not given
         self.busy = busy
+        # also set by the app: waits for work nobody asked for, so that it is no reason to refuse
+        self.before_busy: Callable[[], Awaitable[None]] | None = None
         self.env = env
         self.git = shutil.which("git") if git is True else (git or None)
         self.os_name = os_name or platform_support.os_name()
@@ -571,6 +573,8 @@ class UpdateManager:
         if self.running:
             raise UpdateError(409, "update.busy")
         install = await self.install(refresh=True)
+        if self.before_busy is not None:
+            await self.before_busy()
         if self.running:  # again: a second call may have started while this one waited
             raise UpdateError(409, "update.busy")
         if not install.get("can_apply"):
@@ -731,7 +735,8 @@ _SAFE_METHODS = frozenset({"GET", "HEAD"})
 # Still allowed while locked: the update routes themselves (restart!) and the desktop
 # shell's graceful stop
 # Saving the workspace starts no work and must still succeed right before the restart
-LOCK_ALLOWED_PREFIXES = ("/api/update", "/api/app/shutdown", "/api/workspace/state")
+# Loading ahead of a question has its own gate, whose answer is never an error
+LOCK_ALLOWED_PREFIXES = ("/api/update", "/api/app/shutdown", "/api/workspace/state", "/api/llm/preload")
 
 
 class UpdateLockMiddleware:

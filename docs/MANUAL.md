@@ -10,7 +10,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 1. **Start.** Open the app, or run `./start.sh` (Windows: `start.ps1`) and open `http://localhost:8790`. There is no login: only this computer can reach Studio.
 2. **Get a model.** Without a chat model, a welcome screen opens. It shows your hardware and three sets with their sizes: *Recommended*, *Without extras* and *Minimal*. If a model has a license with conditions, the download stays blocked until you accept it. "Later" closes the screen.
-3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load.
+3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load. On power, and if enough memory is free, Studio starts loading while you type; on a Mac it then also reads the chat so far.
 4. **Make an image.** Switch to **Image** at the top of the sidebar, describe an idea in any language, click **Improve prompt** if you like, then **Generate**.
 
 ⌘K opens the command palette: it finds chats, images, earlier prompts and actions, and also opens the workspace, switches light and dark and shows the security modes. `?` shows all keyboard shortcuts.
@@ -19,9 +19,9 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 ## Chat
 
-- **Answers:** **Think** lets the model think first; that is slower and often more thorough. The chip next to it sets the answer style: Precise, Normal or Creative. An answer has room for 8,192 tokens, with thinking 16,384. If it ends early, **Continue** goes on from there.
+- **Answers:** **Think** lets the model think first; that is slower and often more thorough. **Short** ends the thinking after about 1,000 tokens (word pieces), which can cost quality on hard questions; **Full** takes as long as it needs. A few models can only think in full; the line above the answer then says so. The chip next to it sets the answer style: Precise, Normal or Creative. An answer has room for 8,192 tokens, with thinking for more: 9,241 (**Short**) or 16,384 (**Full**), thinking included. If it ends early, **Continue** goes on from there.
 - **Two windows:** a chat that is open twice stays in step. If one window missed newer messages, a changed question or **Regenerate** is refused there first; your text stays and the missing messages appear. If a chat is deleted in one window, the other one says so.
-- **Another answer:** **Regenerate** below the last answer writes a new one. Up to ten earlier answers stay under **Previous answers**; **Use this answer** brings one back, but not while the current answer shows images.
+- **Another answer:** **Regenerate** below the last answer writes a new one, with the thinking and the answer style of the question, not those the chips show now; to change them, edit the question. Up to ten earlier answers stay under **Previous answers**; **Use this answer** brings one back, but not while the current answer shows images.
 - **Change a question:** the pencil on your message. Everything after it is replaced. If the new answer breaks off, the old messages come back, and your changed question with the start of its answer waits above them to be used or discarded. A change you have started stays open when you look at another chat. To keep the old version, use **Branch from here** first: it copies the chat up to that message into a new one.
 - **Long chats:** the meter in the header shows how full the context is, for example "12k of 64k". Click it for speed and time. From 75 % on, Studio suggests **Summarize and continue in a new chat**. A full chat takes no more messages.
 - **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. **Deleted chats** at the end of the list shows what you deleted: read it, restore it, or delete it for good together with its images and documents.
@@ -392,7 +392,7 @@ Set `STUDIO_MODELS_DIR` to an existing folder before you start Studio ([environm
 | --- | --- |
 | Language | English or German, at once. Your own texts are never translated |
 | Appearance | light, dark or like the system; "Reduce transparency" makes bars and menus solid instead of glass |
-| Chat model | when it leaves memory; on battery after 3 minutes at the latest, and after 30 seconds without use when memory is critically low |
+| Chat model | when it leaves memory; on battery after 3 minutes at the latest, and after 30 seconds without use when memory is critically low. If you only typed and sent nothing, it leaves after 3 minutes |
 | Image, Render later, Trash | default format, start of the night, pause to cool down, deadline for the Trash |
 | Chat | images from the chat, base instruction, personas |
 | Notifications | when an image is done and Studio is not in front; they contain only the sheet number |

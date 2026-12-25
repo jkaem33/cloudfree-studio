@@ -7,10 +7,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 ### Added
 - **See documents as they are:** a click on an attached PDF, Word, Excel, text or Markdown file opens it in a panel beside the chat, with its pages, tables and pictures. A page number in an answer opens the PDF at that page. **Text for the model** still shows what the model got. Word files look close to Word, not identical. Charts, pictures and conditional formatting in Excel files are not shown, and the panel says so. An extremely large Word file is attached as text only.
 - **Created files too:** Word, Excel and HTML in the chat menu open in the same panel before you save them, and **Open as document** shows a single answer as a Word or Excel file, without names and dates.
+- **Short thinking:** the **Think** chip now offers Off, Short and Full. Short ends the thinking after 1,024 tokens, and the answer begins. Hard questions can need Full. The line above an answer says when the thinking was kept short, or when a model can only think in full. Existing chats, personas and the local API keep on (now Full) and off.
 
 ### Changed
 - Studio now keeps the documents you attach as files with the chat, also in backups. Before, it kept only their text, so documents from earlier versions still open as text. Deleting the last chat that shows a document for good removes its file.
+- **The chat model loads while you type** or as soon as a file is attached, so less of the loading is left when you send. Only on power, with enough free memory and while no image job runs or is about to start. On a Mac it then also reads the open chat, so that after sending only your question is left to read; chats with pictures and models from the search are left out. Measured on a MacBook Air M5 with 32 GB and Qwen3.6 35B, model not loaded, 12 seconds of typing: the first word of an answer in an older chat of 3,400 tokens came after 0.3 instead of 9.2 seconds, in a new chat after 0.4 instead of 7.1 seconds. If you send nothing, it leaves the memory after 3 minutes.
+- **Long chats** stay smooth while an answer is written: the earlier answers are no longer built again with every word.
+- **Regenerate** and a changed last question no longer read the whole chat again on a Mac, only the question, as long as the model stays loaded and you wrote in no other chat in between. In a chat of 10,300 tokens the first word came after 0.2 instead of 11.8 seconds (same Mac). This also holds after Stop, until you start to write a new question, and for the next question after a summary. Chats with pictures and models from the search still read everything.
+- **Stop** on a Mac now also works while the model is still reading a long question or document, except in chats with pictures.
+- Deleting a chat on a Mac also removes it from the memory of the loaded chat model.
 - Updated packages: FastAPI 0.168.4, pypdf 7.4.2 (a lower memory limit for one kind of compressed data in PDFs), mlx-vlm 0.8.6, Shiki 4.8.1, Lucide 1.95.0, libc 0.2.192.
+
+### Fixed
+- A question sent at the very moment the chat model is changed now waits for the new model instead of ending with an error.
 
 ## [3.3.1] – 2026-12-25
 

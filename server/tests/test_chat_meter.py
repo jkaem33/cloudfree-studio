@@ -137,7 +137,7 @@ class _Tok:
 @pytest.fixture
 def fake_mlx(monkeypatch):
     """mlx_lm / mlx_vlm stand-ins (also on Linux and Windows, where MLX does not exist)."""
-    def lm_stream(model, tok, prompt, max_tokens, sampler, logits_processors=None, prompt_cache=None):
+    def lm_stream(model, tok, prompt, max_tokens, sampler, logits_processors=None, prompt_cache=None, **_kw):
         yield _Resp("Hal", ord("H"), 1)
         yield _Resp("lo", ord("l"), 2, "stop")
 

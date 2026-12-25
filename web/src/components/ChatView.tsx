@@ -1,6 +1,7 @@
 import { clearView, useDock } from '../lib/underlap'
 import { redactDraft } from '../lib/redact'
 import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, setDraft, useDraft } from '../lib/drafts'
+import { usePreload } from '../lib/preload'
 import { useUnsaved } from '../lib/unsaved'
 import { AnswerEditor } from './AnswerEditor'
 import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
@@ -46,7 +47,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile, Skill } from '../api/types'
+import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
 import { BusyError, CHATS_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
@@ -93,6 +94,13 @@ const PROFILE_HINTS: Record<SamplerProfile, MessageKey> = {
   normal: 'chat.profile.normalHint',
   kreativ: 'chat.profile.kreativHint',
 }
+
+/** The levels with their name, their hint and what the chip says. */
+const THINKING: [ThinkingLevel, MessageKey, MessageKey, MessageKey][] = [
+  ['off', 'chat.thinking.off', 'chat.thinking.offHint', 'chat.composer.thinking'],
+  ['short', 'chat.thinking.short', 'chat.thinking.shortHint', 'chat.thinking.shortChip'],
+  ['full', 'chat.thinking.full', 'chat.thinking.fullHint', 'chat.thinking.fullChip'],
+]
 
 /** An own message being changed: its new text, and the one that stands in the chat. */
 interface Edit {
@@ -273,7 +281,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   /** Focus to restore once the edit box is gone (keyboard users keep their place). */
   const focusAfterEdit = useRef<string | null>(null)
   /** Think and answer style before a persona set its own defaults; "Default" restores them. */
-  const beforePersona = useRef<{ thinking: boolean; profile: SamplerProfile } | null>(null)
+  const beforePersona = useRef<{ thinking: ThinkingLevel; profile: SamplerProfile } | null>(null)
   /** A search hit to show once its chat is open. */
   const [found, setFound] = useState<ChatFocus | null>(null)
 
@@ -695,11 +703,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       if (p) {
         // the persona's own defaults: Think and, if it has one, the answer style.
         // What was set before is kept, so that "Default" brings it back.
-        if (!beforePersona.current) beforePersona.current = { thinking: chats.thinking, profile: chats.profile }
-        chats.setThinking(p.thinking)
+        if (!beforePersona.current) beforePersona.current = { thinking: chats.thinkingLevel, profile: chats.profile }
+        chats.setThinkingLevel(p.thinking ? 'full' : 'off')
         if (p.profile) chats.setProfile(p.profile)
       } else if (beforePersona.current) {
-        chats.setThinking(beforePersona.current.thinking)
+        chats.setThinkingLevel(beforePersona.current.thinking)
         chats.setProfile(beforePersona.current.profile)
         beforePersona.current = null
       }
@@ -753,6 +761,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const helperHere = !!chatHelper && helperFor === here && (chatHelper.running || !!chatHelper.result || !!chatHelper.error)
 
   const chatFull = ctxLevel === 'full'
+  const typed = usePreload({
+    draft: here, chatId: activeId, text, pictures: images.ready.length, documents: docs.ready.length,
+    knowledge: knowledgeOffered && withKnowledge,
+    blocked: offline || !!stream || remoteHere || chatFull || !!summaryHere?.running,
+  })
   const canSend =
     (!!text.trim() || docs.ready.length > 0 || images.ready.length > 0) &&
     !docs.uploading &&
@@ -882,6 +895,16 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     },
   ]
 
+  const thinks = chats.thinkingLevel !== 'off'
+  const [, thinkingName, , thinkingChip] = THINKING.find(([level]) => level === chats.thinkingLevel)!
+  const thinkingItems: MenuEntry[] = THINKING.map(([level, name, hint]) => ({
+    key: level,
+    label: t(name),
+    hint: t(hint),
+    checked: chats.thinkingLevel === level,
+    onSelect: () => chats.setThinkingLevel(level),
+  }))
+
   const profileItems: MenuEntry[] = (['praezise', 'normal', 'kreativ'] as SamplerProfile[]).map((p) => ({
     key: p,
     label: profileLabel(p),
@@ -930,7 +953,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     disabled: offline,
     entries: [
       { key: 'attach', label: attachLabel, icon: <Paperclip {...icon} />, run: () => filePicker.current?.click() },
-      { key: 'thinking', label: chats.thinking ? t('chatMore.slash.thinkingOff') : t('chatMore.slash.thinkingOn'), icon: <Brain {...icon} />, run: () => chats.setThinking(!chats.thinking) },
+      { key: 'thinking', label: thinks ? t('chatMore.slash.thinkingOff') : t('chatMore.slash.thinkingOn'), icon: <Brain {...icon} />, run: () => chats.setThinkingLevel(thinks ? 'off' : 'full') },
       ...profileItems.filter((p) => !p.checked).map((p) => ({ key: 'style-' + p.key, label: t('chat.composer.style', { style: String(p.label) }), icon: <SlidersHorizontal {...icon} />, run: p.onSelect })),
       ...personaItems.filter((p) => p.key !== 'edit' && !p.checked).map((p) => ({ key: 'persona-' + p.key, label: t('chat.composer.persona', { name: String(p.label) }), icon: <UserRound {...icon} />, run: p.onSelect })),
       { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, run: togglePrompts },
@@ -1252,7 +1275,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                           ? t('chat.composer.placeholderImage')
                           : t('chat.composer.placeholder')
             }
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value)
+              typed()
+            }}
             onPaste={(e) => {
               // a screenshot or photo from the clipboard: attach it (text pastes as usual)
               const files = [...e.clipboardData.files].filter(isImageFile)
@@ -1288,16 +1314,15 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 <span className="chip-label">{t('chatTools.past.chip')}</span>
               </button>
             )}
-            <button
-              type="button"
-              className={cx('chip', chats.thinking && 'is-on')}
-              aria-pressed={chats.thinking}
-              onClick={() => chats.setThinking(!chats.thinking)}
-              title={t('chat.composer.thinkingTitle')}
-            >
-              <Brain width={15} height={15} strokeWidth={1.75} aria-hidden />
-              <span className="chip-label">{t('chat.composer.thinking')}</span>
-            </button>
+            <ChipMenu
+              icon={<Brain width={15} height={15} strokeWidth={1.75} aria-hidden />}
+              text={t(thinkingChip)}
+              tight={thinks ? t(thinkingName) : undefined}
+              label={t('chat.thinking.label', { level: t(thinkingName) })}
+              items={thinkingItems}
+              on={thinks}
+              className="chip--thinking"
+            />
             <ChipMenu
               icon={<SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />}
               text={profileLabel(chats.profile)}
@@ -1850,6 +1875,8 @@ function AssistantMessage({
                 <span>
                   {t('chat.answer.thoughts')}
                   {m.thinkingSeconds ? <span className="think__secs"> · {t('common.unit.seconds', { n: m.thinkingSeconds })}</span> : null}
+                  {m.stats?.thinking_cut ? <span className="think__secs"> · {t('chat.answer.thinkingCut')}</span> : null}
+                  {m.stats?.thinking_unlimited ? <span className="think__secs"> · {t('chat.answer.thinkingUnlimited')}</span> : null}
                 </span>
               )}
             </button>

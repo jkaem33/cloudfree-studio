@@ -125,6 +125,8 @@ export function parseStats(data: unknown): MessageStats | null {
   if (first != null) stats.first_token_seconds = first
   const cont = num('continued')
   if (cont != null) stats.continued = cont
+  if (s.thinking_cut === true) stats.thinking_cut = true
+  if (s.thinking_unlimited === true) stats.thinking_unlimited = true
   if (typeof s.model === 'string' && s.model) stats.model = s.model
   if (s.profile === 'praezise' || s.profile === 'normal' || s.profile === 'kreativ') stats.profile = s.profile
   return stats

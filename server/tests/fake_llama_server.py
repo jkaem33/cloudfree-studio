@@ -6,6 +6,8 @@ starts llama-server with a filtered environment. Keys (all optional):
 
 - script: list of text pieces streamed by /completion (default: thinking + answer)
 - load_seconds: /health answers 503 "Loading model" this long after start
+- scripts: list of such lists, one for each /completion request in turn (the last one stays)
+- lost_ids: the ids of this many pieces never arrive (as with a character made of several tokens)
 - token_delay: seconds between streamed pieces
 - prompt_seconds: /completion sends nothing at all this long (reading the prompt or a picture)
 - crash_after: exit the whole process (code 3) after this many pieces
@@ -23,7 +25,8 @@ starts llama-server with a filtered environment. Keys (all optional):
 Implements: GET /health, GET /props, POST /apply-template (ChatML like Qwen, honours
 `chat_template_kwargs.enable_thinking` and `tools`), POST /completion (SSE with
 `stream: true`, `n_predict` limit -> stop_type "limit", context size check,
-`multimodal_data` must match the media markers). Every route but /health needs
+`multimodal_data` must match the media markers, `return_tokens` and prompts mixed from
+text and token ids). Every route but /health needs
 `Authorization: Bearer $LLAMA_API_KEY`.
 
 With `--embedding` (embedding server, see `studio_server.embedding_llamacpp`):
@@ -72,6 +75,7 @@ DEFAULT_SCRIPT = ["Let me", " think.", "</think>", "\n\nHello", " from", " llama
 STARTED = time.monotonic()
 LOCK = threading.Lock()
 PIECES = [0]
+REQUESTS = [0]
 
 
 def arg(name, default=None):
@@ -86,7 +90,7 @@ def arg(name, default=None):
 # Token ids of the fake tokenizer (the Qwen3 values, so logs look familiar)
 BOS_ID = 151642
 EOS_ID = 151643
-SPECIAL = {"<|endoftext|>": EOS_ID, "<|im_start|>": 151644, "<|im_end|>": 151645}
+SPECIAL = {"<|endoftext|>": EOS_ID, "<|im_start|>": 151644, "<|im_end|>": 151645, "<tool_call>": 151657}
 _SPECIAL_RE = re.compile("(" + "|".join(re.escape(t) for t in SPECIAL) + ")")
 
 
@@ -264,6 +268,11 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(prompt, dict):
             images = prompt.get("multimodal_data") or []
             prompt = prompt.get("prompt_string") or ""
+        if isinstance(prompt, list):
+            if not any(isinstance(p, int) for p in prompt):
+                # the real server takes such a list for separate prompts, which Studio never wants
+                return self._json(400, {"error": {"code": 400, "message": "separate prompts", "type": "invalid_request_error"}})
+            prompt = "".join(p if isinstance(p, str) else "####" for p in prompt)
         if prompt.count(MARKER) != len(images):
             return self._json(400, {"error": {"code": 400, "message": "number of bitmaps does not match markers", "type": "invalid_request_error"}})
         if images and arg("--mmproj") is None:
@@ -274,6 +283,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": {"code": 400, "message": "the request exceeds the available context size",
                                               "type": "exceed_context_size_error", "n_prompt_tokens": n_prompt, "n_ctx": n_ctx}})
         script = list(CONFIG.get("script") or DEFAULT_SCRIPT)
+        if CONFIG.get("scripts"):
+            script = list(CONFIG["scripts"][min(REQUESTS[0], len(CONFIG["scripts"]) - 1)])
+        REQUESTS[0] += 1
         limit = int(body.get("n_predict") or -1)
         stop_type = "eos"
         if 0 <= limit < len(script):
@@ -296,6 +308,8 @@ class Handler(BaseHTTPRequestHandler):
                 if crash_after is not None and count > int(crash_after):
                     os._exit(3)
                 event = {"content": text, "stop": False, "tokens_predicted": i, "tokens_evaluated": n_prompt}
+                if i > int(CONFIG.get("lost_ids") or 0):
+                    event["tokens"] = [100 + i]  # the real server sends them in a stream in any case
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
                 self.wfile.flush()
             final = {

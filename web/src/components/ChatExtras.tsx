@@ -216,10 +216,11 @@ export function MenuButton({
   )
 }
 
-/** Chip in the composer bar that opens a menu upward (answer style, persona). */
+/** Chip in the composer bar that opens a menu upward (thinking, answer style, persona). */
 export function ChipMenu({
   icon,
   text,
+  tight,
   label,
   items,
   on,
@@ -228,6 +229,8 @@ export function ChipMenu({
 }: {
   icon: ReactNode
   text: string
+  /** Shorter text for a bar that would overflow; a chip without one folds or keeps its text. */
+  tight?: string
   label: string
   items: MenuEntry[]
   on?: boolean
@@ -237,7 +240,8 @@ export function ChipMenu({
   return (
     <MenuButton label={label} title={label} className={cx('chip chip--menu', on && 'is-on', className)} items={items} placement="up" disabled={disabled}>
       {icon}
-      <span className="chip-label">{text}</span>
+      <span className={cx('chip-label', tight && 'chip-label--roomy')}>{text}</span>
+      {tight && <span className="chip-label chip-label--tight">{tight}</span>}
       <ChevronDown width={13} height={13} aria-hidden className="chip__chev" />
     </MenuButton>
   )

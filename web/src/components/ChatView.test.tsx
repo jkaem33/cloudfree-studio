@@ -48,11 +48,12 @@ const A = (id: string, content: string, more = {}) => ({ id, role: 'assistant', 
 let chat: Chat
 
 let current: ReturnType<typeof useChats>
+// always the same, as in Shell (App.tsx)
+const nothing = () => {}
 const api = () => current
 function View() {
   const chats = useChats(true, 'c1')
   current = chats
-  const nothing = () => {}
   return (
     <ToastProvider>
       <ChatView chats={chats} active onOpenDrawer={nothing} drawerOpen={false} showMenuButton={false}
@@ -449,6 +450,52 @@ describe('a chat another window writes in', () => {
   })
 })
 
+describe('while an answer streams', () => {
+  it('finished parts and earlier answers are not built again', async () => {
+    let push!: (n: number, text: string) => void
+    const body = new ReadableStream<Uint8Array>({ start(ctrl) {
+      push = (n, text) => ctrl.enqueue(new TextEncoder().encode(`id: r1-${n}\nevent: token\ndata: ${JSON.stringify({ text })}\n\n`))
+    } })
+    chat = CHAT([Q('q1', 'First'), A('a1', '```text\nold\n```')])
+    on('POST', /messages$/, () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    await send('Go')
+    push(1, '```text\nnew\n```\n\nand')
+    await settle()
+    const before = [...host.querySelectorAll('.md-code')]
+    expect(before).toHaveLength(2)
+    push(2, ' more')
+    await settle()
+    expect(host.textContent).toContain('and more')
+    expect([...host.querySelectorAll('.md-code')].every((el, i) => el === before[i])).toBe(true)
+  })
+})
+
+describe('loading the model ahead', () => {
+  const asked = () => sent(/llm\/preload$/).map((c) => c.body)
+  const pause = () => act(() => new Promise((r) => setTimeout(r, 350)))
+
+  it('starts with typing, not with opening a chat or the field', async () => {
+    localStorage.setItem('studio.text.chat.c1', 'half a question')
+    await open()
+    act(() => field().focus())
+    await pause()
+    expect(asked()).toEqual([])
+    type(field(), 'half a question, and')
+    await pause()
+    expect(asked()).toEqual([{ chat_id: 'c1', images: false }])
+    expect(alerts()).toBe('') // the fake server does not know the request, like an older one
+  })
+
+  it('is left out for a message that is already sent', async () => {
+    on('POST', /messages$/, () => sse(['done', { message: A('a3', 'Ok') }]))
+    await open()
+    await send('Quick')
+    await pause()
+    expect(asked()).toEqual([])
+  })
+})
+
 describe('attachments and errors of a message', () => {
   const attach = async (...names: string[]) => {
     const input = host.querySelector<HTMLInputElement>('.composer input[type=file]')!
@@ -757,6 +804,77 @@ describe('an unsent message', () => {
     expect(anyUnsaved()).toBe(false)
     type(host.querySelector<HTMLTextAreaElement>('.msg--user textarea')!, 'Second, changed')
     expect(anyUnsaved()).toBe(true)
+  })
+})
+
+describe('how long the model thinks', () => {
+  const chip = () => host.querySelector<HTMLButtonElement>('.chip--thinking')!
+  const text = () => [...chip().querySelectorAll('.chip-label')].map((e) => e.textContent)
+  const items = () => [...host.querySelectorAll<HTMLElement>('[role=menu] [role=menuitemradio]')]
+  const frame = () => act(async () => { await new Promise((r) => requestAnimationFrame(r)) })
+  const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  const pick = async (name: string) => {
+    act(() => chip().click())
+    await frame()
+    act(() => items().find((i) => i.querySelector('.menu__label')!.textContent === name)!.click())
+  }
+  const stored = () => [localStorage.getItem('studio.thinking.v1'), localStorage.getItem('studio.thinking.level.v1')]
+
+  it('is chosen with the keyboard, says so in words and goes with the question', async () => {
+    on('POST', /messages$/, () => sse(['done', { message: A('a3', 'Three') }]))
+    await open()
+    expect([text(), chip().getAttribute('aria-label'), chip().classList.contains('is-on')]).toEqual([['Think'], 'Think: Off', false])
+    chip().focus()
+    await press('ArrowUp')
+    await frame()
+    expect(items().map((i) => [i.querySelector('.menu__label')!.textContent, i.getAttribute('aria-checked')])).toEqual([['Off', 'true'], ['Short', 'false'], ['Full', 'false']])
+    expect(document.activeElement).toBe(items()[0])
+    await press('Escape')
+    expect([document.activeElement, stored()]).toEqual([chip(), [null, null]])
+    await press('ArrowDown')
+    await frame()
+    await press('ArrowDown')
+    expect(document.activeElement).toBe(items()[1])
+    act(() => (document.activeElement as HTMLElement).click())
+    // the second text is for a bar without room
+    expect([text(), chip().getAttribute('aria-label'), document.activeElement]).toEqual([['Think: short', 'Short'], 'Think: Short', chip()])
+    expect(stored()).toEqual(['1', 'short'])
+    await send('Third')
+    expect(sent(/messages$/).at(-1)!.body).toMatchObject({ thinking: true, thinking_level: 'short' })
+    await pick('Off')
+    expect(stored()[0]).toBe('0')
+    await send('Fourth')
+    expect(sent(/messages$/).at(-1)!.body).toMatchObject({ thinking: false, thinking_level: 'off' })
+  })
+
+  it.each([['1', null, 'Think: full'], ['1', 'short', 'Think: short'], ['0', 'short', 'Think'], [null, null, 'Think'], ['1', 'medium', 'Think: full']])(
+    'reads what is stored: %s and %s', async (on, level, shown) => {
+      if (on) localStorage.setItem('studio.thinking.v1', on)
+      if (level) localStorage.setItem('studio.thinking.level.v1', level)
+      await open()
+      expect(text()[0]).toBe(shown)
+    })
+
+  it('a persona that thinks does so in full, and "Default" brings the level back', async () => {
+    on('GET', /^\/api\/personas$/, () => json({ personas: [{ id: 'code', name: 'Code', prompt: 'x', thinking: true, profile: null }] }))
+    on('PATCH', /c1$/, () => json(chat))
+    await open()
+    await pick('Short')
+    await click('Persona: Default')
+    await click('Codeturns thinking on')
+    expect(text()[0]).toBe('Think: full')
+    await click('Persona: Code')
+    await click('Defaultrestores thinking and style')
+    expect(text()[0]).toBe('Think: short')
+  })
+
+  it('says in the answer when Studio kept the thinking short, or could not', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One', { thinking: 'Hm', stats: { tokens: 1, seconds: 1, thinking_seconds: 20, thinking_cut: true } }),
+      Q('q2', 'Second'), A('a2', 'Two', { thinking: 'Hm', stats: { tokens: 1, seconds: 1, thinking_seconds: 50, thinking_unlimited: true } }),
+      Q('q3', 'Third'), A('a3', 'Three', { thinking: 'Hm', stats: { tokens: 1, seconds: 1 } })])
+    await open()
+    expect([...host.querySelectorAll('.think__toggle')].map((b) => b.textContent)).toEqual([
+      'Thoughts · 20 s · kept short', 'Thoughts · 50 s · in full, this model cannot keep it short', 'Thoughts'])
   })
 })
 

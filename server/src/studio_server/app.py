@@ -105,11 +105,11 @@ from .helper import (
     TitleWriter,
 )
 from .helper_llamacpp import create_helper_backend
-from .llm import CONTEXT_WARN, LLMBackend, LLMBusy, LLMService, vision_capable
+from .llm import CONTEXT_WARN, TEXT_MEMORY_BYTES, LLMBackend, LLMBusy, LLMService, vision_capable
 from . import models as models_api
 from .model_download import REMOTES as DOWNLOAD_REMOTES
 from .image_engines import create_image_engine
-from . import hardware
+from . import catalog, hardware
 from . import knowledge as knowledge_module
 from . import audio_tools, creative, layers, platform_support, workflows, workspace_state
 from .netwatch import NetWatch
@@ -161,6 +161,9 @@ FEATURE_REASONS = (None, "platform", "engine_missing", "model_missing", "license
 RESTART_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
 # How long loading Qwen waits for an idle step to end after the stop
 IDLE_STOP_WAIT_SECONDS = 5.0
+# The chat model loads while somebody types if this share of the memory it needs is free. A question
+# loads it without a check, so this only keeps a guess from pushing out what other apps use.
+PRELOAD_MEMORY_SHARE = 0.7
 # How often Studio removes never-sent document uploads (older than 24 h)
 DOC_PRUNE_SECONDS = 3600.0
 # Measure folder usage (for diagnostics) at most this often
@@ -198,6 +201,7 @@ if not any(prefix == DIKTAT_PATH for prefix, _ in PATH_BODY_LIMITS):
 
 # ---- Request models -----------------------------------------------------------
 Profile = Literal["praezise", "normal", "kreativ"]
+ThinkingLevel = Literal["off", "short", "full"]
 
 
 class ModeAction(BaseModel):
@@ -240,6 +244,8 @@ class MessageIn(BaseModel):
     # empty only allowed with documents or images (then Studio asks for a summary)
     content: str = Field(max_length=100_000)
     thinking: bool = False
+    # Wins over `thinking`; without it, true means full
+    thinking_level: ThinkingLevel | None = None
     profile: Profile | None = None
     # Ids from POST /api/dokumente
     documents: list[str] = Field(default_factory=list, max_length=MAX_DOCS_PER_MESSAGE)
@@ -254,9 +260,19 @@ class MessageIn(BaseModel):
     skill: str | None = Field(default=None, max_length=40)
 
 
+class PreloadIn(BaseModel):
+    # None: the first question of a new chat
+    chat_id: str | None = Field(default=None, max_length=64)
+    # a picture is attached to it
+    images: bool = False
+    # it will search your knowledge first
+    wissen: bool = False
+
+
 class RegenerateIn(BaseModel):
     # None = as for the original question
     thinking: bool | None = None
+    thinking_level: ThinkingLevel | None = None
     profile: Profile | None = None
     # Last message the page shows; if the chat has newer ones, nothing is replaced (409 `stale`)
     last_message_id: str | None = Field(default=None, max_length=64)
@@ -265,6 +281,7 @@ class RegenerateIn(BaseModel):
 class EditIn(BaseModel):
     content: str = Field(min_length=1, max_length=100_000)
     thinking: bool | None = None
+    thinking_level: ThinkingLevel | None = None
     profile: Profile | None = None
     last_message_id: str | None = Field(default=None, max_length=64)  # as in RegenerateIn
 
@@ -622,6 +639,7 @@ class Studio:
             image_path=self.chat_images.path,
             before_load=self._free_before_qwen,
             free_idle=self._free_idle_work_models,
+            preload_gate=self._preload_gate,
         )
         # AI titles: if Qwen3.6 is loaded and free, it writes the title itself
         self.titles.use_qwen = self._qwen_free_for_title
@@ -728,6 +746,7 @@ class Studio:
         self.updates = updates or UpdateManager(logs_dir=settings.logs_dir, version=self.version)
         if self.updates.busy is None:
             self.updates.busy = self._update_busy
+        self.updates.before_busy = self.assistant.preload_ended
         self.backups = BackupService(self)
         # From the start of an update until the restart no image job starts (update_check.locked)
         self.jobs.update_gate = lambda: ("update", msg("update.locked_short")) if self.update_locked() else None
@@ -992,6 +1011,61 @@ class Studio:
             return msg("app.gate.engine_check_load")
         return self.models.load_block() if getattr(self, "models", None) is not None else None
 
+    async def _preload_gate(self, vision: bool, text: bool = False, knowledge: bool = False) -> str | None:
+        """May the chat model load before a question comes? None, or a stable reason code.
+
+        Stricter than for a question: nobody has asked for anything yet."""
+        reason = self._preload_block()
+        if reason or self.llm.fits(vision, text):
+            return reason
+        # Once more after measuring: an update or another job may have started meanwhile
+        return await self._preload_memory(knowledge) or self._preload_block()
+
+    def _preload_block(self) -> str | None:
+        """What speaks against a preload apart from the memory."""
+        if self.update_locked():
+            return "update"
+        if self.backups.running:
+            return "backup"
+        if self.betrieb.engine_check_pid() is not None:
+            return "engine_check"
+        if self._load_gate() or not self._chat_feature(True)["available"]:
+            return "load_blocked"
+        queue = self.jobs.queue_status()
+        # Waiting jobs count only if one of them could start now
+        starts = not queue.get("paused") and self.jobs.engine_status.ready
+        if (self.media_job or queue.get("running")
+                or starts and int(queue.get("waiting") or 0) > int(queue.get("later") or 0)):
+            return "image_job"
+        if (self.workbench.holder is not None or self.workbench.waiting
+                or self.llm.busy or self.llm.unloading or self.llm.guest_id):
+            return "busy"
+        return "battery" if self.betrieb.on_battery else None
+
+    async def _preload_memory(self, knowledge: bool) -> str | None:
+        """Too little memory for a preload? With `knowledge`, the search model must fit beside it."""
+        reader = self.betrieb.memory_reader
+        if reader is not None:
+            try:
+                self.betrieb.memory = await asyncio.to_thread(reader)
+            except Exception:  # noqa: BLE001
+                return "memory"
+        memory = self.betrieb.memory or {}
+        if memory.get("pressure") in ("erhoeht", "kritisch"):
+            return "memory"
+        free = memory.get("available")
+        if free is None:
+            return None if reader is None else "memory"
+        entry = self.models.cat.get(self.models.active_chat or "")
+        size = entry.runtime_bytes if entry else TEXT_MEMORY_BYTES
+        need = catalog.entry_fit(entry, self.models.hw)["needed_bytes"] if entry else hardware.needed_bytes(size)
+        if self.llm.loaded:
+            free += size  # a change of the mode unloads it first
+        if (knowledge and self.wissen.available and self.wissen.folders.items
+                and free - size < self._memory_need(self.einbettung, EMBED_MEMORY_BYTES)):
+            return "memory"  # the search would send the model away again, and the question loads it twice
+        return "memory" if free < PRELOAD_MEMORY_SHARE * need else None
+
     def _title_gate(self) -> str | None:
         """May the helper model write a title now? The reason if not."""
         if self.betrieb.engine_check_pid() is not None:
@@ -1118,9 +1192,12 @@ class Studio:
     async def _free_idle_work_models(self) -> bool:
         """Unload idle-work models (image description, embedding) when they are doing nothing.
 
-        For dictation, prompt helper and knowledge search when memory is short: extras yield to you.
+        For dictation, prompt helper and knowledge search when memory is short: extras yield to you,
+        also a chat model that was only loaded because somebody typed.
         """
-        return await self._unload_idle((self.seher, self.einbettung), "memory for the person")
+        freed = await self._unload_idle((self.seher, self.einbettung), "memory for the person")
+        await self.assistant.preload_ended()
+        return await self.llm.drop_preloaded() or freed
 
     async def _free_before_qwen(self) -> None:
         """Before Qwen3.6 loads (20 GB, 23 GB in image mode): small models out of memory.
@@ -1998,6 +2075,11 @@ def create_app(
         await studio.llm.unload_now()
         return studio.llm_view()
 
+    @app.post("/api/llm/preload", status_code=202)
+    async def preload_llm(body: PreloadIn):
+        """The person writes a question: load the model already. A refusal is an answer, not an error."""
+        return await studio.assistant.start_preload(body.chat_id, body.images, body.wissen)
+
     @app.get("/api/presets")
     async def get_presets():
         engine = studio.engine
@@ -2333,6 +2415,7 @@ def create_app(
         files = chat_file_ids(studio.chats.temp.get(chat_id))
         if not studio.chats.delete(chat_id):
             raise HTTPException(404, msg("app.chat_not_found"))
+        studio.llm.forget(chat_id)
         await studio.forget_files(files)
         studio.bus.publish("chat", {"id": chat_id, "deleted": True})
         return Response(status_code=204)
@@ -2374,6 +2457,7 @@ def create_app(
                 from_chats=from_chats,
                 asked={"folders": body.wissen, "chats": body.chats},
                 skill=skill,
+                level=body.thinking_level,
                 wissen_hinweis=note,
             )
         except BaseException:
@@ -2551,6 +2635,7 @@ def create_app(
     async def regenerate(chat_id: str, body: RegenerateIn | None = None):
         run = studio.assistant.start_regenerate(
             chat_id, body.thinking if body else None, body.profile if body else None,
+            level=body.thinking_level if body else None,
             last_seen=body.last_message_id if body else None,
         )
         return chat_stream(run)
@@ -2573,7 +2658,7 @@ def create_app(
                 content, knowledge=bool(asked.get("folders")), folders=old.get("knowledge_folders"),
                 chats=asked.get("chats"), chat_id=chat_id)
         run = studio.assistant.start_edit(
-            chat_id, message_id, content, body.thinking, body.profile, passages=passages,
+            chat_id, message_id, content, body.thinking, body.profile, level=body.thinking_level, passages=passages,
             last_seen=body.last_message_id,
         )
         return chat_stream(run)

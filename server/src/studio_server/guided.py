@@ -488,6 +488,7 @@ class Download(FileResponse):
 def register(app, studio):
     @app.delete(ENDPOINT + "/cache")
     async def clear_cache():
+        await studio.assistant.preload_ended()
         if not studio.workbench.try_acquire(Holder("bild", "Studio")):
             raise HTTPException(409, i18n.msg("creative.busy"))
         try:
@@ -514,6 +515,7 @@ def register(app, studio):
 
     @app.post(ENDPOINT)
     async def start(request: Request):
+        await studio.assistant.preload_ended()
         if not studio.workbench.try_acquire(Holder("bild", "ControlNet / FLUX.2")):
             raise HTTPException(409, i18n.msg("creative.busy"))
         temp, watch, streaming = None, None, False

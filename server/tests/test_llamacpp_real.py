@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from studio_server import i18n
-from studio_server.llm import LLMService
+from studio_server.llm import THINKING_CLOSING, THINKING_CLOSING_TOKENS, LLMService, sampling_for
 from studio_server.llm_llamacpp import LlamaCppBackend
 
 from conftest import process_gone
@@ -91,6 +91,23 @@ async def test_real_server_end_to_end(backend):
         # Cut off at the limit
         events = await run(svc, MESSAGES, True, 4)
         assert events[-1][1]["finish_reason"] == "length"
+
+        # Short thinking: the second request goes on behind the closing text and answers. Unlike with
+        # Qwen3.6, this model's template leaves `<think>` to the model, so the prompt gets it here.
+        question = [{"role": "user", "content": "Explain step by step why the sky is blue and sunsets are red."}]
+        prompt = await svc._run(backend.render_prompt, question, True) + "<think>\n"
+        chunks = await svc._run(lambda: list(backend.stream(
+            prompt, 200, sampling=sampling_for("praezise", True), thinking_budget=100)))
+        thinking, closing, answer = "".join(c.text for c in chunks).partition(THINKING_CLOSING)
+        end = chunks[-1]
+        print("short thinking:", repr(thinking), "answer:", repr(answer), end)
+        assert thinking.strip() and closing and answer.strip() and "</think>" not in answer
+        assert end.thinking_cut and end.finish_reason in ("stop", "length")
+        assert 100 < end.tokens <= 200 - THINKING_CLOSING_TOKENS
+        assert end.context_tokens > end.prompt_tokens + end.tokens  # with the closing text
+        # The service sees that this prompt does not start in the thinking, and says so
+        events = [ev async for ev in svc.generate(question, True, threading.Event(), max_tokens=8, level="short")]
+        assert events[-1][1]["thinking_unlimited"] is True and "thinking_cut" not in events[-1][1]
 
         # Tools in the template (history with a tool call whose arguments are a dict)
         tools = [{"type": "function", "function": {

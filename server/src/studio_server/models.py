@@ -1365,9 +1365,14 @@ class ModelManager:
         from .llm import LLMBusy
 
         llm = getattr(self.studio, "llm", None)
+        assistant = getattr(self.studio, "assistant", None)
+        if assistant is not None:
+            await assistant.preload_ended()  # loaded only because somebody typed: no reason for a 409
         if llm is not None and llm.busy:
             raise LLMBusy()  # 409 before anything is built; set_backend checks again
         backend = await asyncio.to_thread(self._chat_backend, e)
+        if assistant is not None:
+            await assistant.preload_ended()
         if llm is not None:
             await llm.set_backend(backend)  # LLMBusy -> 409 (app handler)
         self.active_chat = e.id

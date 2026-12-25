@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
-import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, InterruptedEdit, KnowledgePassage, SamplerProfile } from '../api/types'
+import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, InterruptedEdit, KnowledgePassage, SamplerProfile, ThinkingLevel } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
@@ -129,7 +129,9 @@ export const CHATS_NOTE = 'chats'
 /** Stream note while Qwen writes a call of the tool "bild_erzeugen" (the call itself stays hidden). */
 export const TOOL_NOTE = 'werkzeug'
 
+/** On or off, all that older versions know, and beside it how long: "short" or "full". */
 const THINK_KEY = 'studio.thinking.v1'
+const THINK_LEVEL_KEY = 'studio.thinking.level.v1'
 const ACTIVE_KEY = 'studio.activeChat.v1'
 const PROFILE_KEY = 'studio.profile.v1'
 
@@ -238,11 +240,12 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const [stream, setStream] = useState<StreamState | null>(null)
   /** How the last answer streamed here ended; null: the server is still writing it. */
   const [outcome, setOutcome] = useState<'done' | 'stopped' | 'failed' | null>(null)
-  const [thinking, setThinkingState] = useState<boolean>(() => {
+  const [thinkingLevel, setThinkingLevelState] = useState<ThinkingLevel>(() => {
     try {
-      return localStorage.getItem(THINK_KEY) === '1'
+      if (localStorage.getItem(THINK_KEY) !== '1') return 'off'
+      return localStorage.getItem(THINK_LEVEL_KEY) === 'short' ? 'short' : 'full'
     } catch {
-      return false
+      return 'off'
     }
   })
   const [profile, setProfileState] = useState<SamplerProfile>(() => {
@@ -280,10 +283,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   /** Where a dropped live stream stopped, so the remote view continues without a gap. */
   const resumeAt = useRef(new Map<string, { run: string; seq: number }>())
 
-  const setThinking = useCallback((v: boolean) => {
-    setThinkingState(v)
+  const setThinkingLevel = useCallback((v: ThinkingLevel) => {
+    setThinkingLevelState(v)
     try {
-      localStorage.setItem(THINK_KEY, v ? '1' : '0')
+      localStorage.setItem(THINK_KEY, v === 'off' ? '0' : '1')
+      if (v !== 'off') localStorage.setItem(THINK_LEVEL_KEY, v)
     } catch {
       /* ignore */
     }
@@ -646,7 +650,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         role: 'user',
         content,
         created_at: new Date().toISOString(),
-        thinking_requested: thinking,
+        thinking_requested: thinkingLevel !== 'off',
+        thinking_level: thinkingLevel,
         profile,
         ...(docs.length ? { documents: docs } : {}),
         ...(images.length ? { images } : {}),
@@ -848,18 +853,19 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         try {
           // newer messages this page has not seen must not disappear with the ones it replaces
           const seen = { last_message_id: lastId(before) }
+          const think = { thinking: thinkingLevel !== 'off', thinking_level: thinkingLevel }
           const target =
             mode.kind === 'regenerate'
               ? ['regenerate', seen]
               : mode.kind === 'continue'
                 ? ['continue', {}]
                 : mode.kind === 'edit'
-                  ? [`messages/${encodeURIComponent(mode.messageId)}/edit`, { content, thinking, profile, ...seen }]
+                  ? [`messages/${encodeURIComponent(mode.messageId)}/edit`, { content, ...think, profile, ...seen }]
                   : [
                       'messages',
                       {
                         content,
-                        thinking,
+                        ...think,
                         profile,
                         ...(docs.length ? { documents: docs.map((d) => d.id) } : {}),
                         ...(images.length ? { images: images.map((im) => im.id) } : {}),
@@ -932,7 +938,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (refused) throw refused
       return !(putBack && mode.kind === 'edit')
     },
-    [activeId, thinking, profile, draftPersona, draftTemporary, patchConv, rememberActive, reloadChats],
+    [activeId, thinkingLevel, profile, draftPersona, draftTemporary, patchConv, rememberActive, reloadChats],
   )
 
   const stop = useCallback(async () => {
@@ -1212,8 +1218,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     discardEdit,
     stream,
     outcome,
-    thinking,
-    setThinking,
+    thinkingLevel,
+    setThinkingLevel,
     profile,
     setProfile,
     /** Persona of the open chat, or the one picked for the next new chat. */

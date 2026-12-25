@@ -19,6 +19,9 @@ How it works (one process per loaded model, like the image engine):
   `CacheUse` is not needed). Text arrives as server-sent events; the last event has
   `stop: true` with `stop_type` ("limit" = cut off), token counts and timings.
   Stop closes the HTTP stream; llama-server then cancels the generation.
+- Short thinking takes two such requests: llama-server's own reasoning budget starts only at a
+  `<think>` that the model writes itself, and Studio's prompt already ends with it. The first
+  request ends at the budget, the second one goes on behind the closing text.
 - `unload()` stops the process (SIGTERM to its process group, SIGKILL after 10 s).
   The operating system frees all of its memory, so the workbench rule (never next to
   the image model) holds exactly as with MLX.
@@ -50,14 +53,27 @@ import sys
 import threading
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Sequence
 
 import httpx
 
 from . import i18n, platform_support
 from .i18n import msg
-from .llm import CONTEXT_LIMIT, DEFAULT_PROFILE, PRESENCE_CONTEXT, CacheUse, Chunk, sampling_for
+from .llm import (
+    CONTEXT_LIMIT,
+    DEFAULT_PROFILE,
+    PRESENCE_CONTEXT,
+    THINKING_CLOSING,
+    THINKING_CLOSING_TOKENS,
+    TOOL_CALL,
+    CacheUse,
+    Chunk,
+    ThinkParser,
+    sampling_for,
+    unplanned_tools,
+)
 
 log = logging.getLogger("studio.llamacpp")
 
@@ -768,14 +784,67 @@ class LlamaCppBackend:
         cache: CacheUse | None = None,  # noqa: ARG002 - llama.cpp keeps its own prefix cache
         images: list[str] | None = None,
         stop: threading.Event | None = None,
+        thinking_budget: int | None = None,
+        tool_names: Sequence[str] = (),
     ) -> Iterator[Chunk]:
-        client = self._require()
         cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
+        self._require()
         payload: Any = prompt
         if images:
             if self._loaded_mmproj is None:
                 raise RuntimeError(msg("llm.no_vision"))
             payload = {"prompt_string": prompt, "multimodal_data": [_b64(p) for p in images]}
+        if thinking_budget is None:
+            yield from self._complete(payload, max_tokens, cfg, stop)
+            return
+        text = ""
+        ids: list[int] = []
+        end: Chunk | None = None
+        for chunk in self._complete(payload, min(thinking_budget, max_tokens), cfg, stop, ids):
+            text += chunk.text
+            if chunk.finish_reason == "length":
+                end = chunk
+            else:
+                yield chunk
+        if end is None or (stop is not None and stop.is_set()):
+            return
+        closing = "" if ThinkParser.CLOSE in text else THINKING_CLOSING
+        left = max_tokens - end.tokens - (THINKING_CLOSING_TOKENS if closing else 0)
+        if left <= 0 or (end.context_tokens or 0) + THINKING_CLOSING_TOKENS >= self.ctx_size:
+            yield end
+            return
+        if closing:
+            yield replace(end, text=closing, finish_reason=None, thinking_cut=True)
+        if images:
+            payload["prompt_string"] = prompt + text.replace(MEDIA_MARKER, "<media>") + closing
+        elif ids and len(ids) == end.tokens:
+            payload = [prompt, *ids, *([closing] if closing else [])]
+        else:
+            # The ids of a character made of several tokens do not all arrive: then the text goes back.
+            # One string: llama-server answers a list without ids as separate prompts.
+            payload = prompt + text + closing
+        block = self._tool_call_token() if closing and unplanned_tools(text, tool_names) else None
+        for chunk in self._complete(payload, left, cfg, stop, block=block):
+            yield replace(
+                chunk, tokens=end.tokens + chunk.tokens, prompt_tokens=end.prompt_tokens, thinking_cut=bool(closing)
+            )
+
+    def limits_thinking(self) -> bool:
+        return True
+
+    def _tool_call_token(self) -> int | None:
+        """Its id, if the model has one token for it. (`logit_bias` with a text would block "<" as well.)"""
+        r = self._require().post("/tokenize", json={"content": TOOL_CALL, "add_special": False, "parse_special": True})
+        _raise_for(r)
+        ids = r.json().get("tokens") or []
+        return ids[0] if len(ids) == 1 else None
+
+    def _complete(
+        self, payload: Any, max_tokens: int, cfg: dict[str, float], stop: threading.Event | None,
+        ids: list[int] | None = None, block: int | None = None,
+    ) -> Iterator[Chunk]:
+        """One `/completion` request. `ids` collects the ids of the written tokens, `block` is a token that must not come."""
+        client = self._require()
         body = {
             "prompt": payload,
             "n_predict": int(max_tokens),
@@ -790,6 +859,10 @@ class LlamaCppBackend:
             "repeat_penalty": 1.0,
             "timings_per_token": True,
         }
+        if ids is not None:
+            body["return_tokens"] = True
+        if block is not None:
+            body["logit_bias"] = [[block, False]]
         started = time.monotonic()
         done = threading.Event()
         watcher: threading.Thread | None = None
@@ -810,6 +883,8 @@ class LlamaCppBackend:
                         raise RuntimeError(_error_text(data["error"]))
                     text = str(data.get("content") or "")
                     final = bool(data.get("stop"))
+                    if ids is not None:
+                        ids.extend(data.get("tokens") or [])
                     if text:
                         n += 1
                     timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}

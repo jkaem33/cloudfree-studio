@@ -638,6 +638,7 @@ def register(app, studio):
 
     @app.delete(ADAPTER + "/{digest}")
     async def remove(digest: str):
+        await studio.assistant.preload_ended()
         if not (sdcpp or isinstance(backend, engine.DrawThingsEngine)) or studio.workbench.holder:
             raise HTTPException(409, i18n.msg("creative.busy"))
         storage = studio.settings.data_dir / "local-adapters.json"
@@ -766,6 +767,7 @@ def register(app, studio):
         if (not item or (body.detail or body.denoise) and item.kind != "image"
                 or body.gallery and item.kind == "video"):
             raise HTTPException(422, i18n.msg("creative.invalid"))
+        await studio.assistant.preload_ended()
         if not studio.workbench.try_acquire(Holder("bild", item.name)):
             raise HTTPException(409, i18n.msg("creative.busy"))
         try:

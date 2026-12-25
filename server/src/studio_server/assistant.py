@@ -36,7 +36,7 @@ from .documents import estimate_tokens, message_text, prompt_chars
 from .config import MODEL_NAME
 from .events import sse
 from .helper import PROMPT_MAX_TOKENS, HelperService
-from .llm import CONTEXT_LIMIT, PROMPT_HELPER_SYSTEM, CacheUse, LLMService, flat_images, max_tokens_for
+from .llm import CONTEXT_LIMIT, CONTEXT_WARN, PROMPT_HELPER_SYSTEM, CacheUse, LLMService, flat_images, max_tokens_for, thinking_level
 from .workbench import Holder, Workbench
 from .knowledge import render_passages
 
@@ -84,6 +84,8 @@ SUMMARY_NO_TOOL = i18n.msg("prompt.summary.no_tool", "de")
 SUMMARY_MAX_TOKENS = 2048
 # small buffer on top of base instruction, notes and answer budget when documents come along
 DOCS_RESERVE_TOKENS = 1024
+# Measurements that hold for the whole answer as soon as one part of it has them
+THINKING_NOTES = ("thinking_cut", "thinking_unlimited")
 # Room for an answer that must stay free after a fetched skill
 SKILL_ROOM_TOKENS = 2048
 
@@ -314,6 +316,19 @@ class AssistantError(Exception):
         self.code = code
 
 
+@dataclass
+class ChatPrompt:
+    """What the model gets for one answer in a chat (`Assistant._chat_prompt`)."""
+
+    messages: list[dict[str, Any]]
+    history: list[dict[str, Any]]  # `messages` without the system message
+    system_key: str
+    tools: list[dict[str, Any]]
+    fallback: list[dict[str, Any]] | None  # without tools, if the model is still in image mode
+    vision: bool
+    cache: CacheUse | None
+
+
 class LoadBlocked(Exception):
     """Qwen may not be loaded right now (engine check running, for example)."""
 
@@ -365,6 +380,7 @@ class Assistant:
         image_path: Callable[[str], Path | None] | None = None,
         before_load: Callable[[], Awaitable[Any]] | None = None,
         free_idle: Callable[[], Awaitable[bool]] | None = None,
+        preload_gate: Callable[[bool, bool, bool], Awaitable[str | None]] | None = None,
         image_tool: Callable[[], dict[str, Any] | None] | None = None,
         order_image: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
@@ -382,6 +398,15 @@ class Assistant:
         self.before_load = before_load
         # too little memory for the prompt helper: unload idle models, measure again
         self.free_idle = free_idle
+        # `preload_gate(vision, text, knowledge)`: why the model may not load before a question comes, None: it may
+        self.preload_gate = preload_gate
+        self._preload: asyncio.Task | None = None
+        # the latest wish, also one that came while the model was loading
+        self._preload_vision = False
+        self._preload_chat: str | None = None
+        # `_read_ahead`: what ends it, and whether it runs (then loading is over)
+        self._ahead_stop = threading.Event()
+        self._reading = False
         # helper model (Qwen3.5 4B) for the prompt helper; `helper_gate` says whether it may
         # run now (None) or why not – then Qwen3.6 writes as before.
         self.helper = helper
@@ -680,8 +705,17 @@ class Assistant:
         """Rough token count of the history while there is no measured one yet."""
         return estimate_tokens(sum(len(m["content"]) for m in self._history(chat)))
 
+    def _used(self, chat: dict[str, Any], before: list[dict[str, Any]]) -> int:
+        """Tokens in the context after the messages `before`, estimated while nothing is measured."""
+        base = self.context_tokens({"messages": before})
+        if base is None:
+            # nothing measured yet (a measurement already contains base instruction and notes)
+            system, _ = self._system(chat)
+            base = self._estimate_history({"messages": before}) + estimate_tokens(sum(len(m["content"]) for m in system))
+        return base
+
     def _check_room(
-        self, chat: dict[str, Any], before: list[dict[str, Any]], question: dict[str, Any], thinking: bool
+        self, chat: dict[str, Any], before: list[dict[str, Any]], question: dict[str, Any], level: str
     ) -> None:
         """Does `question` fit into the context after the messages `before`? Raises 409 if not.
 
@@ -689,19 +723,15 @@ class Assistant:
         an extra: the ones that do not fit are dropped from `question`, with a note.
         """
         limit = min(CONTEXT_LIMIT, self.llm.context_limit)
-        base = self.context_tokens({"messages": before})
-        if base is None:
-            # nothing measured yet (a measurement already contains base instruction and notes)
-            system, _ = self._system(chat)
-            base = self._estimate_history({"messages": before}) + estimate_tokens(sum(len(m["content"]) for m in system))
+        base = self._used(chat, before)
         full = AssistantError(409, msg("assistant.full", limit=f"{limit // 1024}k"))
         if base >= limit:
             raise full
         documents = question.get("documents") or []
         images = question.get("images") or []
         own_chars = prompt_chars(documents) + len(question.get("content") or "") + len(skills.by_hand(question.get("skill")))
-        # room for the whole answer (8k, with thinking 16k) plus buffer
-        free = limit - base - max_tokens_for(thinking) - DOCS_RESERVE_TOKENS
+        # room for the whole answer (8k, with short thinking 9k, with full thinking 16k) plus buffer
+        free = limit - base - max_tokens_for(level) - DOCS_RESERVE_TOKENS
 
         def need(passages: list[dict[str, Any]]) -> int:
             found = len(render_passages(passages)) if passages else 0
@@ -727,8 +757,8 @@ class Assistant:
             raise full  # not even a short text would fit: that is not about the message
         parts = [msg("assistant.docs_too_big" if attached else "assistant.text_too_big",
                      need=max(1, round(need([]) / 1000)), free=max(0, free // 1000))]
-        more = max_tokens_for(True) - max_tokens_for(False)
-        if attached and thinking and need([]) <= free + more:
+        more = max_tokens_for(level) - max_tokens_for("off")
+        if attached and level != "off" and need([]) <= free + more:
             parts.append(msg("assistant.room.think", more=more // 1000))
         elif attached:
             parts.append(msg("assistant.room.docs_new_chat" if before else "assistant.room.fewer_docs"))
@@ -751,11 +781,13 @@ class Assistant:
         from_chats: bool = False,
         asked: dict[str, Any] | None = None,
         skill: dict[str, Any] | None = None,
+        level: str | None = None,
     ) -> Run:
         chat = self.check_can_start(chat_id)
         if images and not self.llm.vision:
             raise AssistantError(409, msg("assistant.vision_missing"))
-        user_msg: dict[str, Any] = {"role": "user", "content": content, "thinking_requested": thinking}
+        level = thinking_level(thinking, level) or "off"
+        user_msg: dict[str, Any] = {"role": "user", "content": content, **_asked_thinking(level)}
         if profile:
             user_msg["profile"] = profile
         if documents:
@@ -776,9 +808,9 @@ class Assistant:
             user_msg["wissen_hinweis"] = wissen_hinweis
         if skill:
             user_msg["skill"] = {k: skill[k] for k in ("id", "name", "text")}
-        self._check_room(chat, chat["messages"], user_msg, thinking)
+        self._check_room(chat, chat["messages"], user_msg, level)
         self.chats.append(chat_id, user_msg)
-        run = self._start_chat_run(chat_id, thinking, profile)
+        run = self._start_chat_run(chat_id, level, profile)
         if wissen is not None:
             self._show_passages(run, user_msg)
         return run
@@ -789,7 +821,8 @@ class Assistant:
         run.emit("wissen", {"wissen": question.get("wissen"), "hinweis": question.get("wissen_hinweis")})
 
     def start_regenerate(
-        self, chat_id: str, thinking: bool | None = None, profile: str | None = None, *, last_seen: str | None = None
+        self, chat_id: str, thinking: bool | None = None, profile: str | None = None, *,
+        level: str | None = None, last_seen: str | None = None,
     ) -> Run:
         """"Regenerate": replace the answers after the last own message."""
         chat = self.check_can_start(chat_id, as_shown=True, last_seen=last_seen)
@@ -798,17 +831,16 @@ class Assistant:
         if at is None:
             raise AssistantError(409, msg("assistant.nothing_to_regenerate"))
         last_user = msgs[at]
-        if thinking is None:
-            thinking = bool(last_user.get("thinking_requested"))
+        level = thinking_level(thinking, level) or _stored_level(last_user)
         if profile is None:
             profile = last_user.get("profile")
         question = dict(last_user)
-        self._check_room(chat, msgs[:at], question, thinking)
+        self._check_room(chat, msgs[:at], question, level)
         self.chats.truncate_after_last_user(chat_id)
         if question.get("wissen") != last_user.get("wissen"):
             self.chats.update_message(chat_id, last_user["id"],
                                       {k: question[k] for k in ("wissen", "wissen_hinweis")})
-        return self._start_chat_run(chat_id, thinking, profile, replaces=True)
+        return self._start_chat_run(chat_id, level, profile, replaces=True)
 
     def start_edit(
         self,
@@ -818,6 +850,7 @@ class Assistant:
         thinking: bool | None = None,
         profile: str | None = None,
         *,
+        level: str | None = None,
         passages: tuple[list[dict[str, Any]] | None, str | None, bool] | None = None,
         last_seen: str | None = None,
     ) -> Run:
@@ -828,23 +861,22 @@ class Assistant:
         old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
         if old is None or old.get("role") != "user":
             raise AssistantError(404, msg("assistant.message_gone"))
-        if thinking is None:
-            thinking = bool(old.get("thinking_requested"))
+        level = thinking_level(thinking, level) or _stored_level(old)
         if profile is None:
             profile = old.get("profile")
-        extra: dict[str, Any] = {"thinking_requested": thinking}
+        extra: dict[str, Any] = _asked_thinking(level)
         if profile:
             extra["profile"] = profile
         if passages is not None and (passages[0] is not None or passages[1] or "wissen" in old):
             # new question: its own passages, or none; the old ones and their note no longer apply
             extra["wissen"], extra["wissen_hinweis"], extra["wissen_chats"] = passages
         question = {**old, **extra, "content": content}
-        self._check_room(chat, chat["messages"][: chat["messages"].index(old)], question, thinking)
+        self._check_room(chat, chat["messages"][: chat["messages"].index(old)], question, level)
         if question.get("wissen") != old.get("wissen"):
             extra.update(wissen=question["wissen"], wissen_hinweis=question.get("wissen_hinweis"))
         if self.chats.replace_user_message(chat_id, message_id, content, extra) is None:
             raise AssistantError(404, msg("assistant.message_gone"))
-        run = self._start_chat_run(chat_id, thinking, profile, replaces=True)
+        run = self._start_chat_run(chat_id, level, profile, replaces=True)
         if "wissen" in extra:
             self._show_passages(run, question)
         return run
@@ -856,11 +888,13 @@ class Assistant:
         last = msgs[-1] if msgs else None
         if last is None or last.get("role") != "assistant" or (last.get("stats") or {}).get("finish_reason") != "length":
             raise AssistantError(409, msg("assistant.nothing_to_continue"))
-        self._check_room(chat, msgs, {}, False)
+        self._check_room(chat, msgs, {}, "off")
         last_user = next((m for m in reversed(msgs[:-1]) if m.get("role") == "user"), None)
-        thinking = bool(last.get("thinking")) or bool((last_user or {}).get("thinking_requested"))
+        level = _stored_level(last_user or {})
+        if level == "off" and last.get("thinking"):
+            level = "full"
         profile = (last_user or {}).get("profile")
-        return self._start_chat_run(chat_id, thinking, profile, mode="continue")
+        return self._start_chat_run(chat_id, level, profile, mode="continue")
 
     def start_summary(self, chat_id: str) -> Run:
         """"Summarize and continue": Qwen summarizes, Studio creates a new chat."""
@@ -921,39 +955,22 @@ class Assistant:
         )
         return run
 
-    def _start_chat_run(
-        self, chat_id: str, thinking: bool, profile: str | None = None, mode: str = "answer", replaces: bool = False
-    ) -> Run:
-        chat = self.chats.get(chat_id)
-        if chat is None:
-            raise AssistantError(404, msg("assistant.chat_not_found"))
+    def _chat_prompt(self, chat: dict[str, Any], thinking: bool, cont: dict[str, Any] | None = None) -> ChatPrompt:
+        """Messages, tools and cache key for the last question in `chat`, the same for an answer and for
+        reading ahead. `cont`: the answer that "Continue" goes on with."""
         history = self._history(chat)
         system, system_key = self._system(chat)
         cache: CacheUse | None = None
-        prefix = ""
-        prefix_thinking = False
-        cont: dict[str, Any] | None = None
-        if mode == "continue":
-            cont = chat["messages"][-1]
-            if history and history[-1]["role"] == "assistant" and history[-1]["content"] == cont.get("content"):
-                history = history[:-1]
-            old_answer = cont.get("content") or ""
-            old_thought = cont.get("thinking") or ""
-            if thinking:
-                prefix = old_thought + ("\n</think>\n\n" + old_answer if old_answer else "")
-                prefix_thinking = not old_answer
-            else:
-                prefix = old_answer
+        if cont is not None and history and history[-1]["role"] == "assistant" and history[-1]["content"] == cont.get("content"):
+            history = history[:-1]
         # tools: "bild_erzeugen" and the skills (not for "continue", not in image mode)
         from . import enterprise
-        foreign = has_foreign_text(chat)
-        tools = self._tools(chat, images=not (enterprise.managed() and foreign)) if mode != "continue" else []
+        tools = self._tools(chat, images=not (enterprise.managed() and has_foreign_text(chat))) if cont is None else []
         fallback: list[dict[str, Any]] | None = None
-        vision = any(m.get("images") for m in history)
-        if vision and not self.llm.vision:
+        vision, _ = self._load_mode(history)
+        if not vision and any(m.get("images") for m in history):
             # images, but no image mode (any more): Qwen only gets a note in the text
             history = self._as_text(history)
-            vision = False
         if vision:
             tools = []
             history = self._vision_history(history)
@@ -969,20 +986,44 @@ class Assistant:
                     # no tools here: the instructions this answer began with stand before the question
                     texts = [skills.by_hand(s) for s in self._found_skills(cont["skills"])]
                     history = [*history[:-1], {**history[-1], "content": "\n\n".join([*filter(None, texts), history[-1]["content"]])}]
-            if mode != "continue" and history and history[-1]["role"] == "user":
+            if cont is None and history and history[-1]["role"] == "user":
                 # compute cold right after an image job: the kept cache does not know the result
                 # (usually it is gone anyway because Qwen was unloaded for the render)
                 # or fetched a skill, whose rounds never confirm the cache (see `after`)
                 after_tool = len(history) > 1 and history[-2]["role"] == "tool"
                 cache = CacheUse(
-                    chat_id=chat_id,
-                    key=history_key(system_key, history[:-1]) if len(history) > 1 and not after_tool else None,
+                    chat_id=chat.get("id") or "",
+                    key=None if after_tool else history_key(system_key, history[:-1]),
                     append_user=history[-1]["content"],
                     thinking=thinking,
                 )
+        return ChatPrompt([*system, *history], history, system_key, tools, fallback, vision, cache)
+
+    def _start_chat_run(
+        self, chat_id: str, level: str, profile: str | None = None, mode: str = "answer", replaces: bool = False
+    ) -> Run:
+        thinking = level != "off"
+        chat = self.chats.get(chat_id)
+        if chat is None:
+            raise AssistantError(404, msg("assistant.chat_not_found"))
+        prefix = ""
+        prefix_thinking = False
+        cont: dict[str, Any] | None = None
+        if mode == "continue":
+            cont = chat["messages"][-1]
+            old_answer = cont.get("content") or ""
+            old_thought = cont.get("thinking") or ""
+            if thinking:
+                prefix = old_thought + ("\n</think>\n\n" + old_answer if old_answer else "")
+                prefix_thinking = not old_answer
+            else:
+                prefix = old_answer
+        prompt = self._chat_prompt(chat, thinking, cont)
+        messages, history, system_key = prompt.messages, prompt.history, prompt.system_key
+        tools, vision, cache = prompt.tools, prompt.vision, prompt.cache
+        foreign = has_foreign_text(chat)
         # a call the model was not offered orders nothing (images off, or a temporary chat)
         offers_images = any(t["function"]["name"] == chat_tool.TOOL_NAME for t in tools)
-        messages = [*system, *history]
         images = flat_images(messages) if vision else []
         run = Run(kind="chat", chat_id=chat_id)
         self.chat_runs[chat_id] = run
@@ -1105,6 +1146,7 @@ class Assistant:
                     "tokens": int(prev.get("tokens") or 0) + int(stats.get("tokens") or 0),
                     "seconds": round(float(prev.get("seconds") or 0) + float(stats.get("seconds") or 0), 2),
                     "continued": int(prev.get("continued") or 0) + 1,
+                    **{k: True for k in THINKING_NOTES if prev.get(k)},
                 }
             if self.llm.model_name:
                 # the name above the answer and in exports: a chat can switch models in between
@@ -1168,8 +1210,9 @@ class Assistant:
             prefix_thinking=prefix_thinking,
             after=after,
             vision=vision,
+            level=level,
             **({"images": images} if images else {}),
-            **({"tools": tools, "tools_fallback": fallback} if tools else {}),
+            **({"tools": tools, "tools_fallback": prompt.fallback} if tools else {}),
         )
         self._chat_changed(run)
         return run
@@ -1448,6 +1491,114 @@ class Assistant:
             except BaseException:  # noqa: BLE001
                 pass
 
+    # ---- Load while the person types ---------------------------------------
+    def _load_mode(self, messages: list[dict[str, Any]], images: bool = False) -> tuple[bool, bool]:
+        """How the model has to be loaded for these messages: (image mode, back to text mode).
+
+        Back to text mode (prompt cache) only pays off with a longer history. (False, False): a
+        loaded model stays as it is."""
+        vision = (images or any(m.get("images") for m in messages)) and self.llm.vision
+        text = (not vision and self.llm.text_reload
+                and estimate_tokens(sum(len(str(m.get("content") or "")) for m in messages)) >= TEXT_RELOAD_MIN_TOKENS)
+        return vision, text
+
+    async def start_preload(self, chat_id: str | None, images: bool = False, knowledge: bool = False) -> dict[str, Any]:
+        """Load the model for a question that is still being written (`knowledge`: with a search before it).
+
+        {"state": "started" | "ready" | "skipped", "reason": why it was skipped (stable code)}."""
+        messages: list[dict[str, Any]] = []
+        if chat_id is not None:
+            chat = self.chats.get(chat_id)
+            if chat is None:
+                raise AssistantError(404, msg("assistant.chat_not_found"))
+            messages = [*self._system(chat)[0], *self._history(chat)]
+        vision, text = self._load_mode(messages, images)
+        while self._reading and (vision or chat_id != self._preload_chat):
+            self._ahead_stop.set()  # the wish changed: start again from the gate
+            await asyncio.wait({self._preload})
+        if self._preload is None and self.preload_gate is not None:
+            reason = await self.preload_gate(vision, text, knowledge)
+            if reason and self._preload is None:
+                return {"state": "skipped", "reason": reason}
+        if self._preload is not None and not self._reading:
+            self._preload_vision, self._preload_chat = vision, chat_id
+            return {"state": "started", "reason": None}
+        ready = self.llm.fits(vision, text)
+        if ready:
+            with self.llm.in_use():
+                pass  # the idle time starts again
+            if self._preload is not None or not self.llm.reads_ahead:
+                return {"state": "ready", "reason": None}
+        # No `give_way`: whoever comes now must wait until the load has ended. An image job would
+        # otherwise find the model "unloaded" and render next to 20 GB that are just being loaded.
+        holder = Holder(kind="text", label=msg("llm.loading"))
+        if self.workbench.holder is not None or not self.workbench.try_acquire(holder):
+            return {"state": "ready", "reason": None} if ready else {"state": "skipped", "reason": "busy"}
+        self._preload_vision, self._preload_chat = vision, chat_id
+        self._ahead_stop = threading.Event()
+        self._preload = asyncio.create_task(self._run_preload(holder, text))
+        self._tasks.add(self._preload)
+        self._preload.add_done_callback(self._tasks.discard)
+        return {"state": "ready" if ready else "started", "reason": None}
+
+    async def _run_preload(self, holder: Holder, text: bool) -> None:
+        try:
+            if not self.llm.fits(self._preload_vision, text):
+                with self.llm.in_use():
+                    if self.before_load is not None:
+                        try:
+                            await self.before_load()
+                        except Exception:  # noqa: BLE001 - as before an answer: loading works anyway
+                            log.exception("Could not unload the small models before loading")
+                    if self.workbench.waiting:
+                        return  # an answer loads for itself, an image job needs the memory
+                    vision = self._preload_vision
+                    await self.llm.preload(vision, text)
+                    if self._preload_vision and not vision and not self.workbench.waiting:
+                        # a picture was attached while the text mode was loading
+                        await self.llm.preload(vision=True)
+            await self._read_ahead(holder)
+        except Exception:  # noqa: BLE001 - the next question tries again and reports it
+            log.exception("The chat model could not be loaded ahead of a question")
+        finally:
+            self._preload = None
+            self._reading = False
+            if self.workbench.holder is holder:
+                self.workbench.release()
+
+    async def _read_ahead(self, holder: Holder) -> None:
+        """Let the loaded model read the chat up to the next question, so that this one only has to read itself.
+
+        Unlike loading, this gives way to everybody at once: it ends after the part being read (2048
+        tokens). A question in the same chat then goes on from there, any other work never waits for the rest."""
+        chat_id, stop = self._preload_chat, self._ahead_stop
+        chat = {"messages": []} if chat_id is None else self.chats.get(chat_id)
+        if (chat is None or stop.is_set() or self.workbench.waiting or not self.llm.reads_ahead
+                or chat_id in self.chat_runs or chat_id in self.summary_runs):
+            return
+        limit = int(CONTEXT_WARN * min(CONTEXT_LIMIT, self.llm.context_limit))
+        if self._used(chat, chat["messages"]) >= limit:
+            return  # Studio suggests a summary: the chat hardly goes on
+        question = {"role": "user", "content": "?"}
+        prompt = self._chat_prompt({**chat, "messages": [*chat["messages"], question]}, False)
+        if prompt.cache is None or prompt.cache.key is None:
+            return
+        holder.give_way = stop.set
+        self._reading = True
+        try:
+            await self.llm.read_ahead(prompt.messages, prompt.tools or None, prompt.cache, stop,
+                                      limit=limit, first=len(prompt.history) == 1)
+        except Exception as exc:  # noqa: BLE001 - the question then reads everything itself
+            log.warning("Reading a chat ahead of the question failed: %s", exc)
+
+    async def preload_ended(self) -> None:
+        """Wait until no preload runs. Loading cannot be interrupted, reading ahead ends at once.
+
+        Again and again: a preload that waited for the same reading to end (`start_preload`) may start first."""
+        while (task := self._preload) is not None and not task.done():
+            self._ahead_stop.set()
+            await asyncio.wait({task})
+
     # ---- Flow -------------------------------------------------------------
     def _spawn(
         self,
@@ -1580,12 +1731,7 @@ class Assistant:
                 await self.llm.borrow(guest)
             # text chat with prompt cache, but Qwen is still in image mode (no cache): with a
             # longer history back to mlx-lm, otherwise every message recomputes everything
-            to_text = (
-                not vision
-                and gen.get("cache") is not None
-                and self.llm.text_reload
-                and estimate_tokens(sum(len(str(m.get("content") or "")) for m in messages)) >= TEXT_RELOAD_MIN_TOKENS
-            )
+            to_text = not vision and gen.get("cache") is not None and self._load_mode(messages)[1]
             # A title is not worth sending a borrowed model away: it waits like for an unloaded one
             if not self.llm.loaded or (vision and self.llm.mode != "vision") or to_text or (only_loaded and self.llm.guest_id):
                 if only_loaded:
@@ -1790,11 +1936,20 @@ class Assistant:
                 run.request_stop()
 
 
+def _asked_thinking(level: str) -> dict[str, Any]:
+    """What a question stores. The plain switch stays for versions that know only on and off."""
+    return {"thinking_requested": level != "off", "thinking_level": level}
+
+
+def _stored_level(question: dict[str, Any]) -> str:
+    return thinking_level(bool(question.get("thinking_requested")), question.get("thinking_level")) or "off"
+
+
 def _join_stats(before: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
     """Measurements of an answer in several rounds: what was written and waited for adds up."""
     if not before:
         return now
-    out = {**now, **{k: before[k] for k in ("first_token_seconds",) if k in before}}
+    out = {**now, **{k: before[k] for k in ("first_token_seconds", *THINKING_NOTES) if k in before}}
     for key in ("tokens", "seconds", "thinking_seconds"):
         if key in before or key in now:
             out[key] = round((before.get(key) or 0) + (now.get(key) or 0), 2)

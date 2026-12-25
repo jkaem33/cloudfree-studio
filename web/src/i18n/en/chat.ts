@@ -70,7 +70,6 @@ export const chat = {
     attachVision: 'Attach document or image',
     dictate: 'Dictate message',
     thinking: 'Think',
-    thinkingTitle: 'The chat model thinks before it answers. Slower, often more thorough.',
     style: 'Answer style: {style}',
     persona: 'Persona: {name}',
     helper: 'Prompt helper',
@@ -91,6 +90,18 @@ export const chat = {
     tableText: 'Turn these notes into a table with task, person and date:\n\n',
     landlordLabel: 'Turn down a landlord politely',
     landlordText: 'Help me write a polite note turning down a landlord.',
+  },
+  /** Menu of the "Think" chip. */
+  thinking: {
+    label: 'Think: {level}',
+    off: 'Off',
+    short: 'Short',
+    full: 'Full',
+    offHint: 'Answers right away',
+    shortHint: 'Thinks briefly, then answers',
+    fullHint: 'Takes as long as it needs',
+    shortChip: 'Think: short',
+    fullChip: 'Think: full',
   },
   /** Answer style (sampler profile) and persona menus. */
   profile: {
@@ -168,6 +179,8 @@ export const chat = {
     searching: 'Searching your folders …',
     thinkingLive: 'Thinking …',
     thoughts: 'Thoughts',
+    thinkingCut: 'kept short',
+    thinkingUnlimited: 'in full, this model cannot keep it short',
     tokensPerSecond: '{n} tokens/s',
     tokens: { one: '{count} token', other: '{count} tokens' },
     cut: 'cut short',
@@ -547,7 +560,6 @@ export const chat = {
     unloadsUnderMinute: 'Unloads automatically in under a minute.',
     unloadsIn: 'Unloads automatically in ~{n} min.',
     unloadsAfter: 'Unloads after {n} min without use.',
-    idleUnloadedAfter: 'Unloaded after {n} min without use. Loads again with the next message.',
     idleUnloaded: 'Unloaded because it was not used. Loads again with the next message.',
     manual: 'Unloaded. Loads again with the next message.',
     crashed: 'The chat model stopped unexpectedly. It loads again with the next message.',
