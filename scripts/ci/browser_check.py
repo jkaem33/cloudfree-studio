@@ -76,9 +76,14 @@ def main() -> int:
     seed(home)
     base = f"http://localhost:{args.port}/"
     log = args.pictures / "server.log"
+    # The list of engine files lies in the user's folder, outside STUDIO_HOME: never write to the one of the person.
+    # (Linux asks the system for that folder and ignores HOME.) The browsers of Playwright keep the real one.
+    user = home / "user"
+    user.mkdir()
+    own = {"HOME": str(user), "USERPROFILE": str(user), "LOCALAPPDATA": str(user / "AppData/Local")}
     with log.open("wb") as out:
         server = subprocess.Popen([sys.executable, "-m", "studio_server"], stdout=out, stderr=out,
-                                  env={**os.environ, "STUDIO_HOME": str(home), "STUDIO_PORT": str(args.port)})
+                                  env={**os.environ, **own, "STUDIO_HOME": str(home), "STUDIO_PORT": str(args.port)})
         try:
             for _ in range(120):
                 if server.poll() is not None:
