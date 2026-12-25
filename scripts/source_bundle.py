@@ -8,6 +8,8 @@ The archive holds this repository at the current commit, the wheels' own source 
 sources.json: the libraries inside the PyAV, pillow-heif, sherpa-onnx, OpenCV and SciPy wheels, as named by the build
 scripts of those wheels. Every download is checked against its SHA-256. When uv.lock has another version of one of these
 wheels, the script stops: sources.json then has to be compared with the build scripts of the new version.
+"copy" in sources.json names the place of a file inside an archive that an earlier release published. It is used when the
+original is gone.
 Needs git and the network. Standard library only.
 """
 from __future__ import annotations
@@ -78,17 +80,22 @@ def addresses(url: str) -> list[str]:
                    for mirror in mirrors)]
 
 
-def fetch(url: str, target: Path, sha256: str) -> str | None:
-    """Loads one file. Returns what went wrong, or None."""
+def fetch(url: str, target: Path, sha256: str, copy: dict | None = None) -> str | None:
+    """Loads one file. `copy` (url, start, size): the same file inside another archive. Returns what went wrong, or None."""
     problems = []
+    places = [(address, {}) for address in addresses(url)]
+    if copy:
+        places.append((copy["url"], {"Range": f"bytes={copy['start']}-{copy['start'] + copy['size'] - 1}"}))
     for attempt in range(3):
         if attempt:
             time.sleep(5 * 3 ** (attempt - 1))
-        for address in addresses(url):
+        for address, part in places:
             digest = hashlib.sha256()
             try:
-                request = urllib.request.Request(address, headers={"User-Agent": "source-bundle"})
+                request = urllib.request.Request(address, headers={"User-Agent": "source-bundle", **part})
                 with urllib.request.urlopen(request, timeout=20) as answer, target.open("wb") as out:
+                    if part and answer.status != 206:
+                        raise OSError("the server does not send parts of a file")
                     while block := answer.read(1 << 20):
                         digest.update(block)
                         out.write(block)
@@ -134,7 +141,7 @@ def main() -> int:
         for a in wanted:
             (folder / a["path"]).parent.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(8) as pool:
-            failed = [p for p in pool.map(lambda a: fetch(a["url"], folder / a["path"], a["sha256"]), wanted) if p]
+            failed = [p for p in pool.map(lambda a: fetch(a["url"], folder / a["path"], a["sha256"], a.get("copy")), wanted) if p]
         if failed:
             print("Not loaded:", *failed, sep="\n  ", file=sys.stderr)
             return 1

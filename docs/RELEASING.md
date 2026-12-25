@@ -51,7 +51,7 @@ STUDIO_PORTABLE_RUNTIME="$PWD/build/Studio" ./mac-app/build.sh --release   # Mac
 - `scripts/source_bundle.py OUT` writes `Cloudfree-Studio-<version>-source.tar` (about 450 MB) from this commit, `server/uv.lock` and `scripts/sources.json`.
 - `scripts/ci/appimage_sources.py` writes `Cloudfree-Studio-<version>-appimage-source.tar` on the runner that builds the AppImage.
 
-**After an update of PyAV, pillow-heif, sherpa-onnx, OpenCV or SciPy** a test and `source_bundle.py` stop, because `sources.json` belongs to the old version. Compare the list with the build scripts of the new version (PyAV: `scripts/ffmpeg-latest.json`, then `scripts/pkg.py` of pyav-ffmpeg at that tag; pillow-heif: `libheif/build_libs.py`; sherpa-onnx: `cmake/*.cmake`), and only then change the version there. As long as a release can be downloaded, its source files stay too.
+**After an update of PyAV, pillow-heif, sherpa-onnx, OpenCV or SciPy** a test and `source_bundle.py` stop, because `sources.json` belongs to the old version. Compare the list with the build scripts of the new version (PyAV: `scripts/ffmpeg-latest.json`, then `scripts/pkg.py` of pyav-ffmpeg at that tag; pillow-heif: `libheif/build_libs.py`; sherpa-onnx: `cmake/*.cmake`), and only then change the version there. As long as a release can be downloaded, its source files stay too. The source archive of 3.3.1 also stays for later releases: `bwlame` has disappeared from GitHub (25 December 2026), and `source_bundle.py` takes it from there (`copy` in `sources.json`).
 
 ## Signing (optional)
 

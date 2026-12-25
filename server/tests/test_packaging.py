@@ -1,11 +1,13 @@
 """Release scripts, checked without a build: signing commands and the macOS version a package needs."""
 
+import http.server
 import json
 import plistlib
 import re
 import runpy
 import shutil
 import subprocess
+import threading
 import tomllib
 from pathlib import Path
 
@@ -203,6 +205,40 @@ def test_a_changed_source_archive_is_refused(tmp_path, monkeypatch):
     monkeypatch.setitem(fetch.__globals__, "MIRRORS", {gone: [url]})
     assert fetch(gone, tmp_path / "d", right) is None
     assert (tmp_path / "d").read_bytes() == b"source"
+
+
+def test_a_source_file_that_is_gone_comes_from_an_earlier_release(tmp_path, monkeypatch):
+    fetch = runpy.run_path(str(ROOT / "scripts/source_bundle.py"))["fetch"]
+    monkeypatch.setitem(fetch.__globals__, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+    archive, partial = b"before" + b"source" + b"after", True
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            wanted = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range") or "")
+            if self.path == "/gone":
+                return self.send_error(404)
+            body = archive[int(wanted[1]):int(wanted[2]) + 1] if wanted and partial else archive
+            self.send_response(206 if wanted and partial else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    right = "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        copy = {"url": f"{base}/archive", "start": 6, "size": 6}
+        assert "404" in fetch(f"{base}/gone", tmp_path / "a", right)
+        assert fetch(f"{base}/gone", tmp_path / "b", right, copy) is None
+        assert (tmp_path / "b").read_bytes() == b"source"
+        assert "expected" in fetch(f"{base}/gone", tmp_path / "c", right, {**copy, "start": 5})
+        assert not (tmp_path / "c").exists()
+        partial = False
+        assert "parts of a file" in fetch(f"{base}/gone", tmp_path / "d", right, copy)
+        server.shutdown()
 
 
 def test_the_system_libraries_of_the_appimage_have_a_package(tmp_path):
