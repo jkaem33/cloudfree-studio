@@ -217,7 +217,12 @@ def smoke(out):
     with tempfile.TemporaryDirectory(dir=out.parent) as home:
         cmd = (["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(out / "start.ps1")]
                if WINDOWS else ["/bin/bash", str(out / "start.sh")])
-        env = dict(os.environ, STUDIO_HOME=home, STUDIO_PORT="8887")
+        # The list of engine files lies in the user's folder, outside STUDIO_HOME: never write to the one of the person.
+        # (Linux asks the system for that folder and ignores HOME.)
+        user = Path(home, "user")
+        user.mkdir()
+        env = dict(os.environ, STUDIO_HOME=home, STUDIO_PORT="8887", HOME=str(user), USERPROFILE=str(user),
+                   LOCALAPPDATA=str(user / "AppData/Local"))
         if sys.platform != "darwin":
             # The package carries the security modes: without its launcher the server must refuse to start.
             env.pop("STUDIO_UNIFIED", None)
