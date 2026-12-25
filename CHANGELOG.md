@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.4.0] – 2026-12-25
+
 ### Added
 - **See documents as they are:** a click on an attached PDF, Word, Excel, text or Markdown file opens it in a panel beside the chat, with its pages, tables and pictures. A page number in an answer opens the PDF at that page. **Text for the model** still shows what the model got. Word files look close to Word, not identical. Charts, pictures and conditional formatting in Excel files are not shown, and the panel says so. An extremely large Word file is attached as text only.
 - **Created files too:** Word, Excel and HTML in the chat menu open in the same panel before you save them, and **Open as document** shows a single answer as a Word or Excel file, without names and dates.
@@ -323,6 +325,7 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
 [Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...HEAD
+[3.4.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.0.1...v3.2.0

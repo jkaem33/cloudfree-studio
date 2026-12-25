@@ -1,6 +1,6 @@
 [project]
 name = "studio-server"
-version = "3.3.1"
+version = "3.4.0"
 description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and image generation (Draw Things or stable-diffusion.cpp)"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
