@@ -387,7 +387,7 @@ Set `STUDIO_MODELS_DIR` to an existing folder before you start Studio ([environm
 | Section | What you set |
 | --- | --- |
 | Language | English or German, at once. Your own texts are never translated |
-| Appearance | light, dark or like the system |
+| Appearance | light, dark or like the system; "Reduce transparency" makes bars and menus solid instead of glass |
 | Chat model | when it leaves memory; on battery after 3 minutes at the latest, and after 30 seconds without use when memory is critically low |
 | Image, Render later, Trash | default format, start of the night, pause to cool down, deadline for the Trash |
 | Chat | images from the chat, base instruction, personas |

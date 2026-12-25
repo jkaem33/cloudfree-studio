@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { clearView } from './lib/underlap'
 import { dockProgress } from './lib/dock'
 import { ChevronLeft, ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
@@ -911,9 +912,8 @@ function tileInSight(job: Job): boolean {
   const el = document.querySelector<HTMLElement>(`li[data-key="${CSS.escape(job.id)}"]`)
   if (!el) return false
   const r = el.getBoundingClientRect()
-  const scroller = el.closest('.feed-scroll')?.getBoundingClientRect()
-  const top = scroller?.top ?? 0
-  const bottom = scroller?.bottom ?? window.innerHeight
+  const scroller = el.closest('.feed-scroll')
+  const { top, bottom } = scroller ? clearView(scroller) : { top: 0, bottom: window.innerHeight }
   return r.bottom > top + 24 && r.top < bottom - 24
 }
 

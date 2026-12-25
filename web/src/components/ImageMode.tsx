@@ -47,6 +47,7 @@ import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './Galle
 import { ProjektTag, useActiveProjekt } from './Projects'
 import { isTypingTarget } from './Controls'
 import { DictateChip } from './Dictation'
+import { useDock } from '../lib/underlap'
 import { nextSelection } from '../lib/palette'
 import { gridRows } from '../lib/gridRows'
 import { onRevealTile, revealTile } from '../lib/revealTile'
@@ -1104,6 +1105,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  useDock(wrapRef)
   useToastClearance(wrapRef, active, firstRun)
   const barRef = useRef<HTMLDivElement>(null)
   // The bar is one row as long as it can be. When its controls would overflow (phone, split

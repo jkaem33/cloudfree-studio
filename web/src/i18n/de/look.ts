@@ -9,6 +9,8 @@ export const look: Shape<typeof en> = {
     light: 'Hell',
     dark: 'Dunkel',
     system: 'Wie das System',
+    solid: 'Transparenz reduzieren',
+    solidHint: 'Leisten und Menüs werden deckend statt gläsern. Das spart auch Arbeit auf einem langsamen Computer.',
   },
   settings: {
     none: 'Keine Einstellung passt zu „{query}“.',

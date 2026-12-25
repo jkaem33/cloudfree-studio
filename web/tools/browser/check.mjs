@@ -59,7 +59,9 @@ async function rows(page, where) {
         await wait(200)
         still = feed.scrollTop === 0 && pages() === before ? still + 1 : 0
       }
-      const height = feed.scrollHeight
+      // the images alone: a note above the composer comes and goes, and with it the room below them
+      const rowsHeight = () => document.querySelector('.feed').offsetHeight
+      const height = rowsHeight()
       // for the message when something is wrong: which day changed, and where the page stood
       const days = () => [...document.querySelectorAll('.feed__group')].map((g) => Math.round(g.getBoundingClientRect().height))
       const before = days()
@@ -68,8 +70,8 @@ async function rows(page, where) {
         feed.scrollTop = ((height - feed.clientHeight - 1500) * i) / 20
         // often, not once: a wrong height can last only a few frames
         for (const from = performance.now(); performance.now() - from < 200; await wait(5)) {
-          out.drift = Math.max(out.drift, Math.abs(feed.scrollHeight - height))
-          if (!out.changed && Math.abs(feed.scrollHeight - height) > 2) {
+          out.drift = Math.max(out.drift, Math.abs(rowsHeight() - height))
+          if (!out.changed && Math.abs(rowsHeight() - height) > 2) {
             const now = days()
             out.changed = { step: i, days: [before.length, now.length], width: document.querySelector('.feed__grid').getBoundingClientRect().width,
               which: now.flatMap((h, k) => (h === before[k] ? [] : [[k, before[k], h]])).slice(0, 8) }

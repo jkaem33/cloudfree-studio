@@ -3,7 +3,7 @@ import { SettingsNav } from './SettingsNav'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronDown, Menu } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
-import { onTheme, setTheme, themePreference, type Theme } from '../lib/theme'
+import { glassOff, onTheme, setGlassOff, setTheme, themePreference, type Theme } from '../lib/theme'
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import { DEFAULT_STEPS, IMAGE_MODEL, SIZES, decimal, engineName, parseDate } from '../lib/format'
@@ -414,6 +414,7 @@ function LanguageSection() {
 function AppearanceSection() {
   const tr = useT()
   const theme = useSyncExternalStore(onTheme, themePreference)
+  const solid = useSyncExternalStore(onTheme, glassOff)
   return (
     <Section title={tr('look.appearance.title')}>
       <SelectRow
@@ -423,6 +424,7 @@ function AppearanceSection() {
         options={(['light', 'dark', 'system'] as const).map((value) => ({ value, label: tr(`look.appearance.${value}`) }))}
         onChange={(value) => setTheme(value as Theme)}
       />
+      <ToggleRow label={tr('look.appearance.solid')} hint={tr('look.appearance.solidHint')} checked={solid} onChange={setGlassOff} />
     </Section>
   )
 }

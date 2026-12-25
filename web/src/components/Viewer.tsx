@@ -1,4 +1,5 @@
 import { LayerEditor } from './LayerEditor'
+import { clearView } from '../lib/underlap'
 import { revealTile } from '../lib/revealTile'
 import { keepPage } from '../lib/history'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
@@ -57,7 +58,8 @@ function tileRect(id: string): DOMRect | null {
   const el = document.querySelector<HTMLElement>(`[data-image-id="${CSS.escape(id)}"] img`)
   if (!el) return null
   const r = el.getBoundingClientRect()
-  const feed = el.closest('.feed-scroll')?.getBoundingClientRect()
+  const scroller = el.closest('.feed-scroll')
+  const feed = scroller && clearView(scroller)
   if (!feed || r.bottom < feed.top || r.top > feed.bottom || r.width === 0) return null
   return r
 }

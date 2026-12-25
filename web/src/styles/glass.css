@@ -1,0 +1,146 @@
+/*
+ * Glass: the material of what floats above moving content. The header, the composer, menus and the
+ * bar of the workspace let the content through; everything a person reads or fills in at length
+ * (pages, dialogs, cards) stays solid. Rules: DESIGN.md, "Glass".
+ *
+ * The share of the ground is measured, not chosen by eye: with the inks below, text keeps 4.5:1 and
+ * controls 3:1 even over plain black (light) and plain white (dark).
+ */
+:root {
+  --glass-share: 78%;
+  --glass-ground: color-mix(in srgb, var(--bg-raised) var(--glass-share), transparent);
+  --glass-line: rgba(28, 28, 30, 0.13);
+  --glass-shine: rgba(255, 255, 255, 0.9);
+}
+:root[data-theme='dark'] {
+  --glass-share: 80%;
+  --glass-line: rgba(255, 255, 255, 0.13);
+  --glass-shine: rgba(255, 255, 255, 0.12);
+}
+
+/* Bars and the composer hold menus of their own. A backdrop filter on them would become the only
+   ground those menus can see, so the glass is a layer behind their content. */
+:is(.pane:not(.chat--empty, .images--empty) > .pane-head, .composer, .workspace-bar, .workspace-run, .select-bar) {
+  isolation: isolate;
+  background: none;
+}
+:is(.pane:not(.chat--empty, .images--empty) > .pane-head, .composer, .workspace-bar, .workspace-run, .select-bar)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-ground);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  pointer-events: none;
+}
+.composer {
+  position: relative;
+  z-index: 1; /* its menus lie over the round button above it */
+}
+.composer-wrap > .jump {
+  z-index: 0;
+}
+:is(.composer, .select-bar)::before {
+  box-shadow: inset 0 1px 0 var(--glass-shine);
+}
+/* the header is the page's own ground, not a raised one */
+.pane:not(.chat--empty, .images--empty) > .pane-head::before {
+  background: color-mix(in srgb, var(--bg) var(--glass-share), transparent);
+}
+
+/* what holds nothing that floats is glass itself */
+:is(.pop, .notice, .chart__tip, .jump, .composer-info) {
+  background: var(--glass-ground);
+  border-color: var(--glass-line);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+.pop {
+  box-shadow:
+    inset 0 1px 0 var(--glass-shine),
+    var(--shadow-pop);
+}
+
+/* one step stronger inks on light glass; on dark glass only the outline of controls needs it */
+:root:not([data-theme='dark']) :is(.pane-head, .composer, .workspace-bar, .workspace-run, .select-bar, .pop, .notice, .chart__tip, .jump, .composer-info) {
+  --ink-3: var(--ink-2);
+  --line-control: #5a5a5a;
+  --accent-ink: #084b35;
+  --accent-2-ink: #853405;
+  --ok-ink: #02573f;
+  --wait-ink: #654600;
+  --err-ink: #951132;
+}
+:root[data-theme='dark'] :is(.pane-head, .composer, .workspace-bar, .workspace-run, .select-bar, .pop, .notice, .chart__tip, .jump, .composer-info) {
+  --line-control: #c1c3cc;
+}
+
+/* ---------- content runs under the header and the composer ---------- */
+
+.pane {
+  --dock-h: 0px; /* height of the composer with its notes, src/lib/underlap.ts */
+}
+.pane > .pane-head {
+  position: relative;
+  z-index: 5;
+}
+.pane > .composer-wrap {
+  z-index: 4;
+}
+/* a menu of the composer opens upwards, over the header */
+.pane > .composer-wrap:has(.pop, .slash) {
+  z-index: 6;
+}
+.pane:not(.chat--empty, .images--empty) > :is(.conv-scroll, .feed-scroll) {
+  --under-head: calc(var(--header-h) + env(safe-area-inset-top, 0px));
+  margin-block: calc(-1 * var(--under-head)) calc(-1 * var(--dock-h));
+  padding-block: var(--under-head) var(--dock-h);
+  scroll-padding-block: calc(var(--under-head) + 8px) calc(var(--dock-h) + 12px);
+  /* below the composer nothing shines through: its hint stands there on the plain page */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - max(var(--dock-h), 28px)), transparent calc(100% - min(var(--dock-h), 40px)));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - max(var(--dock-h), 28px)), transparent calc(100% - min(var(--dock-h), 40px)));
+}
+/* a note above the composer stands over the content now and needs a ground */
+.composer-info {
+  width: fit-content;
+  padding: 5px 12px;
+  border: 1px solid var(--glass-line);
+  border-radius: var(--r-lg);
+}
+
+/* ---------- without glass ---------- */
+
+:root[data-glass='off'] {
+  --glass-share: 100%;
+}
+:root[data-glass='off'] :is(.pane-head, .composer, .workspace-bar, .workspace-run, .select-bar)::before,
+:root[data-glass='off'] :is(.pop, .notice, .chart__tip, .jump, .composer-info) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme='dark'] {
+    --glass-share: 100%;
+  }
+  :is(.pane-head, .composer, .workspace-bar, .workspace-run, .select-bar)::before,
+  :is(.pop, .notice, .chart__tip, .jump, .composer-info) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root,
+  :root[data-theme='dark'] {
+    --glass-share: 100%;
+    --glass-line: var(--line-control);
+  }
+}
+@media print {
+  .pane:not(.chat--empty, .images--empty) > :is(.conv-scroll, .feed-scroll) {
+    margin-block: 0;
+    padding-block: 0;
+  }
+}

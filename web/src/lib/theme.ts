@@ -15,6 +15,8 @@ export function applyTheme() {
   const preference = themePreference()
   const dark = preference === 'dark' || (preference === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  if (glassOff()) document.documentElement.dataset.glass = 'off'
+  else delete document.documentElement.dataset.glass
   document.documentElement.style.removeProperty('background-color') // set by theme.js for the first moment only
   // the browser's own bar and controls
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', dark ? 'dark' : 'only light')
@@ -24,6 +26,22 @@ export function applyTheme() {
 /** Settings and the command palette both set it, so an open settings page has to hear about it. */
 export function setTheme(theme: Theme) {
   localStorage.setItem('studio.theme', theme)
+  applyTheme()
+  window.dispatchEvent(new Event('studio:theme'))
+}
+
+/**
+ * "Reduce transparency": bars and menus without glass. WebKit does not tell a page about the
+ * system's own setting. The Linux app starts without glass: its WebKit often draws no blur,
+ * and content would show through sharply.
+ */
+export function glassOff(): boolean {
+  const saved = localStorage.getItem('studio.glass')
+  return saved ? saved === 'off' : /Linux/.test(navigator.userAgent) && !/Chrome|Firefox|Android/.test(navigator.userAgent)
+}
+
+export function setGlassOff(off: boolean) {
+  localStorage.setItem('studio.glass', off ? 'off' : 'on')
   applyTheme()
   window.dispatchEvent(new Event('studio:theme'))
 }

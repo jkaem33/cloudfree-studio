@@ -1,6 +1,7 @@
 import './styles/tokens.css'
 import './styles/app.css'
 import './styles/controls.css'
+import './styles/glass.css'
 import { hydrate } from './lib/persist'
 import { applyTheme } from './lib/theme'
 

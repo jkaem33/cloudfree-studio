@@ -7,6 +7,8 @@ export const look = {
     light: 'Light',
     dark: 'Dark',
     system: 'Like the system',
+    solid: 'Reduce transparency',
+    solidHint: 'Bars and menus become solid instead of glass. It also saves work on a slow computer.',
   },
   settings: {
     none: 'No setting matches “{query}”.',

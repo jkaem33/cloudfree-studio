@@ -1,3 +1,4 @@
+import { clearView, useDock } from '../lib/underlap'
 import { redactDraft } from '../lib/redact'
 import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, setDraft, useDraft } from '../lib/drafts'
 import { useUnsaved } from '../lib/unsaved'
@@ -162,6 +163,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const [helperFor, setHelperFor] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  useDock(wrapRef)
   const pinNext = useRef(false)
   /** Documents attached in the composer (text already extracted on the server). */
   const docs = useDocumentDrafts(here)
@@ -395,7 +397,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     // (the sr-only "You" heading comes first but has no box of its own: skip it)
     const first = userEl.parentElement?.querySelector<HTMLElement>(':scope > :not(.sr-only)') ?? userEl
     const turnHeight = userEl.offsetTop + userEl.offsetHeight - first.offsetTop
-    const px = Math.max(0, el.clientHeight - turnHeight - 28 - 16 - 24)
+    const px = Math.max(0, clearView(el).height - turnHeight - 28 - 16 - 24)
     setTail({ key: answer.key, px })
     requestAnimationFrame(() => {
       el.scrollTo({ top: Math.max(0, first.offsetTop - 16), behavior: reduceMotion() ? 'auto' : 'smooth' })

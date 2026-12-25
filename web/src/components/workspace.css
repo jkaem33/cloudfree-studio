@@ -108,7 +108,7 @@ dialog.layer-editor { width: min(1380px, 96vw); }
   gap: 2px;
   padding: 3px;
   border-radius: calc(var(--r-md) + 3px);
-  background: var(--bg-muted);
+  background: color-mix(in srgb, var(--bg-muted) 72%, transparent);
 }
 .area-tabs .btn { position: relative; background: transparent; color: var(--ink-2); }
 /* the mark is the ground of the chosen tab, not the button (models.css colors pressed buttons in a toolbar) */
@@ -123,9 +123,10 @@ dialog.layer-editor { width: min(1380px, 96vw); }
   height: var(--mark-h, 0);
   transform: translate(var(--mark-x, 0), var(--mark-y, 0));
   border-radius: var(--r-md);
-  background: var(--accent-soft);
+  /* a green lens: lit from above, the ground of the bar shines through */
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--accent-soft) 70%, transparent), var(--accent-soft));
   /* on white the light is a green glow below the tab */
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 6px 14px -5px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: inset 0 1px 0 1px var(--glass-shine), inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 6px 14px -5px color-mix(in srgb, var(--accent) 45%, transparent);
   pointer-events: none;
 }
 .area-tabs[data-slides] .area-tabs__mark { transition: transform 320ms var(--ease-out), width 320ms var(--ease-out); }
