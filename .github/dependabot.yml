@@ -24,6 +24,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "sherpa-onnx-core"
         update-types: ["version-update:semver-major"]
+      # transformers (through mlx-lm and mlx-vlm) needs tokenizers 0.x; pyproject.toml says <1 for the same reason.
+      # Lift this once transformers accepts tokenizers 1.
+      - dependency-name: "tokenizers"
+        update-types: ["version-update:semver-major"]
 
   # Web interface (React, Vite, Vitest)
   - package-ecosystem: "npm"
