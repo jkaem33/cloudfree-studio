@@ -45,6 +45,10 @@ if [ "$SERVER" = "0" ] && [ "$WEB" = "0" ]; then
   exit 0
 fi
 
+# In a hook, git names its repository in variables (GIT_DIR, GIT_INDEX_FILE). Tests that run git in a throwaway
+# folder would change this repository instead.
+unset $(git rev-parse --local-env-vars)
+
 FAILED=()
 step() {
   # step "<name>" <command …>: run the command, show its output only on failure

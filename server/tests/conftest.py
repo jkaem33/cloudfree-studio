@@ -20,6 +20,10 @@ from studio_server.config import load_settings
 from studio_server.engine import REQUIRED_MODELS, SQLITE_MAGIC, Engine
 from studio_server.llm import Chunk
 
+# A git hook sets GIT_DIR: git in a test would then change the repository of the person, not the one of the test
+for _name in [name for name in os.environ if name.startswith("GIT_")]:
+    del os.environ[_name]
+
 
 @pytest.fixture(autouse=True)
 def _no_stop_code(monkeypatch):

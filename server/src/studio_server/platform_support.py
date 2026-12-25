@@ -1707,7 +1707,7 @@ def kill_group(proc):
     if proc.returncode is not None:
         return
     try:
-        if IS_WINDOWS:
+        if IS_WINDOWS or not hasattr(os, "killpg"):  # the second: tests that simulate Linux on Windows
             proc.kill()
         else:
             os.killpg(proc.pid, signal.SIGKILL)
