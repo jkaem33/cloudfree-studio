@@ -48,12 +48,17 @@ const CODE_MAX = 20_000
 
 /** "Text<br/>below", #quot; and quotes as Mermaid writes them. */
 function label(raw: string): string {
-  return raw
+  let text = raw
     .trim()
     .slice(0, 2000)
     .replace(/^(["`]{1,3})([\s\S]*)\1$/, '$2')
     .replace(/<br\s*\/?>|\\n/gi, '\n')
-    .replace(/<\/?[a-z][^>]*>/gi, '')
+  // Again until nothing is left: "<<b>i>" would become "<i>"
+  for (let before = ''; before !== text;) {
+    before = text
+    text = text.replace(/<\/?[a-z][^>]*>/gi, '')
+  }
+  return text
     .replace(/&quot;|#quot;/g, '"')
     .replace(/&lt;|#lt;/g, '<')
     .replace(/&gt;|#gt;/g, '>')
@@ -105,6 +110,10 @@ const SHAPES: [string, string, NodeShape][] = [
   ['{', '}', 'diamond'], ['>', ']', 'box'],
 ]
 const LINK = /^\s*(<)?(--+|==+|-\.+-?)(>|x(?=[\s|])|o(?=[\s|]))?/
+/** "|text|" after a link. A quoted part may contain the bar. Without that case in the first pattern, a quote has only one meaning. */
+const PIPED = /^\s*\|((?:"[^"]*"|[^|"])*)\|/
+/** The same with an odd quote in the text: up to the next bar. */
+const PIPED_ODD = /^\s*\|([^|]*)\|/
 /** "-- text -->", "-. text .->", "== text ==>" */
 const TEXT_LINK = /^\s*(<)?(--|-\.|==)\s*((?:"[^"]*"|[^\s"|>-])(?:"[^"]*"|(?!--|\.-|==)[^"|])*?)\s*(--+|\.+-|==+)(>|x(?=\s)|o(?=\s))?/
 
@@ -161,7 +170,7 @@ function parseFlow(lines: string[]): Flow | null {
       if (!found) return null
       let after = rest.slice(found[0].length)
       let text = named ? label(named[3]) : ''
-      const piped = /^\s*\|((?:"[^"]*"|[^|])*)\|/.exec(after)
+      const piped = PIPED.exec(after) ?? PIPED_ODD.exec(after)
       if (piped) {
         text = label(piped[1])
         after = after.slice(piped[0].length)

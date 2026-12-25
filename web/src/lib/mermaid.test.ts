@@ -16,6 +16,25 @@ describe('flowcharts', () => {
     expect(performance.now() - start).toBeLessThan(1000)
   })
 
+  it('does not hang on repeated marks', () => {
+    const start = performance.now()
+    for (const part of ['""', '"', '"a', '|"', '-', '=', '.-', '-.', '--"', ' ', '<', '<a', '<b>', '`', '&', '((', ':::', 'a-', '\\n', '#quot;']) {
+      const run = part.repeat(Math.floor(3000 / part.length))
+      for (const line of [`A -->|${run}`, `A --> |${run}| B`, `A -- ${run}`, `A -- ${run} --> B`, `A["${run}`, `A[${run}] --> B`, `A${run}`]) {
+        parseMermaid(`flowchart TD\n${line}`)
+      }
+      for (const line of [`A->>B: ${run}`, `${run}->>B: x`, `note over A${run}: x`, `loop ${run}`]) parseMermaid(`sequenceDiagram\n${line}`)
+      parseMermaid(`pie title ${run}\n"${run}" : 3`)
+    }
+    expect(performance.now() - start).toBeLessThan(3000)
+  })
+
+  it('reads quotes in a text and strips nested tags', () => {
+    expect(flow('flowchart TD\nA -->|5" x 6" pipe| B').edges[0].text).toBe('5" x 6" pipe')
+    expect(flow('flowchart TD\nA -->|"a|b"| B').edges[0].text).toBe('a|b')
+    expect(flow('flowchart TD\nA[x<<b>i>y] --> B').nodes[0].text).toBe('xy')
+  })
+
   it('reads shapes, chains, texts and kinds of lines', () => {
     const f = flow(`flowchart LR
       %% a comment
