@@ -16,6 +16,14 @@ updates:
     groups:
       python-minor-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # sherpa-onnx 2 no longer contains eSpeak NG and ignores the voices' `data_dir`: all Piper voices in the
+      # catalog would fail, and the tests use a stand-in for it. Lift this once audio_worker.synthesize gets its
+      # phonemes from somewhere else; both packages then need the same version, and scripts/sources.json an update.
+      - dependency-name: "sherpa-onnx"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "sherpa-onnx-core"
+        update-types: ["version-update:semver-major"]
 
   # Web interface (React, Vite, Vitest)
   - package-ecosystem: "npm"

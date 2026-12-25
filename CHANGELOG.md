@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Changed
+- Updated packages: FastAPI 0.168.4, pypdf 7.4.2 (a lower memory limit for one kind of compressed data in PDFs), mlx-vlm 0.8.6, Shiki 4.7.0, libc 0.2.192.
+
 ## [3.3.1] – 2026-12-25
 
 A security release. A full audit of the code found 15 defects and 11 open questions. The first four entries are the most serious ones.
