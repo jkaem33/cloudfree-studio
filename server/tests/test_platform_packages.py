@@ -15,7 +15,8 @@ MAC_ONLY = {"flux_worker.py", "helper_worker.py", "dictation_worker.py", "llm.py
 MAC_BRANCHES = {("compatibility.py", "mlx_whisper"), ("resident_worker.py", "mlx"),
                 ("chat_template.py", "mlx_lm"), ("chat_template.py", "mlx_vlm")}
 NAMES = {"PIL": "pillow", "cv2": "opencv-python", "mlx_lm": "mlx-lm", "mlx_vlm": "mlx-vlm", "mlx_whisper": "mlx-whisper",
-         "sse_starlette": "sse-starlette", "sherpa_onnx": "sherpa-onnx", "pillow_heif": "pillow-heif"}
+         "sse_starlette": "sse-starlette", "sherpa_onnx": "sherpa-onnx", "espeakng_loader": "espeakng-loader",
+         "pillow_heif": "pillow-heif"}
 
 
 def installed(system, machine):

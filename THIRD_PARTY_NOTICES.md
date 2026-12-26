@@ -85,7 +85,8 @@ The release files contain CPython 3.13 (PSF license) and the packages from `serv
 | Pillow | MIT-CMU |
 | pillow-heif (HEIC photos) | BSD-3-Clause; the wheel contains GPL and LGPL libraries, see below |
 | ONNX Runtime | MIT |
-| sherpa-onnx, sherpa-onnx-core 1.13.8 (speech) | Apache-2.0; the library contains eSpeak NG, see below |
+| sherpa-onnx, sherpa-onnx-core 2.0.4 (speech) | Apache-2.0 |
+| espeakng-loader 0.2.4 (phonemes for the Piper voices) | MIT; the wheel contains eSpeak NG, see below |
 | certifi, tqdm | MPL-2.0 (tqdm also MIT) |
 | Mac only: MLX, mlx-lm, mlx-vlm, mlx-audio, mlx-whisper | MIT |
 | tokenizers | Apache-2.0 |
@@ -101,7 +102,7 @@ Checked on 22 and 23 December 2026 in the packages for macOS, Windows and Linux 
 |---|---|---|---|
 | x264 (`libx264.165.dylib`) | PyAV | GPL-2.0-or-later | FFmpeg's `libavcodec` in this wheel links it and was configured with `--enable-libx264` |
 | x265 (`libx265.217.dylib`) | PyAV and pillow-heif | GPL-2.0-or-later | `libavcodec` links it (`--enable-libx265`). pillow-heif states for its binary wheels on every system: "GPLv2, due to base library licenses" |
-| eSpeak NG | sherpa-onnx | GPL-3.0-or-later | its functions (`espeak_Initialize` and others) are compiled into `_sherpa_onnx` and `libsherpa-onnx-c-api`; the wheel's own license file does not mention them |
+| eSpeak NG 1.52.0 (`libespeak-ng.dylib`) | espeakng-loader | GPL-3.0-or-later | checked on 26 December 2026: the wheel brings the library and its data; its build script takes them from the tag 1.52.0. The wheel has no license file. sherpa-onnx contains eSpeak NG no longer since version 2 |
 
 FFmpeg itself reports "LGPL version 3 or later" in the PyAV wheel, although x264 and x265 are linked. libheif and libde265 in pillow-heif are under the LGPL-3.0. Also under the LGPL: LAME, FriBidi, alsa-lib and GnuTLS with its libraries inside PyAV (some only on Linux), libiconv (Windows), alsa-lib inside sherpa-onnx (Linux), FFmpeg inside OpenCV and libquadmath inside SciPy (both only on a Mac).
 

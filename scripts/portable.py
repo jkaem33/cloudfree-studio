@@ -43,7 +43,7 @@ SAME_TEXT = {
 GNU_TEXTS = {
     "av": ("GPL-2.0", "GPL-3.0", "LGPL-3.0"),  # x264, x265; FFmpeg
     "pillow-heif": ("GPL-2.0", "GPL-3.0", "LGPL-3.0"),  # x265; libheif, libde265
-    "sherpa-onnx": ("GPL-3.0",),  # eSpeak NG
+    "espeakng-loader": ("GPL-3.0",),  # eSpeak NG
 }
 # Code inside npm packages that do not bring its text; also in scripts/licenses/
 WEB_TEXTS = {"node_modules/pdfjs-dist": ("core-js",)}
@@ -200,6 +200,7 @@ def package(out):
             if link.is_symlink() and (link.readlink().is_absolute() or not link.resolve().is_relative_to(runtime)):
                 raise ValueError(f"Nonportable link: {link}")
         run(binary, "-IB", "-c", "import sherpa_onnx,studio_server.app; from studio_server import catalog; catalog.load()")
+        run(binary, "-IB", "-c", "import ctypes, espeakng_loader; ctypes.CDLL(espeakng_loader.get_library_path())")
         run(binary, "-IB", "-c", "import onnxruntime, studio_server.singer, studio_server.song_worker")
         if sys.platform != "darwin":
             run(binary, "-IB", "-c", "import pypdfium2, studio_server.onnx_vision_worker")

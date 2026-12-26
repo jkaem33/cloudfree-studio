@@ -10,6 +10,8 @@ requires-python = ">=3.13"
 dependencies = [
     # Reading and writing video and sound (film.py, temporal.py, guided.py) on every system
     "av>=19.1,<20",
+    # eSpeak NG for the Piper voices (phonemes.py); sherpa-onnx no longer contains it
+    "espeakng-loader==0.2.4",
     "fastapi>=0.168.1",
     "httpx>=0.29.0",
     # MLX only on a Mac with Apple silicon (mlx has Linux/Windows wheels; Studio never uses them there)
@@ -25,8 +27,8 @@ dependencies = [
     "pypdf>=7.4.0",
     # Draws the pages of scanned PDFs for the text recognition (onnx_vision_worker.py); a Mac uses PDFKit
     "pypdfium2>=5.0.0; sys_platform != 'darwin'",
-    "sherpa-onnx==1.13.8",
-    "sherpa-onnx-core==1.13.8",
+    "sherpa-onnx==2.0.4",
+    "sherpa-onnx-core==2.0.4",
     "sse-starlette>=4.0.1",
     # Texts for the songs (song_worker.py); on a Mac also part of MLX
     "tokenizers>=0.22,<1",
