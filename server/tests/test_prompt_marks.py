@@ -6,6 +6,7 @@ model of the same architecture as Qwen3.6 (only on a Mac with Apple silicon; no 
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -400,6 +401,15 @@ def test_the_penalty_window_covers_what_the_cache_holds(tiny):
         wrapped = _penalty_with_context(penalty, tokens[:-split][-PRESENCE_CONTEXT:])
         assert mx.array_equal(wrapped(mx.array(tokens[-split:]), mx.zeros((1, 1000))), penalty(mx.array(tokens), mx.zeros((1, 1000))))
     assert _penalty_with_context(penalty, []) is penalty
+
+
+def test_the_event_reader_keeps_unusual_line_separators():
+    """The random model below sometimes writes U+0085: that is text, not the end of a line."""
+    import httpx
+
+    text = "a\x85b\u2028c"
+    body = "event: token\r\ndata: " + json.dumps({"text": text}, ensure_ascii=False) + "\r\n\r\n"
+    assert read_sse(httpx.Response(200, content=body.encode())) == [("token", {"text": text})]
 
 
 def test_a_chat_with_the_real_backend(tiny, settings, fake_engine, tmp_path):

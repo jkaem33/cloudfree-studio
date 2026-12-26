@@ -96,6 +96,20 @@ def test_mac_all_and_platform_entries_unchanged(cat):
     assert sdcpp_build(mac(32)) == {"platform": None, "variant": None, "asset_suffix": None, "reason": "platform"}
 
 
+# ---- the CUDA runtime of llama.cpp ---------------------------------------------------------------------
+def test_every_cuda_build_brings_its_runtime(cat):
+    """Without libcudart and libcublas the CUDA build silently computes on the processor."""
+    builds = [e for e in cat.entries if (e.engine or {}).get("kind") == "llamacpp" and e.engine["variant"].startswith("cuda-")]
+    assert {e.id for e in builds} == {f"llama.cpp-{name}" for name in (
+        "linux-x64-cuda-12.8", "linux-x64-cuda-13.5", "windows-x64-cuda-12.4", "windows-x64-cuda-13.5")}
+    for e in builds:
+        program, runtime = e.files
+        release = program.url.rsplit("/", 1)[0]
+        assert program.path.startswith("llama-") and runtime.path.startswith("cudart-llama-")
+        for f in (program, runtime):  # same release, same CUDA version
+            assert f.path.endswith(e.engine["asset_suffix"]) and f.url == f"{release}/{f.path}" and f.unpack
+
+
 # ---- the sd.cpp entries ------------------------------------------------------------------------------
 def test_sdcpp_entries_are_complete(cat):
     engines = [e for e in cat.entries if e.backend == "sdcpp" and e.is_engine]

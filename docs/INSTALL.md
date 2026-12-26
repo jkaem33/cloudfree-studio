@@ -415,7 +415,7 @@ To remove only a model, use **Move to Trash** on the Models page. On Windows, it
 | "A server already answers on port 8790" | another Studio is still running: quit it there |
 | image engine red in the sidebar | `./setup.sh --verify` / `.\setup.ps1 -Verify` shows what is missing |
 | Linux: stable-diffusion.cpp says glibc is too old | the official builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer |
-| Linux: images or chat run on the processor despite a graphics card | install the Vulkan loader (`libvulkan1`) and the GPU driver; for CUDA chat also the CUDA runtime (see [HARDWARE.md](HARDWARE.md#which-engine-build-studio-picks)). Then delete the engine on the Models page and download it again |
+| Linux: images or chat run on the processor despite a graphics card | click the model display above the chat: it names the cause (see [HARDWARE.md](HARDWARE.md#which-engine-build-studio-picks)). Install the GPU driver and, for the Vulkan builds, the Vulkan loader (`libvulkan1`). Then delete the engine on the Models page and download it again |
 | Windows: "DLL not found" from an engine | update the graphics driver; for NVIDIA CUDA builds, Studio installs the CUDA runtime next to the engine itself |
 | memory display "elevated", the computer gets slow | close other large apps; unload the chat model from the model pill |
 | "No chat model installed" | open **Models** and download one, or run setup |

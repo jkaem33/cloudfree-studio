@@ -21,6 +21,7 @@ def test_status_shape(client):
         "mode": None,
         # chat backend id (llm_backends): "mlx" | "llamacpp"; the test fake has none
         "backend": "custom",
+        "cpu_reason": None,
     }
     assert s["engine"] == {
         "id": "drawthings",

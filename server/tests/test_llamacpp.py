@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from studio_server import hardware, i18n
+from studio_server import hardware, i18n, llm_llamacpp
 from studio_server.llm import CONTEXT_LIMIT, LLMService, MlxBackend
 from studio_server.llm_backends import backend_info, choose_backend, create_llm_backend, detect_format, normalize_backend
 from studio_server.llm_llamacpp import (
@@ -834,6 +834,86 @@ def test_probe_linux_cpu_only_and_windows(monkeypatch):
     assert hw.gpus[0].vendor == "amd" and hw.gpus[0].vram_bytes is None  # 32-bit AdapterRAM: unknown
     assert hw.gpus[1].vram_bytes == 1073741824
     assert hardware.llama_build(hw)["asset_suffix"] == "win-vulkan-x64.zip"
+
+
+# ---- The graphics card is not used ------------------------------------------------
+CUDA_LIBS = ("libcudart.so.12", "libcublas.so.12", "libcublasLt.so.12")
+CARD = "  CUDA0: NVIDIA GeForce RTX 3060 (12288 MiB, 11900 MiB free)"
+
+
+@pytest.fixture
+def cuda_build(setup, tmp_path, monkeypatch):
+    """(backend factory, exe, log, missing(*libraries)): a CUDA build on Linux with a fake `ldd`."""
+    from studio_server import platform_support
+
+    make, exe, log_path = setup
+    (exe.parent / "libggml-cuda.so").write_bytes(b"")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(llm_llamacpp, "_gpu_seen", set())
+
+    def missing(*names: str) -> None:
+        lines = ["\tlibc.so.6 => /lib/libc.so.6 (0x0)", *(f"\t{n} => not found" for n in names)]
+        (tools / "ldd").write_text("#!/bin/sh\ncat <<'END'\n" + "\n".join(lines) + "\nEND\n", encoding="utf-8")
+        (tools / "ldd").chmod(0o755)
+
+    missing()
+    with platform_support.simulate_os("linux"):
+        yield make, exe, log_path, missing
+
+
+def probes(log_path: Path) -> int:
+    return sum("--list-devices" in e.get("argv", []) for e in read_log(log_path))
+
+
+@pytest.mark.parametrize("libraries, reason", [
+    ((*CUDA_LIBS, "libcuda.so.1"), "cuda_runtime_missing"),  # as installed before the runtime was in the catalog
+    (("libcuda.so.1",), "driver_missing"),
+    ((), "no_device"),
+])
+def test_cpu_reason_names_the_cause(cuda_build, libraries, reason):
+    make, _, log_path, missing = cuda_build
+    missing(*libraries)
+    b = make()
+    assert b.cpu_reason is None  # nothing is known before the first start
+    b.load()  # the chat works all the same
+    assert b.alive() and b.cpu_reason == reason
+    b.unload()
+    assert b.cpu_reason == reason  # still true, and shown, while nothing is loaded
+
+
+def test_cpu_reason_is_gone_once_the_card_is_found(cuda_build):
+    make, exe, log_path, missing = cuda_build
+    missing("libcuda.so.1")
+    b = make()
+    b.load()
+    assert b.cpu_reason == "driver_missing"
+    b.unload()
+    configure(exe, log=str(log_path), devices=[CARD])  # the driver is installed now
+    b.load()
+    assert b.cpu_reason is None and probes(log_path) == 2
+    b.unload()
+    b.load()
+    assert probes(log_path) == 2  # a card that was found is not looked for again
+
+
+def test_cpu_reason_only_for_gpu_builds_that_should_use_the_card(cuda_build):
+    make, exe, log_path, _ = cuda_build
+    b = make(gpu_layers=0)  # STUDIO_LLAMA_GPU_LAYERS=0 and the helper model: the processor is wanted
+    b.load()
+    assert b.cpu_reason is None and probes(log_path) == 0
+    (exe.parent / "libggml-cuda.so").unlink()  # the CPU build
+    assert llm_llamacpp.cpu_reason(exe) is None and probes(log_path) == 0
+
+
+def test_cpu_reason_does_not_guess(cuda_build, monkeypatch):
+    _, exe, _, _ = cuda_build
+    exe.write_text("#!/bin/sh\necho 'error: unknown argument'\nexit 1\n", encoding="utf-8")
+    assert llm_llamacpp.cpu_reason(exe) is None
+    exe.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+    monkeypatch.setattr(llm_llamacpp, "GPU_PROBE_SECONDS", 0.2)
+    assert llm_llamacpp.cpu_reason(exe) is None
 
 
 def test_parsers_tolerate_garbage():

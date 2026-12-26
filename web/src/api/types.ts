@@ -132,6 +132,8 @@ export interface LlmStatus {
   mode?: 'text' | 'vision' | null
   /** Chat backend: "mlx" (Apple silicon) or "llamacpp" (llama-server, GGUF). */
   backend?: string | null
+  /** Linux: why the last load used no graphics card although the engine build is made for one. */
+  cpu_reason?: 'cuda_runtime_missing' | 'driver_missing' | 'no_device' | null
 }
 
 /** Power, memory, disk and the queue rules (pmset, vm_stat, disk usage; cached server-side). */

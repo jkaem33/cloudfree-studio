@@ -5,7 +5,7 @@
 // "supported". Everything here falls back to "works as before" when a value is missing, so the
 // Mac interface stays exactly as it was.
 
-import type { FeatureReason, FeatureState, Features, Status } from '../api/types'
+import type { FeatureReason, FeatureState, Features, LlmStatus, Status } from '../api/types'
 import type { Model } from '../api/models'
 import { formatList, t, tDynamic } from '../i18n'
 
@@ -62,6 +62,11 @@ export function featureReason(features: Features | null | undefined, key: Featur
     if (text) return text
   }
   return f.detail?.trim() || t('platform.reason.generic')
+}
+
+/** Why the chat model runs on the processor although the engine is made for a graphics card; null: it does not. */
+export function cpuReasonText(llm: LlmStatus | null | undefined): string | null {
+  return llm?.cpu_reason ? tDynamic(`platform.cpu.${llm.cpu_reason}`, {}, t('platform.cpu.no_device')) : null
 }
 
 /** The state word of a feature for the overview: "Ready", "Not on Windows in this version", … */

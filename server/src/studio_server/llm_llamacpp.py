@@ -239,7 +239,7 @@ def free_port(host: str = HOST) -> int:
         return int(s.getsockname()[1])
 
 
-# CUDA runtime libraries of the cudart-* archives (Linux tarballs unpack into a sibling folder)
+# CUDA runtime libraries of the cudart-* archives (the Linux ones unpack into a folder next to the build)
 _CUDA_RUNTIME = {"linux": "libcudart.so*", "windows": "cudart64_*.dll"}
 
 
@@ -299,6 +299,62 @@ def child_env(binary: Path, api_key: str) -> dict[str, str]:
     # Belt and braces next to --offline: no Hugging Face downloads, no telemetry
     env["HF_HUB_OFFLINE"] = "1"
     return env
+
+
+# ---- Does the graphics card compute? -----------------------------------------------------
+# The Linux release builds load their GPU module (libggml-cuda.so) at start and say nothing
+# when that fails: the model then runs on the processor. `--list-devices` shows it; the usual
+# warning "no usable GPU found" never comes, because the RPC module in the same archive counts
+# as a possible graphics card (checked with b13368).
+GPU_MODULES = ("libggml-cuda.so", "libggml-vulkan.so")
+GPU_PROBE_SECONDS = 15.0
+_DEVICES_HEAD = "Available devices:"
+_gpu_seen: set[tuple[str, int]] = set()  # builds that found a card in this server run: not asked again
+
+
+def cpu_reason(binary: Path) -> str | None:
+    """Why the GPU build of `binary` computes on the processor. None: it finds a card, or nothing to say.
+
+    "cuda_runtime_missing" (libcudart, libcublas), "driver_missing" (libcuda.so.1 comes with the
+    NVIDIA driver) or "no_device" (everything loads, but there is no usable card). Linux only.
+    """
+    if not platform_support.IS_LINUX:
+        return None
+    module = next((p for p in (binary.parent / name for name in GPU_MODULES) if p.is_file()), None)
+    if module is None:
+        return None  # the CPU build
+    env = child_env(binary, "")
+    try:
+        key = (str(module), module.stat().st_mtime_ns)
+        if key in _gpu_seen:
+            return None
+        out = _output([str(binary), "--list-devices"], env)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("The graphics cards of llama-server could not be listed: %s", exc)
+        return None
+    _, head, devices = out.partition(_DEVICES_HEAD)
+    if not head:
+        return None  # another version with another output: do not guess
+    if any(line.strip() and line.strip() != "(none)" for line in devices.splitlines()):
+        _gpu_seen.add(key)
+        return None
+    try:
+        missing = re.findall(r"(\S+) => not found", _output(["ldd", str(module)], env))
+    except (OSError, subprocess.SubprocessError):
+        missing = []
+    if any(name.startswith(("libcudart.", "libcublas")) for name in missing):
+        reason = "cuda_runtime_missing"
+    elif any(name.startswith("libcuda.") for name in missing):
+        reason = "driver_missing"
+    else:
+        reason = "no_device"
+    log.warning("llama-server uses no graphics card (%s; missing libraries: %s)", reason, ", ".join(missing) or "none")
+    return reason
+
+
+def _output(argv: list[str], env: dict[str, str]) -> str:
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                          text=True, errors="replace", timeout=GPU_PROBE_SECONDS, check=False).stdout
 
 
 # ---- Process helpers ------------------------------------------------------------------
@@ -425,6 +481,8 @@ class LlamaCppBackend:
         self._closing = False
         # Filled from /props after loading (for the UI and diagnostics)
         self.props: dict[str, Any] = {}
+        # Why the last start uses no graphics card although the build is made for one (cpu_reason())
+        self.cpu_reason: str | None = None
 
     # ---- Files ---------------------------------------------------------------
     def model_file(self) -> Path | None:
@@ -521,6 +579,7 @@ class LlamaCppBackend:
         enterprise.verify_component(model)
         if mmproj:
             enterprise.verify_component(mmproj)
+        self.cpu_reason = cpu_reason(self.server_bin) if self.gpu_layers else None
         self._api_key = secrets.token_urlsafe(32)
         self._tail.clear()
         argv = self.command(model, port, mmproj)

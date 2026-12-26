@@ -9,6 +9,7 @@ import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
 import { formatList, t, useT } from '../i18n'
 import { openModelsPage } from '../state/models'
 import { chatModelName, formatPercent } from '../lib/models'
+import { cpuReasonText } from '../lib/platform'
 import '../styles/models.css'
 
 type Holder = 'none' | 'text' | 'text-loading' | 'image' | 'unknown'
@@ -59,7 +60,13 @@ function derive(
         label: t('chat.pill.ready', { name }),
         // the chat header on a phone has little room; in Image mode the model name stays
         short: mode === 'bild' ? t('chat.pill.ready', { name }) : t('chat.pill.readyShort'),
-        sub: until == null ? null : until < 1 ? t('chat.pill.unloadsSoon') : t('chat.pill.unloadsIn', { n: until }),
+        sub:
+          [
+            status.llm.cpu_reason ? t('platform.cpu.pill') : null,
+            until == null ? null : until < 1 ? t('chat.pill.unloadsSoon') : t('chat.pill.unloadsIn', { n: until }),
+          ]
+            .filter(Boolean)
+            .join(' · ') || null,
       }
     }
     default:
@@ -580,15 +587,17 @@ function ModelsHint({ status, onOpen }: { status: ReturnType<typeof useStudio>['
   const missing = models.needs_setup && !models.active_chat
   const noDrive = models.drive_missing
   const running = models.downloads.find((d) => d.state === 'running') ?? null
+  const onProcessor = cpuReasonText(status.llm)
   const open = () => {
     onOpen()
     openModelsPage()
   }
   return (
-    <div className={cx('pill-pop__models', (missing || noDrive || models.choose_chat) && 'is-missing')}>
+    <div className={cx('pill-pop__models', (missing || noDrive || models.choose_chat || onProcessor) && 'is-missing')}>
       {noDrive && <p className="pill-pop__models-text">{t('backup.drive.text', { path: noDrive })}</p>}
       {missing && <p className="pill-pop__models-text">{t('models.pill.missing')}</p>}
       {models.choose_chat && <p className="pill-pop__models-text">{t('models.pill.chooseHint')}</p>}
+      {onProcessor && <p className="pill-pop__models-text">{onProcessor}</p>}
       {!missing && running && (
         <p className="pill-pop__models-text">{t('models.pill.downloading', { name: running.name, percent: formatPercent(running.progress) })}</p>
       )}

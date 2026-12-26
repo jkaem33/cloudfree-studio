@@ -244,7 +244,7 @@ case "$OS" in
     case "$ARCH" in
       x86_64|amd64)
         note "On Linux, chat and knowledge run on llama.cpp, images on stable-diffusion.cpp and dictation on the processor."
-        note "Graphics cards use the Vulkan builds (they need libvulkan1 and a GPU driver). The stable-diffusion.cpp builds probably need glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+); check with: ldd --version"
+        note "NVIDIA cards with driver 570 or later use CUDA for the chat; the CUDA libraries come with the engine. Other cards, and all images, use the Vulkan builds (they need libvulkan1 and a GPU driver). The stable-diffusion.cpp builds probably need glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+); check with: ldd --version"
         ;;
       *) note "On Linux $ARCH, chat, knowledge and dictation run on the processor. Images need an x64 PC in this version." ;;
     esac

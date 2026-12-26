@@ -350,6 +350,7 @@ def test_api_manual_unload(client, fake_llm):
         "vision": False,
         "mode": None,
         "backend": "custom",
+        "cpu_reason": None,
     }
     chat(client)
     assert llm_status(client)["unload_at"] is not None
