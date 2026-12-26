@@ -1,0 +1,154 @@
+name: Image engine for Linux on arm64
+
+# stable-diffusion.cpp publishes no build for Linux on arm64, so Studio builds this one itself: from the
+# commit of the official release in the catalog, unchanged, with the options of the official Linux build.
+# It is the only engine that is not an official build (see AGENTS.md).
+#   build    compiles sd-cli and packs it like the official archives.
+#   test     starts it on Debian 13, renders and enlarges a picture through Studio's engine code.
+#   publish  only by hand, with the id of a finished run: puts the file that this run tested into a release
+#            of its own (a pre-release, so it is never "the latest"). The catalog must already name its sha256.
+# New version: change SD_COMMIT and SD_BUILD here together with the other stable-diffusion.cpp entries,
+# let the pull request build and test, copy size and sha256 from its summary into the catalog, publish.
+on:
+  pull_request:
+    paths: [".github/workflows/engine-linux-arm64.yml"]
+  workflow_dispatch:
+    inputs:
+      publish_run:
+        description: "Publish the file of this finished run (its id); empty: only build and test"
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  SD_COMMIT: 9496c7b72441f32fc82c5628110cc4a408000b3e
+  SD_BUILD: master-1257-9496c7b
+  ASSET: sd-master-9496c7b-bin-Linux-Ubuntu-24.04-aarch64.zip
+
+jobs:
+  build:
+    name: Build sd-cli
+    if: ${{ !inputs.publish_run }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: leejet/stable-diffusion.cpp
+          ref: ${{ env.SD_COMMIT }}
+          persist-credentials: false
+      - name: Libraries, at the commits this version names
+        run: git submodule update --init ggml thirdparty/libwebp thirdparty/libwebm && git submodule status
+      - name: Compile
+        # As upstream's Linux build (one CPU library per processor generation, chosen at the start), without
+        # the web server's page and without OpenSSL: Studio uses only sd-cli, and it needs no network.
+        # GCC 14 knows every generation (SME), as in the arm64 build of llama.cpp.
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-14 g++-14 cmake
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_SHARED_GGML_LIB=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON \
+            -DGGML_CPU_ALL_VARIANTS=ON -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+            -DSD_OPENSSL=OFF -DSD_SERVER_BUILD_FRONTEND=OFF
+          cmake --build build -j "$(nproc)"
+      - name: Pack
+        run: |
+          set -euo pipefail
+          cd build/bin
+          rm -f sd-server
+          ls -la
+          cp ../../LICENSE stable-diffusion.cpp.txt
+          cp ../../ggml/LICENSE ggml.txt
+          cp ../../thirdparty/libwebp/COPYING libwebp.txt
+          cp ../../thirdparty/libwebm/LICENSE.TXT libwebm.txt
+          printf '%s\n' "stable-diffusion.cpp $SD_BUILD for Linux on arm64, built by Cloudfree Studio." \
+            "This is not an official build. Source, unchanged: https://github.com/leejet/stable-diffusion.cpp/tree/$SD_COMMIT" \
+            "Built by: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > cloudfree-studio-build.txt
+          mkdir "$RUNNER_TEMP/out"
+          zip -q -j "$RUNNER_TEMP/out/$ASSET" ./*
+          cd "$RUNNER_TEMP/out"
+          { echo "\`$ASSET\`"; echo; echo "- size: $(stat -c %s "$ASSET")"; echo "- sha256: $(sha256sum "$ASSET" | cut -d' ' -f1)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-linux-arm64
+          path: ${{ runner.temp }}/out/${{ env.ASSET }}
+          if-no-files-found: error
+
+  test:
+    name: Pictures with this build
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      # The tiny model of ci.yml: SDXS-512 (CreativeML Open RAIL++-M)
+      SDXS_URL: https://huggingface.co/akleine/sdxs-512/resolve/17ef024d73ebee1db9b0643f9c90454dae6c5772/sdxs.safetensors
+      SDXS_SHA256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-linux-arm64
+          path: ${{ runner.temp }}/engine
+      - name: Starts here and on Debian 13 (Raspberry Pi OS is based on it)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/engine" && unzip -q "$ASSET"
+          ldd sd-cli
+          if ldd sd-cli | grep "not found"; then exit 1; fi
+          docker run --rm -v "$PWD:/engine:ro" debian:trixie-slim sh -c \
+            'apt-get update -qq && apt-get install -y -qq libgomp1 > /dev/null && /engine/sd-cli --help > /dev/null && /engine/sd-cli --list-devices'
+      - name: Render and enlarge a picture through Studio
+        working-directory: server
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sdxs.safetensors" "$SDXS_URL"
+          echo "$SDXS_SHA256  $RUNNER_TEMP/sdxs.safetensors" | sha256sum -c -
+          export STUDIO_HOME="$RUNNER_TEMP/studio-home"
+          uv run python -m studio_server.model_setup --models realesrgan-sdcpp
+          export STUDIO_TEST_SD_BIN="$RUNNER_TEMP/engine/sd-cli"
+          export STUDIO_TEST_SD_MODEL="$RUNNER_TEMP/sdxs.safetensors"
+          export STUDIO_TEST_SD_UPSCALER="$STUDIO_HOME/models/sdcpp/upscale/RealESRGAN_x4plus.safetensors"
+          uv run pytest -q -rs --durations=5 tests/test_sdcpp_real.py
+
+  publish:
+    name: Publish the tested file
+    if: ${{ inputs.publish_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.publish_run }}
+      TAG: engine-sd.cpp-master-1257-9496c7b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Only a green run of this workflow, only the file the catalog names
+        run: |
+          set -euo pipefail
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '[.path, .conclusion] | join(" ")')"
+          [ "$run" = ".github/workflows/engine-linux-arm64.yml success" ] || { echo "Run $RUN: $run" >&2; exit 1; }
+          gh run download "$RUN" --name engine-linux-arm64 --dir out
+          python3 - "$ASSET" "$TAG" <<'PY'
+          import hashlib, json, os, sys
+          asset, tag = sys.argv[1:]
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/{asset}"
+          models = json.load(open("server/src/studio_server/catalog.json", encoding="utf-8"))["models"]
+          want = [f for m in models for f in m["files"] if f["url"] == url]
+          data = open(f"out/{asset}", "rb").read()
+          if len(want) != 1 or (want[0]["size"], want[0]["sha256"]) != (len(data), hashlib.sha256(data).hexdigest()):
+              sys.exit("The catalog does not name this file with this size and sha256")
+          PY
+      - name: Release
+        run: |
+          printf '%s\n' "The program that makes pictures and videos in Cloudfree Studio, for Linux on arm64. Studio downloads it by itself; you do not need to." \
+            "" "stable-diffusion.cpp publishes no build for these computers. This one is built from its unchanged source ([commit](https://github.com/leejet/stable-diffusion.cpp/tree/$SD_COMMIT)) by [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN). It is not an official build. License: MIT." > notes.md
+          gh release create "$TAG" "out/$ASSET" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Image engine for Linux on arm64 (stable-diffusion.cpp $SD_BUILD)" --notes-file notes.md
