@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Security
+- **Offline and Enterprise on a Mac:** a program inside the lock could attach a disk image or a RAM disk, and macOS then mounted it under `/Volumes`. The documentation said that mounting was closed. Nothing left the Mac this way, and no protected folder could be covered. The lock now refuses the system services and drivers that attach an image. Ejecting a volume stays possible.
+
 ### Changed
 - Updated packages: sherpa-onnx 2.0.4 (Piper voices, transcription, speaker turns, separation of vocals). It no longer contains eSpeak NG, which tells the Piper voices how words are pronounced. Studio now brings it as a package of its own. All voices stay, those already downloaded too, and they pronounce texts as before.
 

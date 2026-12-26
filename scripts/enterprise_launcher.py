@@ -24,11 +24,16 @@ def _named(services):
     return " ".join(f'(global-name "{name}")' for name in services)
 
 
-# System services that would use the network, start a program or change a setting outside the lock for the caller:
-# name resolution, downloads in the background, start items, shortcuts, the settings of other programs.
+# System services that would use the network, start a program, attach a disk image or change a setting outside the
+# lock for the caller: name resolution, downloads in the background, start items, shortcuts, the helpers of `hdiutil`
+# and `diskutil image`, the settings of other programs.
 WINDOW_SERVICES = ("com.apple.nsurlsessiond", "com.apple.cfprefsd.agent")  # WebKit ends without the first, tested on macOS 27
 SERVICES = ("com.apple.mDNSResponder", "com.apple.dnssd.service", "com.apple.xpc.smd", "com.apple.backgroundtaskmanagement",
-            "com.apple.siri.VoiceShortcuts", "com.apple.siri.VoiceShortcuts.xpc")
+            "com.apple.siri.VoiceShortcuts", "com.apple.siri.VoiceShortcuts.xpc",
+            "com.apple.system.hdiejectd", "com.apple.system.hdiejectd.xpc", "com.apple.diskimagescontroller")
+# The drivers that turn a file or memory into a disk. `file-mount` covers only a mount the program makes itself: an
+# attached image is mounted by macOS, outside the lock. Ejecting a volume and `hdiutil info` need none of this.
+IMAGE_DRIVERS = ("IOHDIXControllerUserClient", "IOHDIXHDDriveOutKernelUserClient", "DIDeviceCreatorUserClient")
 # Folders in ~/Library whose contents macOS or another program starts or loads.
 STARTED = ("LaunchAgents", "LaunchDaemons", "Python", "Services", "Scripts", "Application Scripts", "Input Methods",
            "PreferencePanes", "Internet Plug-Ins", "QuickLook", "Spotlight", "Screen Savers", "Automator", "Audio/Plug-Ins",
@@ -58,6 +63,7 @@ PROFILE = f"""(version 1)
 (deny mach-lookup (require-all (require-not window) (require-any
   {_named(WINDOW_SERVICES)} (xpc-service-name-prefix "com.apple.WebKit."))))
 (deny lsopen appleevent-send job-creation file-mount)
+(deny iokit-open {" ".join(f'(iokit-user-client-class "{name}")' for name in IMAGE_DRIVERS)})
 (deny process-exec* (require-all (literal (param "APP")) (require-not (process-path "/usr/bin/sandbox-exec"))))
 (deny file-write* file-link (require-all (require-not data) (require-any
   (subpath "/Applications") (subpath "/opt") (subpath "/usr/local") (home "/{anycase("Applications")}(/|$)")
