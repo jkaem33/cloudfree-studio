@@ -25,7 +25,7 @@ This page says which features run on which computer, which engine build Studio p
 | Speech, transcription, speaker turns, singing voice, separating vocals (processor) | yes | yes | yes | yes | yes | yes |
 | Score editor, timeline, layers, texts and code, workflows | yes | yes | yes | yes | yes | yes |
 | Security modes Offline and Enterprise (packaged apps) | yes | yes; Enterprise needs Pro, Enterprise or Education | yes; Enterprise needs gocryptfs, Ubuntu 24.04 and later need the .deb | – | – | – |
-| Ready-made app | Mac app (macOS 15 or later) | desktop app (.msi, .exe) | desktop app (.AppImage, .deb) | none, use the browser | none, use the browser | none, use the browser |
+| Ready-made app | Mac app (macOS 15 or later) | desktop app (.msi, .exe) | desktop app (.AppImage, .deb) | none, use the browser | none, use the browser | none, use the browser or build your own (`./mac-app/build.sh`) |
 | Setup | `./setup.sh` | `.\setup.ps1` | `./setup.sh` | `.\setup.ps1` | `./setup.sh` | `./setup.sh` |
 | Tested on real hardware | yes (M5, 32 GB) | no | no | no | no | no |
 

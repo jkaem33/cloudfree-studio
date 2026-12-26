@@ -299,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dumpTexts() {
         guard let path = AppConfig.testSwitch("CLOUDFREE_MENU_DUMP") else { return }
         var lines = ["language: \(L10n.current.rawValue)"]
-        func walk(_ menu: NSMenu, _ depth: Int) {
+        @MainActor func walk(_ menu: NSMenu, _ depth: Int) {
             for item in menu.items where !item.isSeparatorItem && !item.isHidden && !item.isAlternate {
                 let key = item.keyEquivalent.isEmpty ? "" : "  [⌘\(item.keyEquivalent)]"
                 lines.append(String(repeating: "  ", count: depth) + item.title + key)

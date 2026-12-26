@@ -17,7 +17,7 @@ To let an AI coding agent do the source installation for you, give it the reposi
 
 ## Mac app
 
-**You need** a Mac with Apple silicon (M1 or later) and macOS 15 or later. The app brings its own Python and everything else except models. There is no app for Macs with an Intel processor; install [from source](#from-source) there and use a browser.
+**You need** a Mac with Apple silicon (M1 or later) and macOS 15 or later. The app brings its own Python and everything else except models. There is no ready-made app for Macs with an Intel processor; install [from source](#from-source) there and use a browser, or build the app yourself (`./mac-app/build.sh`).
 
 1. Download `Cloudfree-<version>-macOS-arm64.zip` and `SHA256SUMS.txt` from the [release page](https://github.com/jkaem33/cloudfree-studio/releases).
 2. Compare the checksum: `shasum -a 256 Cloudfree-*-macOS-arm64.zip` must print the value from `SHA256SUMS.txt`.
