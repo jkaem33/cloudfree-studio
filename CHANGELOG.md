@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.5.0] – 2026-12-26
+
 ### Added
 - **Macs with an Intel processor:** chat, knowledge, dictation, voices and the workspace run there now, installed from source. Pictures and video need macOS 26. Everything runs on the processor: small chat models are usable, one picture takes minutes, a clip hours.
 - **Pictures and video on Windows 11 with an arm64 processor.** There is no build of the image engine for it, so Windows translates the x64 one. That is very slow. Windows 10 on arm64 stays without pictures, and the app says why.
@@ -347,7 +349,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.1...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...v3.3.1
