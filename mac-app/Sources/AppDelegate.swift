@@ -299,8 +299,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dumpTexts() {
         guard let path = AppConfig.testSwitch("CLOUDFREE_MENU_DUMP") else { return }
         var lines = ["language: \(L10n.current.rawValue)"]
-        @MainActor func walk(_ menu: NSMenu, _ depth: Int) {
-            for item in menu.items where !item.isSeparatorItem && !item.isHidden && !item.isAlternate {
+        func walk(_ menu: NSMenu, _ depth: Int) {
+            for item in menu.items {
+                // Commas, not &&: its right side is a closure, which Swift on macOS 26 refuses here
+                guard !item.isSeparatorItem, !item.isHidden, !item.isAlternate else { continue }
                 let key = item.keyEquivalent.isEmpty ? "" : "  [⌘\(item.keyEquivalent)]"
                 lines.append(String(repeating: "  ", count: depth) + item.title + key)
                 if let sub = item.submenu, sub !== NSApp.servicesMenu { walk(sub, depth + 1) }
