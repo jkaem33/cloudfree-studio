@@ -14,16 +14,12 @@ updates:
     open-pull-requests-limit: 3
     labels: ["dependencies"]
     groups:
+      # Both need the same version, also in a major update. scripts/sources.json then needs a look (docs/RELEASING.md).
+      sherpa-onnx:
+        patterns: ["sherpa-onnx", "sherpa-onnx-core"]
       python-minor-patch:
         update-types: ["minor", "patch"]
     ignore:
-      # sherpa-onnx 2 no longer contains eSpeak NG and ignores the voices' `data_dir`: all Piper voices in the
-      # catalog would fail, and the tests use a stand-in for it. Lift this once audio_worker.synthesize gets its
-      # phonemes from somewhere else; both packages then need the same version, and scripts/sources.json an update.
-      - dependency-name: "sherpa-onnx"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "sherpa-onnx-core"
-        update-types: ["version-update:semver-major"]
       # transformers (through mlx-lm and mlx-vlm) needs tokenizers 0.x; pyproject.toml says <1 for the same reason.
       # Lift this once transformers accepts tokenizers 1.
       - dependency-name: "tokenizers"

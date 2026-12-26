@@ -215,6 +215,9 @@ def test_the_source_code_belongs_to_the_locked_packages():
     assert set(runpy.run_path(str(ROOT / "scripts/portable.py"))["GNU_TEXTS"]) <= set(sources["wheels"])
     for name in ("x264", "x265", "espeak-ng", "ffmpeg", "libheif", "libde265"):
         assert any(a["name"] == name for a in found), name
+    alone = sources | {"archives": [a for a in sources["archives"] if a["name"] != "espeakng-loader"]}
+    with pytest.raises(ValueError, match="espeakng-loader: no source code"):
+        archives(alone, lock)
     sources["wheels"]["av"] = "0.1"
     with pytest.raises(ValueError, match="av: sources.json is for 0.1"):
         archives(sources, lock)

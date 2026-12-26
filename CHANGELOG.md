@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Changed
+- Updated packages: sherpa-onnx 2.0.4 (Piper voices, transcription, speaker turns, separation of vocals). It no longer contains eSpeak NG, which tells the Piper voices how words are pronounced. Studio now brings it as a package of its own. All voices stay, those already downloaded too, and they pronounce texts as before.
+
 ## [3.4.0] – 2026-12-25
 
 ### Added
