@@ -32,7 +32,7 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 | Knowledge embeddings (Linux) (`embeddings-linux`) | Linux | `server` | llama.cpp CPU build and Qwen3-Embedding-0.6B GGUF from the catalog; vectors, ranking, index and search end to end. |
 | stable-diffusion.cpp (Linux) (`sdcpp-linux`) | Linux | `server` | Catalog CPU build plus Real-ESRGAN; one real 256×256 render with a tiny CI-only model (SDXS-512). |
 | stable-diffusion.cpp (Windows) (`sdcpp-windows`) | Windows | `server` | CPU build renders, Vulkan build must start (`--help`) on a runner without a GPU. |
-| Devices (`devices`, in `devices.yml`) | Mac with an Intel processor (macOS 15 and 26), Windows and Linux on arm64 | `server` | The setup script, the real start/shutdown smoke test, a chat with the catalog's llama.cpp and the tiny GGUF, a picture and its enlargement with the catalog's stable-diffusion.cpp (not on macOS 15 and Linux on arm64, which have no build), and the tests that depend on the computer. Can also be started alone (Actions › Devices). |
+| Devices (`devices`, in `devices.yml`) | Mac with an Intel processor (macOS 15 and 26), Windows and Linux on arm64 | `server` | The setup script, the real start/shutdown smoke test, a chat with the catalog's llama.cpp and the tiny GGUF, a picture and its enlargement with the catalog's stable-diffusion.cpp (not on macOS 15, which has no build), and the tests that depend on the computer. Can also be started alone (Actions › Devices). |
 | install.sh (Linux) (`install-linux`) | Linux | `scripts` | First the `setup.sh --update` smoke test (`scripts/ci/setup_update_smoke.sh`: a temporary repository with two release tags, uv and npm replaced by stubs, no network; checks the marker lines and exit codes, and that `install.sh` takes a release tag and not a branch of the same name). Then the one-line install from this checkout into a fresh `STUDIO_HOME` and a real server start. |
 | setup.ps1 / start.ps1 (`powershell-scripts`) | Windows | `scripts` | Parses the PowerShell scripts with Windows PowerShell 5.1 and PowerShell 7 (ASCII only), runs `install.ps1`, `setup.ps1 -Models none/-List/-Verify`, then `start.ps1` and stops it through `/api/app/shutdown`. |
 
@@ -45,6 +45,10 @@ To fix a failure: update the dependency (`npm update <pkg>` or `npm audit fix` i
 ### Advisory gate for Python and Rust
 
 `.github/scripts/lock_audit.py` asks the OSV database (`api.osv.dev`) about every package in `server/uv.lock` and `desktop/src-tauri/Cargo.lock` and judges the answer by the same rules. Its `ACCEPTED` list names single advisories by their id, with a reason and an expiry date, so a new advisory for the same package still fails. An advisory without a rating counts as moderate. Notices that a crate is unmaintained are only shown. If OSV does not answer, the gate fails; re-run the job.
+
+## engine-linux-arm64.yml – "Image engine for Linux on arm64"
+
+stable-diffusion.cpp has no official build for Linux on arm64. This workflow compiles the commit of the catalog's release, starts it on Debian 13 and renders and enlarges a picture with it through Studio's engine code. It runs for pull requests that change it, and by hand. With the id of a finished green run as input, it publishes the file of that run as a pre-release `engine-sd.cpp-<build>`, but only if the catalog names it with the same size and sha256. A pre-release is never "the latest release", so updates and `install.sh` do not see it.
 
 ## desktop.yml – "Desktop app"
 

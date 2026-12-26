@@ -6,8 +6,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ### Added
 - **Macs with an Intel processor:** chat, knowledge, dictation, voices and the workspace run there now, installed from source. Pictures and video need macOS 26. Everything runs on the processor: small chat models are usable, one picture takes minutes, a clip hours.
-- **Pictures and video on Windows 11 with an arm64 processor.** There is no build of the image engine for it, so Windows translates the x64 one. That is very slow. Windows 10 on arm64 and Linux on arm64 stay without pictures, and the app says why.
-- Both are tested only in GitHub Actions, with tiny models: chat, one small picture and enlarging it. Video has not run there yet. The ready-made apps are still for Macs with Apple silicon and x64 PCs.
+- **Pictures and video on Windows 11 with an arm64 processor.** There is no build of the image engine for it, so Windows translates the x64 one. That is very slow. Windows 10 on arm64 stays without pictures, and the app says why.
+- **Pictures and video on Linux with an arm64 processor.** The image engine has no official build for it, so Studio builds it in GitHub Actions from the unchanged source and downloads it from its own GitHub page. It needs Ubuntu 24.04, Debian 13 or newer.
+- All three are tested only in GitHub Actions, with tiny models: chat, one small picture and enlarging it. Video has not run there yet. The ready-made apps are still for Macs with Apple silicon and x64 PCs.
 
 ### Fixed
 - **Mac app from source:** `./mac-app/build.sh` stopped with an error with the newer Swift compiler on macOS 26.

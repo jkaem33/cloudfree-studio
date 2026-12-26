@@ -89,7 +89,7 @@ Or go step by step:
 | | Mac | Windows | Linux |
 |---|---|---|---|
 | System | macOS 15 or later | Windows 10 22H2 or Windows 11, 64-bit | for images: Ubuntu 24.04, Debian 13, Fedora 40 or newer |
-| Processor | Apple silicon; Intel (slow, images need macOS 26) | x64; arm64 (slow, images need Windows 11) | x64; arm64 without images |
+| Processor | Apple silicon; Intel (slow, images need macOS 26) | x64; arm64 (slow, images need Windows 11) | x64; arm64 (slow) |
 | Memory | 32 GB for the full set; 8–24 GB with smaller models | 8 GB for a small chat model, better 16 GB or more | as Windows |
 | Graphics card | built in; not used on an Intel Mac | NVIDIA, AMD or Intel makes it fast; it also works without | the same, plus the Vulkan loader (`libvulkan1` / `vulkan-loader`) |
 | Free disk space | about 60 GB for the full set, a few GB for a small one | about 20 GB with images, a few GB without | as Windows |
@@ -98,7 +98,7 @@ Or go step by step:
 - **macOS 14:** setup accepts it, but one Python package (OpenCV) has no ready-made file for macOS 14, so your Mac would have to compile it. We have not tried that.
 - **Macs with an Intel processor and arm64 PCs** do everything on the processor: small chat models are usable, one picture takes minutes, a clip hours. They are tested only in GitHub Actions, with tiny models.
 - 32-bit Windows is not supported ([why](HARDWARE.md#features-per-system)).
-- Images, video and guided pictures do not run on Linux with arm64. On a PC, video and guided pictures, dictation, chat titles and image descriptions are not yet tested on real hardware. The full list is in [HARDWARE.md](HARDWARE.md#features-per-system).
+- On a PC, video and guided pictures, dictation, chat titles and image descriptions are not yet tested on real hardware. The full list is in [HARDWARE.md](HARDWARE.md#features-per-system).
 
 ## 2. Install the tools
 
@@ -415,7 +415,7 @@ To remove only a model, use **Move to Trash** on the Models page. On Windows, it
 | "Not enough free space: … needed, … free" | free space on the drive of `STUDIO_HOME`, or choose a smaller set |
 | "A server already answers on port 8790" | another Studio is still running: quit it there |
 | image engine red in the sidebar | `./setup.sh --verify` / `.\setup.ps1 -Verify` shows what is missing |
-| Linux: stable-diffusion.cpp says glibc is too old | the official builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer |
+| Linux: stable-diffusion.cpp says glibc is too old | the builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer |
 | Linux: images or chat run on the processor despite a graphics card | click the model display above the chat: it names the cause (see [HARDWARE.md](HARDWARE.md#which-engine-build-studio-picks)). Install the GPU driver and, for the Vulkan builds, the Vulkan loader (`libvulkan1`). Then delete the engine on the Models page and download it again |
 | Windows: "DLL not found" from an engine | update the graphics driver; for NVIDIA CUDA builds, Studio installs the CUDA runtime next to the engine itself |
 | memory display "elevated", the computer gets slow | close other large apps; unload the chat model from the model pill |

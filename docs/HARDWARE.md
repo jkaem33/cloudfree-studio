@@ -11,14 +11,14 @@ This page says which features run on which computer, which engine build Studio p
 | | Mac, Apple silicon | Windows 10/11 x64 | Linux x64 | Windows on arm64 | Linux on arm64 | Mac, Intel processor |
 |---|---|---|---|---|---|---|
 | Chat | MLX (or llama.cpp with GGUF) | llama.cpp (GGUF) | llama.cpp (GGUF) | llama.cpp, processor only | llama.cpp, processor only | llama.cpp, processor only |
-| Images (from a prompt or photo, variants, edit, retouch) | Draw Things engine; Qwen Image 2.1 Turbo by default | stable-diffusion.cpp | stable-diffusion.cpp | Windows 11: stable-diffusion.cpp (x64 build, translated by Windows) | – (no stable-diffusion.cpp build) | macOS 26: stable-diffusion.cpp, processor only |
-| Upscaling | Real-ESRGAN ×2, ×4 | Real-ESRGAN ×4 (×2 = ×4, then scaled down) | as Windows | Windows 11: as Windows x64 | – | macOS 26: as Windows |
+| Images (from a prompt or photo, variants, edit, retouch) | Draw Things engine; Qwen Image 2.1 Turbo by default | stable-diffusion.cpp | stable-diffusion.cpp | Windows 11: stable-diffusion.cpp (x64 build, translated by Windows) | stable-diffusion.cpp (Studio's own build), processor only | macOS 26: stable-diffusion.cpp, processor only |
+| Upscaling | Real-ESRGAN ×2, ×4 | Real-ESRGAN ×4 (×2 = ×4, then scaled down) | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
 | Knowledge from your folders | llama.cpp embeddings (Metal) | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings |
 | Dictation (Whisper) | yes (MLX) | yes, processor | as Windows | yes, processor | yes, processor | yes, processor |
 | Helper model (chat titles, prompt helper; image descriptions while idle) | yes (MLX) | with Qwen3.5 4B or 2B (GGUF), processor; descriptions need the 4B | as Windows | as Windows x64 | as Windows x64 | as Windows |
-| Video from text or a picture (Workspace) | Wan 2.1, Wan 2.2 | Wan 2.1, Wan 2.2 | as Windows | Windows 11: as Windows x64 | – | macOS 26: as Windows |
-| Image comparison and LoRA styles (Workspace) | yes; styles for Qwen Image 2.1 (`.ckpt`) | yes; styles for the image model in use (`.safetensors`) | as Windows | Windows 11: as Windows x64 | – | macOS 26: as Windows |
-| Guided pictures and clips | ControlNet (6 kinds), FLUX.2 Klein, Wan 2.2 | ControlNet Canny, Depth and OpenPose, FLUX.2 klein, Qwen Image 2.1; clips frame by frame, up to 240 frames | as Windows | Windows 11: as Windows x64 | – | macOS 26: as Windows |
+| Video from text or a picture (Workspace) | Wan 2.1, Wan 2.2 | Wan 2.1, Wan 2.2 | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Image comparison and LoRA styles (Workspace) | yes; styles for Qwen Image 2.1 (`.ckpt`) | yes; styles for the image model in use (`.safetensors`) | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Guided pictures and clips | ControlNet (6 kinds), FLUX.2 Klein, Wan 2.2 | ControlNet Canny, Depth and OpenPose, FLUX.2 klein, Qwen Image 2.1; clips frame by frame, up to 240 frames | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
 | Restoring detail with SeedVR2, MiniMax H3 | yes | – | – | – | – | – |
 | Text recognition (OCR) and cutting out a subject | yes (Apple Vision) | with models from Models, on the processor | as Windows | as Windows x64 | as Windows x64 | yes (Apple Vision) |
 | Lip sync (Wav2Lip, processor) | yes | with YuNet to find the faces | as Windows | as Windows x64 | as Windows x64 | yes |
@@ -29,11 +29,11 @@ This page says which features run on which computer, which engine build Studio p
 | Setup | `./setup.sh` | `.\setup.ps1` | `./setup.sh` | `.\setup.ps1` | `./setup.sh` | `./setup.sh` |
 | Tested on real hardware | yes (M5, 32 GB) | no | no | no | no | no |
 
-**arm64 and Intel Macs:** everything runs on the processor, so expect small chat models and minutes per picture, and hours for a clip. GitHub Actions installs Studio on such computers, chats and (except on Linux with arm64) renders and enlarges a small picture with tiny models. Video and guided pictures have not run there, and nobody has measured the speed.
+**arm64 and Intel Macs:** everything runs on the processor, so expect small chat models and minutes per picture, and hours for a clip. GitHub Actions installs Studio on such computers, chats, and renders and enlarges a small picture with tiny models. Video and guided pictures have not run there, and nobody has measured the speed.
 
 - **Windows on arm64:** stable-diffusion.cpp has no build for it. Studio uses the x64 build, which Windows 11 translates. Windows 10 on arm64 cannot do that.
 - **Mac with an Intel processor:** the official stable-diffusion.cpp build needs macOS 26. With macOS 15 you get everything else. The last official llama.cpp build for these Macs is b13171, a little older than the one for other computers; newer chat models may need a newer one.
-- **Linux on arm64:** there is no official stable-diffusion.cpp build, so no pictures and no video.
+- **Linux on arm64:** stable-diffusion.cpp has no official build for it. Studio builds it itself in GitHub Actions, from the unchanged source of the same release ([workflow](../.github/workflows/engine-linux-arm64.yml)). Like the x64 build it needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Raspberry Pi OS based on Debian 13).
 
 **32-bit Windows is not supported:** none of the engines has a build for it, and a 32-bit program can use at most 4 GB of memory, too little for the models.
 
@@ -45,7 +45,7 @@ This page says which features run on which computer, which engine build Studio p
 
 ## Which engine build Studio picks
 
-`setup.ps1`, `setup.sh` and the app's model manager use the same code for this (`hardware.llama_build` and `catalog.sdcpp_build` in `server/src/studio_server/`), so they always agree. All builds are the official release builds of the upstream projects, pinned to one release and checked by sha256 (see the model catalog `server/src/studio_server/catalog.json`).
+`setup.ps1`, `setup.sh` and the app's model manager use the same code for this (`hardware.llama_build` and `catalog.sdcpp_build` in `server/src/studio_server/`), so they always agree. All builds are the official release builds of the upstream projects (one exception: stable-diffusion.cpp for Linux on arm64), pinned to one release and checked by sha256 (see the model catalog `server/src/studio_server/catalog.json`).
 
 **Chat and knowledge: llama.cpp** (release b13368; on a Mac with an Intel processor b13171, the last one with a build for it)
 
@@ -68,7 +68,7 @@ On a Mac with Apple silicon it is the macOS arm64 build (Metal); there it runs t
 | NVIDIA with an older driver | Vulkan | Vulkan |
 | AMD or Intel | Vulkan | Vulkan (needs the Vulkan loader) |
 | none | CPU (slow) | CPU (slow) |
-| arm64 | the x64 CPU build, translated by Windows 11 (very slow) | – |
+| arm64 | the x64 CPU build, translated by Windows 11 (very slow) | CPU, built by Studio (slow) |
 
 On a Mac with an Intel processor and macOS 26 it is the official macOS build, which contains both processor types. Studio keeps it on the processor.
 
@@ -149,7 +149,7 @@ The guide values per model and preset are in the catalog (`sdcpp.presets.*.guide
 | Server and interface on every system | automatic tests with stand-ins for the engines | locally and in GitHub Actions |
 | llama.cpp chat | the real `llama-server` with a small model, processor only | GitHub Actions (Linux and Windows, x64 and arm64; Macs with an Intel processor) |
 | llama.cpp knowledge | the real `llama-server --embedding` | GitHub Actions (Linux) |
-| stable-diffusion.cpp | the real `sd-cli` renders and enlarges a small image, processor only | GitHub Actions (Linux x64, Windows x64 and arm64, Mac with an Intel processor and macOS 26) |
+| stable-diffusion.cpp | the real `sd-cli` renders and enlarges a small image, processor only | GitHub Actions (Linux and Windows, x64 and arm64; Mac with an Intel processor and macOS 26) |
 | Packaged server | starts from the finished package and answers | GitHub Actions (Mac, Windows, Linux) |
 | Desktop app | installers are built, unit tests run; on Linux it also starts against a stand-in | GitHub Actions |
 
