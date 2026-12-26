@@ -555,6 +555,7 @@ If the image engine is `SdCppEngine`, the same routes work with `sdcpp_session.p
 ### Sound (`audio_tools.py`, `audio_worker.py`, `singer.py`, `song_worker.py`)
 
 - `POST /api/workspace/audio/{tts,transcribe,speakers}` run a pinned sherpa-onnx worker. Input is mono PCM WAV at 16 kHz, up to 100 MB or 30 minutes. Whisper reads windows of at most 27 seconds that end in a pause. Speaker turns are numbers, not names.
+- `phonemes.py` turns a text into phonemes for a Piper voice, with eSpeak NG (`espeakng-loader`) and the `espeak-ng-data` of the voice; sherpa-onnx gets only the phonemes. Marks at the end of a clause and phonemes a voice does not know are handled as in piper-phonemize, so a voice gets what it was trained with.
 - The last two Piper voices stay unpacked in the work folder while the server runs, so a second text starts at once. Before each use every file is compared with the digests kept in memory; a changed one is unpacked again from the checked archive. A stopped job leaves nothing behind.
 - `POST /api/workspace/audio/music` separates 1 to 300 seconds of stereo sound at 44.1 kHz into vocals and accompaniment with Spleeter.
 - `POST /api/workspace/audio/sing` takes notes (MIDI 24–96, 0 for a rest), syllables, tempo and approval. German and English use a Piper voice whose pitch is changed; Japanese uses DiffSinger. Optional lengths are in ticks, 96 per quarter note: 12–384 for Piper, 24–384 for DiffSinger, 24,576 in all.

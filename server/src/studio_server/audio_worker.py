@@ -176,6 +176,27 @@ def unpack(archive, folder):
             tar.extractall(folder, members=members, filter="data")
 
 
+class Voice:
+    """A Piper voice. sherpa-onnx 2 takes phonemes and no longer makes them from the text itself."""
+
+    def __init__(self, s, root, model):
+        vits = s.OfflineTtsVitsModelConfig(model=str(model), tokens=str(root / "tokens.txt"))
+        config = s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(vits=vits, num_threads=2))
+        if not config.validate():
+            raise ValueError("Voice configuration")
+        self.sherpa, self.root = s, root
+        self.tts = s.OfflineTts(config)
+        self.sample_rate = self.tts.sample_rate
+
+    def generate(self, text, speed):
+        from studio_server.phonemes import phonemize
+        config = self.sherpa.GenerationConfig()
+        config.speed = speed
+        config.phoneme_codepoints = [[ord(char) for char in sentence]
+                                     for sentence in phonemize(text, self.tts.lang, self.root)]
+        return self.tts.generate("", config)
+
+
 def synthesize(s, archive, payload, work=None):
     """`work`: folder of this job for the unpacked voice; the server removes it if this process is stopped.
 
@@ -195,13 +216,7 @@ def synthesize(s, archive, payload, work=None):
         if not ready:
             unpack(archive, folder)
         model, = folder.rglob("*.onnx")
-        root = model.parent
-        vits = s.OfflineTtsVitsModelConfig(model=str(model), tokens=str(root / "tokens.txt"),
-                                            data_dir=str(root / "espeak-ng-data"))
-        config = s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(vits=vits, num_threads=2))
-        if not config.validate():
-            raise ValueError("Voice configuration")
-        voice = s.OfflineTts(config)
+        voice = Voice(s, model.parent, model)
         if "notes" in payload:
             return perform_score(voice, payload)
         output = voice.generate(payload["text"], speed=payload["speed"])

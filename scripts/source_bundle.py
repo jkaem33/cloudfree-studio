@@ -5,8 +5,8 @@
 
 The packages are passed on under the GPL (scripts/licenses/PACKAGE.md), so their source code is published next to them.
 The archive holds this repository at the current commit, the wheels' own source archives and every archive in
-sources.json: the libraries inside the PyAV, pillow-heif, sherpa-onnx, OpenCV and SciPy wheels, as named by the build
-scripts of those wheels. Every download is checked against its SHA-256. When uv.lock has another version of one of these
+sources.json: the libraries inside the PyAV, pillow-heif, sherpa-onnx, espeakng-loader, OpenCV and SciPy wheels, as named
+by the build scripts of those wheels. Every download is checked against its SHA-256. When uv.lock has another version of one of these
 wheels, the script stops: sources.json then has to be compared with the build scripts of the new version.
 "copy" in sources.json names the place of a file inside an archive that an earlier release published. It is used when the
 original is gone.
@@ -65,7 +65,11 @@ def archives(sources: dict, lock: dict) -> list[dict]:
         package = packages.get(name)
         if not package or package["version"] != version:
             raise ValueError(f"{name}: sources.json is for {version}, uv.lock has {package and package['version']}")
-        sdist = package["sdist"]
+        sdist = package.get("sdist")
+        if not sdist:  # espeakng-loader publishes only wheels: its source code is one of the archives
+            if not any(a["inside"] == a["name"] == name for a in sources["archives"]):
+                raise ValueError(f"{name}: no source code")
+            continue
         found.append({"inside": name, "name": f"{name} {version}", "license": "see the archive", "url": sdist["url"],
                       "sha256": sdist["hash"].removeprefix("sha256:")})
     found += sources["archives"]

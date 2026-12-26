@@ -314,7 +314,10 @@ def test_the_worker_reads_a_voice_that_is_already_unpacked(tmp_path, monkeypatch
         OfflineTtsVitsModelConfig=lambda **o: paths.append(Path(o["model"])),
         OfflineTtsModelConfig=lambda **_: None,
         OfflineTtsConfig=lambda **_: SimpleNamespace(validate=lambda: True),
-        OfflineTts=lambda _: SimpleNamespace(generate=lambda *_, **__: SimpleNamespace(sample_rate=RATE, samples=np.zeros(9))))
+        GenerationConfig=SimpleNamespace,
+        OfflineTts=lambda _: SimpleNamespace(sample_rate=RATE, lang="de", generate=lambda _, config: SimpleNamespace(
+            sample_rate=RATE, samples=np.zeros(len(config.phoneme_codepoints[0])))))
+    monkeypatch.setattr("studio_server.phonemes.phonemize", lambda text, language, root: [text])
     job = tmp_path/"job"
     job.mkdir()
     text = {"text": "a", "speed": 1}

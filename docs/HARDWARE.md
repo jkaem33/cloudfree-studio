@@ -2,7 +2,7 @@
 
 This page says which features run on which computer, which engine build Studio picks for which graphics card, how much memory the models need, and what has been tested.
 
-**In short:** a Mac with Apple silicon gets every feature. Windows and Linux PCs get chat, images, short videos, guided pictures, upscaling, knowledge, dictation, image descriptions and the voice tools. The PC side has **not been tested on a real PC yet**, only in GitHub Actions without a graphics card.
+**In short:** a Mac with Apple silicon gets every feature. Windows and Linux PCs get chat, images, short videos, guided pictures, upscaling, knowledge, dictation, image descriptions and the voice tools. The PC side has **not been tested on a real PC yet**, only in GitHub Actions without a graphics card. Video and guided pictures on a PC were tested only with a stand-in for the engine, not yet with the real models ([details](#memory-for-video-guided-pictures-and-music)).
 
 ## Features per system
 
