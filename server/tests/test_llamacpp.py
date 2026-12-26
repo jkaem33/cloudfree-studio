@@ -27,6 +27,7 @@ from studio_server.llm_llamacpp import (
     MEDIA_MARKER,
     PID_FILE,
     LlamaCppBackend,
+    _sse_events,
     _template_message,
     find_gguf,
     find_llama_server,
@@ -371,6 +372,29 @@ async def test_unload_stops_process_and_pid_file(setup, tmp_path):
         assert backend.alive() and backend.proc.pid != pid
     finally:
         svc.shutdown()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("odd", ["\x85", "\u2028", "\u2029", "\x0b", "\r", "\n"])
+async def test_unusual_line_separators_stay_in_the_answer(setup, tmp_path, odd):
+    """They are text. Taken for the end of a line, they cut the event and its text was lost."""
+    make, _, _ = setup
+    script = [f"Hm{odd}m", "</think>", "Grüße ", f"a{odd}b", " 🙂"]
+    svc = LLMService(make(server_bin=install_fake(tmp_path / "odd", script=script)), idle_minutes=0)
+    try:
+        await svc.ensure_loaded()
+        events = await collect(svc, MESSAGES)
+    finally:
+        svc.shutdown()
+    assert "".join(t for k, t in events if k == "thinking") == f"Hm{odd}m"
+    assert "".join(t for k, t in events if k == "token") == f"Grüße a{odd}b 🙂"
+
+
+def test_sse_events_in_any_split():
+    body = 'data: {"content": "ü\u2028🙂"}\r\n\r\n: ping\n\ndata: {"content": "x\x85"}\n\nerror: {"message": "y\u2029"}'.encode()
+    expected = [{"content": "ü\u2028🙂"}, {"content": "x\x85"}, {"error": {"message": "y\u2029"}}]
+    for size in range(1, len(body) + 1):
+        assert list(_sse_events(body[i:i + size] for i in range(0, len(body), size))) == expected, size
 
 
 @pytest.mark.anyio

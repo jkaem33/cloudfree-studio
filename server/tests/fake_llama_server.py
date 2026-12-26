@@ -311,7 +311,8 @@ class Handler(BaseHTTPRequestHandler):
                 event = {"content": text, "stop": False, "tokens_predicted": i, "tokens_evaluated": n_prompt}
                 if i > int(CONFIG.get("lost_ids") or 0):
                     event["tokens"] = [100 + i]  # the real server sends them in a stream in any case
-                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                # like the real server: characters outside ASCII are not escaped
+                self.wfile.write(f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode())
                 self.wfile.flush()
             final = {
                 "content": "", "stop": True, "stop_type": stop_type, "tokens_predicted": len(script),
