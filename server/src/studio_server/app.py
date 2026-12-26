@@ -1495,7 +1495,7 @@ class Studio:
         detail = None
         if not available:
             if reason == "platform":
-                detail = msg("features.images_platform")
+                detail = caps.get("detail") or msg("features.images_platform")
             elif reason == "not_approved":
                 detail = msg("enterprise.unlisted")
             else:

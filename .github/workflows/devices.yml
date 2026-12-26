@@ -1,0 +1,118 @@
+name: Devices
+
+# Computers the jobs of ci.yml do not have: Macs with an Intel processor, Windows and Linux on arm64.
+# Each one installs Studio's runtime with the setup script, starts the real server, installs the engines of
+# the catalog for this computer the way the app does (download, sha256, unpack) and answers a chat and
+# renders a picture with tiny pinned models. ci.yml calls this file (so tags and releases run it, too).
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [claude/project-thread-3kydb5]
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Mac with an Intel processor (macOS 26)
+            runner: macos-26-intel
+            os: macos
+            llama: llama.cpp-macos-x64-cpu
+            image: sd.cpp-macos-x64-cpu
+          - name: Mac with an Intel processor (macOS 15)
+            runner: macos-15-intel
+            os: macos
+            llama: llama.cpp-macos-x64-cpu
+          - name: Windows on arm64
+            runner: windows-11-arm
+            os: windows
+            llama: llama.cpp-windows-arm64-cpu
+            image: sd.cpp-windows-x64-cpu
+          - name: Linux on arm64
+            runner: ubuntu-24.04-arm
+            os: linux
+            llama: llama.cpp-linux-arm64-cpu
+    env:
+      PYTHONUTF8: "1"
+      # The same tiny models as in ci.yml: Qwen3-0.6B Q2_K (Apache-2.0) and SDXS-512 (CreativeML Open RAIL++-M)
+      GGUF_URL: https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q2_K.gguf
+      GGUF_SHA256: 26d035ea15c4a2853e8d20ffc56a76f6164e17dbb6c9e532c5766700c404519d
+      SDXS_URL: https://huggingface.co/akleine/sdxs-512/resolve/17ef024d73ebee1db9b0643f9c90454dae6c5772/sdxs.safetensors
+      SDXS_SHA256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
+    defaults:
+      run:
+        shell: bash
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: setup.sh, runtime only (Mac, Linux)
+        if: matrix.os != 'windows'
+        working-directory: .
+        run: STUDIO_HOME="$RUNNER_TEMP/setup-home" ./setup.sh --models none && STUDIO_HOME="$RUNNER_TEMP/setup-home" ./setup.sh --list
+      - name: setup.ps1, runtime only (Windows)
+        if: matrix.os == 'windows'
+        working-directory: .
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:STUDIO_HOME = "$env:RUNNER_TEMP\setup-home"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Models none
+          if ($LASTEXITCODE -ne 0) { throw "setup.ps1 -Models none exited with $LASTEXITCODE" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -List
+          if ($LASTEXITCODE -ne 0) { throw '-List failed' }
+      - name: No MLX, and what this computer is
+        run: |
+          uv run python -c "import importlib.util as u, sys; found = [m for m in ('mlx', 'mlx_lm', 'mlx_vlm', 'mlx_whisper') if u.find_spec(m)]; sys.exit(f'MLX installed: {found}' if found else 0)"
+          uv run python -c "import platform, sys; from studio_server import catalog, hardware as h; hw = h.detect(); print(sys.version, platform.machine()); print(hw); print(catalog.platform_key(hw), h.system_version(), h.llama_build(hw), catalog.sdcpp_build(hw))"
+      - name: Real server start, features and shutdown (tests/ci_smoke.py)
+        run: uv run python tests/ci_smoke.py --port 8899 --home "$RUNNER_TEMP/smoke-home" --expect-os ${{ matrix.os }}
+      - name: Download and verify the test models
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/models"; cd "$RUNNER_TEMP/models"
+          curl -fsSL --retry 3 -o qwen.gguf "$GGUF_URL"
+          curl -fsSL --retry 3 -o sdxs.safetensors "$SDXS_URL"
+          printf '%s  %s\n' "$GGUF_SHA256" qwen.gguf "$SDXS_SHA256" sdxs.safetensors | shasum -a 256 -c -
+      - name: Chat with the llama.cpp of the catalog
+        run: |
+          set -euo pipefail
+          export STUDIO_HOME="$RUNNER_TEMP/studio-home"
+          uv run python -m studio_server.model_setup --models ${{ matrix.llama }}
+          uv run python -m studio_server.model_setup --models ${{ matrix.llama }} --verify
+          export STUDIO_TEST_LLAMA_SERVER="$(uv run python -c "import os; from pathlib import Path; from studio_server.llm_llamacpp import find_llama_server as f; print(f(Path(os.environ['STUDIO_HOME']) / 'engine'))" | tr -d '\r')"
+          export STUDIO_TEST_GGUF="$RUNNER_TEMP/models/qwen.gguf"
+          uv run pytest -q -rs -s tests/test_llamacpp_real.py
+      - name: Pictures with the stable-diffusion.cpp of the catalog
+        if: matrix.image && !cancelled()
+        run: |
+          set -euo pipefail
+          export STUDIO_HOME="$RUNNER_TEMP/studio-home"
+          uv run python -m studio_server.model_setup --models ${{ matrix.image }},realesrgan-sdcpp
+          uv run python -m studio_server.model_setup --models ${{ matrix.image }},realesrgan-sdcpp --verify
+          export STUDIO_TEST_SD_BIN="$(uv run python -c "import os; from pathlib import Path; from studio_server.image_sdcpp import find_sd_binary as f; print(f(Path(os.environ['STUDIO_HOME']) / 'engine'))" | tr -d '\r')"
+          export STUDIO_TEST_SD_MODEL="$RUNNER_TEMP/models/sdxs.safetensors"
+          export STUDIO_TEST_SD_UPSCALER="$STUDIO_HOME/models/sdcpp/upscale/RealESRGAN_x4plus.safetensors"
+          "$STUDIO_TEST_SD_BIN" --list-devices || true
+          uv run pytest -q -rs --durations=5 tests/test_sdcpp_real.py
+      - name: Tests of the parts that depend on the computer
+        if: ${{ !cancelled() }}
+        run: uv run pytest -q -rs tests/test_platform_support.py tests/test_platform_server.py tests/test_catalog_platforms.py tests/test_sdcpp.py tests/test_sdcpp_creative.py tests/test_sdcpp_models.py tests/test_onnx_vision.py tests/test_small_models_pc.py tests/test_embedding_llamacpp.py tests/test_llamacpp.py tests/test_media_studio.py
+      - name: Mac app (swiftc)
+        if: matrix.os == 'macos' && !cancelled()
+        working-directory: .
+        run: ./mac-app/build.sh

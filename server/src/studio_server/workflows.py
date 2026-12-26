@@ -48,8 +48,10 @@ class Step(BaseModel):
 
 
 def vision(data, action, manager=None, cancel=None):
-    """What is in a picture: Apple's Vision on a Mac, models from the catalog elsewhere (`manager` finds them)."""
-    if not platform_support.IS_MACOS:
+    """What is in a picture: Apple's Vision on a Mac, models from the catalog elsewhere (`manager` finds them).
+
+    Vision has no depth map: on a Mac with an Intel processor it comes from the catalog, too."""
+    if not platform_support.IS_MACOS or action == "depth":
         return elsewhere(data, action, manager, cancel)
     try:
         binary = Path(__file__).with_name("studio-vision")

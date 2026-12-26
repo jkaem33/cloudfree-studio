@@ -9,6 +9,8 @@ Everything else must not change: chat, images, helper and dictation stay as in 1
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from studio_server import catalog as catalog_mod
@@ -16,7 +18,7 @@ from studio_server import hardware
 from studio_server.catalog import CatalogError, engine_for, parse, recommend, sdcpp_build, select
 
 GiB = 1024**3
-SDCPP_PLATFORMS = {"windows-x64", "linux-x64"}
+SDCPP_PLATFORMS = {"windows-x64", "linux-x64", "windows-arm64", "macos-x64"}
 
 # recommend(cat, mac(gb), preset, extras).ids at commit 3d193d3, knowledge on llama.cpp since 2.1.0
 FROZEN_MAC = {
@@ -114,7 +116,7 @@ def test_every_cuda_build_brings_its_runtime(cat):
 def test_sdcpp_entries_are_complete(cat):
     engines = [e for e in cat.entries if e.backend == "sdcpp" and e.is_engine]
     assert {e.id for e in engines} == {"sd.cpp-windows-x64-cpu", "sd.cpp-windows-x64-vulkan", "sd.cpp-windows-x64-cuda12",
-                                       "sd.cpp-linux-x64-cpu", "sd.cpp-linux-x64-vulkan"}
+                                       "sd.cpp-linux-x64-cpu", "sd.cpp-linux-x64-vulkan", "sd.cpp-macos-x64-cpu"}
     for e in engines:
         assert e.provides == "engine:sdcpp" and e.root == "engine" and e.path.startswith("sd.cpp/master-")
         assert e.engine["kind"] == "sdcpp" and e.engine["build"] == e.path.split("/", 1)[1]
@@ -228,11 +230,40 @@ def test_sdcpp_build_per_hardware(cat, hw, variant, engine_id):
     assert engine_for(cat, "engine:sdcpp", hw).id == engine_id
 
 
-@pytest.mark.parametrize("hw", [pc("linux", arch="arm64"), pc("windows", arch="arm64")])
-def test_no_sdcpp_on_arm64(cat, hw):
+def system(os_name: str, arch: str, version: str, ram_gb: int = 32, vram_gb: float = 0) -> hardware.Hardware:
+    return replace(pc(os_name, ram_gb, vram_gb, vendor="amd", arch=arch), os_version=version)
+
+
+@pytest.mark.parametrize("hw", [pc("linux", arch="arm64"), system("windows", "arm64", "10 (19045)"),
+                                system("macos", "x64", "15.7.2"), system("macos", "x64", "")])
+def test_no_sdcpp_without_a_build_or_on_an_old_system(cat, hw):
     assert sdcpp_build(hw)["variant"] is None
     assert engine_for(cat, "engine:sdcpp", hw) is None
     assert recommend(cat, hw).image is None
+    assert catalog_mod.entry_fit(cat.get("z-image-turbo-sdcpp"), hw)["fit"] == "unsupported"
+    assert select(cat, hw, "z-image-turbo-sdcpp").unsupported == ["z-image-turbo-sdcpp"]
+
+
+@pytest.mark.parametrize("hw,engine_id", [(system("windows", "arm64", "11 (26200)"), "sd.cpp-windows-x64-cpu"),
+                                          (system("macos", "x64", "26.7.3"), "sd.cpp-macos-x64-cpu"),
+                                          (system("macos", "x64", "26.7.3", vram_gb=8), "sd.cpp-macos-x64-cpu")])
+def test_images_on_windows_arm64_and_intel_macs_run_on_the_processor(cat, hw, engine_id):
+    assert sdcpp_build(hw)["variant"] == "cpu" and engine_for(cat, "engine:sdcpp", hw).id == engine_id
+    assert catalog_mod.entry_fit(cat.get("z-image-turbo-sdcpp"), hw) == {
+        "fit": "cpu", "reason": "cpu_only", "needed_bytes": hardware.needed_bytes(cat.get("z-image-turbo-sdcpp").runtime_bytes)}
+    assert recommend(cat, hw).image is None  # minutes per image: the person's choice, as on any PC without a card
+    assert select(cat, hw, "z-image-turbo-sdcpp").ids == [engine_id, "z-image-turbo-sdcpp"]
+
+
+def test_an_intel_mac_gets_chat_knowledge_and_dictation_without_mlx(cat):
+    hw = system("macos", "x64", "14.8", ram_gb=16, vram_gb=8)
+    assert hardware.recommended_backend(hw) == "llamacpp" and hardware.memory_budget(hw).kind == "cpu"
+    assert recommend(cat, hw).ids == ["llama.cpp-macos-x64-cpu", "qwen3.5-2b-gguf", "whisper-small-onnx",
+                                      "qwen3-embedding-0.6b-gguf"]
+    here = [e for e in cat.entries if e.offered("macos-x64")]
+    assert not [e.id for e in here if e.format in ("mlx", "drawthings")]
+    # Apple's Vision does the rest of the picture tools, but has no depth map
+    assert [e.id for e in here if e.backend == "vision"] == ["depth-anything-v2-small"]
 
 
 def test_llama_engine_choice_unchanged(cat):

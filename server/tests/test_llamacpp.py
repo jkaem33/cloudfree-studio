@@ -839,6 +839,22 @@ def test_probe_linux_nvidia(monkeypatch):
     assert hardware.llama_build(hw)["variant"] == "vulkan"
 
 
+def test_probe_intel_mac_computes_on_the_processor(monkeypatch):
+    """Its graphics card is known, but no model is planned for it: llama.cpp builds this Mac version without Metal."""
+    monkeypatch.setattr(hardware.shutil, "which", lambda name: None)
+    card = {"SPDisplaysDataType": [{"sppci_model": "AMD Radeon Pro 5500M", "spdisplays_vram": "8 GB",
+                                    "spdisplays_mtlgpufamilysupport": "spdisplays_metal3"}]}
+    run = fake_runner({"sw_vers": "26.7.3\n", "hw.optional.arm64": None, "hw.memsize": str(16 * hardware.GiB),
+                       "brand_string": "Intel(R) Core(TM) i9-9880H\n", "SPDisplaysDataType": json.dumps(card)})
+    hw = hardware.probe(run, system="Darwin", machine="x86_64")
+    assert (hw.os, hw.arch, hw.os_version, hw.apple_silicon) == ("macos", "x64", "26.7.3", False)
+    assert hw.best_vram == 8 * hardware.GiB and hardware.memory_budget(hw).kind == "cpu"
+    assert hardware.model_fit(int(2.7e9), hw)["fit"] == "cpu"
+    assert hardware.model_fit(int(2.7e9), hw, "mlx")["reason"] == "mlx_needs_apple_silicon"
+    assert hardware.llama_build(hw) == {"platform": "macos-x64", "variant": "cpu", "asset_suffix": "macos-x64.tar.gz"}
+    assert hardware.recommended_backend(hw) == "llamacpp"
+
+
 def test_probe_linux_cpu_only_and_windows(monkeypatch):
     monkeypatch.setattr(hardware, "_vulkan_present", lambda os_name: False)
     monkeypatch.setattr(hardware, "_linux_other_gpus", lambda: [])

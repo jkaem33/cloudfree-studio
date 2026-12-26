@@ -1,6 +1,6 @@
 """CI smoke test: start the real server, check `features` for this OS, stop it through the app route.
 
-Used by the server jobs of .github/workflows/ci.yml on Linux and Windows (and runnable on a Mac):
+Used by the server jobs of .github/workflows/ci.yml on Linux and Windows and by devices.yml (and runnable on a Mac):
 
     uv run python tests/ci_smoke.py --port 8899 --home <empty folder> [--expect-os linux]
 
@@ -56,13 +56,12 @@ def check_features(features: dict, os_name: str) -> list[str]:
     want(features.get("chat", {}).get("supported") is True, "chat must be supported")
     images = features.get("images") or {}
     knowledge = features.get("knowledge") or {}
-    if os_name == "macos":
-        # Apple silicon: the Mac stays as it was (Draw Things, MLX features)
-        if plat.get("apple_silicon"):
-            want(images.get("engine") == "drawthings", f"Mac image engine is {images.get('engine')!r}")
-            want(features.get("dictation", {}).get("supported") is True, "dictation must be supported on the Mac")
-    else:
-        want(plat.get("apple_silicon") is False, "apple_silicon must be false off the Mac")
+    if plat.get("apple_silicon"):
+        # The Mac stays as it was (Draw Things, MLX features)
+        want(os_name == "macos", f"apple_silicon must be false on {os_name}")
+        want(images.get("engine") == "drawthings", f"Mac image engine is {images.get('engine')!r}")
+        want(features.get("dictation", {}).get("supported") is True, "dictation must be supported on the Mac")
+    else:  # Windows, Linux and a Mac with an Intel processor
         for name in ("dictation", "helper", "describe"):
             f = features.get(name) or {}
             want(f.get("supported") is True and f.get("available") is False and f.get("reason") == "model_missing",

@@ -1,4 +1,4 @@
-# Cloudfree Studio - one-line install for Windows 10/11 (x64), Windows PowerShell 5.1 or PowerShell 7:
+# Cloudfree Studio - one-line install for Windows 10/11 (x64 and arm64), Windows PowerShell 5.1 or PowerShell 7:
 #
 #   irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1 | iex
 #
@@ -7,7 +7,7 @@
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1))) -Models minimal
 #
 # What it does, and nothing else:
-#   1. checks Windows x64;
+#   1. checks Windows (64-bit);
 #   2. installs uv (https://docs.astral.sh/uv/) for this user if it is missing - no admin rights;
 #   3. gets the latest release of Cloudfree Studio into STUDIO_HOME\website
 #      (git clone if git is there, else the release archive from GitHub);
@@ -47,8 +47,8 @@ function Stop-Install([string]$Message) {
     throw $Message
 }
 
-if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
-    Stop-Install 'Cloudfree Studio needs Windows on x64. See docs/HARDWARE.md.'
+if (-not [Environment]::Is64BitOperatingSystem) {
+    Stop-Install 'Cloudfree Studio needs 64-bit Windows. See docs/HARDWARE.md.'
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with the progress bar in 5.1

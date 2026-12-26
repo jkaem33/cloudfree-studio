@@ -758,7 +758,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "wav2lip-96",
@@ -796,7 +797,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "source": {
         "repo": "HinaseToki/toki-1.5",
@@ -951,7 +953,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "spleeter-2stems",
@@ -1594,7 +1597,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-thorsten",
@@ -1637,7 +1641,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-lessac",
@@ -1685,7 +1690,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-kerstin",
@@ -1729,7 +1735,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-siwis",
@@ -1773,7 +1780,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-paola",
@@ -1817,7 +1825,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-davefx",
@@ -1861,7 +1870,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-pim",
@@ -1905,7 +1915,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "piper-faber",
@@ -1949,7 +1960,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "speaker-turns",
@@ -1998,7 +2010,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "license": {
         "id": "whisper-tiny-onnx",
@@ -2498,7 +2511,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "description": {
         "en": "Dictation: speak instead of typing. Runs on the processor.",
@@ -2558,7 +2572,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "description": {
         "en": "Dictation with fewer mistakes, for a strong processor. Slower than Whisper Small.",
@@ -2724,7 +2739,8 @@
         "linux-x64",
         "linux-arm64",
         "windows-x64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "description": {
         "en": "Knowledge: searches your folders and documents by meaning. Runs on llama.cpp.",
@@ -2829,7 +2845,8 @@
         "linux-x64",
         "linux-arm64",
         "windows-x64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "description": {
         "en": "Very small chat model for computers with little memory. Quick, but simple answers.",
@@ -2885,7 +2902,8 @@
         "linux-x64",
         "linux-arm64",
         "windows-x64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "description": {
         "en": "Small chat model with image understanding, for 8 to 16 GB of memory.",
@@ -2941,7 +2959,8 @@
         "linux-x64",
         "linux-arm64",
         "windows-x64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "description": {
         "en": "Medium chat model with image understanding, for 16 to 24 GB of memory or a graphics card with 8 GB or more.",
@@ -2997,7 +3016,8 @@
         "linux-x64",
         "linux-arm64",
         "windows-x64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "description": {
         "en": "The large chat model for llama.cpp: 32 GB of memory or more, or a 24 GB graphics card plus memory.",
@@ -3048,6 +3068,54 @@
       "description": {
         "en": "Runs the knowledge search and GGUF chat models (llama-server). Chat on a Mac uses MLX by default.",
         "de": "Führt die Wissenssuche und GGUF-Chatmodelle aus (llama-server). Der Chat nutzt auf dem Mac standardmäßig MLX."
+      },
+      "roles": [
+        "engine"
+      ],
+      "requires": [],
+      "vision": false,
+      "required": false
+    },
+    {
+      "id": "llama.cpp-macos-x64-cpu",
+      "name": "llama.cpp",
+      "variant": "b13171, macOS, Intel, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "llamacpp",
+      "root": "engine",
+      "path": "llama.cpp/b13171",
+      "bundle": "optional",
+      "provides": "engine:llamacpp",
+      "engine": {
+        "kind": "llamacpp",
+        "build": "b13171",
+        "variant": "cpu",
+        "asset_suffix": "macos-x64.tar.gz"
+      },
+      "files": [
+        {
+          "path": "llama-b13171-bin-macos-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-macos-x64.tar.gz",
+          "size": 12864698,
+          "sha256": "bae9cd399cb4d676a85c736edbc7c0ef4e186a5be615efd0b8d17bdaaff04b86",
+          "unpack": "tar.gz"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://opensource.org/license/mit",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "macos-x64"
+      ],
+      "description": {
+        "en": "Runs GGUF models for chat and knowledge search (llama-server). The last official build for Macs with an Intel processor.",
+        "de": "Führt GGUF-Modelle für Chat und Wissenssuche aus (llama-server). Der letzte offizielle Build für Macs mit Intel-Prozessor."
       },
       "roles": [
         "engine"
@@ -3600,11 +3668,12 @@
       "min_ram_gb": 0,
       "recommended_ram_gb": 0,
       "platforms": [
-        "windows-x64"
+        "windows-x64",
+        "windows-arm64"
       ],
       "description": {
-        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used.",
-        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt."
+        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used. On Windows 11 with an ARM processor, Windows translates this build.",
+        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt. Unter Windows 11 mit ARM-Prozessor übersetzt Windows diesen Build."
       },
       "roles": [
         "engine"
@@ -3764,6 +3833,54 @@
       "required": false
     },
     {
+      "id": "sd.cpp-macos-x64-cpu",
+      "name": "stable-diffusion.cpp",
+      "variant": "master-1257-9496c7b, macOS 26, Intel, CPU",
+      "role": "engine",
+      "format": "binary",
+      "backend": "sdcpp",
+      "root": "engine",
+      "path": "sd.cpp/master-1257-9496c7b",
+      "bundle": "optional",
+      "provides": "engine:sdcpp",
+      "engine": {
+        "kind": "sdcpp",
+        "build": "master-1257-9496c7b",
+        "variant": "cpu",
+        "asset_suffix": "bin-Darwin-macOS-26.7.3-arm64.zip"
+      },
+      "requires": [],
+      "files": [
+        {
+          "path": "sd-master-9496c7b-bin-Darwin-macOS-26.7.3-arm64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-Darwin-macOS-26.7.3-arm64.zip",
+          "size": 48689355,
+          "sha256": "be02749c19bd19c6d04940f693a2ec16ce8afc6f842fc307d7c598764fd256fc",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "macos-x64"
+      ],
+      "description": {
+        "en": "Runs image models on a Mac with an Intel processor (stable-diffusion.cpp, sd-cli). Needs macOS 26. Slow, because it uses only the processor.",
+        "de": "Führt Bildmodelle auf einem Mac mit Intel-Prozessor aus (stable-diffusion.cpp, sd-cli). Braucht macOS 26. Langsam, weil nur der Prozessor rechnet."
+      },
+      "roles": [
+        "engine"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
       "id": "sd.cpp-linux-x64-vulkan",
       "name": "stable-diffusion.cpp",
       "variant": "master-1257-9496c7b, Linux x64, Vulkan (AMD, Intel, NVIDIA)",
@@ -3856,7 +3973,9 @@
       "recommended_ram_gb": 16,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Fast image generation (6B, 8 steps) with good text rendering, under a permissive license. All parts it needs are included, among them Qwen3 4B, which reads the prompt.",
@@ -3953,7 +4072,9 @@
       "recommended_ram_gb": 32,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
@@ -4046,7 +4167,9 @@
       "recommended_ram_gb": 48,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
@@ -4132,7 +4255,9 @@
       "recommended_ram_gb": 16,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Small, fast image model (4B, 4 steps) that can also edit images, under a permissive license. For 6 to 8 GB of graphics memory or the processor.",
@@ -4211,7 +4336,9 @@
       "recommended_ram_gb": 8,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Upscaling: enlarges images 2x or 4x.",
@@ -4278,7 +4405,9 @@
       "recommended_ram_gb": 32,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Short videos from a prompt or a first picture. For 8 GB of graphics memory or more; without a graphics card a clip takes hours.",
@@ -4366,7 +4495,9 @@
       "recommended_ram_gb": 32,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Short videos from a prompt or a first picture, closer to the original weights. For 12 GB of graphics memory or more.",
@@ -4454,7 +4585,9 @@
       "recommended_ram_gb": 16,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Small video model: short clips from text, no first picture. For 6 to 8 GB of graphics memory.",
@@ -4543,7 +4676,9 @@
       "recommended_ram_gb": 16,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Reworks pictures and short clips and keeps the outlines of the source (Stable Diffusion 1.5).",
@@ -4633,7 +4768,9 @@
       "recommended_ram_gb": 16,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Reworks pictures and short clips and keeps what is near and what is far (Stable Diffusion 1.5). Studio draws the depth map with Depth Anything V2, or takes a finished one.",
@@ -4723,7 +4860,9 @@
       "recommended_ram_gb": 16,
       "platforms": [
         "windows-x64",
-        "linux-x64"
+        "linux-x64",
+        "macos-x64",
+        "windows-arm64"
       ],
       "description": {
         "en": "Makes pictures and short clips that keep the poses of the people (Stable Diffusion 1.5). Studio finds the poses with DWPose, or takes a finished stick figure.",
@@ -4963,7 +5102,8 @@
         "linux-x64",
         "windows-x64",
         "linux-arm64",
-        "windows-arm64"
+        "windows-arm64",
+        "macos-x64"
       ],
       "memory_bytes": 2147483648,
       "source": {

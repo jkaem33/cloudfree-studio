@@ -101,12 +101,12 @@ def mlx_supported() -> bool:
 def small_model_runtime() -> str | None:
     """What runs the small models (helper, image descriptions, dictation) on this computer.
 
-    "mlx": Mac with Apple silicon. "cpu": Windows and Linux, llama.cpp and sherpa-onnx on the
-    processor, which leaves the graphics memory to chat and images. None: nowhere else.
+    "mlx": Mac with Apple silicon. "cpu": Windows, Linux and a Mac with an Intel processor, llama.cpp
+    and sherpa-onnx on the processor, which leaves the graphics memory to chat and images. None: nowhere else.
     """
     if mlx_supported():
         return "mlx"
-    return "cpu" if IS_WINDOWS or IS_LINUX else None
+    return "cpu" if IS_WINDOWS or IS_LINUX or IS_MACOS else None
 
 
 def exe(name: str) -> str:

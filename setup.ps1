@@ -463,7 +463,8 @@ if ($build -lt 19045) {
     Write-Note 'Windows 10 before 22H2 (build 19045) has not been tested. Windows Update brings it to 22H2.'
 }
 if ($archKey -eq 'arm64') {
-    Write-Note 'Windows on arm64: chat, knowledge and dictation run on the processor. Images and video need an x64 PC in this version.'
+    Write-Note 'Windows on arm64: everything runs on the processor. Windows 11 translates the image engine from x64, so one image takes many minutes.'
+    if ($build -lt 22000) { Write-Note 'Images and video need Windows 11 on arm64. Chat, knowledge and dictation work with this version.' }
 }
 else {
     Write-Note 'Video and guided pictures are not yet tested on a real PC (see docs\HARDWARE.md).'

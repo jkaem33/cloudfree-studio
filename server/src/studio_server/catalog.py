@@ -524,6 +524,8 @@ def entry_fit(entry: Entry, hw: hardware.Hardware) -> dict[str, Any] | None:
         reason = "mlx_needs_apple_silicon" if entry.format == "mlx" else "platform"
         return {"fit": "unsupported", "reason": reason, "needed_bytes": hardware.needed_bytes(entry.runtime_bytes)}
     if entry.backend == "sdcpp":
+        if sdcpp_build(hw)["platform"] is None:
+            return {"fit": "unsupported", "reason": "platform", "needed_bytes": hardware.needed_bytes(entry.runtime_bytes)}
         return sdcpp_fit(entry, hw)
     return hardware.model_fit(entry.runtime_bytes, hw, "mlx" if entry.format == "mlx" else "gguf")
 
@@ -573,8 +575,10 @@ def sdcpp_build(hw: hardware.Hardware) -> dict[str, Any]:
 
     Windows x64: NVIDIA with driver >= 572 -> "cuda12" (CUDA 12.8); any NVIDIA/AMD/Intel GPU ->
     "vulkan"; else "cpu". Linux x64: a GPU and a Vulkan loader -> "vulkan" (sd.cpp publishes
-    no Linux CUDA build, so NVIDIA uses Vulkan too); else "cpu". Everything else (macOS: Draw
-    Things; arm64: no sd.cpp build) -> {"platform": None, "reason": "platform"}.
+    no Linux CUDA build, so NVIDIA uses Vulkan too); else "cpu". Windows 11 on arm64 -> the x64
+    "cpu" build, which Windows translates. Mac with an Intel processor and macOS 26 -> "cpu": the
+    Mac build holds both processors, and `image_sdcpp` keeps it off Metal. Everything else (Apple
+    silicon: Draw Things; Linux arm64: no sd.cpp build) -> {"platform": None, "reason": "platform"}.
     """
     plat = platform_key(hw)
     gpu = bool(hw.nvidia) or any(g.vendor in ("nvidia", "amd", "intel") for g in hw.gpus)
@@ -584,6 +588,10 @@ def sdcpp_build(hw: hardware.Hardware) -> dict[str, Any]:
         if gpu:
             return {"platform": plat, "variant": "vulkan", "asset_suffix": "bin-win-vulkan-x64.zip"}
         return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-win-cpu-x64.zip"}
+    if plat == "windows-arm64" and hardware.image_build_runs(hw.os, hw.arch, hw.os_version):
+        return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-win-cpu-x64.zip"}
+    if plat == "macos-x64" and hardware.image_build_runs(hw.os, hw.arch, hw.os_version):
+        return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-Darwin-macOS-26.7.3-arm64.zip"}
     if plat == "linux-x64":
         if gpu and hw.vulkan:
             return {"platform": plat, "variant": "vulkan", "asset_suffix": "bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"}
@@ -598,6 +606,8 @@ def engine_for(cat: Catalog, capability: str, hw: hardware.Hardware) -> Entry | 
         return None
     if capability in ("engine:llamacpp", "engine:sdcpp"):
         build = hardware.llama_build(hw) if capability == "engine:llamacpp" else sdcpp_build(hw)
+        if build["platform"] is None:
+            return None  # an entry for this computer, but its system is too old for the build
         for e in candidates:
             if (e.engine or {}).get("asset_suffix") == build.get("asset_suffix"):
                 return e
@@ -758,7 +768,7 @@ def select(cat: Catalog, hw: hardware.Hardware, spec: str, extras: bool = True) 
             unknown.append(raw)
         elif e.retired:
             retired.append(raw)
-        elif not e.supports(plat):
+        elif not e.supports(plat) or (entry_fit(e, hw) or {}).get("fit") == "unsupported":
             unsupported.append(raw)
         elif e not in chosen:
             chosen.append(e)

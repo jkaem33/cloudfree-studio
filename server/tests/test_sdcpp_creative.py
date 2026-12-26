@@ -14,6 +14,7 @@ import re
 import struct
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import numpy as np
@@ -23,7 +24,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from conftest import wait_for
-from studio_server import (catalog, compatibility, creative, engine, film, guided, i18n, image_sdcpp, platform_support,
+from studio_server import (catalog, compatibility, creative, engine, film, guided, hardware, i18n, image_sdcpp, platform_support,
                            sdcpp_session, workflows)
 from studio_server.image_sdcpp import SdCppEngine
 from test_sdcpp import POSIX, configure, fake_log, gpu_hw, install_fake
@@ -131,7 +132,7 @@ def test_entries_name_their_parts():
     cat = catalog.load()
     for eid in (WAN, "wan-2.2-ti2v-5b-sdcpp-q8", SMALL_WAN):
         e = cat.get(eid)
-        assert e.role == "video" and set(e.platforms) == {"windows-x64", "linux-x64"} and compatibility.adapter(e)
+        assert e.role == "video" and set(e.platforms) == {"windows-x64", "linux-x64", "windows-arm64", "macos-x64"} and compatibility.adapter(e)
         assert e.license["id"] == "apache-2.0" and e.sdcpp["presets"]["entwurf"]["flow_shift"] == 3.0
         assert e.sdcpp["video"]["text_only"] == (eid == SMALL_WAN)
     for eid in (CANNY, DEPTH, POSE):
@@ -158,18 +159,53 @@ def test_options_need_files_and_license(pc):
     assert found[KLEIN]["file"] == "flux-2-klein-4b-Q8_0.gguf"
 
 
-@pytest.mark.parametrize("name,expected", [("windows", "x64"), ("linux", "x64"), ("linux", "arm64")])
-def test_reason_is_the_true_one(pc, monkeypatch, name, expected):
+@pytest.mark.parametrize("name,expected,version,problem", [
+    ("windows", "x64", "10 (19045)", None), ("linux", "x64", "6.8", None), ("linux", "arm64", "6.8", "sdcpp.no_build"),
+    ("windows", "arm64", "11 (26200)", None), ("windows", "arm64", "10 (19045)", "sdcpp.system_old"),
+    ("macos", "x64", "26.7.3", None), ("macos", "x64", "15.7", "sdcpp.system_old")])
+def test_reason_is_the_true_one(pc, monkeypatch, name, expected, version, problem):
     _, studio, _, _ = pc
     monkeypatch.setattr(studio.engine, "_explicit", None)
     with platform_support.simulate_os(name):
-        monkeypatch.setattr(sdcpp_session, "local_platform", lambda: f"{name}-{expected}")
+        monkeypatch.setattr(image_sdcpp, "local_platform", lambda: f"{name}-{expected}")
+        monkeypatch.setattr(hardware, "system_version", lambda: version)
+        caps = studio.engine.capabilities()
+        assert caps["supported"] == (problem is None) and caps["detail"] == (problem and i18n.msg(problem))
         text = sdcpp_session.unavailable(studio, "sd15-controlnet-canny")
-        if expected == "arm64":
-            assert text == i18n.msg("sdcpp.no_build")
+        if problem:
+            assert text == i18n.msg(problem)
         else:
             assert text == i18n.msg("guided.install_named", name=studio.models.cat.get(CANNY).name)
             assert "Mac" not in text
+
+
+def test_an_intel_mac_renders_on_the_processor(pc, monkeypatch, tmp_path):
+    """Every kind of run: a picture, a tool of the workspace and an enlargement."""
+    _, studio, install, _ = pc
+    install(ZIMAGE, UPSCALE)
+    sd, cat = studio.engine, studio.models.cat
+    out = tmp_path/"out.png"
+    shots = [image_sdcpp.Shot(entry=cat.get(ZIMAGE), prompt="x", output=out, width=512, height=512, seed=1),
+             image_sdcpp.Shot(entry=cat.get(UPSCALE), prompt="", output=out, width=64, height=64, seed=1, init=out, upscale=4)]
+    ask = dict(preset="entwurf", width=512, height=512, seed=1, prompt_file=out, negative_prompt_file=None, output=out)
+    for apple in (False, True):
+        monkeypatch.setattr(platform_support, "apple_silicon", lambda: apple)
+        with platform_support.simulate_os("macos"):
+            runs = [sd.build_command(**ask), *map(sd.shot_command, shots)]
+        assert [argv[1:3] == ["--backend", "cpu"] for argv in runs] == [not apple]*3
+    with platform_support.simulate_os("windows"):
+        assert "--backend" not in sd.build_command(**ask)
+
+
+def test_a_mac_takes_the_depth_map_from_the_catalog(monkeypatch):
+    """Vision has none. Everything else stays with Vision."""
+    asked = []
+    monkeypatch.setattr(workflows, "elsewhere", lambda data, action, manager, cancel: asked.append(action))
+    monkeypatch.setattr(workflows.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=b"text"))
+    with platform_support.simulate_os("macos"):
+        for action in ("depth", "ocr", "pose"):
+            workflows.vision(b"", action)
+    assert asked == ["depth"]
 
 
 # ---- clips ---------------------------------------------------------------------------------------

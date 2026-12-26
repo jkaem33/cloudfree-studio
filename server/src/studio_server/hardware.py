@@ -409,6 +409,27 @@ def windows_version(version: str) -> str:
     return f"{'11' if build >= 22000 else '10'} ({build})"
 
 
+def system_version() -> str:
+    """The version of this system without starting a program: "26.7.3", "11 (22631)"."""
+    if platform_support.IS_MACOS:
+        return platform.mac_ver()[0]
+    return windows_version(platform.version()) if platform_support.IS_WINDOWS else platform.release()
+
+
+def image_build_runs(os_name: str, arch: str, version: str) -> bool:
+    """Is this system new enough for the stable-diffusion.cpp build it would get?
+
+    Mac with an Intel processor: the official Mac build is made for macOS 26. Windows on arm64: there is
+    only the x64 build, and only Windows 11 translates x64 programs for ARM. Everywhere else: yes.
+    """
+    if (os_name, arch) == ("macos", "x64"):
+        major = _int(version.split(".")[0]) or 0
+        return major >= 16  # programs made before macOS 26 can be told "16" instead of "26"
+    if (os_name, arch) == ("windows", "arm64"):
+        return version.startswith("11")
+    return True
+
+
 def _vulkan_present(os_name: str) -> bool:
     if os_name == "linux":
         for d in ("/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu"):
@@ -521,7 +542,7 @@ def memory_budget(hw: Hardware) -> MemoryBudget:
             gpu = int(hw.ram_bytes * (0.75 if hw.ram_bytes > 36 * GiB else 2 / 3))
         return MemoryBudget(gpu_bytes=gpu, ram_bytes=hw.ram_bytes, unified=True, kind="unified")
     vram = hw.best_vram
-    if vram:
+    if vram and hw.os != "macos":  # a Mac with an Intel processor computes on the processor (llama_build)
         return MemoryBudget(gpu_bytes=int(vram * VRAM_SHARE), ram_bytes=hw.ram_bytes, unified=False, kind="discrete")
     return MemoryBudget(gpu_bytes=0, ram_bytes=hw.ram_bytes, unified=False, kind="cpu")
 
@@ -586,14 +607,15 @@ def nvidia_driver_major(hw: Hardware) -> int:
 def llama_build(hw: Hardware) -> dict[str, Any]:
     """The official llama.cpp release build for this machine.
 
-    Returns {"platform": "macos-arm64" | "linux-x64" | "linux-arm64" | "windows-x64" |
+    Returns {"platform": "macos-arm64" | "macos-x64" | "linux-x64" | "linux-arm64" | "windows-x64" |
     "windows-arm64" | None, "variant": "metal" | "cpu" | "vulkan" | "cuda-<ver>",
     "asset_suffix": the release asset name without the "llama-<build>-bin-" prefix}.
     """
     if hw.os == "macos":
         if hw.arch == "arm64":
             return {"platform": "macos-arm64", "variant": "metal", "asset_suffix": "macos-arm64.tar.gz"}
-        return {"platform": None, "variant": None, "asset_suffix": None, "reason": "intel_mac_unsupported"}
+        # Upstream makes this build without Metal, so a graphics card in an Intel Mac is not used
+        return {"platform": "macos-x64", "variant": "cpu", "asset_suffix": "macos-x64.tar.gz"}
     nvidia = hw.nvidia
     driver = max((_driver_major(g.driver) or 0 for g in nvidia), default=0)
     if hw.os == "linux":

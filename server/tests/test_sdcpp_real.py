@@ -29,7 +29,7 @@ import pytest
 from studio_server import catalog as catalog_mod
 from studio_server import platform_support
 from studio_server.engine import RunOptions
-from studio_server.image_sdcpp import SdCppEngine, SdCppProgress
+from studio_server.image_sdcpp import SDCPP_PLATFORMS, SdCppEngine, SdCppProgress
 
 SD_BIN = os.environ.get("STUDIO_TEST_SD_BIN")
 MODEL = os.environ.get("STUDIO_TEST_SD_MODEL")
@@ -42,7 +42,7 @@ OPTIONS_USED = (
     "--diffusion-model", "--model", "--llm", "--llm_vision", "--vae", "--prompt-file", "--negative-prompt-file",
     "--width", "--height", "--seed", "--steps", "--cfg-scale", "--sampling-method", "--scheduler", "--sigmas",
     "--init-img", "--strength", "--mask", "--ref-image", "--disable-image-metadata", "--output", "--mode",
-    "--upscale-model", "--offload-to-cpu", "--vae-tiling",
+    "--upscale-model", "--offload-to-cpu", "--vae-tiling", "--backend",
 )
 
 
@@ -75,7 +75,7 @@ def _catalog(model: Path | None, upscaler: Path | None) -> catalog_mod.Catalog:
         entries.append({
             "id": "ci-sdxs", "name": "SDXS", "role": "image", "format": "sdcpp", "backend": "sdcpp", "root": "models",
             "path": "sdcpp/ci-sdxs", "bundle": "core", "files": [file(model)], "license": lic,
-            "platforms": ["linux-x64", "windows-x64"], "description": {"en": "CI", "de": "CI"},
+            "platforms": list(SDCPP_PLATFORMS), "description": {"en": "CI", "de": "CI"},
             "sdcpp": {"presets": {"entwurf": preset},
                       "capabilities": {"img2img": True, "edit": False, "inpaint": True, "references": False}},
         })
@@ -83,7 +83,7 @@ def _catalog(model: Path | None, upscaler: Path | None) -> catalog_mod.Catalog:
         entries.append({
             "id": "ci-esrgan", "name": "Real-ESRGAN", "role": "upscale", "format": "sdcpp", "backend": "sdcpp",
             "root": "models", "path": "sdcpp/upscale", "bundle": "extra", "files": [file(upscaler)], "license": lic,
-            "platforms": ["linux-x64", "windows-x64"], "description": {"en": "CI", "de": "CI"},
+            "platforms": list(SDCPP_PLATFORMS), "description": {"en": "CI", "de": "CI"},
             "sdcpp": {"upscalers": {"4": upscaler.name}},
         })
     return catalog_mod.parse({"schema": 1, "hosts": ["huggingface.co"], "models": entries})
