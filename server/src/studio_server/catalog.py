@@ -571,14 +571,15 @@ def _nvidia_driver_major(hw: hardware.Hardware) -> int:
 
 
 def sdcpp_build(hw: hardware.Hardware) -> dict[str, Any]:
-    """The official stable-diffusion.cpp release build for this machine (like hardware.llama_build).
+    """The stable-diffusion.cpp release build for this machine (like hardware.llama_build).
 
     Windows x64: NVIDIA with driver >= 572 -> "cuda12" (CUDA 12.8); any NVIDIA/AMD/Intel GPU ->
     "vulkan"; else "cpu". Linux x64: a GPU and a Vulkan loader -> "vulkan" (sd.cpp publishes
     no Linux CUDA build, so NVIDIA uses Vulkan too); else "cpu". Windows 11 on arm64 -> the x64
     "cpu" build, which Windows translates. Mac with an Intel processor and macOS 26 -> "cpu": the
-    Mac build holds both processors, and `image_sdcpp` keeps it off Metal. Everything else (Apple
-    silicon: Draw Things; Linux arm64: no sd.cpp build) -> {"platform": None, "reason": "platform"}.
+    Mac build holds both processors, and `image_sdcpp` keeps it off Metal. Linux arm64 -> "cpu", the
+    one build Studio makes itself (.github/workflows/engine-linux-arm64.yml). Everything else (Apple
+    silicon: Draw Things) -> {"platform": None, "reason": "platform"}.
     """
     plat = platform_key(hw)
     gpu = bool(hw.nvidia) or any(g.vendor in ("nvidia", "amd", "intel") for g in hw.gpus)
@@ -592,6 +593,8 @@ def sdcpp_build(hw: hardware.Hardware) -> dict[str, Any]:
         return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-win-cpu-x64.zip"}
     if plat == "macos-x64" and hardware.image_build_runs(hw.os, hw.arch, hw.os_version):
         return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-Darwin-macOS-26.7.3-arm64.zip"}
+    if plat == "linux-arm64":
+        return {"platform": plat, "variant": "cpu", "asset_suffix": "bin-Linux-Ubuntu-24.04-aarch64.zip"}
     if plat == "linux-x64":
         if gpu and hw.vulkan:
             return {"platform": plat, "variant": "vulkan", "asset_suffix": "bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"}

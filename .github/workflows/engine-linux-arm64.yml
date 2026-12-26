@@ -155,5 +155,5 @@ jobs:
         run: |
           printf '%s\n' "The program that makes pictures and videos in Cloudfree Studio, for Linux on arm64. Studio downloads it by itself; you do not need to." \
             "" "stable-diffusion.cpp publishes no build for these computers. This one is built from its unchanged source ([commit](https://github.com/leejet/stable-diffusion.cpp/tree/$SD_COMMIT)) by [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN). It is not an official build. License: MIT." > notes.md
-          gh release create "$TAG" "out/$ASSET" --target "$GITHUB_SHA" --prerelease --latest=false \
+          gh release create "$TAG" "out/$ASSET" --prerelease --latest=false \
             --title "Image engine for Linux on arm64 (stable-diffusion.cpp $SD_BUILD)" --notes-file notes.md

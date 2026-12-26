@@ -38,6 +38,7 @@ jobs:
             runner: ubuntu-24.04-arm
             os: linux
             llama: llama.cpp-linux-arm64-cpu
+            image: sd.cpp-linux-arm64-cpu
     env:
       PYTHONUTF8: "1"
       # The same tiny models as in ci.yml: Qwen3-0.6B Q2_K (Apache-2.0) and SDXS-512 (CreativeML Open RAIL++-M)

@@ -132,7 +132,7 @@ def test_entries_name_their_parts():
     cat = catalog.load()
     for eid in (WAN, "wan-2.2-ti2v-5b-sdcpp-q8", SMALL_WAN):
         e = cat.get(eid)
-        assert e.role == "video" and set(e.platforms) == {"windows-x64", "linux-x64", "windows-arm64", "macos-x64"} and compatibility.adapter(e)
+        assert e.role == "video" and set(e.platforms) == set(image_sdcpp.SDCPP_PLATFORMS) and compatibility.adapter(e)
         assert e.license["id"] == "apache-2.0" and e.sdcpp["presets"]["entwurf"]["flow_shift"] == 3.0
         assert e.sdcpp["video"]["text_only"] == (eid == SMALL_WAN)
     for eid in (CANNY, DEPTH, POSE):
@@ -160,7 +160,8 @@ def test_options_need_files_and_license(pc):
 
 
 @pytest.mark.parametrize("name,expected,version,problem", [
-    ("windows", "x64", "10 (19045)", None), ("linux", "x64", "6.8", None), ("linux", "arm64", "6.8", "sdcpp.no_build"),
+    ("windows", "x64", "10 (19045)", None), ("linux", "x64", "6.8", None), ("linux", "arm64", "6.8", None),
+    ("linux", "riscv64", "6.8", "sdcpp.no_build"),
     ("windows", "arm64", "11 (26200)", None), ("windows", "arm64", "10 (19045)", "sdcpp.system_old"),
     ("macos", "x64", "26.7.3", None), ("macos", "x64", "15.7", "sdcpp.system_old")])
 def test_reason_is_the_true_one(pc, monkeypatch, name, expected, version, problem):

@@ -3833,6 +3833,54 @@
       "required": false
     },
     {
+      "id": "sd.cpp-linux-arm64-cpu",
+      "name": "stable-diffusion.cpp",
+      "variant": "master-1257-9496c7b, Linux arm64, CPU (built by Cloudfree Studio)",
+      "role": "engine",
+      "format": "binary",
+      "backend": "sdcpp",
+      "root": "engine",
+      "path": "sd.cpp/master-1257-9496c7b",
+      "bundle": "optional",
+      "provides": "engine:sdcpp",
+      "engine": {
+        "kind": "sdcpp",
+        "build": "master-1257-9496c7b",
+        "variant": "cpu",
+        "asset_suffix": "bin-Linux-Ubuntu-24.04-aarch64.zip"
+      },
+      "requires": [],
+      "files": [
+        {
+          "path": "sd-master-9496c7b-bin-Linux-Ubuntu-24.04-aarch64.zip",
+          "url": "https://github.com/jkaem33/cloudfree-studio/releases/download/engine-sd.cpp-master-1257-9496c7b/sd-master-9496c7b-bin-Linux-Ubuntu-24.04-aarch64.zip",
+          "size": 24971852,
+          "sha256": "7156267cc5e6611b2adac5ebe04dd495cf89dd6b8c31f873e14ecf3220530f55",
+          "unpack": "zip"
+        }
+      ],
+      "license": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE",
+        "requires_acceptance": false
+      },
+      "min_ram_gb": 0,
+      "recommended_ram_gb": 0,
+      "platforms": [
+        "linux-arm64"
+      ],
+      "description": {
+        "en": "Runs image models on Windows and Linux (stable-diffusion.cpp, sd-cli). Needed for the image models there; on a Mac the Draw Things engine is used.",
+        "de": "Führt Bildmodelle unter Windows und Linux aus (stable-diffusion.cpp, sd-cli). Nötig für die Bildmodelle dort; auf dem Mac wird die Draw-Things-Engine genutzt."
+      },
+      "roles": [
+        "engine"
+      ],
+      "vision": false,
+      "required": false
+    },
+    {
       "id": "sd.cpp-macos-x64-cpu",
       "name": "stable-diffusion.cpp",
       "variant": "master-1257-9496c7b, macOS 26, Intel, CPU",
@@ -3975,6 +4023,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4074,6 +4123,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4169,6 +4219,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4257,6 +4308,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4338,6 +4390,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4407,6 +4460,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4497,6 +4551,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4587,6 +4642,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4678,6 +4734,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4770,6 +4827,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {
@@ -4862,6 +4920,7 @@
         "windows-x64",
         "linux-x64",
         "macos-x64",
+        "linux-arm64",
         "windows-arm64"
       ],
       "description": {

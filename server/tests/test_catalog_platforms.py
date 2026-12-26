@@ -18,7 +18,7 @@ from studio_server import hardware
 from studio_server.catalog import CatalogError, engine_for, parse, recommend, sdcpp_build, select
 
 GiB = 1024**3
-SDCPP_PLATFORMS = {"windows-x64", "linux-x64", "windows-arm64", "macos-x64"}
+SDCPP_PLATFORMS = {"windows-x64", "linux-x64", "windows-arm64", "linux-arm64", "macos-x64"}
 
 # recommend(cat, mac(gb), preset, extras).ids at commit 3d193d3, knowledge on llama.cpp since 2.1.0
 FROZEN_MAC = {
@@ -115,12 +115,15 @@ def test_every_cuda_build_brings_its_runtime(cat):
 # ---- the sd.cpp entries ------------------------------------------------------------------------------
 def test_sdcpp_entries_are_complete(cat):
     engines = [e for e in cat.entries if e.backend == "sdcpp" and e.is_engine]
+    official = "https://github.com/leejet/stable-diffusion.cpp/releases/download/"
+    own = "https://github.com/jkaem33/cloudfree-studio/releases/download/engine-sd.cpp-"  # engine-linux-arm64.yml
     assert {e.id for e in engines} == {"sd.cpp-windows-x64-cpu", "sd.cpp-windows-x64-vulkan", "sd.cpp-windows-x64-cuda12",
-                                       "sd.cpp-linux-x64-cpu", "sd.cpp-linux-x64-vulkan", "sd.cpp-macos-x64-cpu"}
+                                       "sd.cpp-linux-x64-cpu", "sd.cpp-linux-x64-vulkan", "sd.cpp-linux-arm64-cpu",
+                                       "sd.cpp-macos-x64-cpu"}
     for e in engines:
         assert e.provides == "engine:sdcpp" and e.root == "engine" and e.path.startswith("sd.cpp/master-")
         assert e.engine["kind"] == "sdcpp" and e.engine["build"] == e.path.split("/", 1)[1]
-        assert all(f.unpack == "zip" and f.url.startswith("https://github.com/leejet/stable-diffusion.cpp/releases/download/")
+        assert all(f.unpack == "zip" and f.url.startswith(own if e.id == "sd.cpp-linux-arm64-cpu" else official)
                    for f in e.files)
         assert all(f.path.endswith(e.engine["asset_suffix"]) for f in e.files if not f.path.startswith("cudart"))
         assert e.license["id"] == "mit" and not e.license["requires_acceptance"]
@@ -234,7 +237,7 @@ def system(os_name: str, arch: str, version: str, ram_gb: int = 32, vram_gb: flo
     return replace(pc(os_name, ram_gb, vram_gb, vendor="amd", arch=arch), os_version=version)
 
 
-@pytest.mark.parametrize("hw", [pc("linux", arch="arm64"), system("windows", "arm64", "10 (19045)"),
+@pytest.mark.parametrize("hw", [pc("linux", arch="riscv64"), system("windows", "arm64", "10 (19045)"),
                                 system("macos", "x64", "15.7.2"), system("macos", "x64", "")])
 def test_no_sdcpp_without_a_build_or_on_an_old_system(cat, hw):
     assert sdcpp_build(hw)["variant"] is None
@@ -245,9 +248,10 @@ def test_no_sdcpp_without_a_build_or_on_an_old_system(cat, hw):
 
 
 @pytest.mark.parametrize("hw,engine_id", [(system("windows", "arm64", "11 (26200)"), "sd.cpp-windows-x64-cpu"),
+                                          (pc("linux", arch="arm64"), "sd.cpp-linux-arm64-cpu"),
                                           (system("macos", "x64", "26.7.3"), "sd.cpp-macos-x64-cpu"),
                                           (system("macos", "x64", "26.7.3", vram_gb=8), "sd.cpp-macos-x64-cpu")])
-def test_images_on_windows_arm64_and_intel_macs_run_on_the_processor(cat, hw, engine_id):
+def test_images_on_arm64_and_intel_macs_run_on_the_processor(cat, hw, engine_id):
     assert sdcpp_build(hw)["variant"] == "cpu" and engine_for(cat, "engine:sdcpp", hw).id == engine_id
     assert catalog_mod.entry_fit(cat.get("z-image-turbo-sdcpp"), hw) == {
         "fit": "cpu", "reason": "cpu_only", "needed_bytes": hardware.needed_bytes(cat.get("z-image-turbo-sdcpp").runtime_bytes)}

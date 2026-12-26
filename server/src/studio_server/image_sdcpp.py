@@ -99,8 +99,8 @@ SDCPP_DIR = "sd.cpp"
 CURRENT = "current"
 # Program names in a release (sd-cli since 2026; "sd" in older builds). Never sd-server.
 BINARY_NAMES = ("sd-cli", "sd")
-# Platforms with an official build (catalog.sdcpp_build)
-SDCPP_PLATFORMS = ("windows-x64", "linux-x64", "windows-arm64", "macos-x64")
+# Platforms with a build (catalog.sdcpp_build)
+SDCPP_PLATFORMS = ("windows-x64", "linux-x64", "windows-arm64", "linux-arm64", "macos-x64")
 CPU_TIMEOUT_SECONDS = 120 * 60
 GiB = 1024**3
 # Compute buffers on top of the weights at about one megapixel (estimate, see HARDWARE.md)
@@ -190,7 +190,7 @@ i18n.register({
     },
     "sdcpp.glibc": {
         "en": "stable-diffusion.cpp does not run on this Linux version: its C library (glibc) is too old. "
-              "The official builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer.",
+              "The builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer.",
         "de": "stable-diffusion.cpp läuft auf dieser Linux-Version nicht: ihre C-Bibliothek (glibc) ist zu alt. "
               "Die offiziellen Builds brauchen Ubuntu 24.04, Debian 13, Fedora 40 oder neuer.",
     },
@@ -217,9 +217,9 @@ i18n.register({
         "de": "Unter Modelle {name} installieren.",
     },
     "sdcpp.no_build": {
-        "en": "There is no official stable-diffusion.cpp build for this processor (ARM), so pictures and videos "
+        "en": "There is no stable-diffusion.cpp build for this processor, so pictures and videos "
               "cannot be made on this computer.",
-        "de": "Für diesen Prozessor (ARM) gibt es keinen offiziellen Build von stable-diffusion.cpp. Bilder und "
+        "de": "Für diesen Prozessor gibt es keinen Build von stable-diffusion.cpp. Bilder und "
               "Videos lassen sich auf diesem Computer deshalb nicht erstellen.",
     },
     "sdcpp.system_old": {
@@ -327,7 +327,7 @@ def local_platform() -> str:
 
 
 def platform_problem() -> str | None:
-    """Why no official build runs on this computer, or None."""
+    """Why no build runs on this computer, or None."""
     key = local_platform()
     if key not in SDCPP_PLATFORMS:
         return msg("sdcpp.no_build")
