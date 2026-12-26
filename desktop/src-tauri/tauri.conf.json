@@ -1,6 +1,6 @@
 {
   "productName": "Cloudfree Studio",
-  "version": "3.4.1",
+  "version": "3.5.0",
   "identifier": "local.cloudfree.studio",
   "build": {
     "frontendDist": "../ui"
