@@ -43,7 +43,7 @@ Cloudfree Studio führt KI-Modelle auf dem Computer aus, vor dem du sitzt. Deine
 - **Chat** mit einem lokalen Sprachmodell. Du kannst Dokumente (PDF, Word, Excel, Text) und Bilder anhängen, die Dokumente so, wie sie aussehen, neben dem Chat ansehen, Antworten mit Quellen aus deinen eigenen Ordnern bekommen, zu früheren Antworten zurückkehren und nach Word, Excel, Markdown oder HTML exportieren.
 - **Bilder:** aus einem Prompt oder einem eigenen Foto in einem Schritt. Dazu Varianten, Retusche, Vergrößern, Storyboards, Projekte und eine Nachtschicht, die eine Liste von Ideen abarbeitet, solange der Computer am Strom hängt.
 - **Arbeitsbereich:** Texte und Code vergleichen, Text in Bildern und Scans erkennen, mehrere Schritte nacheinander oder nach Zeitplan ausführen, Bildebenen kombinieren, Clips auf einer Zeitleiste schneiden, Aufnahmen in Text umwandeln, Texte vorlesen lassen, Melodien schreiben.
-- **Videos:** kurze Videos, Bilder oder Clips nach einer Vorlage verändern. Videos brauchen einen Mac oder einen x64-PC und sind auf einem echten PC noch nicht getestet.
+- **Videos:** kurze Videos, Bilder oder Clips nach einer Vorlage verändern. Videos brauchen einen Mac oder einen x64-PC. Auf dem PC wurden sie nur mit einer Ersatz-Engine getestet, noch nicht mit den echten Modellen und nicht auf einem echten PC.
 
 Was auf deinem Computer läuft, hängt von Arbeitsspeicher und Grafikkarte ab. Die [Hardware-Seite](docs/HARDWARE.md) beschreibt das genau, und die App zeigt bei jedem Modell, ob es passt. Viele Werkzeuge für Video, Stimmen und Musik sind in der App als **Experimentell** gekennzeichnet: Sie funktionieren, machen aber Fehler.
 
@@ -115,7 +115,7 @@ cd cloudfree-studio
 |---|---|---|---|---|
 | Mac mit Apple-Chip, ab 32 GB | ja | ja | ja | auf einem MacBook Air M5 mit 32 GB |
 | Mac mit Apple-Chip, 8–24 GB | mit kleineren Modellen | je nach Arbeitsspeicher | je nach Arbeitsspeicher | nein |
-| Windows 10/11 oder Linux, x64 | ja | ja; ohne Grafikkarte langsam | nein | nur in GitHub Actions, ohne Grafikkarte |
+| Windows 10/11 oder Linux, x64 | ja | ja; ohne Grafikkarte langsam | ja; ohne Grafikkarte dauert ein Clip Stunden | nur in GitHub Actions, ohne Grafikkarte; Video nur mit einer Ersatz-Engine |
 | Windows oder Linux, arm64 | ja, auf dem Prozessor | nein | nein | nein |
 | Intel-Mac, 32-Bit-Windows | nein | nein | nein | – |
 
