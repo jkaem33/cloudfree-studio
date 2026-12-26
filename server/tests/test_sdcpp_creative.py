@@ -209,6 +209,7 @@ def test_a_mac_takes_the_depth_map_from_the_catalog(monkeypatch):
 
 
 # ---- clips ---------------------------------------------------------------------------------------
+@pytest.mark.usefixtures("pc_command")
 @pytest.mark.parametrize("model,count,size,picture", [
     (WAN, 17, "832x512", False), (WAN, 33, "384x640", True), (SMALL_WAN, 17, "512x512", False)])
 def test_clip(pc, model, count, size, picture):
@@ -517,6 +518,7 @@ def test_canny_draws_thin_outlines():
     assert not np.asarray(sdcpp_session.canny(Image.new("RGB", (64, 64), "red"))).any()
 
 
+@pytest.mark.usefixtures("pc_command")
 @pytest.mark.parametrize("model,strength", [(CANNY, .6), (CANNY, 1.), (DEPTH, .6), (POSE, .6)])
 def test_guided_picture(pc, monkeypatch, model, strength):
     client, studio, install, fake = pc
@@ -578,6 +580,7 @@ def test_edit_by_instruction(pc):
     assert after(argv, "--steps") == "4"
 
 
+@pytest.mark.usefixtures("pc_command")
 @pytest.mark.parametrize("zoom", [2, 4])
 def test_enlarge(pc, zoom):
     client, _, install, fake = pc
