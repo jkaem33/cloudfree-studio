@@ -263,6 +263,7 @@ describe('engine builds and image models on the Models page', () => {
     expect(buildKind('sd.cpp-linux-x64-vulkan')).toBe('vulkan')
     expect(buildKind('llama.cpp-linux-arm64-cpu')).toBe('cpu')
     expect(buildKind('llama.cpp-macos-arm64')).toBe('metal')
+    expect(buildKind('llama.cpp-macos-x64-cpu')).toBe('cpu')
     expect(buildKind('drawthings-engine')).toBe('unknown')
     expect(buildText('vulkan')).toBe('Vulkan (graphics card)')
     setLang('de', { persist: false })
