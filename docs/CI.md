@@ -19,7 +19,7 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 
 | Job | Runner | When | What it does |
 |---|---|---|---|
-| Changed paths (`changes`) | Linux | always | `git diff` against the pull request base; sets `server` (server/ or ci.yml changed) and `scripts` (server/, web/, setup/start/install scripts, `scripts/ci/`, ci.yml). Outside pull requests both are true. |
+| Changed paths (`changes`) | Linux | always | `git diff` against the pull request base; sets `server` (server/, setup.sh, setup.ps1, ci.yml or devices.yml changed) and `scripts` (server/, web/, setup/start/install scripts, `scripts/ci/`, ci.yml). Outside pull requests both are true. |
 | Server (ruff, pytest) (`server`) | macOS | always | The Mac as users have it: `uv sync --frozen`, ruff, the whole pytest suite with fakes (MLX installed, no model loaded). Required check. |
 | Server (Linux) (`server-linux`) | Linux | `server` | The same tests without MLX (fails if MLX got installed), then a real server start that must report Linux in `/api/status` and stop through `/api/app/shutdown` (`tests/ci_smoke.py`). |
 | Server (Windows) (`server-windows`) | Windows | `server` | ruff, the Windows-specific tests, the real start/shutdown smoke test, then the full suite. |
@@ -32,6 +32,7 @@ Triggers: `pull_request`, `workflow_dispatch` (Actions › CI › Run workflow) 
 | Knowledge embeddings (Linux) (`embeddings-linux`) | Linux | `server` | llama.cpp CPU build and Qwen3-Embedding-0.6B GGUF from the catalog; vectors, ranking, index and search end to end. |
 | stable-diffusion.cpp (Linux) (`sdcpp-linux`) | Linux | `server` | Catalog CPU build plus Real-ESRGAN; one real 256×256 render with a tiny CI-only model (SDXS-512). |
 | stable-diffusion.cpp (Windows) (`sdcpp-windows`) | Windows | `server` | CPU build renders, Vulkan build must start (`--help`) on a runner without a GPU. |
+| Devices (`devices`, in `devices.yml`) | Mac with an Intel processor (macOS 15 and 26), Windows and Linux on arm64 | `server` | The setup script, the real start/shutdown smoke test, a chat with the catalog's llama.cpp and the tiny GGUF, a picture and its enlargement with the catalog's stable-diffusion.cpp (not on macOS 15 and Linux on arm64, which have no build), and the tests that depend on the computer. Can also be started alone (Actions › Devices). |
 | install.sh (Linux) (`install-linux`) | Linux | `scripts` | First the `setup.sh --update` smoke test (`scripts/ci/setup_update_smoke.sh`: a temporary repository with two release tags, uv and npm replaced by stubs, no network; checks the marker lines and exit codes, and that `install.sh` takes a release tag and not a branch of the same name). Then the one-line install from this checkout into a fresh `STUDIO_HOME` and a real server start. |
 | setup.ps1 / start.ps1 (`powershell-scripts`) | Windows | `scripts` | Parses the PowerShell scripts with Windows PowerShell 5.1 and PowerShell 7 (ASCII only), runs `install.ps1`, `setup.ps1 -Models none/-List/-Verify`, then `start.ps1` and stops it through `/api/app/shutdown`. |
 

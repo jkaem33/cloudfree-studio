@@ -7,8 +7,6 @@ name: Devices
 on:
   workflow_dispatch:
   workflow_call:
-  push:
-    branches: [claude/project-thread-3kydb5]
 
 permissions:
   contents: read

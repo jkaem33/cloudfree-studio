@@ -229,7 +229,7 @@ A layer can have up to 18 megapixels, all layers together 64. A larger picture i
 
 ## Video and guided pictures
 
-Everything in this section needs an installed model and, except for [Match lips to speech](#match-lips-to-speech), a Mac with Apple silicon or an x64 PC with Windows or Linux. On a PC this part is not yet tested with the real models or on a real PC; a graphics card is strongly recommended. Open **Workspace › Image and video**. The text under **Describe the image or clip** is the prompt.
+Everything in this section needs an installed model and, except for [Match lips to speech](#match-lips-to-speech), a Mac with Apple silicon or an x64 PC with Windows or Linux. A Mac with an Intel processor (macOS 26) and Windows 11 on arm64 can do it too, but a clip takes hours there. On a PC this part is not yet tested with the real models or on a real PC; a graphics card is strongly recommended. Open **Workspace › Image and video**. The text under **Describe the image or clip** is the prompt.
 
 **Clips take long.** Most models compute each picture of a clip on its own; a clip of ten seconds has several hundred. Always use **Test first frame** first, and keep the computer on power. On a low battery the job pauses and says so.
 

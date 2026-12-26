@@ -47,7 +47,7 @@ jobs:
           fi
           files="$(git diff --name-only "$BASE" HEAD)"
           echo "$files"
-          if grep -qE '^(server/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "server=true" >> "$GITHUB_OUTPUT"; else echo "server=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^(server/|setup\.(sh|ps1)$|\.github/workflows/(ci|devices)\.yml$)' <<< "$files"; then echo "server=true" >> "$GITHUB_OUTPUT"; else echo "server=false" >> "$GITHUB_OUTPUT"; fi
           if grep -qE '^(server/|web/|setup\.ps1$|start\.ps1$|install\.ps1$|install\.sh$|setup\.sh$|scripts/ci/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
 
   server:
@@ -316,6 +316,12 @@ jobs:
           uv run python -m studio_server.model_setup --models llama.cpp-linux-x64-cpu --verify
           uv run python -c "from pathlib import Path; from studio_server.llm_llamacpp import find_llama_server; import os; p = find_llama_server(Path(os.environ['STUDIO_HOME']) / 'engine'); print(p); assert p and p.is_file()"
           test -d "$STUDIO_HOME/models" && test ! -e "$STUDIO_HOME/modelle"
+
+  devices:
+    # Windows and Linux on arm64, Macs with an Intel processor: install, chat, a picture
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    uses: ./.github/workflows/devices.yml
 
   llama-cpp-windows:
     # The Windows chat backend for real: the catalog's Windows CPU build installed with the

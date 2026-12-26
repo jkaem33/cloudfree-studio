@@ -10,7 +10,7 @@ The goal is a working Studio in one go, on macOS, Windows or Linux: check, insta
 
    Mac:
    ```bash
-   uname -sm                                            # Darwin arm64 = supported
+   uname -sm                                            # Darwin arm64 = supported; x86_64 = Intel, slow
    sw_vers -productVersion                              # 15 or later (14: see below)
    echo $(( $(sysctl -n hw.memsize) / 1073741824 ))     # GB of memory
    df -g ~                                              # free space
@@ -31,8 +31,8 @@ The goal is a working Studio in one go, on macOS, Windows or Linux: check, insta
    ldd --version | head -n 1                    # glibc 2.38 or newer for images (Ubuntu 24.04, Debian 13, Fedora 40)
    ldconfig -p | grep -q libvulkan.so.1 && echo "Vulkan loader present"
    ```
-   - **Stop** and tell the person why (see [docs/HARDWARE.md](docs/HARDWARE.md)): Intel Mac, macOS older than 14, Windows older than 10 or 32-bit, any other system.
-   - **Say before you continue:** on macOS 14, setup starts, but one package (OpenCV) has no ready-made file and would have to be compiled, which is untested; on arm64 PCs (Windows or Linux) images, video and guided pictures are not available (chat, knowledge and dictation run on the processor); on Linux with an older glibc, images will not run; without a graphics card, images are possible but take minutes each. The PC path is not yet tested on real PC hardware.
+   - **Stop** and tell the person why (see [docs/HARDWARE.md](docs/HARDWARE.md)): macOS older than 14, Windows older than 10 or 32-bit, any other system.
+   - **Say before you continue:** on macOS 14, setup starts, but one package (OpenCV) has no ready-made file and would have to be compiled, which is untested; on Linux with arm64 images, video and guided pictures are not available (chat, knowledge and dictation run on the processor); on Windows with arm64 and on a Mac with an Intel processor everything runs on the processor, one image takes minutes and a clip hours, and images need Windows 11 or macOS 26; on Linux with an older glibc, images will not run; without a graphics card, images are possible but take minutes each. The PC path is not yet tested on real PC hardware.
 
 2. **Tools.** Mac: `xcode-select -p`, `uv --version`, `node --version` (≥ 20). Windows: `uv --version`, `node --version` (≥ 20), `winget --version`. Linux: `uv --version`, `node --version` (≥ 20). If something is missing, give the person the commands and **let them install it**: installs with admin rights or system dialogs are their decision.
    - Mac: `xcode-select --install`, `brew install uv node`.
