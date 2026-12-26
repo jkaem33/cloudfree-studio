@@ -56,6 +56,23 @@ async def run(svc: LLMService, messages, thinking: bool, max_tokens: int, stop: 
     return events
 
 
+async def run_raw(svc: LLMService, backend: LlamaCppBackend, messages, thinking: bool, max_tokens: int):
+    """Like `run`, and the text of the model as it came from the server."""
+    stream, parts = backend.stream, []
+
+    def recorded(*args, **kwargs):
+        for chunk in stream(*args, **kwargs):
+            parts.append(chunk.text)
+            yield chunk
+
+    backend.stream = recorded
+    try:
+        events = await run(svc, messages, thinking, max_tokens)
+    finally:
+        del backend.stream
+    return events, "".join(parts)
+
+
 @pytest.mark.anyio
 async def test_real_server_end_to_end(backend):
     svc = LLMService(backend, idle_minutes=0)
@@ -80,13 +97,20 @@ async def test_real_server_end_to_end(backend):
         assert not [k for k, _ in events if k == "thinking"]
         assert stats["tokens"] > 0 and stats["prompt_tokens"] > 0 and stats["tokens_per_second"] > 0
 
-        # Thinking on: ThinkParser separates the thinking block
-        events = await run(svc, MESSAGES, True, 384)
+        # Thinking on: ThinkParser separates the thinking block. The tiny model sometimes writes its
+        # tags several times, so the result is compared with what it really wrote.
+        events, raw = await run_raw(svc, backend, MESSAGES, True, 384)
         thinking = "".join(t for k, t in events if k == "thinking")
         answer = "".join(t for k, t in events if k == "token")
         print("thinking:", repr(thinking[:200]), "answer:", repr(answer[:200]), events[-1][1])
         assert thinking.strip(), "no thinking events: <think> is not visible in /completion output"
-        assert "<think>" not in answer and "</think>" not in answer
+        before, opened, rest = raw.partition("<think>")
+        inside, _, after = rest.partition("</think>")
+        assert opened and not before.strip()
+        if "<think>" in after:  # it started to think once more
+            assert thinking.startswith(inside.lstrip("\n"))
+        else:
+            assert thinking == inside.lstrip("\n") and answer == after.lstrip("\n")
 
         # Cut off at the limit
         events = await run(svc, MESSAGES, True, 4)
