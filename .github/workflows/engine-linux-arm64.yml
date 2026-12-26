@@ -65,9 +65,11 @@ jobs:
           cp ../../thirdparty/libwebm/LICENSE.TXT libwebm.txt
           printf '%s\n' "stable-diffusion.cpp $SD_BUILD for Linux on arm64, built by Cloudfree Studio." \
             "This is not an official build. Source, unchanged: https://github.com/leejet/stable-diffusion.cpp/tree/$SD_COMMIT" \
-            "Built by: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > cloudfree-studio-build.txt
+            "Built by: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/.github/workflows/engine-linux-arm64.yml" > cloudfree-studio-build.txt
           mkdir "$RUNNER_TEMP/out"
-          zip -q -j "$RUNNER_TEMP/out/$ASSET" ./*
+          # The date of the source, so that the same files give the same archive
+          touch -d "$(git -C ../.. log -1 --format=%cI)" ./*
+          TZ=UTC zip -q -X -j "$RUNNER_TEMP/out/$ASSET" ./*
           cd "$RUNNER_TEMP/out"
           { echo "\`$ASSET\`"; echo; echo "- size: $(stat -c %s "$ASSET")"; echo "- sha256: $(sha256sum "$ASSET" | cut -d' ' -f1)"; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -109,11 +111,14 @@ jobs:
           set -euo pipefail
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/sdxs.safetensors" "$SDXS_URL"
           echo "$SDXS_SHA256  $RUNNER_TEMP/sdxs.safetensors" | sha256sum -c -
-          export STUDIO_HOME="$RUNNER_TEMP/studio-home"
-          uv run python -m studio_server.model_setup --models realesrgan-sdcpp
+          # Not through model_setup: it would also fetch the published engine
+          python3 -c "import json; f = next(m for m in json.load(open('src/studio_server/catalog.json'))['models'] if m['id'] == 'realesrgan-sdcpp')['files'][0]; print(f['url'], f['sha256'])" > "$RUNNER_TEMP/upscaler"
+          read -r url sha < "$RUNNER_TEMP/upscaler"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/RealESRGAN_x4plus.safetensors" "$url"
+          echo "$sha  $RUNNER_TEMP/RealESRGAN_x4plus.safetensors" | sha256sum -c -
           export STUDIO_TEST_SD_BIN="$RUNNER_TEMP/engine/sd-cli"
           export STUDIO_TEST_SD_MODEL="$RUNNER_TEMP/sdxs.safetensors"
-          export STUDIO_TEST_SD_UPSCALER="$STUDIO_HOME/models/sdcpp/upscale/RealESRGAN_x4plus.safetensors"
+          export STUDIO_TEST_SD_UPSCALER="$RUNNER_TEMP/RealESRGAN_x4plus.safetensors"
           uv run pytest -q -rs --durations=5 tests/test_sdcpp_real.py
 
   publish:
