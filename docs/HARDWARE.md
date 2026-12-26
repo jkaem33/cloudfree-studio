@@ -45,8 +45,8 @@ Intel Macs are not supported. 32-bit Windows is not supported.
 
 | Graphics card | Windows x64 | Linux x64 |
 |---|---|---|
-| NVIDIA, driver 580 or newer | CUDA 13.5 (with the CUDA runtime from the same release) | CUDA 13.5 |
-| NVIDIA, driver 551–579 (Windows) / 570–579 (Linux) | CUDA 12.4 (with the CUDA runtime) | CUDA 12.8 |
+| NVIDIA, driver 580 or newer | CUDA 13.5 (with the CUDA runtime from the same release) | CUDA 13.5 (with the CUDA runtime) |
+| NVIDIA, driver 551–579 (Windows) / 570–579 (Linux) | CUDA 12.4 (with the CUDA runtime) | CUDA 12.8 (with the CUDA runtime) |
 | NVIDIA with an older driver | Vulkan | Vulkan (needs the Vulkan loader) |
 | AMD or Intel | Vulkan | Vulkan (needs the Vulkan loader) |
 | none, or no Vulkan loader on Linux | CPU | CPU |
@@ -68,7 +68,8 @@ The CUDA and Vulkan builds also contain the CPU code, and the CPU code picks the
 Notes:
 - **Vulkan on Linux** needs the system's `libvulkan.so.1` (package `libvulkan1` on Debian/Ubuntu, `vulkan-loader` on Fedora/Arch) and a GPU driver with Vulkan support (Mesa RADV for AMD, Mesa ANV for Intel, the NVIDIA driver). Without the loader, Studio uses the CPU builds.
 - **Linux builds of stable-diffusion.cpp** are made on Ubuntu 24.04. They probably need glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or newer). On older systems sd-cli does not start, and Studio says that the system's C library (glibc) is too old instead of rendering.
-- **llama.cpp CUDA on Linux** needs the CUDA runtime libraries (`libcudart`, `libcublas` of the matching CUDA major version). The catalog does not ship them for Linux yet (on Windows it does). Without them, `llama-server` quietly runs on the processor. Install the CUDA runtime from your distribution's or NVIDIA's packages (the CUDA toolkit is not needed in full). The chat works either way.
+- **llama.cpp CUDA on Linux** needs the CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`). Studio downloads them with the engine, from the same llama.cpp release (0.4–0.6 GB), and does not touch the system. `libcuda.so.1` comes with the NVIDIA driver. An engine installed with version 3.4.0 or older lacks the runtime: move llama.cpp to the Trash on the Models page and download it again.
+- **The chat runs on the processor despite a graphics card:** llama.cpp says nothing about this itself. On Linux, Studio therefore asks the engine for its graphics cards before it loads the chat model. If a CUDA or Vulkan build finds none, the chat still works, and the model display above the chat and **Settings** name the cause: the CUDA runtime is missing, the NVIDIA driver is missing, or there is no usable card.
 - **Changing the graphics card or the driver:** the build is chosen at install time. After installing a GPU driver, delete the engine on the Models page (it goes to the Trash) and download it again, so Studio picks the GPU build.
 - **AMD on Linux and Windows** uses Vulkan, not ROCm. ROCm builds exist upstream but are not in the catalog.
 

@@ -143,6 +143,15 @@ describe('what runs on this computer (settings)', () => {
     expect(host.querySelector('button')?.textContent).toBe('Modelle öffnen')
   })
 
+  it('says why the chat runs on the processor although the engine is made for a graphics card', () => {
+    studio.status = { features: windows(), llm: { model: 'Qwen3.5 9B', state: 'ready', cpu_reason: 'driver_missing' } }
+    act(() => root.render(<PlatformSection status={studio.status as Status} active={false} />))
+    const chat = () => host.querySelector('dl > div dd')?.textContent
+    expect(chat()).toContain('the NVIDIA driver was not found')
+    act(() => setLang('de', { persist: false }))
+    expect(chat()).toContain('Der NVIDIA-Treiber wurde nicht gefunden')
+  })
+
   it('shows nothing without features (an older server)', () => {
     studio.status = {}
     act(() => root.render(<PlatformSection status={studio.status as Status} active={false} />))

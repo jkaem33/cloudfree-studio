@@ -58,6 +58,13 @@ export const platform: Shape<typeof en> = {
     },
     generic: 'Gerade nicht verfügbar.',
   },
+  /** Der Build ist für eine Grafikkarte, das Chatmodell läuft aber auf dem Prozessor (llm.cpu_reason). */
+  cpu: {
+    pill: 'auf dem Prozessor',
+    cuda_runtime_missing: 'Der Chat läuft auf dem Prozessor und ist langsam: Der Engine fehlen die CUDA-Bibliotheken von NVIDIA. Leg llama.cpp auf der Seite „Modelle“ in den Papierkorb und lade es neu. Die Bibliotheken sind jetzt dabei.',
+    driver_missing: 'Der Chat läuft auf dem Prozessor und ist langsam: Der NVIDIA-Treiber wurde nicht gefunden (libcuda.so.1). Installiere den Treiber und starte den Computer neu.',
+    no_device: 'Der Chat läuft auf dem Prozessor und ist langsam: llama.cpp hat keine nutzbare Grafikkarte gefunden. Prüf den Grafiktreiber, bei NVIDIA mit nvidia-smi, und starte den Computer neu.',
+  },
   feature: {
     chat: 'Chat',
     images: 'Bilder',

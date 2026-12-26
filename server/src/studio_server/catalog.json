@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-22",
+  "updated": "2026-12-25",
   "hosts": [
     "huggingface.co",
     "github.com",
@@ -3176,6 +3176,13 @@
           "size": 242645820,
           "sha256": "ded84158a9ea5af84349398dee449a17ab266584a2aa77ddfd1cf8dd7729cf82",
           "unpack": "tar.gz"
+        },
+        {
+          "path": "cudart-llama-b13368-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/cudart-llama-b13368-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "size": 594379620,
+          "sha256": "c9bd3c9415eecbd5295e160845264d153e6715977be83b3469130d2900f5bc22",
+          "unpack": "tar.gz"
         }
       ],
       "license": {
@@ -3223,6 +3230,13 @@
           "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz",
           "size": 227579048,
           "sha256": "5e02a5c20816617e12a1a80bccb28adb796effd60a277280bedece458d7f3ebd",
+          "unpack": "tar.gz"
+        },
+        {
+          "path": "cudart-llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/cudart-llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "size": 444080035,
+          "sha256": "23b3f4a151e762dc15690450a4504b6d0e32cce441a6b6fbe9ae9c5cb3cb875d",
           "unpack": "tar.gz"
         }
       ],

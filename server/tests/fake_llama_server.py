@@ -14,6 +14,7 @@ starts llama-server with a filtered environment. Keys (all optional):
 - fail_start: print this text and exit 1 before binding
 - model_path_override: /props reports this model path (a "foreign" server)
 - ignore_term: ignore SIGTERM (Studio must escalate to SIGKILL)
+- devices: lines that `--list-devices` prints (default: no graphics card, like a build that finds none)
 - log: path of a JSON-lines file; every request and the start is appended there
 - embed_dims: length of the embedding vectors (default 1024)
 - embed_delay: seconds before an embedding answer
@@ -338,6 +339,9 @@ class Server(ThreadingHTTPServer):
 def main():
     log({"event": "start", "argv": sys.argv[1:], "has_key": bool(os.environ.get("LLAMA_API_KEY")),
          "env_keys": sorted(os.environ)})
+    if "--list-devices" in sys.argv[1:]:
+        print("\n".join(["Available devices:", *(CONFIG.get("devices") or ["  (none)"])]), flush=True)
+        return
     if CONFIG.get("fail_start"):
         print(CONFIG["fail_start"], flush=True)
         sys.exit(1)

@@ -134,7 +134,7 @@ An engine is a separate program. Studio starts it and does not link it.
 | `llama.cpp-*` | llama.cpp b13368 (`llama-server`), one build per system and graphics card | chat with GGUF models, knowledge | [MIT License](https://opensource.org/license/mit) | no | – |
 | `sd.cpp-*` | stable-diffusion.cpp master-1257 (`sd-cli`), one build per system and graphics card | images, video and upscaling on Windows and Linux | [MIT License](https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE) | no | – |
 
-If you pass `draw-things-cli` on to others, the GPL applies to you: you must also offer the source code. The Windows CUDA builds come with NVIDIA's CUDA runtime from the same releases, which is under NVIDIA's own license. The engine archives contain the license texts of the libraries built into them.
+If you pass `draw-things-cli` on to others, the GPL applies to you: you must also offer the source code. The CUDA builds come with NVIDIA's CUDA runtime from the same releases, which is under NVIDIA's own license. The engine archives contain the license texts of the libraries built into them.
 
 MLX, mlx-lm, mlx-vlm and mlx-whisper run models on a Mac too. They are Python packages of the server, see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 

@@ -6,6 +6,7 @@ import {
   abilitiesText,
   buildKind,
   buildText,
+  cpuReasonText,
   featureReason,
   featureStateText,
   fixableOnModelsPage,
@@ -41,7 +42,7 @@ export function PlatformSection({ status, active }: { status: Status | null; act
   const detailOf = (key: FeatureKey): string | null => {
     const f = features[key]
     if (f.available) {
-      if (key === 'chat') return backendLine(models, features.chat.backend)
+      if (key === 'chat') return cpuReasonText(status?.llm) ?? backendLine(models, features.chat.backend)
       if (key === 'knowledge') return backendLine(models, features.knowledge.backend)
       if (key === 'images') return backendLine(models, features.images.engine)
       return null

@@ -422,6 +422,18 @@ it.each([
   expect(host.querySelector('.mem-legend__hint')!.textContent).toContain(hint)
 })
 
+it('the model display says when the chat runs on the processor, and what to do', async () => {
+  const llm = { state: 'ready', idle_unload_minutes: 15, unload_at: null, cpu_reason: 'cuda_runtime_missing' }
+  studio.value = { connection: 'online', status: { models: { downloads: [], needs_setup: false, active_chat: 'm' }, llm, workbench: 'frei' } }
+  await show(<ModelPill stream={null} />)
+  expect(host.querySelector('.pill__sub')!.textContent).toBe('· on the processor')
+  await click((b) => b.className.includes('pill'))
+  expect(host.querySelector('.pill-pop__models.is-missing')!.textContent).toContain('move llama.cpp to the Trash and download it again')
+  studio.value = { connection: 'online', status: { models: { downloads: [], needs_setup: false, active_chat: 'm' }, llm: { ...llm, cpu_reason: null }, workbench: 'frei' } }
+  await show(<ModelPill key="gpu" stream={null} />)
+  expect(host.textContent).not.toContain('processor')
+})
+
 it('says when memory is short in a long chat, and does not call the chat full', async () => {
   const note = (tokens: number, memoryShort: boolean) =>
     show(<LongChatNote ctx={{ tokens, limit: 65536, warn_at: 49152 }} onSummarize={() => {}} disabled={false} memoryShort={memoryShort} />)

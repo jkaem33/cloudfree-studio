@@ -61,6 +61,13 @@ export const platform = {
     },
     generic: 'Not available right now.',
   },
+  /** The engine build is made for a graphics card, but the chat model runs on the processor (llm.cpu_reason). */
+  cpu: {
+    pill: 'on the processor',
+    cuda_runtime_missing: 'The chat runs on the processor and is slow: the engine lacks NVIDIA’s CUDA libraries. On the Models page, move llama.cpp to the Trash and download it again. The libraries now come with it.',
+    driver_missing: 'The chat runs on the processor and is slow: the NVIDIA driver was not found (libcuda.so.1). Install the driver, then restart the computer.',
+    no_device: 'The chat runs on the processor and is slow: llama.cpp found no usable graphics card. Check the graphics driver, on NVIDIA with nvidia-smi, then restart the computer.',
+  },
   feature: {
     chat: 'Chat',
     images: 'Images',

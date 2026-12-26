@@ -1295,6 +1295,8 @@ class Studio:
             "vision": self.llm.vision,
             "mode": self.llm.mode,
             "backend": self.llm.backend_id,
+            # why the last load uses no graphics card although the engine build is made for one
+            "cpu_reason": getattr(self.llm.backend, "cpu_reason", None),
         }
 
     def integrity_view(self) -> dict[str, Any]:
