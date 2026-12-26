@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import threading
@@ -453,7 +454,8 @@ def _stored_language(monkeypatch):
 def read_sse(response) -> list[tuple[str, Any]]:
     events: list[tuple[str, Any]] = []
     event, data = None, []
-    for line in response.iter_lines():
+    # Lines end as in the browser (web/src/api/sse.ts). iter_lines() also splits at U+0085 or U+2028 in an answer.
+    for line in re.split(r"\r\n|\r|\n", "".join(response.iter_text())):
         if line == "":
             if event is not None or data:
                 events.append((event or "message", json.loads("\n".join(data)) if data else None))
