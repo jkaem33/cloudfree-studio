@@ -13,6 +13,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 ### Fixed
 - **NVIDIA cards on Linux:** the CUDA builds of llama.cpp now come with NVIDIA's CUDA libraries, as on Windows (0.4–0.6 GB more to download). Without them, the chat silently ran on the processor. If you already have such an engine, move llama.cpp to the Trash on the Models page and download it again. Not yet tested with a real NVIDIA card.
 - **Linux:** if the chat runs on the processor although the engine is made for a graphics card, the model display and Settings say so and name the cause: missing CUDA libraries, a missing NVIDIA driver or no usable card.
+- **Chat with llama.cpp (Windows, Linux and GGUF models on a Mac):** a piece of an answer was lost without a message if it contained one of three rare characters that some programs take for the end of a line (U+0085, U+2028, U+2029). They now arrive like any other character.
 
 ## [3.4.0] – 2026-12-25
 

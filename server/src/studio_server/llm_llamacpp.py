@@ -55,7 +55,7 @@ import time
 from collections import deque
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Callable, Iterable, Iterator, Sequence
 
 import httpx
 
@@ -942,7 +942,7 @@ class LlamaCppBackend:
                     _raise_for(resp)
                 n = 0
                 finished = False
-                for data in _sse_events(resp.iter_lines()):
+                for data in _sse_events(resp.iter_bytes()):
                     if "error" in data and not data.get("content"):
                         raise RuntimeError(_error_text(data["error"]))
                     text = str(data.get("content") or "")
@@ -1044,9 +1044,21 @@ def _b64(path: str) -> str:
     return base64.b64encode(Path(path).read_bytes()).decode("ascii")
 
 
-def _sse_events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
+def _lines(blocks: Iterable[bytes]) -> Iterator[str]:
+    """The lines of a byte stream. Only "\\n" ends one: llama-server writes U+0085, U+2028 and U+2029 in an answer
+    as they are, and httpx's `iter_lines()` would cut the event there, so its text would be lost."""
+    rest = b""
+    for block in blocks:
+        *lines, rest = (rest + block).split(b"\n")
+        for line in lines:
+            yield line.decode("utf-8", errors="replace")
+    if rest:
+        yield rest.decode("utf-8", errors="replace")
+
+
+def _sse_events(blocks: Iterable[bytes]) -> Iterator[dict[str, Any]]:
     """Server-sent events from llama-server: `data: {...}` lines (and `error: {...}`)."""
-    for line in lines:
+    for line in _lines(blocks):
         line = line.strip()
         if not line or line.startswith(":"):
             continue
