@@ -430,13 +430,13 @@ def test_models_page_attaches_and_releases_the_helper(settings, make_app, monkey
     assert studio.seher.backend is None and studio.seher.state == "fehlt"
 
 
-def test_catalog_offers_dictation_on_pcs_only():
+def test_catalog_offers_dictation_everywhere_but_on_apple_silicon():
     from studio_server import catalog
 
     found = {e.id: e for e in catalog.load().entries if e.role == "dictation" and e.format == "onnx"}
     assert list(found) == ["whisper-small-onnx", "whisper-turbo-onnx"]
     for e in found.values():
-        assert sorted(e.platforms) == ["linux-arm64", "linux-x64", "windows-arm64", "windows-x64"]
+        assert sorted(e.platforms) == ["linux-arm64", "linux-x64", "macos-x64", "windows-arm64", "windows-x64"]
         assert e.path in dictation.ONNX_MODELS and e.source["revision"] in json.dumps([f.url for f in e.files])
         names = sorted(f.path for f in e.files)
         assert [n.split("-", 1)[1] for n in names] == ["decoder.int8.onnx", "encoder.int8.onnx", "tokens.txt"]

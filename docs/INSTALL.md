@@ -17,7 +17,7 @@ To let an AI coding agent do the source installation for you, give it the reposi
 
 ## Mac app
 
-**You need** a Mac with Apple silicon (M1 or later) and macOS 15 or later. The app brings its own Python and everything else except models.
+**You need** a Mac with Apple silicon (M1 or later) and macOS 15 or later. The app brings its own Python and everything else except models. There is no ready-made app for Macs with an Intel processor; install [from source](#from-source) there and use a browser, or build the app yourself (`./mac-app/build.sh`).
 
 1. Download `Cloudfree-<version>-macOS-arm64.zip` and `SHA256SUMS.txt` from the [release page](https://github.com/jkaem33/cloudfree-studio/releases).
 2. Compare the checksum: `shasum -a 256 Cloudfree-*-macOS-arm64.zip` must print the value from `SHA256SUMS.txt`.
@@ -41,7 +41,7 @@ This separates chats, images, settings and models. It does not separate the chos
 
 A window around Studio with a tray icon. The installers contain the server, Python and the interface; you need neither the repository nor `setup`.
 
-**You need** an x64 computer. There are no installers for arm64.
+**You need** an x64 computer. There are no installers for arm64; install [from source](#from-source) there.
 
 Download the file for your system and `SHA256SUMS.txt` from the [release page](https://github.com/jkaem33/cloudfree-studio/releases). The file names follow this pattern:
 
@@ -89,15 +89,16 @@ Or go step by step:
 | | Mac | Windows | Linux |
 |---|---|---|---|
 | System | macOS 15 or later | Windows 10 22H2 or Windows 11, 64-bit | for images: Ubuntu 24.04, Debian 13, Fedora 40 or newer |
-| Processor | Apple silicon | x64; arm64 without images | x64; arm64 without images |
+| Processor | Apple silicon; Intel (slow, images need macOS 26) | x64; arm64 (slow, images need Windows 11) | x64; arm64 (slow) |
 | Memory | 32 GB for the full set; 8–24 GB with smaller models | 8 GB for a small chat model, better 16 GB or more | as Windows |
-| Graphics card | built in | NVIDIA, AMD or Intel makes it fast; it also works without | the same, plus the Vulkan loader (`libvulkan1` / `vulkan-loader`) |
+| Graphics card | built in; not used on an Intel Mac | NVIDIA, AMD or Intel makes it fast; it also works without | the same, plus the Vulkan loader (`libvulkan1` / `vulkan-loader`) |
 | Free disk space | about 60 GB for the full set, a few GB for a small one | about 20 GB with images, a few GB without | as Windows |
 
 - **Tested on real hardware:** a MacBook Air M5 with 32 GB. Windows and Linux are tested only in GitHub Actions, without a graphics card.
 - **macOS 14:** setup accepts it, but one Python package (OpenCV) has no ready-made file for macOS 14, so your Mac would have to compile it. We have not tried that.
-- Intel Macs and 32-bit Windows are not supported.
-- Video and guided pictures need a Mac with Apple silicon or an x64 PC. On a PC, these two, dictation, chat titles and image descriptions are not yet tested on real hardware. The full list is in [HARDWARE.md](HARDWARE.md#features-per-system).
+- **Macs with an Intel processor and arm64 PCs** do everything on the processor: small chat models are usable, one picture takes minutes, a clip hours. They are tested only in GitHub Actions, with tiny models.
+- 32-bit Windows is not supported ([why](HARDWARE.md#features-per-system)).
+- On a PC, video and guided pictures, dictation, chat titles and image descriptions are not yet tested on real hardware. The full list is in [HARDWARE.md](HARDWARE.md#features-per-system).
 
 ## 2. Install the tools
 
@@ -414,7 +415,7 @@ To remove only a model, use **Move to Trash** on the Models page. On Windows, it
 | "Not enough free space: … needed, … free" | free space on the drive of `STUDIO_HOME`, or choose a smaller set |
 | "A server already answers on port 8790" | another Studio is still running: quit it there |
 | image engine red in the sidebar | `./setup.sh --verify` / `.\setup.ps1 -Verify` shows what is missing |
-| Linux: stable-diffusion.cpp says glibc is too old | the official builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer |
+| Linux: stable-diffusion.cpp says glibc is too old | the builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer |
 | Linux: images or chat run on the processor despite a graphics card | click the model display above the chat: it names the cause (see [HARDWARE.md](HARDWARE.md#which-engine-build-studio-picks)). Install the GPU driver and, for the Vulkan builds, the Vulkan loader (`libvulkan1`). Then delete the engine on the Models page and download it again |
 | Windows: "DLL not found" from an engine | update the graphics driver; for NVIDIA CUDA builds, Studio installs the CUDA runtime next to the engine itself |
 | memory display "elevated", the computer gets slow | close other large apps; unload the chat model from the model pill |

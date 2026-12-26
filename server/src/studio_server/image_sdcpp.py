@@ -99,8 +99,8 @@ SDCPP_DIR = "sd.cpp"
 CURRENT = "current"
 # Program names in a release (sd-cli since 2026; "sd" in older builds). Never sd-server.
 BINARY_NAMES = ("sd-cli", "sd")
-# Platforms with an official build (catalog.sdcpp_build)
-SDCPP_PLATFORMS = ("windows-x64", "linux-x64")
+# Platforms with a build (catalog.sdcpp_build)
+SDCPP_PLATFORMS = ("windows-x64", "linux-x64", "windows-arm64", "linux-arm64", "macos-x64")
 CPU_TIMEOUT_SECONDS = 120 * 60
 GiB = 1024**3
 # Compute buffers on top of the weights at about one megapixel (estimate, see HARDWARE.md)
@@ -190,7 +190,7 @@ i18n.register({
     },
     "sdcpp.glibc": {
         "en": "stable-diffusion.cpp does not run on this Linux version: its C library (glibc) is too old. "
-              "The official builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer.",
+              "The builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer.",
         "de": "stable-diffusion.cpp läuft auf dieser Linux-Version nicht: ihre C-Bibliothek (glibc) ist zu alt. "
               "Die offiziellen Builds brauchen Ubuntu 24.04, Debian 13, Fedora 40 oder neuer.",
     },
@@ -217,10 +217,16 @@ i18n.register({
         "de": "Unter Modelle {name} installieren.",
     },
     "sdcpp.no_build": {
-        "en": "There is no official stable-diffusion.cpp build for this processor (ARM), so pictures and videos "
+        "en": "There is no stable-diffusion.cpp build for this processor, so pictures and videos "
               "cannot be made on this computer.",
-        "de": "Für diesen Prozessor (ARM) gibt es keinen offiziellen Build von stable-diffusion.cpp. Bilder und "
+        "de": "Für diesen Prozessor gibt es keinen Build von stable-diffusion.cpp. Bilder und "
               "Videos lassen sich auf diesem Computer deshalb nicht erstellen.",
+    },
+    "sdcpp.system_old": {
+        "en": "Pictures and videos need macOS 26 on a Mac with an Intel processor, and Windows 11 on a PC with an "
+              "ARM processor. Update the system to create them on this computer.",
+        "de": "Bilder und Videos brauchen auf einem Mac mit Intel-Prozessor macOS 26 und auf einem PC mit ARM-Prozessor "
+              "Windows 11. Aktualisiere das System, um sie auf diesem Computer zu erstellen.",
     },
     "sdcpp.frames_missing": {
         "en": "stable-diffusion.cpp wrote {got} of {wanted} frames. Try a smaller size or fewer frames.",
@@ -318,6 +324,16 @@ def local_platform() -> str:
     machine = platform.machine().lower()
     arch = "arm64" if machine in ("arm64", "aarch64") else "x64" if machine in ("x86_64", "amd64") else machine
     return f"{os_name}-{arch}"
+
+
+def platform_problem() -> str | None:
+    """Why no build runs on this computer, or None."""
+    key = local_platform()
+    if key not in SDCPP_PLATFORMS:
+        return msg("sdcpp.no_build")
+    if not hardware.image_build_runs(*key.split("-", 1), hardware.system_version()):
+        return msg("sdcpp.system_old")
+    return None
 
 
 # ---- Status -----------------------------------------------------------------------------
@@ -674,7 +690,8 @@ class SdCppEngine(ImageEngine):
 
     # ---- what it can do -------------------------------------------------------------------------
     def capabilities(self, status: EngineStatus | None = None) -> dict[str, Any]:
-        supported = local_platform() in SDCPP_PLATFORMS or bool(self._explicit)
+        problem = None if self._explicit else platform_problem()
+        supported = problem is None
         found = find_sd_binary(self.engine_root, self._explicit)
         entry = self.active_model()
         caps = self._caps(entry)
@@ -693,6 +710,7 @@ class SdCppEngine(ImageEngine):
             "supported": supported,
             "available": supported and found is not None and entry is not None,
             "reason": reason,
+            "detail": problem,
             "model": entry.id if entry else None,
             "model_name": entry.name if entry else None,
             **caps,
@@ -868,6 +886,12 @@ class SdCppEngine(ImageEngine):
             log.warning("STUDIO_SDCPP_ARGS could not be read; ignored")
             return []
 
+    @staticmethod
+    def _device_flags() -> list[str]:
+        """An Intel Mac: the processor only. The Mac build contains Metal, but upstream does not test it on
+        the AMD and Intel graphics of these Macs (llama.cpp leaves Metal out of its Intel build)."""
+        return ["--backend", "cpu"] if platform_support.IS_MACOS and not platform_support.apple_silicon() else []
+
     # ---- command --------------------------------------------------------------------------------
     @staticmethod
     def _kind(opts: RunOptions) -> str:
@@ -939,7 +963,7 @@ class SdCppEngine(ImageEngine):
         opts = options or RunOptions()
         plan = self.plan(preset, width, height, opts)
         plan.output = Path(output)
-        argv = [str(self.binary)]
+        argv = [str(self.binary), *self._device_flags()]
         if plan.kind == "hochskalieren":
             if plan.canvas is None:
                 raise EngineError(msg("engine.input_missing"))
@@ -1044,7 +1068,7 @@ class SdCppEngine(ImageEngine):
     def shot_command(self, shot: Shot) -> list[str]:
         """Arguments for `shot`. Writes the prompt files next to its output, so no prompt is in argv."""
         entry, folder, work = shot.entry, self._model_dir(shot.entry), shot.output.parent
-        argv = [str(self.binary)]
+        argv = [str(self.binary), *self._device_flags()]
         if shot.upscale:
             name = entry.sdcpp["upscalers"][str(shot.upscale)]
             argv += ["-M", "upscale", "--upscale-model", str(folder / name), "-i", str(shot.init),

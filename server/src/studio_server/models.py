@@ -878,7 +878,7 @@ class ModelManager:
 
     def _check_supported(self, e: Entry, hw: hardware.Hardware) -> None:
         plat = catalog_mod.platform_key(hw)
-        if not e.supports(plat):
+        if not e.supports(plat) or (catalog_mod.entry_fit(e, hw) or {}).get("fit") == "unsupported":
             raise ModelError(422, "unsupported", msg("models.unsupported", name=e.name, platform=plat))
 
     def _check_license(self, e: Entry) -> None:

@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from PIL import Image
 
 from . import engine, film, i18n, image_tools, platform_support
-from .image_sdcpp import FRAME, SDCPP_PLATFORMS, SdCppEngine, Shot, local_platform
+from .image_sdcpp import FRAME, SdCppEngine, Shot, platform_problem
 
 log = logging.getLogger("studio.sdcpp")
 # Longest film in frames: 240 are ten seconds at 24 frames, with a fast card about an hour
@@ -101,8 +101,9 @@ def ready(manager, entry):
 
 def unavailable(studio, model):
     """Why this model cannot work here: the true reason, and what to install instead."""
-    if not platform_support.IS_MACOS and local_platform() not in SDCPP_PLATFORMS and not studio.engine._explicit:
-        return i18n.msg("sdcpp.no_build")
+    problem = platform_problem() if active(studio) and not studio.engine._explicit else None
+    if problem:
+        return problem
     cat = studio.models.cat
     entry = cat.get(model)
     if not entry or entry.backend != "sdcpp":

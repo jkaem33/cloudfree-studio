@@ -8,28 +8,34 @@ This page says which features run on which computer, which engine build Studio p
 
 "–" means the feature is not available there. The app then says why.
 
-| | Mac, Apple silicon | Windows 10/11 x64 | Linux x64 | Windows / Linux on arm64 |
-|---|---|---|---|---|
-| Chat | MLX (or llama.cpp with GGUF) | llama.cpp (GGUF) | llama.cpp (GGUF) | llama.cpp, processor only |
-| Images (from a prompt or photo, variants, edit, retouch) | Draw Things engine; Qwen Image 2.1 Turbo by default | stable-diffusion.cpp | stable-diffusion.cpp | – (no stable-diffusion.cpp build) |
-| Upscaling | Real-ESRGAN ×2, ×4 | Real-ESRGAN ×4 (×2 = ×4, then scaled down) | as Windows | – |
-| Knowledge from your folders | llama.cpp embeddings (Metal) | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings |
-| Dictation (Whisper) | yes (MLX) | yes, processor | as Windows | yes, processor |
-| Helper model (chat titles, prompt helper; image descriptions while idle) | yes (MLX) | with Qwen3.5 4B or 2B (GGUF), processor; descriptions need the 4B | as Windows | as Windows x64 |
-| Video from text or a picture (Workspace) | Wan 2.1, Wan 2.2 | Wan 2.1, Wan 2.2 | as Windows | – |
-| Image comparison and LoRA styles (Workspace) | yes; styles for Qwen Image 2.1 (`.ckpt`) | yes; styles for the image model in use (`.safetensors`) | as Windows | – |
-| Guided pictures and clips | ControlNet (6 kinds), FLUX.2 Klein, Wan 2.2 | ControlNet Canny, Depth and OpenPose, FLUX.2 klein, Qwen Image 2.1; clips frame by frame, up to 240 frames | as Windows | – |
-| Restoring detail with SeedVR2, MiniMax H3 | yes | – | – | – |
-| Text recognition (OCR) and cutting out a subject | yes (Apple Vision) | with models from Models, on the processor | as Windows | as Windows |
-| Lip sync (Wav2Lip, processor) | yes | with YuNet to find the faces | as Windows | as Windows |
-| Speech, transcription, speaker turns, singing voice, separating vocals (processor) | yes | yes | yes | yes |
-| Score editor, timeline, layers, texts and code, workflows | yes | yes | yes | yes |
-| Security modes Offline and Enterprise (packaged apps) | yes | yes; Enterprise needs Pro, Enterprise or Education | yes; Enterprise needs gocryptfs, Ubuntu 24.04 and later need the .deb | – |
-| Ready-made app | Mac app (macOS 15 or later) | desktop app (.msi, .exe) | desktop app (.AppImage, .deb) | none, use the browser |
-| Setup | `./setup.sh` | `.\setup.ps1` | `./setup.sh` | `.\setup.ps1` / `./setup.sh` |
-| Tested on real hardware | yes (M5, 32 GB) | no | no | no |
+| | Mac, Apple silicon | Windows 10/11 x64 | Linux x64 | Windows on arm64 | Linux on arm64 | Mac, Intel processor |
+|---|---|---|---|---|---|---|
+| Chat | MLX (or llama.cpp with GGUF) | llama.cpp (GGUF) | llama.cpp (GGUF) | llama.cpp, processor only | llama.cpp, processor only | llama.cpp, processor only |
+| Images (from a prompt or photo, variants, edit, retouch) | Draw Things engine; Qwen Image 2.1 Turbo by default | stable-diffusion.cpp | stable-diffusion.cpp | Windows 11: stable-diffusion.cpp (x64 build, translated by Windows) | stable-diffusion.cpp (Studio's own build), processor only | macOS 26: stable-diffusion.cpp, processor only |
+| Upscaling | Real-ESRGAN ×2, ×4 | Real-ESRGAN ×4 (×2 = ×4, then scaled down) | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Knowledge from your folders | llama.cpp embeddings (Metal) | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings |
+| Dictation (Whisper) | yes (MLX) | yes, processor | as Windows | yes, processor | yes, processor | yes, processor |
+| Helper model (chat titles, prompt helper; image descriptions while idle) | yes (MLX) | with Qwen3.5 4B or 2B (GGUF), processor; descriptions need the 4B | as Windows | as Windows x64 | as Windows x64 | as Windows |
+| Video from text or a picture (Workspace) | Wan 2.1, Wan 2.2 | Wan 2.1, Wan 2.2 | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Image comparison and LoRA styles (Workspace) | yes; styles for Qwen Image 2.1 (`.ckpt`) | yes; styles for the image model in use (`.safetensors`) | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Guided pictures and clips | ControlNet (6 kinds), FLUX.2 Klein, Wan 2.2 | ControlNet Canny, Depth and OpenPose, FLUX.2 klein, Qwen Image 2.1; clips frame by frame, up to 240 frames | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Restoring detail with SeedVR2, MiniMax H3 | yes | – | – | – | – | – |
+| Text recognition (OCR) and cutting out a subject | yes (Apple Vision) | with models from Models, on the processor | as Windows | as Windows x64 | as Windows x64 | yes (Apple Vision) |
+| Lip sync (Wav2Lip, processor) | yes | with YuNet to find the faces | as Windows | as Windows x64 | as Windows x64 | yes |
+| Speech, transcription, speaker turns, singing voice, separating vocals (processor) | yes | yes | yes | yes | yes | yes |
+| Score editor, timeline, layers, texts and code, workflows | yes | yes | yes | yes | yes | yes |
+| Security modes Offline and Enterprise (packaged apps) | yes | yes; Enterprise needs Pro, Enterprise or Education | yes; Enterprise needs gocryptfs, Ubuntu 24.04 and later need the .deb | – | – | – |
+| Ready-made app | Mac app (macOS 15 or later) | desktop app (.msi, .exe) | desktop app (.AppImage, .deb) | none, use the browser | none, use the browser | none, use the browser or build your own (`./mac-app/build.sh`) |
+| Setup | `./setup.sh` | `.\setup.ps1` | `./setup.sh` | `.\setup.ps1` | `./setup.sh` | `./setup.sh` |
+| Tested on real hardware | yes (M5, 32 GB) | no | no | no | no | no |
 
-Intel Macs are not supported. 32-bit Windows is not supported.
+**arm64 and Intel Macs:** everything runs on the processor, so expect small chat models and minutes per picture, and hours for a clip. GitHub Actions installs Studio on such computers, chats, and renders and enlarges a small picture with tiny models. Video and guided pictures have not run there, and nobody has measured the speed.
+
+- **Windows on arm64:** stable-diffusion.cpp has no build for it. Studio uses the x64 build, which Windows 11 translates. Windows 10 on arm64 cannot do that.
+- **Mac with an Intel processor:** the official stable-diffusion.cpp build needs macOS 26. With macOS 15 you get everything else. The last official llama.cpp build for these Macs is b13171, a little older than the one for other computers; newer chat models may need a newer one.
+- **Linux on arm64:** stable-diffusion.cpp has no official build for it. Studio builds it itself in GitHub Actions, from the unchanged source of the same release ([workflow](../.github/workflows/engine-linux-arm64.yml)). Like the x64 build it needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Raspberry Pi OS based on Debian 13).
+
+**32-bit Windows is not supported:** none of the engines has a build for it, and a 32-bit program can use at most 4 GB of memory, too little for the models.
 
 **Dictation, helper model and image descriptions on a PC** run on the processor, so that they never take graphics memory from the chat or an image. They are not yet tested on real PC hardware, and their speed is not measured.
 
@@ -39,9 +45,9 @@ Intel Macs are not supported. 32-bit Windows is not supported.
 
 ## Which engine build Studio picks
 
-`setup.ps1`, `setup.sh` and the app's model manager use the same code for this (`hardware.llama_build` and `catalog.sdcpp_build` in `server/src/studio_server/`), so they always agree. All builds are the official release builds of the upstream projects, pinned to one release and checked by sha256 (see the model catalog `server/src/studio_server/catalog.json`).
+`setup.ps1`, `setup.sh` and the app's model manager use the same code for this (`hardware.llama_build` and `catalog.sdcpp_build` in `server/src/studio_server/`), so they always agree. All builds are the official release builds of the upstream projects (one exception: stable-diffusion.cpp for Linux on arm64), pinned to one release and checked by sha256 (see the model catalog `server/src/studio_server/catalog.json`).
 
-**Chat and knowledge: llama.cpp** (release b13368)
+**Chat and knowledge: llama.cpp** (release b13368; on a Mac with an Intel processor b13171, the last one with a build for it)
 
 | Graphics card | Windows x64 | Linux x64 |
 |---|---|---|
@@ -52,7 +58,7 @@ Intel Macs are not supported. 32-bit Windows is not supported.
 | none, or no Vulkan loader on Linux | CPU | CPU |
 | arm64 | CPU | CPU |
 
-On a Mac with Apple silicon it is the macOS arm64 build (Metal); there it runs the knowledge search, and GGUF chat models if you choose one (the chat uses MLX by default).
+On a Mac with Apple silicon it is the macOS arm64 build (Metal); there it runs the knowledge search, and GGUF chat models if you choose one (the chat uses MLX by default). On a Mac with an Intel processor it is the CPU build: it does not use the graphics card.
 
 **Images: stable-diffusion.cpp** (release master-1257-9496c7b)
 
@@ -62,6 +68,9 @@ On a Mac with Apple silicon it is the macOS arm64 build (Metal); there it runs t
 | NVIDIA with an older driver | Vulkan | Vulkan |
 | AMD or Intel | Vulkan | Vulkan (needs the Vulkan loader) |
 | none | CPU (slow) | CPU (slow) |
+| arm64 | the x64 CPU build, translated by Windows 11 (very slow) | CPU, built by Studio (slow) |
+
+On a Mac with an Intel processor and macOS 26 it is the official macOS build, which contains both processor types. Studio keeps it on the processor.
 
 The CUDA and Vulkan builds also contain the CPU code, and the CPU code picks the best instruction set (SSE, AVX2, AVX-512) when it starts.
 
@@ -113,6 +122,7 @@ These come from the catalog code (`catalog.recommend`) for typical computers; `.
 | Windows, 32 GB, Radeon RX 7800 XT 16 GB | Qwen3.5 9B on Vulkan | Z-Image Turbo on Vulkan | ~14 GB |
 | Linux, 32 GB, RTX 3060 12 GB (driver 580) | Qwen3.5 9B on CUDA 13.5 | Z-Image Turbo on Vulkan | ~15 GB |
 | Windows or Linux, 16 GB, no graphics card | Qwen3.5 2B on the CPU | none recommended (can be added, slow) | ~2 GB |
+| Mac with an Intel processor, 16 GB | Qwen3.5 2B on the CPU | none recommended (can be added with macOS 26, slow) | ~2 GB |
 | Mac with Apple silicon, 32 GB | Qwen3.6 35B-A3B (MLX) | Qwen Image 2.1 Turbo (Draw Things) | ~42 GB |
 
 On a computer without a graphics card, setup does not recommend an image model, because one image takes minutes on the processor. You can still add one on the Models page.
@@ -137,13 +147,13 @@ The guide values per model and preset are in the catalog (`sdcpp.presets.*.guide
 | Mac: chat, images with Qwen Image 2.1 Turbo, dictation, helper model | by hand with the real models | a MacBook Air M5 with 32 GB |
 | Mac: every other model | the Models page shows it per entry. **Tested here** means that Studio has produced something with this model on this computer. **Compatible** means only that format, parts and engine match | your computer |
 | Server and interface on every system | automatic tests with stand-ins for the engines | locally and in GitHub Actions |
-| llama.cpp chat | the real `llama-server` with a small model, processor only | GitHub Actions (Linux, Windows) |
+| llama.cpp chat | the real `llama-server` with a small model, processor only | GitHub Actions (Linux and Windows, x64 and arm64; Macs with an Intel processor) |
 | llama.cpp knowledge | the real `llama-server --embedding` | GitHub Actions (Linux) |
-| stable-diffusion.cpp | the real `sd-cli` renders and enlarges a small image, processor only | GitHub Actions (Linux, Windows) |
+| stable-diffusion.cpp | the real `sd-cli` renders and enlarges a small image, processor only | GitHub Actions (Linux and Windows, x64 and arm64; Mac with an Intel processor and macOS 26) |
 | Packaged server | starts from the finished package and answers | GitHub Actions (Mac, Windows, Linux) |
 | Desktop app | installers are built, unit tests run; on Linux it also starts against a stand-in | GitHub Actions |
 
-**Not tested at all:** a real graphics card on Windows or Linux, dictation, the helper model and image descriptions with the real models on a PC, the desktop app and the installers on a real PC, long runs on a PC laptop's battery, MiniMax H3 (it needs 64 GB of free memory). Reports are very welcome, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+**Not tested at all:** a real graphics card on Windows or Linux, a person's own arm64 PC or Intel Mac, video and guided pictures on those, dictation, the helper model and image descriptions with the real models on a PC, the desktop app and the installers on a real PC, long runs on a PC laptop's battery, MiniMax H3 (it needs 64 GB of free memory). Reports are very welcome, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Known limits
 

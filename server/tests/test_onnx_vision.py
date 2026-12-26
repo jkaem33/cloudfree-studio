@@ -474,7 +474,7 @@ def test_entries_are_pinned_and_only_for_pcs():
     entries = [e for e in cat.entries if e.backend == "vision"]
     assert {e.id for e in entries} == set(onnx_vision.MODELS.values())
     for entry in entries:
-        assert set(entry.platforms) == PC and entry.role == "vision" and entry.bundle == "optional"
+        assert set(entry.platforms) == PC | ({"macos-x64"} if entry.id == onnx_vision.MODELS["depth"] else set()) and entry.role == "vision" and entry.bundle == "optional"
         assert not entry.license["requires_acceptance"] and compatibility.adapter(entry).probe == "package"
         for part in entry.files:
             assert len(part.url.split("/resolve/")[1].split("/")[0]) == 40 and len(part.sha256) == 64
@@ -483,7 +483,7 @@ def test_entries_are_pinned_and_only_for_pcs():
     assert [p.path for p in cat.get(onnx_vision.MODELS["ocr"]).files] == [
         "text_detection.onnx", "text_recognition.onnx", "text_recognition.yml"]
     assert [p.path for p in cat.get(onnx_vision.MODELS["pose"]).files] == ["yolox_l.onnx", "dw-ll_ucoco_384.onnx"]
-    assert set(cat.get("wav2lip-96").platforms) == PC | {"macos-arm64"}
+    assert set(cat.get("wav2lip-96").platforms) == PC | {"macos-arm64", "macos-x64"}
 
 
 # ---- the server ------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """CI smoke test: start the real server, check `features` for this OS, stop it through the app route.
 
-Used by the server jobs of .github/workflows/ci.yml on Linux and Windows (and runnable on a Mac):
+Used by the server jobs of .github/workflows/ci.yml on Linux and Windows and by devices.yml (and runnable on a Mac):
 
     uv run python tests/ci_smoke.py --port 8899 --home <empty folder> [--expect-os linux]
 
@@ -44,7 +44,7 @@ def expected_os() -> str:
     return {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux" if sys.platform.startswith("linux") else "other")
 
 
-def check_features(features: dict, os_name: str) -> list[str]:
+def check_features(features: dict, os_name: str, image_build: bool = True) -> list[str]:
     problems: list[str] = []
 
     def want(cond: bool, text: str) -> None:
@@ -56,22 +56,22 @@ def check_features(features: dict, os_name: str) -> list[str]:
     want(features.get("chat", {}).get("supported") is True, "chat must be supported")
     images = features.get("images") or {}
     knowledge = features.get("knowledge") or {}
-    if os_name == "macos":
-        # Apple silicon: the Mac stays as it was (Draw Things, MLX features)
-        if plat.get("apple_silicon"):
-            want(images.get("engine") == "drawthings", f"Mac image engine is {images.get('engine')!r}")
-            want(features.get("dictation", {}).get("supported") is True, "dictation must be supported on the Mac")
-    else:
-        want(plat.get("apple_silicon") is False, "apple_silicon must be false off the Mac")
+    if plat.get("apple_silicon"):
+        # The Mac stays as it was (Draw Things, MLX features)
+        want(os_name == "macos", f"apple_silicon must be false on {os_name}")
+        want(images.get("engine") == "drawthings", f"Mac image engine is {images.get('engine')!r}")
+        want(features.get("dictation", {}).get("supported") is True, "dictation must be supported on the Mac")
+    else:  # Windows, Linux and a Mac with an Intel processor
         for name in ("dictation", "helper", "describe"):
             f = features.get(name) or {}
             want(f.get("supported") is True and f.get("available") is False and f.get("reason") == "model_missing",
                  f"{name} must be supported and wait for a model on {os_name}: {f}")
             want(bool(f.get("detail")), f"{name} needs a detail text that names the model")
         want(images.get("engine") == "sdcpp", f"image engine is {images.get('engine')!r}, expected 'sdcpp'")
-        want(images.get("supported") is True, f"images must be supported on {os_name}: {images}")
+        want(images.get("supported") is image_build, f"images supported must be {image_build} on {os_name}: {images}")
         # Nothing is installed: not available, with a reason the interface can explain
-        want(images.get("available") is False and images.get("reason") in ("engine_missing", "model_missing"),
+        reasons = ("engine_missing", "model_missing") if image_build else ("platform",)
+        want(images.get("available") is False and images.get("reason") in reasons,
              f"images without engine/model must say why: {images}")
         want(knowledge.get("supported") is True, f"knowledge must be supported on {os_name}: {knowledge}")
         want(knowledge.get("backend") in ("llamacpp", None), f"knowledge backend is {knowledge.get('backend')!r}")
@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=8899)
     ap.add_argument("--home", type=Path, required=True, help="empty STUDIO_HOME for this run")
     ap.add_argument("--expect-os", default=expected_os())
+    ap.add_argument("--no-image-build", action="store_true", help="no stable-diffusion.cpp exists for this computer")
     ap.add_argument("--timeout", type=float, default=180.0)
     args = ap.parse_args(argv)
     if args.port == 8790:
@@ -138,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
                 problems.append("/api/status has no 'features'")
             else:
                 print("features:", json.dumps(features, indent=1, ensure_ascii=False))
-                problems += check_features(features, args.expect_os)
+                problems += check_features(features, args.expect_os, not args.no_image_build)
             # Shutdown route: wrong token 403, right token 202, then the server ends by itself
             code, _ = request(args.port, "/api/app/shutdown", "POST", {"X-Studio-Shutdown-Token": "x" * 64})
             if code != 403:

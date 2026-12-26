@@ -1,11 +1,11 @@
 #!/bin/sh
-# Cloudfree Studio – one-line install for macOS (Apple silicon) and Linux (x64):
+# Cloudfree Studio – one-line install for macOS and Linux (x64 and arm64):
 #
 #   curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh
 #   curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh -s -- --models minimal
 #
 # What it does, and nothing else:
-#   1. checks the system (macOS arm64 or Linux x64);
+#   1. checks the system (macOS or Linux, x64 or arm64);
 #   2. installs uv (https://docs.astral.sh/uv/) into ~/.local/bin if it is missing – no admin rights;
 #   3. gets the latest release of Cloudfree Studio into STUDIO_HOME/website
 #      (git clone if git is there, else the release archive from GitHub);
@@ -30,12 +30,11 @@ is_release() {
 
 os="$(uname -s)"; arch="$(uname -m)"
 case "$os/$arch" in
-    Darwin/arm64) default_home="$HOME/Projekte/studio" ;;
-    Linux/x86_64|Linux/amd64)
+    Darwin/arm64|Darwin/x86_64) default_home="$HOME/Projekte/studio" ;;
+    Linux/x86_64|Linux/amd64|Linux/aarch64|Linux/arm64)
         if [ -d "$HOME/Projekte/studio/website" ]; then default_home="$HOME/Projekte/studio"   # a 1.0 install
         else default_home="${XDG_DATA_HOME:-$HOME/.local/share}/cloudfree-studio"; fi ;;
-    Darwin/*) die "Cloudfree Studio needs a Mac with Apple silicon (this one is $arch). See docs/HARDWARE.md." ;;
-    Linux/*) die "Linux on $arch is not supported by this installer yet (x64 only). See docs/HARDWARE.md." ;;
+    Darwin/*|Linux/*) die "Cloudfree Studio needs an x64 or arm64 processor (this one is $arch). See docs/HARDWARE.md." ;;
     *) die "This installer is for macOS and Linux. On Windows run: irm https://raw.githubusercontent.com/$REPO_SLUG/main/install.ps1 | iex" ;;
 esac
 home="${STUDIO_HOME:-$default_home}"

@@ -41,7 +41,7 @@ Cloudfree Studio runs AI models on the computer in front of you. Your chats, doc
 - **Chat** with a local language model. You can add documents (PDF, Word, Excel, text) and images, see the documents as they look beside the chat, let it answer from your own folders with sources, go back to earlier answers, and export to Word, Excel, Markdown or HTML.
 - **Images:** from a prompt or your own photo in one step. With variants, retouching, enlarging, storyboards, projects, and a night shift that works through a list of ideas while the computer is plugged in.
 - **Workspace:** compare texts and code, read the text in pictures and scans, run several steps one after another or on a schedule, combine image layers, cut clips on a timeline, transcribe and speak text, write melodies.
-- **Video:** short videos, changing a picture or clip with a guide image. Video needs a Mac or an x64 PC. On a PC it was tested only with a stand-in for the video engine, not yet with the real models or on a real PC.
+- **Video:** short videos, changing a picture or clip with a guide image. On a PC it was tested only with a stand-in for the video engine, not yet with the real models or on a real PC.
 
 What runs on your computer depends on its memory and graphics card. The [hardware page](docs/HARDWARE.md) says so in detail, and the app shows for every model whether it fits. Many of the tools for video, voices and music are marked **Experimental** in the app: they work, but expect mistakes.
 
@@ -114,8 +114,12 @@ Then open `http://localhost:8790`. Setup picks models that fit your computer. Th
 | Mac with Apple silicon, 32 GB or more | yes | yes | yes | on a MacBook Air M5 with 32 GB |
 | Mac with Apple silicon, 8–24 GB | with smaller models | depends on the memory | depends on the memory | no |
 | Windows 10/11 or Linux, x64 | yes | yes; slow without a graphics card | yes; without a graphics card a clip takes hours | only in GitHub Actions, without a graphics card; video only with a stand-in for the engine |
-| Windows or Linux, arm64 | yes, on the processor | no | no | no |
-| Intel Mac, 32-bit Windows | no | no | no | – |
+| Windows 11, arm64 | yes, on the processor | yes, very slow | yes; a clip takes hours | only in GitHub Actions, with tiny models; video not at all |
+| Mac with an Intel processor | yes, on the processor | from macOS 26, slow | from macOS 26; a clip takes hours | only in GitHub Actions, with tiny models; video not at all |
+| Linux, arm64 | yes, on the processor | yes, slow | yes; a clip takes hours | only in GitHub Actions, with tiny models; video not at all |
+| 32-bit Windows | no | no | no | – |
+
+32-bit Windows is the gap that remains: none of the engines has a build for it, and a 32-bit program can use at most 4 GB of memory, too little for these models.
 
 Nobody has run Studio on a real PC with a graphics card yet. If you do, please [tell us](SUPPORT.md) how it went.
 

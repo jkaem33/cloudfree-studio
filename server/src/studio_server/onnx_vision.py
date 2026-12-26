@@ -1,6 +1,7 @@
 """Text recognition, cut-outs, poses, depth and faces on Windows and Linux.
 
-A Mac uses Apple's Vision (vision.swift). Everywhere else pinned models from the catalog (backend
+A Mac uses Apple's Vision (vision.swift), one with an Intel processor only the depth model of this file.
+Everywhere else pinned models from the catalog (backend
 `vision`) do it with ONNX Runtime in a process of its own, `onnx_vision_worker.py`. The process stays
 for a few seconds, so that the next picture of a film or the next part of a cut-out does not load the
 model again. One at a time: another kind of work ends the one before it.
@@ -8,6 +9,7 @@ model again. One at a time: another kind of work ends the one before it.
 import atexit
 import json
 import logging
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -111,7 +113,7 @@ class Worker:
         with ExitStack() as stack:
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory(
                 prefix="eingabe-", dir=manager.settings.work_dir, ignore_cleanup_errors=True)))
-            self.errors = folder/"worker-errors.txt"
+            self.folder, self.errors = folder, folder/"worker-errors.txt"
             with self.errors.open("wb") as stderr:
                 self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
                                              cwd=folder, **platform_support.popen_group_kwargs())
@@ -131,6 +133,13 @@ class Worker:
 
     def close(self):
         self._stack.close()
+        # Windows: `python.exe` of an environment starts the real Python, which can end a moment later
+        # and holds its folder until then
+        for _ in range(20):
+            if not self.folder.exists():
+                break
+            time.sleep(.1)
+            shutil.rmtree(self.folder, ignore_errors=True)
 
     def ask(self, action, data, cancel):
         """(header, result). Ends the process when it takes too long or nobody waits any more."""

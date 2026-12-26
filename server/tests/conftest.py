@@ -410,12 +410,20 @@ def on_mac(monkeypatch):
     monkeypatch.setattr(platform_support, "apple_silicon", lambda: True)
     monkeypatch.setattr(models, "local_platform", lambda: "macos-arm64")
     monkeypatch.setattr(enterprise, "_platform", lambda: "macos-arm64")
-    if hardware.detect().os != "macos":
+    if not hardware.detect().apple_silicon:
         monkeypatch.setattr(hardware, "_cache", hardware.Hardware(
             os="macos", os_version="15.0", arch="arm64", cpu="Apple M", cpu_cores=10, ram_bytes=32 * 1024**3,
             apple_silicon=True, unified_memory=True, gpus=[hardware.Gpu(name="Apple M", vendor="apple", metal="metal4")]))
     if "h264_videotoolbox" not in av.codecs_available:
         monkeypatch.setattr(platform_support, "h264_encoder", lambda: ("libx264", {"preset": "veryfast"}))
+
+
+@pytest.fixture
+def pc_command(monkeypatch):
+    """The command line of a PC on every computer: an Intel Mac would add `--backend cpu`."""
+    from studio_server.image_sdcpp import SdCppEngine
+
+    monkeypatch.setattr(SdCppEngine, "_device_flags", staticmethod(lambda: []))
 
 
 @pytest.fixture

@@ -20,7 +20,9 @@ dependencies = [
     "mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
     # knowledge.py (vector index); came only through mlx before 2.0
     "numpy>=2.5.5",
-    "onnxruntime>=1.23,<2",
+    "onnxruntime>=1.23,<2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    # 1.23 is the last version with a package for Macs with an Intel processor
+    "onnxruntime>=1.23,<1.24; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "pillow>=13.0.0",
     "pillow-heif>=1.9.0",
     "pydantic>=2.14.4",

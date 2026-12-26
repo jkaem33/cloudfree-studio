@@ -264,6 +264,7 @@ def _cmd(eng, tmp_path, preset="entwurf", options=None, w=1216, h=896, seed=42):
                              negative_prompt_file=None, output=tmp_path / "roh.png", options=options)
 
 
+@pytest.mark.usefixtures("pc_command")
 def test_command_text(sd, tmp_path, settings):
     argv = _cmd(sd, tmp_path, seed=(1 << 33) + 5)
     folder = settings.models_dir / "sdcpp" / "tiny-z"
@@ -316,6 +317,7 @@ def test_command_edit_and_references_with_qwen(sd, tmp_path, settings, cat):
     assert eng.active_model().id == "tiny-z"
 
 
+@pytest.mark.usefixtures("pc_command")
 def test_command_upscale_x4_and_x2_via_x4(sd, tmp_path, settings, cat):
     canvas = tmp_path / "ausgang.png"
     with pytest.raises(EngineError):

@@ -116,8 +116,12 @@ cd cloudfree-studio
 | Mac mit Apple-Chip, ab 32 GB | ja | ja | ja | auf einem MacBook Air M5 mit 32 GB |
 | Mac mit Apple-Chip, 8–24 GB | mit kleineren Modellen | je nach Arbeitsspeicher | je nach Arbeitsspeicher | nein |
 | Windows 10/11 oder Linux, x64 | ja | ja; ohne Grafikkarte langsam | ja; ohne Grafikkarte dauert ein Clip Stunden | nur in GitHub Actions, ohne Grafikkarte; Video nur mit einer Ersatz-Engine |
-| Windows oder Linux, arm64 | ja, auf dem Prozessor | nein | nein | nein |
-| Intel-Mac, 32-Bit-Windows | nein | nein | nein | – |
+| Windows 11, arm64 | ja, auf dem Prozessor | ja, sehr langsam | ja; ein Clip dauert Stunden | nur in GitHub Actions, mit winzigen Modellen; Video gar nicht |
+| Mac mit Intel-Prozessor | ja, auf dem Prozessor | ab macOS 26, langsam | ab macOS 26; ein Clip dauert Stunden | nur in GitHub Actions, mit winzigen Modellen; Video gar nicht |
+| Linux, arm64 | ja, auf dem Prozessor | ja, langsam | ja; ein Clip dauert Stunden | nur in GitHub Actions, mit winzigen Modellen; Video gar nicht |
+| 32-Bit-Windows | nein | nein | nein | – |
+
+Nur 32-Bit-Windows bleibt eine Lücke: Keine der Engines hat einen Build dafür, und ein 32-Bit-Programm kann höchstens 4 GB Arbeitsspeicher nutzen. Das ist zu wenig für diese Modelle.
 
 Auf einem echten PC mit Grafikkarte lief Studio noch nie. Wenn du es ausprobierst, [erzähl uns](SUPPORT.md) bitte, wie es lief.
 

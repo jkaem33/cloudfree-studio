@@ -231,11 +231,18 @@ OS="$(uname -s)"
 ARCH="$(uname -m)"
 case "$OS" in
   Darwin)
-    [ "$ARCH" = "arm64" ] || die_with "Cloudfree Studio needs a Mac with Apple silicon (M1 or later). Intel Macs are not supported."
+    if [ "$ARCH" != "arm64" ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+      die_with "This terminal runs in Intel mode (Rosetta) on a Mac with Apple silicon. Open a terminal without Rosetta and run this again."
+    fi
     MACOS="$(sw_vers -productVersion)"
     [ "${MACOS%%.*}" -ge 14 ] || die_with "macOS 14 (Sonoma) or later required, found: $MACOS."
-    ok "macOS $MACOS on Apple silicon"
-    [ "${MACOS%%.*}" -ge 15 ] || echo "  Note: one library (OpenCV) has no ready-made package for macOS 14. It is built here, which takes long and may fail. macOS 15 avoids that."
+    if [ "$ARCH" = "arm64" ]; then ok "macOS $MACOS on Apple silicon"
+    else
+      ok "macOS $MACOS on an Intel processor"
+      note "On an Intel Mac everything runs on the processor: small chat models are usable, one image takes minutes."
+      [ "${MACOS%%.*}" -ge 26 ] || note "Images and video need macOS 26 on an Intel Mac. Chat, knowledge and dictation work with this version."
+    fi
+    [ "$ARCH" != "arm64" ] || [ "${MACOS%%.*}" -ge 15 ] || echo "  Note: one library (OpenCV) has no ready-made package for macOS 14. It is built here, which takes long and may fail. macOS 15 avoids that."
     RAM_GB=$(( $(sysctl -n hw.memsize) / 1073741824 ))
     ;;
   Linux)

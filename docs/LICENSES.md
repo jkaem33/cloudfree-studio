@@ -50,11 +50,11 @@ Whisper Small and Turbo are OpenAI's models, converted to ONNX by the author of 
 | `qwen-image-2.1` | Qwen Image 2.1 Turbo (8-bit) | images | Mac | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) | yes | **limited:** as we understand it, research and non-commercial use; keep Qwen's license notice when you pass it on |
 | `qwen-image-2.1-base` | Qwen Image 2.1 (8-bit) | images | Mac | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) | yes | **limited:** as we understand it, research and non-commercial use; no longer used, you can move it to the Trash |
 | `realesrgan` | Real-ESRGAN (2x and 4x) | upscaling | Mac | [BSD 3-Clause License](https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE) | no | – |
-| `z-image-turbo-sdcpp` | Z-Image Turbo (GGUF 4-bit) | images | Windows, Linux (x64) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
-| `qwen-image-2.1-sdcpp` | Qwen Image 2.1 Turbo (GGUF 4-bit) | images | Windows, Linux (x64) | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) | yes | **limited:** as we understand it, research and non-commercial use; keep Qwen's license notice when you pass it on |
-| `qwen-image-2.1-sdcpp-q8` | Qwen Image 2.1 Turbo (GGUF 8-bit) | images | Windows, Linux (x64) | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) | yes | **limited:** as we understand it, research and non-commercial use; keep Qwen's license notice when you pass it on |
-| `flux.2-klein-4b-sdcpp` | FLUX.2 klein 4B (GGUF 8-bit) | images | Windows, Linux (x64) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
-| `realesrgan-sdcpp` | Real-ESRGAN (4x (2x by downscaling)) | upscaling | Windows, Linux (x64) | [BSD 3-Clause License](https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE) | no | – |
+| `z-image-turbo-sdcpp` | Z-Image Turbo (GGUF 4-bit) | images | Windows, Linux, Mac (Intel) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
+| `qwen-image-2.1-sdcpp` | Qwen Image 2.1 Turbo (GGUF 4-bit) | images | Windows, Linux, Mac (Intel) | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) | yes | **limited:** as we understand it, research and non-commercial use; keep Qwen's license notice when you pass it on |
+| `qwen-image-2.1-sdcpp-q8` | Qwen Image 2.1 Turbo (GGUF 8-bit) | images | Windows, Linux, Mac (Intel) | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) | yes | **limited:** as we understand it, research and non-commercial use; keep Qwen's license notice when you pass it on |
+| `flux.2-klein-4b-sdcpp` | FLUX.2 klein 4B (GGUF 8-bit) | images | Windows, Linux, Mac (Intel) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
+| `realesrgan-sdcpp` | Real-ESRGAN (4x (2x by downscaling)) | upscaling | Windows, Linux, Mac (Intel) | [BSD 3-Clause License](https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE) | no | – |
 
 ### Guided pictures and video
 
@@ -70,23 +70,23 @@ Whisper Small and Turbo are OpenAI's models, converted to ONNX by the author of 
 | `wav2lip-96` | Wav2Lip (96 · ONNX) | lip sync | all | [Wav2Lip · Non-commercial research](https://github.com/Rudrabha/Wav2Lip#disclaimer) | yes | **limited:** non-commercial research, and only with the consent of the person shown |
 | `wan-2.1-t2v-1.3b` | Wan 2.1 T2V 1.3B (Q8P) | video | Mac | [Apache-2.0](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B) | yes | – |
 | `wan-2.2-ti2v-5b` | Wan 2.2 TI2V 5B (Q8P) | video | Mac | [Apache-2.0](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B) | yes | – |
-| `sd15-controlnet-canny-sdcpp` | SD 1.5 · ControlNet Canny (1.1) | guided pictures and video | Windows, Linux (x64) | [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5), [ControlNet 1.1 (OpenRAIL)](https://huggingface.co/lllyasviel/ControlNet-v1-1) | yes | **limited:** use restrictions listed in the license |
-| `sd15-controlnet-depth-sdcpp` | SD 1.5 · ControlNet Depth (1.1) | guided pictures and video | Windows, Linux (x64) | [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5), [ControlNet 1.1 (OpenRAIL)](https://huggingface.co/lllyasviel/ControlNet-v1-1) | yes | **limited:** use restrictions listed in the license |
-| `sd15-controlnet-openpose-sdcpp` | SD 1.5 · ControlNet OpenPose (1.1) | guided pictures and video | Windows, Linux (x64) | [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5), [ControlNet 1.1 (OpenRAIL)](https://huggingface.co/lllyasviel/ControlNet-v1-1) | yes | **limited:** use restrictions listed in the license |
-| `wan-2.2-ti2v-5b-sdcpp` | Wan 2.2 TI2V 5B (GGUF 4-bit) | video | Windows, Linux (x64) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
-| `wan-2.2-ti2v-5b-sdcpp-q8` | Wan 2.2 TI2V 5B (GGUF 8-bit) | video | Windows, Linux (x64) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
-| `wan-2.1-t2v-1.3b-sdcpp` | Wan 2.1 T2V 1.3B (FP16) | video | Windows, Linux (x64) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
+| `sd15-controlnet-canny-sdcpp` | SD 1.5 · ControlNet Canny (1.1) | guided pictures and video | Windows, Linux, Mac (Intel) | [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5), [ControlNet 1.1 (OpenRAIL)](https://huggingface.co/lllyasviel/ControlNet-v1-1) | yes | **limited:** use restrictions listed in the license |
+| `sd15-controlnet-depth-sdcpp` | SD 1.5 · ControlNet Depth (1.1) | guided pictures and video | Windows, Linux, Mac (Intel) | [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5), [ControlNet 1.1 (OpenRAIL)](https://huggingface.co/lllyasviel/ControlNet-v1-1) | yes | **limited:** use restrictions listed in the license |
+| `sd15-controlnet-openpose-sdcpp` | SD 1.5 · ControlNet OpenPose (1.1) | guided pictures and video | Windows, Linux, Mac (Intel) | [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5), [ControlNet 1.1 (OpenRAIL)](https://huggingface.co/lllyasviel/ControlNet-v1-1) | yes | **limited:** use restrictions listed in the license |
+| `wan-2.2-ti2v-5b-sdcpp` | Wan 2.2 TI2V 5B (GGUF 4-bit) | video | Windows, Linux, Mac (Intel) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
+| `wan-2.2-ti2v-5b-sdcpp-q8` | Wan 2.2 TI2V 5B (GGUF 8-bit) | video | Windows, Linux, Mac (Intel) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
+| `wan-2.1-t2v-1.3b-sdcpp` | Wan 2.1 T2V 1.3B (FP16) | video | Windows, Linux, Mac (Intel) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | no | – |
 
 ### Text recognition, cut-outs, poses, depth and faces
 
-A Mac uses Apple's Vision for this and needs none of these packages. They have not been tested on a real PC yet.
+A Mac uses Apple's Vision for this and needs none of these packages, except for the depth maps on a Mac with an Intel processor. They have not been tested on a real PC yet.
 
 | Entry | Package | Used for | Computers | License | Consent | Limits |
 |---|---|---|---|---|---|---|
 | `pp-ocrv6-small` | PP-OCRv6 (small) | text in pictures and scanned PDFs | Windows, Linux | [Apache License 2.0](https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE) | no | – |
 | `birefnet-lite` | BiRefNet lite (16-bit) | cutting out the subject | Windows, Linux | [MIT License](https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE) | no | – |
 | `dwpose-384` | DWPose (384) with YOLOX-L | body poses for ControlNet OpenPose | Windows, Linux | [Apache License 2.0](https://github.com/IDEA-Research/DWPose/blob/onnx/LICENSE), [YOLOX (Apache-2.0)](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE) | no | – |
-| `depth-anything-v2-small` | Depth Anything V2 Small (16-bit) | depth maps for ControlNet Depth | Windows, Linux | [Apache License 2.0](https://huggingface.co/depth-anything/Depth-Anything-V2-Small) | no | – |
+| `depth-anything-v2-small` | Depth Anything V2 Small (16-bit) | depth maps for ControlNet Depth | Windows, Linux, Mac (Intel) | [Apache License 2.0](https://huggingface.co/depth-anything/Depth-Anything-V2-Small) | no | – |
 | `yunet-face` | YuNet (2023) | finding faces for lip sync | Windows, Linux | [MIT License](https://huggingface.co/opencv/face_detection_yunet/blob/main/LICENSE) | no | – |
 
 ### Speech, transcription and music
@@ -131,8 +131,8 @@ An engine is a separate program. Studio starts it and does not link it.
 | Entry | Program | Used for | License | Consent | Limits |
 |---|---|---|---|---|---|
 | `drawthings-engine` | `draw-things-cli` v26.1128.0 | images, video and upscaling on a Mac | [GNU General Public License v3.0](https://github.com/drawthingsai/draw-things-community) | no | – |
-| `llama.cpp-*` | llama.cpp b13368 (`llama-server`), one build per system and graphics card | chat with GGUF models, knowledge | [MIT License](https://opensource.org/license/mit) | no | – |
-| `sd.cpp-*` | stable-diffusion.cpp master-1257 (`sd-cli`), one build per system and graphics card | images, video and upscaling on Windows and Linux | [MIT License](https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE) | no | – |
+| `llama.cpp-*` | llama.cpp b13368, on a Mac with an Intel processor b13171 (`llama-server`), one build per system and graphics card | chat with GGUF models, knowledge | [MIT License](https://opensource.org/license/mit) | no | – |
+| `sd.cpp-*` | stable-diffusion.cpp master-1257 (`sd-cli`), one build per system and graphics card; the one for Linux on arm64 is built by Studio from the unchanged source | images, video and upscaling on Windows, Linux and Macs with an Intel processor | [MIT License](https://github.com/leejet/stable-diffusion.cpp/blob/master/LICENSE) | no | – |
 
 If you pass `draw-things-cli` on to others, the GPL applies to you: you must also offer the source code. The CUDA builds come with NVIDIA's CUDA runtime from the same releases, which is under NVIDIA's own license. The engine archives contain the license texts of the libraries built into them.
 

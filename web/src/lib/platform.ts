@@ -164,8 +164,8 @@ export function buildKind(id: string): BuildKind {
   if (/cuda/.test(s)) return 'cuda'
   if (/vulkan/.test(s)) return 'vulkan'
   if (/rocm|hip/.test(s)) return 'rocm'
-  if (/metal|macos/.test(s)) return 'metal'
   if (/-cpu$|cpu/.test(s)) return 'cpu'
+  if (/metal|macos/.test(s)) return 'metal'
   return 'unknown'
 }
 
