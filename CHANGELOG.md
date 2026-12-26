@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.4.1] – 2026-12-26
+
 ### Security
 - **Offline and Enterprise on a Mac:** a program inside the lock could attach a disk image or a RAM disk, and macOS then mounted it under `/Volumes`. The documentation said that mounting was closed. Nothing left the Mac this way, and no protected folder could be covered. The lock now refuses the system services and drivers that attach an image. Ejecting a volume stays possible.
 
@@ -334,7 +336,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.1...HEAD
+[3.4.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.2.0...v3.3.0
