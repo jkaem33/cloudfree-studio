@@ -10,6 +10,8 @@ name: Image engine for Linux on arm64
 # New version: change SD_COMMIT and SD_BUILD here together with the other stable-diffusion.cpp entries,
 # let the pull request build and test, copy size and sha256 from its summary into the catalog, publish.
 on:
+  push:  # only until the first publication
+    branches: [claude/project-thread-3kydb5]
   pull_request:
     paths: [".github/workflows/engine-linux-arm64.yml"]
   workflow_dispatch:
@@ -29,7 +31,7 @@ env:
 jobs:
   build:
     name: Build sd-cli
-    if: ${{ !inputs.publish_run }}
+    if: ${{ !inputs.publish_run && github.event_name != 'push' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -123,7 +125,7 @@ jobs:
 
   publish:
     name: Publish the tested file
-    if: ${{ inputs.publish_run }}
+    if: ${{ inputs.publish_run || github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -131,7 +133,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN: ${{ inputs.publish_run }}
+      RUN: ${{ inputs.publish_run || '52011385854' }}
       TAG: engine-sd.cpp-master-1257-9496c7b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
