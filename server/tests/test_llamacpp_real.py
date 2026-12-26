@@ -20,7 +20,7 @@ import pytest
 
 from studio_server import i18n
 from studio_server.llm import THINKING_CLOSING, THINKING_CLOSING_TOKENS, LLMService, sampling_for
-from studio_server.llm_llamacpp import LlamaCppBackend
+from studio_server.llm_llamacpp import LlamaCppBackend, _sse_events
 
 from conftest import process_gone
 
@@ -123,6 +123,17 @@ async def test_real_server_end_to_end(backend):
         ]
         prompt = await svc._run(lambda: backend.render_prompt(history, False, tools=tools))
         assert "make_image" in prompt and "a cat" in prompt
+
+        # Unusual line separators arrive as they are. A grammar, because no model writes them on request.
+        odd = "a\x85b\u2028c\u2029d"
+        body = {"prompt": prompt, "n_predict": 32, "stream": True, "grammar": f'root ::= "{odd}"'}
+
+        def raw_stream():
+            with backend._require().stream("POST", "/completion", json=body) as resp:
+                return b"".join(resp.iter_bytes())
+        raw = await svc._run(raw_stream)
+        assert all(c.encode() in raw for c in "\x85\u2028\u2029"), raw  # not escaped
+        assert "".join(e.get("content") or "" for e in _sse_events([raw])) == odd
 
         # Stop: closes the stream quickly, the server stays usable
         stop = threading.Event()
