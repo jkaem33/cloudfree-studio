@@ -4,6 +4,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [3.5.1] – 2026-12-27
+
+### Changed
+- Updated package: Shiki 4.8.2, which colors the code in answers. Nothing looks or works differently.
+
 ## [3.5.0] – 2026-12-26
 
 ### Added
@@ -349,7 +354,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.1...HEAD
+[3.5.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.3.1...v3.4.0
