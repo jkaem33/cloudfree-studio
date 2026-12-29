@@ -312,13 +312,15 @@ def test_cpu_only_pc_gets_no_image_model(cat):
 WINDOWS_ADAPTERS = {
     "Intel(R) UHD Graphics 620": 1073741824, "Intel(R) Iris(R) Xe Graphics": 134217728, "AMD Radeon(TM) Graphics": 2147483648,
     "NVIDIA GeForce RTX 3050 Laptop GPU": 4293918720, "NVIDIA GeForce RTX 4050 Laptop GPU": 4293918720,
-    "AMD Radeon RX 5600 XT": 4293918720,
+    "AMD Radeon RX 5600 XT": 4293918720, "Intel(R) Arc(TM) A770 Graphics": 2147479552,
 }
+# The real size in the registry; built-in graphics have an entry there too
+REGISTRY = {"AMD Radeon RX 5600 XT": 6 * GiB, "Intel(R) Arc(TM) A770 Graphics": 16 * GiB, "Intel(R) Iris(R) Xe Graphics": 134217728}
 NVIDIA_SMI = {"NVIDIA GeForce RTX 3050 Laptop GPU": "4096, 566.36", "NVIDIA GeForce RTX 4050 Laptop GPU": "6141, 580.88"}
 CARDS = [("windows", (name,), chat) for name, chat in (
     ("Intel(R) UHD Graphics 620", None), ("Intel(R) Iris(R) Xe Graphics", None), ("AMD Radeon(TM) Graphics", None),
     ("NVIDIA GeForce RTX 3050 Laptop GPU", "qwen3.5-2b-gguf"), ("NVIDIA GeForce RTX 4050 Laptop GPU", "qwen3.5-4b-gguf"),
-    ("AMD Radeon RX 5600 XT", "qwen3.5-4b-gguf"))] + [
+    ("AMD Radeon RX 5600 XT", "qwen3.5-4b-gguf"), ("Intel(R) Arc(TM) A770 Graphics", "qwen3.5-9b-gguf"))] + [
     # a laptop with both: the card counts, wherever it stands in the list
     ("windows", ("Intel(R) UHD Graphics 620", "NVIDIA GeForce RTX 4050 Laptop GPU"), "qwen3.5-4b-gguf"),
     ("linux", (("0x8086", None),), None), ("linux", (("0x1002", 512 * 1024**2),), None),
@@ -348,7 +350,7 @@ def test_built_in_graphics_are_no_graphics_card(cat, tmp_path, monkeypatch, os_n
             return json.dumps([{"Name": n, "AdapterRAM": WINDOWS_ADAPTERS[n], "DriverVersion": "32.0"} for n in named])
         return None
     monkeypatch.setattr(hardware, "Path", lambda *parts: tmp_path if parts == ("/sys/class/drm",) else Path(*parts))
-    monkeypatch.setattr(hardware, "_registry_vram", lambda: {"AMD Radeon RX 5600 XT": 6 * GiB})
+    monkeypatch.setattr(hardware, "_registry_vram", lambda: REGISTRY)
     monkeypatch.setattr(hardware, "_ram_bytes", lambda os_name, run: ram_gb * GiB)
     monkeypatch.setattr(hardware, "_vulkan_present", lambda os_name: True)
     monkeypatch.setattr(hardware.shutil, "which", lambda name: "/usr/bin/nvidia-smi" if smi and name == "nvidia-smi" else None)

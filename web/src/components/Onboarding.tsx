@@ -197,8 +197,12 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
   const models = useMemo(() => list?.models ?? [], [list])
   const byId = useMemo(() => new Map(models.map((m) => [m.id, m])), [models])
   // a set that is already on its way (after a reload of the page) shows its progress
-  const underway = started ?? (starting ? null : runningPreset(rec, models))
-  if (underway !== started) setStarted(underway)
+  // that another window started: its downloads arrive one by one, so a larger set can follow a smaller one
+  const [seen, setSeen] = useState<PresetName | null>(null)
+  const found = started || starting ? null : runningPreset(rec, models)
+  const grown = found && (!seen || rec.presets[found].ids.length > rec.presets[seen].ids.length)
+  if (grown) setSeen(found)
+  const underway = started ?? (grown ? found : seen)
   const p = rec.presets[underway ?? preset]
   const runningIds = underway ? p.ids : null
   const progress = runningIds ? setProgress(models, runningIds) : null

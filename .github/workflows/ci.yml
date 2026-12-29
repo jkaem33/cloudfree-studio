@@ -48,7 +48,7 @@ jobs:
           files="$(git diff --name-only "$BASE" HEAD)"
           echo "$files"
           if grep -qE '^(server/|setup\.(sh|ps1)$|\.github/workflows/(ci|devices)\.yml$)' <<< "$files"; then echo "server=true" >> "$GITHUB_OUTPUT"; else echo "server=false" >> "$GITHUB_OUTPUT"; fi
-          if grep -qE '^(server/|web/|setup\.ps1$|start\.ps1$|install\.ps1$|install\.sh$|setup\.sh$|scripts/ci/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^(server/|web/|setup\.ps1$|start\.(sh|ps1)$|install\.ps1$|install\.sh$|setup\.sh$|scripts/ci/|\.github/workflows/ci\.yml$)' <<< "$files"; then echo "scripts=true" >> "$GITHUB_OUTPUT"; else echo "scripts=false" >> "$GITHUB_OUTPUT"; fi
 
   server:
     # The Mac as it is today: MLX, Draw Things, Whisper (the name stays for required checks)

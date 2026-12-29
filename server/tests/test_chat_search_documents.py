@@ -308,6 +308,21 @@ def test_long_text_is_cut_at_a_line():
     assert doc["pages"][0]["text"].endswith("Zeile mit Text")
 
 
+def test_a_table_of_numbers_is_cut_by_its_tokens():
+    """Every digit is a token: 60,000 characters of them do not fit into a chat, prose does."""
+    row = "2026-12-29;1048,57;-3,2;998877\n"
+    doc = extract("messung.csv", (row * 4000).encode())
+    assert doc["truncated"] and doc["chars"] > 40_000 and doc["pages"][0]["text"].endswith(row.strip())
+    assert documents.MAX_DOC_TOKENS - 100 < doc["tokens"] <= documents.MAX_DOC_TOKENS
+    assert documents.text_tokens("2026;17") == 7  # 2 0 2 6 ; 1 7
+    prose = extract("text.txt", ("Die Sitzung beginnt um neun Uhr.\n" * 4000).encode())
+    assert MAX_DOC_CHARS - 40 < prose["chars"] and prose["tokens"] == documents.estimate_tokens(prose["chars"])
+    pages = documents.from_scan("a.pdf", b"", "\n\n".join(f"[{n}]\n{row * 900}" for n in (1, 2, 3)), 3)
+    assert (pages["page_count"], pages["truncated"]) == (1, True)
+    # the knowledge index reads everything
+    assert extract("messung.csv", (row * 4000).encode(), 1_000_000)["truncated"] is False
+
+
 def test_clean_name_strips_paths_and_controls():
     assert documents.clean_name("../../etc/pass\x07wd.txt") == "passwd.txt"
     assert documents.clean_name("C:\\Users\\x\\Bescheid 2025.pdf") == "Bescheid 2025.pdf"

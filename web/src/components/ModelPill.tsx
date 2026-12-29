@@ -10,7 +10,7 @@ import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
 import { formatList, t, useT } from '../i18n'
 import { openModelsPage } from '../state/models'
 import { chatModelName, formatPercent, jobFraction } from '../lib/models'
-import { cpuReasonText } from '../lib/platform'
+import { cpuReasonText, isMacUI } from '../lib/platform'
 import '../styles/models.css'
 
 type Holder = 'none' | 'text' | 'text-loading' | 'image' | 'unknown'
@@ -391,7 +391,7 @@ export function ModelPill({
               <ErrorNote>{unloadError.text}</ErrorNote>
             ))}
           <ModelsHint status={status} onOpen={() => setOpen(false)} />
-          <p className="pop__note">{t('chat.pill.note')}</p>
+          <p className="pop__note">{t('chat.pill.note')}{isMacUI(status) && ` ${t('chat.pill.measured')}`}</p>
         </div>
       )}
     </div>

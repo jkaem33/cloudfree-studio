@@ -982,7 +982,7 @@ export interface MemoryView {
   diktat?: { bytes: number | null } | null
   /** Idle-time models (image descriptions, embeddings) while loaded. */
   leerlauf?: { bytes: number | null; models: string[] } | null
-  /** Other apps and macOS. */
+  /** Other apps and the system. */
   others: number | null
 }
 

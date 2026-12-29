@@ -24,8 +24,8 @@ if not any(prefix == VISION for prefix, _ in PATH_BODY_LIMITS):
 
 i18n.register({
     "workspace.vision": {
-        "en": "Could not process this file. Use a readable image or an unlocked PDF of up to 25 pages on macOS with Swift.",
-        "de": "Datei nicht lesbar. Verwende ein Bild oder ein unverschlüsseltes PDF bis 25 Seiten auf macOS mit Swift.",
+        "en": "This file could not be processed. Use a readable image or a PDF without a password and with at most 25 pages.",
+        "de": "Diese Datei ließ sich nicht verarbeiten. Nimm ein lesbares Bild oder ein PDF ohne Passwort mit höchstens 25 Seiten.",
     },
     "workspace.subject": {
         "en": "No subject detected. Try a photo with a distinct foreground.",

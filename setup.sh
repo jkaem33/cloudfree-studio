@@ -3,7 +3,7 @@
 # download the engines and models for this computer from the model catalog and verify them by
 # sha256. Safe to run again: anything present is skipped, interrupted downloads resume.
 #
-#   ./setup.sh                       recommended models for this computer (Mac with 32 GB: ~49 GB)
+#   ./setup.sh                       recommended models for this computer (Mac with 32 GB: ~42 GB)
 #   ./setup.sh --models minimal      only the smallest chat model that runs here
 #   ./setup.sh --models none         runtime only; choose the models later in the app (Models)
 #   ./setup.sh --models ID,ID        exactly these catalog entries (see --list), plus their engines
@@ -353,8 +353,10 @@ if [ "$VERIFY_ONLY" = 0 ]; then
     echo
     echo "No models yet: the app suggests models for this computer on first start (Models)."
   fi
-  if [ "$STUDIO_HOME" != "$DEFAULT_HOME" ]; then
+  if [ "${STUDIO_HOME%/}" != "$DEFAULT_HOME" ]; then
+    case "$OS" in Darwin) profile="~/.zprofile" ;; *) profile="~/.bashrc" ;; esac
     echo
-    echo "Important: set STUDIO_HOME=$STUDIO_HOME when starting too (e.g. export it in ~/.zprofile)."
+    echo "Important: STUDIO_HOME must be set when starting too. To keep it, add this line to $profile:"
+    echo "  export STUDIO_HOME=\"$STUDIO_HOME\""
   fi
 fi

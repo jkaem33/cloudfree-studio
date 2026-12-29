@@ -11,7 +11,7 @@ Cloudfree Studio is a small open-source project without paid support. Help happe
 - **The local OpenAI-compatible API:** [docs/LOCAL-API.md](docs/LOCAL-API.md).
 - **Known problems and fixed bugs:** [open issues](https://github.com/jkaem33/cloudfree-studio/issues) and the [changelog](CHANGELOG.md).
 
-Studio can also help you itself: the "Operations" line at the bottom of the sidebar opens the diagnostics (status, versions, recent errors). If the Mac app or the desktop app cannot start the server, its recovery screen shows the last log lines and can run a check and copy the details.
+Studio can also help you itself: "Operations" under "Status" at the bottom of the sidebar opens the diagnostics (status, versions, recent errors). If the Mac app or the desktop app cannot start the server, its recovery screen shows the last log lines and can run a check and copy the details.
 
 ## Ask or report
 

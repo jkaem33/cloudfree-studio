@@ -202,16 +202,18 @@ function Get-NvidiaMajor([string]$Driver) {
     return 0
 }
 
-function Get-StudioHome {
+function Get-DefaultHome {
     # The same rule as platform_support.default_home(), setup.sh and the desktop app.
-    $explicit = Get-EnvValue 'STUDIO_HOME'
-    if ($explicit) {
-        if ($explicit.StartsWith('~')) { $explicit = $HOME + $explicit.Substring(1) }
-        return $explicit
-    }
     $base = Get-EnvValue 'LOCALAPPDATA'
     if (-not $base) { $base = Join-Path $HOME 'AppData\Local' }
     return (Join-Path $base 'CloudfreeStudio')
+}
+
+function Get-StudioHome {
+    $explicit = Get-EnvValue 'STUDIO_HOME'
+    if (-not $explicit) { return (Get-DefaultHome) }
+    if ($explicit.StartsWith('~')) { $explicit = $HOME + $explicit.Substring(1) }
+    return $explicit
 }
 
 function Get-Gpus {
@@ -668,7 +670,7 @@ if (-not $Verify) {
         Write-Host ''
         Write-Host 'No models yet: the app suggests models for this computer on first start (Models).'
     }
-    if (Get-EnvValue 'STUDIO_HOME') {
+    if ($StudioHome.TrimEnd('\', '/') -ne (Get-DefaultHome)) {
         Write-Host ''
         Write-Host 'Important: STUDIO_HOME must be set when starting too. To keep it for your user account:'
         Write-Host "  [Environment]::SetEnvironmentVariable('STUDIO_HOME', '$StudioHome', 'User')"

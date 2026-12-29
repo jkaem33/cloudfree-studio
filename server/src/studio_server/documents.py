@@ -30,6 +30,7 @@ a stored reason (knowledge index) can be shown again in another language.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import codecs
 import hashlib
 import io
@@ -149,6 +150,8 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_PDF_PAGES = 500
 # Text per document in the chat (≈ 19k tokens, on the M5 about 25–70 s of prefill)
 MAX_DOC_CHARS = 60_000
+# The same limit for text with many digits (tables): it leaves room for the longest answer in a new chat
+MAX_DOC_TOKENS = 40_000
 # all documents of one message together
 MAX_MESSAGE_DOC_CHARS = 90_000
 MAX_DOCS_PER_MESSAGE = 5
@@ -199,6 +202,24 @@ def default_doc_name(lang: str | None = None) -> str:
 
 def estimate_tokens(chars: int) -> int:
     return int(chars / CHARS_PER_TOKEN) + 1 if chars > 0 else 0
+
+
+# The Qwen tokenizer makes every digit a token of its own, and mostly the separator after it too
+_DIGITS = re.compile(r"\d\W?")
+
+
+def text_tokens(text: str) -> int:
+    """Like `estimate_tokens`, for a text at hand: a table of numbers has about three times the tokens of prose."""
+    single = sum(map(len, _DIGITS.findall(text)))
+    return single + estimate_tokens(len(text) - single)
+
+
+def _start_of(text: str, max_chars: int, max_tokens: int | None) -> str:
+    """The beginning of `text` within both limits."""
+    cut = text[:max_chars]
+    if max_tokens is None or text_tokens(cut) <= max_tokens:
+        return cut
+    return cut[: bisect.bisect_right(range(len(cut)), max_tokens, key=lambda n: text_tokens(cut[:n])) - 1]
 
 
 def clean_name(name: str | None) -> str:
@@ -319,20 +340,28 @@ def _plain_text(kind: str, data: bytes) -> str:
         raise _error(422, "docs.broken_office") from exc
 
 
+def _token_limit(max_chars: int) -> int | None:
+    """Only for the chat: a longer text (knowledge, comparing) never goes to the model as a whole."""
+    return MAX_DOC_TOKENS if max_chars <= MAX_DOC_CHARS else None
+
+
 def _whole_pages(texts: list[str], total: int, max_chars: int) -> dict[str, Any]:
     """What of a PDF is taken: whole pages from the start, up to `max_chars`."""
     all_chars = sum(len(p) for p in texts)
+    max_tokens = _token_limit(max_chars)
     pages: list[dict[str, Any]] = []
-    used = 0
+    used = tokens = 0
     for i, text in enumerate(texts):
-        if used + len(text) > max_chars:
+        more = text_tokens(text)
+        if used + len(text) > max_chars or max_tokens is not None and tokens + more > max_tokens:
             if not pages:  # the first page alone is too long: cut it
-                cut = text[:max_chars]
+                cut = _start_of(text, max_chars, max_tokens)
                 pages.append({"n": i + 1, "text": cut})
-                used += len(cut)
+                used, tokens = len(cut), text_tokens(cut)
             break
         pages.append({"n": i + 1, "text": text})
         used += len(text)
+        tokens += more
     return {
         "pages": pages,
         "page_count": len(pages),
@@ -340,7 +369,7 @@ def _whole_pages(texts: list[str], total: int, max_chars: int) -> dict[str, Any]
         "chars": used,
         "chars_total": all_chars,
         "truncated": len(pages) < total or used < all_chars,
-        "tokens": estimate_tokens(used),
+        "tokens": tokens,
     }
 
 
@@ -370,7 +399,7 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
     """Text from PDF/DOCX/XLSX and plain text files. Raises DocumentError with a message in the current language.
 
     `max_chars`: this much text is taken (whole pages from the start). For the chat
-    `MAX_DOC_CHARS`; the index of your folders (knowledge.py) reads more.
+    `MAX_DOC_CHARS`, and at most `MAX_DOC_TOKENS`; the index of your folders (knowledge.py) reads more.
     """
     if max_chars is None:
         max_chars = MAX_DOC_CHARS
@@ -396,10 +425,10 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
         if not text:
             raise _error(422, "docs.no_text")
         total_chars = len(text)
-        if total_chars > max_chars:
-            cut = text[:max_chars]
+        cut = _start_of(text, max_chars, _token_limit(max_chars))
+        if len(cut) < total_chars:
             nl = cut.rfind("\n")
-            if nl > max_chars // 2:
+            if nl > len(cut) // 2:
                 cut = cut[:nl]
             text = cut.rstrip()
         doc.update(
@@ -409,7 +438,7 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
             chars=len(text),
             chars_total=total_chars,
             truncated=len(text) < total_chars,
-            tokens=estimate_tokens(len(text)),
+            tokens=text_tokens(text),
         )
         if kind == "docx" and not fits_in_page(data):
             doc["text_only"] = True
@@ -580,8 +609,8 @@ def message_text(message: dict[str, Any]) -> str:
     return "\n\n".join([*parts, content]) if parts else content
 
 
-def prompt_chars(docs: list[dict[str, Any]]) -> int:
-    return sum(len(render_for_prompt(d)) for d in docs)
+def prompt_tokens(docs: list[dict[str, Any]]) -> int:
+    return sum(text_tokens(render_for_prompt(d)) for d in docs)
 
 
 class DocumentStore:
@@ -654,7 +683,7 @@ class DocumentStore:
             raise _error(
                 422,
                 "docs.too_long_together",
-                need=estimate_tokens(total) // 1000,
+                need=max(estimate_tokens(total), sum(int(d.get("tokens") or 0) for d in out)) // 1000,
                 max=estimate_tokens(MAX_MESSAGE_DOC_CHARS) // 1000,
             )
         return out

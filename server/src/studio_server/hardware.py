@@ -387,11 +387,12 @@ def _registry_vram() -> dict[str, int]:
 
 
 def apply_registry_vram(gpus: list[Gpu], vram: dict[str, int]) -> list[Gpu]:
-    """Fill unknown VRAM (AdapterRAM capped at 4 GB) from the registry values, by adapter name."""
+    """The larger of AdapterRAM and the registry value counts, by adapter name.
+
+    AdapterRAM ends at 4 GB, and Intel Arc cards report only about 2 GB there."""
     by_name = {k.strip().casefold(): v for k, v in vram.items()}
     for g in gpus:
-        if g.vram_bytes is None:
-            g.vram_bytes = by_name.get(g.name.strip().casefold()) or None
+        g.vram_bytes = max(g.vram_bytes or 0, by_name.get(g.name.strip().casefold()) or 0) or None
     return gpus
 
 

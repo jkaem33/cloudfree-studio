@@ -532,7 +532,8 @@ export const chat: Shape<typeof en> = {
     unloadNow: 'Jetzt entladen',
     unloadTitle: 'Gibt den Speicher des Chatmodells frei',
     unloaded: 'Chatmodell entladen. Der Speicher ist wieder frei.',
-    note: 'Chatmodell und Bildmodell rechnen nie gleichzeitig. Vor jedem Bildauftrag entlädt Cloudfree Studio das Chatmodell und lädt es bei der nächsten Nachricht wieder. Gemessen wie in der Aktivitätsanzeige.',
+    note: 'Chatmodell und Bildmodell rechnen nie gleichzeitig. Vor jedem Bildauftrag entlädt Cloudfree Studio das Chatmodell und lädt es bei der nächsten Nachricht wieder.',
+    measured: 'Gemessen wie in der Aktivitätsanzeige.',
   },
   llmState: {
     unloaded: 'nicht geladen',
@@ -567,7 +568,7 @@ export const chat: Shape<typeof en> = {
     transcribing: 'schreibt ab',
     idle: 'Leerlauf · {models}',
     working: 'arbeitet',
-    others: 'Andere Apps und macOS',
+    others: 'Andere Apps und das System',
     free: 'Frei',
     barFree: '{free} von {total} frei',
     barQwen: 'Das Chatmodell belegt {size}',

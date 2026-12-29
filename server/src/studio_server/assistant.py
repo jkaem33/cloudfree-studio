@@ -32,7 +32,7 @@ from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chat_context import ChatContext, history_key
 from .chats import ChatStore, has_foreign_text, last_message_id
-from .documents import estimate_tokens, message_text, prompt_chars
+from .documents import estimate_tokens, message_text, prompt_tokens, text_tokens
 from .config import MODEL_NAME
 from .events import sse
 from .helper import PROMPT_MAX_TOKENS, HelperService
@@ -703,7 +703,7 @@ class Assistant:
 
     def _estimate_history(self, chat: dict[str, Any]) -> int:
         """Rough token count of the history while there is no measured one yet."""
-        return estimate_tokens(sum(len(m["content"]) for m in self._history(chat)))
+        return sum(text_tokens(m["content"]) for m in self._history(chat))
 
     def _used(self, chat: dict[str, Any], before: list[dict[str, Any]]) -> int:
         """Tokens in the context after the messages `before`, estimated while nothing is measured."""
@@ -729,13 +729,13 @@ class Assistant:
             raise full
         documents = question.get("documents") or []
         images = question.get("images") or []
-        own_chars = prompt_chars(documents) + len(question.get("content") or "") + len(skills.by_hand(question.get("skill")))
+        own = (prompt_tokens(documents) + text_tokens(question.get("content") or "")
+               + text_tokens(skills.by_hand(question.get("skill"))) + TOKENS_PER_IMAGE * len(images))
         # room for the whole answer (8k, with short thinking 9k, with full thinking 16k) plus buffer
         free = limit - base - max_tokens_for(level) - DOCS_RESERVE_TOKENS
 
         def need(passages: list[dict[str, Any]]) -> int:
-            found = len(render_passages(passages)) if passages else 0
-            return estimate_tokens(own_chars + found) + TOKENS_PER_IMAGE * len(images)
+            return own + (text_tokens(render_passages(passages)) if passages else 0)
 
         found = question.get("wissen") or []
         fitting = list(found)

@@ -2849,8 +2849,8 @@
         "macos-x64"
       ],
       "description": {
-        "en": "Very small chat model for computers with little memory. Quick, but simple answers.",
-        "de": "Sehr kleines Chatmodell für Rechner mit wenig Speicher. Schnell, aber einfache Antworten."
+        "en": "Very small chat model for computers with little memory or without a graphics card. Its answers are simple.",
+        "de": "Sehr kleines Chatmodell für Rechner mit wenig Speicher oder ohne Grafikkarte. Seine Antworten sind einfach."
       },
       "roles": [
         "chat"

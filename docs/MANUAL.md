@@ -38,7 +38,7 @@ Attach files with **+** › **Attach document** or drag them onto the chat. Type
 
 | | Formats | Limits |
 | --- | --- | --- |
-| Documents | PDF, Word (.docx), Excel (.xlsx), text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message; about 60,000 characters of each document are used, 90,000 per message |
+| Documents | PDF, Word (.docx), Excel (.xlsx), text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message; about 60,000 characters of each document are used (fewer of a table of numbers, at least 40,000), 90,000 per message |
 | Images | PNG, JPEG, WebP, HEIC, also pasted | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
 
 - **See a document as it is:** click it, before or after sending. It opens beside the chat, or over it if the window is small. Drag the edge to change the width; Esc closes it. **Text for the model** shows what the model got from it.
@@ -46,7 +46,7 @@ Attach files with **+** › **Attach document** or drag them onto the chat. Type
 - Word files look close to Word, but not identical: lines and pages can break elsewhere, and pictures in formats only Office knows (EMF, WMF, TIFF) or far too large are missing. Text boxes lose their background color. Excel files show values, formats, table styles and merged cells, but no charts, pictures or conditional formatting, and very large ones only in part. Very large pictures in a PDF (over 75 million pixels) are left out. The panel says when something is missing; download the file to see everything.
 - A Word file that unpacks to more than 120 MB, or is extremely long, is attached as text only. Studio does not keep the file then, so keep your own copy. A Word file with more than about 1,600 full pages is kept, but shows only its text.
 - Studio keeps the file with the chat and removes it once the last chat that shows it is deleted for good. Documents you attached before Studio kept files open only as text.
-- **Scanned PDFs** have no text at first. Click **Read the text now** in the red box: Studio recognizes the text page by page, attaches it with its page numbers and keeps the PDF itself. You can stop at any time. This works for up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6**; if it is missing, the button names its size and downloads it first, after any download that is already running. Check important numbers against the PDF, because the recognition can misread.
+- **Scanned PDFs** have no text at first. Click **Read the text now** in the red box: Studio recognizes the text page by page, attaches it with its page numbers and keeps the PDF itself. You can stop at any time. This works for up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6**; if it is missing, the button names its size and downloads it first, after any download that is already running. Check important numbers against the PDF, because the recognition can misread. On Windows and Linux it has not been tried on a real PC yet.
 - Tables, data and code are attached as the plain text of the file. An HTML page shows its source, not the page.
 - Images need a chat model that understands them; the Models page marks these. Studio stores a copy of 1024 pixels without location data.
 
@@ -442,7 +442,7 @@ If you replaced a model file on purpose, **Accept the current state …** there 
 
 ## Operations
 
-**Operations** at the bottom of the sidebar shows power, memory, disk space, measurements and recent errors.
+**Operations** under **Status** at the bottom of the sidebar shows power, memory, disk space, measurements and recent errors.
 
 - **Battery:** below 20 % no new image job starts. It goes on when plugged in or from 25 %.
 - **Disk space:** below 2 GB free, nothing is rendered. **Other** in the list is everything Studio does not name by itself. If the disk is full, Studio still starts and says what it could not save; free some space, then try again.

@@ -342,3 +342,17 @@ it('shows the set that is on its way after a reload and resumes only that one', 
   await act(async () => button('Resume')!.click())
   expect(calls.filter((c) => c.endsWith('/resume'))).toEqual(['POST /api/models/chat-engine/resume', 'POST /api/models/small/resume'])
 })
+
+it('follows a set that another window started, also when its downloads arrive one by one', async () => {
+  const queued = { kind: 'download', state: 'queued', bytes_done: 0, bytes_total: 1 }
+  const sets = { recommended: set(['chat-engine', 'chat', 'extra']), without_extras: set(['chat-engine', 'chat', 'extra']), minimal: set(['chat-engine', 'chat']) }
+  await openSets(sets, { chat: 'good' })
+  await say('chat-engine', 'queued', queued)
+  await say('chat', 'queued', queued)
+  expect(line()).toContain('of 1.1 GB')
+  await say('extra', 'queued', queued)
+  expect(line()).toContain('of 1.8 GB')
+  // later nothing of it is loading any more: the set stays
+  for (const id of ['chat-engine', 'chat', 'extra']) await say(id, 'installed')
+  expect(host.querySelectorAll('.ob__progress .ob__items li')).toHaveLength(3)
+})

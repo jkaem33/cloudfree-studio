@@ -61,5 +61,5 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics (optional)
-      description: Click the "Operations" line at the bottom of the sidebar, then copy the diagnostics. They contain no prompts and no chats, but folder names. Please don't paste anything private.
+      description: Open "Status" at the bottom of the sidebar, click "Operations", then "Copy diagnostics". They contain no prompts and no chats, but folder names. Please don't paste anything private.
       render: text

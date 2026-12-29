@@ -556,6 +556,7 @@ def test_diagnose_names_graphics_cards_and_engine_builds(client, settings, tmp_p
         hardware.Gpu(name="NVIDIA GeForce RTX 4070", vendor="nvidia", vram_bytes=12282 * 1024**2, driver="580.88"),
         hardware.Gpu(name="Intel(R) UHD Graphics 770", vendor="intel")])
     monkeypatch.setattr(hardware, "_cache", hw)
+    monkeypatch.setattr(platform_support, "apple_silicon", lambda: False)  # also when the test runs on such a Mac
     assert not {"llama.cpp", "stable-diffusion.cpp"} & set(get())  # none installed
     for folder, program, variant in (("llama.cpp/b13368", "llama-server", "cuda-13.5"),
                                      ("sd.cpp/master-1257-9496c7b", "sd-cli", "cuda12")):

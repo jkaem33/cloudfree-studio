@@ -86,13 +86,13 @@ Notes:
 
 ## Memory per model
 
-Studio keeps only one large model loaded at a time, so the largest model decides what a computer needs. The Models page shows for every model how well it fits: "Fits", "Tight fit", "Partly on the processor", "Processor only" or "Too large".
+Studio keeps only one large model loaded at a time, so the largest model decides what a computer needs. The Models page shows for every model how well it fits: "Fits", "Tight fit", "Partly on the graphics card", "Processor only" or "Too large".
 
 **Chat (GGUF, llama.cpp)**
 
 | Model | Download | Memory to run | RAM (minimum / recommended) | Fully on the GPU from |
 |---|---|---|---|---|
-| Qwen3.5 2B Q4_K_M | 1.3 GB | ~2.4 GB | 4 / 8 GB | 3 GB graphics memory |
+| Qwen3.5 2B Q4_K_M | 1.3 GB | ~2.4 GB | 4 / 8 GB | 4 GB graphics memory (a 3 GB card runs it partly on the processor) |
 | Qwen3.5 4B Q4_K_M | 3.4 GB | ~4.7 GB | 8 / 16 GB | 6 GB |
 | Qwen3.5 9B Q4_K_M | 6.6 GB | ~8 GB | 16 / 24 GB | 10 GB (an 8 GB card runs it partly on the processor) |
 | Qwen3.6 35B-A3B UD-Q4_K_M | 23.0 GB | ~25 GB | 32 / 48 GB | 28 GB (a 24 GB card holds most of it) |
@@ -203,4 +203,4 @@ This part was tested only with a stand-in for the engine, not yet tested with th
 
 If other apps use the memory, close them first or unload the chat model.
 
-The values of the last three rows are estimates. Text recognition, cut-outs, poses, depth and lip sync on Windows and Linux were tested only with artificial models, not yet with the real ones and not on a real PC.
+The values of the last three rows are estimates. Text recognition, cut-outs, poses, depth and lip sync for Windows and Linux were tried with the real models on the processor of a Mac, not yet on a real PC.

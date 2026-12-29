@@ -556,7 +556,8 @@ export const chat = {
     unloadNow: 'Unload now',
     unloadTitle: 'Frees the memory the chat model uses',
     unloaded: 'Chat model unloaded. The memory is free again.',
-    note: 'The chat model and the image model never compute at the same time. Before each image job Cloudfree Studio unloads the chat model and loads it again with the next message. Measured like Activity Monitor.',
+    note: 'The chat model and the image model never compute at the same time. Before each image job Cloudfree Studio unloads the chat model and loads it again with the next message.',
+    measured: 'Measured like Activity Monitor.',
   },
   llmState: {
     unloaded: 'not loaded',
@@ -591,7 +592,7 @@ export const chat = {
     transcribing: 'transcribing',
     idle: 'Idle work · {models}',
     working: 'working',
-    others: 'Other apps and macOS',
+    others: 'Other apps and the system',
     free: 'Free',
     barFree: '{free} of {total} free',
     barQwen: 'The chat model uses {size}',
