@@ -158,7 +158,7 @@ The guide values per model and preset are in the catalog (`sdcpp.presets.*.guide
 | Packaged server | starts from the finished package and answers | GitHub Actions (Mac, Windows, Linux) |
 | Desktop app | installers are built, unit tests run; on Linux it also starts against a stand-in | GitHub Actions |
 
-**Not tested at all:** a real graphics card on Windows or Linux, a person's own arm64 PC or Intel Mac, video and guided pictures on those, dictation, the helper model and image descriptions with the real models on a PC, the desktop app and the installers on a real PC, long runs on a PC laptop's battery, MiniMax H3 (it needs 64 GB of free memory). Reports are very welcome, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+**Not tested at all:** a real graphics card on Windows or Linux, a person's own arm64 PC or Intel Mac, video and guided pictures on those, dictation, the helper model and image descriptions with the real models on a PC, the desktop app and the installers on a real PC, long runs on a PC laptop's battery, MiniMax H3 (it needs 64 GB of free memory). If Studio ran on yours, please [say so in two minutes](https://github.com/jkaem33/cloudfree-studio/issues/new?template=worked.yml).
 
 ## Known limits
 

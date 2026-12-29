@@ -23,7 +23,7 @@ it.each([true, false])('enforces pinned mode %s and routes switches only through
     else expect(postMessage).toHaveBeenCalledWith('offline')
     host.querySelector<HTMLButtonElement>('.library-tools button')?.click()
     expect(postMessage).toHaveBeenLastCalledWith('lock')
-    expect(host.querySelector('dl')?.textContent).toContain('Read images and PDFs')
+    expect(host.querySelector('dl')?.textContent).toContain('Recognize text in images')
     act(() => root.render(<SecurityModes state={{ mode:'enterprise', switchable:true, pinned, idle:null, backup:false,
       profile:'high',violations:0,sample:null,retention:30,downloads:[],tools:[] }} />))
     const facts = host.querySelector('dl')!.textContent!

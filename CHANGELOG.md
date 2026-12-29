@@ -4,6 +4,31 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Added
+- **Tables, data and code in the chat:** you can attach CSV, TSV, JSON, XML, YAML, INI, TOML, HTML, CSS, log files, subtitles (SRT, VTT) and code files, with the same limits as a TXT file. The document panel shows them as plain text, an HTML page as its source. Knowledge folders take in the same kinds of files as before.
+- **Read scanned PDFs in the chat:** the note about a PDF without text now has the button **Read the text now**. Studio recognizes the text of the file you already chose, attaches it with page numbers and keeps the PDF. You can stop it at any time. On Windows and Linux, the button names the size of the text recognition if it is missing, and downloads it after your click. The limits are 25 pages and 20 MB.
+- **Welcome screen:** it shows the time left for the whole download. The chat model now loads first, and as soon as it is ready, **Start chatting** opens the chat while the rest loads in the background.
+- **Diagnostics name the graphics card** with its memory and driver, and the installed builds of llama.cpp and stable-diffusion.cpp.
+
+### Changed
+- **Chat models larger than the graphics card (Windows and Linux):** llama.cpp now puts as much of the model on the card as its free memory holds and computes the rest on the processor, which is slower. Before, Studio asked for the whole model on the card, and a model that did not fit could fail to load. The knowledge model works the same way. `STUDIO_LLAMA_GPU_LAYERS=all` brings the old behavior back. Not yet tested on a real graphics card.
+- If a model does not start because the graphics memory is full, Studio says so in plain words and what helps.
+- **Welcome screen:** each set says what it really contains, and if your computer gets no image model, one sentence says why. Without a graphics card, **Recommended** stays selected, and the screen says that the chat answers slowly. **Without extras** is hidden where it is the same as **Minimal**.
+- On Windows and Linux, Studio looks at the graphics card right after the start, so that the first estimate for a picture is right.
+- **Text recognition on a Mac** stops when you stop it or leave the page, instead of working on in the background.
+- TXT and Markdown files in the chat are refused if they contain binary data anywhere, not only at the beginning. Knowledge folders read them as before.
+- Updated packages: FastAPI 0.168.5, sse-starlette 4.0.2, KaTeX 0.19.2, Lucide 1.96.0, Vite 8.4.6, and in the app for Windows and Linux zbus 5.19.2 (RUSTSEC-2026-0724).
+
+### Fixed
+- **Built-in graphics (Intel UHD and Iris, AMD Radeon Graphics) no longer count as a graphics card.** On an ordinary laptop, Studio recommended a chat model that is far too slow there. Below 3 GB of graphics memory, it now recommends models and judges their fit as for a computer without a card. Graphics cards from 3 GB and AMD Strix Halo count as before.
+- **Picture times on PCs without a graphics card:** Studio named the time of a graphics card (about 30 seconds) until the image engine was installed, and with built-in graphics always. It now names the time of the processor (about 9 minutes), and the time limit for a picture fits that. Intel graphics cards on Linux get the time of the processor too, because Studio cannot read their memory there.
+- **Start in the terminal:** after the one-line installation, `./start.sh` and `./setup.sh` did not find `uv`, although the installer had just installed it.
+- **Computers without IPv6:** Studio did not start and blamed the port.
+- **Welcome screen:** the set, the total and the button showed different sizes, because some of them included the room for unpacking. After a restart in the middle of a download, it could show the recommended set instead of yours, and **Resume** would have loaded that one. **Resume** also appeared only after all other downloads had finished.
+- The model display above the chat showed a stuck percentage during a download, and nothing at all while no chat model was installed.
+- **Text files in UTF-16**, such as "Unicode text" from Excel, were refused. They are read now.
+- **Text recognition, cut-outs and poses on a Mac** that took longer than the time limit asked for a different file. The message now names the time limit.
+
 ## [3.5.1] – 2026-12-27
 
 ### Changed
