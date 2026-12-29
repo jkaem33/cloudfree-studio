@@ -593,13 +593,19 @@ jobs:
           CLOUDFREE_REPO_URL="$PWD" sh install.sh </dev/null
           test -d "$STUDIO_HOME/website/server/.venv"
           test -f "$STUDIO_HOME/website/server/static/index.html"
-      - name: The installed copy starts and answers /api/status
+      - name: The installed copy starts with ./start.sh and answers /api/status
+        # As in a new terminal after the one-line install: uv is in ~/.local/bin, which is not on PATH
         env:
           STUDIO_HOME: ${{ runner.temp }}/install-home
           STUDIO_PORT: "8898"
         run: |
-          cd "$STUDIO_HOME/website/server"
-          uv run studio-server > "$RUNNER_TEMP/server.log" 2>&1 &
+          mkdir -p "$HOME/.local/bin"
+          [ -x "$HOME/.local/bin/uv" ] || cp "$(command -v uv)" "$HOME/.local/bin/uv"
+          while found="$(command -v uv)"; do
+            PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$(dirname "$found")" | paste -sd: -)"
+          done
+          cd "$STUDIO_HOME/website"
+          ./start.sh > "$RUNNER_TEMP/server.log" 2>&1 &
           pid=$!
           for i in $(seq 1 60); do curl -fs "http://127.0.0.1:$STUDIO_PORT/api/status" >/dev/null && break; sleep 1; done
           curl -fs "http://127.0.0.1:$STUDIO_PORT/api/status" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['features']['chat'])"

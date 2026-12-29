@@ -18,6 +18,7 @@ Studio can also help you itself: the "Operations" line at the bottom of the side
 | What | Where |
 |---|---|
 | Something does not work | [Bug report](https://github.com/jkaem33/cloudfree-studio/issues/new?template=bug.yml) |
+| It ran, well or badly, on your computer | [It ran on my computer](https://github.com/jkaem33/cloudfree-studio/issues/new?template=worked.yml) |
 | An idea or a wish | [Idea](https://github.com/jkaem33/cloudfree-studio/issues/new?template=idea.yml) |
 | A security problem | **Not** as an issue: GitHub's private reporting, see [SECURITY.md](SECURITY.md) |
 | Behavior that breaks the [code of conduct](CODE_OF_CONDUCT.md) | as described there (private reporting or an issue) |
@@ -33,6 +34,6 @@ Before you post diagnostics or logs, read them: they contain no chat texts or pr
 
 ## What to expect
 
-Answers come when the maintainers have time. Windows and Linux have not yet been tested on real PC hardware with a graphics card (see [docs/HARDWARE.md](docs/HARDWARE.md)); reports from such computers are especially welcome.
+Answers come when the maintainers have time. Windows and Linux have not yet been tested on real PC hardware with a graphics card (see [docs/HARDWARE.md](docs/HARDWARE.md)); [reports from such computers](https://github.com/jkaem33/cloudfree-studio/issues/new?template=worked.yml) are especially welcome.
 
 Studio sends no usage data, so the project cannot see your installation. Everything we know comes from what you write in the report.

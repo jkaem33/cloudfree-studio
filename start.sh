@@ -12,6 +12,11 @@ export PYTHONUTF8=1
 cd "$(dirname "$0")"
 REPO="$(pwd)"
 
+# install.sh puts uv into ~/.local/bin without changing the shell profile, so a new terminal may not find it
+if ! command -v uv >/dev/null 2>&1; then
+  export PATH="$PATH:${XDG_BIN_HOME:-$HOME/.local/bin}:$HOME/.cargo/bin"
+fi
+
 if ! command -v uv >/dev/null 2>&1; then
   if [ "$(uname -s)" = "Darwin" ]; then
     echo "Error: 'uv' is missing. Install it with: brew install uv (or run ./setup.sh)" >&2

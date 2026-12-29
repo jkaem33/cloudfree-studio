@@ -121,7 +121,7 @@ Then open `http://localhost:8790`. Setup picks models that fit your computer. Th
 
 32-bit Windows is the gap that remains: none of the engines has a build for it, and a 32-bit program can use at most 4 GB of memory, too little for these models.
 
-Nobody has run Studio on a real PC with a graphics card yet. If you do, please [tell us](SUPPORT.md) how it went.
+Nobody has run Studio on a real PC with a graphics card yet. If you do, please [tell us](https://github.com/jkaem33/cloudfree-studio/issues/new?template=worked.yml) how it went.
 
 ## Layout
 

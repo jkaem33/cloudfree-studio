@@ -728,6 +728,28 @@ def test_loopback_sockets_still_bind():
             s.close()
 
 
+def test_loopback_sockets_without_ipv6(monkeypatch):
+    """A kernel without IPv6 (ipv6.disable=1, many containers) refuses the socket itself, not only the bind."""
+    import studio_server
+
+    real = socket.socket
+
+    def no_ipv6(family=socket.AF_INET, *args, **kwargs):
+        if family == socket.AF_INET6:
+            raise OSError(97, "Address family not supported by protocol")
+        return real(family, *args, **kwargs)
+
+    monkeypatch.setattr(studio_server.socket, "socket", no_ipv6)
+    socks = studio_server.loopback_sockets("127.0.0.1", 0)
+    try:
+        assert [s.getsockname()[0] for s in socks] == ["127.0.0.1"]
+    finally:
+        for s in socks:
+            s.close()
+    with pytest.raises(OSError):
+        studio_server.loopback_sockets("::1", 0)
+
+
 def test_shutdown_token_and_handler(monkeypatch):
     monkeypatch.setenv(ps.SHUTDOWN_TOKEN_ENV, "short")
     assert ps.take_shutdown_token() is None and ps.SHUTDOWN_TOKEN_ENV not in os.environ

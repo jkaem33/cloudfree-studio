@@ -390,7 +390,7 @@ git pull
 ./mac-app/build.sh --install   # Mac, only if mac-app/ changed
 ```
 
-A copy from a release archive (no `.git`) cannot update itself: download the new release from the [release page](https://github.com/jkaem33/cloudfree-studio/releases), or run the one-line installer again.
+A copy from a release archive (no `.git`) cannot update itself, and the one-line installer keeps it as it is. Quit Studio, move the folder `website` in your `STUDIO_HOME` to the Trash and run the one-line installer again. Your chats, images and models lie beside that folder, not in it.
 
 ## Uninstalling
 

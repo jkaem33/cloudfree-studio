@@ -123,7 +123,7 @@ cd cloudfree-studio
 
 Nur 32-Bit-Windows bleibt eine Lücke: Keine der Engines hat einen Build dafür, und ein 32-Bit-Programm kann höchstens 4 GB Arbeitsspeicher nutzen. Das ist zu wenig für diese Modelle.
 
-Auf einem echten PC mit Grafikkarte lief Studio noch nie. Wenn du es ausprobierst, [erzähl uns](SUPPORT.md) bitte, wie es lief.
+Auf einem echten PC mit Grafikkarte lief Studio noch nie. Wenn du es ausprobierst, [erzähl uns](https://github.com/jkaem33/cloudfree-studio/issues/new?template=worked.yml) bitte, wie es lief.
 
 ## Aufbau
 

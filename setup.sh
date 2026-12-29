@@ -29,23 +29,22 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 REPO="$(pwd)"
+
+# install.sh puts uv into ~/.local/bin without changing the shell profile, so a new terminal may not find it
+if ! command -v uv >/dev/null 2>&1; then
+  export PATH="$PATH:${XDG_BIN_HOME:-$HOME/.local/bin}:$HOME/.cargo/bin"
+fi
+
 # Default STUDIO_HOME: the same rule as platform_support.default_home(), setup.ps1 and the
 # desktop app. Linux keeps ~/Projekte/studio when a 1.0 install lives there.
-HOME_FROM_ENV=0
-if [ -n "${STUDIO_HOME:-}" ]; then
-  HOME_FROM_ENV=1
-elif [ "$(uname -s)" = "Linux" ]; then
-  LEGACY_HOME="$HOME/Projekte/studio"
-  if [ -d "$LEGACY_HOME/data" ] || [ -d "$LEGACY_HOME/daten" ] || [ -d "$LEGACY_HOME/models" ] || [ -d "$LEGACY_HOME/modelle" ]; then
-    STUDIO_HOME="$LEGACY_HOME"
-  else
-    XDG_BASE="${XDG_DATA_HOME:-}"
-    case "$XDG_BASE" in /*) ;; *) XDG_BASE="$HOME/.local/share" ;; esac  # the XDG spec ignores relative values
-    STUDIO_HOME="$XDG_BASE/cloudfree-studio"
-  fi
-else
-  STUDIO_HOME="$HOME/Projekte/studio"
+DEFAULT_HOME="$HOME/Projekte/studio"
+if [ "$(uname -s)" = "Linux" ] && [ ! -d "$DEFAULT_HOME/data" ] && [ ! -d "$DEFAULT_HOME/daten" ] \
+    && [ ! -d "$DEFAULT_HOME/models" ] && [ ! -d "$DEFAULT_HOME/modelle" ]; then
+  XDG_BASE="${XDG_DATA_HOME:-}"
+  case "$XDG_BASE" in /*) ;; *) XDG_BASE="$HOME/.local/share" ;; esac  # the XDG spec ignores relative values
+  DEFAULT_HOME="$XDG_BASE/cloudfree-studio"
 fi
+STUDIO_HOME="${STUDIO_HOME:-$DEFAULT_HOME}"
 STUDIO_HOME="${STUDIO_HOME/#\~/$HOME}"
 export STUDIO_HOME
 
@@ -253,7 +252,7 @@ case "$OS" in
         note "On Linux, chat and knowledge run on llama.cpp, images on stable-diffusion.cpp and dictation on the processor."
         note "NVIDIA cards with driver 570 or later use CUDA for the chat; the CUDA libraries come with the engine. Other cards, and all images, use the Vulkan builds (they need libvulkan1 and a GPU driver). The stable-diffusion.cpp builds probably need glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+); check with: ldd --version"
         ;;
-      *) note "On Linux $ARCH, chat, knowledge and dictation run on the processor. Images need an x64 PC in this version." ;;
+      *) note "On Linux $ARCH, everything runs on the processor: small chat models are usable, one image takes minutes. The image engine probably needs glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+)." ;;
     esac
     ;;
   MINGW*|MSYS*|CYGWIN*)
@@ -354,7 +353,7 @@ if [ "$VERIFY_ONLY" = 0 ]; then
     echo
     echo "No models yet: the app suggests models for this computer on first start (Models)."
   fi
-  if [ "$HOME_FROM_ENV" = 1 ] && [ "$STUDIO_HOME" != "$HOME/Projekte/studio" ]; then
+  if [ "$STUDIO_HOME" != "$DEFAULT_HOME" ]; then
     echo
     echo "Important: set STUDIO_HOME=$STUDIO_HOME when starting too (e.g. export it in ~/.zprofile)."
   fi
