@@ -57,7 +57,8 @@ def ask(folder, kind, entry, requests):
     stream = io.BytesIO(done.stdout)
     answers = []
     for _ in requests:
-        header = json.loads(stream.readline())
+        while "page" in (header := json.loads(stream.readline())):
+            pass  # how far it is in a PDF
         answers.append(header if kind == "faces" else (header, stream.read(header.get("size", 0))))
     if any(isinstance(a, tuple) and a[0].get("error") == "failed" for a in answers):
         raise RuntimeError(done.stderr.decode("utf-8", "replace")[-600:])

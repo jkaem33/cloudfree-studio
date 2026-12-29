@@ -9,7 +9,7 @@ without special rights for its own processes via `proc_pid_rusage` from libproc:
 - the helper model (separate process, only while loaded),
 - the dictation model Whisper (separate process, only while loaded).
 
-Everything else ("Other apps and macOS") is total − free − Studio.
+Everything else ("Other apps and the system") is total − free − Studio.
 
 Linux: proportional set size (Pss from /proc/<pid>/smaps_rollup, else VmRSS).
 Windows: private bytes (GetProcessMemoryInfo PrivateUsage). GPU memory of llama.cpp

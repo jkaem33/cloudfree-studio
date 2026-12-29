@@ -40,7 +40,7 @@ Die Dokumentation im Ordner `docs/` ist auf Englisch; die Oberfläche von Studio
 
 Cloudfree Studio führt KI-Modelle auf dem Computer aus, vor dem du sitzt. Deine Chats, Dokumente und Bilder bleiben dort.
 
-- **Chat** mit einem lokalen Sprachmodell. Du kannst Dokumente (PDF, Word, Excel, Text) und Bilder anhängen, die Dokumente so, wie sie aussehen, neben dem Chat ansehen, Antworten mit Quellen aus deinen eigenen Ordnern bekommen, zu früheren Antworten zurückkehren und nach Word, Excel, Markdown oder HTML exportieren.
+- **Chat** mit einem lokalen Sprachmodell. Du kannst Dokumente (PDF, auch gescannt, Word, Excel, Text, CSV und Code) und Bilder anhängen, die Dokumente so, wie sie aussehen, neben dem Chat ansehen, Antworten mit Quellen aus deinen eigenen Ordnern bekommen, zu früheren Antworten zurückkehren und nach Word, Excel, Markdown oder HTML exportieren.
 - **Bilder:** aus einem Prompt oder einem eigenen Foto in einem Schritt. Dazu Varianten, Retusche, Vergrößern, Storyboards, Projekte und eine Nachtschicht, die eine Liste von Ideen abarbeitet, solange der Computer am Strom hängt.
 - **Arbeitsbereich:** Texte und Code vergleichen, Text in Bildern und Scans erkennen, mehrere Schritte nacheinander oder nach Zeitplan ausführen, Bildebenen kombinieren, Clips auf einer Zeitleiste schneiden, Aufnahmen in Text umwandeln, Texte vorlesen lassen, Melodien schreiben.
 - **Videos:** kurze Videos, Bilder oder Clips nach einer Vorlage verändern. Videos brauchen einen Mac oder einen x64-PC. Auf dem PC wurden sie nur mit einer Ersatz-Engine getestet, noch nicht mit den echten Modellen und nicht auf einem echten PC.
@@ -123,7 +123,7 @@ cd cloudfree-studio
 
 Nur 32-Bit-Windows bleibt eine Lücke: Keine der Engines hat einen Build dafür, und ein 32-Bit-Programm kann höchstens 4 GB Arbeitsspeicher nutzen. Das ist zu wenig für diese Modelle.
 
-Auf einem echten PC mit Grafikkarte lief Studio noch nie. Wenn du es ausprobierst, [erzähl uns](SUPPORT.md) bitte, wie es lief.
+Auf einem echten PC mit Grafikkarte lief Studio noch nie. Wenn du es ausprobierst, [erzähl uns](https://github.com/jkaem33/cloudfree-studio/issues/new?template=worked.yml) bitte, wie es lief.
 
 ## Aufbau
 

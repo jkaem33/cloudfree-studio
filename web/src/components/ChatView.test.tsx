@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { Chat, Status } from '../api/types'
 import { anyUnsaved } from '../lib/unsaved'
 import { useChats } from '../state/chats'
-import { CHAT_EVENT } from '../state/studio'
+import { CHAT_EVENT, RECOGNITION_EVENT } from '../state/studio'
 import { ChatView } from './ChatView'
 import { ToastProvider, copyText, setCopyOff } from './ui'
 
@@ -497,15 +497,17 @@ describe('loading the model ahead', () => {
 })
 
 describe('attachments and errors of a message', () => {
+  let kind: string
   const attach = async (...names: string[]) => {
     const input = host.querySelector<HTMLInputElement>('.composer input[type=file]')!
-    Object.defineProperty(input, 'files', { configurable: true, value: names.map((n) => new File(['x'], n, { type: 'text/plain' })) })
+    Object.defineProperty(input, 'files', { configurable: true, value: names.map((n) => new File(['x'], n, { type: kind })) })
     act(() => void input.dispatchEvent(new Event('change', { bubbles: true })))
     await settle()
   }
   const attached = () => [...host.querySelectorAll('.doc-chip__name')].map((e) => e.textContent)
   beforeEach(() => {
     let n = 0
+    kind = 'text/plain'
     on('POST', /^\/api\/dokumente/, (call) => json({ id: `d${++n}`, name: new URLSearchParams(call.path.split('?')[1]).get('name'), kind: 'txt', tokens: 5 }, 201))
     on('GET', /^\/api\/chats$/, () => json([{ id: 'c1', title: 'Contracts', updated_at: '2026-12-20T08:00:00Z' }, { id: 'c2', title: 'Beta', updated_at: '2026-12-19T08:00:00Z' }]))
     on('GET', /^\/api\/chats\/c2$/, () => json({ ...CHAT([Q('b1', 'Beta'), A('b2', 'Two')]), id: 'c2' }))
@@ -621,6 +623,129 @@ describe('attachments and errors of a message', () => {
     done()
     await settle()
     expect(attached()).toEqual(['next.txt'])
+  })
+
+  const why = () => alerts().trim()
+  it('tables and code are taken, other files are refused with the kinds that work', async () => {
+    await open()
+    const accept = host.querySelector<HTMLInputElement>('.composer input[type=file]')!.accept.split(',')
+    expect(accept).toEqual(expect.arrayContaining(['.pdf', '.csv', '.html', '.ts', '.r']))
+    await attach('list.CSV', 'main.rs')
+    expect([attached(), why()]).toEqual([['list.CSV', 'main.rs'], ''])
+    kind = '' // the browser knows no type for most of them
+    await attach('a.sql', 'a.zip')
+    expect(attached()).toEqual(['list.CSV', 'main.rs', 'a.sql', 'a.zip'])
+    expect(why()).toBe('Only PDF, Word (.docx), Excel (.xlsx), text, tables (CSV) and code.')
+  })
+
+  const SCAN = 'This PDF contains no readable text; it is probably a scan.'
+  const refuseScan = (scan: unknown, detail = SCAN) => on('POST', /^\/api\/dokumente/, () => json({ detail, code: 'scan', scan }, 422))
+  const READ = /^\/api\/workspace\/vision\/document\?name=scan\.pdf&id=[\w-]{36}$/
+  const line = () => host.querySelector('.doc-chip__meta')?.textContent
+  const page = (id: string | null, n: number) => act(() => void window.dispatchEvent(new CustomEvent(RECOGNITION_EVENT, { detail: { id, page: n, pages: 12 } })))
+  const idOf = (n: number) => new URLSearchParams(sent(READ)[n].path.split('?')[1]).get('id')
+  /** What a screen reader hears. */
+  const heard = () => [...host.querySelectorAll('.doc-chip [role=status]')].map((e) => e.textContent)
+
+  it('the text of a scan is read after a click, from the file that is already here', async () => {
+    refuseScan({ pages: 12, model: null })
+    let answer = (_: Response) => {}
+    on('POST', READ, () => new Promise((done) => { answer = done }))
+    on('POST', /messages$/, () => sse(['done', { message: A('a3', 'Ok') }]))
+    await open()
+    await attach('scan.pdf')
+    expect([why(), heard()]).toEqual([SCAN, ['']])
+    button('Read the text now')!.focus()
+    await click('Read the text now')
+    expect([line(), why()]).toEqual(['Reading the text of 12 pages …', ''])
+    // it is one button that now stops, so the focus is still there
+    expect(document.activeElement).toBe(button('Stop'))
+    page('another', 7)
+    expect(line()).toBe('Reading the text of 12 pages …')
+    page(idOf(0), 3)
+    // the page is only to be seen: a voice would never end
+    expect([line(), heard()]).toEqual(['Reading page 3 of 12 …', ['scan.pdf: Reading the text of 12 pages …']])
+    type(field(), 'What is this?')
+    expect(button('Send')!.disabled).toBe(true)
+    answer(json({ id: 'd9', name: 'scan.pdf', kind: 'pdf', pages_total: 12, page_count: 12, tokens: 900 }, 201))
+    await settle()
+    expect([line(), button('Stop'), document.activeElement]).toEqual(['12 pages · ≈ 900 tokens', undefined, field()])
+    expect(heard()).toEqual(['scan.pdf: The text was read and the document is attached.'])
+    await send('What is this?')
+    expect(sent(/messages$/)[0].body).toMatchObject({ documents: ['d9'] })
+  })
+
+  it('two scans with the same name each show their own page', async () => {
+    refuseScan({ pages: 12, model: null })
+    on('POST', READ, () => new Promise(() => {}))
+    await open()
+    await attach('scan.pdf', 'scan.pdf')
+    await click('Read the text now')
+    await click('Read the text now') // the other one: the first now says "Stop"
+    page(idOf(0), 7)
+    expect([...host.querySelectorAll('.doc-chip__meta')].map((e) => e.textContent)).toEqual(['Reading page 7 of 12 …', 'Reading the text of 12 pages …'])
+  })
+
+  it('reading a scan can be stopped and tried again; a refusal takes the button away', async () => {
+    refuseScan({ pages: 1, model: null })
+    let left: AbortSignal | undefined
+    const answerWith = (reply: (init: RequestInit) => Reply) => {
+      const before = fetch
+      vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) => (READ.test(input) ? reply(init) : before(input, init)))
+    }
+    answerWith((init) => new Promise((_, no) => { left = init.signal!; left.addEventListener('abort', () => no(left!.reason)) }))
+    await open()
+    await attach('scan.pdf')
+    await click('Read the text now')
+    expect(line()).toBe('Reading the text of 1 page …')
+    await click('Stop')
+    expect([left!.aborted, why(), !!button('Read the text now')]).toEqual([true, SCAN, true])
+    for (const [detail, status] of [['Not enough memory.', 409], ['Longer than the time limit.', 504]] as const) {
+      answerWith(() => json({ detail }, status))
+      await click('Read the text now')
+      expect([why(), !!button('Read the text now')]).toEqual([detail, true])
+    }
+    answerWith(() => json({ detail: 'No text detected.' }, 422))
+    await click('Read the text now')
+    expect([why(), button('Read the text now')]).toEqual(['No text detected.', undefined])
+  })
+
+  it('downloads the missing text recognition after the click, then reads', async () => {
+    refuseScan({ pages: 12, model: { id: 'pp-ocrv6-small', size_bytes: 31_190_469 } })
+    const model = { state: 'queued', job: { progress: 0 } as { progress: number; error?: unknown } | null }
+    on('POST', /^\/api\/models\/pp-ocrv6-small\/download$/, () => json({ queued: ['pp-ocrv6-small'], model }, 202))
+    on('GET', /^\/api\/models\/pp-ocrv6-small$/, () => json(model))
+    on('POST', /^\/api\/models\/pp-ocrv6-small\/cancel$/, () => json(model))
+    on('POST', READ, () => json({ id: 'd9', name: 'scan.pdf', kind: 'pdf', pages_total: 12, page_count: 12, tokens: 900 }, 201))
+    const start = 'Download text recognition (31 MB) and read the text'
+    await open()
+    await attach('scan.pdf')
+    expect(sent(/models/)).toEqual([])
+    await click(start)
+    expect([line(), heard()]).toEqual(['Waiting for another download …', ['scan.pdf: Waiting for another download …']])
+    model.state = 'downloading'
+    model.job = { progress: 0.434 }
+    await act(async () => { await new Promise((r) => setTimeout(r, 550)) })
+    expect([line(), heard()]).toEqual(['Downloading text recognition · 43%', ['scan.pdf: Downloading text recognition …']])
+    await click('Stop')
+    await act(async () => { await new Promise((r) => setTimeout(r, 550)) })
+    // what began here goes away again, and nothing was read
+    expect([sent(/cancel$/).length, sent(READ).length, why()]).toEqual([1, 0, SCAN])
+    model.state = 'failed'
+    model.job = { progress: 0, error: { code: 'disk', message: 'The disk is full.' } }
+    await click(start)
+    expect([why(), !!button(start)]).toEqual(['The disk is full.', true])
+    model.state = 'installed'
+    await click(start)
+    expect([line(), sent(/download$/).length, sent(READ).length]).toEqual(['12 pages · ≈ 900 tokens', 3, 1])
+  })
+
+  it('says why a scan cannot be read here, without a button', async () => {
+    refuseScan(null, SCAN + ' Text recognition reads at most 25 pages, and this PDF has 40.')
+    await open()
+    await attach('scan.pdf')
+    expect(why()).toContain('at most 25 pages')
+    expect([...host.querySelectorAll('.doc-chip button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Remove scan.pdf'])
   })
 
   it('a document attached while an answer runs waits for the next message', async () => {

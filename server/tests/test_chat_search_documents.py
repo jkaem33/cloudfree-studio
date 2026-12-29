@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 import time
+from pathlib import Path
 
 import pytest
 
-from studio_server import documents
+from studio_server import documents, knowledge
 from studio_server.chats import ChatStore
 from studio_server.chat_search import ChatSearch, fold, parse_terms, snippet, spans
 from studio_server.documents import (
@@ -193,7 +195,7 @@ def test_extract_text_and_markdown():
 @pytest.mark.parametrize(
     "name,data,status,needle",
     [
-        ("bild.png", b"\x89PNG\r\n\x1a\nxx", 415, "TXT und Markdown"),
+        ("bild.png", b"\x89PNG\r\n\x1a\nxx", 415, "Tabellen (CSV) und Code"),
         ("falsch.pdf", b"kein pdf", 422, "kein PDF"),
         ("leer.txt", b"", 422, "leer"),
         ("leer.txt", b"   \n\n ", 422, "kein Text"),
@@ -228,11 +230,97 @@ def test_long_pdf_keeps_whole_pages_and_says_so(monkeypatch):
     assert "nur die Seiten 1–2 von 5" in text
 
 
+TABLE = "Straße;Größe\r\nÄußere Allee 5;12,50 €\r\n"
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-8", "utf-8-sig", "utf-16"])
+def test_a_table_from_german_excel_keeps_its_umlauts(encoding):
+    doc = extract("Liste.CSV", TABLE.encode(encoding))
+    assert doc["kind"] == "txt" and doc["pages"][0]["text"] == "Straße;Größe\nÄußere Allee 5;12,50 €"
+    big_endian = b"\xfe\xff" + "\tJänner\r\nWien\t7\r\n".encode("utf-16-be")
+    # the empty first cell stays: without it every number would stand under the wrong month
+    assert extract("a.tsv", big_endian)["pages"][0]["text"] == "\tJänner\nWien\t7"
+
+
+def test_code_and_other_text_files_are_plain_text(client):
+    names = [f"a{ext}" for ext in sorted(documents.CHAT_TEXT_EXTENSIONS)] + ["Analyse.R"]
+    for name in names:
+        doc = extract(name, "if x:\n    y = 'ü'\n".encode())
+        assert (doc["kind"], doc["pages"][0]["text"]) == ("txt", "if x:\n    y = 'ü'"), name
+    page = "<script>alert(1)</script><p>Grüße</p>"
+    r = upload(client, "seite.html", page.encode())
+    assert r.status_code == 201 and r.json()["kind"] == "txt"
+    # the source text for the model, and the file only as a download, never as a page
+    base = f"/api/dokumente/{r.json()['id']}"
+    assert page in render_for_prompt(client.get(base).json())
+    original = client.get(f"{base}/original")
+    assert original.headers["content-type"] == "application/octet-stream"
+    assert original.headers["content-disposition"].startswith("attachment; ")
+
+
+@pytest.mark.parametrize("data", [
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", b"PK\x03\x04\x14\x00\x06\x00", b"G@\x00\x10\x00\x00\xb0",
+    b"\xff\xfe\x00\x00a\x00\x00\x00", b"\xff\xfe\x00\xdc\x00\xdc", b"\xfe\xff\x00"])
+def test_a_program_or_picture_with_the_name_of_a_text_is_refused(client, data):
+    for name in ("Liste.csv", "film.ts", "daten.json"):
+        r = upload(client, name, data)
+        assert r.status_code == 422 and r.json()["detail"] == "Das sieht nicht nach einer Textdatei aus."
+
+
+def test_a_script_with_an_archive_behind_it_is_refused(client, tmp_path):
+    data = b"#!/bin/sh\n" + b"echo unpacking the archive below\n" * 300 + b"exit 0\n" + bytes(range(256)) * 80
+    assert b"\x00" not in data[:8192]
+    for name in ("installer.sh", "installer.txt"):
+        r = upload(client, name, data)
+        assert r.status_code == 422 and r.json()["detail"] == "Das sieht nicht nach einer Textdatei aus."
+    # a folder of Knowledge keeps the texts it has
+    path = tmp_path / "notes.txt"
+    path.write_bytes(data)
+    assert knowledge.read_text_file(path)
+
+
+def test_the_page_offers_the_same_text_files():
+    source = Path(documents.__file__).parents[3] / "web/src/components/ChatDocuments.tsx"
+    listed = re.search(r"const TEXT_FILES = '([^']+)'", source.read_text(encoding="utf-8"))[1].split()
+    assert sorted(listed) == sorted(e[1:] for e in (*documents.TEXT_EXTENSIONS, *documents.CHAT_TEXT_EXTENSIONS))
+    # the folders of Knowledge take in no more than before
+    assert set(knowledge.SUFFIXES) == {".pdf", ".docx", ".xlsx", ".txt", ".text", ".md", ".markdown"}
+
+
+def test_the_pages_of_a_scan_keep_their_numbers():
+    """The text recognition puts the number of each page that has text before it (see workflows.py)."""
+    found = "[1]\nKaufvertrag\n\n[3]\nSiehe Anmerkung\n\n[2]\nkeine Seite, eine Fußnote\n\n[9]\nauch"
+    doc = documents.from_scan("scan.pdf", b"%PDF-", found, 4)
+    assert [p["text"] for p in doc["pages"]] == [
+        "Kaufvertrag", "", "Siehe Anmerkung\n\n[2]\nkeine Seite, eine Fußnote\n\n[9]\nauch", ""]
+    assert (doc["kind"], doc["pages_total"], doc["truncated"]) == ("pdf", 4, False)
+    prompt = render_for_prompt(doc)
+    assert "=== Seite 2 ===\n(kein Text auf dieser Seite)" in prompt and "=== Seite 3 ===\nSiehe" in prompt
+    assert documents.from_scan("a.pdf", b"", "ohne Nummer", 1)["pages"] == [{"n": 1, "text": "ohne Nummer"}]
+    long = documents.from_scan("a.pdf", b"", "\n\n".join(f"[{n}]\n{'x' * 25_000}" for n in (1, 2, 3)), 3)
+    assert (long["page_count"], long["truncated"]) == (2, True)
+
+
 def test_long_text_is_cut_at_a_line():
     body = ("Zeile mit Text\n" * (MAX_DOC_CHARS // 10)).encode()
     doc = extract("lang.txt", body)
     assert doc["truncated"] is True and doc["chars"] <= MAX_DOC_CHARS
     assert doc["pages"][0]["text"].endswith("Zeile mit Text")
+
+
+def test_a_table_of_numbers_is_cut_by_its_tokens():
+    """Every digit is a token: 60,000 characters of them do not fit into a chat, prose does."""
+    row = "2026-12-29;1048,57;-3,2;998877\n"
+    doc = extract("messung.csv", (row * 4000).encode())
+    assert doc["truncated"] and doc["chars"] > 40_000 and doc["pages"][0]["text"].endswith(row.strip())
+    assert documents.MAX_DOC_TOKENS - 100 < doc["tokens"] <= documents.MAX_DOC_TOKENS
+    assert documents.text_tokens("2026;17") == 7  # 2 0 2 6 ; 1 7
+    prose = extract("text.txt", ("Die Sitzung beginnt um neun Uhr.\n" * 4000).encode())
+    assert MAX_DOC_CHARS - 40 < prose["chars"] and prose["tokens"] == documents.estimate_tokens(prose["chars"])
+    pages = documents.from_scan("a.pdf", b"", "\n\n".join(f"[{n}]\n{row * 900}" for n in (1, 2, 3)), 3)
+    assert (pages["page_count"], pages["truncated"]) == (1, True)
+    # the knowledge index reads everything
+    assert extract("messung.csv", (row * 4000).encode(), 1_000_000)["truncated"] is False
 
 
 def test_clean_name_strips_paths_and_controls():
@@ -322,7 +410,7 @@ def test_document_only_message_gets_a_default_question(client, fake_llm):
 
 def test_upload_errors_and_missing_documents(client):
     r = upload(client, "bild.png", b"\x89PNG\r\n\x1a\nxx")
-    assert r.status_code == 415 and "TXT und Markdown" in r.json()["detail"]
+    assert r.status_code == 415 and "Tabellen (CSV) und Code" in r.json()["detail"]
     assert client.post("/api/dokumente", content=b"x").status_code == 422  # name missing
     chat = client.post("/api/chats").json()
     r = client.post(f"/api/chats/{chat['id']}/messages", json={"content": "x", "documents": ["ffffffffffffffff"]})

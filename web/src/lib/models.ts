@@ -186,6 +186,12 @@ export function fitReason(m: Pick<Model, 'fit'>): string | null {
   return tDynamic(`models.reason.${f.reason}`, { need: f.needed_bytes ? formatMemory(f.needed_bytes) : '–' }, '')
 }
 
+/** The graphics card Studio plans models for, or null. Built-in graphics and the card of an Intel Mac do not count (server: `memory_budget`). */
+export function graphicsCard(hw: Pick<Hardware, 'gpus' | 'budget'>) {
+  if (hw.budget.kind !== 'discrete') return null
+  return [...hw.gpus].sort((a, b) => (b.vram_bytes ?? 0) - (a.vram_bytes ?? 0))[0] ?? null
+}
+
 /**
  * What a model needs next to what this computer has: on a Mac the shared memory, on a PC the memory
  * of the graphics card for a model that fits there, otherwise the memory it really runs in.
@@ -193,7 +199,7 @@ export function fitReason(m: Pick<Model, 'fit'>): string | null {
 export function memoryNeed(fit: ModelFit | null | undefined, hw: Pick<Hardware, 'ram_bytes' | 'gpus' | 'budget'> | null | undefined) {
   const needed = fit?.needed_bytes, ram = hw?.ram_bytes
   if (!fit || !hw || !needed || !ram || fit.fit === 'unsupported') return null
-  const vram = hw.budget.unified ? 0 : Math.max(0, ...hw.gpus.map((g) => g.vram_bytes ?? 0))
+  const vram = graphicsCard(hw)?.vram_bytes ?? 0
   const graphics = !!vram && fit.fit === 'good'
   const total = graphics ? vram : fit.fit === 'partial' ? ram + vram : ram
   return { needed, total, graphics, share: Math.min(1, needed / total) }
@@ -356,7 +362,7 @@ export interface SetProgress {
   done: boolean
   /** something is queued, downloading or checking */
   running: boolean
-  /** a download stopped (paused after a restart, or failed) */
+  /** a download stopped (paused after a restart, or failed) or never got into the queue */
   stopped: boolean
   failed: boolean
   bytesDone: number
@@ -385,7 +391,7 @@ export function setProgress(list: Model[], ids: string[]): SetProgress {
       continue
     }
     if (isBusy(m)) running = true
-    if (m.state === 'paused' || m.state === 'partial') stopped = true
+    if (m.state === 'paused' || m.state === 'partial' || m.state === 'not_installed') stopped = true
     if (m.state === 'failed') {
       stopped = true
       failed = true
@@ -407,18 +413,113 @@ export function setProgress(list: Model[], ids: string[]): SetProgress {
 }
 
 /**
- * Download order of a set: engines first, then the chat model (so chatting works early), the
- * image model, then extras. The server queues needed engines itself; this only orders clicks.
+ * Download order of a set: the chat model first (so chatting works early), then the image model
+ * and the extras, each right after the engine it needs.
  */
 export function downloadOrder(rec: Recommendations, name: PresetName, list: Model[]): string[] {
   const p = rec.presets[name]
-  const want = [...p.engines, p.chat, p.image, ...p.extras].filter((x): x is string => !!x)
-  const rest = p.ids.filter((id) => !want.includes(id))
   const byId = new Map(list.map((m) => [m.id, m]))
-  return [...new Set([...want, ...rest])].filter((id) => {
+  const want = [p.chat, p.image, ...p.extras]
+    .filter((x): x is string => !!x)
+    .flatMap((id) => [...(byId.get(id)?.requires.map((r) => r.id) ?? []), id])
+  return [...new Set([...want, ...p.ids])].filter((id) => {
     const m = byId.get(id)
     return !m || (m.state !== 'installed' && !isBusy(m))
   })
+}
+
+/** The sets with a card: "Without extras" goes away where it is the same as "Minimal". */
+export function shownPresets({ presets }: Pick<Recommendations, 'presets'>): PresetName[] {
+  const { without_extras: plain, minimal } = presets
+  const same = plain.ids.length === minimal.ids.length && plain.ids.every((id) => minimal.ids.includes(id))
+  return PRESET_NAMES.filter((n) => presets[n].ids.length > 0 && !(same && n === 'without_extras'))
+}
+
+/** What a set really contains: an image model is in it only where one runs well. */
+export function presetHint(rec: Pick<Recommendations, 'presets'>, name: PresetName): string {
+  const p = rec.presets[name]
+  if (!p.chat) return t('models.onboarding.hint.noChat')
+  if (name === 'minimal') return t('models.onboarding.hint.minimal')
+  if (p.image) return p.extras.length ? t('models.onboarding.hint.all') : t('models.onboarding.hint.images')
+  return p.extras.length ? t('models.onboarding.hint.extras') : t('models.onboarding.hint.chat')
+}
+
+/** Fit of the chat model of a set. */
+const chatFit = (rec: Pick<Recommendations, 'presets' | 'chat'>, name: PresetName) =>
+  rec.chat.find((c) => c.id === rec.presets[name].chat)?.fit ?? null
+
+/** There is no graphics card that helps the chat: every set answers slowly, none is the better choice. */
+export const onlyProcessor = (rec: Pick<Recommendations, 'presets' | 'chat'>) => chatFit(rec, 'recommended') === 'cpu'
+
+/** Does the chat model of this set fit badly, while "Minimal" has a smaller one? */
+export function minimalIsBetter(rec: Pick<Recommendations, 'presets' | 'chat'>, name: PresetName): boolean {
+  const fit = chatFit(rec, name)
+  const small = rec.presets.minimal.chat
+  return !!fit && fit !== 'good' && fit !== 'tight' && fit !== 'cpu' && !!small && small !== rec.presets[name].chat
+}
+
+/** The set that is chosen at first. */
+export function firstPreset(rec: Pick<Recommendations, 'presets' | 'chat'>): PresetName {
+  return minimalIsBetter(rec, 'recommended') ? 'minimal' : (shownPresets(rec)[0] ?? 'recommended')
+}
+
+/**
+ * Why no set brings an image model: "processor" (one runs here, but not on a graphics card), "slow"
+ * (the card has too little memory), "memory" (none fits; "memoryOrCard" where a card would do as well).
+ * null when there is one, when this system has no engine for images (the screen says that itself), or
+ * when the memory of this computer could not be read.
+ */
+export function noImages(rec: Pick<Recommendations, 'presets' | 'image' | 'platform'>): 'processor' | 'slow' | 'memory' | 'memoryOrCard' | null {
+  if (rec.presets.recommended.image) return null
+  const fits = rec.image.map((m) => m.fit).filter((f) => f && f !== 'unsupported' && f !== 'unknown')
+  if (!fits.length) return null
+  if (fits.includes('cpu')) return 'processor'
+  if (fits.some((f) => f !== 'too_large')) return 'slow'
+  // Studio makes images on a separate graphics card only on these systems
+  return rec.platform === 'windows-x64' || rec.platform === 'linux-x64' ? 'memoryOrCard' : 'memory'
+}
+
+/** The set that is on its way (after a reload of the page): all of it is installed or has a download. */
+export function runningPreset(rec: Pick<Recommendations, 'presets'>, list: Model[]): PresetName | null {
+  const byId = new Map(list.map((m) => [m.id, m]))
+  const loads = (m: Model | undefined) => !!m && (isBusy(m) || m.state === 'paused' || m.state === 'failed')
+  return (
+    PRESET_NAMES.find((n) => {
+      const set = rec.presets[n].ids.map((id) => byId.get(id))
+      return set.some(loads) && set.every((m) => m?.state === 'installed' || loads(m))
+    }) ?? null
+  )
+}
+
+/** Measured speed of the downloads of a set and the time left that is shown for it (seconds). */
+export interface Pace {
+  bps: number
+  since: number
+  at: number
+  left: number | null
+}
+
+/** So long the speed is only measured: a connection starts slowly. */
+const PACE_WARMUP_MS = 8000
+const PACE_SMOOTH_MS = 20_000
+
+/**
+ * The next measurement: speed averaged over about 20 seconds, and a time left that moves in whole
+ * steps (a minute, from 15 minutes on five, from an hour on fifteen) and only when it is really off.
+ */
+export function nextPace(was: Pace | null, bps: number, remaining: number, now: number): Pace {
+  if (!was) return { bps, since: now, at: now, left: null }
+  // Between two files nothing is measured: that pause does not make the next value weigh more
+  const dt = Math.min(1000, Math.max(0, now - was.at))
+  const share = Math.max(1 - Math.exp(-dt / PACE_SMOOTH_MS), dt / Math.max(dt, now - was.since, 1))
+  const next = { ...was, bps: was.bps + (bps - was.bps) * share, at: now }
+  if (now - was.since < PACE_WARMUP_MS || next.bps <= 0) return next
+  const seconds = remaining / next.bps
+  const step = seconds < 900 ? 60 : seconds < 3600 ? 300 : 900
+  // "about 1 min" ends at 40 seconds, not only shortly before the end
+  const lastMinute = !!was.left && seconds < 40
+  if (was.left != null && !lastMinute && Math.abs(seconds - was.left) < step * 0.75) return next
+  return { ...next, left: seconds < 45 ? 0 : Math.max(1, Math.round(seconds / step)) * step }
 }
 
 /** Should the first-run onboarding open? Only on a fresh install, until finished or set aside. */

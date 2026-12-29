@@ -1,18 +1,23 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { CircleAlert, FileText, X } from 'lucide-react'
-import { api } from '../api/client'
-import type { ChatDocument } from '../api/types'
-import { errorText } from '../state/studio'
+import { ApiError, api } from '../api/client'
+import { modelsApi } from '../api/models'
+import type { ChatDocument, ScanOffer } from '../api/types'
+import { RECOGNITION_EVENT, errorText } from '../state/studio'
 import { keptFiles, useKeepFiles } from '../lib/attachments'
 import { tokensShort } from '../lib/chatExport'
+import { formatBytes, formatPercent, isBusy, jobErrorText } from '../lib/models'
 import { t as translate, useT } from '../i18n'
 import { IconButton, Spinner, cx } from './ui'
 
+/** Files read as plain text: the same as TEXT_EXTENSIONS and CHAT_TEXT_EXTENSIONS in documents.py (a test compares them). */
+const TEXT_FILES = 'txt text md markdown csv tsv json log xml yaml yml ini toml html htm css srt vtt py js ts tsx jsx java c h cpp cs go rs rb php swift kt sql sh ps1 bat r'
+const DOC_FILES = ['pdf', 'docx', 'xlsx', ...TEXT_FILES.split(' ')]
 /** What the file picker offers; the server checks the content again. */
-export const DOC_ACCEPT = '.pdf,.docx,.xlsx,.txt,.md,.markdown,application/pdf,text/plain,text/markdown'
+export const DOC_ACCEPT = [...DOC_FILES.map((ext) => `.${ext}`), 'application/pdf', 'text/plain', 'text/markdown'].join(',')
 export const DOC_MAX_BYTES = 25 * 1024 * 1024
 export const DOC_MAX_COUNT = 5
-const DOC_EXT = /\.(pdf|docx|xlsx|txt|text|md|markdown)$/i
+const DOC_EXT = new RegExp(`\\.(${DOC_FILES.join('|')})$`, 'i')
 
 /** "12 pages", only for a PDF. */
 export function docPages(d: ChatDocument): string | null {
@@ -54,9 +59,33 @@ export interface DocDraft {
   ctrl?: AbortController
   /** Sent with the message that is being answered: hidden, dropped once the send is through. */
   sending?: boolean
+  /** A PDF without text that can be read after a click, and its file, so that nobody has to choose it again. */
+  scan?: ScanOffer & { file: File }
+  /** While that is done: whether the download waits for another one, how far it is (0 to 1), then the page, if the server says it. */
+  step?: { queued?: boolean; loaded?: number; page?: number }
+  /** The text was recognized here. */
+  recognized?: boolean
 }
 
 let draftSeq = 0
+
+/** Downloads the text recognition. If the person stops, a download that began here goes away again. */
+async function loadModel(id: string, signal: AbortSignal, tell: (step: DocDraft['step']) => void) {
+  const { queued } = await modelsApi.download(id)
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const model = await modelsApi.get(id)
+      if (model.state === 'installed') return
+      if (!isBusy(model)) throw new Error(jobErrorText(model.job?.error) ?? translate('chat.docs.recognitionStopped'))
+      tell(model.state === 'queued' ? { queued: true } : { loaded: model.job?.progress ?? 0 })
+      await new Promise((done) => setTimeout(done, 500))
+    }
+  } catch (err) {
+    if (signal.aborted && queued.length) void modelsApi.cancel(id).catch(() => {})
+    throw err
+  }
+}
 
 /** Documents attached in the composer of `chat`: uploaded (text extracted) right away, sent with the message. */
 export function useDocumentDrafts(chat: string) {
@@ -70,7 +99,7 @@ export function useDocumentDrafts(chat: string) {
 
   const add = useCallback((files: Iterable<File>) => {
     const list = [...files]
-    const room = DOC_MAX_COUNT - draftsRef.current.filter((d) => d.chat === chat && d.state !== 'error' && !d.sending).length
+    const room = DOC_MAX_COUNT - draftsRef.current.filter((d) => d.chat === chat && (d.state !== 'error' || d.scan) && !d.sending).length
     const next: DocDraft[] = []
     list.forEach((file, i) => {
       const key = `d${++draftSeq}`
@@ -93,11 +122,44 @@ export function useDocumentDrafts(chat: string) {
         .then((doc) => patch(key, (d) => ({ ...d, state: 'ready', doc, ctrl: undefined })))
         .catch((err) => {
           if (ctrl.signal.aborted) return
-          patch(key, (d) => ({ ...d, state: 'error', error: errorText(err), ctrl: undefined }))
+          const offer = err instanceof ApiError && err.code === 'scan' ? (err.data?.scan as ScanOffer | null) : null
+          patch(key, (d) => ({ ...d, state: 'error', error: errorText(err), ctrl: undefined, scan: offer ? { ...offer, file } : undefined }))
         })
     })
     setDrafts((all) => [...all, ...next])
   }, [chat])
+
+  /** Recognizes the text of a scan that is already here, or stops that again. */
+  const readScan = useCallback(async (key: string) => {
+    const draft = draftsRef.current.find((d) => d.key === key)
+    if (!draft?.scan) return
+    if (draft.ctrl) return draft.ctrl.abort()
+    const { file, model } = draft.scan
+    const ctrl = new AbortController()
+    const id = crypto.randomUUID() // two files, also in two windows, can have the same name
+    const tell = (step: DocDraft['step']) => patch(key, (d) => (d.ctrl === ctrl ? { ...d, step } : d))
+    const onPage = (e: Event) => {
+      const at = (e as CustomEvent<{ id: string; page: number }>).detail
+      if (at.id === id) tell({ page: at.page })
+    }
+    patch(key, (d) => ({ ...d, state: 'uploading', ctrl, step: model ? { loaded: 0 } : {} }))
+    try {
+      if (model) {
+        await loadModel(model.id, ctrl.signal, tell)
+        patch(key, (d) => ({ ...d, step: {}, scan: d.scan && { ...d.scan, model: null } }))
+      }
+      window.addEventListener(RECOGNITION_EVENT, onPage)
+      const doc = await api.readScan(file, id, ctrl.signal)
+      patch(key, (d) => ({ key, chat: d.chat, name: d.name, state: 'ready', doc, recognized: true }))
+    } catch (err) {
+      // stopped: as before. Refused (422): trying again would give the same answer
+      const refused = !ctrl.signal.aborted && err instanceof ApiError && err.status === 422
+      patch(key, (d) => ({ ...d, state: 'error', ctrl: undefined, step: undefined,
+        error: ctrl.signal.aborted ? d.error : errorText(err), scan: refused ? undefined : d.scan }))
+    } finally {
+      window.removeEventListener(RECOGNITION_EVENT, onPage)
+    }
+  }, [])
 
   const remove = useCallback((key: string) => {
     const d = draftsRef.current.find((x) => x.key === key)
@@ -127,6 +189,7 @@ export function useDocumentDrafts(chat: string) {
   return {
     drafts: shown,
     add,
+    readScan,
     remove,
     take,
     move,
@@ -135,8 +198,51 @@ export function useDocumentDrafts(chat: string) {
   }
 }
 
+/** What a screen reader hears about a scan: only the phases, not every percent or page. */
+function scanPhase(d: DocDraft): string {
+  if (d.recognized) return translate('chat.docs.recognized')
+  if (!d.scan || !d.step) return ''
+  if (d.step.queued) return translate('chat.docs.recognitionQueued')
+  return d.step.loaded !== undefined
+    ? translate('chat.docs.recognitionLoading')
+    : translate('chat.docs.recognizing', { count: d.scan.pages })
+}
+
+/** What a chip says while its file is read. */
+function readingLine(d: DocDraft): string {
+  const { loaded, page } = d.step ?? {}
+  if (loaded !== undefined) return translate('chat.docs.loadingRecognition', { percent: formatPercent(loaded) })
+  if (page && d.scan) return translate('chat.docs.recognizingPage', { page, pages: d.scan.pages })
+  return scanPhase(d) || translate('chat.docs.reading')
+}
+
+/** Starts reading a scan, then stops it: one button, so the focus stays on it. `onGone`: it disappeared with the focus. */
+function ScanButton({ draft, onClick, onGone }: { draft: DocDraft & { scan: ScanOffer }; onClick: () => void; onGone: () => void }) {
+  const t = useT()
+  const button = useRef<HTMLButtonElement>(null)
+  const gone = useRef(onGone)
+  gone.current = onGone
+  useLayoutEffect(() => {
+    const el = button.current
+    return () => { if (el && el === document.activeElement) gone.current() }
+  }, [])
+  const { model } = draft.scan
+  return (
+    <button ref={button} type="button" className="btn btn--secondary btn--sm doc-chip__scan" aria-describedby={`doc-${draft.key}`} onClick={onClick}>
+      {draft.state === 'uploading' ? t('chat.docs.stopScan')
+        : model ? t('chat.docs.loadAndReadScan', { size: formatBytes(model.size_bytes) }) : t('chat.docs.readScan')}
+    </button>
+  )
+}
+
 /** The attached documents above the composer input. */
-export function ComposerDocs({ drafts, onOpen, onRemove }: { drafts: DocDraft[]; onOpen: (doc: ChatDocument) => void; onRemove: (key: string) => void }) {
+export function ComposerDocs({ drafts, onOpen, onReadScan, onRemove, onFocusLost }: {
+  drafts: DocDraft[]
+  onOpen: (doc: ChatDocument) => void
+  onReadScan: (key: string) => void
+  onRemove: (key: string) => void
+  onFocusLost: () => void
+}) {
   const t = useT()
   if (drafts.length === 0) return null
   const cutWhy = t('chat.docs.cutWhy')
@@ -146,10 +252,11 @@ export function ComposerDocs({ drafts, onOpen, onRemove }: { drafts: DocDraft[];
         const cut = d.doc ? docCut(d.doc) : null
         const ready = d.state === 'ready' ? d.doc : undefined
         const Body = ready ? 'button' : 'div'
+        const phase = scanPhase(d)
         return (
           <li
             key={d.key}
-            className={cx('doc-chip', d.state === 'error' && 'is-error', cut && 'is-cut')}
+            className={cx('doc-chip', d.state === 'error' && 'is-error', cut && 'is-cut', d.scan && 'is-scan')}
             title={cut ? cutWhy : undefined}
           >
             <Body className="doc-chip__open" {...(ready && { type: 'button', title: t('chat.docs.open'), onClick: () => onOpen(ready) })}>
@@ -163,16 +270,18 @@ export function ComposerDocs({ drafts, onOpen, onRemove }: { drafts: DocDraft[];
                 )}
               </span>
               <span className="doc-chip__text">
-                <span className="doc-chip__name" title={d.name}>
+                <span className="doc-chip__name" id={`doc-${d.key}`} title={d.name}>
                   {d.name}
                 </span>
                 <span className="doc-chip__meta" role={d.state === 'error' ? 'alert' : undefined}>
-                  {d.state === 'uploading' ? t('chat.docs.reading') : d.state === 'error' ? d.error : docLine(d.doc!)}
+                  {d.state === 'uploading' ? readingLine(d) : d.state === 'error' ? d.error : docLine(d.doc!)}
                 </span>
                 {/* the reason is also in the title; that one only shows on hover */}
                 {cut && <span className="sr-only">. {cutWhy}</span>}
+                {d.scan && <ScanButton draft={{ ...d, scan: d.scan }} onClick={() => onReadScan(d.key)} onGone={onFocusLost} />}
               </span>
             </Body>
+            {(d.scan || d.recognized) && <span className="sr-only" role="status">{phase && `${d.name}: ${phase}`}</span>}
             <IconButton
               label={t('chat.docs.remove', { name: d.name })}
               size="sm"

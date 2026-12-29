@@ -1,6 +1,6 @@
 [project]
 name = "studio-server"
-version = "3.5.1"
+version = "3.6.0"
 description = "Cloudfree Studio – local server for chat (MLX or llama.cpp) and image generation (Draw Things or stable-diffusion.cpp)"
 authors = [
     { name = "jkaem33", email = "317511585+jkaem33@users.noreply.github.com" }
@@ -55,6 +55,9 @@ required-version = ">=0.13"
 # transformers (~0.5 s and ~170 MB per process start); the venv shrinks from 1.6 to ~1 GB.
 # datasets (with pandas and pyarrow, about 170 MB) is used by mlx-lm and mlx-vlm only for training, which Studio does not do.
 exclude-dependencies = ["torch", "datasets"]
+# Macs with an Intel processor must stay installable. Without this line, an update can leave out their onnxruntime
+# without a word: Dependabot did so in pull request 42.
+required-environments = ["sys_platform == 'darwin' and platform_machine == 'x86_64'"]
 
 [dependency-groups]
 dev = [

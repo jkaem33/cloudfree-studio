@@ -211,7 +211,7 @@ def test_create_llm_backend(tmp_path, monkeypatch):
     b = create_llm_backend(st, display_name="Tiny")
     assert isinstance(b, LlamaCppBackend) and b.server_bin == exe and b.display_name == "Tiny"
     assert b.vision_available() and b.images_in_text_mode
-    assert b.gpu_layers == 999 and b.extra_args == []
+    assert b.gpu_layers is None and b.extra_args == []
     info = backend_info(b)
     assert info["id"] == "llamacpp" and info["server_found"] and info["mmproj"] == "mmproj-F16.gguf"
     monkeypatch.setenv("STUDIO_LLM_MMPROJ", "none")
@@ -221,6 +221,21 @@ def test_create_llm_backend(tmp_path, monkeypatch):
     assert not b.vision_available() and b.gpu_layers == 0 and b.extra_args == ["--threads", "4", "--flash-attn", "on"]
     mlx = create_llm_backend(st, model_path=tmp_path / "x", model_format="mlx")
     assert isinstance(mlx, MlxBackend) and backend_info(mlx)["id"] == "mlx"
+
+
+@pytest.mark.parametrize("value,layers", [("", None), ("auto", None), (" AUTO ", None), ("all", 999), ("0", 0),
+                                          ("20", 20), ("1200", 1200), ("-3", 0), ("many", None)])
+def test_gpu_layers_setting(monkeypatch, tmp_path, value, layers):
+    """Without a number llama.cpp gets no -ngl: only then does it split a large model between card and processor."""
+    monkeypatch.setenv("STUDIO_LLAMA_GPU_LAYERS", value)
+    assert llm_llamacpp.gpu_layers_setting("STUDIO_LLAMA_GPU_LAYERS") == layers
+    argv = LlamaCppBackend(tmp_path, server_bin=tmp_path / "llama-server", gpu_layers=layers).command(tmp_path / "m.gguf", 1, None)
+    assert argv[argv.index("-ngl") + 1:][:1] == [str(layers)] if layers is not None else "-ngl" not in argv
+    # The first variable that is set decides
+    monkeypatch.setenv("STUDIO_EMBED_GPU_LAYERS", "7")
+    assert llm_llamacpp.gpu_layers_setting("STUDIO_EMBED_GPU_LAYERS", "STUDIO_LLAMA_GPU_LAYERS") == 7
+    monkeypatch.setenv("STUDIO_EMBED_GPU_LAYERS", "auto")
+    assert llm_llamacpp.gpu_layers_setting("STUDIO_EMBED_GPU_LAYERS", "STUDIO_LLAMA_GPU_LAYERS") is None
 
 
 # ---- Start, template, stream ---------------------------------------------------------------
@@ -249,7 +264,8 @@ async def test_load_render_stream_thinking(setup):
     argv = start["argv"]
     assert argv[argv.index("--host") + 1] == "127.0.0.1"
     assert argv[argv.index("-c") + 1] == str(CONTEXT_LIMIT)
-    assert argv[argv.index("-np") + 1] == "1" and argv[argv.index("-ngl") + 1] == "999"
+    assert argv[argv.index("-np") + 1] == "1"
+    assert not {"-ngl", "--fit", "-fit"} & set(argv)  # llama.cpp fits the layers to the graphics memory itself
     for flag in ("--jinja", "--no-webui", "--offline"):
         assert flag in argv
     # The API key travels in the environment, never on the command line; LLAMA_ARG_* stays out
@@ -473,6 +489,25 @@ def test_start_failure_reports_output(setup):
         backend.load()
     assert "exit code 1" in str(err.value) and "unknown model architecture" in str(err.value)
     assert backend.proc is None and not backend.alive()
+
+
+@pytest.mark.parametrize("output", [
+    "ggml_backend_cuda_buffer_type_alloc_buffer: allocating 5679.33 MiB on device 0: cudaMalloc failed: out of memory",
+    "ggml_vulkan: Device memory allocation of size 1073741824 failed.\nggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory",
+    "llama_model_load: error loading model: unable to allocate Vulkan0 buffer",
+])
+def test_too_little_graphics_memory_is_said_in_plain_words(setup, caplog, output):
+    make, exe, log_path = setup
+    # the cause is not among the last lines, and one of those names the model file
+    later = "\n".join(f"srv  load_model: failed to load model, '/home/erika/{n}.gguf'" for n in range(8))
+    configure(exe, log=str(log_path), fail_start=f"{output}\n{later}")
+    backend = make()
+    for lang, words in (("en", "not enough free graphics memory"), ("de", "nicht genug Grafikspeicher frei")):
+        with i18n.use_lang(lang), pytest.raises(RuntimeError) as err:
+            backend.load()
+        assert words in str(err.value) and "MiB" not in str(err.value) and "llama" not in str(err.value)
+    assert not backend.alive()
+    assert output.splitlines()[0] in caplog.text and "erika" not in caplog.text  # the diagnostics quote the log
 
 
 def test_missing_binary_and_model(setup, tmp_path):

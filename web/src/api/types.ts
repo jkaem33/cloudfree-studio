@@ -409,7 +409,7 @@ export interface Skill {
   enabled: boolean
 }
 
-/** A PDF, TXT or Markdown file attached to an own message (only its extracted text is kept). */
+/** A file attached to an own message. Plain text of any kind (tables, code) is `txt`. */
 export interface ChatDocument {
   id: string
   name: string
@@ -431,6 +431,12 @@ export interface ChatDocument {
   tokens: number
   preview?: string
   created_at?: string
+}
+
+/** A PDF without text the text recognition can read. `model`: what has to be downloaded for that first. */
+export interface ScanOffer {
+  pages: number
+  model: { id: string; size_bytes: number } | null
 }
 
 export interface ChatDocumentFull extends ChatDocument {
@@ -976,7 +982,7 @@ export interface MemoryView {
   diktat?: { bytes: number | null } | null
   /** Idle-time models (image descriptions, embeddings) while loaded. */
   leerlauf?: { bytes: number | null; models: string[] } | null
-  /** Other apps and macOS. */
+  /** Other apps and the system. */
   others: number | null
 }
 

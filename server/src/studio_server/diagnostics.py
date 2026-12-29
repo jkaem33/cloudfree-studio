@@ -1,4 +1,4 @@
-"""Diagnostics: versions and measurements (time to first token, s/step).
+"""Diagnostics: versions, graphics card and measurements (time to first token, s/step).
 
 Only what reveals no content is stored: numbers, timestamps, preset and sheet
 number. No prompts, no chat texts, no secrets. File: the metrics file in the
@@ -8,6 +8,7 @@ data folder (`messwerte.json` / `metrics.json`, the last 20 values per kind).
 from __future__ import annotations
 
 import logging
+import os
 import platform
 import statistics
 import subprocess
@@ -15,9 +16,15 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from . import i18n
+from .i18n import msg
 from .storage import now_iso, read_json, write_json
 
 log = logging.getLogger("studio.diagnostics")
+
+i18n.register({
+    "diagnostics.driver": {"en": "driver {version}", "de": "Treiber {version}"},
+})
 
 KEEP = 20
 
@@ -108,6 +115,48 @@ def versions() -> list[dict[str, str]]:
             items.extend(_other_os())
         _VERSIONS = items
     return list(_VERSIONS)
+
+
+def graphics() -> list[dict[str, str]]:
+    """The graphics cards with memory and driver, as `hardware.detect` knows them (cached probe).
+
+    One line for all, like "GeForce RTX 4070, 12282 MB, driver 580.88"; nothing for Apple silicon,
+    whose graphics are part of the chip.
+    """
+    from . import hardware, platform_support
+
+    if platform_support.apple_silicon():
+        return []  # before the probe: the Mac app waits only a few seconds for the diagnostics
+    cards = [", ".join(filter(None, (
+        g.name,
+        f"{g.vram_bytes // 1024**2} MB" if g.vram_bytes else None,
+        msg("diagnostics.driver", version=g.driver) if g.driver else None,
+    ))) for g in hardware.detect().gpus if g.vendor != "apple"]
+    return [{"name": "GPU", "version": "; ".join(cards)}] if cards else []
+
+
+def engine_builds(engine_root: Path) -> list[dict[str, str]]:
+    """The llama.cpp and stable-diffusion.cpp builds in use, like "b13368 (cuda-13.5)".
+
+    Read every time: an engine can be installed while Studio runs. A program from another place
+    (STUDIO_LLAMA_SERVER, STUDIO_SDCPP_BIN) is only "custom", so no path gets into the report.
+    """
+    from .image_sdcpp import SDCPP_DIR, find_sd_binary
+    from .llm_llamacpp import ENGINE_SUBDIR, find_llama_server
+    from .model_download import installed_variant
+
+    items: list[dict[str, str]] = []
+    for name, folder, binary in (
+        ("llama.cpp", ENGINE_SUBDIR, find_llama_server(engine_root, os.environ.get("STUDIO_LLAMA_SERVER") or None)),
+        ("stable-diffusion.cpp", SDCPP_DIR, find_sd_binary(engine_root, os.environ.get("STUDIO_SDCPP_BIN") or None)),
+    ):
+        if binary is None:
+            continue
+        root = (Path(engine_root) / folder).resolve()
+        build = next((p for p in binary.resolve().parents if p.parent == root), None)
+        variant = installed_variant(build) if build else None
+        items.append({"name": name, "version": (build.name if build else "custom") + (f" ({variant})" if variant else "")})
+    return items
 
 
 def _median(values: list[float]) -> float | None:

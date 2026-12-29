@@ -2849,8 +2849,8 @@
         "macos-x64"
       ],
       "description": {
-        "en": "Very small chat model for computers with little memory. Quick, but simple answers.",
-        "de": "Sehr kleines Chatmodell für Rechner mit wenig Speicher. Schnell, aber einfache Antworten."
+        "en": "Very small chat model for computers with little memory or without a graphics card. Its answers are simple.",
+        "de": "Sehr kleines Chatmodell für Rechner mit wenig Speicher oder ohne Grafikkarte. Seine Antworten sind einfach."
       },
       "roles": [
         "chat"
@@ -5019,8 +5019,8 @@
         "revision": "b8f84f0b80c529de40b4fbb3544b84fa7233a513"
       },
       "description": {
-        "en": "Reads the text in pictures and scanned PDFs in the workspace, on the processor.",
-        "de": "Liest im Arbeitsbereich Text aus Bildern und gescannten PDFs, auf dem Prozessor."
+        "en": "Reads the text in scanned PDFs in the chat, and in pictures and PDFs in the workspace, on the processor.",
+        "de": "Liest Text aus gescannten PDFs im Chat sowie aus Bildern und PDFs im Arbeitsbereich, auf dem Prozessor."
       }
     },
     {

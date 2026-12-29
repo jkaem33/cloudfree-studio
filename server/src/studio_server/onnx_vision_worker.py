@@ -9,6 +9,7 @@ builds the session from exactly the bytes it has checked. No network, no executa
 KIND `faces` speaks the protocol of `studio-vision faces` (lipsync.detect): a 4-byte length and a picture
 in, one JSON line with the boxes out. Every other kind reads a JSON line {"action", "size"} and the file,
 and answers with a JSON line {"size"} and the result, or {"error": "subject" | "unreadable" | "failed"}.
+Before that, `ocr` writes a line {"page"} for each page of a PDF it begins with.
 
 Imports nothing from Studio: only NumPy, Pillow, ONNX Runtime and, for PDFs, pypdfium2.
 """
@@ -371,8 +372,9 @@ def recognize(image, detect, read, alphabet):
     return "\n".join(lines)
 
 
-def pdf_text(data, look):
-    """Text of a PDF, page by page. `look(picture)` reads the pages that have none of their own."""
+def pdf_text(data, look, tell=lambda page: None):
+    """Text of a PDF, page by page. `look(picture)` reads the pages that have none of their own,
+    `tell(number)` hears which page it is at."""
     import pypdfium2
 
     try:
@@ -384,6 +386,7 @@ def pdf_text(data, look):
             raise Unreadable
         pages = []
         for number in range(len(pdf)):
+            tell(number + 1)
             page = pdf[number]
             words = page.get_textpage().get_text_bounded().replace("\r\n", "\n").strip()
             if sum(map(str.isalnum, words)) < PDF_TEXT:
@@ -601,12 +604,12 @@ def faces(image, model):
 
 
 # ---- process --------------------------------------------------------------------------------
-def answer(kind, action, data, files):
+def answer(kind, action, data, files, tell=lambda page: None):
     """The result of one request. `files`: the sessions, and for text the character list."""
     if kind == "ocr":
         def look(image):
             return recognize(image, *files)
-        return (pdf_text(data, look) if data.startswith(b"%PDF") else look(read_picture(data))).encode()
+        return (pdf_text(data, look, tell) if data.startswith(b"%PDF") else look(read_picture(data))).encode()
     image = read_picture(data)
     if kind == "cutout":
         number = 0 if action == "foreground" else int(action.removeprefix("subject"))
@@ -644,6 +647,11 @@ def main():
             target.write(json.dumps(faces(read_picture(exactly(source, size)), *files)).encode() + b"\n")
             target.flush()
         return
+
+    def tell(page):
+        target.write(json.dumps({"page": page}).encode() + b"\n")
+        target.flush()
+
     while line := source.readline(1024):
         request = json.loads(line)
         if not 0 <= request["size"] <= REQUEST:
@@ -651,7 +659,7 @@ def main():
         data = exactly(source, request["size"])
         result = b""
         try:
-            result = answer(kind, request["action"], data, files)
+            result = answer(kind, request["action"], data, files, tell)
             header = {"size": len(result)}
         except NoSubject:
             header = {"error": "subject"}

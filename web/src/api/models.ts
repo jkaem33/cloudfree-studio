@@ -178,7 +178,11 @@ export interface Preset {
   image: string | null
   extras: string[]
   engines: string[]
+  /** size of the whole set */
   download_bytes: number
+  /** still to download: the size the welcome screen shows */
+  remaining_bytes: number
+  /** space it needs on the disk (with room for unpacking): only for the check of the free space */
   missing_bytes: number
   fits_disk: boolean
   /** ids whose license still needs acceptance */

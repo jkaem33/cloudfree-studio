@@ -6525,6 +6525,24 @@ textarea {
 .doc-chip.is-error .doc-chip__meta {
   color: var(--err-ink);
 }
+/* a scan: why it has no text, and the button that reads it */
+.doc-chip.is-scan {
+  max-width: min(420px, 100%);
+  padding-block: 8px;
+}
+.doc-chip.is-scan .doc-chip__icon,
+.doc-chip.is-scan .doc-chip__remove {
+  align-self: flex-start;
+}
+.doc-chip__scan {
+  align-self: flex-start;
+  height: auto;
+  margin-top: 8px;
+  padding-block: 7px;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+}
 .doc-chip__open {
   display: flex;
   align-items: center;

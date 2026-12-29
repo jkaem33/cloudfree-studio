@@ -43,7 +43,12 @@ def loopback_sockets(host: str, port: int) -> list[socket.socket]:
         targets.append((socket.AF_INET6, "::1"))
     sockets: list[socket.socket] = []
     for i, (family, addr) in enumerate(targets):
-        s = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            s = socket.socket(family, socket.SOCK_STREAM)
+        except OSError:
+            if i == 0:
+                raise
+            continue  # a kernel without IPv6 does not even give a socket
         try:
             # POSIX: SO_REUSEADDR; Windows: SO_EXCLUSIVEADDRUSE (no second server on the same port)
             platform_support.configure_listen_socket(s)

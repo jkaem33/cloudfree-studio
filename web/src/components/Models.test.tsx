@@ -434,6 +434,19 @@ it('the model display says when the chat runs on the processor, and what to do',
   expect(host.textContent).not.toContain('processor')
 })
 
+it('the model display follows a running download, also while there is no chat model yet', async () => {
+  const downloads = [{ id: 'm', name: 'Model', kind: 'download', state: 'running', progress: 0, bytes_done: 0, bytes_total: 1000 }]
+  studio.value = { connection: 'online', status: { models: { downloads, needs_setup: true, active_chat: null }, llm: { state: 'unloaded' }, workbench: null } }
+  await show(<ModelPill stream={null} />)
+  await click((b) => b.className.includes('pill'))
+  const text = () => host.querySelector('.pill-pop__models')!.textContent
+  expect(text()).toContain('No chat model installed')
+  expect(text()).toContain('Downloading Model · 0%')
+  const detail = { id: 'm', state: 'downloading', install: 'partial', verified: false, job: { progress: 0.45 } }
+  await act(async () => void window.dispatchEvent(new CustomEvent('studio:models', { detail })))
+  expect(text()).toContain('Downloading Model · 45%')
+})
+
 it('says when memory is short in a long chat, and does not call the chat full', async () => {
   const note = (tokens: number, memoryShort: boolean) =>
     show(<LongChatNote ctx={{ tokens, limit: 65536, warn_at: 49152 }} onSummarize={() => {}} disabled={false} memoryShort={memoryShort} />)

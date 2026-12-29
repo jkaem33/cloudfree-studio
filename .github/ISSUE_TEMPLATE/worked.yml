@@ -1,0 +1,65 @@
+name: It ran on my computer
+description: Tell us how Studio does on your computer. Good news helps as much as bad news.
+title: "Ran on: "
+labels: [tested]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Nobody has reported from a real PC with a graphics card yet, so every answer helps. Rough numbers are fine, and you can leave out what you did not try. German is welcome.
+  - type: input
+    id: computer
+    attributes:
+      label: Computer
+      description: Model or processor, graphics card with its memory, memory
+      placeholder: Ryzen 5 5600, RTX 3060 12 GB, 32 GB – or ThinkPad T14, built-in graphics, 16 GB
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11 24H2, Ubuntu 24.04, macOS 26.1
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Studio (Settings › About & updates)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed from
+      options:
+        - Ready-made app (.zip, .exe, .msi, .AppImage, .deb)
+        - One line in the terminal
+        - Source (git)
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked?
+      options:
+        - label: Installing and the first start
+        - label: Chat
+        - label: Images
+        - label: Video
+        - label: Dictation or voices
+        - label: Knowledge (answers from my own folders)
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Models and speed
+      description: The model names, tokens per second (at the end of each answer) and seconds per image.
+      placeholder: "Qwen3.5 9B: 38 tokens per second\nZ-Image Turbo: 14 seconds per image"
+  - type: textarea
+    id: trouble
+    attributes:
+      label: What was difficult or did not work?
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: Open "Status" at the bottom of the sidebar, click "Operations", then "Copy diagnostics". They contain no prompts and no chats, but folder names. Please don't paste anything private.
+      render: text

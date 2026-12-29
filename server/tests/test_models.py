@@ -807,8 +807,53 @@ async def test_status_and_recommendations_views(settings, server):
     assert {o["id"] for o in rec["chat"]} == {"tiny-gguf", "tiny-mlx"}
     linux = make_manager(settings, server, cat=mgr.cat, hw=linux_nvidia())
     rec = linux.recommendations("de")
-    assert rec["presets"]["recommended"]["ids"] == ["llama.cpp-test", "tiny-gguf"]
+    full = rec["presets"]["recommended"]
+    assert full["ids"] == ["llama.cpp-test", "tiny-gguf"]
     assert rec["chat"][0]["description"] == "Winzig"
+    # The size on the screen is the download; the room for unpacking the engine counts only for the space check
+    archive = mgr.cat.get("llama.cpp-test").size
+    assert full["remaining_bytes"] == full["download_bytes"] == 450_000 + archive
+    assert full["missing_bytes"] == full["download_bytes"] + archive * model_download.UNPACK_FACTOR
+    part = settings.models_dir / "Tiny-GGUF" / "a.gguf.part"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"x" * 100_000)
+    assert linux.recommendations("de")["presets"]["recommended"]["remaining_bytes"] == 350_000 + archive
+
+
+async def test_downloads_run_in_the_order_of_the_clicks_each_after_its_engine(settings, server):
+    """The welcome screen asks for the chat model first: the chat works while the rest still loads."""
+    mgr = make_manager(settings, server)
+    mgr.download("tiny-gguf")
+    mgr.download("tiny-mlx")
+    await until(lambda: mgr.entry_view(mgr.cat.get("tiny-mlx"))["state"] == "installed" and not mgr.queue)
+    await until(lambda: mgr.published[-1][1]["id"] == "tiny-mlx" and mgr.published[-1][1]["state"] == "installed")
+    ready = [d["id"] for e, d in mgr.published if e == "models" and d["state"] == "installed"]
+    assert list(dict.fromkeys(ready)) == ["llama.cpp-test", "tiny-gguf", "tiny-mlx"]
+
+
+async def test_a_resumed_download_keeps_its_progress_while_it_waits(settings, server):
+    mgr = make_manager(settings, server)
+    part = settings.models_dir / "Tiny-GGUF" / "a.gguf.part"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"x" * 100_000)
+    mgr.download("tiny-gguf")
+    waits = next(d for e, d in mgr.published if e == "models" and d["id"] == "tiny-gguf")
+    assert waits["state"] == "queued" and waits["job"]["bytes_done"] == 100_000 and waits["job"]["bytes_total"] == 450_000
+    mgr.cancel("tiny-gguf")
+
+
+def test_the_speed_leaves_out_what_is_already_here(settings, server):
+    job = models.Job(entry=make_catalog(server).get("tiny-gguf"), kind="download", state="running")
+    job.progress = model_download.Progress(total=450_000, phase="check")
+    for i in range(5):  # a half-loaded file is read again, much faster than the network
+        job.progress.done = 60_000 * i
+        job.sample(float(i))
+    assert job.speed() is None
+    job.progress.phase = "download"
+    for i in range(5, 8):
+        job.progress.done += 1000
+        job.sample(float(i))
+    assert job.speed() == 1000
 
 
 # ---- network self-test ---------------------------------------------------------------------

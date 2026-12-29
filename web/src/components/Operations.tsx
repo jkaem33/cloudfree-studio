@@ -160,7 +160,7 @@ function diagnoseText(d: Diagnose): string {
     t('shell.ops.diag.head', { date: dateFormat({ dateStyle: 'medium', timeStyle: 'medium' }).format(new Date()) }),
     '',
     ...d.versions.map((v) => `${v.name}: ${v.version}`),
-    t(d.engine.released ? 'shell.ops.diag.engine' : 'shell.ops.diag.engineUnreleased', { version: d.engine.version }),
+    t(d.engine.released ? 'shell.ops.diag.engine' : 'shell.ops.diag.engineUnreleased', { version: d.engine.version ?? '–' }),
     '',
     t('shell.ops.diag.power', { line: powerLine(b) }),
     t('shell.ops.diag.memory', {
@@ -439,7 +439,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                 <div>
                   <dt>{tr('shell.word.imageEngine')}</dt>
                   <dd>
-                    {data.engine.version}
+                    {data.engine.version ?? '–'}
                     {!data.engine.released && <span className="bt-note--warn"> · {tr('shell.ops.notReleased')}</span>}
                   </dd>
                 </div>

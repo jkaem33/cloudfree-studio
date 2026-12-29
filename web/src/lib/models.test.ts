@@ -8,6 +8,7 @@ import {
   applyEvent,
   canUseForChat,
   chatModelName,
+  PRESET_NAMES,
   downloadOrder,
   etaText,
   fitLabel,
@@ -22,10 +23,14 @@ import {
   jobErrorText,
   jobFraction,
   lacksSpace,
+  graphicsCard,
   memoryNeed,
+  nextPace,
+  noImages,
   progressLine,
   setProgress,
   shouldOnboard,
+  shownPresets,
   stateLabel,
   stateTone,
 } from './models'
@@ -316,10 +321,59 @@ describe('onboarding', () => {
     },
   } as unknown as Recommendations
 
-  it('orders downloads engine, chat, image, extras and skips what is there or running', () => {
-    const list = [model({ id: 'engine' }), model({ id: 'chat' }), model({ id: 'image', state: 'installed' }), model({ id: 'extra', state: 'queued' })]
-    expect(downloadOrder(rec, 'recommended', list)).toEqual(['engine', 'chat'])
+  it('orders downloads chat, image, extras, each after its engine, and skips what is there or running', () => {
+    const list = [model({ id: 'engine' }), model({ id: 'chat' }), model({ id: 'image', requires: [{ id: 'engine', installed: false }] }), model({ id: 'extra' })]
+    expect(downloadOrder(rec, 'recommended', list)).toEqual(['chat', 'engine', 'image', 'extra'])
+    expect(downloadOrder(rec, 'recommended', [...list.slice(0, 2), model({ id: 'image', state: 'installed' }), model({ id: 'extra', state: 'queued' })])).toEqual(['chat', 'engine'])
     expect(downloadOrder(rec, 'minimal', list)).toEqual(['chat'])
+  })
+
+  it('hides "Without extras" only where it is the same as "Minimal"', () => {
+    expect(shownPresets(rec)).toEqual(['recommended', 'minimal'])
+    const plain = { ...rec.presets.without_extras, ids: ['chat'] }
+    expect(shownPresets({ presets: { ...rec.presets, without_extras: plain } })).toEqual(['recommended', 'minimal'])
+    expect(shownPresets({ presets: { ...rec.presets, without_extras: { ...plain, ids: ['chat', 'image'] } } })).toEqual(PRESET_NAMES)
+  })
+
+  it('says why a set has no images, but not where the system has no engine for them', () => {
+    const on = (platform: string, ...fits: string[]) => noImages({ platform, presets: { ...rec.presets, recommended: { ...rec.presets.recommended, image: null } }, image: fits.map((fit) => ({ fit })) as never })
+    expect(noImages({ platform: 'windows-x64', presets: rec.presets, image: [] })).toBeNull()
+    expect(on('linux-x64', 'too_large', 'cpu')).toBe('processor')
+    expect(on('windows-x64', 'too_large', 'partial')).toBe('slow')
+    // a card helps a PC with little memory, but Studio uses none on a Mac or an arm64 PC
+    expect(on('windows-x64', 'too_large')).toBe('memoryOrCard')
+    expect(on('linux-x64', 'too_large')).toBe('memoryOrCard')
+    expect(on('macos-arm64', 'too_large')).toBe('memory')
+    expect(on('macos-x64', 'too_large')).toBe('memory')
+    expect(on('linux-arm64', 'too_large')).toBe('memory')
+    expect(on('windows-arm64', 'unsupported')).toBeNull()
+    // the memory of this computer could not be read
+    expect(on('windows-x64', 'unknown')).toBeNull()
+    expect(on('windows-x64')).toBeNull()
+  })
+
+  it('shows the time left only after a while, and calmly', () => {
+    const MB = 1e6
+    let pace = nextPace(null, 10 * MB, 6000 * MB, 0)
+    let left = 6000 * MB
+    const shown: (number | null)[] = []
+    const run = (seconds: number, speed: (s: number) => number) => {
+      for (let s = 0; s < seconds; s++) {
+        left -= speed(s)
+        pace = nextPace(pace, speed(s), left, pace.at + 1000)
+        if (pace.left !== shown.at(-1)) shown.push(pace.left)
+      }
+    }
+    // a speed that swings between 5 and 15 MB/s: the time goes down minute by minute, never up
+    run(300, (s) => (s % 2 ? 5 : 15) * MB)
+    expect(shown).toEqual([null, 600, 540, 480, 420, 360, 300])
+    // the last minute is said once
+    const last = [70, 50, 41, 39, 44, 20].map((s) => (pace = nextPace({ ...pace, bps: MB }, MB, s * MB, pace.at + 1000)).left)
+    expect(last).toEqual([60, 60, 60, 0, 0, 0])
+    pace = { ...pace, bps: 10 * MB, left: 300 }
+    // a lasting change shows
+    run(60, () => 2 * MB)
+    expect(pace.left).toBeGreaterThan(900)
   })
 
   it('sums the progress of a set by size', () => {
@@ -354,7 +408,7 @@ describe('onboarding', () => {
 describe('memoryNeed', () => {
   const GB = 1024 ** 3
   const hw = (unified: boolean, vram: number | null) => ({
-    ram_bytes: 32 * GB, budget: { gpu_bytes: null, ram_bytes: null, unified, kind: 'x' },
+    ram_bytes: 32 * GB, budget: { gpu_bytes: null, ram_bytes: null, unified, kind: unified ? 'unified' : 'discrete' },
     gpus: [{ name: 'g', vendor: unified ? 'apple' : 'nvidia', vram_bytes: vram }],
   })
   const fit = (level: string, needed = 8 * GB) => ({ fit: level as 'good', reason: '', needed_bytes: needed })
@@ -365,6 +419,14 @@ describe('memoryNeed', () => {
     expect(memoryNeed(fit('partial'), hw(false, 16 * GB))).toMatchObject({ total: 48 * GB, graphics: false })
     expect(memoryNeed(fit('cpu'), hw(false, 4 * GB))).toMatchObject({ total: 32 * GB, graphics: false })
     expect(memoryNeed(fit('too_large', 90 * GB), hw(true, null))!.share).toBe(1)
+  })
+
+  it('finds the graphics card, but takes no built-in graphics for one', () => {
+    const gpus = [{ name: 'Radeon(TM) Graphics', vendor: 'amd', vram_bytes: GB / 2 }, { name: 'RX 7800', vendor: 'amd', vram_bytes: 16 * GB }]
+    const budget = { gpu_bytes: 14 * GB, ram_bytes: 32 * GB, unified: false, kind: 'discrete' }
+    expect(graphicsCard({ gpus, budget })?.name).toBe('RX 7800')
+    expect(graphicsCard({ gpus: gpus.slice(0, 1), budget: { ...budget, gpu_bytes: 0, kind: 'cpu' } })).toBeNull()
+    expect(graphicsCard(hw(true, null))).toBeNull()
   })
 
   it('says nothing when a number is missing', () => {

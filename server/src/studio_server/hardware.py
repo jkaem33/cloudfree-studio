@@ -12,7 +12,7 @@ Public API:
 
 - `detect(refresh=False) -> Hardware` (cached) and `Hardware.as_dict()`.
 - `memory_budget(hw) -> MemoryBudget`: how much memory a model may use on the GPU
-  (unified memory on Apple silicon, VRAM on a discrete GPU) and in RAM.
+  (unified memory on Apple silicon, VRAM on a graphics card) and in RAM.
 - `model_fit(size_bytes, hw, fmt="gguf") -> dict`: "good" | "tight" | "partial" | "cpu"
   | "too_large" | "unsupported", with a reason code the UI translates.
 - `llama_build(hw) -> dict`: which official llama.cpp build fits (platform + variant).
@@ -53,6 +53,11 @@ OVERHEAD_FACTOR = 1.05
 RAM_SHARE_CPU = 0.60
 TIGHT_SHARE = 0.85
 VRAM_SHARE = 0.90
+# Less graphics memory than this is no graphics card for the memory plan. Built-in graphics (Intel UHD
+# and Iris, AMD "Radeon(TM) Graphics") report 128 MB to 2 GB as their own, but compute in the normal, much
+# slower memory of the computer. Even the smallest chat model needs a card from 3 GB on. Built-in
+# graphics with a large share of the RAM (AMD Strix Halo) count as a card.
+MIN_CARD_BYTES = 3 * GiB
 
 # CUDA builds and the minimum NVIDIA driver they need (major version). Older drivers
 # fall back to the Vulkan build, which works with any recent GPU driver.
@@ -382,11 +387,12 @@ def _registry_vram() -> dict[str, int]:
 
 
 def apply_registry_vram(gpus: list[Gpu], vram: dict[str, int]) -> list[Gpu]:
-    """Fill unknown VRAM (AdapterRAM capped at 4 GB) from the registry values, by adapter name."""
+    """The larger of AdapterRAM and the registry value counts, by adapter name.
+
+    AdapterRAM ends at 4 GB, and Intel Arc cards report only about 2 GB there."""
     by_name = {k.strip().casefold(): v for k, v in vram.items()}
     for g in gpus:
-        if g.vram_bytes is None:
-            g.vram_bytes = by_name.get(g.name.strip().casefold()) or None
+        g.vram_bytes = max(g.vram_bytes or 0, by_name.get(g.name.strip().casefold()) or 0) or None
     return gpus
 
 
@@ -542,7 +548,7 @@ def memory_budget(hw: Hardware) -> MemoryBudget:
             gpu = int(hw.ram_bytes * (0.75 if hw.ram_bytes > 36 * GiB else 2 / 3))
         return MemoryBudget(gpu_bytes=gpu, ram_bytes=hw.ram_bytes, unified=True, kind="unified")
     vram = hw.best_vram
-    if vram and hw.os != "macos":  # a Mac with an Intel processor computes on the processor (llama_build)
+    if vram >= MIN_CARD_BYTES and hw.os != "macos":  # a Mac with an Intel processor computes on the processor (llama_build)
         return MemoryBudget(gpu_bytes=int(vram * VRAM_SHARE), ram_bytes=hw.ram_bytes, unified=False, kind="discrete")
     return MemoryBudget(gpu_bytes=0, ram_bytes=hw.ram_bytes, unified=False, kind="cpu")
 

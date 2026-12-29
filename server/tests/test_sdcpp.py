@@ -346,6 +346,40 @@ def test_memory_flags_by_vram(sd, tmp_path, vram, flags):
     assert [a for a in argv if a in ("--offload-to-cpu", "--vae-tiling")] == flags
 
 
+def test_built_in_graphics_take_as_long_as_the_processor(sd, tmp_path, settings, cat):
+    """The Vulkan build runs on them, but the guide times and the time limit are the ones of the processor."""
+    entry = cat.get("tiny-z")
+    (sd.fake.parent / "ggml-vulkan.dll").write_bytes(b"x")
+    built_in, card = sd.make(hw=gpu_hw(1, vendor="intel")), sd.make(hw=gpu_hw(6))
+    assert built_in.variant() == card.variant() == "vulkan"
+    assert (built_in.shot_seconds(entry), card.shot_seconds(entry)) == (300, 11)
+    assert (built_in.shot_seconds(entry, 4), card.shot_seconds(entry, 4)) == (90, 15)
+    assert built_in.timeout_seconds == image_sdcpp.CPU_TIMEOUT_SECONDS and card.timeout_seconds == image_sdcpp.DEFAULT_TIMEOUT_SECONDS
+    # The card could not be read: the installed build says that there is one
+    unread = gpu_hw(0, os_name="windows")
+    unread.unknown.append("gpu")
+    eng = sd.make(hw=unread)
+    assert eng.shot_seconds(entry) == 11 and eng.timeout_seconds == image_sdcpp.DEFAULT_TIMEOUT_SECONDS
+    (sd.fake.parent / ".variant").write_text("cpu\n")
+    assert sd.make(hw=unread).shot_seconds(entry) == 300
+    (sd.fake.parent / ".variant").unlink()
+    # As before: the parts wait in RAM and the picture is decoded in tiles
+    assert _cmd(built_in, tmp_path)[-2:] == ["--offload-to-cpu", "--vae-tiling"]
+
+
+@pytest.mark.parametrize("hw,seconds", [(gpu_hw(0), 300), (gpu_hw(1, os_name="windows", vendor="amd"), 300),
+                                        (gpu_hw(12), 11), (gpu_hw(12, os_name="windows"), 11)])
+def test_guide_time_before_an_engine_is_installed(settings, cat, monkeypatch, hw, seconds):
+    monkeypatch.delenv("STUDIO_SDCPP_BIN", raising=False)
+    monkeypatch.setitem(timing.START_SECONDS, "sdcpp", {})
+    monkeypatch.setattr(hardware, "_cache", None)
+    eng = SdCppEngine(settings=settings, catalog=cat)
+    assert eng.variant() is None and timing.START_SECONDS["sdcpp"]["entwurf"] == 11  # the hardware is not known yet
+    monkeypatch.setattr(hardware, "_cache", hw)
+    eng.check()
+    assert eng.variant() is None and timing.START_SECONDS["sdcpp"]["entwurf"] == seconds
+
+
 def test_memory_flags_large_model_offloads(sd, tmp_path, settings, cat, monkeypatch):
     (sd.fake.parent / "ggml-cuda.dll").write_bytes(b"x")
     eng = sd.make(hw=gpu_hw(12))
@@ -739,6 +773,26 @@ def test_timing_keeps_sdcpp_measurements(tmp_path, sd):
 
 
 # ---- through the API (job queue, workbench, metadata) ------------------------------------------------
+@pytest.mark.parametrize("vram_gb,seconds", [(0.5, 540), (12, 30)])
+def test_status_tells_the_time_of_this_computer(make_app, settings, monkeypatch, vram_gb, seconds):
+    """Without an engine and before anyone asked for the hardware: Studio looks at the graphics by itself."""
+    from fastapi.testclient import TestClient
+
+    from conftest import wait_for
+
+    monkeypatch.delenv("STUDIO_SDCPP_BIN", raising=False)
+    monkeypatch.setitem(timing.START_SECONDS, "sdcpp", {})
+    monkeypatch.setattr(hardware, "_cache", None)
+    slow = gpu_hw(0, os_name="windows")  # the first look fails: PowerShell does not answer in time
+    slow.unknown.append("gpu")
+    looks = [slow, gpu_hw(vram_gb, os_name="windows", vendor="amd")]
+    monkeypatch.setattr(hardware, "probe", lambda: looks.pop(0))
+    app = make_app(engine=SdCppEngine(settings=settings))
+    with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+        wait_for(lambda: not looks and c.get("/api/status").json()["estimates"]["entwurf"] == seconds)
+        assert not c.get("/api/status").json()["engine"]["ready"]
+
+
 def test_image_job_through_the_api(make_app, sd, settings, log):
     from fastapi.testclient import TestClient
 

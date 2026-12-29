@@ -1,3 +1,9 @@
+import sys
+import threading
+import time
+
+import pytest
+
 from studio_server import workflows
 
 
@@ -18,27 +24,57 @@ def test_step_private_and_stateless(client, fake_llm, settings):
 
 def test_vision_routes(client, monkeypatch):
     monkeypatch.setattr(workflows.platform_support, "IS_MACOS", True)
-    def run(args, **opts):
-        assert opts["input"] == b"picture"
-        return workflows.subprocess.CompletedProcess(args, 0, stdout=b"output")
-    monkeypatch.setattr(workflows.subprocess, "run", run)
+    def output(command, data, cancel):
+        assert data == b"picture"
+        return b"output"
+    monkeypatch.setattr(workflows, "output", output)
     headers = {"Content-Type": "application/octet-stream"}
     path = "/api/workspace/vision/"
     assert client.post(path + "ocr", content=b"picture", headers=headers).json()["text"] == "output"
     assert client.post(path + "foreground", content=b"picture", headers=headers).content == b"output"
     assert client.post(path + "other", content=b"picture", headers=headers).status_code == 422
 
-    def missing_subject(args, **opts):
-        raise workflows.subprocess.CalledProcessError(2, args)
+    def missing_subject(command, data, cancel):
+        raise workflows.subprocess.CalledProcessError(2, command)
 
-    monkeypatch.setattr(workflows.subprocess, "run", missing_subject)
+    monkeypatch.setattr(workflows, "output", missing_subject)
     response = client.post(path + "foreground", content=b"picture", headers=headers)
     assert response.status_code == 422
     assert "Motiv" in response.text or "subject" in response.text
 
 
+def test_the_program_of_a_mac_ends_when_nobody_waits_any_more():
+    """Apple's Vision runs in a program of its own (vision.swift)."""
+    def run(code, data=b"", **options):
+        return workflows.output([sys.executable, "-c", "import sys, time; " + code], data, **options)
+
+    data = b"x" * 3_000_000  # more than fits in a pipe, both ways
+    # Swift compiles before it reads. Python 3.13.0 to 3.13.9 lost what was not yet read after a timeout
+    assert run("time.sleep(1); d = sys.stdin.buffer.read(); time.sleep(.5); sys.stdout.buffer.write(d)", data) == data
+    with pytest.raises(workflows.subprocess.CalledProcessError) as caught:
+        run("sys.exit(2)", data)
+    assert caught.value.returncode == 2
+    cancel = threading.Event()
+    threading.Timer(.3, cancel.set).start()
+    for options in ({"cancel": cancel}, {"limit": .3}):
+        began = time.monotonic()
+        with pytest.raises(workflows.subprocess.TimeoutExpired):
+            run("time.sleep(60)", data, **options)
+        assert time.monotonic() - began < 10
+
+
+def test_a_mac_that_needs_too_long_says_so(client, monkeypatch):
+    """Not 422: the file is fine, so the chat keeps the button to try again."""
+    monkeypatch.setattr(workflows.platform_support, "IS_MACOS", True)
+    whole = workflows.output
+    monkeypatch.setattr(workflows, "output", lambda command, data, cancel: whole(
+        [sys.executable, "-c", "import time; time.sleep(60)"], data, cancel, limit=.3))
+    for lang, words in (("en", "longer than the time limit"), ("de", "länger gedauert als erlaubt")):
+        answer = client.post("/api/workspace/vision/ocr", content=b"%PDF", headers={"X-Cloudfree-Lang": lang})
+        assert answer.status_code == 504 and words in answer.json()["detail"]
+
+
 def test_backup_round_trip(settings, tmp_path):
-    import pytest
     from studio_server import backup
 
     settings.chats_dir.mkdir(parents=True, exist_ok=True)

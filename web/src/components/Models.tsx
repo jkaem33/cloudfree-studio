@@ -15,6 +15,7 @@ import {
   formatMemory,
   formatPercent,
   formatRam,
+  graphicsCard,
   groupModels,
   groupOf,
   showsFirst,
@@ -149,7 +150,7 @@ function NetworkNote({ hosts }: { hosts: string[] | null }) {
 
 function HardwareSection({ hw, failed, diskFree }: { hw: Hardware | null; failed: boolean; diskFree: number | null }) {
   const tr = useT()
-  const gpu = hw?.gpus.find((g) => g.vendor !== 'apple' && g.vram_bytes) ?? null
+  const gpu = hw && graphicsCard(hw)
   return (
     <section className="set-sec" aria-labelledby="mm-hw-title">
       <h2 className="set-sec__title" id="mm-hw-title">

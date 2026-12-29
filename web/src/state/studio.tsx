@@ -202,6 +202,8 @@ export const NACHTSCHICHT_EVENT = 'studio:nachtschicht'
 export const CHAT_EVENT = 'studio:chat'
 /** A model download or check moved on (SSE "models": {id, state, install, verified, job}). */
 export const MODELS_EVENT = 'studio:models'
+/** Text recognition is at another page of a scan (SSE "recognition": {id, page, pages}). */
+export const RECOGNITION_EVENT = 'studio:recognition'
 
 const StudioContext = createContext<StudioValue | null>(null)
 
@@ -703,6 +705,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       // model manager progress: the Models page and the onboarding listen
       const d = parse(e)
       if (d) window.dispatchEvent(new CustomEvent(MODELS_EVENT, { detail: d }))
+    })
+    es.addEventListener('recognition', (e) => {
+      const d = parse(e)
+      if (d) window.dispatchEvent(new CustomEvent(RECOGNITION_EVENT, { detail: d }))
     })
     es.addEventListener('chat', (e) => {
       const d = parse(e)
