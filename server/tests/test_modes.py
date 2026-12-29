@@ -948,7 +948,7 @@ TABLE = [
     ("Storyboard, night shift", ["/api/storyboards", "/api/nachtschicht"], "yes no no"),
     ("Dictation", ["/api/diktat"], "yes no no"),
     ("Speech, singing and music tools", ["/api/workspace/audio/speech"], "yes no no"),
-    ("Workflows, schedules, reading images and PDFs in the workspace", ["/api/workspace/step", "/api/workspace/schedules", "/api/workspace/vision/x"], "no no no"),
+    ("Workflows, schedules, text recognition for images and scanned PDFs", ["/api/workspace/step", "/api/workspace/schedules", "/api/workspace/vision/x"], "no no no"),
     ("Knowledge folders (they lie outside the volume)", ["/api/wissen/ordner", "/api/wissen/neu-indizieren"], "no no no"),
     ("Save workspace content", ["/api/workspace/state"], "yes yes yes"),
     ("Backup under Settings", ["/api/backup/create"], "no no no"),

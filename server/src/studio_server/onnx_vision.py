@@ -69,13 +69,18 @@ def kind_of(action):
     return "cutout" if action.startswith(("foreground", "subject")) else action
 
 
+def installed(manager, entry):
+    """Complete, checked and allowed: it can work on this computer."""
+    return (not entry.retired and entry.supports(manager.platform) and manager.entry_verified(entry)
+            and (not entry.license.get("requires_acceptance") or manager.state.license_accepted(entry)))
+
+
 def ready(manager, kind):
     """The installed, checked entry for this work, or a message that names the model to install."""
     entry = manager.cat.get(MODELS[kind])
     if entry is None:  # an Enterprise policy can leave it out
         raise HTTPException(409, i18n.msg("enterprise.unlisted", name=MODELS[kind]))
-    if (entry.retired or not entry.supports(manager.platform) or not manager.entry_verified(entry)
-            or entry.license.get("requires_acceptance") and not manager.state.license_accepted(entry)):
+    if not installed(manager, entry):
         raise HTTPException(409, i18n.msg(f"vision.install.{kind}", name=entry.name))
     return entry
 
@@ -141,8 +146,10 @@ class Worker:
             time.sleep(.1)
             shutil.rmtree(self.folder, ignore_errors=True)
 
-    def ask(self, action, data, cancel):
-        """(header, result). Ends the process when it takes too long or nobody waits any more."""
+    def ask(self, action, data, cancel, progress=None):
+        """(header, result). Ends the process when it takes too long or nobody waits any more.
+
+        `progress(page)` hears which page of a PDF is being read."""
         done = threading.Event()
         stopped = []
         until = time.monotonic()+SECONDS.get(self.kind, LIMIT)
@@ -151,7 +158,7 @@ class Worker:
             while not done.wait(.2):
                 late = time.monotonic() > until
                 if late or cancel is not None and cancel.is_set():
-                    stopped.append(HTTPException(422, i18n.msg("vision.time")) if late else HTTPException(499))
+                    stopped.append(504 if late else 499)
                     platform_support.kill_group(self.proc)  # a program it started would keep the pipe open
                     return
 
@@ -160,9 +167,14 @@ class Worker:
         try:
             self.proc.stdin.write(json.dumps({"action": action, "size": len(data)}).encode()+b"\n"+data)
             self.proc.stdin.flush()
-            header = json.loads(self.proc.stdout.readline() or b"null")
-            if not isinstance(header, dict):
-                raise EOFError
+            while True:
+                header = json.loads(self.proc.stdout.readline() or b"null")
+                if not isinstance(header, dict):
+                    raise EOFError
+                if "page" not in header:
+                    break
+                if progress is not None:
+                    progress(header["page"])
             result = self.proc.stdout.read(header.get("size", 0))
             if len(result) != header.get("size", 0):
                 raise EOFError
@@ -171,7 +183,7 @@ class Worker:
             done.set()
             watcher.join()
             if stopped:
-                raise stopped[0] from None
+                raise HTTPException(stopped[0], i18n.msg("vision.time") if stopped[0] == 504 else None) from None
             raise
         finally:
             done.set()
@@ -201,10 +213,10 @@ def close(expected=None):
 atexit.register(close)
 
 
-def run(manager, action, data, cancel=None):
+def run(manager, action, data, cancel=None, progress=None):
     """The result of one picture or PDF: PNG, or UTF-8 text for `ocr`. Called from a thread.
 
-    `cancel`: an Event; the process ends as soon as it is set.
+    `cancel`: an Event; the process ends as soon as it is set. `progress(page)`: see `Worker.ask`.
     """
     global _worker, _timer
     kind = kind_of(action)
@@ -217,7 +229,7 @@ def run(manager, action, data, cancel=None):
                 _drop()
             if _worker is None:
                 _worker = Worker(manager, kind)
-            header, result = _worker.ask(action, data, cancel)
+            header, result = _worker.ask(action, data, cancel, progress)
         except (OSError, EOFError, ValueError) as exc:
             code = _worker and _worker.proc.poll()
             reason = workers.error_name(_worker.errors) if _worker else type(exc).__name__

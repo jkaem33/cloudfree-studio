@@ -85,7 +85,7 @@ The file and all folders above it must belong to root, must not be links, and mu
 | `profile` | `enterprise`, `custom` (the same with a different name), `high` | `enterprise` |
 | `models` | catalog ids that may run | every model of the catalog |
 | `downloads` | catalog ids that may be fetched; must also be in `models` if that list exists | none |
-| `tools` | `image`, `video`, `audio`, `adapters`, `chat_image` (needs `image`), `vision` (text recognition and picture descriptions in the workspace), `workflows`, `schedules` (needs `workflows`) | the first four, but `adapters` only without a `models` list |
+| `tools` | `image`, `video`, `audio`, `adapters`, `chat_image` (needs `image`), `vision` (text recognition for scans in a chat and in the workspace, and picture descriptions there), `workflows`, `schedules` (needs `workflows`) | the first four, but `adapters` only without a `models` list |
 | `idle_minutes` | 1 to 60 | 5 |
 | `retention_days` | 0 to 3650, 0 means never | 0 |
 | `biometrics` | `true` asks for Touch ID before the passphrase | off |
@@ -132,7 +132,7 @@ Models from the online search never run in Enterprise. Studio checks each model,
 | Dictation | yes | no | no |
 | Speech, singing and music tools | yes | no | no |
 | Video tools | yes | no | no |
-| Workflows, schedules, reading images and PDFs in the workspace | no | no | no |
+| Workflows, schedules, text recognition for images and scanned PDFs | no | no | no |
 | Pictures you attach to a chat | yes | yes | yes |
 | Save workspace content | yes | yes | yes |
 | Save one chat or one image as a file | yes | yes | yes |

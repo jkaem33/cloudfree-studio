@@ -175,6 +175,14 @@ export const api = {
       signal,
       headers: { 'Content-Type': file.type || 'application/octet-stream' },
     }),
+  /** A scanned PDF: the server recognizes its text and keeps it like an uploaded document. `id`: the progress events carry it. */
+  readScan: (file: File, id: string, signal?: AbortSignal) =>
+    json<ChatDocument>(`/api/workspace/vision/document?${new URLSearchParams({ name: file.name, id })}`, {
+      method: 'POST',
+      body: file,
+      signal,
+      headers: { 'Content-Type': 'application/pdf' },
+    }),
   /** Only the text of a PDF, Word, Excel or text file, for a comparison. The server stores nothing. */
   documentText: (file: File, signal?: AbortSignal) =>
     json<{ text: string; truncated: boolean }>(`/api/dokumente/text?${new URLSearchParams({ name: file.name })}`, {

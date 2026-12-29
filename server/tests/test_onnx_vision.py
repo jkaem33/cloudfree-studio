@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from fastapi import HTTPException
 from PIL import Image, ImageDraw
+from pypdf import PdfWriter
 
 from studio_server import (catalog, compatibility, documents, enterprise, i18n, lipsync, native_media, onnx_vision,
                            platform_support, workflows)
@@ -234,7 +235,9 @@ def test_pdf_pages_with_text_are_not_rendered(monkeypatch):
     def look(image):
         looked.append((image.mode, image.size))
         return "read" if len(looked) == 1 else ""
-    assert worker.pdf_text(b"%PDF", look) == "[1]\nAn own text\nof this page\n\n[2]\nread"
+    told = []
+    assert worker.pdf_text(b"%PDF", look, told.append) == "[1]\nAn own text\nof this page\n\n[2]\nread"
+    assert told == [1, 2, 3]
     assert looked == [("RGB", (1555, 2200)), ("RGB", (2200, 1))] and closed == pages
     pages *= 9
     with pytest.raises(worker.Unreadable):
@@ -563,7 +566,7 @@ def test_the_page_gets_the_name_of_the_missing_model(client, pc):
 
 def test_a_mac_never_asks_for_these_models(client, monkeypatch):
     monkeypatch.setattr(onnx_vision, "run", lambda *_: pytest.fail("models on a Mac"))
-    monkeypatch.setattr(workflows.subprocess, "run", lambda *_, **options: SimpleNamespace(stdout=options["input"]))
+    monkeypatch.setattr(workflows, "output", lambda command, data, cancel: data)
     with platform_support.simulate_os("macos"):
         assert workflows.vision(b"image", "foreground").body == b"image"
 
@@ -628,6 +631,99 @@ def test_results_and_errors_of_the_route(client, scripted):
     assert scripted.models.state.probes[entry.id]["result"] == "passed"
 
 
+def scan(pages=3):
+    """A PDF without any text."""
+    data = io.BytesIO()
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(200, 200)
+    writer.write(data)
+    return data.getvalue()
+
+
+READER = """
+import json, sys, time
+out = sys.stdout.buffer
+while line := sys.stdin.buffer.readline():
+    sys.stdin.buffer.read(json.loads(line)["size"])
+    for page in (1, 2, 3):
+        out.write(json.dumps({"page": page}).encode() + b"\\n")
+    text = "[1]\\nKaufvertrag über ein Fahrrad\\n\\n[3]\\nPreis 340 €".encode()
+    out.write(json.dumps({"size": len(text)}).encode() + b"\\n" + text)
+    out.flush()
+"""
+
+
+def test_a_scan_in_the_chat_is_read_with_its_page_numbers(client, scripted, monkeypatch):
+    monkeypatch.setattr(onnx_vision, "command", lambda *_: [sys.executable, "-c", READER])
+    told = []
+    publish = scripted.bus.publish
+    monkeypatch.setattr(scripted.bus, "publish", lambda name, data: (told.append((name, data)), publish(name, data)))
+    data, headers = scan(), {"X-Cloudfree-Lang": "en"}
+    refused = client.post("/api/dokumente?name=Vertrag.pdf", content=data, headers=headers)
+    assert refused.status_code == 422 and refused.json() == {
+        "detail": i18n.msg("workspace.scan", "en"), "code": "scan", "scan": {"pages": 3, "model": None}}
+    read = client.post("/api/workspace/vision/document?name=Vertrag.pdf&id=mine", content=data, headers=headers)
+    assert read.status_code == 201, read.text
+    doc = read.json()
+    assert (doc["name"], doc["kind"], doc["pages_total"], doc["original"]) == ("Vertrag.pdf", "pdf", 3, True)
+    assert [e[1] for e in told if e[0] == "recognition"] == [
+        {"id": "mine", "page": n, "pages": 3} for n in (1, 2, 3)]
+    whole = client.get(f"/api/dokumente/{doc['id']}").json()
+    assert whole["pages"] == [{"n": 1, "text": "Kaufvertrag über ein Fahrrad"}, {"n": 2, "text": ""},
+                              {"n": 3, "text": "Preis 340 €"}]
+    assert client.get(f"/api/dokumente/{doc['id']}/original").content == data
+    # What is no scan is refused or read as always
+    other = client.post("/api/workspace/vision/document?name=a.pdf", content=b"%PDF-1.4 damaged", headers=headers)
+    assert other.status_code == 422 and "scan" not in other.json()
+
+
+def test_what_the_chat_says_about_a_scan(client, pc, monkeypatch):
+    def answer(data=None, lang="en"):
+        response = client.post("/api/dokumente?name=a.pdf", content=data or scan(), headers={"X-Cloudfree-Lang": lang})
+        assert response.status_code == 422 and response.json()["code"] == "scan"
+        assert response.json()["detail"].startswith(i18n.msg("workspace.scan", lang))
+        return response.json()
+
+    entry = pc.models.cat.get(onnx_vision.MODELS["ocr"])
+    assert answer()["scan"] == {"pages": 3, "model": {"id": entry.id, "size_bytes": entry.size}}
+    for lang, words in (("en", "at most 25 pages, and this PDF has 26"), ("de", "höchstens 25 Seiten, und dieses PDF hat 26")):
+        many = answer(scan(26), lang)
+        assert words in many["detail"] and many["scan"] is None
+    big = answer(scan() + b"\n%" + b" " * (22 * 1000**2))
+    assert "up to 20 MB, and this one has 22 MB" in big["detail"] and big["scan"] is None
+    with platform_support.simulate_os("macos"):
+        assert answer()["scan"] == {"pages": 3, "model": None}
+
+    # Offline and Enterprise download nothing, unless the policy approves this model
+    def here(mode, **policy):
+        monkeypatch.setenv("STUDIO_MODE", mode)
+        monkeypatch.setenv("STUDIO_ENTERPRISE", "1" if mode == "enterprise" else "")
+        monkeypatch.setenv("STUDIO_POLICY", json.dumps(policy))
+        with i18n.use_lang("en"):
+            answer = workflows.scan_answer(pc.models, 3, 10)
+        return answer["detail"], answer["scan"]
+    monkeypatch.setenv("STUDIO_BROKER", "broker")
+    for detail, offer in (here("offline"), here("enterprise", tools=["vision"])):
+        assert "downloads nothing" in detail and entry.name in detail and offer is None
+    assert here("enterprise", tools=["vision"], downloads=[entry.id])[1]["model"]["id"] == entry.id
+    for policy in ({}, {"tools": ["image"]}, {"tools": ["vision"], "profile": "high"}):
+        detail, offer = here("enterprise", **policy)
+        assert "not approved" in detail and offer is None
+
+
+def test_a_scan_whose_reader_was_stopped_is_not_attached(client, scripted, settings, monkeypatch):
+    monkeypatch.setattr(onnx_vision, "command", lambda *_: [sys.executable, "-c", "import time; time.sleep(60)"])
+
+    async def left(_):
+        return True
+    monkeypatch.setattr(workflows.Request, "is_disconnected", left)
+    began = time.monotonic()
+    response = client.post("/api/workspace/vision/document?name=a.pdf", content=scan())
+    assert response.status_code == 499 and time.monotonic() - began < 20 and onnx_vision._worker is None
+    assert not list(settings.data_path("documents").glob("*"))
+
+
 def test_cancel_and_time_limit_end_the_process(scripted, monkeypatch):
     cancel = threading.Event()
     threading.Timer(.3, cancel.set).start()
@@ -637,8 +733,10 @@ def test_cancel_and_time_limit_end_the_process(scripted, monkeypatch):
     assert caught.value.status_code == 499 and time.monotonic() - began < 10 and onnx_vision._worker is None
     monkeypatch.setitem(onnx_vision.SECONDS, "ocr", .3)
     with pytest.raises(HTTPException) as caught:
-        onnx_vision.run(scripted.models, "ocr", b"sleep")
-    assert caught.value.detail == i18n.msg("vision.time") and onnx_vision._worker is None
+        with i18n.use_lang("en"):  # the language of the request, not the stored one
+            onnx_vision.run(scripted.models, "ocr", b"sleep")
+    assert caught.value.status_code == 504 and onnx_vision._worker is None
+    assert caught.value.detail == i18n.msg("vision.time", "en")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="process groups")

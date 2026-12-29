@@ -84,7 +84,7 @@ export const models: Shape<typeof en> = {
     tool_chat_image: "Bilder aus dem Chat",
     tool_workflows: "Abläufe und Agenten",
     tool_schedules: "Zeitpläne",
-    tool_vision: "Bilder und PDFs im Arbeitsbereich lesen",
+    tool_vision: "Text in Bildern und gescannten PDFs erkennen",
     tool_image: "Bilder",
     tool_audio: "Sprache, Musik und Diktat",
     tool_adapters: "Eigene Bildstile",

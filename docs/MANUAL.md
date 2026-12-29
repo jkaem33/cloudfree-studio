@@ -38,7 +38,7 @@ Attach files with **+** › **Attach document** or drag them onto the chat. Type
 
 | | Formats | Limits |
 | --- | --- | --- |
-| Documents | PDF, Word (.docx), Excel (.xlsx), TXT, Markdown | 25 MB per file, 5 per message; about 60,000 characters of each document are used, 90,000 per message |
+| Documents | PDF, Word (.docx), Excel (.xlsx), text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message; about 60,000 characters of each document are used, 90,000 per message |
 | Images | PNG, JPEG, WebP, HEIC, also pasted | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
 
 - **See a document as it is:** click it, before or after sending. It opens beside the chat, or over it if the window is small. Drag the edge to change the width; Esc closes it. **Text for the model** shows what the model got from it.
@@ -46,7 +46,8 @@ Attach files with **+** › **Attach document** or drag them onto the chat. Type
 - Word files look close to Word, but not identical: lines and pages can break elsewhere, and pictures in formats only Office knows (EMF, WMF, TIFF) or far too large are missing. Text boxes lose their background color. Excel files show values, formats, table styles and merged cells, but no charts, pictures or conditional formatting, and very large ones only in part. Very large pictures in a PDF (over 75 million pixels) are left out. The panel says when something is missing; download the file to see everything.
 - A Word file that unpacks to more than 120 MB, or is extremely long, is attached as text only. Studio does not keep the file then, so keep your own copy. A Word file with more than about 1,600 full pages is kept, but shows only its text.
 - Studio keeps the file with the chat and removes it once the last chat that shows it is deleted for good. Documents you attached before Studio kept files open only as text.
-- A scanned PDF has no text. Read it first with **Text from image or PDF** in the [workspace](#texts-and-code).
+- **Scanned PDFs** have no text at first. Click **Read the text now** in the red box: Studio recognizes the text page by page, attaches it with its page numbers and keeps the PDF itself. You can stop at any time. This works for up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6**; if it is missing, the button names its size and downloads it first, after any download that is already running. Check important numbers against the PDF, because the recognition can misread.
+- Tables, data and code are attached as the plain text of the file. An HTML page shows its source, not the page.
 - Images need a chat model that understands them; the Models page marks these. Studio stores a copy of 1024 pixels without location data.
 
 ### Personas, notes, skills and the base instruction

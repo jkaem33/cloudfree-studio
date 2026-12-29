@@ -5019,8 +5019,8 @@
         "revision": "b8f84f0b80c529de40b4fbb3544b84fa7233a513"
       },
       "description": {
-        "en": "Reads the text in pictures and scanned PDFs in the workspace, on the processor.",
-        "de": "Liest im Arbeitsbereich Text aus Bildern und gescannten PDFs, auf dem Prozessor."
+        "en": "Reads the text in scanned PDFs in the chat, and in pictures and PDFs in the workspace, on the processor.",
+        "de": "Liest Text aus gescannten PDFs im Chat sowie aus Bildern und PDFs im Arbeitsbereich, auf dem Prozessor."
       }
     },
     {

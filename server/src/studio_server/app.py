@@ -2487,7 +2487,12 @@ def create_app(
         data = await request.body()
         # PDFs are read by an own process that is stopped after EXTRACT_TIMEOUT; storing
         # happens only afterwards, so a late result never lands in the documents folder.
-        extracted = await extract_isolated(name, data, EXTRACT_TIMEOUT)
+        try:
+            extracted = await extract_isolated(name, data, EXTRACT_TIMEOUT)
+        except DocumentError as exc:
+            if exc.scan is None:
+                raise
+            return JSONResponse(workflows.scan_answer(studio.models, exc.scan, len(data)), status_code=422)
         doc = await asyncio.to_thread(studio.documents.save, extracted, data)
         return public_document(doc, studio.documents.has_original(doc["id"]))
 

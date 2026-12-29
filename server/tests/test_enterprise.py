@@ -443,7 +443,7 @@ def test_tool_grants(monkeypatch, config, allowed):
     paths = {
         "workflows": ["/api/workspace/step"],
         "schedules": ["/api/workspace/schedules"],
-        "vision": ["/api/workspace/vision/ocr"],
+        "vision": ["/api/workspace/vision/ocr", "/api/workspace/vision/document"],
         "audio": ["/api/workspace/audio/tts", "/api/workspace/audio/sing", "/api/diktat"],
         "adapters": ["/api/workspace/adapter"],
         "image": ["/api/jobs", "/api/jobs/varianten", "/api/jobs/x/erneut", "/api/images/x/aendern", "/api/storyboards"],

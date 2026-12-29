@@ -14,7 +14,6 @@ import re
 import struct
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import av
 import numpy as np
@@ -201,8 +200,8 @@ def test_an_intel_mac_renders_on_the_processor(pc, monkeypatch, tmp_path):
 def test_a_mac_takes_the_depth_map_from_the_catalog(monkeypatch):
     """Vision has none. Everything else stays with Vision."""
     asked = []
-    monkeypatch.setattr(workflows, "elsewhere", lambda data, action, manager, cancel: asked.append(action))
-    monkeypatch.setattr(workflows.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=b"text"))
+    monkeypatch.setattr(workflows, "elsewhere", lambda data, action, *_: asked.append(action))
+    monkeypatch.setattr(workflows, "output", lambda *_: b"text")
     with platform_support.simulate_os("macos"):
         for action in ("depth", "ocr", "pose"):
             workflows.vision(b"", action)

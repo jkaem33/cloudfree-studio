@@ -1,8 +1,8 @@
-"""Documents in the chat: attach a PDF, Word, Excel, TXT or MD file and extract its text locally.
+"""Documents in the chat: attach a PDF, Word, Excel or text file and extract its text locally.
 
 Flow: the interface uploads the file (`POST /api/dokumente?name=…`, raw body). Studio
 extracts the text right away (PDF via pypdf, page by page; DOCX/XLSX via office_text.py;
-TXT/MD as UTF-8 or Windows-1252) and stores the text in `data/documents/<id>.json` (legacy:
+everything else as plain text in UTF-8, UTF-16 or Windows-1252) and stores the text in `data/documents/<id>.json` (legacy:
 `daten/dokumente/`, 0600) and beside it the unchanged file as `<id>.original`. On sending, the
 text moves into the own message (`documents`) and `<id>.json` disappears; the original stays as
 long as a chat shows the document (also one in the chats' trash folder). Staged documents that
@@ -20,8 +20,8 @@ markers follow the UI language.
 Limits: long PDFs cost a lot of prefill time (on the M5 about 270–760 tokens/s) and
 memory. So Studio takes at most `MAX_DOC_CHARS` characters per document (whole pages from
 the start) and `MAX_MESSAGE_DOC_CHARS` per message and says visibly which pages are
-missing. Scanned PDFs without text are rejected (the message points to the text recognition
-of the workspace, unless an Enterprise policy forbids it).
+missing. A scanned PDF without text is refused at first. The chat then offers the text recognition of the
+workspace (`workflows.scan_answer`), and `from_scan` makes the document from what that found.
 
 Error texts come from the i18n catalog (`docs.*`); `DocumentError.key` keeps the key, so
 a stored reason (knowledge index) can be shown again in another language.
@@ -30,6 +30,7 @@ a stored reason (knowledge index) can be shown again in another language.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import io
 import json
@@ -72,9 +73,9 @@ i18n.register({
     },
     "docs.not_pdf": {"en": "This file is called .pdf but is not a PDF.", "de": "Diese Datei heißt .pdf, ist aber kein PDF."},
     "docs.unsupported": {
-        "en": "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), TXT and Markdown (.md). "
+        "en": "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), text, tables (CSV) and code. "
               "Other formats do not work.",
-        "de": "Cloudfree Studio kann PDF, Word (.docx), Excel (.xlsx), TXT und Markdown (.md) anhängen. "
+        "de": "Cloudfree Studio kann PDF, Word (.docx), Excel (.xlsx), Text, Tabellen (CSV) und Code anhängen. "
               "Andere Formate gehen nicht.",
     },
     "docs.office_locked": {
@@ -163,7 +164,13 @@ EXTRACT_TIMEOUT = 60.0
 EXTRACT_MEMORY = 2 * 1024**3
 NAME_MAX = 120
 ID_RE = re.compile(r"^[a-f0-9]{16}$")
+# Text files of the chat and of the knowledge index (knowledge.py)
 TEXT_EXTENSIONS = {".txt": "txt", ".text": "txt", ".md": "md", ".markdown": "md"}
+# Only the chat takes these, as "txt": a shared folder can hold thousands of them.
+# The same list is in web/src/components/ChatDocuments.tsx.
+CHAT_TEXT_EXTENSIONS = frozenset(
+    ".csv .tsv .json .log .xml .yaml .yml .ini .toml .html .htm .css .srt .vtt .py .js .ts .tsx .jsx .java "
+    ".c .h .cpp .cs .go .rs .rb .php .swift .kt .sql .sh .ps1 .bat .r".split())
 OFFICE_EXTENSIONS = {".docx": "docx", ".xlsx": "xlsx"}
 _MB = MAX_UPLOAD_BYTES // (1024 * 1024)
 # German texts (kept for callers that import them); the errors use the catalog
@@ -171,17 +178,19 @@ SCAN_HINT = msg("docs.scan", "de")
 
 
 class DocumentError(Exception):
-    """`detail`: text in the current language; `key`: its catalog key (None for foreign text)."""
+    """`detail`: text in the current language; `key`: its catalog key (None for foreign text);
+    `scan`: the number of pages of a PDF without text."""
 
-    def __init__(self, status: int, detail: str, key: str | None = None) -> None:
+    def __init__(self, status: int, detail: str, key: str | None = None, scan: int | None = None) -> None:
         super().__init__(detail)
         self.status = status
         self.detail = detail
         self.key = key
+        self.scan = scan
 
 
-def _error(status: int, key: str, **values: Any) -> DocumentError:
-    return DocumentError(status, msg(key, **values), key)
+def _error(status: int, key: str, *, scan: int | None = None, **values: Any) -> DocumentError:
+    return DocumentError(status, msg(key, **values), key, scan)
 
 
 def default_doc_name(lang: str | None = None) -> str:
@@ -214,6 +223,8 @@ def _kind(name: str, data: bytes) -> str:
         raise _error(422, "docs.not_pdf")
     if ext in TEXT_EXTENSIONS:
         return TEXT_EXTENSIONS[ext]
+    if ext in CHAT_TEXT_EXTENSIONS:
+        return "txt"
     if ext in OFFICE_EXTENSIONS:
         if data.startswith(b"\xd0\xcf\x11\xe0"):  # an encrypted .docx is an old-style Office file outside
             raise _error(422, "docs.office_locked")
@@ -228,11 +239,22 @@ def clean_text(text: str) -> str:
     lines = [ln.rstrip() for ln in text.split("\n")]
     out = "\n".join(lines)
     out = re.sub(r"\n{3,}", "\n\n", out)
-    return out.strip()
+    return out.strip("\n")  # a tab at the start is the empty first cell of a table
 
 
-def _decode_text(data: bytes) -> str:
-    if b"\x00" in data[:8192]:
+def _decode_text(data: bytes, searched: int = 8192) -> str:
+    """UTF-8, UTF-16 with a mark at the start ("Unicode text" of Excel), else Windows-1252 (its CSV).
+
+    `searched`: a NUL byte in this many bytes from the start means that this is no text."""
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            text = data.decode("utf-16")
+        except UnicodeDecodeError:
+            text = "\x00"
+        if "\x00" in text:
+            raise _error(422, "docs.not_text")
+        return text
+    if b"\x00" in data[:searched]:
         raise _error(422, "docs.not_text")
     try:
         return data.decode("utf-8-sig")
@@ -276,18 +298,19 @@ def _broken_key(kind: str) -> str:
     return "docs.broken_office" if kind in ("docx", "xlsx") else "docs.broken_pdf"
 
 
-def _scan_error() -> DocumentError:
-    """A scan: the workspace can recognize its text (workflows.py, unless a policy forbids it)."""
+def _scan_error(pages: int | None = None) -> DocumentError:
+    """A scan: the workspace can recognize its text (workflows.py, unless a policy forbids it).
+    For the chat, `workflows.scan_answer` offers that at once."""
     from .enterprise import tool_allowed
 
     if not tool_allowed("vision"):
-        return _error(422, "docs.scan")
-    return _error(422, "docs.scan_mac" if platform_support.IS_MACOS else "docs.scan_pc")
+        return _error(422, "docs.scan", scan=pages)
+    return _error(422, "docs.scan_mac" if platform_support.IS_MACOS else "docs.scan_pc", scan=pages)
 
 
 def _plain_text(kind: str, data: bytes) -> str:
     if kind not in ("docx", "xlsx"):
-        return _decode_text(data)
+        return _decode_text(data, len(data))  # an installer can be a script with an archive behind it
     from .office_text import OfficeError, docx_text, xlsx_text
 
     try:
@@ -296,8 +319,55 @@ def _plain_text(kind: str, data: bytes) -> str:
         raise _error(422, "docs.broken_office") from exc
 
 
+def _whole_pages(texts: list[str], total: int, max_chars: int) -> dict[str, Any]:
+    """What of a PDF is taken: whole pages from the start, up to `max_chars`."""
+    all_chars = sum(len(p) for p in texts)
+    pages: list[dict[str, Any]] = []
+    used = 0
+    for i, text in enumerate(texts):
+        if used + len(text) > max_chars:
+            if not pages:  # the first page alone is too long: cut it
+                cut = text[:max_chars]
+                pages.append({"n": i + 1, "text": cut})
+                used += len(cut)
+            break
+        pages.append({"n": i + 1, "text": text})
+        used += len(text)
+    return {
+        "pages": pages,
+        "page_count": len(pages),
+        "pages_total": total,
+        "chars": used,
+        "chars_total": all_chars,
+        "truncated": len(pages) < total or used < all_chars,
+        "tokens": estimate_tokens(used),
+    }
+
+
+def from_scan(name: str, data: bytes, text: str, total: int) -> dict[str, Any]:
+    """Like `extract`, for a scanned PDF with `total` pages. `text`: what the text recognition found,
+    with "[3]" on a line of its own before page 3 (vision.swift, onnx_vision_worker.py)."""
+    marks: list[re.Match[str]] = []
+    for mark in re.finditer(r"(?:\A|\n\n)\[(\d{1,3})\]\n", text):
+        # any other number is a line of the page itself, such as a footnote
+        if (int(marks[-1][1]) if marks else 0) < int(mark[1]) <= total:
+            marks.append(mark)
+    texts = [""] * total
+    for mark, following in zip(marks, [*marks[1:], None]):
+        texts[int(mark[1]) - 1] = clean_text(text[mark.end() : following.start() if following else None])
+    if not marks:
+        texts[0] = clean_text(text)
+    return {
+        "name": clean_name(name),
+        "kind": "pdf",
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        **_whole_pages(texts, total, MAX_DOC_CHARS),
+    }
+
+
 def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, Any]:
-    """Text from PDF/DOCX/XLSX/TXT/MD. Raises DocumentError with a message in the current language.
+    """Text from PDF/DOCX/XLSX and plain text files. Raises DocumentError with a message in the current language.
 
     `max_chars`: this much text is taken (whole pages from the start). For the chat
     `MAX_DOC_CHARS`; the index of your folders (knowledge.py) reads more.
@@ -318,28 +388,9 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
     }
     if kind == "pdf":
         raw_pages, total = _pdf_pages(data)
-        all_chars = sum(len(p) for p in raw_pages)
-        if all_chars < 10:
-            raise _error(422, "docs.scan")
-        pages: list[dict[str, Any]] = []
-        used = 0
-        for i, text in enumerate(raw_pages):
-            if used + len(text) > max_chars:
-                if not pages:  # the first page alone is too long: cut it
-                    cut = text[:max_chars]
-                    pages.append({"n": i + 1, "text": cut})
-                    used += len(cut)
-                break
-            pages.append({"n": i + 1, "text": text})
-            used += len(text)
-        doc.update(
-            pages=pages,
-            page_count=len(pages),
-            pages_total=total,
-            chars=used,
-            chars_total=all_chars,
-            truncated=len(pages) < total or used < all_chars,
-        )
+        if sum(len(p) for p in raw_pages) < 10:
+            raise _error(422, "docs.scan", scan=total or None)
+        doc.update(_whole_pages(raw_pages, total, max_chars))
     else:
         text = clean_text(_plain_text(kind, data))
         if not text:
@@ -358,10 +409,10 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
             chars=len(text),
             chars_total=total_chars,
             truncated=len(text) < total_chars,
+            tokens=estimate_tokens(len(text)),
         )
         if kind == "docx" and not fits_in_page(data):
             doc["text_only"] = True
-    doc["tokens"] = estimate_tokens(doc["chars"])
     return doc
 
 
@@ -428,7 +479,7 @@ async def extract_isolated(
         e = result["error"]
         key = e.get("key") if isinstance(e.get("key"), str) and i18n.has(e["key"]) else None
         if key == "docs.scan":
-            raise _scan_error()
+            raise _scan_error(e.get("scan"))
         if not e.get("detail"):
             raise _error(int(e.get("status") or 422), _broken_key(kind))
         raise DocumentError(int(e.get("status") or 422), str(e["detail"]), key)
@@ -462,7 +513,7 @@ def _child_main(argv: list[str]) -> int:
             doc = extract(name, data, max(1, max_chars))
             payload: dict[str, Any] = {"doc": doc}
         except DocumentError as exc:
-            payload = {"error": {"status": exc.status, "detail": exc.detail, "key": exc.key}}
+            payload = {"error": {"status": exc.status, "detail": exc.detail, "key": exc.key, "scan": exc.scan}}
         except Exception:  # noqa: BLE001
             key = _broken_key(OFFICE_EXTENSIONS.get(os.path.splitext(name.lower())[1], ""))
             payload = {"error": {"status": 422, "detail": msg(key), "key": key}}

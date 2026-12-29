@@ -1237,7 +1237,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             onClick={()=>{setText(redacted);inputRef.current?.focus()}}>{t('models.workspace.redactDraft')}</button>}
           {slash.menu}
           <ComposerImages drafts={images.drafts} onRemove={images.remove} />
-          <ComposerDocs drafts={docs.drafts} onOpen={(d) => openPage(d, null)} onRemove={(key) => {
+          <ComposerDocs drafts={docs.drafts} onOpen={(d) => openPage(d, null)} onReadScan={docs.readScan} onFocusLost={() => inputRef.current?.focus()} onRemove={(key) => {
             const gone = docs.drafts.find((d) => d.key === key)?.doc
             if (gone) setPanel((v) => (v?.type === 'document' && v.doc.id === gone.id ? null : v))
             docs.remove(key)

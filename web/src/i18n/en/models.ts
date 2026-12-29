@@ -84,7 +84,7 @@ export const models = {
     tool_chat_image: "Images from chat",
     tool_workflows: "Workflows and agents",
     tool_schedules: "Schedules",
-    tool_vision: "Read images and PDFs in the workspace",
+    tool_vision: "Recognize text in images and scanned PDFs",
     tool_image: "Images",
     tool_audio: "Voice, music and dictation",
     tool_adapters: "Own image styles",
