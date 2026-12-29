@@ -74,6 +74,7 @@ from .model_download import (
     missing_bytes,
     move_to_trash,
     now_iso,
+    remaining_bytes,
     remove_parts,
     verify_entry,
 )
@@ -443,6 +444,9 @@ class Job:
     def sample(self, now: float) -> None:
         if self.progress is None:
             return
+        if self.kind == "download" and self.progress.phase != "download":
+            self._samples.clear()  # reading what is already here says nothing about the network
+            return
         if self._samples and now - self._samples[-1][0] < 0.2:
             return
         self._samples.append((now, self.progress.done))
@@ -800,6 +804,8 @@ class ModelManager:
                 "extras": sel.extras,
                 "engines": sel.engines,
                 "download_bytes": sel.size,
+                # What the click downloads; `missing_bytes` adds the room for unpacking (only for the space check)
+                "remaining_bytes": sum(remaining_bytes(e, self.dirs) for e in sel.entries),
                 "missing_bytes": missing,
                 "fits_disk": free is None or missing + DISK_MARGIN_BYTES <= free,
                 "licenses": [e.id for e in sel.entries if e.license.get("requires_acceptance")
@@ -837,14 +843,17 @@ class ModelManager:
     # ---- events --------------------------------------------------------------------------------
     def _emit(self, e: Entry, status: bool = False) -> None:
         job = self.jobs.get(e.id)
-        install, _ = self.install(e)
+        install, files = self.install(e)
         verified = install == "complete" and self.entry_verified(e)
+        job_view = job.view() if job and job.state not in ("done", "canceled") else None
+        if job_view is not None and job.progress is None:
+            job_view.update(self._disk_progress(files))
         self.publish("models", {
             "id": e.id,
             "state": self._state_name(install, verified, job),
             "install": install,
             "verified": verified,
-            "job": job.view() if job and job.state not in ("done", "canceled") else None,
+            "job": job_view,
         })
         if status:
             self.on_status()

@@ -688,8 +688,13 @@ def install_state(e: Entry, dirs: Dirs) -> tuple[str, list[dict[str, Any]]]:
     return "partial", files
 
 
+def remaining_bytes(e: Entry, dirs: Dirs) -> int:
+    """Bytes still to download."""
+    return sum(f.size - file_state(e, f, dirs)["present_bytes"] for f in e.files)
+
+
 def missing_bytes(e: Entry, dirs: Dirs) -> int:
-    """Bytes still to download, plus room for unpacking archives."""
+    """Bytes still to download, plus room for unpacking archives: the space it needs on the disk."""
     total = 0
     for f in e.files:
         st = file_state(e, f, dirs)

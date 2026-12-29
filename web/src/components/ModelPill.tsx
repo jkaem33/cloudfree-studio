@@ -1,14 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ChevronDown, Clock } from 'lucide-react'
 import { api, ApiError } from '../api/client'
-import { errorText, useStudio } from '../state/studio'
+import { MODELS_EVENT, errorText, useStudio } from '../state/studio'
 import type { StreamState } from '../state/chats'
+import type { ModelEvent } from '../api/models'
 import type { LlmStatus, MemoryView } from '../api/types'
 import { bytes } from './Operations'
 import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
 import { formatList, t, useT } from '../i18n'
 import { openModelsPage } from '../state/models'
-import { chatModelName, formatPercent } from '../lib/models'
+import { chatModelName, formatPercent, jobFraction } from '../lib/models'
 import { cpuReasonText } from '../lib/platform'
 import '../styles/models.css'
 
@@ -583,6 +584,13 @@ function MemoryPanel({
 function ModelsHint({ status, onOpen }: { status: ReturnType<typeof useStudio>['status']; onOpen: () => void }) {
   const t = useT()
   const models = status?.models
+  // The status only says when a download starts and ends; the events carry its progress
+  const [event, setEvent] = useState<ModelEvent | null>(null)
+  useEffect(() => {
+    const on = (e: Event) => setEvent((e as CustomEvent<ModelEvent>).detail)
+    window.addEventListener(MODELS_EVENT, on)
+    return () => window.removeEventListener(MODELS_EVENT, on)
+  }, [])
   if (!models) return null
   const missing = models.needs_setup && !models.active_chat
   const noDrive = models.drive_missing
@@ -598,8 +606,8 @@ function ModelsHint({ status, onOpen }: { status: ReturnType<typeof useStudio>['
       {missing && <p className="pill-pop__models-text">{t('models.pill.missing')}</p>}
       {models.choose_chat && <p className="pill-pop__models-text">{t('models.pill.chooseHint')}</p>}
       {onProcessor && <p className="pill-pop__models-text">{onProcessor}</p>}
-      {!missing && running && (
-        <p className="pill-pop__models-text">{t('models.pill.downloading', { name: running.name, percent: formatPercent(running.progress) })}</p>
+      {running && (
+        <p className="pill-pop__models-text">{t('models.pill.downloading', { name: running.name, percent: formatPercent(event?.id === running.id ? jobFraction(event.job) : running.progress) })}</p>
       )}
       <button type="button" className="link-btn" onClick={open}>
         {t('models.pill.manage')}

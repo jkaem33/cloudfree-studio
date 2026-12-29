@@ -9,7 +9,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 ## First steps
 
 1. **Start.** Open the app, or run `./start.sh` (Windows: `start.ps1`) and open `http://localhost:8790`. There is no login: only this computer can reach Studio.
-2. **Get a model.** Without a chat model, a welcome screen opens. It shows your hardware and three sets with their sizes: *Recommended*, *Without extras* and *Minimal*. If a model has a license with conditions, the download stays blocked until you accept it. "Later" closes the screen.
+2. **Get a model.** Without a chat model, a welcome screen opens. It shows your hardware and up to three sets with what they contain and how much they download: *Recommended*, *Without extras* and *Minimal*. If a model has a license with conditions, the download stays blocked until you accept it. The chat model loads first: as soon as it is there, **Start chatting** takes you to the chat while the rest loads in the background. The Models page and the model display above the chat show the progress. "Later" closes the screen.
 3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load. On power, and if enough memory is free, Studio starts loading while you type; on a Mac it then also reads the chat so far.
 4. **Make an image.** Switch to **Image** at the top of the sidebar, describe an idea in any language, click **Improve prompt** if you like, then **Generate**.
 
