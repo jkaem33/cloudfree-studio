@@ -498,11 +498,7 @@ class SdCppEngine(ImageEngine):
         if found is not None:
             self.binary = found
         self.version = self._version_of(found)
-        variant = build_variant(found)
-        if self._fixed_timeout is not None:
-            self.timeout_seconds = self._fixed_timeout
-        else:
-            self.timeout_seconds = CPU_TIMEOUT_SECONDS if variant == "cpu" else DEFAULT_TIMEOUT_SECONDS
+        self.timeout_seconds = self._time_limit()
 
     def _version_of(self, binary: Path | None) -> str | None:
         """The build folder's name (e.g. master-1257-9496c7b); "custom" for STUDIO_SDCPP_BIN elsewhere."""
@@ -517,6 +513,28 @@ class SdCppEngine(ImageEngine):
     def variant(self) -> str | None:
         """Build of the installed program: "cuda12" | "vulkan" | "cpu" (None: no program)."""
         return build_variant(self._found)
+
+    def _pace(self) -> str:
+        """Which guide time of the catalog applies: "gpu" (a graphics card) or "cpu".
+
+        Built-in graphics count as "cpu", although the Vulkan build runs on them: they compute in the
+        normal RAM (`hardware.MIN_CARD_BYTES`). Without a program, the build this computer would get counts.
+        If the graphics card could not be read (PowerShell too slow), the installed build decides.
+        """
+        hw = self._hardware(probe=False)
+        variant = self.variant()
+        if hw is None:  # not looked at yet: `Studio.start` does it
+            return "cpu" if variant == "cpu" else "gpu"
+        if (variant or catalog_mod.sdcpp_build(hw)["variant"]) in (None, "cpu"):
+            return "cpu"
+        if "gpu" in hw.unknown:
+            return "gpu"
+        return "gpu" if hardware.memory_budget(hw).kind == "discrete" else "cpu"
+
+    def _time_limit(self) -> float:
+        if self._fixed_timeout is not None:
+            return self._fixed_timeout
+        return CPU_TIMEOUT_SECONDS if self._pace() == "cpu" else DEFAULT_TIMEOUT_SECONDS
 
     def _hardware(self, probe: bool = True) -> hardware.Hardware | None:
         """Hardware for memory decisions. probe=False never runs the (slow) first detection."""
@@ -648,7 +666,7 @@ class SdCppEngine(ImageEngine):
             return
         if entry is None:
             return
-        kind = "cpu" if self.variant() == "cpu" else "gpu"
+        kind = self._pace()
 
         def guide(preset: str) -> float | None:
             value = (self._preset(entry, preset).get("guide_seconds") or {}).get(kind)
@@ -673,6 +691,7 @@ class SdCppEngine(ImageEngine):
         found = find_sd_binary(self.engine_root, self._explicit)
         if found != self._found:
             self._refresh_binary(found)
+        self._register_guides()  # the program, the model or what is known about the graphics card may have changed
         if found is None:
             problems["_engine"] = (msg("sdcpp.binary_missing_explicit", binary=self._explicit) if self._explicit
                                    else msg("sdcpp.engine_missing"))
@@ -775,7 +794,7 @@ class SdCppEngine(ImageEngine):
 
     def shot_seconds(self, entry: Entry, factor: int = 0) -> float:
         """Guide time of one run from the catalog (an estimate, not measured on this computer)."""
-        kind = "cpu" if self.variant() == "cpu" else "gpu"
+        kind = self._pace()
         if factor:
             return 90.0 if kind == "cpu" else 15.0
         return float((self._preset(entry, "entwurf").get("guide_seconds") or {}).get(kind) or 60)
@@ -923,10 +942,10 @@ class SdCppEngine(ImageEngine):
             return ["--offload-to-cpu"]
         budget = hardware.memory_budget(hw)
         flags: list[str] = []
-        if budget.kind == "discrete":
+        if hw.best_vram and not budget.unified:  # a card, or built-in graphics that name some memory as their own
             if budget.gpu_bytes < weights + reserve:
                 flags.append("--offload-to-cpu")
-            if (hw.best_vram or 0) < tiling_below:
+            if hw.best_vram < tiling_below:
                 flags.append("--vae-tiling")
         elif not budget.unified:
             # A GPU without known graphics memory (integrated, Vulkan): decode in tiles
@@ -1137,7 +1156,7 @@ class SdCppEngine(ImageEngine):
             progress.only = self._planned_steps
         if on_progress is not None:
             on_progress(progress)
-        usual = self.timeout_seconds
+        usual = self.timeout_seconds = self._time_limit()
         if shot.frames and self._fixed_timeout is None:
             guide = self.clip_seconds(shot.entry, shot.width, shot.height, shot.frames)
             self.timeout_seconds = max(VIDEO_TIMEOUT_SECONDS, 3 * guide)
@@ -1165,6 +1184,7 @@ class SdCppEngine(ImageEngine):
             opts = await asyncio.to_thread(self._prepare_retouch, opts)
         self._run_kind = kind
         self._planned_steps = None
+        self.timeout_seconds = self._time_limit()
         try:
             return await super().generate(preset=preset, prompt=plain_prompt(prompt),
                                           negative_prompt=negative_prompt and plain_prompt(negative_prompt),

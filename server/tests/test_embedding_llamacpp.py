@@ -280,6 +280,11 @@ def test_start_failure_shows_the_server_output(fake):
         e.load()
     assert "failed to load model" in str(info.value) and "exit code 1" in str(info.value)
     assert not e.loaded and e.pids() == []
+    configure(exe, log=str(log_path), fail_start="alloc_tensor_range: failed to allocate CUDA0 buffer of size 639446688")
+    with i18n.use_lang("en"), pytest.raises(HelperError, match="not enough free graphics memory for the knowledge search"):
+        e.load()
+    # Without a setting llama.cpp decides how many layers fit on the card next to the chat
+    assert "-ngl" not in e.command(exe, exe, 1)
 
 
 def test_missing_model_and_server_and_late_engine(tmp_path, fake):
@@ -371,11 +376,13 @@ def test_every_os_uses_llama_cpp(tmp_path, monkeypatch, no_env, mac):
     exe = install_fake(s.engine_root) if sys.platform != "win32" else None
     if exe is not None:
         b = create_embed_backend(s)
-        assert b.server_bin == exe and b.gpu_layers == el.GPU_LAYERS_ALL
+        assert b.server_bin == exe and b.gpu_layers is None
     monkeypatch.setenv("STUDIO_LLAMA_GPU_LAYERS", "0")
     assert create_embed_backend(s).gpu_layers == 0
     monkeypatch.setenv("STUDIO_EMBED_GPU_LAYERS", "12")
     assert create_embed_backend(s).gpu_layers == 12
+    monkeypatch.setenv("STUDIO_EMBED_GPU_LAYERS", "auto")
+    assert create_embed_backend(s).gpu_layers is None
     # another GGUF embedding model is named after its file (its index is its own)
     other = make_model(s.models_dir, "Other", "bge-small-en-v1.5-q8_0.gguf")
     assert create_embed_backend(s, other).model_name == "bge-small-en-v1.5-q8_0 (GGUF)"

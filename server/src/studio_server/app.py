@@ -66,7 +66,7 @@ from . import app_messages  # noqa: F401 - registers the app.* messages
 from . import i18n
 from .config import MODEL_NAME, TOP_DIRS, Settings, load_settings, remember_models_drive
 from .i18n import msg
-from .diagnostics import Metrics, versions
+from .diagnostics import Metrics, engine_builds, graphics, versions
 from .preferences import Einstellungen, EinstellungenError
 from . import image_tools
 from .engine import (
@@ -1661,6 +1661,8 @@ class Studio:
         if workers:
             self._spawn_supervised("studio-jobs", self.jobs.run_worker)
             self._spawn_supervised("studio-engine-status", self.jobs.poll_engine)
+            if self.engine.id == "sdcpp":
+                self._tasks.append(asyncio.create_task(self._look_at_graphics(), name="studio-graphics"))
             self._spawn_supervised("studio-netwatch", self.netwatch.run)
             self._spawn_supervised("studio-manifest", self.manifest.run)
             self._spawn_supervised("studio-betrieb", self.betrieb.run)
@@ -1677,6 +1679,14 @@ class Studio:
             if not enterprise.managed():
                 self._spawn_supervised("studio-backup-auto", self.backups.auto.run)
             self._tasks.append(asyncio.create_task(self.backups.finish_kept(), name="studio-backup-kept"))
+
+    async def _look_at_graphics(self) -> None:
+        """On a PC the guide times of images depend on the graphics card. Looking for it takes seconds on Windows."""
+        hw = await asyncio.to_thread(hardware.detect)
+        if "gpu" in hw.unknown:  # right after the start PowerShell can be too slow: look once more
+            await asyncio.to_thread(hardware.detect, True)
+        await self.jobs.refresh_engine()
+        self.publish_status()
 
     async def stop(self) -> None:
         self.manifest.stop()
@@ -1765,7 +1775,7 @@ class Studio:
         at the same time (jobs, chats, caffeinate, measurements).
         """
         return {
-            "versions": versions(),
+            "versions": [*versions(), *graphics(), *engine_builds(self.settings.engine_root)],
             "engine": self.engine_update_view(),
             "usage": self.usage(),
         }

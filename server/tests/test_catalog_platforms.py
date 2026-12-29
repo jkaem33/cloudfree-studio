@@ -9,7 +9,9 @@ Everything else must not change: chat, images, helper and dictation stay as in 1
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -305,6 +307,64 @@ def test_cpu_only_pc_gets_no_image_model(cat):
     assert catalog_mod.entry_fit(cat.get("z-image-turbo-sdcpp"), pc("linux", ram_gb=32))["fit"] == "cpu"
     sel = select(cat, pc("linux", ram_gb=32), "z-image-turbo-sdcpp")
     assert sel.engines == ["sd.cpp-linux-x64-cpu"]
+
+
+WINDOWS_ADAPTERS = {
+    "Intel(R) UHD Graphics 620": 1073741824, "Intel(R) Iris(R) Xe Graphics": 134217728, "AMD Radeon(TM) Graphics": 2147483648,
+    "NVIDIA GeForce RTX 3050 Laptop GPU": 4293918720, "NVIDIA GeForce RTX 4050 Laptop GPU": 4293918720,
+    "AMD Radeon RX 5600 XT": 4293918720,
+}
+NVIDIA_SMI = {"NVIDIA GeForce RTX 3050 Laptop GPU": "4096, 566.36", "NVIDIA GeForce RTX 4050 Laptop GPU": "6141, 580.88"}
+CARDS = [("windows", (name,), chat) for name, chat in (
+    ("Intel(R) UHD Graphics 620", None), ("Intel(R) Iris(R) Xe Graphics", None), ("AMD Radeon(TM) Graphics", None),
+    ("NVIDIA GeForce RTX 3050 Laptop GPU", "qwen3.5-2b-gguf"), ("NVIDIA GeForce RTX 4050 Laptop GPU", "qwen3.5-4b-gguf"),
+    ("AMD Radeon RX 5600 XT", "qwen3.5-4b-gguf"))] + [
+    # a laptop with both: the card counts, wherever it stands in the list
+    ("windows", ("Intel(R) UHD Graphics 620", "NVIDIA GeForce RTX 4050 Laptop GPU"), "qwen3.5-4b-gguf"),
+    ("linux", (("0x8086", None),), None), ("linux", (("0x1002", 512 * 1024**2),), None),
+    ("linux", (("0x1002", 6 * GiB),), "qwen3.5-4b-gguf"),
+    ("linux", (("0x8086", None), "NVIDIA GeForce RTX 3050 Laptop GPU"), "qwen3.5-2b-gguf"),
+    # AMD Strix Halo: built-in, but with 96 of 128 GB as its own memory
+    ("linux", (("0x1002", 96 * GiB),), "qwen3.6-35b-a3b-gguf")]
+
+
+@pytest.mark.parametrize("ram_gb", [8, 16])
+@pytest.mark.parametrize("os_name,adapters,chat", CARDS)
+def test_built_in_graphics_are_no_graphics_card(cat, tmp_path, monkeypatch, os_name, adapters, chat, ram_gb):
+    """What the real parsers read from Windows and Linux decides; `chat`: the model for a card, None: no card."""
+    named = [a for a in adapters if isinstance(a, str)]
+    smi = [f"{name}, {NVIDIA_SMI[name]}" for name in named if name in NVIDIA_SMI]
+    for n, (vendor, vram) in enumerate(a for a in adapters if not isinstance(a, str)):
+        device = tmp_path / f"card{n}" / "device"
+        device.mkdir(parents=True)
+        (device / "vendor").write_text(vendor + "\n")
+        if vram:
+            (device / "mem_info_vram_total").write_text(f"{vram}\n")
+
+    def run(argv):
+        if "nvidia-smi" in argv[0]:
+            return "\n".join(smi) + "\n"
+        if "Win32_VideoController" in argv[-1]:
+            return json.dumps([{"Name": n, "AdapterRAM": WINDOWS_ADAPTERS[n], "DriverVersion": "32.0"} for n in named])
+        return None
+    monkeypatch.setattr(hardware, "Path", lambda *parts: tmp_path if parts == ("/sys/class/drm",) else Path(*parts))
+    monkeypatch.setattr(hardware, "_registry_vram", lambda: {"AMD Radeon RX 5600 XT": 6 * GiB})
+    monkeypatch.setattr(hardware, "_ram_bytes", lambda os_name, run: ram_gb * GiB)
+    monkeypatch.setattr(hardware, "_vulkan_present", lambda os_name: True)
+    monkeypatch.setattr(hardware.shutil, "which", lambda name: "/usr/bin/nvidia-smi" if smi and name == "nvidia-smi" else None)
+    hw = hardware.probe(run, system=os_name.capitalize(), machine="x86_64")
+    assert len(hw.gpus) == len(adapters)
+    sel = recommend(cat, hw)
+    assert hardware.memory_budget(hw).kind == ("discrete" if chat else "cpu")
+    assert sel.chat == (chat or "qwen3.5-2b-gguf")
+    if not chat:
+        # like the same computer without any graphics, except for the engine build
+        bare = replace(hw, gpus=[])
+        for e in cat.entries:
+            if not e.is_engine:
+                assert catalog_mod.entry_fit(e, hw) == catalog_mod.entry_fit(e, bare), e.id
+        assert sel.image is None and hardware.memory_budget(hw) == hardware.memory_budget(bare)
+        assert hardware.llama_build(hw)["variant"] == sdcpp_build(hw)["variant"] == "vulkan"
 
 
 def test_sdcpp_fit_uses_vram_bytes(cat):

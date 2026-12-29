@@ -4,9 +4,11 @@ How it works (one process per loaded model, like the image engine):
 
 - `load()` starts `llama-server` on 127.0.0.1 and a free port, with a random API key
   (environment variable `LLAMA_API_KEY`, never on the command line), the context size
-  `llm.CONTEXT_LIMIT`, all layers on the GPU (`-ngl 999`; CPU builds ignore it), one
-  slot (`-np 1`, so the prompt cache keeps the last chat), `--jinja` (the model's own
-  chat template), `--no-webui` and `--offline` (it must never download anything).
+  `llm.CONTEXT_LIMIT`, one slot (`-np 1`, so the prompt cache keeps the last chat), `--jinja`
+  (the model's own chat template), `--no-webui` and `--offline` (it must never download anything).
+  Without `-ngl`, llama.cpp puts as many layers on the graphics card as its free memory holds and
+  the rest on the processor (`--fit`, on by default). It adjusts only what is not set, so the
+  context stays as given and any `-ngl` would switch it off (see `gpu_layers_setting`).
   Loading ends when `GET /health` answers 200 and `GET /props` names our model file
   (so a foreign server that grabbed the port is never used). If the port was taken in
   the meantime, it retries on another port.
@@ -90,6 +92,10 @@ i18n.register({
         "en": "llama-server stopped while loading the model (exit code {code}). {detail}",
         "de": "llama-server hat sich beim Laden des Modells beendet (Exit-Code {code}). {detail}",
     },
+    "llm.llama.no_graphics_memory": {
+        "en": "There is not enough free graphics memory for this model. Close apps that use the graphics card, such as games or video editing, or choose a smaller chat model under Models.",
+        "de": "Für dieses Modell ist nicht genug Grafikspeicher frei. Schließ Apps, die die Grafikkarte nutzen, etwa Spiele oder Videoschnitt, oder wähle unter Modelle ein kleineres Chatmodell.",
+    },
     "llm.llama.start_timeout": {
         "en": "llama-server did not get ready within {seconds} s.",
         "de": "llama-server wurde nicht innerhalb von {seconds} s bereit.",
@@ -137,7 +143,38 @@ ENV_KEEP = {
     "XDG_CACHE_HOME", "__GL_SHADER_DISK_CACHE_PATH",
 }
 _BIND_ERROR = re.compile(r"bind|address already in use|couldn't start|could not start server", re.I)
+# How the CUDA and the Vulkan part of llama.cpp say that the graphics memory is full
+_GRAPHICS_MEMORY_ERROR = re.compile(
+    r"cudaMalloc failed|CUDA error: out of memory|OutOfDeviceMemory|Device memory allocation of size"
+    r"|(?:failed|unable) to allocate (?:CUDA|Vulkan)\d* buffer", re.I)
 _BUILD_DIR = re.compile(r"^b?(\d+)$")
+
+
+def graphics_memory_error(lines: Iterable[str]) -> str | None:
+    """The line with which llama-server says that the graphics memory is full, or None.
+
+    For the log: other lines of a failed start can hold the path of the model."""
+    return next((line for line in lines if _GRAPHICS_MEMORY_ERROR.search(line)), None)
+
+
+def gpu_layers_setting(*names: str) -> int | None:
+    """Layers on the graphics card from the first of these environment variables that is set.
+
+    None (nothing set, or "auto"): no `-ngl`, llama.cpp fits the layers to the free graphics memory.
+    "all": every layer, whether it fits or not. 0: processor only.
+    """
+    for name in names:
+        raw = (os.environ.get(name) or "").strip().lower()
+        if raw == "auto":
+            return None
+        if raw in ("all", "max"):
+            return GPU_LAYERS_ALL
+        try:
+            if raw:
+                return max(0, int(raw))
+        except ValueError:
+            log.warning("%s=%r is not a number; ignored", name, raw)
+    return None
 
 
 # ---- Finding files ----------------------------------------------------------------
@@ -449,7 +486,7 @@ class LlamaCppBackend:
         mmproj: Path | None | bool = True,
         display_name: str | None = None,
         ctx_size: int = CONTEXT_LIMIT,
-        gpu_layers: int = GPU_LAYERS_ALL,
+        gpu_layers: int | None = None,
         extra_args: list[str] | None = None,
         run_dir: Path | None = None,
         start_timeout: float = START_TIMEOUT_SECONDS,
@@ -462,7 +499,7 @@ class LlamaCppBackend:
         self._mmproj_setting = mmproj
         self.display_name = display_name
         self.ctx_size = int(ctx_size)
-        self.gpu_layers = int(gpu_layers)
+        self.gpu_layers = gpu_layers  # None: llama.cpp decides (gpu_layers_setting)
         self.extra_args = list(extra_args or [])
         self.run_dir = Path(run_dir) if run_dir else None
         self.start_timeout = float(start_timeout)
@@ -529,12 +566,13 @@ class LlamaCppBackend:
             "--host", HOST,
             "--port", str(port),
             "-c", str(self.ctx_size),
-            "-ngl", str(self.gpu_layers),
             "-np", "1",
             "--jinja",
             "--no-webui",
             "--offline",
         ]
+        if self.gpu_layers is not None:
+            argv += ["-ngl", str(self.gpu_layers)]
         if mmproj is not None:
             argv += ["--mmproj", str(mmproj)]
         return argv + self.extra_args
@@ -579,7 +617,7 @@ class LlamaCppBackend:
         enterprise.verify_component(model)
         if mmproj:
             enterprise.verify_component(mmproj)
-        self.cpu_reason = cpu_reason(self.server_bin) if self.gpu_layers else None
+        self.cpu_reason = cpu_reason(self.server_bin) if self.gpu_layers != 0 else None
         self._api_key = secrets.token_urlsafe(32)
         self._tail.clear()
         argv = self.command(model, port, mmproj)
@@ -637,6 +675,9 @@ class LlamaCppBackend:
                 detail = " ".join(self.tail(6))
                 if _BIND_ERROR.search(detail):
                     raise _PortTaken(detail)
+                if full := graphics_memory_error(self._tail):
+                    log.warning("llama-server found too little free graphics memory: %s", full)
+                    raise RuntimeError(msg("llm.llama.no_graphics_memory"))
                 raise RuntimeError(msg("llm.llama.start_failed", code=code, detail=detail[-600:]).strip())
             try:
                 r = self._client.get("/health", timeout=2.0)

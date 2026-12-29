@@ -13,6 +13,7 @@ import {
   formatBytes,
   formatPercent,
   formatRam,
+  graphicsCard,
   isBusy,
   jobErrorText,
   jobFraction,
@@ -246,7 +247,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
 
   const chatName = (rec.presets[preset].chat && byId.get(rec.presets[preset].chat!)?.name) || null
   const hw = rec.hardware
-  const gpu = hw.gpus.find((g) => g.vendor !== 'apple' && g.vram_bytes)
+  const gpu = graphicsCard(hw)
   // on a PC the graphics card has its own part with its memory: do not name it twice
   const first = hw.gpus[0]?.name || hw.arch
   const hwLine = [

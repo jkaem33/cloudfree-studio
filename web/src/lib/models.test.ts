@@ -22,6 +22,7 @@ import {
   jobErrorText,
   jobFraction,
   lacksSpace,
+  graphicsCard,
   memoryNeed,
   progressLine,
   setProgress,
@@ -354,7 +355,7 @@ describe('onboarding', () => {
 describe('memoryNeed', () => {
   const GB = 1024 ** 3
   const hw = (unified: boolean, vram: number | null) => ({
-    ram_bytes: 32 * GB, budget: { gpu_bytes: null, ram_bytes: null, unified, kind: 'x' },
+    ram_bytes: 32 * GB, budget: { gpu_bytes: null, ram_bytes: null, unified, kind: unified ? 'unified' : 'discrete' },
     gpus: [{ name: 'g', vendor: unified ? 'apple' : 'nvidia', vram_bytes: vram }],
   })
   const fit = (level: string, needed = 8 * GB) => ({ fit: level as 'good', reason: '', needed_bytes: needed })
@@ -365,6 +366,14 @@ describe('memoryNeed', () => {
     expect(memoryNeed(fit('partial'), hw(false, 16 * GB))).toMatchObject({ total: 48 * GB, graphics: false })
     expect(memoryNeed(fit('cpu'), hw(false, 4 * GB))).toMatchObject({ total: 32 * GB, graphics: false })
     expect(memoryNeed(fit('too_large', 90 * GB), hw(true, null))!.share).toBe(1)
+  })
+
+  it('finds the graphics card, but takes no built-in graphics for one', () => {
+    const gpus = [{ name: 'Radeon(TM) Graphics', vendor: 'amd', vram_bytes: GB / 2 }, { name: 'RX 7800', vendor: 'amd', vram_bytes: 16 * GB }]
+    const budget = { gpu_bytes: 14 * GB, ram_bytes: 32 * GB, unified: false, kind: 'discrete' }
+    expect(graphicsCard({ gpus, budget })?.name).toBe('RX 7800')
+    expect(graphicsCard({ gpus: gpus.slice(0, 1), budget: { ...budget, gpu_bytes: 0, kind: 'cpu' } })).toBeNull()
+    expect(graphicsCard(hw(true, null))).toBeNull()
   })
 
   it('says nothing when a number is missing', () => {

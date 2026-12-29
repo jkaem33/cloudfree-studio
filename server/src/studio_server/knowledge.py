@@ -374,23 +374,6 @@ def _llama_server_finder(settings: Any) -> Callable[[], Path | None]:
     return find
 
 
-def _embed_gpu_layers() -> int:
-    """`STUDIO_EMBED_GPU_LAYERS`, else `STUDIO_LLAMA_GPU_LAYERS`, else all layers on the GPU."""
-    from .llm_llamacpp import GPU_LAYERS_ALL
-
-    for name in ("STUDIO_EMBED_GPU_LAYERS", "STUDIO_LLAMA_GPU_LAYERS"):
-        raw = (os.environ.get(name) or "").strip().lower()
-        if not raw:
-            continue
-        if raw in ("all", "max"):
-            return GPU_LAYERS_ALL
-        try:
-            return max(0, int(raw))
-        except ValueError:
-            log.warning("%s=%r is not a number; using all layers", name, raw)
-    return GPU_LAYERS_ALL
-
-
 def gguf_model_name(model_file: Path) -> str:
     """Name of a GGUF embedding model in the index: the catalog model by name, others by file."""
     if model_file.name.lower().startswith("qwen3-embedding-0.6b"):
@@ -412,6 +395,7 @@ def create_embed_backend(settings: Any, folder: Path | None = None) -> Embedding
     if model_file is None:
         return None
     from .embedding_llamacpp import LlamaCppEmbedder
+    from .llm_llamacpp import gpu_layers_setting
 
     finder = _llama_server_finder(settings)
     return LlamaCppEmbedder(
@@ -419,7 +403,7 @@ def create_embed_backend(settings: Any, folder: Path | None = None) -> Embedding
         server_bin=finder(),
         server_finder=finder,
         run_dir=Path(settings.work_dir),
-        gpu_layers=_embed_gpu_layers(),
+        gpu_layers=gpu_layers_setting("STUDIO_EMBED_GPU_LAYERS", "STUDIO_LLAMA_GPU_LAYERS"),
         model_name=gguf_model_name(model_file),
     )
 

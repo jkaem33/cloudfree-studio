@@ -543,6 +543,46 @@ def test_diagnose_has_versions_metrics_and_no_prompts(client, settings, fake_eng
     assert json.loads(settings.metrics_file.read_text())["chat"][0]["first_token_seconds"] >= 0
 
 
+def test_diagnose_names_graphics_cards_and_engine_builds(client, settings, tmp_path, monkeypatch):
+    from studio_server import diagnostics, hardware, platform_support
+
+    def get(lang="en"):
+        rows = client.get("/api/diagnose", headers={"X-Cloudfree-Lang": lang}).json()["versions"]
+        return {v["name"]: v["version"] for v in rows}
+
+    for name in ("STUDIO_LLAMA_SERVER", "STUDIO_SDCPP_BIN"):
+        monkeypatch.delenv(name, raising=False)
+    hw = hardware.Hardware(os="windows", os_version="11", arch="x64", cpu="x", cpu_cores=8, ram_bytes=1, gpus=[
+        hardware.Gpu(name="NVIDIA GeForce RTX 4070", vendor="nvidia", vram_bytes=12282 * 1024**2, driver="580.88"),
+        hardware.Gpu(name="Intel(R) UHD Graphics 770", vendor="intel")])
+    monkeypatch.setattr(hardware, "_cache", hw)
+    assert not {"llama.cpp", "stable-diffusion.cpp"} & set(get())  # none installed
+    for folder, program, variant in (("llama.cpp/b13368", "llama-server", "cuda-13.5"),
+                                     ("sd.cpp/master-1257-9496c7b", "sd-cli", "cuda12")):
+        build = settings.engine_root / folder
+        build.mkdir(parents=True)
+        (build / platform_support.exe(program)).write_bytes(b"x")
+        (build / ".variant").write_text(variant + "\n")
+    found = get()
+    assert found["GPU"] == "NVIDIA GeForce RTX 4070, 12282 MB, driver 580.88; Intel(R) UHD Graphics 770"
+    assert found["llama.cpp"] == "b13368 (cuda-13.5)" and found["stable-diffusion.cpp"] == "master-1257-9496c7b (cuda12)"
+    assert "Treiber 580.88" in get("de")["GPU"]
+    # A program from another place: no path, it can hold the person's name
+    own = tmp_path / "Erika" / platform_support.exe("llama-server")
+    own.parent.mkdir()
+    own.write_bytes(b"x")
+    monkeypatch.setenv("STUDIO_LLAMA_SERVER", str(own))
+    assert get()["llama.cpp"] == "custom"
+    monkeypatch.setattr(hardware, "_cache", hardware.Hardware(
+        os="macos", os_version="26", arch="arm64", cpu="Apple M5", cpu_cores=10, ram_bytes=1,
+        gpus=[hardware.Gpu(name="Apple M5", vendor="apple")]))
+    assert "GPU" not in get()
+    # On Apple silicon the diagnostics do not even look at the hardware for this
+    monkeypatch.setattr(platform_support, "apple_silicon", lambda: True)
+    monkeypatch.setattr(hardware, "detect", lambda: pytest.fail("the hardware was probed"))
+    assert diagnostics.graphics() == []
+
+
 def test_error_ring_and_redaction():
     ring = ErrorRing(size=3)
     lg = logging.getLogger("studio.ringtest")

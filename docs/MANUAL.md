@@ -357,7 +357,7 @@ Each group starts with what is installed, downloading or recommended for your co
 
 **What the labels say**
 
-- **Fit:** Fits, Tight fit (close other large apps), Partly on the graphics card, Processor only (slow), Too large, Not for this computer.
+- **Fit:** Fits, Tight fit (close other large apps), Partly on the graphics card (the rest runs on the processor, slower), Processor only (slow; also for built-in graphics), Too large, Not for this computer.
 - **Compatibility:** *Tested here* means the model produced a result on this computer. *Compatible* means format and memory match. *Experimental* means it has not run here yet. *Limited* names something to solve, such as space. *Incompatible* cannot run here. None of them says how good the answers are.
 
 **Actions**

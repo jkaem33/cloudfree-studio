@@ -234,7 +234,7 @@ Setup
 | *Extra:* Whisper Small INT8 (ONNX) | dictation | Hugging Face `csukuangfj/sherpa-onnx-whisper-small` | 0.4 GB |
 | *Extra:* Real-ESRGAN ×4 | upscaling | Hugging Face `Comfy-Org/Real-ESRGAN` | 67 MB |
 
-Smaller computers get smaller models. On a PC, chat titles, the prompt helper and image descriptions use Qwen3.5 4B (GGUF); where setup chose another chat model, add it on the Models page if you want them. A PC without a graphics card gets no image model, because one image takes minutes on the processor; you can add one later. More examples: [HARDWARE.md](HARDWARE.md#examples-what-setup-recommends). Video, voices, music and more image models are never part of the recommended set; you add them on the Models page.
+Smaller computers get smaller models. On a PC, chat titles, the prompt helper and image descriptions use Qwen3.5 4B (GGUF); where setup chose another chat model, add it on the Models page if you want them. A PC without a graphics card (built-in graphics do not count) gets no image model, because one image takes minutes on the processor; you can add one later. More examples: [HARDWARE.md](HARDWARE.md#examples-what-setup-recommends). Video, voices, music and more image models are never part of the recommended set; you add them on the Models page.
 
 `./setup.sh --list` / `.\setup.ps1 -List` shows the catalog for this computer, with a `*` for recommended entries. On a fresh clone, run setup with `--models none` / `-Models none` first.
 
@@ -321,14 +321,14 @@ They work when you start Studio with `./start.sh` or `start.ps1`. The ready-made
 | `STUDIO_LLM_BACKEND` | `mlx`, `llamacpp` or `auto` (default) for the chat |
 | `STUDIO_MODEL_DIR` | use this model folder or `.gguf` file for the chat instead of the one chosen in the app |
 | `STUDIO_LLAMA_SERVER` | path to a `llama-server` of your own |
-| `STUDIO_LLAMA_GPU_LAYERS` | layers on the graphics card (default all; `0` = processor only) |
+| `STUDIO_LLAMA_GPU_LAYERS` | layers of the chat model on the graphics card. Default, also `auto`: as many as fit, the rest runs on the processor. `all`: every layer, even if it does not fit; a number: that many; `0`: processor only |
 | `STUDIO_LLAMA_ARGS` | extra `llama-server` options |
 | `STUDIO_LLM_MMPROJ` | `none` turns off image input for GGUF models |
 | `STUDIO_IMAGE_ENGINE` | `drawthings`, `sdcpp` or `auto` (default: Draw Things on a Mac, stable-diffusion.cpp elsewhere) |
 | `STUDIO_SDCPP_BIN` | path to an `sd-cli` of your own |
 | `STUDIO_SDCPP_ARGS` | extra `sd-cli` options (network options are refused) |
 | `STUDIO_EMBED_BACKEND` | `llamacpp` or `auto` (default), both the same |
-| `STUDIO_EMBED_GPU_LAYERS` | layers of the knowledge model on the graphics card (default: like `STUDIO_LLAMA_GPU_LAYERS`) |
+| `STUDIO_EMBED_GPU_LAYERS` | the same for the knowledge model (default: like `STUDIO_LLAMA_GPU_LAYERS`) |
 | `STUDIO_TRASH_DIR` | where "Move to Trash" puts models (default: the system's Trash) |
 
 Studio never uses a `llama-server` or `sd-cli` from your `PATH` by itself.

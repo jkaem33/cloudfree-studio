@@ -54,7 +54,7 @@ This page says which features run on which computer, which engine build Studio p
 | NVIDIA, driver 580 or newer | CUDA 13.5 (with the CUDA runtime from the same release) | CUDA 13.5 (with the CUDA runtime) |
 | NVIDIA, driver 551–579 (Windows) / 570–579 (Linux) | CUDA 12.4 (with the CUDA runtime) | CUDA 12.8 (with the CUDA runtime) |
 | NVIDIA with an older driver | Vulkan | Vulkan (needs the Vulkan loader) |
-| AMD or Intel | Vulkan | Vulkan (needs the Vulkan loader) |
+| AMD or Intel, also built-in graphics | Vulkan | Vulkan (needs the Vulkan loader) |
 | none, or no Vulkan loader on Linux | CPU | CPU |
 | arm64 | CPU | CPU |
 
@@ -66,7 +66,7 @@ On a Mac with Apple silicon it is the macOS arm64 build (Metal); there it runs t
 |---|---|---|
 | NVIDIA, driver 572 or newer | CUDA 12 (CUDA 12.8; the CUDA runtime comes as a second download) | Vulkan (there is no official Linux CUDA build) |
 | NVIDIA with an older driver | Vulkan | Vulkan |
-| AMD or Intel | Vulkan | Vulkan (needs the Vulkan loader) |
+| AMD or Intel, also built-in graphics | Vulkan | Vulkan (needs the Vulkan loader) |
 | none | CPU (slow) | CPU (slow) |
 | arm64 | the x64 CPU build, translated by Windows 11 (very slow) | CPU, built by Studio (slow) |
 
@@ -75,6 +75,8 @@ On a Mac with an Intel processor and macOS 26 it is the official macOS build, wh
 The CUDA and Vulkan builds also contain the CPU code, and the CPU code picks the best instruction set (SSE, AVX2, AVX-512) when it starts.
 
 Notes:
+- **Built-in graphics** (Intel UHD and Iris, AMD Radeon Graphics) report 128 MB to 2 GB of their own memory and compute in the normal RAM. Below 3 GB of graphics memory, Studio therefore recommends models and names picture times as for a computer without a graphics card. Only the engine builds stay the ones for the graphics. Built-in graphics that own a large part of the memory (AMD Strix Halo) count as a graphics card.
+- **Intel graphics cards (Arc) on Linux:** Studio cannot read their memory there. It recommends models and names picture times as for a computer without a graphics card, although the engines use the card.
 - **Vulkan on Linux** needs the system's `libvulkan.so.1` (package `libvulkan1` on Debian/Ubuntu, `vulkan-loader` on Fedora/Arch) and a GPU driver with Vulkan support (Mesa RADV for AMD, Mesa ANV for Intel, the NVIDIA driver). Without the loader, Studio uses the CPU builds.
 - **Linux builds of stable-diffusion.cpp** are made on Ubuntu 24.04. They probably need glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or newer). On older systems sd-cli does not start, and Studio says that the system's C library (glibc) is too old instead of rendering.
 - **llama.cpp CUDA on Linux** needs the CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`). Studio downloads them with the engine, from the same llama.cpp release (0.4–0.6 GB), and does not touch the system. `libcuda.so.1` comes with the NVIDIA driver. An engine installed with version 3.4.0 or older lacks the runtime: move llama.cpp to the Trash on the Models page and download it again.
@@ -96,6 +98,8 @@ Studio keeps only one large model loaded at a time, so the largest model decides
 | Qwen3.6 35B-A3B UD-Q4_K_M | 23.0 GB | ~25 GB | 32 / 48 GB | 28 GB (a 24 GB card holds most of it) |
 
 "Memory to run" is the weights plus 5 % and 1 GB for the context, the rule `hardware.needed_bytes` uses. Studio plans with at most 90 % of the graphics memory and 60 % of the RAM for a model that runs on the processor.
+
+**A chat model larger than the graphics memory is split:** llama.cpp puts as many layers on the card as its free memory holds when the model loads, keeps about 1 GB of it free, and computes the rest on the processor. The length of the context stays the same. If other apps use the card, more of the model runs on the processor, and answers come more slowly. The knowledge model works the same way. `STUDIO_LLAMA_GPU_LAYERS` sets the number of layers yourself ([INSTALL.md](INSTALL.md#environment-variables)); a model that then does not fit does not load. This splitting is not yet tested on a real graphics card.
 
 **Images (stable-diffusion.cpp)**
 
@@ -122,6 +126,7 @@ These come from the catalog code (`catalog.recommend`) for typical computers; `.
 | Windows, 32 GB, Radeon RX 7800 XT 16 GB | Qwen3.5 9B on Vulkan | Z-Image Turbo on Vulkan | ~14 GB |
 | Linux, 32 GB, RTX 3060 12 GB (driver 580) | Qwen3.5 9B on CUDA 13.5 | Z-Image Turbo on Vulkan | ~15 GB |
 | Windows or Linux, 16 GB, no graphics card | Qwen3.5 2B on the CPU | none recommended (can be added, slow) | ~2 GB |
+| Windows or Linux, 16 GB, built-in graphics (Intel UHD, Iris Xe, Radeon Graphics) | Qwen3.5 2B on Vulkan | none recommended (can be added, slow) | ~2 GB |
 | Mac with an Intel processor, 16 GB | Qwen3.5 2B on the CPU | none recommended (can be added with macOS 26, slow) | ~2 GB |
 | Mac with Apple silicon, 32 GB | Qwen3.6 35B-A3B (MLX) | Qwen Image 2.1 Turbo (Draw Things) | ~42 GB |
 
@@ -133,9 +138,9 @@ These are rough classes to set expectations, not measurements. Nothing on the PC
 
 | Class | Chat | One image (Z-Image Turbo, 1216×896) |
 |---|---|---|
-| Model fits the graphics memory (CUDA or Vulkan) | fast | guide value ~20 s |
+| Model fits the graphics memory (CUDA or Vulkan) | fast | guide value ~30 s |
 | Model partly on the GPU, rest in RAM | usable, noticeably slower | slower; depends on the PCIe bus |
-| Processor only | slow; small models (2B, 4B) are usable | guide value ~6 min |
+| Processor only, or built-in graphics | slow; small models (2B, 4B) are usable | guide value ~9 min |
 | Mac M5, 32 GB (measured) | ~50 tokens/s with Qwen3.6 35B-A3B | ~45 s with Qwen Image 2.1 Turbo |
 
 The guide values per model and preset are in the catalog (`sdcpp.presets.*.guide_seconds`).

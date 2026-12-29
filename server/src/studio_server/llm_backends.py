@@ -17,7 +17,8 @@ Settings from the environment (all optional):
   `<engine>/llama.cpp/` (see `llm_llamacpp.find_llama_server`).
 - `STUDIO_LLM_MMPROJ`: vision projector for llama.cpp; default `mmproj*.gguf` next to
   the model; `none` turns vision off.
-- `STUDIO_LLAMA_GPU_LAYERS`: layers on the GPU (default all = 999; 0 = CPU only).
+- `STUDIO_LLAMA_GPU_LAYERS`: layers on the graphics card (default, also `auto`: as many as fit;
+  `all`; a number; 0 = processor only).
 - `STUDIO_LLAMA_ARGS`: extra arguments for llama-server (split like a shell would).
 """
 
@@ -31,7 +32,7 @@ from typing import Any
 
 from .compatibility import ADAPTERS
 from .llm import LLMBackend, MlxBackend
-from .llm_llamacpp import GPU_LAYERS_ALL, LlamaCppBackend, find_llama_server
+from .llm_llamacpp import LlamaCppBackend, find_llama_server, gpu_layers_setting
 
 log = logging.getLogger("studio.llm")
 
@@ -104,17 +105,6 @@ def _mmproj_setting() -> Path | bool:
     return Path(raw).expanduser()
 
 
-def _gpu_layers() -> int:
-    raw = (os.environ.get("STUDIO_LLAMA_GPU_LAYERS") or "").strip().lower()
-    if raw in ("", "all", "auto"):
-        return GPU_LAYERS_ALL
-    try:
-        return max(0, min(int(raw), GPU_LAYERS_ALL))
-    except ValueError:
-        log.warning("STUDIO_LLAMA_GPU_LAYERS=%r is not a number; using all layers", raw)
-        return GPU_LAYERS_ALL
-
-
 def create_llm_backend(
     settings: Any,
     *,
@@ -147,7 +137,7 @@ def create_llm_backend(
         server_bin=server,
         mmproj=_mmproj_setting(),
         display_name=display_name,
-        gpu_layers=_gpu_layers(),
+        gpu_layers=gpu_layers_setting("STUDIO_LLAMA_GPU_LAYERS"),
         extra_args=extra,
         run_dir=settings.work_dir,
     )

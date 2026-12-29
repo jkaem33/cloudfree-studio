@@ -8,9 +8,10 @@ How it works:
 
 - `load()` starts its own `llama-server` (never the chat server: own process, own port,
   own random API key in `LLAMA_API_KEY`, never on the command line) with
-  `-m <gguf> --embedding --pooling last -c/-b/-ub 1024 -np 1 -ngl <layers> --host 127.0.0.1
-  --port <free> --offline --no-webui`. Ready means `GET /health` = 200 and `GET /props`
-  names our model file (a foreign server that grabbed the port is never used).
+  `-m <gguf> --embedding --pooling last -c/-b/-ub 1024 -np 1 --host 127.0.0.1 --port <free>
+  --offline --no-webui`, and `-ngl` only when set (`llm_llamacpp.gpu_layers_setting`). Ready
+  means `GET /health` = 200 and `GET /props` names our model file (a foreign server that
+  grabbed the port is never used).
 - Texts are cut to at most `MAX_CHARS` characters, queries get
   `QUERY_PREFIX`. Each text is tokenized by the server (`POST /tokenize`, special tokens in
   the text are NOT parsed, so a document cannot inject `<|endoftext|>`), cut to
@@ -49,7 +50,7 @@ import httpx
 from . import i18n, platform_support
 from .helper import HelperError
 from .i18n import msg
-from .llm_llamacpp import GPU_LAYERS_ALL, HOST, SERVER_NAME, child_env, find_gguf, free_port
+from .llm_llamacpp import HOST, SERVER_NAME, child_env, find_gguf, free_port, graphics_memory_error
 
 log = logging.getLogger("studio.embedding.llamacpp")
 
@@ -68,6 +69,10 @@ i18n.register({
     "embedding.llama.start_failed": {
         "en": "llama-server stopped while loading the model for the knowledge search (exit code {code}). {detail}",
         "de": "llama-server hat sich beim Laden des Modells für die Wissenssuche beendet (Exit-Code {code}). {detail}",
+    },
+    "embedding.llama.no_graphics_memory": {
+        "en": "There is not enough free graphics memory for the knowledge search. Close apps that use the graphics card, such as games or video editing.",
+        "de": "Für die Wissenssuche ist nicht genug Grafikspeicher frei. Schließ Apps, die die Grafikkarte nutzen, etwa Spiele oder Videoschnitt.",
     },
     "embedding.llama.start_timeout": {
         "en": "llama-server did not get the model for the knowledge search ready within {seconds} s.",
@@ -139,7 +144,7 @@ class LlamaCppEmbedder:
         *,
         server_bin: Path | None,
         run_dir: Path | None,
-        gpu_layers: int = GPU_LAYERS_ALL,
+        gpu_layers: int | None = None,
         start_timeout: float = START_TIMEOUT_SECONDS,
         port_picker: Callable[[], int] = free_port,
         model_name: str = DEFAULT_NAME,
@@ -155,7 +160,7 @@ class LlamaCppEmbedder:
         # finds the binary again at load (an engine installed after Studio started)
         self.server_finder = server_finder
         self.run_dir = Path(run_dir) if run_dir else None
-        self.gpu_layers = int(gpu_layers)
+        self.gpu_layers = gpu_layers  # None: as many as fit into the free graphics memory
         self.start_timeout = float(start_timeout)
         self.port_picker = port_picker
         self.model_name = model_name
@@ -225,12 +230,13 @@ class LlamaCppEmbedder:
             "-b", str(CONTEXT),
             "-ub", str(CONTEXT),
             "-np", "1",
-            "-ngl", str(self.gpu_layers),
             "--host", HOST,
             "--port", str(port),
             "--offline",
             "--no-webui",
         ]
+        if self.gpu_layers is not None:
+            argv += ["-ngl", str(self.gpu_layers)]
         return argv + self.extra_args
 
     # ---- Loading -----------------------------------------------------------------------------
@@ -327,6 +333,9 @@ class LlamaCppEmbedder:
                 detail = " ".join(self.tail(6))
                 if _BIND_ERROR.search(detail):
                     raise _PortTaken(detail)
+                if full := graphics_memory_error(self._tail):
+                    log.warning("llama-server (embedding) found too little free graphics memory: %s", full)
+                    raise HelperError(msg("embedding.llama.no_graphics_memory"))
                 raise HelperError(msg("embedding.llama.start_failed", code=code, detail=detail[-600:]).strip())
             try:
                 r = self._client.get("/health", timeout=2.0)
