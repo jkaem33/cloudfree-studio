@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [4.0.0] – 2026-12-30
+
 ### Added
 - **Video, a mode of its own** beside Chat and Image (⌘3). Describe a short scene, or let one of your pictures come alive. The clip is made in the background while you go on working or close the page; longer clips are made in parts. You see the time left, can stop it, try again, continue a finished clip, change it and make it again, cut it or add sound. Favorites, a trash with undo, your own videos in the same list, and a note when a video is ready. Videos are part of the backup. A clip needs a video model; without one, the page offers the one that suits your computer.
 - **Film from pictures:** up to 60 pictures with slow camera movement, soft transitions and your song, without any model. Each picture stays from 1.5 seconds on.
@@ -30,7 +32,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **Welcome screen:** it says when you can write your first message. A small chat model answers while the large one is still loading.
 - **Studio's own folder is off limits** for knowledge folders, folders of schedules and the agent. A folder you had shared inside it is left out from the next start; move it to another place and add it again.
 - **Editing a marked area of a picture** leaves everything outside it untouched, and the new part takes on the brightness and color of its surroundings, so the edge hardly shows.
-- **The buttons for rewriting** ("Shorter", "Simpler", "More formal", "Correct mistakes") tell the chat model exactly what may change and to add no facts. If numbers turn up in a suggestion that are not in your text, Studio names them.
+- **The buttons for rewriting** ("Shorter", "Simpler", "More formal", "Correct mistakes") tell the chat model exactly what may change and to add no facts. The greeting and the closing of a letter stay. If numbers turn up in a suggestion that are not in your text, Studio names them.
 - **Your own answer styles** have more weight, and the status names the model that is really answering.
 - Word, Excel and PowerPoint files from Studio use Arial, so that they look right without Microsoft Office too.
 - The image editor takes pictures of up to 200 megapixels.
@@ -443,7 +445,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.6.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.6.0...v4.0.0
 [3.6.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.1...v3.6.0
 [3.5.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.1...v3.5.0

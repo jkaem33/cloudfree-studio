@@ -75,9 +75,17 @@ describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model i
     has(editor.ask.correct, ['word for word', 'Wort für Wort'])
   })
 
-  it('marks an example as one, at the end and without anything that looks like a fact', () => {
+  it('keeps the greeting and the closing of a letter in the wishes that cut or split sentences', () => {
+    // the rule in the general part alone lost "Sehr geehrte Damen und Herren" in most answers; the last words of the wish count most
+    for (const ask of [editor.ask.shorter, editor.ask.simpler]) {
+      has(ask, ['your version begins with this greeting as well', 'beginnt auch deine Fassung mit dieser Anrede'], ['yours ends with them too', 'endet auch deine damit'])
+      expect(ask).toMatch(lang === 'en' ? /yours ends with them too\.$/ : /endet auch deine damit\.$/)
+    }
+  })
+
+  it('marks an example as one, in a line of its own and without anything that looks like a fact', () => {
     for (const ask of [editor.ask.simpler, editor.ask.formal]) {
-      const example = ask.split('\n').at(-1)!
+      const example = ask.split('\n').find((line) => /^(Example|Beispiel), /.test(line)) ?? ''
       has(example, ['Example, only for the kind of change, nothing of it belongs in your answer:', 'Beispiel, nur für die Art der Änderung, nichts davon gehört in deine Antwort:'])
       expect(example).not.toMatch(/\d|Januar|Montag|Freitag|January|Monday|Friday/)
     }
