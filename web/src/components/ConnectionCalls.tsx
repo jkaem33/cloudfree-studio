@@ -2,11 +2,13 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Ban, Check, ChevronDown, CircleAlert, Clock, Plug, Square } from 'lucide-react'
 import { useT } from '../i18n'
 import { callOpen, connectionsApi, plain, setDraftConnections, draftConnections, type ChatConnection, type ConnectionCall } from '../lib/connections'
+import { useFolded } from '../lib/chatView'
 import { decimal } from '../lib/format'
 import { notifyChat, studioInBackground } from '../lib/notify'
 import { errorText, useStudio } from '../state/studio'
 import { MenuButton } from './ChatExtras'
-import { ErrorNote, SETTINGS_EVENT, Spinner, cx, useAnnounce, useToast } from './ui'
+import { ErrorNote, Spinner, cx, useAnnounce, useToast } from './ui'
+import { openSettingsAt } from '../state/more'
 import './connections.css'
 
 const ICONS = { done: Check, failed: CircleAlert, denied: Ban, expired: Clock, stopped: Square }
@@ -82,16 +84,20 @@ function OpenCall({ call }: { call: ConnectionCall }) {
 
 function PastCall({ call }: { call: ConnectionCall }) {
   const t = useT()
+  const [open, setOpen] = useFolded()
   const Icon = ICONS[call.state as keyof typeof ICONS] ?? CircleAlert
-  return <details className={cx('call', call.state === 'failed' && 'call--failed')}>
+  // closed: what was done in words; open: also the name the program itself uses
+  const named = !!call.title && call.title !== call.tool
+  return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={cx('call', call.state === 'failed' && 'call--failed')}>
     <summary>
       <Icon width={13} height={13} strokeWidth={2} aria-hidden />
       <span>
-        <span translate="no">{plain(call.server_name) || '?'} · {plain(call.tool)}</span>
+        <span translate="no">{plain(call.server_name) || '?'} · {plain(named ? call.title! : call.tool)}</span>
         {' '}<span className="call__state">{t(`connect.calls.state.${call.state as keyof typeof ICONS}`)}
           {call.seconds != null && call.state === 'done' ? ` · ${t('common.unit.seconds', { n: decimal(call.seconds) })}` : ''}</span>
       </span>
     </summary>
+    {named && <p className="call__none" translate="no">{plain(call.tool)}</p>}
     <Arguments call={call} />
     {call.unasked && <p className="call__hint">{t('connect.calls.unasked')}</p>}
     {call.result && <>
@@ -138,7 +144,7 @@ export function ConnectionsChip({ chatId, disabled }: { chatId: string | null; d
     ...list.map((s) => ({ key: s.id, label: s.name, checked: s.on, disabled: !s.seen && !s.on, hint: s.seen ? t('connect.calls.tools', { count: s.tools }) : t('connect.calls.unseen'),
       onSelect: () => void toggle(s) })),
     { key: 'settings', label: t('connect.calls.settings'), icon: <Plug width={14} height={14} strokeWidth={1.75} aria-hidden />, separated: true,
-      onSelect: () => window.dispatchEvent(new Event(SETTINGS_EVENT)) },
+      onSelect: () => openSettingsAt(t('connect.mcp.title')) },
   ]}>
     <Plug width={15} height={15} strokeWidth={1.75} aria-hidden />
     <span className="chip-label">{chosen.length === 1 ? chosen[0].name : chosen.length ? t('connect.calls.chip', { count: chosen.length }) : t('connect.calls.name')}</span>

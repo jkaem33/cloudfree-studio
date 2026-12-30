@@ -69,6 +69,8 @@ export function MenuButton({
   const radio = items.some((i) => i.checked !== undefined)
   const back = useRef<(() => void) | null>(null)
   back.current = group ? () => goTo(null, group.key) : null
+  /** The side with room: the wanted one, unless the menu does not fit there and the other has more. */
+  const [side, setSide] = useState(placement)
   const goTo = (next: string | null, focus?: string) => {
     setPage(next)
     requestAnimationFrame(() => {
@@ -151,7 +153,7 @@ export function MenuButton({
     }
   }, [open, multi])
 
-  // keep the menu inside the window: shift it sideways, cap its height to the room on its side
+  // keep the menu inside the window: choose its side, shift it sideways, cap its height to the room there
   useLayoutEffect(() => {
     const el = menu.current
     const t = trigger.current
@@ -159,15 +161,25 @@ export function MenuButton({
     el.style.translate = ''
     el.style.maxHeight = ''
     const pad = 8
-    const r = el.getBoundingClientRect()
     const tr = t.getBoundingClientRect()
+    const above = tr.top - 6 - pad
+    const below = window.innerHeight - tr.bottom - 6 - pad
+    const wanted = placement === 'up' ? above : below
+    const other = placement === 'up' ? below : above
+    const fits = !el.scrollHeight || el.scrollHeight + 2 <= wanted || other <= wanted
+    const next = fits ? placement : placement === 'up' ? 'down' : 'up'
+    // a group opens where the menu stands: it never jumps to the other side
+    if (page === null && next !== side) {
+      setSide(next)
+      return
+    }
+    const r = el.getBoundingClientRect()
     let dx = 0
     if (r.right > window.innerWidth - pad) dx = window.innerWidth - pad - r.right
     if (r.left + dx < pad) dx = pad - r.left
     if (dx) el.style.translate = `${Math.round(dx)}px 0`
-    const room = (placement === 'up' ? tr.top : window.innerHeight - tr.bottom) - 6 - pad
-    el.style.maxHeight = `${Math.max(120, Math.floor(room))}px`
-  }, [mounted, placement, page])
+    el.style.maxHeight = `${Math.max(120, Math.floor(side === 'up' ? above : below))}px`
+  }, [mounted, placement, side, page])
 
   return (
     <div className="menu-anchor" ref={wrap}>
@@ -197,7 +209,7 @@ export function MenuButton({
           id={menuId}
           role="menu"
           aria-label={label}
-          className={cx('pop menu menu--anchored', placement === 'up' ? 'menu--above' : 'menu--below', placement === 'up' && 'menu--up')}
+          className={cx('pop menu menu--anchored', side === 'up' ? 'menu--above menu--up' : 'menu--below', placement === 'up' && 'menu--start')}
           data-closing={closing || undefined}
         >
           {items.map((it, i) => it.heading ? (

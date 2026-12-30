@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest'
-import {bestEdge,canvasSize,edges,exactSize,stillSize} from './guidedSize'
+import {bestEdge,canvasSize,edges,exactSize,largerEdge,stillSize} from './guidedSize'
 
 const HD={width:1920,height:1080}
 it('preselects a working size that does not make the source smaller',()=>{
@@ -10,6 +10,13 @@ it('preselects a working size that does not make the source smaller',()=>{
   expect(bestEdge(edges('upscale',4),HD)).toBe(1024)
   expect(exactSize(HD,1024,4)).toEqual({width:4096,height:2304})
   expect(bestEdge(edges('upscale',2),{width:480,height:640})).toBe(768)
+})
+it('really makes a picture larger, and a film only one step',()=>{
+  const sizes=[512,720,1080,1440,2160]
+  expect(largerEdge(sizes,{width:640,height:480})).toBe(1080)
+  expect(largerEdge(sizes,{width:640,height:480},true)).toBe(720)
+  // nothing is larger: the largest there is
+  expect(largerEdge(sizes,{width:3000,height:2000})).toBe(2160)
 })
 it('never enlarges a small input before the model',()=>
   expect(exactSize({width:320,height:240},512,2)).toEqual({width:640,height:480}))

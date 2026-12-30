@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runStep } from '../lib/step'
 import { CodeArea } from './CodeArea'
+import { ToastProvider } from './ui'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 vi.mock('../lib/step', async original => ({ ...await original<object>(), runStep: vi.fn() }))
@@ -80,6 +81,20 @@ it('lets the model revise its proposal with the comments', async () => {
   expect(host.querySelector('.diff__comment')).toBeNull()
   await click('Accept this file')
   expect(editor()).toBe('total\nrest\n')
+})
+
+it('closes a changed file at once and gives it back with its changes', async () => {
+  await act(async () => root.render(<ToastProvider><CodeArea busy={false} blocked={null} perform={perform} progress={() => {}} /></ToastProvider>))
+  await choose(['a.txt', 'one'])
+  const field = host.querySelector<HTMLTextAreaElement>('.code-editor textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'one and more')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => host.querySelector<HTMLElement>('[aria-label="Close a.txt"]')!.click())
+  expect(host.querySelector('.code-editor')).toBeNull()
+  await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent === 'Undo')!.click())
+  expect(editor()).toBe('one and more')
 })
 
 it('runs a page with the open files in it, and stops it on closing', async () => {

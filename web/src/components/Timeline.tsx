@@ -1,3 +1,4 @@
+import {ArrowUpRight} from 'lucide-react'
 import {useCallback,useEffect,useMemo,useRef,useState, useEffectEvent} from 'react'
 import {formatNumber,useT} from '../i18n'
 import {downloadText} from '../lib/chatExport'
@@ -10,6 +11,7 @@ import {keepPage,undoKeys,useHistory,useUndoAnywhere} from '../lib/history'
 import {ask,useUnsaved} from '../lib/unsaved'
 import {FileField} from './FileField'
 import {ModelsButton} from './ModelsButton'
+import {More} from './ToolPane'
 import {NumberField} from './NumberField'
 import './creative.css'
 
@@ -52,9 +54,9 @@ function trimSound(past:Cut[]) {
   return kept
 }
 
-type Props={noCaptions?:string|null; canInstall?:boolean; active:boolean; busy:boolean; cpu:string; progress?:(text:string)=>void
+type Props={/** The way to a first clip, for somebody who has none yet. */ newClip?:()=>void; noCaptions?:string|null; canInstall?:boolean; active:boolean; busy:boolean; cpu:string; progress?:(text:string)=>void
   perform:(task:(signal:AbortSignal)=>Promise<void>)=>Promise<void>}
-export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,progress=()=>{}}:Props) {
+export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,progress=()=>{}}:Props) {
   const t=useT()
   const {now:cut,past,future,change,replace,undo,redo,events}=useHistory<Cut>(empty,trimSound)
   const {clips,filter,edge,burn}=cut
@@ -183,20 +185,25 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,progress
       throw error instanceof Error && error.message!=='Video' ? error : Error(t('creative.timeline.unreadable',{name}))
     }
   }
-  async function add(file:File,signal:AbortSignal) {
-    if(clips.length>=MAX_CLIPS) throw Error(t('creative.timeline.count',{count:MAX_CLIPS}))
-    const clip=await decode(file)
-    const start=clip.video?span(clips.filter(c=>c.video)):at
-    const sources=new Map(clips.map(c=>[c.file,c.duration]))
-    const reason=clip.duration+start>MAX_SECONDS ? t('creative.timeline.length',{name:file.name,minutes:MAX_SECONDS/60}) :
-      [...sources.values()].reduce((s,d)=>s+d,0)+clip.duration>2*MAX_SECONDS ? t('creative.timeline.sources',{minutes:2*MAX_SECONDS/60}) : ''
-    if(signal.aborted || reason) {
-      URL.revokeObjectURL(clip.url)
-      signal.throwIfAborted()
-      throw Error(reason)
+  /** Several files are taken in order: videos join the end, each sound begins at the playhead. */
+  async function add(files:File[],signal:AbortSignal) {
+    let list=clips
+    for(const file of files){
+      if(list.length>=MAX_CLIPS) throw Error(t('creative.timeline.count',{count:MAX_CLIPS}))
+      const clip=await decode(file)
+      const start=clip.video?span(list.filter(c=>c.video)):at
+      const sources=new Map(list.map(c=>[c.file,c.duration]))
+      const reason=clip.duration+start>MAX_SECONDS ? t('creative.timeline.length',{name:file.name,minutes:MAX_SECONDS/60}) :
+        [...sources.values()].reduce((s,d)=>s+d,0)+clip.duration>2*MAX_SECONDS ? t('creative.timeline.sources',{minutes:2*MAX_SECONDS/60}) : ''
+      if(signal.aborted || reason) {
+        URL.revokeObjectURL(clip.url)
+        signal.throwIfAborted()
+        throw Error(reason)
+      }
+      owned.current.add(clip.url)
+      list=[...list,{...clip,id:++counter.current,at:start}]
+      edit(list)
     }
-    owned.current.add(clip.url)
-    edit([...clips,{...clip,id:++counter.current,at:start}])
   }
   async function restore(file:File,signal:AbortSignal){
     let project
@@ -235,7 +242,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,progress
     setOut({url:URL.createObjectURL(encodeWav(left,sampleRate,right)),ext:'wav',cut})
   }
   const takeClip=useEffectEvent(({file,onAdd}:{file:File;onAdd?:()=>void})=>{
-    if(!busy)void perform(async signal=>{await add(file,signal);onAdd?.()})
+    if(!busy)void perform(async signal=>{await add([file],signal);onAdd?.()})
   })
   useEffect(()=>{
     const receive=(e:Event)=>takeClip((e as CustomEvent<{file:File;onAdd?:()=>void}>).detail)
@@ -337,30 +344,68 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,progress
   const lookNames:Record<string,string>=Object.fromEntries(looks.map((look,i)=>[look,[t('models.workspace.normal'),t('models.workspace.mono'),
     t('creative.timeline.sepia'),t('models.workspace.contrast'),t('models.workspace.cinemaLook'),t('models.workspace.warmLook')][i]]))
 
-  return <section ref={box} className="timeline" {...events} onKeyDown={e=>{keepPage(e);if(!busy)undoKeys(e,undo,redo)}}>
-    <p>{t('models.workspace.timelineHelp')}</p>
-    <fieldset className="layer-tools" disabled={busy}>
-      <div className="library-tools">
-        <FileField className="btn btn--secondary" label={t('models.workspace.loadCut')} accept=".cfcut" onFiles={([file])=>{
-          if(!clips.length || cut===saved || ask(box.current,t('models.workspace.replaceCut')))void perform(signal=>restore(file,signal))
-        }}/>
-        <button className="btn btn--secondary" disabled={!playable} onClick={()=>void perform(save)}>{t('models.workspace.saveCut')}</button>
-        <button className="btn btn--ghost" disabled={!past.length} onClick={undo}>{t('models.workspace.back')}</button>
-        <button className="btn btn--ghost" disabled={!future.length} onClick={redo}>{t('models.workspace.forward')}</button>
-      </div>
-      <FileField label={t('creative.timeline.drop')} files={[]} accept="video/*,audio/*" disabled={clips.length>=MAX_CLIPS}
-        onFiles={([file])=>void perform(signal=>add(file,signal))}/>
+  const project=<>
+    <FileField label={t('models.workspace.loadCut')} accept=".cfcut" onFiles={([file])=>{
+      if(!clips.length || cut===saved || ask(box.current,t('models.workspace.replaceCut')))void perform(signal=>restore(file,signal))
+    }}/>
+    {!!clips.length && <button type="button" className="btn btn--secondary btn--sm" disabled={!playable} onClick={()=>void perform(save)}>{t('models.workspace.saveCut')}</button>}
+    {(!!past.length||!!future.length) && <>
+      <button type="button" className="btn btn--ghost btn--sm" disabled={!past.length} onClick={undo}>{t('models.workspace.back')}</button>
+      <button type="button" className="btn btn--ghost btn--sm" disabled={!future.length} onClick={redo}>{t('models.workspace.forward')}</button>
+    </>}
+  </>
+
+  return <section ref={box} className="timeline" data-empty={!clips.length||undefined} {...events} onKeyDown={e=>{keepPage(e);if(!busy)undoKeys(e,undo,redo)}}>
+    {/* what the film looks like, and the way to the finished one: in sight while the clips beside it are changed */}
+    <div className="timeline-side" hidden={!clips.length}>
+      <canvas hidden={!visual} className="timeline-view" ref={canvas} role="img" aria-label={t('creative.timeline.preview')}/>
+      {busy && visual && <p>{t('creative.timeline.recordingHint')}</p>}
+      <fieldset className="tool-form" disabled={busy}>
+        {!!clips.length && <div className="timeline-transport">
+          <button type="button" className="btn btn--secondary" disabled={!playable} aria-pressed={playing} onClick={()=>void play()}>
+            {playing?t('creative.timeline.pause'):t('creative.timeline.play')}</button>
+          <label>{t('models.workspace.playhead')} · {recordClock(at)} / {recordClock(duration)} · {formatNumber(at,{minimumFractionDigits:2,maximumFractionDigits:2})} s
+            <input type="range" min={0} step={.01} max={duration} value={at} onChange={e=>{halt();seek(+e.target.value)}}/></label>
+        </div>}
+        {duration>MAX_SECONDS && <p role="alert">{t('creative.timeline.tooLong',{length:recordClock(duration),minutes:MAX_SECONDS/60})}</p>}
+        {playable && <>
+          {visual && !!written.length && <label><input type="checkbox" checked={burn} onChange={e=>{const on=e.target.checked;change(now=>({...now,burn:on}))}}/> {t('creative.timeline.burn')}</label>}
+          <div className="tool-go">
+            {visual && <button type="button" className="btn btn--primary" onClick={()=>{halt();void perform(movie)}}>{t('models.workspace.movie')}</button>}
+            <button type="button" className={visual?'btn btn--secondary':'btn btn--primary'} onClick={()=>void perform(wav)}>{t('creative.timeline.sound')}</button>
+          </div>
+          {visual && <p>{t('creative.timeline.takes',{length:recordClock(duration)})}</p>}
+          {visual && <More state={[edge!==empty.edge&&`${edge}`,filter!=='none'&&lookNames[filter]].filter(Boolean).join(' · ')}>
+            <div className="form-row">
+              <label>{t('models.workspace.look')}
+                <select value={filter} onChange={e=>{const look=e.target.value;change(now=>({...now,filter:look}))}}>
+                  {looks.slice(0,4).map(look=><option key={look} value={look}>{lookNames[look]}</option>)}
+                </select>
+              </label>
+              <label>{t('models.workspace.edgeSize')}
+                <select value={edge} onChange={e=>{const size=+e.target.value;change(now=>({...now,edge:size}))}}>
+                  {[1280,1920,2560,3840].map(n=><option key={n}>{n}</option>)}
+                </select>
+              </label>
+            </div>
+          </More>}
+        </>}
+      </fieldset>
+      {active && result && <div className="tool-result">
+        <p role="status">{result.ext==='wav'?'':t('creative.timeline.ready')}</p>
+        {result.ext==='wav'?<audio controls src={result.url}/>:<video className="timeline-view" controls src={result.url}/>}
+        <a className="btn btn--secondary btn--sm" href={result.url} download={'Studio.'+result.ext} onClick={()=>setOut(old=>old && {...old,kept:true})}>{t('models.workspace.download')} · {result.ext.toUpperCase()}</a></div>}
+    </div>
+
+    <fieldset className="tool-form" disabled={busy}>
+      <FileField label={t('creative.timeline.drop')} files={[]} multiple accept="video/*,audio/*" disabled={clips.length>=MAX_CLIPS}
+        onFiles={files=>void perform(signal=>add(files,signal))}/>
       {problem && <p role="alert">{problem}</p>}
-    </fieldset>
-    <canvas hidden={!visual} className="timeline-view" ref={canvas} role="img" aria-label={t('creative.timeline.preview')}/>
-    {busy && visual && <p>{t('creative.timeline.recordingHint')}</p>}
-    <fieldset className="layer-tools" disabled={busy}>
-      {!!clips.length && <div className="timeline-transport">
-        <button className="btn btn--secondary" disabled={!playable} aria-pressed={playing} onClick={()=>void play()}>
-          {playing?t('creative.timeline.pause'):t('creative.timeline.play')}</button>
-        <label>{t('models.workspace.playhead')} · {recordClock(at)} / {recordClock(duration)} · {formatNumber(at,{minimumFractionDigits:2,maximumFractionDigits:2})} s
-          <input type="range" min={0} step={.01} max={duration} value={at} onChange={e=>{halt();seek(+e.target.value)}}/></label>
-      </div>}
+      {!clips.length && <p>{t('creative.timeline.begin')}</p>}
+      <div className="library-tools">
+        {!clips.length && newClip && <button type="button" className="btn btn--secondary btn--sm" onClick={newClip}>{t('creative.timeline.newClip')} <ArrowUpRight size={14} aria-hidden/></button>}
+        {project}
+      </div>
       {clips.map(c=>{
         const patch=(changes:Partial<Clip>,gesture?:string)=>edit(clips.map(x=>x===c?{...x,...changes}:x),gesture)
         const motion=c.motion??plain
@@ -372,74 +417,68 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,progress
         const mark=(key?:string,value?:number)=>update({keys:[...others,key?{...point,[key]:value}:point].sort((a,b)=>a.time-b.time)},key)
         const pieces=splitClip(c,at,counter.current+1)
         const range={start:[0,c.end-.05],end:[c.start+.05,c.duration],at:[0,MAX_SECONDS],gain:[0,3],pan:[-1,1],fade:[0,30]} as const
+        const numbers=(keys:readonly (keyof typeof range)[])=>keys.map(k=><label key={k}>{t(`models.workspace.clip_${k}`)}
+          <NumberField step={.01} min={range[k][0]} max={range[k][1]} value={+c[k].toFixed(3)}
+            onValue={value=>patch({[k]:value,...(k==='fade'||k==='start') && {cutIn:false},...(k==='fade'||k==='end') && {cutOut:false}})}/></label>)
         return <article className="media-track" key={c.id}>
-          <strong>{c.file.name}</strong> · {formatNumber(c.duration,{maximumFractionDigits:2})} s
-          {!c.audio && <p>{t('models.workspace.silent')}</p>}
-          <div className="timeline-track"><span style={{marginLeft:c.at/(duration||1)*100+'%',width:(c.end-c.start)/(duration||1)*100+'%'}}/></div>
-          <Wave clip={c}/>
-          {c.video && <details>
-            <summary>{t('models.workspace.motionKeys')} · {motion.keys.length}</summary>
-            <p>{t('models.workspace.keyHelp')}</p>
-            <div className="library-tools">
-              <label>{t('models.workspace.videoEffect')} <select value={motion.effect} onChange={e=>update({effect:e.target.value})}>
-                {looks.map(look=><option key={look} value={look}>{lookNames[look]}</option>)}
-              </select></label>
-              <label>{t('creative.timeline.transition')} <select value={motion.transition} onChange={e=>update({transition:e.target.value as Motion['transition']})}>
-                <option value="fade">{t('models.workspace.fadeVideo')}</option><option value="wipe">{t('models.workspace.wipeVideo')}</option>
-              </select></label>
-              <label>{t('models.workspace.crossLength')}<NumberField min={0} step={.1} max={30} value={motion.seconds} onValue={seconds=>update({seconds})}/></label>
-            </div>
-            <div className="library-tools">
-              {motion.keys.filter(k=>k.time>=c.start&&k.time<=c.end).map(k=><button key={k.time} className="btn btn--secondary btn--sm"
-                title={t('models.workspace.seekKey')} onClick={()=>seek(c.at+k.time-c.start)}>{formatNumber(k.time)} s</button>)}
-            </div>
-            <fieldset disabled={!inside||others.length>=100}>
-              {(['x','y','zoom','opacity'] as const).map(key=><label key={key}>
-                {key==='x'||key==='y'?key.toUpperCase():t(`models.workspace.${key}`)} · {formatNumber(point[key])}
-                <input type="range" min={key==='zoom'?.1:key==='opacity'?0:-100} max={key==='zoom'?5:key==='opacity'?1:100}
-                  step={.01} value={point[key]} onChange={e=>mark(key,+e.target.value)}/>
-              </label>)}
-              <button className="btn btn--secondary btn--sm" onClick={()=>mark()}>{t('models.workspace.addKey')}</button>
-              <button className="btn btn--ghost btn--sm" disabled={others.length===motion.keys.length} onClick={()=>update({keys:others})}>{t('models.library.remove')}</button>
-            </fieldset>
-          </details>}
-          <div className="library-tools">
-            {(['start','end','at','gain','pan','fade'] as const).map(k=><label key={k}>{t(`models.workspace.clip_${k}`)}
-              <NumberField step={.01} min={range[k][0]} max={range[k][1]} value={+c[k].toFixed(3)}
-                onValue={value=>patch({[k]:value,...(k==='fade'||k==='start') && {cutIn:false},...(k==='fade'||k==='end') && {cutOut:false}})}/></label>)}
-            <button className="btn btn--secondary btn--sm" disabled={!pieces || clips.length>=MAX_CLIPS} onClick={()=>{
+          <div className="tool-row">
+            <span className="media-track__name"><strong>{c.file.name}</strong> · {formatNumber(c.duration,{maximumFractionDigits:2})} s</span>
+            <button type="button" className="btn btn--secondary btn--sm" disabled={!pieces || clips.length>=MAX_CLIPS} title={t('creative.timeline.splitHere')} onClick={()=>{
               if(pieces){counter.current++;edit(clips.flatMap(x=>x===c?pieces:x))}
             }}>{t('models.workspace.splitClip')}</button>
-            <button className="btn btn--ghost btn--sm" onClick={()=>edit(clips.filter(x=>x!==c))}>{t('models.library.remove')}</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={()=>edit(clips.filter(x=>x!==c))}>{t('models.library.remove')}</button>
           </div>
+          {!c.audio && <p>{t('models.workspace.silent')}</p>}
+          <div className="timeline-track"><span style={{marginLeft:c.at/(duration||1)*100+'%',width:(c.end-c.start)/(duration||1)*100+'%'}}/></div>
+          {c.audio && <Wave clip={c}/>}
+          <div className="form-row form-row--numbers">{numbers(['start','end','at','gain'])}</div>
+          <More title="creative.timeline.more" state={motion.keys.length?`${t('models.workspace.motionKeys')} (${motion.keys.length})`:undefined}>
+            <div className="form-row form-row--numbers">{numbers(['fade','pan'])}
+              {c.video && <>
+                <label>{t('creative.timeline.transition')} <select value={motion.transition} onChange={e=>update({transition:e.target.value as Motion['transition']})}>
+                  <option value="fade">{t('models.workspace.fadeVideo')}</option><option value="wipe">{t('models.workspace.wipeVideo')}</option>
+                </select></label>
+                <label>{t('models.workspace.crossLength')}<NumberField min={0} step={.1} max={30} value={motion.seconds} onValue={seconds=>update({seconds})}/></label>
+                <label>{t('models.workspace.videoEffect')} <select value={motion.effect} onChange={e=>update({effect:e.target.value})}>
+                  {looks.map(look=><option key={look} value={look}>{lookNames[look]}</option>)}
+                </select></label>
+              </>}
+            </div>
+            {c.video && <fieldset className="tool-group" disabled={!inside||others.length>=100}>
+              <legend>{t('models.workspace.motionKeys')}</legend>
+              <p>{t('models.workspace.keyHelp')}</p>
+              {!!motion.keys.length && <div className="library-tools">
+                {motion.keys.filter(k=>k.time>=c.start&&k.time<=c.end).map(k=><button type="button" key={k.time} className="btn btn--secondary btn--sm"
+                  title={t('models.workspace.seekKey')} onClick={()=>seek(c.at+k.time-c.start)}>{formatNumber(k.time)} s</button>)}
+              </div>}
+              <div className="form-row">
+                {(['x','y','zoom','opacity'] as const).map(key=><label key={key}>
+                  {key==='x'||key==='y'?key.toUpperCase():t(`models.workspace.${key}`)} · {formatNumber(point[key])}
+                  <input type="range" min={key==='zoom'?.1:key==='opacity'?0:-100} max={key==='zoom'?5:key==='opacity'?1:100}
+                    step={.01} value={point[key]} onChange={e=>mark(key,+e.target.value)}/>
+                </label>)}
+              </div>
+              <div className="library-tools">
+                <button type="button" className="btn btn--secondary btn--sm" onClick={()=>mark()}>{t('models.workspace.addKey')}</button>
+                <button type="button" className="btn btn--ghost btn--sm" disabled={others.length===motion.keys.length} onClick={()=>update({keys:others})}>{t('creative.timeline.dropKey')}</button>
+              </div>
+            </fieldset>}
+          </More>
         </article>
       })}
-      {visual && <div className="library-tools">
-        <label>{t('models.workspace.edgeSize')}
-          <select value={edge} onChange={e=>{const size=+e.target.value;change(now=>({...now,edge:size}))}}>
-            {[1280,1920,2560,3840].map(n=><option key={n}>{n}</option>)}
-          </select>
-        </label>
-        <label>{t('models.workspace.look')}
-          <select value={filter} onChange={e=>{const look=e.target.value;change(now=>({...now,filter:look}))}}>
-            {looks.slice(0,4).map(look=><option key={look} value={look}>{lookNames[look]}</option>)}
-          </select>
-        </label>
-      </div>}
-      {duration>MAX_SECONDS && <p role="alert">{t('creative.timeline.tooLong',{length:recordClock(duration),minutes:MAX_SECONDS/60})}</p>}
-      {playable && <section className="timeline-captions" aria-label={t('creative.timeline.captions')}>
-        <h3>{t('creative.timeline.captions')}</h3>
+      {playable && <section className="tool-part timeline-captions" aria-label={t('creative.timeline.captions')}>
+        <h4>{t('creative.timeline.captions')}</h4>
         <div className="library-tools">
-          <button className="btn btn--secondary" disabled={!!noCaptions} onClick={()=>{
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!!noCaptions} onClick={()=>{
             if(!cues.length || ask(box.current,t('creative.timeline.replaceCues')))void perform(caption)
           }}>{t('models.workspace.subtitles')}</button>
-          <button className="btn btn--secondary" disabled={cut.cues.length>=MAX_CUES || at>=duration-.1}
+          <button type="button" className="btn btn--secondary btn--sm" disabled={cut.cues.length>=MAX_CUES || at>=duration-.1}
             onClick={()=>setCues(all=>[...all,{from:at,to:Math.min(duration,at+3),text:''}])}>{t('creative.timeline.addCue')}</button>
-          <FileField className="btn btn--secondary" label={t('creative.timeline.openCues')} accept=".srt,.vtt" onFiles={([file])=>{
+          <FileField label={t('creative.timeline.openCues')} accept=".srt,.vtt" onFiles={([file])=>{
             if(!cues.length || ask(box.current,t('creative.timeline.replaceCues')))void perform(()=>openCues(file))
           }}/>
         </div>
-        {noCaptions && <p>{noCaptions} {canInstall && <ModelsButton/>}</p>}
+        {noCaptions && <p>{noCaptions} {canInstall && <ModelsButton purpose="voice"/>}</p>}
         {cues.map((c,i)=>{
           const {row}=c
           const patch=(changes:Partial<Cue>,gesture?:string)=>setCues(all=>all.map((v,j)=>j===row?{...v,...changes}:v),gesture)
@@ -447,24 +486,15 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,progress
             <label>{t('creative.timeline.from')}<NumberField step={.1} min={0} max={+Math.max(0,c.to-.1).toFixed(2)} value={+c.from.toFixed(2)} onValue={from=>patch({from})}/></label>
             <label>{t('creative.timeline.to')}<NumberField step={.1} min={+(c.from+.1).toFixed(2)} max={+duration.toFixed(2)} value={+c.to.toFixed(2)} onValue={to=>patch({to})}/></label>
             <textarea rows={2} aria-label={t('creative.timeline.caption',{n:i+1})} maxLength={4000} value={c.text} onChange={e=>patch({text:e.target.value},'cue'+row)}/>
-            <button className="btn btn--ghost btn--sm" aria-label={t('creative.timeline.removeCue',{n:i+1})}
+            <button type="button" className="btn btn--ghost btn--sm" aria-label={t('creative.timeline.removeCue',{n:i+1})}
               onClick={()=>setCues(all=>all.filter((_,j)=>j!==row))}>{t('models.library.remove')}</button>
           </div>
         })}
         {!!written.length && <div className="library-tools">
-          <button className="btn btn--secondary" onClick={()=>downloadText('Studio.srt',subRip(written),'application/x-subrip')}>SRT</button>
-          <button className="btn btn--secondary" onClick={()=>downloadText('Studio.vtt',subtitles(written),'text/vtt')}>WebVTT</button>
-          {visual && <label><input type="checkbox" checked={burn} onChange={e=>{const on=e.target.checked;change(now=>({...now,burn:on}))}}/> {t('creative.timeline.burn')}</label>}
+          <button type="button" className="btn btn--secondary btn--sm" onClick={()=>downloadText('Studio.srt',subRip(written),'application/x-subrip')}>{t('creative.timeline.saveCues',{kind:'SRT'})}</button>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={()=>downloadText('Studio.vtt',subtitles(written),'text/vtt')}>{t('creative.timeline.saveCues',{kind:'WebVTT'})}</button>
         </div>}
       </section>}
-      {playable && <div className="library-tools">
-        <button className="btn btn--secondary" onClick={()=>void perform(wav)}>WAV</button>
-        {visual && <button className="btn btn--primary" onClick={()=>{halt();void perform(movie)}}>{t('models.workspace.movie')}</button>}
-      </div>}
     </fieldset>
-    {active && result && <div className="library-tools">
-      <p role="status">{result.ext==='wav'?'':t('creative.timeline.ready')}</p>
-      {result.ext==='wav'?<audio controls src={result.url}/>:<video className="timeline-view" controls src={result.url}/>}
-      <a href={result.url} download={'Studio.'+result.ext} onClick={()=>setOut(old=>old && {...old,kept:true})}>{t('models.workspace.download')} · {result.ext}</a></div>}
   </section>
 }

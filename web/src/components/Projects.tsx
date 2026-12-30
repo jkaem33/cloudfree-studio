@@ -203,6 +203,8 @@ export function ProjektDialog({
   useUnsaved(open && dirty)
   const notes = useProjectNotes(open && projekt ? projekt.id : null)
   const [withNotes, setWithNotes] = useState(false)
+  // picture style and folders: open where something is set, one click away otherwise
+  const [more, setMore] = useState(false)
   // Esc, click beside, X, Abbrechen: typed text is never dropped silently
   const requestClose = () => {
     if (dirty && !busy) setAskDiscard(true)
@@ -215,6 +217,7 @@ export function ProjektDialog({
     if (open && !d.open) {
       setDraft(draftOf(projekt))
       setWithNotes(false)
+      setMore(!!(projekt?.stil || projekt?.folders?.length || projekt?.knowledge))
       setError(null)
       setAskDelete(false)
       setAskDiscard(false)
@@ -341,28 +344,31 @@ export function ProjektDialog({
             </span>
           </p>
         </div>
-        <div className="cs-field">
-          <label className="field__label" htmlFor={ids.stil}>
-            {t('image.projects.dialog.style')} <span className="field__opt">{t('image.projects.dialog.styleOptional')}</span>
-          </label>
-          <input
-            id={ids.stil}
-            className="input"
-            lang="en"
-            value={draft.stil}
-            maxLength={300}
-            aria-describedby={ids.stilHint}
-            placeholder={t('image.projects.dialog.stylePlaceholder')}
-            onChange={(e) => setDraft({ ...draft, stil: e.target.value })}
-          />
-          <p className="sb-hint" id={ids.stilHint}>
-            {t('image.projects.dialog.styleHint')}
-          </p>
-        </div>
-        {open && (
-          <ProjectFolders folders={draft.folders ?? []} knowledge={!!draft.knowledge} onChange={(next) => setDraft({ ...draft, ...next })}
-            onLeave={dirty ? undefined : onClose} />
-        )}
+        <details className="pj-more" open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
+          <summary>{t('image.projects.dialog.more')}</summary>
+          <div className="cs-field">
+            <label className="field__label" htmlFor={ids.stil}>
+              {t('image.projects.dialog.style')} <span className="field__opt">{t('image.projects.dialog.styleOptional')}</span>
+            </label>
+            <input
+              id={ids.stil}
+              className="input"
+              lang="en"
+              value={draft.stil}
+              maxLength={300}
+              aria-describedby={ids.stilHint}
+              placeholder={t('image.projects.dialog.stylePlaceholder')}
+              onChange={(e) => setDraft({ ...draft, stil: e.target.value })}
+            />
+            <p className="sb-hint" id={ids.stilHint}>
+              {t('image.projects.dialog.styleHint')}
+            </p>
+          </div>
+          {open && (
+            <ProjectFolders folders={draft.folders ?? []} knowledge={!!draft.knowledge} onChange={(next) => setDraft({ ...draft, ...next })}
+              onLeave={dirty ? undefined : onClose} />
+          )}
+        </details>
         {error && <ErrorNote>{error}</ErrorNote>}
         {askDelete && projekt ? (
           // the key: otherwise "No" would be the button "Cancel" again and not take the focus

@@ -6,6 +6,8 @@ import { LEARN_KEY } from '../lib/learn'
 import { LearnArea } from './LearnArea'
 import { ToastProvider } from './ui'
 
+vi.mock('../state/studio', async (original) => ({ ...await original<object>(), useStudio: () => ({ status: {}, jobs: [] }) }))
+
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let host: HTMLElement
@@ -16,7 +18,7 @@ let errors: string[]
 const toSound = vi.fn()
 
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 5)) })
-const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].filter((x) => (x.getAttribute('aria-label') ?? x.textContent) === name).at(-1)
+const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].filter((x) => (x.getAttribute('aria-label') ?? (x.querySelector('strong') ?? x).textContent) === name).at(-1)
 const click = async (name: string) => {
   const b = button(name)
   if (!b) throw Error(`no button ${name}: ${[...host.querySelectorAll('button')].map((x) => x.getAttribute('aria-label') ?? x.textContent)}`)
@@ -102,16 +104,19 @@ it('brings cards back until each was known', async () => {
   expect(host.textContent).toContain('You knew all 2 cards.')
 })
 
-it('hands a summary over to the speech tools, and deletes only after a question', async () => {
+it('hands a summary over to the speech tools, and brings a deleted one back', async () => {
   reply = { text: 'The lease runs for three years.' }
   await click('Summarize to listen')
   await click('Save as an audio file …')
   expect(toSound).toHaveBeenCalledWith('The lease runs for three years.')
   await click('Delete The lease · Summary')
-  expect(host.querySelectorAll('.learn__sets li')).toHaveLength(1)
-  await click('Delete')
   expect(host.querySelectorAll('.learn__sets li')).toHaveLength(0)
   expect(JSON.parse(localStorage.getItem(LEARN_KEY)!)).toEqual([])
+  // the text it was made from is there again, for another try
+  expect(host.querySelector('textarea')!.closest('[hidden]')).toBeNull()
+  await click('Undo')
+  expect(host.querySelectorAll('.learn__sets li')).toHaveLength(1)
+  expect(JSON.parse(localStorage.getItem(LEARN_KEY)!)[0].summary).toBe('The lease runs for three years.')
 })
 
 it('keeps nothing when the answer cannot be used, and says why it cannot start', async () => {

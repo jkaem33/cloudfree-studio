@@ -83,7 +83,7 @@ export const sources = {
   },
   settings: {
     suggest: 'Suggest notes',
-    suggestHint: 'When you say something lasting about yourself, the chat model may suggest a note. It is saved only when you click “Remember”.',
+    suggestHint: 'When you say something lasting about yourself. It is saved only when you agree.',
   },
   export: {
     chats: 'Earlier chats as sources: {list}',

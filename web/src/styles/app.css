@@ -1098,11 +1098,11 @@ textarea {
   }
 }
 
-/* mode switch: Chat | Image. The thumb is the one raised thing in the sidebar. */
+/* mode switch: Chat | Image | Video. The thumb is the one raised thing in the sidebar. */
 .mode-switch {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 3px;
   margin-bottom: var(--s-2);
   border-radius: var(--r-md);
@@ -1114,7 +1114,7 @@ textarea {
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc(50% - 3px);
+  width: calc((100% - 6px) / 3);
   border-radius: 7px;
   background: var(--bg-thumb);
   box-shadow: var(--shadow-thumb);
@@ -1125,6 +1125,9 @@ textarea {
 }
 .mode-switch--bild .mode-switch__thumb {
   transform: translateX(100%);
+}
+.mode-switch--video .mode-switch__thumb {
+  transform: translateX(200%);
 }
 /* Settings open: the last mode stays hinted at, but is not "current" */
 .mode-switch--aside .mode-switch__thumb {
@@ -1609,6 +1612,10 @@ textarea {
   flex-direction: column;
   gap: 3px;
 }
+.engine-pop__go {
+  align-self: flex-start;
+  margin: var(--s-2) 0 var(--s-3);
+}
 .engine-pop__id {
   display: flex;
   align-items: baseline;
@@ -2022,9 +2029,6 @@ textarea {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.mem-legend__llm.has-action .mem-legend__bytes {
-  margin-right: 0;
-}
 .mem-legend__swatch--text {
   background: var(--ok);
 }
@@ -2098,24 +2102,38 @@ textarea {
 .is-holder .mem-legend__swatch--image {
   background: var(--accent);
 }
-/* Qwen's row carries its own action: Unload sits at the right of name and state */
-.mem-legend__llm.has-action {
-  position: relative;
-}
-.mem-legend__llm.has-action dt {
-  padding-right: 0;
-}
 .mem-legend__hint {
-  display: block;
-  margin-top: 2px;
+  flex: 1 1 150px;
   font-size: var(--fs-xs);
-  color: var(--ink-3);
+  color: var(--ink-2);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
   text-wrap: pretty;
 }
-.mem-legend__act {
-  margin-top: 6px;
+.pill-pop__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  margin-bottom: var(--s-3);
+}
+.pill-pop__memory {
+  padding-top: var(--s-3);
+}
+.mem-legend__short {
+  margin-bottom: var(--s-2);
+  color: var(--wait-ink);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.mem-uses > summary {
+  width: fit-content;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.mem-uses > .mem-legend {
+  margin-top: var(--s-2);
 }
 .pill-pop > .error-note,
 .pill-pop__wait {
@@ -2192,7 +2210,7 @@ textarea {
   padding-bottom: 14vh;
 }
 .conv-empty {
-  padding: 0 0 var(--s-2);
+  padding: 0 0 var(--s-4);
   text-align: center;
 }
 .conv-empty__title,
@@ -2271,13 +2289,13 @@ textarea {
   display: inline-flex;
   color: var(--ink-3);
 }
+/* the hint stands at the end of the line, or below the label where both do not fit */
 .slash__label {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .slash__hint {
-  flex: none;
   color: var(--ink-3);
   font-size: var(--fs-xs);
 }
@@ -4715,7 +4733,7 @@ textarea {
 
 .tabbar {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   border-top: 1px solid var(--line);
   background: var(--bg-raised);
   padding-bottom: env(safe-area-inset-bottom);
@@ -5419,6 +5437,11 @@ textarea {
   bottom: calc(100% + 6px);
   left: 0;
   transform-origin: bottom left;
+}
+/* the menus of the message field start at their chip, also where only the room below is enough */
+.menu--start {
+  right: auto;
+  left: 0;
 }
 .menu__item:disabled {
   color: var(--ink-4);
@@ -8116,6 +8139,12 @@ textarea {
   justify-content: space-between;
   gap: var(--s-2) var(--s-3);
 }
+.kn-head__text {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  min-width: 0;
+}
 .kn-head__actions {
   display: flex;
   flex-wrap: wrap;
@@ -9217,6 +9246,19 @@ textarea {
   flex-direction: column;
   gap: var(--s-4);
   padding: var(--s-5) var(--s-6) var(--s-5);
+}
+.pj-more > summary {
+  width: fit-content;
+  padding-block: 4px;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  cursor: pointer;
+}
+.pj-more > .cs-field {
+  margin-top: var(--s-2);
+}
+.pj-more > .project-folders {
+  margin-top: var(--s-4);
 }
 .pj-form__head {
   display: flex;

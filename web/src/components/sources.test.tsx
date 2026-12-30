@@ -265,12 +265,17 @@ describe('research', () => {
     expect(refs!.research).toBe(false)
   })
 
-  it('needs a shared folder', async () => {
+  it('without a shared folder leads to the place where one is shared', async () => {
     const status = studio.value.status as { leerlauf: { wissen: { folders: number } } }
     status.leerlauf.wissen.folders = 0
     await show()
+    const opened = vi.fn()
+    window.addEventListener('studio:settings', opened)
     await click('Add')
-    expect(find('[role=menuitem]', /^Research thoroughly/)!.getAttribute('aria-disabled') ?? String((find('[role=menuitem]', /^Research thoroughly/) as HTMLButtonElement).disabled)).toBe('true')
+    await click(/^Research thoroughly/, '[role=menuitem]')
+    window.removeEventListener('studio:settings', opened)
+    expect(opened).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('.skill-chosen')).toBeNull()
   })
 })
 

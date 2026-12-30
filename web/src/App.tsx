@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { clearView } from './lib/underlap'
 import { dockProgress } from './lib/dock'
-import { ChevronLeft, ImagePlus, MessageSquare } from 'lucide-react'
+import { ChevronLeft, Clapperboard, ImagePlus, MessageSquare } from 'lucide-react'
 import { api } from './api/client'
 import type { ChatImage, Job, StudioImage } from './api/types'
 import { IdleLock } from './components/IdleLock'
@@ -12,6 +12,8 @@ import { SIZES, basePrompt, isActive, jobProgress, queueCompare, type GalleryFil
 import { Sidebar, type Mode } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
+import { VideoMode } from './components/VideoMode'
+import { VIDEO_NEW_EVENT, isWorking, useVideos, type VideoStart } from './state/videos'
 import { Viewer } from './components/Viewer'
 import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useAnnounce, useMediaQuery, useNow, useToast } from './components/ui'
 import { CommandPalette, ShortcutsDialog, modalOpen } from './components/Controls'
@@ -44,11 +46,12 @@ export default function App() {
   )
 }
 
-/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId, /storyboard(/:id), /nachtschicht(/:id), /einstellungen, /models ---------- */
+/* ---------- routing: /chat, /chat/:id, /bild, /bild/:imageId, /video, /video/:id, /storyboard(/:id), /nachtschicht(/:id), /einstellungen, /models ---------- */
 
 type Route =
   | { mode: 'chat'; /** undefined: "/" (last chat), null: new chat */ chatId: string | null | undefined }
   | { mode: 'bild'; imageId: string | null }
+  | { mode: 'video'; videoId: string | null }
   | { mode: 'einstellungen' }
   /** The model manager, a sub-page of the settings (the sidebar keeps the last mode). */
   | { mode: 'models' }
@@ -67,6 +70,7 @@ function parseRoute(path: string): Route {
   if (first === 'storyboard') return { mode: 'storyboard', id }
   if (first === 'nachtschicht') return { mode: 'nachtschicht', id }
   if (first === 'bild') return { mode: 'bild', imageId: id }
+  if (first === 'video') return { mode: 'video', videoId: id }
   if (first === 'chat') return { mode: 'chat', chatId: id }
   return { mode: 'chat', chatId: undefined }
 }
@@ -83,6 +87,10 @@ const chatPath = (id: string | null) => (id ? `/chat/${encodeURIComponent(id)}` 
 const storyboardPath = (id: string | null) => (id ? `/storyboard/${encodeURIComponent(id)}` : '/storyboard')
 const nachtschichtPath = (id: string | null) => (id ? `/nachtschicht/${encodeURIComponent(id)}` : '/nachtschicht')
 const imagePath = (id: string) => `/bild/${encodeURIComponent(id)}`
+const videoPath = (id: string | null) => (id ? `/video/${encodeURIComponent(id)}` : '/video')
+
+/** The input field of each mode, for the skip link. */
+const INPUT_OF: Record<Mode, string> = { chat: 'composer-input', bild: 'image-prompt', video: 'video-prompt' }
 
 /** history.state marker: this entry was pushed by opening the viewer, so closing it can go back. */
 interface HistoryMark {
@@ -112,6 +120,8 @@ function Shell() {
   const filter = studio.view.filter
   const setFilter = useCallback((f: GalleryFilter) => studio.setView({ filter: f }), [studio])
   const [composerFocus, setComposerFocus] = useState(0)
+  const [videoFocus, setVideoFocus] = useState(0)
+  const videosWorking = useVideos((s) => s.videos.filter(isWorking).length)
   const drawerOpener = useRef<HTMLElement | null>(null)
   /** Element to focus when the drawer opens for a specific reason (e.g. the engine popover). */
   const drawerFocus = useRef<string | null>(null)
@@ -120,7 +130,7 @@ function Shell() {
   const lastMode = useRef<Mode>(
     route.mode === 'einstellungen' || route.mode === 'models' ? 'chat' : route.mode === 'storyboard' || route.mode === 'nachtschicht' ? 'bild' : route.mode,
   )
-  if (route.mode === 'chat' || route.mode === 'bild') lastMode.current = route.mode
+  if (route.mode === 'chat' || route.mode === 'bild' || route.mode === 'video') lastMode.current = route.mode
   else if (route.mode === 'storyboard' || route.mode === 'nachtschicht') lastMode.current = 'bild'
   const settingsOpen = route.mode === 'einstellungen'
   const modelsOpen = route.mode === 'models'
@@ -195,17 +205,19 @@ function Shell() {
     (m: Mode, viaKeyboard = false) => {
       setInstantSwitch(viaKeyboard)
       setDrawerOpen(false)
-      if (m === modeRef.current && !settingsRef.current && !(m === 'bild' && route.mode === 'bild' && route.imageId)) {
-        // ⌘1 / ⌘2 in the mode already shown: still a jump into its input field
-        if (viaKeyboard) {
-          if (m === 'chat') setComposerFocus((n) => n + 1)
-          else studio.requestPromptFocus()
-        }
+      const intoField = () => {
+        if (m === 'chat') setComposerFocus((n) => n + 1)
+        else if (m === 'video') setVideoFocus((n) => n + 1)
+        else studio.requestPromptFocus()
+      }
+      const viewing = (route.mode === 'bild' && !!route.imageId) || (route.mode === 'video' && !!route.videoId)
+      if (m === modeRef.current && !settingsRef.current && !viewing) {
+        // ⌘1 / ⌘2 / ⌘3 in the mode already shown: still a jump into its input field
+        if (viaKeyboard) intoField()
         return
       }
-      navigate(m === 'chat' ? chatPath(activeIdRef.current) : '/bild')
-      if (m === 'chat') setComposerFocus((n) => n + 1)
-      else studio.requestPromptFocus()
+      navigate(m === 'chat' ? chatPath(activeIdRef.current) : m === 'video' ? '/video' : '/bild')
+      intoField()
     },
     [navigate, route, studio],
   )
@@ -258,6 +270,24 @@ function Shell() {
     }
     studio.requestPromptFocus()
   }, [studio, navigate, route, toast])
+
+  /** The video area, with what the next clip starts from (a picture of the gallery, a prompt). */
+  const [videoStart, setVideoStart] = useState<{ seq: number; start: VideoStart } | null>(null)
+  const newVideo = useCallback(
+    (start?: VideoStart) => {
+      setDrawerOpen(false)
+      setPaletteOpen(false)
+      if (start) setVideoStart({ seq: Date.now(), start })
+      navigate('/video')
+      setVideoFocus((n) => n + 1)
+    },
+    [navigate],
+  )
+  useEffect(() => {
+    const on = (e: Event) => newVideo((e as CustomEvent<VideoStart | undefined>).detail ?? undefined)
+    window.addEventListener(VIDEO_NEW_EVENT, on)
+    return () => window.removeEventListener(VIDEO_NEW_EVENT, on)
+  }, [newVideo])
 
   /** Storyboard page (null: new storyboard). `replace`: no extra history entry (after create or delete). */
   const openStoryboard = useCallback(
@@ -348,11 +378,11 @@ function Shell() {
         openSettingsPage()
         return
       }
-      const toChat = pressed(e, 'app.chat')
-      if (toChat || pressed(e, 'app.image')) {
+      const to: Mode | null = pressed(e, 'app.chat') ? 'chat' : pressed(e, 'app.image') ? 'bild' : pressed(e, 'app.video') ? 'video' : null
+      if (to) {
         if (document.querySelector('dialog[open]')) return
         e.preventDefault()
-        switchMode(toChat ? 'chat' : 'bild', true)
+        switchMode(to, true)
         return
       }
       if (e.key === 'Escape' && drawerOpen) setDrawerOpen(false)
@@ -685,7 +715,12 @@ function Shell() {
             onOpen: () => void open(imageId),
           })
         }
-        if (modeRef.current === 'bild' && !settingsRef.current && !viewerOpenRef.current && tileInSight(job)) {
+        // its own page is open: the image appears there, a message for each one would only cover it
+        const here = parseRoute(window.location.pathname)
+        const onItsPage =
+          (here.mode === 'storyboard' && !!here.id && here.id === job.storyboard_id) ||
+          (here.mode === 'nachtschicht' && !!here.id && here.id === job.nachtschicht_id)
+        if (onItsPage || (modeRef.current === 'bild' && !settingsRef.current && !viewerOpenRef.current && tileInSight(job))) {
           announce(t('shell.app.jobDone', { sheet: job.sheet }))
           return
         }
@@ -710,6 +745,8 @@ function Shell() {
           : tr('shell.title.planNightShift')
         : mode === 'chat'
           ? tr('shell.title.chat', { title: activeChatTitle || tr('shell.word.newChat') })
+          : mode === 'video'
+            ? tr('video.title')
           : viewer
             ? (viewer.list[viewer.index]?.sheet ?? tr('shell.word.image'))
             : tr('shell.title.gallery', { view: tr(`shell.view.${filter}`) })
@@ -726,10 +763,10 @@ function Shell() {
       {!settingsOpen && !modelsOpen && !storyboardOpen && !nachtschichtOpen && !behindDrawer && (
         <a
           className="skip-link"
-          href={mode === 'bild' ? '#image-prompt' : '#composer-input'}
+          href={`#${INPUT_OF[mode]}`}
           onClick={(e) => {
             e.preventDefault()
-            document.getElementById(mode === 'bild' ? 'image-prompt' : 'composer-input')?.focus()
+            document.getElementById(INPUT_OF[mode])?.focus()
           }}
         >
           {tr('shell.app.skipToInput')}
@@ -779,6 +816,12 @@ function Shell() {
             setDrawerOpen(false)
           }}
           onNewImage={newImage}
+          onNewVideo={newVideo}
+          videoId={route.mode === 'video' ? route.videoId : null}
+          onOpenVideo={(id) => {
+            setDrawerOpen(false)
+            navigate(videoPath(id))
+          }}
           storyboardOpen={storyboardOpen}
           storyboardId={storyboardId}
           onOpenStoryboard={openStoryboard}
@@ -812,6 +855,7 @@ function Shell() {
           showMenuButton={drawerMode}
           onOpenDrawer={openDrawer} drawerOpen={drawerOpen}
           onUsePrompt={applyHelperPrompt}
+          onImageMode={() => switchMode('bild')}
           onNewChat={newChat}
           composerFocus={composerFocus}
           incoming={incoming}
@@ -826,6 +870,16 @@ function Shell() {
           onNewImage={newImage}
           onUsePrompt={takePrompt}
         />
+        <VideoMode
+          active={mode === 'video' && !settingsOpen && !modelsOpen}
+          videoId={route.mode === 'video' ? route.videoId : null}
+          onOpen={(id, replace) => navigate(videoPath(id), { replace })}
+          showMenuButton={drawerMode}
+          onOpenDrawer={openDrawer}
+          drawerOpen={drawerOpen}
+          focus={videoFocus}
+          start={videoStart}
+        />
       </div>
 
       {mobile && (
@@ -835,6 +889,9 @@ function Shell() {
           </TabButton>
           <TabButton label={tr('shell.word.image')} on={mode === 'bild'} onClick={() => switchMode('bild')} badge={mode !== 'bild' && activeJobs ? activeJobs : undefined}>
             <ImagePlus width={22} height={22} strokeWidth={1.75} aria-hidden />
+          </TabButton>
+          <TabButton label={tr('video.word')} on={mode === 'video'} onClick={() => switchMode('video')} badge={mode !== 'video' && videosWorking ? videosWorking : undefined}>
+            <Clapperboard width={22} height={22} strokeWidth={1.75} aria-hidden />
           </TabButton>
         </nav>
       )}

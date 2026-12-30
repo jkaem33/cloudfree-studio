@@ -6,7 +6,8 @@ import type { Job, Nachtschicht, StudioImage } from '../api/types'
 import { setLang } from '../i18n'
 import { StudioProvider } from '../state/studio'
 import { ChatAuftraege, StoryboardPage } from './BigIdeas'
-import { Creative } from './Creative'
+import { setDraft } from '../lib/drafts'
+import { CompareSettings } from './Creative'
 import { SelectionBar, TileMenu } from './GalleryTools'
 import { ImageMode } from './ImageMode'
 import { FailedTile } from './Jobs'
@@ -94,10 +95,8 @@ describe('ordering an image', () => {
 
   it('expert settings send steps and guidance with the one preset', async () => {
     localStorage.setItem('studio.imageProfile', JSON.stringify({ size: 'quer', seed: 5, quality: true, count: 1, when: '', detail: 10, denoise: 0, steps: 40, guidance: 4 }))
-    await show(<Creative source="a bridge" busy={false} expanded perform={async (task) => { await task(new AbortController().signal) }} />)
-    const select = [...host.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'expert'))!
-    expect([...select.options].map((o) => o.value)).toEqual(['normal', 'expert'])
-    await act(async () => { select.value = 'expert'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    setDraft('work.prompt', 'a bridge')
+    await show(<CompareSettings busy={false} perform={async (task) => { await task(new AbortController().signal) }} />)
     expect(words()).not.toMatch(QUALITY)
     const range = (text: string) => [...host.querySelectorAll('label')].find((l) => l.textContent!.startsWith(text))!.querySelector('input')!
     // the stored steps and guidance were for the former model: back to the recommendation
@@ -106,7 +105,7 @@ describe('ordering an image', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range('Steps'), '12')
       range('Steps').dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => { button('1 × 1216 × 896').click() })
+    await act(async () => { button('Only with my settings').click() })
     await settle()
     expect(sent.at(-1)).toMatchObject({ url: '/api/jobs', body: { preset: 'entwurf', seed: 5, tuning: { detail: 10, steps: 12 } } })
   })
@@ -129,8 +128,8 @@ describe('no final or refine action', () => {
   it.each([['a new image', image], ['an old final', old]])('in the gallery menu of %s', async (_, make) => {
     await show(<TileMenu target={{ img: make(), x: 0, y: 0, from: null }} selection={null} selected={false}
       onClose={no} onOpen={no} onUsePrompt={no} onToggleSelect={no} onClearSelection={no} onTrashed={no} />)
-    expect(button('Use prompt')).toBeDefined()
-    expect(button('Variants')).toBeDefined()
+    expect(button('New picture with this description')).toBeDefined()
+    expect(button('More like this')).toBeDefined()
     expect(words()).not.toMatch(QUALITY)
   })
 
@@ -163,10 +162,10 @@ describe('no final or refine action', () => {
     answers['/api/storyboards/s'] = { id: 's', titel: 'Clock', geschichte: 'x', state: 'fertig', planning: false, width: 1216, height: 896, format: 'quer', stil: '', seed: 1,
       shots: [{ id: 'a', nummer: 1, titel: 'Workshop', beschreibung: '', prompt: 'a workshop', job_id: 'job-one', image_id: 'one', image: image(), state: 'fertig', sheet: 'B-0001', error: null }] }
     await show(<StoryboardPage active id="s" showMenuButton={false} onOpenDrawer={no} onOpen={no} />)
-    const sheet = [...host.querySelectorAll<HTMLElement>('[role=radio], button, input')].find((e) => (e.closest('label') ?? e).textContent?.includes('Contact sheet'))
+    const sheet = [...host.querySelectorAll<HTMLElement>('[role=radio], button, input')].find((e) => (e.closest('label') ?? e).textContent?.trim() === 'Images')
     if (!host.querySelector('.sb-tile')) await act(async () => sheet!.click())
     const buttons = [...host.querySelectorAll('.sb-tile__cap button')]
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Re-roll shot 1'])
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Make image 1 again'])
     expect(words()).not.toMatch(QUALITY)
     await act(async () => (buttons[0] as HTMLButtonElement).click())
     expect(sent[0].body).toMatchObject({ shot_ids: ['a'], neuer_seed: true })
@@ -237,13 +236,22 @@ describe('night shift', () => {
     expect(host.querySelector('[role=progressbar]')!.getAttribute('aria-valuenow')).toBe('17')
   })
 
-  it('asks how many of the best to pick', async () => {
-    await show(page(null))
-    expect(host.textContent).toContain('Pick the best')
+  it('asks how many of the best to pick when the chat model can look at images', async () => {
+    answers['/api/status'] = { llm: { state: 'unloaded', vision: true } }
+    vi.stubGlobal('EventSource', class { addEventListener() {} removeEventListener() {} close() {} })
+    await act(async () => root.render(<StudioProvider enabled>{page(null)}</StudioProvider>))
+    await settle()
+    expect(host.textContent).toContain('Pick out the best')
     expect(words()).not.toMatch(QUALITY)
     await act(async () => setLang('de', { persist: false }))
     await settle()
-    expect(host.textContent).toContain('Beste auswählen')
+    expect(host.textContent).toContain('Die besten heraussuchen')
     expect(words()).not.toMatch(QUALITY)
+  })
+
+  it('does not ask it when nobody can rate the images', async () => {
+    await show(page(null))
+    expect(host.querySelector('.ns-new')).toBeTruthy()
+    expect(host.textContent).not.toContain('Pick out the best')
   })
 })

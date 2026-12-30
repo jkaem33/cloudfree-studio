@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowUp, Check, ChevronDown, Clock, Dices, History, ImageOff, ImagePlus, Menu, Palette, RotateCcw, SlidersHorizontal, Square, Star, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Clock, Dices, Ellipsis, Grid2x2, History, ImageOff, ImagePlus, Menu, Palette, Plus, RectangleHorizontal, RectangleVertical, RotateCcw, Square, Star, UserRound, WandSparkles, X } from 'lucide-react'
 import type { Job, StudioImage } from '../api/types'
 import { request, imageThumbUrl } from '../api/client'
 import { RenderDeclined, errorText, useStudio, type TrackedJob } from '../state/studio'
 import type { StreamState } from '../state/chats'
 import {
-  DEFAULT_STEPS,
   IMAGE_MODEL,
   SIZES,
   approx,
   artLabel,
   chatDate,
-  strengthText,
   engineName as engineNameOf,
   engineProblem,
   expectedKind,
@@ -39,10 +37,11 @@ import {
   wantsHistoryDown,
   wantsHistoryUp,
 } from '../lib/promptTools'
-import { MenuButton, type MenuEntry } from './ChatExtras'
+import { ChipMenu, MenuButton, NOTHING, type MenuEntry } from './ChatExtras'
+import { FilePicker } from './FileField'
 import { ModelPill } from './ModelPill'
 import { FailedTile, QueueBlock, RunningTile } from './Jobs'
-import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './ImageExtras'
+import { FigurenDialog, GallerySearch, PHOTO_ACCEPT, TrashView, VorlageCard, useFigureItems, usePhotoUpload, variantLabel } from './ImageExtras'
 import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
 import { ProjektTag, useActiveProjekt } from './Projects'
 import { isTypingTarget, pressed } from '../lib/shortcuts'
@@ -56,6 +55,7 @@ import { t, tDynamic, useLang, useT } from '../i18n'
 import { featureReason, fixableOnModelsPage } from '../lib/platform'
 import { chatModelName } from '../lib/models'
 import { openModelsPage, useImageModelName } from '../state/models'
+import '../styles/images.css'
 
 /** Example ideas on the first run, in the UI language (read at render time). */
 function ideas() {
@@ -71,6 +71,7 @@ function styleLabel(st: { key: string; label: string }) {
   return tDynamic(`image.mode.style.${st.key}`, undefined, st.label)
 }
 
+const CHIP_ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 const DISMISSED_KEY = 'studio.dismissedJobs.v1'
 const HISTORY_KEY = 'studio.promptHistory.v1'
 
@@ -939,7 +940,7 @@ function ImageTile({
     const el = ref.current
     if (el?.complete && el.naturalWidth > 0) setLoaded(true)
   }, [])
-  return (
+  return (<>
     <button
       type="button"
       className={cx(
@@ -1032,13 +1033,37 @@ function ImageTile({
         <span className="tile__caption-text">{img.prompt}</span>
       </span>
     </button>
-  )
+    {selection && !selecting && (
+      <button
+        type="button"
+        className="tile__menu"
+        aria-haspopup="menu"
+        aria-label={t('image.gallery.moreFor', { sheet: img.sheet ?? t('image.gallery.image') })}
+        title={t('image.gallery.moreFor', { sheet: img.sheet ?? t('image.gallery.image') })}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          selection.onTileMenu(img, r.left, r.bottom + 4, e.currentTarget)
+        }}
+      >
+        <Ellipsis width={16} height={16} strokeWidth={2} aria-hidden />
+      </button>
+    )}
+  </>)
 }
 
 function FeedEmpty() {
   const t = useT()
   const { status, draft } = useStudio()
   const est = expectedSeconds(draft.width, draft.height, status)
+  // Nothing to draw with yet: that comes first, not a field that cannot do anything
+  if (fixableOnModelsPage(status?.features?.images))
+    return (
+      <div className="feed-empty">
+        <h2 className="feed-empty__title">{t('image.mode.feed.missingTitle')}</h2>
+        <p className="feed-empty__text">{t('image.mode.feed.missingText')}</p>
+        <button type="button" className="btn btn--primary feed-empty__action" onClick={() => openModelsPage('image')}>{t('image.mode.feed.missingAction')}</button>
+      </div>
+    )
   return (
     <div className="feed-empty">
       <h2 className="feed-empty__title">{t('image.mode.feed.firstTitle')}</h2>
@@ -1256,7 +1281,26 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     onSelect: () => setDraft({ prompt: toggleStyle(draft.prompt, st) }),
   }))
 
+  const photoPicker = useRef<HTMLInputElement>(null)
+  const styleText = activeStyles.length ? t('image.mode.composer.stylesActive', { styles: activeStyles.map(styleLabel).join(', ') }) : t('image.mode.composer.styles')
+  const figureItems = useFigureItems(insertFigure, () => setFigurenOpen(true))
+  const countItems: MenuEntry[] = [
+    { key: '1', label: t('image.mode.composer.oneImage'), checked: draft.variants !== 4, onSelect: () => setDraft({ variants: 1 }) },
+    { key: '4', label: t('image.mode.composer.fourImages'), hint: t('image.mode.composer.fourHint'), checked: draft.variants === 4, onSelect: () => setDraft({ variants: 4 }) },
+  ]
+
   const offline = connection === 'offline'
+  const plusItems: MenuEntry[] = [
+    ...(native ? [] : [{
+      key: 'photo', label: t(draft.vorlage ? 'image.extras.photo.another' : 'image.extras.photo.own'), hint: t('image.extras.photo.chipHint'),
+      icon: <ImagePlus {...CHIP_ICON} />, disabled: !!photo.busy, onSelect: () => photoPicker.current?.click(),
+    }]),
+    { key: 'figure', label: t('image.extras.figures.insert'), hint: t('image.extras.figures.insertHint'), icon: <UserRound {...CHIP_ICON} />, onSelect: NOTHING, items: figureItems },
+    ...(compact ? [
+      { key: 'style', label: styleText, icon: <Palette {...CHIP_ICON} />, onSelect: NOTHING, items: styleItems },
+      ...(native ? [] : [{ key: 'count', label: t('image.mode.composer.countLabel', { count: draft.variants === 4 ? 4 : 1 }), icon: <Grid2x2 {...CHIP_ICON} />, onSelect: NOTHING, items: countItems }]),
+    ] : []),
+  ]
   const canGenerate = !!(!target || (native && approved === native.sha256 && !draft.vorlage && draft.prompt.length <= 3000)) && !!draft.prompt.trim() && !helperRunning && !submitting && !offline && !photo.busy
   // Another model always renders one picture: it can take minutes
   const variants = !native && draft.variants === 4 ? 4 : 1
@@ -1363,10 +1407,8 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const sizeSelect = (
     <div className="chip-select">
       <span className="chip-select__label" aria-hidden>
+        {draft.width === draft.height ? <Square {...CHIP_ICON} /> : draft.width > draft.height ? <RectangleHorizontal {...CHIP_ICON} /> : <RectangleVertical {...CHIP_ICON} />}
         {size?.label ?? t('image.mode.composer.size')}
-        <span className="chip-select__dims">
-          {draft.width} × {draft.height}
-        </span>
       </span>
       <ChevronDown width={14} height={14} aria-hidden className="chip-select__chev" />
       <label htmlFor="image-size" className="sr-only">
@@ -1423,36 +1465,21 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     </div>
   )
 
-  const optionsSummary = draft.seed ? t('image.mode.composer.seedSummary', { seed: draft.seed }) : ''
   // stable-diffusion.cpp (Windows/Linux): the chosen model and its own steps, not the Mac's fixed ones
   const sdcpp = engine?.id === 'sdcpp'
 
-  const hint: ReactNode = native ? <>{native.label} · {t('common.unit.steps',{count:native.steps})} · {draft.width} × {draft.height}</> : compact ? (
-    <>
-      {variants === 4 ? t('image.mode.composer.fourImages') : t('format.image')} · ~{approx(est * variants)} · {draft.width} × {draft.height}
-    </>
-  ) : (
-    <>
-      {sdcpp ? (sdModelName ?? engineName) : <>{IMAGE_MODEL} · {t('common.unit.steps', { count: DEFAULT_STEPS })}</>}
-      {fromPhoto && draft.vorlage && t('image.mode.composer.fromPhoto', { strength: strengthText(draft.vorlage.staerke) })}
-      {draft.vorlage?.rolle === 'referenz' && t('image.mode.composer.photoAsReference')}
-      {variants === 4 ? t('image.mode.composer.fourVariants', { time: approx(est * 4) }) : ` · ~${approx(est)}`}
-    </>
-  )
+  const hint = [
+    native?.label ?? (sdcpp ? (sdModelName ?? engineName) : IMAGE_MODEL),
+    native ? null : t(variants === 4 ? 'image.mode.composer.timeFour' : 'image.mode.composer.time', { time: approx(est * variants) }),
+    draft.vorlage && (fromPhoto ? t('image.mode.composer.fromPhoto') : t('image.mode.composer.photoAsReference')),
+    draft.seed && t('image.mode.composer.seedSummary', { seed: draft.seed }),
+  ].filter(Boolean).join(' · ')
 
   return (
-    <div className="composer-wrap composer-wrap--image" ref={wrapRef}>
-      {(models.length > 0 || target) && <div className="library-tools">
-        <label className="image-model">{t('models.workspace.imageModel')} <select value={target} onChange={event => {
-          setTarget(event.target.value); setApproved('')
-        }}>
-          <option value="">{IMAGE_MODEL}</option>
-          {models.map(m => <option key={m.name} value={m.name}>{m.label}</option>)}
-        </select></label>
-        {native && <label><input type="checkbox" checked={approved === native.sha256}
-          onChange={e => setApproved(e.target.checked ? native.sha256 : '')}/> {native.license} · {t('models.workspace.agree')}</label>}
-        {target && (!native || draft.vorlage || draft.prompt.length > 3000) && <span role="alert">{t(draft.vorlage ? 'creative.image.nativePhoto' : 'models.workspace.nativeLimit')}</span>}
-      </div>}
+    <div className="composer-wrap composer-wrap--image" ref={wrapRef} hidden={firstRun && imagesFix}>
+      {target && (!native || draft.vorlage || draft.prompt.length > 3000) && (
+        <p className="composer-warn" role="alert">{t(draft.vorlage ? 'creative.image.nativePhoto' : 'models.workspace.nativeLimit')}</p>
+      )}
       {listError && (
         <div className="composer-warn" role="status">
           <p className="composer-warn__text">{t('creative.image.listFailed', { reason: listError })}</p>
@@ -1467,7 +1494,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             <span className="composer-warn__detail">{engineDetail}</span>
           </p>
           {imagesFix && (
-            <button type="button" className="link-btn composer-warn__more" onClick={openModelsPage}>
+            <button type="button" className="link-btn composer-warn__more" onClick={() => openModelsPage('image')}>
               {t('platform.section.openModels')}
             </button>
           )}
@@ -1581,6 +1608,12 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           aria-describedby={helperStatus ? 'helper-status' : browse ? 'history-status' : 'prompt-keys'}
           {...englishFieldProps(draft.prompt)}
           onKeyDown={onPromptKey}
+          onPaste={(e) => {
+            const file = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'))
+            if (!file || native) return
+            e.preventDefault()
+            void photo.upload(file)
+          }}
           onSelect={(e) => {
             caret.current = e.currentTarget.selectionStart
           }}
@@ -1602,29 +1635,73 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           {t('image.mode.composer.promptKeys')}
         </span>
         {showOptions && (
-          <div className="composer__opts" id="image-options">
-            <div className="composer__opts-row">
-              {compact && sizeSelect}
+          <div className="composer__opts image-more" id="image-options" role="group" aria-label={t('image.mode.composer.more')}>
+            {(models.length > 0 || target) && (
+              <div className="image-more__row">
+                <label className="image-more__name" htmlFor="image-model">{t('models.workspace.imageModel')}</label>
+                <select id="image-model" className="input image-more__field" value={target} onChange={event => { setTarget(event.target.value); setApproved('') }}>
+                  <option value="">{IMAGE_MODEL}</option>
+                  {models.map(m => <option key={m.name} value={m.name}>{m.label}</option>)}
+                </select>
+                <p className="image-more__note">{t('image.mode.composer.modelNote')}</p>
+              </div>
+            )}
+            <div className="image-more__row">
+              <span className="image-more__name" aria-hidden>{t('image.mode.composer.seed')}</span>
               {seedInput}
-              <p className="composer__opts-note" id="image-seed-note">
+              <p className="image-more__note" id="image-seed-note">
                 {seedDropped && <strong className="composer__opts-warn">{t('image.mode.composer.digitsOnly')}</strong>}
                 {t('image.mode.composer.seedNote')}
               </p>
             </div>
           </div>
         )}
+        {native && (
+          <label className="image-more__consent">
+            <input type="checkbox" checked={approved === native.sha256} onChange={e => setApproved(e.target.checked ? native.sha256 : '')}/>
+            {native.license} · {t('models.workspace.agree')}
+          </label>
+        )}
 
         <div className="composer__bar composer__bar--image" ref={barRef}>
+          <MenuButton label={t('image.mode.composer.add')} title={t('image.mode.composer.addTitle')} className={cx('chip chip--icon', (draft.vorlage || (compact && (activeStyles.length > 0 || variants === 4))) && 'is-on')} placement="up" items={plusItems} disabled={offline || helperRunning}>
+            <Plus width={16} height={16} strokeWidth={1.75} aria-hidden />
+          </MenuButton>
+          <FilePicker picker={photoPicker} accept={PHOTO_ACCEPT} onFiles={([file]) => void photo.upload(file)} />
+          {sizeSelect}
+          {!compact && <MenuButton
+            label={styleText}
+            title={activeStyles.length ? t('image.mode.composer.stylesActiveTitle', { styles: activeStyles.map(styleLabel).join(', ') }) : t('image.mode.composer.stylesTitle')}
+            className={cx('chip chip--menu', activeStyles.length > 0 && 'is-on')}
+            items={styleItems}
+            placement="up"
+            multi
+            disabled={helperRunning || offline}
+          >
+            <Palette {...CHIP_ICON} />
+            <span className="chip-label">{activeStyles.length === 1 ? styleLabel(activeStyles[0]) : t('image.mode.composer.style')}</span>
+            {activeStyles.length > 1 && <span className="chip-count">{activeStyles.length}</span>}
+            <ChevronDown width={13} height={13} aria-hidden className="chip__chev" />
+          </MenuButton>}
+          {!native && !compact && (
+            <ChipMenu
+              icon={<Grid2x2 {...CHIP_ICON} />}
+              text={t(variants === 4 ? 'image.mode.composer.fourImages' : 'image.mode.composer.oneImage')}
+              label={t('image.mode.composer.countLabel', { count: variants })}
+              items={countItems}
+              on={variants === 4}
+            />
+          )}
           {helperRunning ? (
-            <button type="button" className="chip chip--collapse is-on" onClick={studio.cancelPromptHelper} aria-label={t('image.mode.composer.cancelImprove')}>
+            <button type="button" className="chip is-on" onClick={studio.cancelPromptHelper} aria-label={t('image.mode.composer.cancelImprove')}>
               <Square width={11} height={11} fill="currentColor" aria-hidden />
               <span className="chip-label">{t('image.mode.composer.cancel')}</span>
             </button>
-          ) : (
+          ) : draft.prompt.trim() && !offline ? (
             <button
               type="button"
-              className="chip chip--collapse"
-              disabled={!draft.prompt.trim() || offline || chatHelperBusy}
+              className="chip"
+              disabled={chatHelperBusy}
               onClick={() => studio.runPromptHelper(draft.prompt, 'draft')}
               title={
                 chatHelperBusy
@@ -1636,7 +1713,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
                       : t('image.mode.composer.titleImprove')
               }
               aria-label={queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfter') : t('image.mode.composer.improve')}
-              aria-describedby={(chatHelperBusy || showHelperReason) && draft.prompt.trim() && !offline ? 'helper-busy-note' : undefined}
+              aria-describedby={chatHelperBusy || showHelperReason ? 'helper-busy-note' : undefined}
             >
               {chatHelperBusy ? (
                 <Spinner size={14} />
@@ -1645,68 +1722,17 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               ) : (
                 <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
               )}
-              <span className="chip-label">
-                {queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfter') : t('image.mode.composer.improve')}
-              </span>
+              <span className="chip-label chip-label--roomy">{queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfter') : t('image.mode.composer.improve')}</span>
+              <span className="chip-label chip-label--tight">{queueBehind && !chatHelperBusy ? t('image.mode.composer.improveAfter') : t('image.mode.composer.improveShort')}</span>
             </button>
-          )}
-          {!compact && sizeSelect}
-          {!native && <button
-            type="button"
-            className={cx('chip chip--count', variants === 4 && 'is-on')}
-            aria-pressed={variants === 4}
-            aria-label={t('image.mode.composer.variants')}
-            title={t('image.mode.composer.variantsTitle')}
-            onClick={() => setDraft({ variants: draft.variants === 4 ? 1 : 4 })}
-          >
-            ×4
-          </button>}
-          {!native && <PhotoChip onFile={(f) => void photo.upload(f)} disabled={offline || !!photo.busy} on={!!draft.vorlage} />}
-          <FigurenChip onInsert={insertFigure} onEdit={() => setFigurenOpen(true)} />
-          <MenuButton
-            label={
-              activeStyles.length
-                ? t('image.mode.composer.stylesActive', { styles: activeStyles.map(styleLabel).join(', ') })
-                : t('image.mode.composer.styles')
-            }
-            title={
-              activeStyles.length
-                ? t('image.mode.composer.stylesActiveTitle', { styles: activeStyles.map(styleLabel).join(', ') })
-                : t('image.mode.composer.stylesTitle')
-            }
-            className={cx('chip chip--icon', activeStyles.length > 0 && 'is-on')}
-            items={styleItems}
-            placement="up"
-            multi
-            disabled={helperRunning || offline}
-          >
-            <Palette width={15} height={15} strokeWidth={1.75} aria-hidden />
-          </MenuButton>
+          ) : null}
+          <span className="composer__gap" />
           <DictateChip
             inputRef={promptRef}
             onInsert={(change) => setDraft({ prompt: change(promptRef.current?.value ?? '') })}
             disabled={helperRunning}
             label={t('image.mode.composer.dictate')}
           />
-          <button
-            type="button"
-            className={cx('chip chip--collapse chip--seed', (showOptions || optionsSummary) && 'is-on')}
-            aria-expanded={showOptions}
-            aria-controls="image-options"
-            aria-label={
-              compact
-                ? t('image.mode.composer.sizeAndSeed')
-                : optionsSummary
-                  ? t('image.mode.composer.seedLabel', { summary: optionsSummary })
-                  : t('image.mode.composer.seed')
-            }
-            title={optionsSummary || t('image.mode.composer.setSeed')}
-            onClick={() => setShowOptions((v) => !v)}
-          >
-            <SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span className="chip-label">{optionsSummary || t('image.mode.composer.seed')}</span>
-            {optionsSummary && <span className="chip__dot" aria-hidden />}
-          </button>
           {compact ? (
             <button
               type="submit"
@@ -1721,7 +1747,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
             <button type="submit" className="btn btn--primary composer__go" disabled={!canGenerate}>
               <span className="composer__go-label">
                 {slow ? <Spinner size={15} /> : null}
-                {variants === 4 ? t('image.mode.composer.fourImages') : t('image.mode.composer.generate')}
+                {variants === 4 ? t('image.mode.composer.generateFour') : t('image.mode.composer.generate')}
               </span>
               <span className="btn__kbd" aria-hidden>
                 <Kbd>{modKey()}</Kbd>
@@ -1731,7 +1757,13 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           )}
         </div>
       </form>
-      <p className="composer-hint">{hint}</p>
+      <p className="composer-hint">
+        {hint}
+        <button type="button" className="link-btn link-btn--muted image-more__toggle" aria-expanded={showOptions} aria-controls={showOptions ? 'image-options' : undefined} onClick={() => setShowOptions((v) => !v)}>
+          {t(showOptions ? 'image.mode.composer.less' : 'image.mode.composer.more')}
+          <ChevronDown width={13} height={13} aria-hidden className={cx('image-more__chev', showOptions && 'is-open')} />
+        </button>
+      </p>
       <FigurenDialog open={figurenOpen} onClose={() => setFigurenOpen(false)} />
       {firstRun && (
         <div className="suggest-row" aria-label={t('image.mode.ideas.label')}>

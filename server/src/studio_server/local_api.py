@@ -150,8 +150,8 @@ i18n.register({
         "de": "Studio beantwortet schon eine Anfrage und {n} warten. Versuch es gleich noch einmal.",
     },
     "localapi.no_model": {
-        "en": "No chat model is installed. Add one in Settings › Models.",
-        "de": "Es ist kein Chatmodell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+        "en": "No chat model is installed. Add one under Models.",
+        "de": "Es ist kein Chatmodell installiert. Füg unter „Modelle“ eins hinzu.",
     },
     "localapi.model_blocked": {
         "en": "The model cannot be loaded right now: {reason}",
@@ -173,8 +173,8 @@ i18n.register({
     "localapi.failed": {"en": "The answer failed: {detail}", "de": "Die Antwort ist fehlgeschlagen: {detail}"},
     "localapi.not_found": {"en": "Unknown path in the local API.", "de": "Unbekannter Pfad in der lokalen API."},
     "localapi.no_embeddings": {
-        "en": "No embedding model is installed (Settings › Models › Knowledge).",
-        "de": "Es ist kein Embedding-Modell installiert (Einstellungen › Modelle › Wissen).",
+        "en": "No embedding model is installed (Models › Knowledge).",
+        "de": "Es ist kein Embedding-Modell installiert (Modelle › Wissen).",
     },
     "localapi.field.messages": {"en": "“messages” must be a non-empty list.", "de": "„messages“ muss eine nicht leere Liste sein."},
     "localapi.field.role": {

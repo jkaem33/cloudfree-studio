@@ -27,10 +27,16 @@ export const chatMore = {
   },
   plus: {
     label: 'Add',
-    title: 'Attach a file, prompts and more. In the field, / opens the commands.',
+    title: 'Attach a file and more. In the field, / opens the commands.',
     attachHint: 'PDF, Word, Excel, PowerPoint, text',
     attachHintVision: 'or drop it on the window',
-    helperHint: 'idea to image prompt',
+    helperHint: 'turns your idea into an exact text for a picture',
+    own: 'Bring in something of yours',
+    ownHint: 'a file by name, an earlier chat',
+    ready: 'Templates and skills',
+    readyHint: 'what you saved to use again',
+    prompts: 'Saved texts',
+    promptsHint: 'insert one, or save this one',
   },
   slash: {
     title: 'Commands',
@@ -38,13 +44,13 @@ export const chatMore = {
     thinkingOn: 'Turn thinking on',
     thinkingOff: 'Turn thinking off',
     newChat: 'New chat',
-    saved: 'Saved prompt',
+    saved: 'Saved text',
   },
   prompts: {
-    remove: 'Remove prompt: {text}',
-    removed: 'Prompt removed.',
-    empty: 'No saved prompts yet. Write something in the message field and save it here.',
-    full: 'The prompt could not be saved: the storage of this window is full. Remove prompts you no longer need.',
+    remove: 'Remove text: {text}',
+    removed: 'Text removed.',
+    empty: 'Nothing saved yet. Write something in the message field and save it here if you need it often.',
+    full: 'The text could not be saved: there is no room left here. Remove texts you no longer need.',
   },
   folders: {
     gone: {

@@ -48,27 +48,71 @@
   text-wrap: pretty;
 }
 
+.mm__lead { display: grid; gap: var(--s-2); }
+/* what counts for a model here: one quiet line */
 .mm-hw {
-  margin: var(--s-1) 0 0;
-  padding: 0;
-  list-style: none;
+  margin: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2) var(--s-5);
+  align-items: flex-start;
+  gap: 6px;
   font-size: var(--fs-sm);
-  color: var(--ink-2);
+  line-height: 1.5;
+  color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
-.mm-hw li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.mm-hw svg { flex: none; margin-top: 2px; }
+
+/* what Studio can do here already: one tile per purpose, a click goes to its models */
+.mm-map {
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--s-2);
 }
-.mm-hw svg {
-  flex: none;
+.mm-map__tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
   color: var(--ink-3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease-out), background var(--dur) var(--ease-out);
 }
+.mm-map__name { margin-top: 6px; font-size: var(--fs-base); font-weight: 600; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+.mm-map__state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.mm-map__state.is-ready { color: var(--ok-ink); }
+.mm-map__state.is-loading { color: var(--accent-2-ink); }
+.mm-map__state svg { flex: none; }
+@media (hover: hover) and (pointer: fine) {
+  .mm-map__tile:hover { border-color: var(--line-strong); background: var(--bg-muted); }
+}
+@media (max-width: 743px) {
+  .mm-map { grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); }
+}
+/* all recommended ones in one go */
+.mm-set {
+  margin-top: var(--s-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.mm-set svg { flex: none; }
+.mm-set p { flex: 1 1 260px; margin: 0; font-size: var(--fs-base); line-height: 1.5; color: var(--ink); text-wrap: pretty; }
 
 .mm-active,
 .mm-warn {
@@ -203,21 +247,23 @@
 }
 .mm-row__meta {
   margin: 0;
-  font-size: var(--fs-xs);
-  line-height: 1.6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--s-3);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
 .mm-row__size {
   color: var(--ink-2);
-  font-weight: 500;
+  font-weight: 600;
 }
-.mm-row__lic {
-  color: var(--wait-ink);
-}
-.mm-row__lic.is-ok {
-  color: var(--ok-ink);
-}
+.mm-row__runs { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.mm-row__runs.is-ok { color: var(--ok-ink); }
+.mm-row__runs.is-wait { color: var(--wait-ink); }
+.mm-row__runs.is-err { color: var(--err-ink); }
 .mm-link {
   display: inline-flex;
   align-items: center;
@@ -368,6 +414,29 @@
   display: flex;
   align-items: center;
   gap: var(--s-3);
+}
+/* the language beside the title: found at once, not in the way */
+.ob__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-4);
+}
+.ob__more {
+  font-size: var(--fs-sm);
+}
+.ob__more > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+.ob__more > .ob__items {
+  margin: var(--s-2) 0;
 }
 .ob__title {
   margin: 0;
@@ -630,8 +699,65 @@
 }
 
 /* model pill popover: the way to the Models page (amber when no chat model is installed) */
+/* the chat models to choose from, then the memory */
+.pill-models {
+  padding-bottom: var(--s-3);
+  border-bottom: 1px solid var(--line);
+}
+.pill-models__list {
+  margin: var(--s-2) -8px 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(40vh, 260px);
+  overflow-y: auto;
+}
+.pill-models__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 34px 6px 8px;
+  position: relative;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+.pill-models__item.is-on {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pill-models__item[aria-disabled] {
+  color: var(--ink-3);
+  cursor: default;
+}
+.pill-models__name {
+  overflow-wrap: anywhere;
+}
+.pill-models__sees,
+.pill-models__wait {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.pill-models__wait {
+  margin-top: 4px;
+}
+.pill-models__item > svg,
+.pill-models__item > .spinner {
+  position: absolute;
+  right: 10px;
+  color: var(--ok-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pill-models__item:not([aria-disabled]):hover {
+    background: var(--bg-hover);
+  }
+}
 .pill-pop__models {
-  margin-top: var(--s-3);
+  margin-top: var(--s-2);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -668,13 +794,24 @@
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
-/* what else a row can do: after what it is and what state it is in */
-.mm-row__main > .mm-row__more { margin-block: 4px 0; gap: 4px 12px; }
+/* what few people need: how the model is made, its license and where it lies */
+.mm-more { flex: 1 1 100%; min-width: 0; font-size: var(--fs-sm); color: var(--ink-2); }
+.mm-more > summary { display: inline-flex; width: auto; min-height: 24px; color: var(--ink-3); font-size: var(--fs-xs); font-weight: 500; }
+.mm-more > summary:hover { color: var(--ink); }
+.mm-more[open] { padding-bottom: var(--s-2); }
+.mm-facts { margin: var(--s-2) 0 0; display: grid; gap: 6px; }
+.mm-facts > div { display: grid; grid-template-columns: minmax(96px, 128px) minmax(0, 1fr); gap: var(--s-3); line-height: 1.5; }
+.mm-facts dt { color: var(--ink-3); }
+.mm-facts dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.mm-more .mm-row__more { margin-block: var(--s-3) var(--s-2); gap: 6px var(--s-3); }
 .mm-row__more label { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
 .mm-row__more > details[open] { flex: 1 1 100%; }
-.mm-star { margin-inline: -4px; }
+.mm-star { margin-inline: -8px; }
 .mm-star[aria-pressed=true] svg { fill: currentColor; }
 .library-tools .mm-star[aria-pressed=true] { background: none; }
+@media (max-width: 480px) {
+  .mm-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
 /* scopes, search, filters and jumps belong together: one block instead of loose rows */
 .mm-tools { display: grid; gap: var(--s-3); }
 .mm-tools :is(.library-tools, .set-sec__intro) { margin: 0; }
@@ -682,7 +819,7 @@
 .mm-filters__more:not([hidden]) { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; align-items: center; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-inset); }
 .mm-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding-inline: 5px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
 /* what a model needs of the memory; the words beside it say the same */
-.mm-mem { display: flex; align-items: center; gap: 10px; margin: 2px 0 0; font-size: var(--fs-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.mm-mem { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; font-variant-numeric: tabular-nums; }
 .mm-mem__bar { flex: 0 1 120px; min-width: 48px; height: 6px; border-radius: var(--r-pill); background: var(--bg-muted); overflow: hidden; }
 .mm-mem__bar i { display: block; height: 100%; border-radius: inherit; background: var(--ink-3); }
 .mm-mem__bar .is-ok { background: var(--ok); }
@@ -693,7 +830,10 @@
 .mm-net p { margin: 4px 0 0 24px; line-height: 1.5; text-wrap: pretty; }
 .mm-filters :is(select, input:not([type=checkbox])) { width: 100%; }
 .mm-filters__more > label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
-.mm-group { scroll-margin-block: 16px; }
+.mm-group { scroll-margin-block: 16px; outline: none; }
+.mm-group:focus-visible > .set-sec__title { color: var(--accent-ink); }
+.mm-scope__count { font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+[aria-pressed=true] > .mm-scope__count { color: inherit; }
 /* the rest of a group: a full-width row like the rows above it */
 .mm-rest > summary { padding-block: 10px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: var(--fs-sm); font-weight: 600; }
 .mm-rest > summary:hover { color: var(--ink); }

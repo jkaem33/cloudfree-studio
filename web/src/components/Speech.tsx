@@ -18,10 +18,9 @@ export function useLocalVoice() {
   return voice
 }
 
-export function AutoRead({ message, live }: { message?: UiMessage; live: boolean }) {
+/** Reads each new answer aloud once it is complete. Shows nothing: the switch stands in the menu for the answers. */
+export function AutoRead({ message, live, on: enabled }: { message?: UiMessage; live: boolean; on: boolean }) {
   const voice = useLocalVoice()
-  const t = useT()
-  const [enabled, setEnabled] = useState(false)
   const pending = useRef<string | null>(null)
   useEffect(() => {
     if (!enabled || !voice) return
@@ -43,10 +42,7 @@ export function AutoRead({ message, live }: { message?: UiMessage; live: boolean
     utterance.lang = voice.lang
     window.speechSynthesis.speak(utterance)
   }, [enabled, voice, live, message])
-  if (!voice) return null
-  return <button type="button" className={'chip chip--icon' + (enabled ? ' is-on' : '')}
-    aria-label={t('models.library.autoRead')} title={t('models.library.autoRead')}
-    aria-pressed={enabled} onClick={() => setEnabled(!enabled)}><Volume2 size={15} /></button>
+  return null
 }
 
 export function Speech({ text }: { text: string }) {

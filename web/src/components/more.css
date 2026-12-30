@@ -108,6 +108,7 @@
   flex: none;
 }
 .sc-parts__state {
+  flex: none;
   margin-left: auto;
   font-size: var(--fs-xs);
   color: var(--ink-3);

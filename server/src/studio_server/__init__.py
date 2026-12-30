@@ -181,8 +181,8 @@ i18n.register({
     "startup.stopped": {"en": "\n  Cloudfree Studio stopped.", "de": "\n  Cloudfree Studio beendet."},
     # What does not run on every computer
     "platform.mlx_mac_only": {
-        "en": "This model is in MLX format and runs only on a Mac with Apple silicon. Choose a GGUF model in Settings › Models.",
-        "de": "Dieses Modell ist im MLX-Format und läuft nur auf einem Mac mit Apple silicon. Wähl unter Einstellungen › Modelle ein GGUF-Modell.",
+        "en": "This model is in MLX format and runs only on a Mac with Apple silicon. Choose a GGUF model under Models.",
+        "de": "Dieses Modell ist im MLX-Format und läuft nur auf einem Mac mit Apple silicon. Wähl unter „Modelle“ ein GGUF-Modell.",
     },
     "platform.not_supported": {
         "en": "Not available on this computer in this version.",
@@ -190,41 +190,41 @@ i18n.register({
     },
     # Feature report in /api/status (features.*.detail)
     "features.chat_model_missing": {
-        "en": "No chat model installed yet. Add one in Settings › Models.",
-        "de": "Noch kein Chatmodell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+        "en": "No chat model installed yet. Add one under Models.",
+        "de": "Noch kein Chatmodell installiert. Füg unter „Modelle“ eins hinzu.",
     },
     "features.chat_not_approved": {
         "en": "No chat model is approved in the Enterprise mode. Ask your IT to approve one.",
         "de": "Im Enterprise-Modus ist kein Chatmodell freigegeben. Bitte deine IT, eines freizugeben.",
     },
     "features.engine_missing": {
-        "en": "The image engine is not installed yet. Add it in Settings › Models.",
-        "de": "Die Bild-Engine ist noch nicht installiert. Füg sie unter Einstellungen › Modelle hinzu.",
+        "en": "The image engine is not installed yet. Add it under Models.",
+        "de": "Die Bild-Engine ist noch nicht installiert. Füg sie unter „Modelle“ hinzu.",
     },
     "features.model_missing": {
-        "en": "No model installed for this yet. Add one in Settings › Models.",
-        "de": "Dafür ist noch kein Modell installiert. Füg unter Einstellungen › Modelle eins hinzu.",
+        "en": "No model installed for this yet. Add one under Models.",
+        "de": "Dafür ist noch kein Modell installiert. Füg unter „Modelle“ eins hinzu.",
     },
     # Windows and Linux: which model these functions use
     "features.dictation_model_missing": {
-        "en": "Dictation needs a Whisper model. Add Whisper Small in Settings › Models.",
-        "de": "Diktieren braucht ein Whisper-Modell. Füg unter Einstellungen › Modelle Whisper Small hinzu.",
+        "en": "Dictation needs a Whisper model. Add Whisper Small under Models.",
+        "de": "Diktieren braucht ein Whisper-Modell. Füg unter „Modelle“ Whisper Small hinzu.",
     },
     "features.helper_model_missing": {
-        "en": "Needs a small chat model. Add Qwen3.5 4B (GGUF) in Settings › Models.",
-        "de": "Braucht ein kleines Chatmodell. Füg unter Einstellungen › Modelle Qwen3.5 4B (GGUF) hinzu.",
+        "en": "Needs a small chat model. Add Qwen3.5 4B (GGUF) under Models.",
+        "de": "Braucht ein kleines Chatmodell. Füg unter „Modelle“ Qwen3.5 4B (GGUF) hinzu.",
     },
     "features.describe_model_missing": {
-        "en": "Needs a small chat model that can look at images. Add Qwen3.5 4B (GGUF) in Settings › Models.",
-        "de": "Braucht ein kleines Chatmodell, das Bilder ansehen kann. Füg unter Einstellungen › Modelle Qwen3.5 4B (GGUF) hinzu.",
+        "en": "Needs a small chat model that can look at images. Add Qwen3.5 4B (GGUF) under Models.",
+        "de": "Braucht ein kleines Chatmodell, das Bilder ansehen kann. Füg unter „Modelle“ Qwen3.5 4B (GGUF) hinzu.",
     },
     "features.helper_engine_missing": {
-        "en": "Needs the llama.cpp engine. Add it in Settings › Models.",
-        "de": "Braucht die llama.cpp-Engine. Füg sie unter Einstellungen › Modelle hinzu.",
+        "en": "Needs the llama.cpp engine. Add it under Models.",
+        "de": "Braucht die llama.cpp-Engine. Füg sie unter „Modelle“ hinzu.",
     },
     "features.knowledge_engine_missing": {
-        "en": "Knowledge needs the llama.cpp engine. Add it in Settings › Models.",
-        "de": "Wissen braucht die llama.cpp-Engine. Füg sie unter Einstellungen › Modelle hinzu.",
+        "en": "Knowledge needs the llama.cpp engine. Add it under Models.",
+        "de": "Wissen braucht die llama.cpp-Engine. Füg sie unter „Modelle“ hinzu.",
     },
     "features.images_platform": {
         "en": "Images are not available on this computer in this version (no image engine for this processor).",

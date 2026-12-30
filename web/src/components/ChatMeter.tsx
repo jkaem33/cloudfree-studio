@@ -19,15 +19,27 @@ function percentText(n: number): string {
  * and tabular numbers, so a new answer never moves the header. Near the limit the meter turns
  * amber, at the limit red, each with a warning icon and words (never colour alone).
  */
-export function ChatMeter({ ctx, meter, chat = null, onCondense = null }: {
+export function ChatMeter({ ctx, meter, chat = null, onCondense = null, asked = 0, quiet = false, never = false }: {
   ctx: ChatContextInfo | null | undefined
   meter: ChatMeterInfo
   /** The open chat: its parts are listed, and it can be condensed from here. */
   chat?: string | null
   onCondense?: (() => void) | null
+  /** Counts up when the person asks for it in the menu: the details open. */
+  asked?: number
+  /** Only while the details are open or the chat is getting full: numbers help nobody before that. */
+  quiet?: boolean
+  /** No room for the warning either (phone): only while the details are open. */
+  never?: boolean
 }) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  const seen = useRef(asked)
+  useEffect(() => {
+    if (asked === seen.current) return
+    seen.current = asked
+    setOpen(true)
+  }, [asked])
   const { mounted, closing } = usePresence(open, 120)
   const wrap = useRef<HTMLDivElement>(null)
   const pop = useRef<HTMLDivElement>(null)
@@ -58,6 +70,7 @@ export function ChatMeter({ ctx, meter, chat = null, onCondense = null }: {
 
   if (!ctx || !(ctx.limit > 0)) return null
   const level = meterLevel(ctx)
+  if (!mounted && (never || (quiet && level !== 'warn' && level !== 'full'))) return null
   const tokens = ctx.tokens ?? 0
   const about = ctx.estimated === true
   const used = tokensShort(tokens)

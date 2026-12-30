@@ -287,10 +287,10 @@ i18n.register({
     "check.knowledge_model": {"en": "Knowledge has folders but no model to search them", "de": "Das Wissen hat Ordner, aber kein Modell zum Suchen"},
     "check.open_folders": {"en": "Open the folders", "de": "Ordner öffnen"},
 
-    "check.no_dictation": {"en": "Dictation and talking need a Whisper model", "de": "Diktat und Gespräch brauchen ein Whisper-Modell"},
+    "check.no_dictation": {"en": "To dictate and talk, a model is still missing", "de": "Zum Diktieren und Sprechen fehlt noch ein Modell"},
     "check.no_describe": {
-        "en": "Describing images is switched on, but its model is missing",
-        "de": "Bilder beschreiben ist eingeschaltet, aber das Modell dafür fehlt",
+        "en": "To describe images, a model is still missing",
+        "de": "Zum Beschreiben von Bildern fehlt noch ein Modell",
     },
     "check.optional": {"en": "Studio works without it.", "de": "Studio funktioniert auch ohne."},
 

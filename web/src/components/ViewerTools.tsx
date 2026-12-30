@@ -28,7 +28,6 @@ export function DownloadMenu({ img }: { img: StudioImage }) {
       label={t('image.tools.download.label')}
       title={t('image.tools.download.title')}
       className="btn btn--secondary"
-      placement="up"
       items={[
         {
           key: 'mit',
@@ -47,7 +46,7 @@ export function DownloadMenu({ img }: { img: StudioImage }) {
       ]}
     >
       <Download width={15} height={15} strokeWidth={1.75} aria-hidden />
-      {t('image.tools.download.label')}
+      <span className="btn__text">{t('image.tools.download.label')}</span>
       <ChevronDown width={14} height={14} aria-hidden className="btn__chev" />
     </MenuButton>
   )
@@ -78,7 +77,6 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
       label={t('image.tools.upscale.label')}
       title={t('image.tools.upscale.title')}
       className="btn btn--secondary"
-      placement="up"
       disabled={busy}
       items={[
         {
@@ -100,7 +98,7 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
       ]}
     >
       {busy ? <Spinner size={14} /> : <Maximize width={15} height={15} strokeWidth={1.75} aria-hidden />}
-      {t('image.tools.upscale.label')}
+      <span className="btn__text">{t('image.tools.upscale.label')}</span>
       <ChevronDown width={14} height={14} aria-hidden className="btn__chev" />
     </MenuButton>
   )
@@ -344,7 +342,7 @@ export function EditPanel({
           setOutpaint(event.target.checked)
           if (event.target.checked) onMasking(false)
         }} />
-        {t('models.workspace.outpaint')}
+        {t('image.tools.edit.outpaint')}
       </label>
       {outpaint ? null : maskOnly ? (
         <p className="edit-panel__note" id={maskNoteId}>

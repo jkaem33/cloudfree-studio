@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArchiveRestore, CircleAlert, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Pencil, Pin, PinOff, RotateCw, Save, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
+import { CircleAlert, Clapperboard, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Package, Pencil, Pin, PinOff, RotateCw, Save, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, integer, isActive, type GalleryFilter } from '../lib/format'
@@ -7,12 +7,15 @@ import { SideJobs } from './Jobs'
 import { openModelsPage } from '../state/models'
 import { Workspace } from './Workspace'
 import { StatusRows } from './StatusRows'
-import { ChatImportNav } from './ChatImportEntry'
+import { VideoNav } from './VideoNav'
+import { isWorking, useVideos, type VideoStart } from '../state/videos'
+import { ChatImportLink } from './ChatImportEntry'
 import { DeletedChats } from './DeletedChats'
+import { api } from '../api/client'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
 import { StoryboardNav } from './BigIdeas'
 import { ArchiveHead } from './Archive'
-import { BookmarksNav, ShelfItems, UnseenDot } from './SidebarShelf'
+import { MoreChats, ShelfItems, UnseenDot } from './SidebarShelf'
 import { NachtschichtNav } from './NightShift'
 import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projects'
 import { Keys, useNameWithKeys } from './ShortcutKeys'
@@ -20,7 +23,7 @@ import type { ShortcutId } from '../lib/shortcuts'
 import { BrandMark, ConfirmDialog, IconButton, cx, openPalette, openSettings, usePresence, useToast } from './ui'
 import { useT } from '../i18n'
 
-export type Mode = 'chat' | 'bild'
+export type Mode = 'chat' | 'bild' | 'video'
 
 interface Props {
   mode: Mode
@@ -39,6 +42,10 @@ interface Props {
   onNewChat: () => void
   onSelectChat: (id: string) => void
   onNewImage: () => void
+  /** Video mode: a new video, and the open one. */
+  onNewVideo: (start?: VideoStart) => void
+  videoId: string | null
+  onOpenVideo: (id: string | null) => void
   filter: GalleryFilter
   onFilter: (f: GalleryFilter) => void
   /** "In Arbeit" row: show that job's tile in the feed. */
@@ -88,14 +95,16 @@ export function Sidebar(props: Props) {
         {showSwitch && <ModeSwitch mode={mode} onMode={onMode} instant={instantSwitch} aside={settingsOpen} />}
         <ProjektSwitch />
       </div>
-      {mode === 'chat' ? <ChatNav {...props} /> : <ImageNav {...props} />}
+      {mode === 'chat' ? <ChatNav {...props} /> : mode === 'video' ? (
+        <VideoNav openId={settingsOpen ? null : props.videoId} aside={!!settingsOpen} onNew={props.onNewVideo} onOpen={props.onOpenVideo} />
+      ) : <ImageNav {...props} />}
       <div className="sidebar__foot">
         <SystemStatus />
         <Workspace />
         <button className="sys sys--button sys--nav" onClick={openModelsPage}>
-          <FolderInput size={16} aria-hidden /><span>{tr('models.page.title')}</span>
+          <Package width={16} height={16} strokeWidth={1.75} aria-hidden /><span>{tr('models.page.title')}</span>
         </button>
-        <StatusRows />
+        <StatusRows mode={mode} />
       </div>
       {props.edge}
     </nav>
@@ -103,7 +112,7 @@ export function Sidebar(props: Props) {
 }
 
 /**
- * Chat | Image, like the Chat/Code switch of the Claude desktop app. Links, so the URL,
+ * Chat | Image | Video, like the Chat/Code switch of the Claude desktop app. Links, so the URL,
  * a middle click and the back button all behave; the thumb slides to the active side.
  */
 export function ModeSwitch({
@@ -121,11 +130,12 @@ export function ModeSwitch({
   const { jobs } = useStudio()
   const tr = useT()
   const active = jobs.filter((j) => isActive(j.job))
+  const clips = useVideos((s) => s.videos.filter(isWorking).length)
   const running = active.some((j) => j.job.state !== 'wartet')
   const named = useNameWithKeys()
   const item = (m: Mode, label: string, key: ShortcutId, icon: React.ReactNode, extra?: React.ReactNode) => (
     <a
-      href={m === 'chat' ? '/chat' : '/bild'}
+      href={`/${m}`}
       className={cx('mode-switch__opt', mode === m && !aside && 'is-on')}
       aria-current={mode === m && !aside ? 'page' : undefined}
       title={named('shell.word.withKeys', key, { label })}
@@ -160,6 +170,15 @@ export function ModeSwitch({
           </span>
         ) : null,
       )}
+      {item(
+        'video',
+        tr('video.word'),
+        'app.video',
+        <Clapperboard width={16} height={16} strokeWidth={1.75} aria-hidden />,
+        mode !== 'video' && clips > 0 ? (
+          <span className="mode-switch__badge is-running" aria-label={tr('video.working', { count: clips })}>{clips}</span>
+        ) : null,
+      )}
     </div>
   )
 }
@@ -183,7 +202,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   const { projekt } = useActiveProjekt()
   const all = projekt ? chats.chats.filter((c) => c.projekt_id === projekt.id) : chats.chats
   const visible = all.filter((c) => !c.archived)
-  const [archiveOpen, setArchiveOpen] = useState(false)
+  /** The archived chats: closed, open where they stand (end of the list), or first (opened from the menu). */
+  const [archive, setArchive] = useState<'end' | 'first' | null>(null)
   const search = useChatSearch(mode === 'chat')
   const resultsId = useId()
 
@@ -203,7 +223,9 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   ].filter((g) => g.items.length > 0)
   // the archive ends the list; its rows are there only while it is open
   const shelf = all.filter((c) => c.archived).sort(byDate)
-  if (shelf.length || saved.length) groups.push({ id: 'archived', label: tr('chatView.archive.title'), items: archiveOpen ? shelf : [] })
+  const shelfGroup = { id: 'archived', label: tr('chatView.archive.title'), items: archive ? shelf : [] }
+  if (archive === 'first') groups.unshift(shelfGroup)
+  else if (shelf.length || archive) groups.push(shelfGroup)
   // thousands of chats: draw the first ones, and more when the end of the list comes near
   const [drawn, setDrawn] = useState(CHATS_STEP)
   const more = useRef<HTMLButtonElement>(null)
@@ -218,7 +240,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       left -= items.length
       return { ...g, items }
     })
-    .filter((g) => g.items.length > 0 || (g.id === 'archived' && order.length <= limit))
+    .filter((g) => g.items.length > 0 || (g.id === 'archived' && (archive === 'first' || order.length <= limit)))
   const hasMore = order.length > limit
   useEffect(() => {
     const el = more.current
@@ -242,6 +264,18 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       ;(el ?? document.querySelector<HTMLElement>('.new-chat'))?.focus()
     })
   }
+  /** Undo of a deletion; if that does not work, the deleted chats open. */
+  const bringBack = async (id: string) => {
+    try {
+      const gone = (await api.deletedChats()).find((c) => c.id === id)
+      if (!gone) return setTrashOpen(true)
+      const chat = await api.restoreChat(gone.key)
+      await chats.reloadChats()
+      onSelectChat(chat.id)
+    } catch {
+      setTrashOpen(true)
+    }
+  }
   /** The chat that takes the place of a deleted one: the next in the list, else the one before. */
   const neighbour = (id: string) => {
     const order = groups.flatMap((g) => g.items)
@@ -261,12 +295,28 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
         </button>
       </div>
 
-      {showSearch && <SearchField search={search} resultsId={resultsId} />}
-
-      {/* the date groups are h3 under this h2; visible only as the frame of the empty state */}
-      <h2 className={cx('sidebar__label', !listLabel && 'sr-only')} id="chats-label">
-        {tr('shell.sidebar.chats')}
-      </h2>
+      <div className="side-tools">
+        {showSearch && <SearchField search={search} resultsId={resultsId} />}
+        {/* the date groups are h3 under this h2; visible only as the frame of the empty state */}
+        <h2 className={cx('sidebar__label', (showSearch || !listLabel) && 'sr-only')} id="chats-label">
+          {tr('shell.sidebar.chats')}
+        </h2>
+        {chats.chatsLoaded && (
+          <MoreChats
+            archived={shelf.length}
+            onArchive={() => {
+              search.setQuery('')
+              setArchive('first')
+              requestAnimationFrame(() => {
+                const head = document.querySelector<HTMLElement>('.archive-head')
+                head?.closest('.sidebar__list')?.scrollTo?.({ top: 0 })
+                head?.focus()
+              })
+            }}
+            onDeleted={() => setTrashOpen(true)}
+          />
+        )}
+      </div>
       {search.active && showSearch ? (
         <div className="sidebar__list" role="group" aria-label={tr('shell.sidebar.searchResults')}>
           <SearchResults search={search} id={resultsId} activeId={mode === 'chat' && !settingsOpen ? chats.activeId : null} onOpen={onSelectChat} />
@@ -299,11 +349,12 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                 : tr('shell.sidebar.empty')}
             </p>
           )}
+          {chats.chatsLoaded && chats.chats.length === 0 && <ChatImportLink />}
           <BrokenChats />
           {drawnGroups.map((g) => (
             <section key={g.id} className="chat-group" aria-label={g.label}>
               {g.id === 'archived'
-                ? <ArchiveHead count={shelf.length} open={archiveOpen} onToggle={() => setArchiveOpen(!archiveOpen)} onChanged={() => void chats.reloadChats()} />
+                ? <ArchiveHead count={shelf.length} open={!!archive} onToggle={() => setArchive(archive ? null : 'end')} onChanged={() => void chats.reloadChats()} />
                 : <h3 className="chat-group__label">{g.label}</h3>}
               <div role={g.items.length ? 'list' : undefined}>
                 {g.items.map((c) => {
@@ -351,8 +402,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
                           onSelectChat(c.id)
                         }}
                       >
+                        <span className={cx('chat-item__title', c.unseen && 'is-new')}>{c.title || tr('shell.word.newChat')}</span>
                         {c.unseen && <UnseenDot />}
-                        <span className="chat-item__title">{c.title || tr('shell.word.newChat')}</span>
                       </a>
                       <ChatMenu
                         open={menuFor === c.id}
@@ -420,14 +471,6 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
               {tr('shell.sidebar.more')}
             </button>
           )}
-          {chats.chatsLoaded && <BookmarksNav />}
-          {chats.chatsLoaded && (
-            <button type="button" className="nav-item deleted-chats" onClick={() => setTrashOpen(true)}>
-              <ArchiveRestore width={16} height={16} strokeWidth={1.75} aria-hidden />
-              <span>{tr('chatTools.deleted.open')}</span>
-            </button>
-          )}
-          {chats.chatsLoaded && <ChatImportNav />}
         </div>
       )}
 
@@ -469,7 +512,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
           try {
             await chats.remove(deleting)
             if (deletingChat?.temporary) toast(tr('chatTools.temporary.deleted'))
-            else toast(tr('shell.sidebar.deleted'), 'neutral', { label: tr('shell.sidebar.showDeleted'), onClick: () => setTrashOpen(true) })
+            else toast(tr('shell.sidebar.deleted'), 'neutral', { label: tr('common.action.undo'), onClick: () => void bringBack(deleting) })
             focusChat(next)
           } catch (err) {
             focusChat(deleting)

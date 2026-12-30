@@ -3,12 +3,13 @@ import { openMore, type MorePage } from '../state/more'
 import { openTalk } from '../state/talk'
 import { t } from '../i18n'
 import type { Cmd } from './Controls'
+import type { Mode } from './Sidebar'
 import { Keys } from './ShortcutKeys'
 
 const ICON = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
 
 /** Commands of the palette for speaking, the tour, the self-check, the overview and packages. */
-export function moreCommands({ onMode }: { onMode: (mode: 'chat' | 'bild') => void }, usage: boolean): Cmd[] {
+export function moreCommands({ onMode }: { onMode: (mode: Mode) => void }, usage: boolean): Cmd[] {
   const page = (id: MorePage, icon: Cmd['icon'], label: string, text: string): Cmd => ({
     id: `mehr-${id}`, group: 'aktionen', icon, label, text, run: () => openMore(id),
   })

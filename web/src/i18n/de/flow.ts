@@ -56,12 +56,14 @@ export const flow: Shape<typeof en> = {
     chatTitle: 'Dazu einen eigenen Chat starten',
   },
   topic: {
-    menu: 'Dazu einen eigenen Chat starten',
-    menuHint: 'Ein neuer Chat mit dieser Antwort als Zitat. Dieser hier bleibt, wie er ist',
+    menu: 'Nur mit dieser Antwort',
+    menuHint: 'Sie steht im neuen Chat als Zitat',
     started: 'Neuer Chat mit der Stelle als Zitat. Schreib deine Frage darunter.',
   },
   condense: {
-    menu: 'Diesen Chat zusammenfassen',
+    group: 'Zusammenfassen',
+    groupHint: 'macht Platz in einem langen Chat',
+    menu: 'In diesem Chat zusammenfassen',
     menuHint: 'Das Modell liest ab dann eine Kurzfassung. Du behältst jede Nachricht',
     upTo: 'Bis hier zusammenfassen',
     from: 'Ab hier zusammenfassen',
@@ -85,7 +87,7 @@ export const flow: Shape<typeof en> = {
     longAuto: 'Dieser Chat ist lang ({used} von {limit}). Studio fasst den älteren Teil zusammen, bevor er voll ist.',
     fullAuto: 'Dieser Chat ist voll. Studio fasst mit deiner nächsten Nachricht den älteren Teil zusammen.',
     settings: 'Lange Chats von selbst zusammenfassen',
-    settingsHint: 'Bevor ein Chat voll ist, schreibt das Chatmodell eine Kurzfassung des älteren Teils und macht damit weiter. Du siehst weiter jede Nachricht und kannst es rückgängig machen.',
+    settingsHint: 'Bevor ein Chat voll ist, macht Studio mit einer Kurzfassung weiter. Du siehst weiter jede Nachricht.',
   },
   fill: {
     title: 'Was diesen Chat füllt',
@@ -96,8 +98,8 @@ export const flow: Shape<typeof en> = {
     condense: 'Diesen Chat zusammenfassen',
     part: {
       instruction: 'Grundanweisung',
-      persona: 'Persona',
-      manner: 'Antwortart',
+      persona: 'Rolle',
+      manner: 'Antwortstil',
       project: 'Projekt',
       notes: 'Notizen über dich',
       summary: 'Zusammenfassung des früheren Chats',

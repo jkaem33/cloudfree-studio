@@ -142,8 +142,10 @@ export const share = {
   },
   /** Chats from ChatGPT, Claude and files. */
   import: {
-    title: 'Take over chats from another app',
-    entry: 'Take over chats',
+    title: 'Bring chats from another app',
+    entry: 'Bring in chats',
+    entryHint: 'from ChatGPT or Claude',
+    fromApps: 'Bring your chats from ChatGPT or Claude',
     words: 'import chats ChatGPT Claude export move bring other app take over',
     label: 'Chats from other apps',
     hint: 'Continue your chats from ChatGPT or Claude here. The file is read on this computer and sent nowhere.',
@@ -178,7 +180,7 @@ export const share = {
       deleted: 'Deleted here before',
     },
     more: { one: 'Show {count} more', other: 'Show {count} more' },
-    foreign: 'Pictures and files stay in the other app, their names are noted. Text you take over counts as text from outside: it never starts anything, such as an image, without your click.',
+    foreign: 'Pictures and files stay in the other app, their names are noted. Text you bring in counts as text from outside: it never starts anything, such as an image, without your click.',
     skipped: { one: '{count} chat cannot be taken over', other: '{count} chats cannot be taken over' },
     reasons: {
       empty: '{count} without any text',
@@ -190,7 +192,7 @@ export const share = {
     },
     forExample: 'for example {titles}',
     others: { one: '{count} other file in the archive is not a chat ({names}).', other: '{count} other files in the archive are not chats (for example {names}).' },
-    take: { zero: 'Take over', one: 'Take over {count} chat', other: 'Take over {count} chats' },
+    take: { zero: 'Bring in', one: 'Bring in {count} chat', other: 'Bring in {count} chats' },
     allHere: 'All chats of this file are already here.',
     done: {
       imported: { zero: 'No chat was taken over.', one: '{count} chat was taken over.', other: '{count} chats were taken over.' },

@@ -78,7 +78,7 @@ texts({
     "prompt.condense.said": {"en": "User:\n{q}", "de": "Nutzer:\n{q}"},
     "prompt.condense.answered": {"en": "Assistant:\n{a}", "de": "Assistent:\n{a}"},
     "condense.nothing": {
-        "en": "There is nothing to condense here yet. It takes a question and its answer.",
+        "en": "There is nothing to summarize here yet. It takes a question and its answer.",
         "de": "Hier gibt es noch nichts zusammenzufassen. Dazu braucht es eine Frage und ihre Antwort.",
     },
     "condense.gone": {
@@ -94,7 +94,7 @@ texts({
         "de": "Die Zusammenfassung wäre länger als dieser Teil des Chats. Es wurde nichts geändert.",
     },
     "condense.auto_failed": {
-        "en": "The older part of the chat could not be condensed: {error}",
+        "en": "The older part of the chat could not be summarized: {error}",
         "de": "Der ältere Teil des Chats ließ sich nicht zusammenfassen: {error}",
     },
 })

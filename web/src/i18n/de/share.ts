@@ -140,6 +140,8 @@ export const share: Shape<typeof en> = {
   import: {
     title: 'Chats aus einer anderen App übernehmen',
     entry: 'Chats übernehmen',
+    entryHint: 'aus ChatGPT oder Claude',
+    fromApps: 'Chats aus ChatGPT oder Claude übernehmen',
     words: 'Import importieren ChatGPT Claude Export umziehen mitnehmen andere App übernehmen',
     label: 'Chats aus anderen Apps',
     hint: 'Führ deine Chats aus ChatGPT oder Claude hier weiter. Die Datei wird auf diesem Computer gelesen und nirgendwohin gesendet.',

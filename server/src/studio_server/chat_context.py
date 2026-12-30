@@ -218,7 +218,7 @@ i18n.register({
         "de": "Die gespeicherten Einträge lassen sich gerade nicht lesen, deshalb wurde nichts geändert. Prüfe das "
               "Laufwerk und die Zugriffsrechte.",
     },
-    "context.persona_needs_name": {"en": "The persona needs a name.", "de": "Die Persona braucht einen Namen."},
+    "context.persona_needs_name": {"en": "The persona needs a name.", "de": "Die Rolle braucht einen Namen."},
     "context.persona_name_too_long": {
         "en": "The name may be at most {max} characters long.",
         "de": "Der Name darf höchstens {max} Zeichen lang sein.",
@@ -228,10 +228,10 @@ i18n.register({
         "de": "Die Anweisung darf höchstens {max} Zeichen lang sein.",
     },
     "context.unknown_profile": {"en": "Unknown answer style.", "de": "Unbekannter Antwortstil."},
-    "context.too_many_personas": {"en": "At most {max} personas.", "de": "Höchstens {max} Personas."},
+    "context.too_many_personas": {"en": "At most {max} personas.", "de": "Höchstens {max} Rollen."},
     "context.persona_exists": {
         "en": "A persona with this name already exists.",
-        "de": "Eine Persona mit diesem Namen gibt es schon.",
+        "de": "Eine Rolle mit diesem Namen gibt es schon.",
     },
     "context.note_empty": {"en": "The note is empty.", "de": "Die Notiz ist leer."},
     "context.note_too_long": {

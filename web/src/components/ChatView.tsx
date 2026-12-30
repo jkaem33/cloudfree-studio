@@ -7,20 +7,22 @@ import { AnswerEditor } from './AnswerEditor'
 import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
 import { Prompts, savedPrompts } from './Prompts'
-import { AutoRead, Speech } from './Speech'
+import { AutoRead, Speech, useLocalVoice } from './Speech'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  AtSign,
   Brain,
   Check,
   ChevronRight,
-  Copy, GitFork, BookOpen,
+  Copy, BookOpen,
   Download,
   Ellipsis,
   FileCode,
-  FilePenLine,
   FileText,
+  FoldVertical,
+  Gauge,
   History,
   Hourglass,
   ImagePlus,
@@ -44,6 +46,7 @@ import {
   StepForward,
   StickyNote,
   UserRound,
+  Volume2,
   WandSparkles,
   X,
 } from 'lucide-react'
@@ -62,12 +65,14 @@ import { ChipMenu, NOTHING, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton
 import { ImportedFrom } from './ImportedFrom'
 import { Markdown } from './Markdown'
 import { SkillFromChat } from './SkillFromChat'
+import { StartPage } from './StartPage'
 import { ComposerDocs, DOC_ACCEPT, MessageDocs, useDocumentDrafts } from './ChatDocuments'
 import { DocumentPanel, type MadeFormat, type PanelView } from './DocumentPanel'
 import { ChatImageViewer, ComposerImages, IMAGE_ACCEPT, MessageImages, isImageFile, useImageDrafts } from './ChatImages'
 import { DictateChip } from './Dictation'
 import { TalkPanel } from './Talk'
 import { TalkChip, TalkIcon } from './VoiceChips'
+import { openModelsPage } from '../state/models'
 import { useTalk } from '../state/talk'
 import { sendsDictation } from '../lib/voicePrefs'
 import { FilePicker } from './FileField'
@@ -97,19 +102,11 @@ import { useFolded } from '../lib/chatView'
 import { promptLang } from '../lib/promptTools'
 import { t as translate, useT, type MessageKey } from '../i18n'
 import { ChatMeter } from './ChatMeter'
+import { ChatTitle } from './ChatTitle'
 import { meterFromMessages } from '../lib/meter'
 
 /** Stable empty list, so effects that depend on the messages do not re-run every render. */
 const NO_MESSAGES: UiMessage[] = []
-
-/** Example prompts on the empty chat, in the UI language (keys: label, text). */
-const SUGGESTIONS: { label: MessageKey; text: MessageKey }[] = [
-  { label: 'chat.suggestion.portraitLabel', text: 'chat.suggestion.portraitText' },
-  { label: 'chat.suggestion.shortenLabel', text: 'chat.suggestion.shortenText' },
-  { label: 'chat.suggestion.tableLabel', text: 'chat.suggestion.tableText' },
-  { label: 'chat.suggestion.diffusionLabel', text: 'chat.suggestion.diffusionText' },
-  { label: 'chat.suggestion.landlordLabel', text: 'chat.suggestion.landlordText' },
-]
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -142,6 +139,8 @@ interface Props {
   showMenuButton: boolean
   /** "Use in Image mode": put the helper's prompt into the image composer and switch. */
   onUsePrompt: (prompt: string) => void
+  /** To the image mode, as the switch in the sidebar does. */
+  onImageMode?: () => void
   /** Shell's new chat: pushes /chat (keeps the old chat in history) and focuses the composer. */
   onNewChat: () => void
   composerFocus: number
@@ -155,7 +154,7 @@ interface Props {
 /** The server takes at most this many characters per message (app.py, MessageIn). */
 const MESSAGE_MAX = 100_000
 
-export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onNewChat, composerFocus, incoming }: Props) {
+export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onImageMode, onNewChat, composerFocus, incoming }: Props) {
   const { connection, runPromptHelper, helper, chatHelper, status } = useStudio()
   const modelName = chatModelName(status)
   const toast = useToast()
@@ -205,6 +204,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   /** Images for Qwen to look at (only when Qwen3.6 has its image encoder). */
   const images = useImageDrafts(here)
   const vision = !!status?.llm.vision
+  const noModel = status?.features?.chat?.reason === 'model_missing'
   const [shownImage, setShownImage] = useState<ChatImage | null>(null)
   /** "Knowledge": passages from your shared folders go with the question. */
   const [foldersForSearch, setFoldersForSearch] = useFolderChoice(activeId, active?.messages ?? NO_MESSAGES)
@@ -212,7 +212,12 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const [knowledgeOn, setKnowledgeOn] = useKnowledgeToggle()
   const knowledge = status?.leerlauf?.wissen
   // Enterprise reads no folder outside its volume (the server refuses it): no switch for it either
+  /** Reading own folders needs one small model that is not there yet. */
+  const researchMissing = !knowledge?.available && status?.features?.knowledge?.reason === 'model_missing' && status?.protection?.mode !== 'enterprise'
   const knowledgeOffered = !!knowledge?.available && knowledge.folders > 0 && status?.protection?.mode !== 'enterprise'
+  /** New answers are read aloud by the voice of the computer. */
+  const voice = useLocalVoice()
+  const [readAloud, setReadAloud] = useState(false)
   /** "Earlier chats": search them for the next questions, also when a question does not ask about them. */
   const [withChats, setWithChats] = useState(false)
   const [skills, setSkills] = useState<Skill[]>([])
@@ -220,6 +225,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const [chosen, setChosen] = useState<Record<string, Skill | null>>({})
   const skill = chosen[here] ?? null
   const chooseSkill = useCallback((chat: string, next: Skill | null) => setChosen((all) => ({ ...all, [chat]: next })), [])
+  /** "How full is this chat?" in the menu: opens the meter. */
+  const [meterAsked, setMeterAsked] = useState(0)
   /** The answer open as a document. */
   const [answerEdit, setAnswerEdit] = useState<{ chatId: string; id: string; content: string } | null>(null)
   /** The chat a skill is being made from. */
@@ -919,7 +926,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const openMade = (format: MadeFormat, messageId: string | null = null) => {
     if (activeId) setPanel({ type: 'made', chatId: activeId, messageId, name: messageId ? t('chat.docs.answerFile', { title }) : title, format, ...opening() })
   }
-  const headerItems: MenuEntry[] = [
+  const answered = !!activeId && messages.some((m) => m.role === 'assistant' && !m.pending)
+  const allHeaderItems: MenuEntry[] = [
     temporaryHere ? {
       key: 'keep',
       label: t('chatTools.temporary.keep'),
@@ -945,22 +953,26 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         }
       },
     },
-    ...surface.menu,
-    { ...flow.condenseMenu, separated: true },
+    surface.menu.find,
     {
-      key: 'sum',
-      label: t('chat.menu.summarize'),
-      icon: <ScrollText width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      disabled:
-        !activeId || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend || !!meta?.continued_in,
-      onSelect: () => void summarize(),
-    },
-    {
-      key: 'skill',
-      label: t('share.skills.fromChat'),
-      icon: <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      disabled: !activeId || !!active?.deleted || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend,
-      onSelect: () => setSkillFrom(activeId),
+      key: 'shorten',
+      separated: true,
+      label: t('flow.condense.group'),
+      hint: t('flow.condense.groupHint'),
+      icon: <FoldVertical width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: !answered || !canResend,
+      onSelect: NOTHING,
+      items: [
+        flow.condenseMenu,
+        {
+          key: 'sum',
+          label: t('chat.menu.summarize'),
+          hint: t('chat.menu.summarizeHint'),
+          icon: <ScrollText width={15} height={15} strokeWidth={1.75} aria-hidden />,
+          disabled: !answered || !canResend || !!meta?.continued_in,
+          onSelect: () => void summarize(),
+        },
+      ],
     },
     {
       key: 'export',
@@ -969,13 +981,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       disabled: messages.length === 0,
       onSelect: NOTHING,
       items: [
-    {
-      key: 'md',
-      label: t('chat.menu.markdown'),
-      icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      disabled: messages.length === 0,
-      onSelect: () => downloadText(markdownFileName(title), exportMarkdown()),
-    },
     ...(['docx', 'xlsx', 'pptx'] as const).map(format => ({
       key: format,
       label: { docx: 'Word (.docx)', xlsx: 'Excel (.xlsx)', pptx: 'PowerPoint (.pptx)' }[format],
@@ -983,13 +988,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       disabled: messages.length === 0 || !activeId,
       onSelect: () => openMade(format),
     })),
-    {
-      key: 'html',
-      label: t('chat.menu.html'),
-      icon: <FileCode width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      disabled: messages.length === 0 || !activeId,
-      onSelect: () => openMade('html'),
-    },
     ...(mayCopy ? [{
       key: 'copy',
       label: t('chat.menu.copy'),
@@ -1008,15 +1006,48 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       // in the Mac app: PrintBridge.swift
       onSelect: () => window.print(),
     }] : []),
-      ],
+    {
+      key: 'md',
+      label: t('chat.menu.markdown'),
+      icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: messages.length === 0,
+      onSelect: () => downloadText(markdownFileName(title), exportMarkdown()),
     },
     {
-      key: 'settings',
-      label: t('chat.menu.settings'),
-      icon: <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      onSelect: () => openSettings('personas'),
+      key: 'html',
+      label: t('chat.menu.html'),
+      icon: <FileCode width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: messages.length === 0 || !activeId,
+      onSelect: () => openMade('html'),
     },
+      ],
+    },
+    { ...surface.menu.view, items: [
+      ...surface.menu.view.items!,
+      ...(meta?.context ? [{ key: 'meter', separated: true, label: t('chat.meter.open'), hint: t('chat.meter.openHint'), icon: <Gauge width={15} height={15} strokeWidth={1.75} aria-hidden />, onSelect: () => setMeterAsked((n) => n + 1) }] : []),
+    ] },
+    ...(answered && !active?.deleted && canResend
+      ? [{
+          key: 'mine',
+          separated: true,
+          label: t('chat.menu.mine'),
+          icon: <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />,
+          onSelect: NOTHING,
+          items: [
+            { key: 'skill', label: t('share.skills.fromChat'), icon: <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />, onSelect: () => setSkillFrom(activeId) },
+            { key: 'settings', label: t('chat.menu.manage'), icon: <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />, onSelect: () => openSettings('personas') },
+          ],
+        }]
+      : [{ key: 'settings', separated: true, label: t('chat.menu.settings'), icon: <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />, onSelect: () => openSettings('personas') }]),
+    ...surface.menu.archive,
   ]
+  // before the first message most of it has nothing to work on yet
+  const headerItems: MenuEntry[] = empty
+    ? [
+        ...(compact && !activeId ? [{ key: 'temporary', label: t('chatTools.temporary.label'), hint: t('chatTools.temporary.hint'), checked: chats.temporary, onSelect: switchTemporary }] : []),
+        ...allHeaderItems.filter((e) => !e.disabled),
+      ]
+    : allHeaderItems
 
   const thinks = chats.thinkingLevel !== 'off'
   const [, thinkingName, , thinkingChip] = THINKING.find(([level]) => level === chats.thinkingLevel)!
@@ -1035,8 +1066,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     checked: chats.profile === p,
     onSelect: () => chats.setProfile(p),
   }))
-  const styleName = [profileLabel(chats.profile), surface.manner.name].filter(Boolean).join(' · ')
-
   const personaItems: MenuEntry[] = [
     {
       key: 'std',
@@ -1060,19 +1089,34 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       onSelect: () => openSettings('personas'),
     },
   ]
+  const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
+  /** What differs from the standard: the chip says it in words. */
+  const styled = [surface.manner.name, chats.profile === 'normal' ? null : profileLabel(chats.profile), persona?.name].filter(Boolean).join(' · ')
+  const mannerItems = surface.manner.items.filter((m) => m.key !== 'manner-edit' && !m.heading)
+  const styleItems: MenuEntry[] = [
+    ...mannerItems,
+    { key: 'free', separated: true, label: t('chat.style.free'), hint: profileLabel(chats.profile), icon: <SlidersHorizontal {...icon} />, onSelect: NOTHING, items: profileItems },
+    { key: 'persona', label: t('chat.style.persona'), hint: persona?.name ?? t('chat.style.noPersona'), icon: <UserRound {...icon} />, onSelect: NOTHING, items: personaItems },
+    ...(voice ? [{ key: 'aloud', label: t(readAloud ? 'chat.style.readOff' : 'chat.style.readOn'), icon: <Volume2 {...icon} />, onSelect: () => setReadAloud(!readAloud) }] : []),
+    ...surface.manner.items.filter((m) => m.key === 'manner-edit'),
+  ]
 
   const attachLabel = vision ? t('chat.composer.attachVision') : t('chat.composer.attach')
-  const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
   const togglePrompts = () => setPromptsOpen((shown) => !shown)
   const plusItems: MenuEntry[] = [
     { key: 'attach', label: attachLabel, hint: vision ? t('chatMore.plus.attachHintVision') : t('chatMore.plus.attachHint'), icon: <Paperclip {...icon} />, onSelect: () => filePicker.current?.click() },
-    ...refs.plus,
+    ...refs.plus.filter((e) => e.key === 'research'),
+    { key: 'own', label: t('chatMore.plus.own'), hint: t('chatMore.plus.ownHint'), icon: <AtSign {...icon} />, onSelect: NOTHING, items: [
+      ...refs.plus.filter((e) => e.key !== 'research'),
+      { key: 'past', label: withChats ? t('chatTools.past.turnOff') : t('chatTools.past.turnOn'), hint: t('chatTools.past.hint'), icon: <History {...icon} />, onSelect: () => setWithChats(!withChats) },
+    ] },
     ...flow.plus,
-    { key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, disabled: chatFull, onSelect: startTalk },
-    { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, onSelect: togglePrompts },
-    { key: 'past', label: withChats ? t('chatTools.past.turnOff') : t('chatTools.past.turnOn'), hint: t('chatTools.past.hint'), icon: <History {...icon} />, onSelect: () => setWithChats(!withChats) },
-    { key: 'skills', label: t('chatTools.skills.manage'), hint: t('chatTools.skills.manageHint'), icon: <SkillIcon {...icon} />, onSelect: () => openSettings('skills') },
-    { key: 'helper', label: t('chat.composer.helper'), hint: t('chatMore.plus.helperHint'), icon: <Sparkles {...icon} />, disabled: helper.running, onSelect: helperFromComposer },
+    ...(compact ? [{ key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, disabled: chatFull, onSelect: startTalk }] : []),
+    { key: 'ready', label: t('chatMore.plus.ready'), hint: t('chatMore.plus.readyHint'), icon: <BookOpen {...icon} />, onSelect: NOTHING, items: [
+      { key: 'prompts', label: t('chatMore.plus.prompts'), hint: t('chatMore.plus.promptsHint'), icon: <BookOpen {...icon} />, onSelect: togglePrompts },
+      { key: 'skills', label: t('chatTools.skills.manage'), hint: t('chatTools.skills.manageHint'), icon: <SkillIcon {...icon} />, onSelect: () => openSettings('skills') },
+      { key: 'helper', label: t('chat.composer.helper'), hint: t('chatMore.plus.helperHint'), icon: <Sparkles {...icon} />, disabled: helper.running, onSelect: helperFromComposer },
+    ] },
   ]
   const slash = useSlashMenu({
     text,
@@ -1133,29 +1177,30 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
-        <h1 className="pane-head__title" title={title}>
-          {title}
-        </h1>
+        <ChatTitle key={activeId ?? 'new'} title={title} onRename={activeId && !active?.deleted ? (next) => chats.rename(activeId, next) : null} quiet={compact && empty} />
         <ProjektTag projekt={chatProjekt} />
         {/* on a phone the header has no room for it; the long-chat note above the composer still warns */}
-        {!compact && <ChatMeter ctx={meta?.context} meter={chatMeter} chat={activeId && messages.length ? activeId : null} onCondense={flow.condense} />}
-        {!activeId && (
-          <IconButton
-            label={t('chatTools.temporary.label')}
+        <ChatMeter key={`meter-${activeId}`} ctx={meta?.context} meter={chatMeter} chat={activeId && messages.length ? activeId : null} onCondense={flow.condense}
+          asked={meterAsked} quiet={compact || surface.view !== 'details'} never={compact} />
+        {!activeId && !compact && (
+          <button
+            type="button"
+            className={cx('chip temporary-switch', chats.temporary && 'is-on')}
             title={chats.temporary ? t('chatTools.temporary.on') : t('chatTools.temporary.off')}
-            className={cx('temporary-switch', chats.temporary && 'is-on')}
+            aria-label={t('chatTools.temporary.label')}
             aria-pressed={chats.temporary}
             onClick={switchTemporary}
           >
-            <MessageCircleDashed width={18} height={18} strokeWidth={1.75} aria-hidden />
-          </IconButton>
+            <MessageCircleDashed width={15} height={15} strokeWidth={1.75} aria-hidden />
+            <span className="chip-label">{t('chatTools.temporary.group')}</span>
+          </button>
         )}
         {surface.headerButton}
         <MenuButton label={t('chat.view.actions')} className="icon-btn" items={headerItems}>
           <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
         </MenuButton>
         <ModelPill stream={stream} compact={compact || !!panel || surface.narrow} />
-        {compact && (
+        {compact && !(empty && !activeId) && (
           <IconButton label={named('chat.view.newChatShortcut', 'app.newChat')} onClick={onNewChat}>
             <SquarePen width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
@@ -1178,6 +1223,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <div className="conv-empty">
               <h2 className="conv-empty__title">{chats.temporary ? t('chatTools.temporary.label') : t('chat.view.emptyTitle')}</h2>
               <p className="conv-empty__text">{chats.temporary ? t('chatTools.temporary.emptyText') : t('chat.view.emptyText')}</p>
+              {chats.temporary && !activeId && <button type="button" className="link-btn conv-empty__normal" onClick={switchTemporary}>{t('chatTools.temporary.leave')}</button>}
+              {noModel && (
+                <div className="conv-empty__model">
+                  <p>{t('chat.start.noModel')}</p>
+                  <button type="button" className="btn btn--primary" onClick={() => openModelsPage('chat')}>{t('chat.start.getModel')}</button>
+                </div>
+              )}
             </div>
           )}
           {continuedFrom && meta?.summary && (
@@ -1200,10 +1252,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     last={m.key === lastAssistantKey}
                     minHeight={tail?.key === m.key ? tail.px : undefined}
                     onUsePrompt={onUsePrompt}
-                    onEdit={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => setAnswerEdit({ chatId: activeId, id: m.id!, content: m.content }) : undefined}
                     onOpenFile={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => openMade(askedFormat(messages[i - 1]?.content), m.id) : undefined}
-                    onBranch={activeId && m.id && !m.pending ? () => void branchFrom(m.id!) : undefined}
-                    branching={branching}
                     onRegenerate={isLastMsg && !m.pending ? () => regenerate() : undefined}
                     onContinue={isLastMsg && !m.pending && m.stats?.finish_reason === 'length' && !chatFull ? continueAnswer : undefined}
                     canRegenerate={canResend}
@@ -1211,7 +1260,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     onOpenPage={openPage}
                     sources={answerSources.get(m.key)}
                     onOpenSource={setShownPassage}
-                    around={surface.answer(m, isLastMsg, flow.more(m, i <= 1, isLastMsg))}
+                    around={surface.answer(m, isLastMsg, {
+                      edit: activeId && m.id && !m.pending && m.content && !active?.deleted ? () => setAnswerEdit({ chatId: activeId, id: m.id!, content: m.content }) : undefined,
+                      branch: activeId && m.id && !m.pending && !branching ? () => void branchFrom(m.id!) : undefined,
+                      flow: flow.more(m, i <= 1, isLastMsg),
+                    })}
                     again={flow.again}
                     choice={isLastMsg && !m.pending && canResend && !chatFull
                       ? { onAnswer: answerChoice, onOther: () => inputRef.current?.focus() }
@@ -1472,17 +1525,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               {helper.running && helper.target === 'chat' ? <Spinner size={14} /> : <Plus width={16} height={16} strokeWidth={1.75} aria-hidden />}
             </MenuButton>
             <FilePicker picker={filePicker} accept={vision ? `${DOC_ACCEPT},${IMAGE_ACCEPT}` : DOC_ACCEPT} multiple onFiles={attachFiles} />
-            {visible && <AutoRead message={messages.at(-1)} live={streamingHere && !talking} />}
-            <DictateChip inputRef={inputRef} onInsert={late.write} onDone={afterDictation} keys="chat.dictate" disabled={chatFull} label={t('chat.composer.dictate')} />
-            <TalkChip onTalk={startTalk} disabled={offline || chatFull} />
-            {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
-            <ConnectionsChip chatId={activeId} disabled={offline} />
-            {withChats && (
-              <button type="button" className="chip is-on" aria-pressed onClick={() => { setWithChats(false); inputRef.current?.focus() }} title={t('chatTools.past.turnOff')}>
-                <History width={15} height={15} strokeWidth={1.75} aria-hidden />
-                <span className="chip-label">{t('chatTools.past.chip')}</span>
-              </button>
-            )}
+            <AutoRead message={messages.at(-1)} live={streamingHere && !talking} on={visible && readAloud} />
             <ChipMenu
               icon={<Brain width={15} height={15} strokeWidth={1.75} aria-hidden />}
               text={t(thinkingChip)}
@@ -1494,20 +1537,23 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             />
             <ChipMenu
               icon={<SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />}
-              text={styleName}
-              label={t('chat.composer.style', { style: styleName })}
-              items={[{ key: 'style-title', label: t('chat.personas.style'), heading: true, onSelect: () => {} }, ...profileItems, ...surface.manner.items]}
-              on={!!surface.manner.name}
+              text={styled || t('chat.style.name')}
+              label={styled ? t('chat.composer.style', { style: styled }) : t('chat.style.title')}
+              items={styleItems}
+              on={!!styled}
               className="chip--fold"
             />
-            <ChipMenu
-              icon={<UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />}
-              text={persona?.name ?? t('chat.persona.standard')}
-              label={t('chat.composer.persona', { name: persona?.name ?? t('chat.persona.standard') })}
-              items={personaItems}
-              on={!!persona}
-              className="chip--fold"
-            />
+            {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
+            <ConnectionsChip chatId={activeId} disabled={offline} />
+            {withChats && (
+              <button type="button" className="chip is-on" aria-pressed onClick={() => { setWithChats(false); inputRef.current?.focus() }} title={t('chatTools.past.turnOff')}>
+                <History width={15} height={15} strokeWidth={1.75} aria-hidden />
+                <span className="chip-label">{t('chatTools.past.chip')}</span>
+              </button>
+            )}
+            <span className="composer__gap" />
+            <DictateChip inputRef={inputRef} onInsert={late.write} onDone={afterDictation} keys="chat.dictate" disabled={chatFull} label={t('chat.composer.dictate')} />
+            <TalkChip onTalk={startTalk} disabled={offline || chatFull} />
             {(streamingHere || remoteHere) && (
               <button
                 type="button"
@@ -1537,23 +1583,20 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             )}
           </div>
         </form>
-        {empty && (
-          <div className="suggest-row" role="group" aria-label={t('chat.composer.suggestions')}>
-            {SUGGESTIONS.map((s) => (
-              <button
-                key={s.label}
-                type="button"
-                className="suggest"
-                title={t(s.text)}
-                onClick={() => {
-                  setText(t(s.text))
-                  inputRef.current?.focus()
-                }}
-              >
-                {t(s.label)}
-              </button>
-            ))}
-          </div>
+        {empty && !chats.temporary && (
+          <StartPage
+            active={visible}
+            chats={chatProjekt ? chats.chats.filter((c) => c.projekt_id === chatProjekt.id) : chats.chats}
+            text={text}
+            vision={vision}
+            onText={(example) => { setText(example); inputRef.current?.focus() }}
+            onImage={() => (text.trim() ? onUsePrompt(text.trim()) : onImageMode?.())}
+            onAttach={() => filePicker.current?.click()}
+            onTalk={startTalk}
+            onResearch={refs.startResearch ?? (researchMissing ? () => openModelsPage('knowledge') : null)}
+            researchMissing={researchMissing}
+            onChat={chats.selectChat}
+          />
         )}
       </div>
       <ConfirmDialog
@@ -1890,10 +1933,7 @@ function AssistantMessage({
   last,
   minHeight,
   onUsePrompt,
-  onEdit,
   onOpenFile,
-  onBranch,
-  branching,
   onRegenerate,
   onContinue,
   canRegenerate = true,
@@ -1916,13 +1956,9 @@ function AssistantMessage({
   last: boolean
   minHeight?: number
   onUsePrompt: (prompt: string) => void
-  /** Edit the answer as a document. */
-  onEdit?: () => void
   /** Show the answer as a Word or Excel file. */
   onOpenFile?: () => void
   /** Only for the last answer: "Regenerate" (in the foot, and in the "Interrupted" strip). */
-  onBranch?: () => void
-  branching?: boolean
   onRegenerate?: () => void
   /** Only for the last answer when it was cut at the length limit: "Continue". */
   onContinue?: () => void
@@ -2056,12 +2092,14 @@ function AssistantMessage({
   })()
 
   const stats = m.stats
-  const statParts: string[] = []
-  if (stats?.tokens_per_second != null) statParts.push(t('chat.answer.tokensPerSecond', { n: decimal(stats.tokens_per_second) }))
-  if (stats?.seconds != null) statParts.push(t('common.unit.seconds', { n: decimal(stats.seconds) }))
-  if (stats?.tokens != null) statParts.push(t('chat.answer.tokens', { count: stats.tokens }))
   const cut = stats?.finish_reason === 'length'
-  if (cut && !onContinue) statParts.push(t('chat.answer.cut'))
+  /** For people who want to know how fast it was: in the view "All details", and at the end of the menu. */
+  const numbers = [
+    stats?.tokens_per_second != null && t('chat.answer.tokensPerSecond', { n: decimal(stats.tokens_per_second) }),
+    stats?.seconds != null && t('common.unit.seconds', { n: decimal(stats.seconds) }),
+    stats?.tokens != null && t('chat.answer.tokens', { count: stats.tokens }),
+  ].filter(Boolean).join(' · ')
+  const state = [cut && !onContinue && t('chat.answer.cut'), m.stopped && t('chat.answer.stopped'), m.edited_at && t('chat.user.edited')].filter(Boolean).join(' · ')
   const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted || cut || !!m.auftraege?.length)
 
   return (
@@ -2168,18 +2206,8 @@ function AssistantMessage({
         )}
         {done && (
           <div className={cx('msg__foot', wasLive.current && 'is-fresh')}>
-            {(statParts.length > 0 || m.stopped) && (
-              <span className="msg__stats" title={t('chat.answer.statsTitle')}>
-                {statParts.join(' · ')}
-                {m.stopped && (
-                  <span className="msg__stopped">
-                    {statParts.length ? ' · ' : ''}
-                    {t('chat.answer.stopped')}
-                  </span>
-                )}
-              </span>
-            )}
-            {m.edited_at && <span className="msg__stats">{t('chat.user.edited')}</span>}
+            {numbers && <span className="msg__stats msg__numbers" title={t('chat.answer.statsTitle')}>{numbers}</span>}
+            {state && <span className="msg__stats">{state}</span>}
             {m.content && mayCopy && (
               <button
                 type="button"
@@ -2197,18 +2225,6 @@ function AssistantMessage({
                 {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}
               </button>
             )}
-            {onEdit && (
-              <button type="button" className="msg__copy" onClick={onEdit} title={t('chatTools.editor.open')} aria-label={t('chatTools.editor.open')}>
-                <FilePenLine width={15} height={15} strokeWidth={1.75} aria-hidden />
-              </button>
-            )}
-            {onOpenFile && (
-              <button type="button" className="msg__copy" onClick={onOpenFile} title={t('chat.docs.openAnswer')} aria-label={t('chat.docs.openAnswer')}>
-                <FileText width={15} height={15} strokeWidth={1.75} aria-hidden />
-              </button>
-            )}
-            {onBranch && <button type="button" className="msg__copy" onClick={onBranch} disabled={branching}
-              title={t('models.library.branch')} aria-label={t('models.library.branch')}><GitFork size={15} /></button>}
             {m.content && !live && <Speech text={plainChoices(m.content)} />}
             {onRegenerate && !m.interrupted && again.length > 0 && canRegenerate && (
               <MenuButton label={t('flow.model.regenerate')} title={t('chat.answer.regenerateFootTitle')} className="msg__copy" placement="up" items={again}>
@@ -2225,6 +2241,11 @@ function AssistantMessage({
                 title={t('chat.answer.regenerateFootTitle')}
               >
                 <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />
+              </button>
+            )}
+            {onOpenFile && (
+              <button type="button" className="msg__copy" onClick={onOpenFile} title={t('chat.docs.openAnswerTitle')} aria-label={t('chat.docs.openAnswer')}>
+                <FileText width={15} height={15} strokeWidth={1.75} aria-hidden />
               </button>
             )}
             {around?.buttons}

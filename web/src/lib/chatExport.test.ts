@@ -48,7 +48,7 @@ describe('chatToMarkdown in German', () => {
   })
   it('puts persona and summary of a continued chat on top', () => {
     const md = chatToMarkdown('Parser · Fortsetzung', [], { persona: 'Code', summary: '- CSV\n\n- Tests', summary_of: { title: 'Parser' } })
-    expect(md).toContain('_Persona: Code_')
+    expect(md).toContain('_Rolle: Code_')
     expect(md).toContain('> Fortsetzung von „Parser“. Zusammenfassung:\n>\n> - CSV\n>\n> - Tests')
   })
 })

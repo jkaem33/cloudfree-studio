@@ -49,7 +49,7 @@ describe('chat texts', () => {
     expect(meterText()).toBe('Context: 50,000 of 65,536 tokens (76%) Nearly full.')
     expect(text).toContain('49k of 64k')
     expect(text).toContain('The chat is long: 49k of 64k tokens.')
-    expect(text).toContain('Summarize and continue in a new chat')
+    expect(text).toContain('Go on in a new chat')
     expect(text).toContain('Continued in “Continuation”')
     expect(text).toContain('2 sources from your folders')
   })

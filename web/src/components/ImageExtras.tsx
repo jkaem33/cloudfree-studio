@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react'
-import { AtSign, Dices, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Trash2, UserRound, X } from 'lucide-react'
+import { Dices, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Trash2, UserRound, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Figur, StudioImage, TrashItem } from '../api/types'
 import { errorText, useStudio, type DraftVorlage } from '../state/studio'
 import { VORLAGE, chatDate, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
-import { MenuButton, type MenuEntry } from './ChatExtras'
+import type { MenuEntry } from './ChatExtras'
 import { FileField } from './FileField'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
@@ -401,25 +401,6 @@ export function VorlageCard({
   )
 }
 
-/** The photo chip in the composer bar: opens the file picker. */
-export function PhotoChip({ onFile, disabled, on }: { onFile: (f: File) => void; disabled?: boolean; on?: boolean }) {
-  const t = useT()
-  return (
-    <FileField
-      className={cx('chip chip--icon', on && 'is-on')}
-      label={t('image.extras.photo.chip')}
-      name={on ? t('image.extras.photo.another') : t('image.extras.photo.own')}
-      title={t('image.extras.photo.chipTitle')}
-      disabled={disabled}
-      accept={PHOTO_ACCEPT}
-      onFiles={([file]) => onFile(file)}
-    >
-      <ImageUp width={15} height={15} strokeWidth={1.75} aria-hidden />
-      <span className="chip-label">{t('image.extras.photo.chip')}</span>
-    </FileField>
-  )
-}
-
 /* ---------- figures ("@Mia") ---------- */
 
 export function useFiguren(open: boolean) {
@@ -439,11 +420,11 @@ export function useFiguren(open: boolean) {
   return { list, error, reload }
 }
 
-/** "@" chip: insert a figure into the prompt, or open the figure dialog. */
-export function FigurenChip({ onInsert, onEdit }: { onInsert: (name: string) => void; onEdit: () => void }) {
+/** The figures as entries of the composer's + menu, with the way to create or change them. */
+export function useFigureItems(onInsert: (name: string) => void, onEdit: () => void): MenuEntry[] {
   const t = useT()
   const { list } = useFiguren(true)
-  const items: MenuEntry[] = [
+  return [
     ...(list ?? []).map((f) => ({
       key: f.id,
       label: `@${f.name}`,
@@ -459,17 +440,6 @@ export function FigurenChip({ onInsert, onEdit }: { onInsert: (name: string) => 
       onSelect: onEdit,
     },
   ]
-  return (
-    <MenuButton
-      label={t('image.extras.figures.insert')}
-      title={t('image.extras.figures.insertTitle')}
-      className="chip chip--icon"
-      items={items}
-      placement="up"
-    >
-      <AtSign width={15} height={15} strokeWidth={1.75} aria-hidden />
-    </MenuButton>
-  )
 }
 
 type FigurDraft = {

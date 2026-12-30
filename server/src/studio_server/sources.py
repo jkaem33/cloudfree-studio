@@ -42,8 +42,8 @@ i18n.register({
         "de": "„{name}“ liegt nicht mehr im freigegebenen Ordner.",
     },
     "sources.folder_blocked": {
-        "en": "This folder cannot be read right now. Look under Settings › Knowledge from your folders.",
-        "de": "Dieser Ordner lässt sich gerade nicht lesen. Sieh unter Einstellungen › Wissen aus deinen Ordnern nach.",
+        "en": "This folder cannot be read right now. Look under Settings › Knowledge.",
+        "de": "Dieser Ordner lässt sich gerade nicht lesen. Sieh unter Einstellungen › Wissen nach.",
     },
     "sources.only_cloud": {
         "en": "“{name}” is only in iCloud. Open it once in Finder, then it is on this Mac and can be read.",

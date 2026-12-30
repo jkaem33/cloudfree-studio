@@ -7,6 +7,7 @@ import { redactDraft } from '../lib/redact'
 import { openSettingsAt } from '../state/more'
 import { openModelsPage } from '../state/models'
 import { errorText } from '../state/studio'
+import type { ModelPurpose } from '../lib/modelPurpose'
 import { MoreDialog } from './MoreDialog'
 import { ConfirmDialog, ErrorNote, Spinner, copyText, cx, useCopyAllowed } from './ui'
 
@@ -73,6 +74,12 @@ export function checkReport(view: CheckView, version: string): string {
   return redactDraft(lines.join('\n'))
 }
 
+/** The Models page opens where the missing model is. */
+const PURPOSES: Record<string, ModelPurpose> = {
+  dictation: 'voice', image_engine: 'image', chat: 'chat', chat_engine: 'chat', chat_size: 'chat', vision: 'chat', describe: 'chat', knowledge_model: 'knowledge',
+}
+const purposeOf = (finding?: CheckFinding) => PURPOSES[finding?.id ?? '']
+
 const LEVEL_ICON = { problem: TriangleAlert, hint: Info, ok: CircleCheck } as const
 
 export function SelfCheck({ version, onClose }: { version: string; onClose: () => void }) {
@@ -122,10 +129,10 @@ export function SelfCheck({ version, onClose }: { version: string; onClose: () =
     return () => window.clearTimeout(timer)
   }, [running, busy, view, take])
 
-  const repair = async (fix: CheckFix) => {
+  const repair = async (fix: CheckFix, finding?: CheckFinding) => {
     if (fix.open) {
       onClose()
-      if (fix.open === 'models') openModelsPage()
+      if (fix.open === 'models') openModelsPage(purposeOf(finding))
       else openSettingsAt(t(fix.open === 'backup' ? 'backup.title' : 'chat.knowledge.title'))
       return
     }
@@ -235,7 +242,7 @@ export function SelfCheck({ version, onClose }: { version: string; onClose: () =
                           type="button"
                           className={cx('btn btn--sm', i ? 'btn--ghost' : 'btn--secondary')}
                           disabled={!!busy}
-                          onClick={() => (fix.ask ? setAsk(fix) : void repair(fix))}
+                          onClick={() => (fix.ask ? setAsk(fix) : void repair(fix, f))}
                         >
                           {busy === fix.id && <Spinner size={14} />}
                           {fix.label}

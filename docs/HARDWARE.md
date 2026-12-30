@@ -86,7 +86,7 @@ Notes:
 
 ## Memory per model
 
-Studio keeps only one large model loaded at a time, so the largest model decides what a computer needs. The Models page shows for every model how well it fits: "Fits", "Tight fit", "Partly on the graphics card", "Processor only" or "Too large".
+Studio keeps only one large model loaded at a time, so the largest model decides what a computer needs. The Models page says for every model how it runs on this computer: "Runs well here", "Runs, but it is tight", "Runs more slowly here" (partly on the graphics card), "Runs slowly here" (processor only), "Too large for this computer" or "Not for this computer".
 
 **Chat (GGUF, llama.cpp)**
 

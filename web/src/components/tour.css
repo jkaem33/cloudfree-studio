@@ -72,6 +72,23 @@
   top: 72px;
   right: 12px;
 }
+/* on a phone it would lie on the open side menu */
+body:has(.scrim):has(.sidebar-slot:not([inert])) .tour-card--offer {
+  display: none;
+}
+/* a phone has no free corner at the top: at the foot, above the tabs, the message field stays free */
+@media (max-width: 743px) {
+  .tour-card--offer {
+    top: auto;
+    right: 12px;
+    bottom: calc(57px + env(safe-area-inset-bottom, 0px) + 12px);
+    left: 12px;
+    width: auto;
+  }
+  .kb-open .tour-card--offer {
+    display: none;
+  }
+}
 .tour-card--offer footer {
   justify-content: flex-end;
 }

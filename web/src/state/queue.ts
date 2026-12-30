@@ -87,6 +87,11 @@ export function editQueued(id: string, on: boolean) {
   changed()
 }
 
+/** The messages of deleted chats go with them; `exists` answers from a list that was just loaded. */
+export function forgetQueues(exists: (chat: string) => boolean) {
+  for (const chat of new Set([...onPage.keys(), ...Object.keys(stored())])) if (!exists(chat)) write(chat, [])
+}
+
 /** Why nothing goes out in this chat right now, although messages wait. */
 export function heldIn(chat: string | null): Held | null {
   if (!chat) return null

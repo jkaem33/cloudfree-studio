@@ -225,7 +225,7 @@ export function TalkPanel({ message, busy, onSend, onStopAnswer, onClose }: Prop
         {active
           ? <button type="button" className="btn btn--primary btn--lg talk__stop" onClick={onClose}><Square width={14} height={14} fill="currentColor" aria-hidden />{t('appMore.talk.stop')}</button>
           : <>
-              {parts.missing ? parts.missing.models && <button type="button" className="btn btn--primary btn--lg" onClick={openModelsPage}>{t('work.models')}</button> : <button type="button" className="btn btn--primary btn--lg" onClick={() => setRound((n) => n + 1)}>{t('appMore.talk.again2')}</button>}
+              {parts.missing ? parts.missing.models && <button type="button" className="btn btn--primary btn--lg" onClick={() => openModelsPage('voice')}>{t('appMore.talk.getModel')}</button> : <button type="button" className="btn btn--primary btn--lg" onClick={() => setRound((n) => n + 1)}>{t('appMore.talk.again2')}</button>}
               <button type="button" className="btn btn--secondary btn--lg" onClick={onClose}><X width={14} height={14} aria-hidden />{t('appMore.talk.close')}</button>
             </>}
         {active && <button type="button" className="btn btn--secondary btn--lg" disabled={!talking} onClick={() => { interrupt.current?.(); panel.current?.focus() }}>

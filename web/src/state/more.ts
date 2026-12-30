@@ -12,6 +12,9 @@ export function openSettingsAt(title: string) {
   let tries = 20
   const find = () => {
     const heading = [...document.querySelectorAll<HTMLElement>('.set-sec__title')].find((h) => h.textContent?.trim() === title)
+    // a folded group opens for the section that is asked for
+    const fold = heading?.closest('details')
+    if (fold && !fold.open) fold.open = true
     if (heading?.getClientRects().length) {
       heading.tabIndex = -1
       heading.scrollIntoView({ block: 'start' })

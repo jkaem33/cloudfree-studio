@@ -38,7 +38,7 @@ i18n.register({
     "chathtml.exported": {"en": "Exported {date}", "de": "Exportiert am {date}"},
     "chathtml.created": {"en": "Created {date}", "de": "Erstellt am {date}"},
     "chathtml.model": {"en": "Model: {model}", "de": "Modell: {model}"},
-    "chathtml.persona": {"en": "Persona: {persona}", "de": "Persona: {persona}"},
+    "chathtml.persona": {"en": "Persona: {persona}", "de": "Rolle: {persona}"},
     "chathtml.version_line": {
         "en": "Exported from Cloudfree Studio {version}, offline on this computer.",
         "de": "Exportiert aus Cloudfree Studio {version}, offline auf diesem Computer.",

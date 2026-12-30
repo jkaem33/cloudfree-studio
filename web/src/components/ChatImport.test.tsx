@@ -83,7 +83,7 @@ it('reads the file, shows what is in it, and takes over only what is chosen', as
   expect(host.querySelector('.ci-left')!.textContent).toBe('2 chats cannot be taken over2 without any text (for example Blank, Void)')
   expect(host.textContent).toContain('1 other file in the archive is not a chat (user.json).')
 
-  await click('Take over 1 chat')
+  await click('Bring in 1 chat')
   expect(calls.at(-1)).toBe('POST /api/chat-import/j1 {"keys":["3"]}')
   expect(host.querySelector('.ci-done')!.textContent).toContain('1 chat was taken over.')
   await click('Open the newest one')
@@ -98,7 +98,7 @@ it('chooses all and none, and nothing without a chat', async () => {
   expect(boxes().map((b) => b.checked)).toEqual([true, false, true])
   await click('Choose none')
   expect(boxes().some((b) => b.checked)).toBe(false)
-  expect(button('Take over')!.disabled).toBe(true)
+  expect(button('Bring in')!.disabled).toBe(true)
 })
 
 it('says that everything is here already', async () => {

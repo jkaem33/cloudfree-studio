@@ -6,12 +6,13 @@ import { anyUnsaved } from '../lib/unsaved'
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ status: {}, jobs: [] }) }))
 vi.mock('./LayerEditor', () => ({ LayerEditor: ({ onDirty, disabled }: { onDirty?: (dirty: boolean) => void; disabled?: boolean }) =>
   <><button disabled={disabled} onClick={() => onDirty?.(true)}>add layer</button><button onClick={() => onDirty?.(false)}>save layers</button></> }))
-import { Creative } from './Creative'
+import { setDraft } from '../lib/drafts'
+import { RenderModels } from './Creative'
 
 let host: HTMLElement, root: Root, sent: number, media: string
 const button = (text: string) => [...host.querySelectorAll('button')].filter(b => b.textContent?.includes(text)).at(-1)!
 const press = (text: string) => act(async () => { button(text).click(); await new Promise(ok => setTimeout(ok, 30)) })
-const show = (busy = false) => act(async () => root.render(<Creative source="a bridge" busy={busy} expanded
+const show = (busy = false) => act(async () => root.render(<RenderModels shown busy={busy}
   perform={async task => { await task(new AbortController().signal) }} />))
 const save = () => act(async () => {
   const link = host.querySelector<HTMLAnchorElement>('a[download]')!
@@ -21,9 +22,11 @@ const save = () => act(async () => {
 const option = (name: string, kind: string) => ({ name, kind, file: name, license: 'License', sha256: name, label: name })
 async function choose(name: string) {
   await act(async () => { window.dispatchEvent(new CustomEvent('studio:render', { detail: name })); await new Promise(ok => setTimeout(ok, 30)) })
-  await act(async () => { [...host.querySelectorAll('label')].filter(l => l.textContent?.includes('I accept')).at(-1)!.querySelector('input')!.click() })
+  await act(async () => { [...host.querySelectorAll('label')].find(l => l.textContent?.includes('I accept'))!.querySelector('input')!.click() })
 }
 beforeEach(async () => {
+  localStorage.clear()
+  setDraft('work.prompt', 'a bridge')
   sent = 0
   media = 'image/png'
   let n = 0
@@ -48,24 +51,24 @@ afterEach(() => {
 it('asks before a new result replaces unsaved layers, also when the result itself is saved', async () => {
   const question = vi.spyOn(window, 'confirm').mockReturnValue(false)
   await choose('picture')
-  await press('PNG · ')
+  await press('Create picture')
   expect(sent).toBe(1)
   await save()
   await press('add layer')
-  await press('PNG · ')
+  await press('Create picture')
   expect([question.mock.calls.length, sent]).toEqual([1, 1])
   expect(question.mock.calls[0][0]).toContain('layers')
   question.mockReturnValue(true)
-  await press('PNG · ')
+  await press('Create picture')
   expect([question.mock.calls.length, sent]).toEqual([2, 2])
   // The layers went with the old result: the new one asks for itself only
   await save()
-  await press('PNG · ')
+  await press('Create picture')
   expect([question.mock.calls.length, sent]).toEqual([2, 3])
   await save()
   await press('add layer')
   await press('save layers')
-  await press('PNG · ')
+  await press('Create picture')
   expect([question.mock.calls.length, sent]).toEqual([2, 4])
 })
 
@@ -90,13 +93,13 @@ it('says when a clip is ready', async () => {
   await choose('film')
   const said = () => [...host.querySelectorAll('[role=status]')].map(e => e.textContent).join('')
   expect(said()).toBe('')
-  await press('MP4 · ')
+  await press('Create clip')
   expect(said()).not.toBe('')
 })
 
 it('starts no layers on a result while the next one is on its way', async () => {
   await choose('picture')
-  await press('PNG · ')
+  await press('Create picture')
   await show(true)
   expect(button('add layer').disabled).toBe(true)
 })
@@ -108,7 +111,7 @@ it('counts a clip as saved only when the timeline has taken it', async () => {
   try {
     media = 'video/mp4'
     await choose('film')
-    await press('MP4 · ')
+    await press('Create clip')
     await press('Add to timeline')
     expect([offers.length, anyUnsaved()]).toEqual([1, true])
     act(() => offers[0].onAdd!())

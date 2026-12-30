@@ -61,7 +61,7 @@ afterEach(() => {
 })
 
 const editor = () => host.querySelector<HTMLDialogElement>('dialog.layer-editor')!
-const layers = () => editor().querySelector('select[aria-label="Selected layer"]')?.children.length ?? 0
+const layers = () => Array.from(editor().querySelectorAll('label')).find(l => l.textContent!.startsWith('Selected layer'))?.querySelector('select')!.children.length ?? 0
 const button = (text: string) => Array.from(editor().querySelectorAll('button')).find(b => b.textContent === text)!
 const slider = (label: string) => Array.from(editor().querySelectorAll('label')).find(l => l.textContent!.startsWith(label))!.querySelector('input')!
 const alert = () => editor().querySelector('[role=alert]')?.textContent
@@ -140,7 +140,7 @@ it('makes one step of a dragged slider and starts after the picture', async () =
 
 it('undoes after a slider but leaves Undo in text fields to the browser', async () => {
   await set(slider('Brightness'), '110')
-  const text = editor().querySelector('input[aria-label="Layer name"]')!
+  const text = slider('Layer name')
   expect((await key(text, 'z', { metaKey: true })).defaultPrevented).toBe(false)
   expect(slider('Brightness').value).toBe('110')
   expect((await key(slider('Brightness'), 'z', { metaKey: true })).defaultPrevented).toBe(true)
@@ -150,7 +150,7 @@ it('undoes after a slider but leaves Undo in text fields to the browser', async 
 it('takes Backspace away from the browser, except while typing', async () => {
   expect((await key(editor(), 'Backspace')).defaultPrevented).toBe(true)
   expect((await key(document.body, 'Backspace')).defaultPrevented).toBe(true)
-  expect((await key(editor().querySelector('input[aria-label="Layer name"]')!, 'Backspace')).defaultPrevented).toBe(false)
+  expect((await key(slider('Layer name'), 'Backspace')).defaultPrevented).toBe(false)
 })
 
 it('reduces a large photo and names the limits', async () => {

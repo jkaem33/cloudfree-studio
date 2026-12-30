@@ -136,7 +136,7 @@ function Export({ contents, busy, run }: { contents: Contents; busy: boolean; ru
     for (const key of keys) if (on) next.add(key); else next.delete(key)
     return next
   })
-  if (!sections.length) return <p className="us-empty">{tr('appMore.pack.nothing')}</p>
+  if (!sections.length) return <><p className="bk__text">{tr('appMore.pack.openHint')}</p><p className="us-empty">{tr('appMore.pack.nothing')}</p></>
 
   const write = () => run(async () => {
     const res = await request('/api/pack/export', {

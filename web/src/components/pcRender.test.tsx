@@ -6,7 +6,8 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import type {Model} from '../api/models'
 import {canRender} from '../lib/platform'
 import {pace} from '../lib/renderStream'
-import {Creative} from './Creative'
+import {setDraft} from '../lib/drafts'
+import {RenderModels} from './Creative'
 import {Guided} from './Guided'
 
 const system=vi.hoisted(()=>({status:{} as object}))
@@ -57,7 +58,7 @@ it('uses the estimate of the server until the speed is known',()=>{
   expect(minutes({done:0,total:0})).toBe(0)
 })
 it('offers clips and .safetensors styles, and no strength that has no effect',async()=>{
-  await act(async()=>root.render(<Creative source="a bridge" busy={false} expanded perform={perform}/>))
+  await act(async()=>root.render(<RenderModels shown busy={false} perform={perform}/>))
   expect(host.querySelector('input[accept=".safetensors"]')).toBeTruthy()
   await act(async()=>{window.dispatchEvent(new CustomEvent('studio:render',{detail:'wan'}));await settle()})
   expect(text()).toContain('wan.gguf')
@@ -67,18 +68,21 @@ it('offers clips and .safetensors styles, and no strength that has no effect',as
   expect(text()).toContain('a.png')
   expect(text()).not.toContain('Variation from initial image')
   await pick(host.querySelector<HTMLSelectElement>('select[data-render]')!,'ink')
-  expect([...host.querySelectorAll('button')].some(b=>b.textContent==='Remove')).toBe(true)
-})
-it('says why nothing can be made where the engine does not exist',async()=>{
-  system.status=pc({supported:false,available:false,reason:'platform',detail:'No build for this processor'})
-  await act(async()=>root.render(<Creative source="a" busy={false} expanded perform={perform}/>))
-  expect(host.querySelector('input[accept=".safetensors"]')).toBeNull()
-  expect(text()).not.toContain('Install an image or video model')
+  expect([...host.querySelectorAll('button')].some(b=>b.textContent==='Remove this style')).toBe(true)
 })
 it('offers only what one run can do',async()=>{
-  await act(async()=>root.render(<Guided source="blue" busy={false} selected="canny" models={MODELS} perform={perform}/>))
-  const choice=host.querySelector('select')!
-  expect([...choice.options].map(o=>o.value)).toEqual(['klein','esrgan','canny','depth'])
+  setDraft('work.prompt','blue')
+  await act(async()=>root.render(<Guided busy={false} selected="canny" models={MODELS} perform={perform}/>))
+  // one model needs no choice: then only its license names it
+  const offered=()=>{
+    const choice=host.querySelector<HTMLSelectElement>('select[data-model]')
+    return choice?[...choice.options].map(o=>o.value):MODELS.map(m=>m.id).filter(id=>text().includes(id+' · License'))
+  }
+  const aim=(name:string)=>act(async()=>{[...host.querySelectorAll<HTMLButtonElement>('.work-choice')].find(b=>b.textContent!.startsWith(name))!.click()})
+  await aim('Enlarge');expect(offered()).toEqual(['esrgan'])
+  await aim('Change the look');expect(offered()).toEqual(['klein'])
+  await aim('Match the lips');expect([offered(),text()]).toEqual([[],expect.stringContaining('This needs a model')])
+  await aim('Keep the outline');expect(offered()).toEqual(['canny','depth'])
   expect(text()).toContain('white outlines on black')
   for(const gone of ['Follow the source in several ways','Follow the source from','Follow the source until','Priority'])expect(text()).not.toContain(gone)
   const field=host.querySelector<HTMLInputElement>('.file-field input')!

@@ -82,6 +82,17 @@ async function click(name: string) {
   act(() => b.click())
   await settle()
 }
+const line = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role^=menuitem]')].find((b) => b.querySelector('.menu__label')?.textContent === label)
+/** Opens a menu and goes through its lines by their labels. */
+async function choose(menu: string, ...labels: string[]) {
+  await click(menu)
+  for (const label of labels) {
+    const b = line(label)
+    if (!b) throw new Error(`no line ${label}: ${[...document.querySelectorAll('.menu__label')].map((x) => x.textContent)}`)
+    act(() => b.click())
+    await settle()
+  }
+}
 async function send(text: string) {
   type(field(), text)
   await click('Send')
@@ -792,22 +803,23 @@ describe('small things', () => {
   it('a double click branches once', async () => {
     on('POST', /branch/, () => new Promise((done) => setTimeout(() => done(json({ id: 'c2' }, 201)), 20)))
     await open()
-    const b = button('Branch from here')!
+    await click('More for this answer')
+    await click('Go on in a new chat')
+    const b = line('With everything up to here')!
     act(() => b.click())
     act(() => b.click())
     await settle()
     expect(sent(/branch/)).toHaveLength(1)
   })
 
-  it('two windows keep each other\'s prompts, and removing can be undone', async () => {
+  it('two windows keep each other\'s saved texts, and removing can be undone', async () => {
     localStorage.setItem('studio.prompts', JSON.stringify(['One', 'Two']))
     await open()
-    await click('Add')
-    await click('Prompt library')
+    await choose('Add', 'Templates and skills', 'Saved texts')
     const library = host.querySelector<HTMLElement>('#chat-prompts')!
-    expect(library.getAttribute('aria-label')).toBe('Prompt library')
+    expect(library.getAttribute('aria-label')).toBe('Saved texts')
     localStorage.setItem('studio.prompts', JSON.stringify(['Three', 'One', 'Two'])) // another window
-    await click('Remove prompt: One')
+    await click('Remove text: One')
     expect(JSON.parse(localStorage.getItem('studio.prompts')!)).toEqual(['Three', 'Two'])
     expect(library.contains(document.activeElement)).toBe(true)
     await click('Undo')
@@ -985,11 +997,9 @@ describe('how long the model thinks', () => {
     on('PATCH', /c1$/, () => json(chat))
     await open()
     await pick('Short')
-    await click('Persona: Default')
-    await click('Codeturns thinking on')
+    await choose('Choose how answers are written', 'Persona', 'Code')
     expect(text()[0]).toBe('Think: full')
-    await click('Persona: Code')
-    await click('Defaultrestores thinking and style')
+    await choose('Answer style: Code', 'Persona', 'Default')
     expect(text()[0]).toBe('Think: short')
   })
 
@@ -1055,7 +1065,7 @@ describe('an answer as a document', () => {
     HTMLDialogElement.prototype.close = function () { this.open = false }
     chat = CHAT([Q('q1', 'First'), A('a1', 'The quick fox. The slow snail.')])
     await open()
-    await click('Edit as a document')
+    await choose('More for this answer', 'Edit as a document')
   })
 
   it('has only the marked passage changed, and only after it was taken over', async () => {

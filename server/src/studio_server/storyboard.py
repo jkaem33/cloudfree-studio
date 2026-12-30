@@ -96,22 +96,22 @@ i18n.register({
     "prompt.storyboard.story": {"en": "Story:\n{story}", "de": "Geschichte:\n{story}"},
     # Errors (HTTP details, storyboard error)
     "storyboard.no_list": {
-        "en": "The chat model did not write a readable shot list. Try “Plan again”.",
-        "de": "Das Chatmodell hat keine lesbare Shotliste geschrieben. Versuch es mit „Neu planen“.",
+        "en": "The chat model did not write any readable scenes. Try “Plan again”.",
+        "de": "Das Chatmodell hat keine lesbaren Szenen geschrieben. Versuch es mit „Neu planen“.",
     },
     "storyboard.no_shots": {
-        "en": "The chat model did not write any shots with a prompt. Try “Plan again”.",
-        "de": "Das Chatmodell hat keine Shots mit Prompt geschrieben. Versuch es mit „Neu planen“.",
+        "en": "The chat model did not describe any scenes. Try “Plan again”.",
+        "de": "Das Chatmodell hat keine Szenen beschrieben. Versuch es mit „Neu planen“.",
     },
     "storyboard.story_needed": {"en": "Write down the story first.", "de": "Schreib zuerst die Geschichte auf."},
     "storyboard.story_too_long": {
         "en": "The story is too long (at most {max} characters).",
         "de": "Die Geschichte ist zu lang (höchstens {max} Zeichen).",
     },
-    "storyboard.count_not_number": {"en": "The number of shots is not a number.", "de": "Die Zahl der Shots ist keine Zahl."},
+    "storyboard.count_not_number": {"en": "The number of images is not a number.", "de": "Die Zahl der Bilder ist keine Zahl."},
     "storyboard.count_range": {
-        "en": "A storyboard has {min} to {max} shots.",
-        "de": "Ein Storyboard hat {min} bis {max} Shots.",
+        "en": "A storyboard has {min} to {max} images.",
+        "de": "Ein Storyboard hat {min} bis {max} Bilder.",
     },
     "storyboard.unknown_format": {"en": "Unknown format. Allowed: {allowed}.", "de": "Unbekanntes Format. Erlaubt: {allowed}."},
     "storyboard.seed_modes": {
@@ -127,10 +127,10 @@ i18n.register({
         "de": "Dieses Storyboard wird gerade geplant. Warte kurz oder stopp das Planen.",
     },
     "storyboard.title_empty": {"en": "The title is empty.", "de": "Der Titel ist leer."},
-    "storyboard.shots_missing": {"en": "The shot list is missing.", "de": "Die Shotliste fehlt."},
-    "storyboard.too_many_shots": {"en": "At most {max} shots.", "de": "Höchstens {max} Shots."},
-    "storyboard.shot_not_object": {"en": "A shot is not an object.", "de": "Ein Shot ist kein Objekt."},
-    "storyboard.shot_needs_prompt": {"en": "Every shot needs a prompt.", "de": "Jeder Shot braucht einen Prompt."},
+    "storyboard.shots_missing": {"en": "The scenes are missing.", "de": "Die Szenen fehlen."},
+    "storyboard.too_many_shots": {"en": "At most {max} scenes.", "de": "Höchstens {max} Szenen."},
+    "storyboard.shot_not_object": {"en": "A scene is not an object.", "de": "Eine Szene ist kein Objekt."},
+    "storyboard.shot_needs_prompt": {"en": "Every scene needs a description of its image.", "de": "Jede Szene braucht eine Beschreibung ihres Bildes."},
 })
 
 # German prompt, kept for old imports; plan_messages() follows the language

@@ -173,3 +173,16 @@ it('puts the card beside the control and always into the window', () => {
       expect(at.top + card.height).toBeLessThanOrEqual(view.height - 12)
     }
 })
+
+it('takes the offer away as soon as the person starts to write', async () => {
+  studio.status = can()
+  await act(async () => root.render(<TourOffer key="write" />))
+  await wait(1500)
+  expect(text()).toContain('New here?')
+  const field = document.body.appendChild(document.createElement('textarea'))
+  field.value = 'Hello'
+  await act(async () => { field.dispatchEvent(new Event('input', { bubbles: true })) })
+  expect(card()).toBeNull()
+  expect(tourSeen()).toBe(true)
+  field.remove()
+})

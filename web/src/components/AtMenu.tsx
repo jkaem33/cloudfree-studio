@@ -4,7 +4,8 @@ import { sourcesApi, type SourceChat, type SourceFile, type SourceHits } from '.
 import { foldWithMap } from '../lib/chatSearch'
 import { chatDate } from '../lib/format'
 import { useT } from '../i18n'
-import { SETTINGS_EVENT, Spinner, cx } from './ui'
+import { Spinner, cx } from './ui'
+import { openSettingsAt } from '../state/more'
 import './sources.css'
 
 /** Waits so long after a key press before it asks the server. */
@@ -234,7 +235,7 @@ export function useAtMenu({ text, setText, input, chatId, disabled, chosen, onFi
             {share && (
               <p className="at__note">
                 {t('sources.at.share')}{' '}
-                <button type="button" className="link-btn" onClick={() => window.dispatchEvent(new Event(SETTINGS_EVENT))}>{t('sources.at.openSettings')}</button>
+                <button type="button" className="link-btn" onClick={() => openSettingsAt(t('chat.knowledge.title'))}>{t('sources.at.openSettings')}</button>
               </p>
             )}
           </div>

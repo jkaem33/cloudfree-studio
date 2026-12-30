@@ -3,6 +3,7 @@ import { AtSign, FileSearch } from 'lucide-react'
 import type { ChatSource, SourceFile } from '../api/sources'
 import type { KnowledgeStatus } from '../api/types'
 import { useT } from '../i18n'
+import { openSettingsAt } from '../state/more'
 import { useAtMenu } from './AtMenu'
 import type { MenuEntry } from './ChatExtras'
 import { CHATS_MAX, ComposerChats, useChatSources } from './ChatSources'
@@ -37,6 +38,7 @@ export function useComposerSources({ here, text, setText, input, chatId, disable
     },
   })
   const back = () => input.current?.focus()
+  const shareFolder = () => openSettingsAt(t('chat.knowledge.title'))
   const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 
   return {
@@ -52,6 +54,8 @@ export function useComposerSources({ here, text, setText, input, chatId, disable
         if (!sent && research) setResearch(home, true)
       }
     },
+    /** The next question starts with a research; without a shared folder: to the place where one is shared. */
+    startResearch: knowledge ? () => (knowledge.folders ? (setResearch(here, true), back()) : shareFolder()) : null,
     move: (from: string, to: string) => {
       move(from, to)
       // the state itself, not `researches`: sending has just taken it out of a new chat
@@ -76,7 +80,7 @@ export function useComposerSources({ here, text, setText, input, chatId, disable
         ? [{
             key: 'research', label: research ? t('sources.research.without') : t('sources.research.menu'),
             hint: knowledge.folders ? t('sources.research.menuHint') : t('sources.research.menuNoFolder'),
-            icon: <FileSearch {...icon} />, disabled: !knowledge.folders, onSelect: () => { setResearch(here, !research); back() },
+            icon: <FileSearch {...icon} />, onSelect: () => (knowledge.folders ? (setResearch(here, !research), back()) : shareFolder()),
           }]
         : []),
     ] satisfies MenuEntry[],

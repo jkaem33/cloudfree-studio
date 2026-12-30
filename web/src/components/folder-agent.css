@@ -4,6 +4,11 @@
 .agent-badge[data-tone=ok] {background:var(--ok-soft);color:var(--ok-ink);border-color:transparent}
 .agent-badge[data-tone=wait] {background:var(--wait-soft);color:var(--wait-ink);border-color:var(--wait-line)}
 .agent-badge[data-tone=err] {background:var(--err-soft);color:var(--err-ink);border-color:transparent}
+
+.agent-place {display:grid;gap:8px}
+.agent-place > span {font-size:var(--fs-sm);color:var(--ink-2)}
+.folder-agent > .tool-form {max-width:780px}
+.folder-agent > * + :is(.agent-runs, .states, .agent-run) {margin-top:24px}
 .agent-option {display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
 .workspace .agent-option p {margin:0;font-size:var(--fs-sm)}
 
@@ -18,7 +23,15 @@
 
 /* one run */
 .agent-run h4 {font-size:var(--fs-lg);font-weight:600;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto}
-.agent-run h5 {margin:20px 0 0;font-size:var(--fs-base);font-weight:600}
+/* the parts of a run stand apart, what belongs to a part stands close to it */
+.agent-run > * + * {margin-top:14px}
+.agent-run__head > * + *, .agent-plan > * + *, .agent-change__body > * + * {margin-top:10px}
+.agent-run > h5 + * {margin-top:10px}
+.agent-run > details:not(.agent-change) {padding-top:12px;border-top:1px solid var(--line)}
+.agent-run > details > summary, .states > summary {font-size:var(--fs-sm);font-weight:550;color:var(--ink-2);cursor:pointer}
+.agent-run > details > summary + *, .states > summary + p {margin-top:8px}
+.agent-run > h5 {margin-top:24px}
+.agent-run h5 {font-size:var(--fs-base);font-weight:600}
 .workspace .agent-run__head {display:block}
 .agent-run__now {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-inset)}
 .agent-run__now[data-active] {border-color:var(--accent-ink)}
@@ -48,7 +61,6 @@
 .agent-change__lines .is-in {color:var(--ok-ink)}
 .agent-change__lines .is-out {color:var(--err-ink)}
 .agent-change__body {padding:0 14px 4px}
-.workspace .agent-change__body > * {margin-top:0}
 .agent-wish {margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
 .workspace .agent-wish > * + * {margin-top:8px}
 .workspace .agent-wish textarea, .workspace .folder-agent label > textarea {font-family:inherit}

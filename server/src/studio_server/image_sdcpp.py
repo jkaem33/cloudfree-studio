@@ -159,22 +159,22 @@ STATUS_ENTRYPOINT_NOT_FOUND = 0xC0000139
 
 i18n.register({
     "sdcpp.engine_missing": {
-        "en": "stable-diffusion.cpp is not installed. Install it under Settings › Models.",
-        "de": "stable-diffusion.cpp ist nicht installiert. Unter Einstellungen › Modelle installieren.",
+        "en": "stable-diffusion.cpp is not installed. Install it under Models.",
+        "de": "stable-diffusion.cpp ist nicht installiert. Unter „Modelle“ installieren.",
     },
     "sdcpp.binary_missing_explicit": {
         "en": "stable-diffusion.cpp not found: {binary} (STUDIO_SDCPP_BIN).",
         "de": "stable-diffusion.cpp nicht gefunden: {binary} (STUDIO_SDCPP_BIN).",
     },
     "sdcpp.no_model": {
-        "en": "No image model is installed. Add one under Settings › Models.",
-        "de": "Kein Bildmodell installiert. Unter Einstellungen › Modelle eines hinzufügen.",
+        "en": "No image model is installed. Add one under Models.",
+        "de": "Kein Bildmodell installiert. Unter „Modelle“ eines hinzufügen.",
     },
     "sdcpp.cannot_edit": {
         "en": "{model} cannot edit images by instruction. An image model that can (FLUX.2 klein or "
-              "Qwen Image 2.1) can be added under Settings › Models.",
+              "Qwen Image 2.1) can be added under Models.",
         "de": "{model} kann Bilder nicht per Anweisung bearbeiten. Ein Bildmodell, das es kann (FLUX.2 klein "
-              "oder Qwen Image 2.1), lässt sich unter Einstellungen › Modelle hinzufügen.",
+              "oder Qwen Image 2.1), lässt sich unter „Modelle“ hinzufügen.",
     },
     "sdcpp.cannot_inpaint": {
         "en": "{model} cannot retouch parts of an image.",
@@ -196,21 +196,21 @@ i18n.register({
     },
     "sdcpp.library_missing": {
         "en": "stable-diffusion.cpp could not start: a library is missing ({detail}). Install the engine again "
-              "under Settings › Models; for the CUDA build, update the NVIDIA driver.",
+              "under Models; for the CUDA build, update the NVIDIA driver.",
         "de": "stable-diffusion.cpp ließ sich nicht starten: eine Bibliothek fehlt ({detail}). Die Engine unter "
-              "Einstellungen › Modelle neu installieren; für den CUDA-Build den NVIDIA-Treiber aktualisieren.",
+              "„Modelle“ neu installieren; für den CUDA-Build den NVIDIA-Treiber aktualisieren.",
     },
     "sdcpp.no_gpu_driver": {
         "en": "stable-diffusion.cpp found no usable graphics driver (Vulkan or CUDA). Install the current "
-              "driver of the graphics card, or the CPU build under Settings › Models.",
+              "driver of the graphics card, or the CPU build under Models.",
         "de": "stable-diffusion.cpp hat keinen nutzbaren Grafiktreiber gefunden (Vulkan oder CUDA). Den aktuellen "
-              "Treiber der Grafikkarte installieren oder den CPU-Build unter Einstellungen › Modelle.",
+              "Treiber der Grafikkarte installieren oder den CPU-Build unter „Modelle“.",
     },
     "sdcpp.out_of_memory": {
         "en": "Not enough graphics memory or RAM for this image model. Close other programs, or choose a "
-              "smaller image model under Settings › Models.",
+              "smaller image model under Models.",
         "de": "Nicht genug Grafikspeicher oder Arbeitsspeicher für dieses Bildmodell. Andere Programme "
-              "schließen oder unter Einstellungen › Modelle ein kleineres Bildmodell wählen.",
+              "schließen oder unter „Modelle“ ein kleineres Bildmodell wählen.",
     },
     "sdcpp.install": {
         "en": "Install {name} under Models.",

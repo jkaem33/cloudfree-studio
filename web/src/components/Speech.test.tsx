@@ -5,7 +5,7 @@ import { it, expect, vi } from 'vitest'
 import { getLang } from '../i18n'
 import { AutoRead, Speech } from './Speech'
 
-it('only reads new completed local turns after opt-in and cancels on exit', () => {
+it('only reads new completed local turns while it is on, and cancels on exit', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const synth = Object.assign(new EventTarget(), {
     getVoices: () => [{ lang: getLang(), localService: false }],
@@ -18,17 +18,18 @@ it('only reads new completed local turns after opt-in and cancels on exit', () =
   })
   const container = document.createElement('div')
   const root = createRoot(container)
-  const render = (pending: boolean, stopped = false) => act(() => {
-    root.render(<AutoRead live={pending} message={{ role: 'assistant', key: 'id', content: 'Hello', pending, stopped }} />)
+  const render = (pending: boolean, stopped = false, on = true) => act(() => {
+    root.render(<AutoRead on={on} live={pending} message={{ role: 'assistant', key: 'id', content: 'Hello', pending, stopped }} />)
   })
   try {
     render(false)
-    expect(container.querySelector('button')).toBeNull()
-    synth.getVoices = () => [{ lang: getLang(), localService: true }]
-    act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
     render(true)
     render(false)
-    act(() => container.querySelector('button')!.click())
+    expect(synth.speak).not.toHaveBeenCalled() // no voice of this computer
+    synth.getVoices = () => [{ lang: getLang(), localService: true }]
+    act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
+    render(true, false, false)
+    render(false, false, false)
     render(true)
     render(false, true)
     expect(synth.speak).not.toHaveBeenCalled()

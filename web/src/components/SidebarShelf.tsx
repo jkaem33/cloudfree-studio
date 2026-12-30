@@ -1,16 +1,19 @@
 /** What the chat surface adds to the chat list in the sidebar. */
-import { Bookmark, Columns2 } from 'lucide-react'
+import { Archive, Bookmark, Columns2, Ellipsis, FolderInput, Trash2 } from 'lucide-react'
 import type { ChatSummary } from '../api/types'
 import { chatAction } from '../lib/chatView'
 import { useT } from '../i18n'
+import { importOffered, importOpen } from '../lib/chatImport'
+import { useStudio } from '../state/studio'
 import { ArchiveItem, useArchive } from './Archive'
+import { MenuButton } from './ChatExtras'
 import { PHONE_QUERY, useMediaQuery } from './ui'
 import './chat-surface.css'
 
 /** An answer finished here while something else was open. */
 export function UnseenDot() {
   const t = useT()
-  return <span className="chat-item__new"><span className="sr-only">{t('chatView.unseen.dot')}: </span></span>
+  return <span className="chat-item__new"><span className="sr-only">, {t('chatView.unseen.dot')}</span></span>
 }
 
 /** Lines in the menu of a chat: open it beside the open one, archive it. */
@@ -36,12 +39,23 @@ export function ShelfItems({ chat, openId, onDone }: {
   )
 }
 
-export function BookmarksNav() {
+/** Beside the search field: the places a person needs now and then, in one menu. */
+export function MoreChats({ archived, onArchive, onDeleted }: { archived: number; onArchive: () => void; onDeleted: () => void }) {
   const t = useT()
+  const offered = importOffered(useStudio().status)
+  const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
   return (
-    <button type="button" className="nav-item bookmarks-nav" onClick={() => chatAction({ do: 'bookmarks' })}>
-      <Bookmark width={16} height={16} strokeWidth={1.75} aria-hidden />
-      <span>{t('chatView.menu.bookmarks')}</span>
-    </button>
+    <MenuButton
+      label={t('shell.sidebar.moreChats')}
+      className="icon-btn side-tools__more"
+      items={[
+        { key: 'bookmarks', label: t('chatView.menu.bookmarks'), icon: <Bookmark {...icon} />, onSelect: () => chatAction({ do: 'bookmarks' }) },
+        { key: 'archive', label: archived ? t('chatView.archive.count', { n: archived }) : t('chatView.archive.title'), icon: <Archive {...icon} />, onSelect: onArchive },
+        { key: 'deleted', label: t('chatTools.deleted.open'), icon: <Trash2 {...icon} />, onSelect: onDeleted },
+        ...(offered ? [{ key: 'import', separated: true, label: t('share.import.entry'), hint: t('share.import.entryHint'), icon: <FolderInput {...icon} />, onSelect: () => importOpen.set(true) }] : []),
+      ]}
+    >
+      <Ellipsis width={16} height={16} aria-hidden />
+    </MenuButton>
   )
 }

@@ -48,7 +48,7 @@ it('names a source file that was moved instead of saving a broken project', asyn
   const file = sound()
   await add(file)
   file.slice = () => { throw Error('gone') }
-  await act(async () => named('Save project with source media').click())
+  await act(async () => named('Save the project').click())
   await later()
   expect(failed).toContain('voice.wav')
   expect(anyUnsaved()).toBe(true)

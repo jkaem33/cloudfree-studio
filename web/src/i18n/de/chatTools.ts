@@ -30,6 +30,8 @@ export const chatTools: Shape<typeof en> = {
     off: 'Temporären Chat beginnen',
     group: 'Temporär',
     emptyText: 'Dieser Chat wird nicht gespeichert. Er ist weg, wenn du ihn löschst oder Studio beendest. Behalten kannst du ihn auch später noch.',
+    hint: 'wird nicht gespeichert',
+    leave: 'Doch einen normalen Chat beginnen',
     note: 'Temporärer Chat: nicht gespeichert, weg beim Beenden von Studio.',
     keep: 'Chat behalten',
     kept: 'Der Chat ist jetzt gespeichert.',
@@ -52,7 +54,7 @@ export const chatTools: Shape<typeof en> = {
   },
   skills: {
     tab: 'Skills',
-    intro: 'Ein Skill ist eine gespeicherte Anleitung für eine bestimmte Art von Aufgabe. Das Chatmodell sieht den Namen und wann er gilt, und holt sich die Anleitung selbst, wenn eine Frage danach verlangt. Du kannst einen auch mit / im Nachrichtenfeld wählen.',
+    intro: 'Ein Skill ist eine Anleitung, die du einmal schreibst. Studio nutzt sie von selbst, wenn eine Frage dazu passt. Oder du wählst sie mit / im Nachrichtenfeld.',
     manage: 'Skills',
     manageHint: 'gespeicherte Anleitungen für bestimmte Aufgaben',
     named: 'Skill: {name}',

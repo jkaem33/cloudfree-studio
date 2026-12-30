@@ -213,14 +213,19 @@ describe('the view', () => {
 describe('beside an answer', () => {
   it('sets a bookmark, which every window hears', async () => {
     await open()
-    const marks = () => [...document.querySelectorAll('.msg__copy[aria-pressed]')].map((b) => b.getAttribute('aria-pressed'))
-    expect(marks()).toEqual(['false', 'false'])
-    await act(async () => document.querySelectorAll<HTMLElement>('.msg__copy[aria-pressed]')[1].click())
-    await settle()
+    // the answers that show the sign; without one the menu sets it
+    const marked = () => [...document.querySelectorAll('.msg__copy[aria-pressed]')].map((b) => b.closest('[data-msg-id]')!.getAttribute('data-msg-id'))
+    const more = async (label: string) => {
+      await act(async () => [...document.querySelectorAll<HTMLElement>('.msg__foot [aria-haspopup=menu]')].at(-1)!.click())
+      await act(async () => [...document.querySelectorAll<HTMLElement>('.msg__foot [role=menuitem]')].find((b) => b.textContent!.startsWith(label))!.click())
+      await settle()
+    }
+    expect(marked()).toEqual([])
+    await more('Bookmark this answer')
     expect(asked('PUT', '/api/chats/c1/messages/a2/bookmark')[0].body).toEqual({ on: true })
-    expect(marks()).toEqual(['false', 'true'])
+    expect(marked()).toEqual(['a2'])
     await news({ id: 'c1', bookmark: { message_id: 'a2', at: null } })
-    expect(marks()).toEqual(['false', 'false'])
+    expect(marked()).toEqual([])
   })
 
   it('puts a suggested question into the message field and sends nothing', async () => {
@@ -247,7 +252,7 @@ describe('beside an answer', () => {
   it('asks what may be overlooked and marks the note as no part of the chat', async () => {
     await open()
     await act(async () => [...document.querySelectorAll<HTMLElement>('.msg__foot [aria-haspopup=menu]')].at(-1)!.click())
-    await act(async () => $('.msg__foot [role=menuitem]')!.click())
+    await act(async () => [...document.querySelectorAll<HTMLElement>('.msg__foot [role=menuitem]')].find((b) => b.textContent!.startsWith('What am I missing?'))!.click())
     await settle()
     expect(asked('POST', '/api/chats/c1/messages/a2/check')).toHaveLength(1)
     expect($('.check-note')!.textContent).toContain('Reads question and answer again')
@@ -293,9 +298,9 @@ describe('a second chat beside the first', () => {
 describe('the manner of answering', () => {
   it('is chosen in the style menu and kept with the chat', async () => {
     await open()
-    await item('Answer style: Normal', 'For my boss')
+    await item('Choose how answers are written', 'For my boss')
     expect(asked('PATCH', '/api/chats/c1')[0].body).toEqual({ manner: 'm1' })
-    expect(button('Answer style: Normal · For my boss')).toBeDefined()
+    expect(button('Answer style: For my boss')).toBeDefined()
   })
 })
 

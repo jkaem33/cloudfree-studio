@@ -205,8 +205,8 @@ export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; on
       {list && (
         // stays mounted while a skill is edited: skills read from a file wait there
         <div className="cs-sec" hidden={!!draft}>
-          <SkillImport list={list} onOpen={setReading} onSaved={async () => { await load(); onChanged?.() }} />
           <SkillTemplates list={list} open={list.length === 0} onAdded={async () => { await load(); onChanged?.() }} />
+          <SkillImport list={list} onOpen={setReading} onSaved={async () => { await load(); onChanged?.() }} />
           {usage && list.length > 0 && (
             <p className="sk-foot">
               {usage.tokens > 0 && <>{t('share.skills.tokens', { n: usage.tokens })} </>}

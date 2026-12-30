@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Model } from '../api/models'
 import type { Status } from '../api/types'
+import { setDraft } from '../lib/drafts'
+import { openTool, TOOLS, type Tool } from '../lib/workspaceTools'
 import { ToastProvider } from './ui'
 import { Workspace } from './Workspace'
 
@@ -90,6 +92,17 @@ async function type(element: HTMLElement, value: string) {
     element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
   })
 }
+/** The way a person gets to a tool: from the overview, the list at the side or the command palette. */
+const tool = (name: Tool) => act(async () => openTool(name))
+/** The text that steps, goals, schedules and workflows work with. */
+const input = () => dialog().querySelector<HTMLTextAreaElement>('.work-input textarea')!
+const stepTexts = () => all<HTMLTextAreaElement>('.step-list textarea').map(e => e.value)
+/** One step for each line, in place of the example. */
+const writeSteps = (text: string) => act(async () => setDraft('work.steps', text))
+const drop = (element: HTMLElement, ...files: File[]) => act(async () => {
+  element.dispatchEvent(Object.assign(new Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: { types: ['Files'], files } }))
+  await new Promise(done => setTimeout(done, 20))
+})
 const steps = () => sent.filter(call => call.path === '/api/workspace/step')
 
 it('opens outside the sidebar, so a collapsed sidebar cannot hide the modal', () => {
@@ -101,13 +114,14 @@ it('ignores close and Escape of the image editor inside it', async () => {
   const notes = () => all<HTMLTextAreaElement>('textarea').find(e => e.maxLength === 1024)!
   await type(notes(), '[60,62,64]')
   const editor = document.querySelector<HTMLDialogElement>('dialog.layer-editor')!
-  await click(all('button', 'Image editor')[0])
+  await click(button('Start with an empty page'))
+  expect(editor.open).toBe(true)
   await act(async () => editor.close())
   expect(notes().value).toBe('[60,62,64]')
 
   let finish = (_: unknown) => {}
   answer = call => call.path.endsWith('/step') ? new Promise(resolve => { finish = resolve }) : []
-  await type(field('Text or code'), 'source')
+  await type(input(), 'source')
   await click(button('Run steps'))
   await act(async () => { editor.dispatchEvent(new Event('cancel', { cancelable: true })) })
   expect(steps()[0].signal!.aborted).toBe(false)
@@ -137,7 +151,7 @@ it('switches tabs with Option and a digit, but never takes characters from a fie
     return event.defaultPrevented
   }
   const timeline = () => all('.studio-tabs button', 'Timeline')[0].getAttribute('aria-pressed')
-  expect(press(field('Text or code'))).toBe(false)
+  expect(press(input())).toBe(false)
   expect(timeline()).toBe('false')
   expect(press(all('.studio-tabs button')[0])).toBe(true)
   expect(timeline()).toBe('true')
@@ -158,8 +172,8 @@ it('compares models without switching the chosen one, and one that fails does no
   answer = call => call.body.model === 'beta'
     ? Response.json({ detail: 'broken model' }, { status: 500 })
     : { text: 'from ' + call.body.model, model: call.body.model, stats: {} }
-  await type(field('Text or code'), 'source')
-  await type(field('Model for the steps'), 'manual')
+  await type(input(), 'source')
+  await writeSteps('one\ntwo')
   for (const id of ['ALPHA', 'BETA', 'GAMMA']) await click(all<HTMLLabelElement>('label', id + ' ·')[0].querySelector('input')!)
   await click(button('Run steps'))
   expect(steps().map(call => call.body.model)).toEqual(['alpha', 'alpha', 'beta', 'gamma', 'gamma'])
@@ -173,50 +187,54 @@ it('compares models without switching the chosen one, and one that fails does no
 it('marks a cut answer, holds the later steps back and continues where it stopped', async () => {
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' }
     : call.body.text === 'source' ? { text: 'half', model: 'alpha', truncated: true } : { text: 'list', model: 'alpha' }
-  await type(field('Text or code'), 'source')
+  await type(input(), 'source')
+  await writeSteps('one\ntwo')
   await click(button('Run steps'))
   expect(steps()).toHaveLength(1)
   expect(all('.result-cut')[0].textContent).toContain('length limit')
   await click(button('Continue the answer'))
   expect(steps().map(call => [call.body.text, call.body.so_far ?? ''])).toEqual([['source', ''], ['source', 'half'], ['half and whole', '']])
   expect(all('.result-cut')).toHaveLength(0)
-  expect(all('article pre').map(e => e.textContent)).toEqual(expect.arrayContaining(['half and whole', 'list']))
+  expect(all('.result-card__text').map(e => e.textContent)).toEqual(expect.arrayContaining(['half and whole', 'list']))
 })
 
 it('disables what an IT policy forbids, says why and asks for no schedules', async () => {
   studio.status = { protection: { mode: 'enterprise', profile: 'it', tools: [], switchable: false } } as unknown as Partial<Status>
   await reopen()
-  await type(field('Text or code'), 'source')
+  await type(input(), 'source')
+  await tool('steps')
   expect(button('Run steps').disabled).toBe(true)
-  const automations = all('summary', 'Automations')[0].parentElement as HTMLDetailsElement
-  await act(async () => { automations.open = true; automations.dispatchEvent(new Event('toggle')) })
+  expect(visible('.tool-why')[0].textContent).toContain('has not approved')
+  await tool('schedule')
   expect(sent.filter(call => call.path.includes('schedules'))).toEqual([])
-  expect(automations.querySelector('fieldset')).toBeNull()
-  expect(automations.textContent).toContain('has not approved')
+  expect(visible('button', 'Schedule it')).toHaveLength(0)
+  expect(visible('.schedule-list')[0].textContent).toContain('has not approved')
 })
 
 it('keeps graph results of unchanged steps and continues a cut one without repeating the others', async () => {
   answer = call => call.body.so_far ? { text: 'cut done', model: 'alpha' }
     : call.body.instruction === 'two' ? { text: 'cut', model: 'alpha', truncated: true } : { text: 'first', model: 'alpha' }
+  await tool('graph')
   const node = (n: number) => all('.flow-node')[n]
-  await type(field('Text or code'), 'source')
+  await type(input(), 'source')
   await type(node(0).querySelector('textarea')!, 'one')
   await click(button('Run workflow'))
   await click(button('+ Step'))
-  expect(node(0).querySelector('pre')!.textContent).toBe('first')
+  expect(node(0).querySelector('.flow-result')!.textContent).toBe('first')
   await type(node(1).querySelector('textarea')!, 'two')
   await click(button('Run workflow'))
   expect(node(1).querySelector('.result-cut')).not.toBeNull()
   await click(button('Continue the answer'))
   expect(steps().slice(-2).map(call => [call.body.instruction, call.body.so_far ?? ''])).toEqual([['two', ''], ['two', 'cut']])
-  expect(node(1).querySelector('pre')!.textContent).toBe('cut done')
+  expect(node(1).querySelector('.flow-result')!.textContent).toBe('cut done')
 })
 
 /** Three steps, the second one cut off. */
 async function cutFlow(third: string) {
   answer = call => call.body.so_far ? { text: 'two done', model: 'alpha' }
     : call.body.instruction === 'two' ? { text: 'half', model: 'alpha', truncated: true } : { text: call.body.instruction + ' done', model: 'alpha' }
-  await type(field('Text or code'), 'source')
+  await tool('graph')
+  await type(input(), 'source')
   for (const [i, text] of ['one', 'two', third].entries()) {
     if (i) await click(button('+ Step'))
     await type(all('.flow-node')[i].querySelector('textarea')!, text)
@@ -235,7 +253,7 @@ it('continues a cut workflow with the graph on screen, not with the one from the
   expect(steps().map(call => [call.body.instruction, call.body.so_far ?? '']))
     .toEqual([['one', ''], ['two', ''], ['two', 'half'], ['corrected', ''], ['added', '']])
   expect(flowTexts()).toEqual(['one', 'two', 'corrected', 'added'])
-  expect(all('.flow-node > pre').map(e => e.textContent)).toEqual(['one done', 'two done', 'corrected done', 'added done'])
+  expect(all('.flow-node > .flow-result').map(e => e.textContent)).toEqual(['one done', 'two done', 'corrected done', 'added done'])
   expect(all('.flow-node .result-cut')).toHaveLength(0)
 })
 
@@ -243,7 +261,7 @@ it('keeps the cut answer of a workflow when continuing it fails', async () => {
   await cutFlow('three')
   // refused at once: step 3 has no instruction
   await type(all('.flow-node')[2].querySelector('textarea')!, '')
-  const shown = () => all('.flow-node > pre').map(e => e.textContent)
+  const shown = () => all('.flow-node > .flow-result').map(e => e.textContent)
   expect(shown()).toEqual(['one done', 'half'])
   await click(button('Continue the answer'))
   expect(all('.workspace-bar [role=alert]')[0].textContent).toContain('Check instructions')
@@ -269,7 +287,7 @@ it('keeps the stages of a finished review while a later step goes on', async () 
   await cutFlow('three')
   await type(all('.flow-node')[0].querySelector('select')!, 'team')
   await click(button('Run workflow'))
-  const stages = () => all('.flow-node')[0].querySelectorAll('details')
+  const stages = () => all('.flow-node')[0].querySelectorAll('.flow-report')
   expect(stages()).toHaveLength(4)
   await click(button('Continue the answer'))
   expect(stages()).toHaveLength(4)
@@ -294,7 +312,8 @@ it('does not save a run nobody asked to save', async () => {
 })
 
 it('brings back the graph on screen after a saved run took its place', async () => {
-  await type(field('Text or code'), 'source')
+  await tool('graph')
+  await type(input(), 'source')
   await type(all('.flow-node')[0].querySelector('textarea')!, 'saved step')
   await click(field('Save input, steps'))
   await click(button('Run workflow'))
@@ -311,9 +330,8 @@ it('brings back the graph on screen after a saved run took its place', async () 
 
 it('continues a cut answer with its own style, whatever the field says now', async () => {
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' } : { text: 'half', model: 'alpha', truncated: true }
-  await click(all<HTMLLabelElement>('label').find(l => l.textContent === ' Expert view')!.querySelector('input')!)
-  await type(field('Text or code'), 'source')
-  await type(field('Steps'), 'first\nsecond')
+  await type(input(), 'source')
+  await writeSteps('first\nsecond')
   await type(field('Response style'), 'praezise')
   await click(button('Run steps'))
   await type(field('Response style'), 'kreativ')
@@ -324,16 +342,19 @@ it('continues a cut answer with its own style, whatever the field says now', asy
 
 it('continues a cut file with the instruction and style it was started with', async () => {
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' } : { text: 'half', model: 'alpha', truncated: true }
-  await click(all<HTMLLabelElement>('label').find(l => l.textContent === ' Expert view')!.querySelector('input')!)
+  await tool('batch')
   await type(field('Response style'), 'kreativ')
-  const input = all('.file-field', 'Process files individually')[0].querySelector('input')!
-  const task = input.closest('details')!.querySelector<HTMLTextAreaElement>('textarea')!
+  const files = visible('.file-field', 'Text files')[0].querySelector('input')!
+  const task = field('What should happen with each file?')
   await type(task, 'translate')
-  Object.defineProperty(input, 'files', { configurable: true, value: [new File(['text'], 'a.txt')] })
-  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+  Object.defineProperty(files, 'files', { configurable: true, value: [new File(['text'], 'a.txt')] })
+  await act(async () => { files.dispatchEvent(new Event('change', { bubbles: true })) })
+  // choosing the files does not start anything yet
+  expect(steps()).toEqual([])
+  await click(button('Change 1 file'))
   await type(task, 'summarize')
   await type(field('Response style'), 'normal')
-  await click(all('button', 'Continue the answer').find(b => input.closest('details')!.contains(b))!)
+  await click(visible('.batch-results button', 'Continue the answer')[0])
   expect(steps().map(call => [call.body.instruction, call.body.profile, call.body.so_far ?? '']))
     .toEqual([['translate', 'kreativ', ''], ['translate', 'kreativ', 'half']])
 })
@@ -457,7 +478,7 @@ it('brings back a removed or replaced workflow, without losing what was saved si
   const nameField = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Workflow name"]')!
   const store = async (name: string, text: string) => {
     await type(nameField(), name)
-    await type(field('Steps'), text)
+    await writeSteps(text)
     await click(button('Save workflow'))
   }
   await store('Week', 'one')
@@ -467,9 +488,12 @@ it('brings back a removed or replaced workflow, without losing what was saved si
   await click(all('.toast button', 'Undo')[0])
   expect(stored()).toEqual([{ name: 'Week', steps: 'one' }])
 
-  await click(all('button.btn--ghost', 'Remove').find(b => b.previousElementSibling?.textContent === 'Save workflow')!)
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+  await click(all('button[aria-label="Remove Week"]')[0])
   expect(stored()).toEqual([])
-  expect(document.activeElement!.textContent).toBe('Save workflow')
+  // the button is gone: not into a text field, there the keys for Undo belong to the text
+  expect((focus.mock.contexts[0] as HTMLElement).tagName).toBe('SUMMARY')
+  focus.mockRestore()
   await store('Month', 'three')
   await act(async () => { button('Save workflow').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })) })
   expect(stored().map(w => w.name)).toEqual(['Week', 'Month'])
@@ -483,84 +507,77 @@ it('opens from the command palette, which knows no model', async () => {
 })
 
 const shown = (element: HTMLElement) => !element.closest('[hidden]')
-const visible = (selector: string, text = '') => all(selector, text).filter(shown)
+const visible = <T extends HTMLElement>(selector: string, text = '') => all<T>(selector, text).filter(shown)
 const area = (name: string) => click(all('.studio-tabs button', name)[0])
+const choices = () => visible('.tool-choice button').map(e => e.dataset.tool)
 
-it('keeps the overview to the text with its steps and names the other areas', async () => {
-  expect(visible('label', 'Text or code')).toHaveLength(1)
-  expect(visible('button', 'Run steps')).toHaveLength(1)
-  for (const tool of ['Visual workflow', 'Automations', 'Local agent', 'Compose music', 'Speech studio', 'Image comparison'])
-    expect(visible('summary', tool), tool).toHaveLength(0)
-  const entries = visible('.workspace-areas button')
-  expect(entries.map(e => e.querySelector('strong')!.textContent))
-    .toEqual(all('.studio-tabs button').slice(1, 7).map(tab => tab.textContent))
-  expect(entries.every(e => e.querySelector('span')!.textContent!.length > 20)).toBe(true)
-  await click(entries[0])
+it('begins with every tool of every area, one click away', async () => {
+  studio.status = { features: { platform: { apple_silicon: true } } } as unknown as Partial<Status>
+  await reopen()
+  expect(visible('.tool-pane, .work-input')).toHaveLength(0)
+  const cards = visible('.area-card')
+  expect(cards.map(card => card.querySelector('strong')!.textContent)).toEqual(all('.studio-tabs button').slice(1, 7).map(tab => tab.textContent))
+  // an area with one tool says what it is for, the others list their tools. Songs need a model that cannot be installed at present.
+  const listed = Object.values(TOOLS).map(tools => tools.filter(id => (id as Tool) !== 'song').length)
+  expect(cards.map(card => card.querySelectorAll('.area-card__tools button').length)).toEqual(listed.map(count => count > 1 ? count : 0))
+  await click(visible('.area-card__tools button', 'Read a text aloud')[0])
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
-  // the entry is gone with the overview: the focus goes on to the tab
-  expect(document.activeElement).toBe(all('.studio-tabs button', 'Workflows')[0])
-  expect(visible('.workspace-areas')).toHaveLength(0)
-  for (const tool of ['Visual workflow', 'Automations', 'Local agent']) expect(visible('summary', tool), tool).toHaveLength(1)
+  expect(visible('.area-card')).toHaveLength(0)
+  expect(visible('.tool-pane').map(e => e.dataset.pane)).toEqual(['speak'])
+  // the entry is gone with the overview: the focus goes on to the tool that is open now
+  expect((document.activeElement as HTMLElement).dataset.tool).toBe('speak')
 })
 
-it('asks for a description beside the image tools and shows only buttons that belong there', async () => {
+it('shows one tool at a time, with its own text field', async () => {
   studio.status = { diktat: { available: true }, features: { platform: { apple_silicon: true } } } as unknown as Partial<Status>
   await reopen()
-  expect(visible('button', 'Transcribe audio')).toHaveLength(1)
-  expect(visible('button', 'Image editor')).toHaveLength(0)
-  await type(field('Text or code'), 'a lake')
-  await area('Image and video')
-  expect(visible('label', 'Text or code')).toHaveLength(0)
-  const prompt = field('Describe the image or clip') as unknown as HTMLTextAreaElement
-  expect(shown(prompt)).toBe(true)
-  expect(prompt.value).toBe('a lake')
-  expect(prompt.closest('.tool-body')).not.toBeNull()
-  for (const text of ['Transcribe audio', 'Text from image', 'Insert text']) expect(visible('button', text), text).toHaveLength(0)
-  expect(visible('button', 'Image editor')).toHaveLength(1)
-  await act(async () => {
-    const event = new Event('drop', { bubbles: true, cancelable: true })
-    Object.assign(event, { dataTransfer: { files: [new File(['x'], 'photo.png', { type: 'image/png' })] } })
-    prompt.dispatchEvent(event)
-  })
-  expect(all('.workspace-bar [role=alert]')[0].textContent).toContain('Choose pictures and clips in the tools below')
-  // a message about this area is gone in the next one
-  await area('Overview')
-  expect(all('.workspace-bar [role=alert]')).toHaveLength(0)
-  await area('Image and video')
-  // the text of a file becomes part of the prompt, its name does not
-  await act(async () => {
-    const event = new Event('drop', { bubbles: true, cancelable: true })
-    Object.assign(event, { dataTransfer: { files: [new File(['at dawn'], 'notes.md', { type: 'text/markdown' })] } })
-    prompt.dispatchEvent(event)
-    await new Promise(ok => setTimeout(ok, 20))
-  })
-  expect(prompt.value).toBe('a lake\n\nat dawn')
+  await area('Workflows')
+  expect(visible('.work-text textarea')).toEqual([input()])
+  expect(visible('button', 'Run steps')).toHaveLength(1)
+  await type(input(), 'a lake')
+  await tool('goal')
+  expect(visible('button', 'Run steps')).toHaveLength(0)
+  // the same text goes on to the next tool of the area, the other areas have their own
+  expect(input().value).toBe('a lake')
+  await tool('compare')
+  const prompt = visible<HTMLTextAreaElement>('.work-text textarea')[0]
+  expect(prompt.value).toBe('')
+  await type(prompt, 'a lake')
 
-  await area('Audio and music')
-  expect(visible('label', 'Text to read aloud')).toHaveLength(1)
-  expect(visible('button', 'Transcribe audio')).toHaveLength(1)
-  expect(visible('button', 'Text from image')).toHaveLength(0)
-  expect(visible('button', 'Image editor')).toHaveLength(0)
+  await drop(prompt, new File(['x'], 'photo.png', { type: 'image/png' }))
+  expect(visible('[role=alert]')[0].textContent).toContain('Choose pictures and clips in the fields further down')
+  // the text of a file becomes part of the prompt, its name does not
+  await drop(prompt, new File(['at dawn'], 'notes.md', { type: 'text/markdown' }))
+  expect(prompt.value).toBe('a lake\n\nat dawn')
+  expect(visible('[role=alert]').map(e => e.textContent).join('')).toBe('')
+  expect(input().value).toBe('a lake')
 })
 
 it('reads text from pictures on Windows and Linux and shows lip sync there once it is installed', async () => {
   studio.status = { diktat: undefined, features: { platform: { os: 'linux', arch: 'arm64', apple_silicon: false }, images: { supported: false, available: false, reason: 'platform' } } } as unknown as Partial<Status>
-  answer = call => call.path === '/api/workspace/vision/ocr' ? { text: 'Grüße' } : []
+  // a scan has no text of its own: it is read like a picture
+  answer = call => call.path === '/api/workspace/vision/ocr' ? { text: 'Grüße' }
+    : call.path.startsWith('/api/dokumente/text') ? Response.json({ detail: 'The file contains no text.' }, { status: 422 }) : []
   await reopen()
-  expect(visible('button', 'Text from image')).toHaveLength(1)
-  await act(async () => {
-    const event = new Event('drop', { bubbles: true, cancelable: true })
-    Object.assign(event, { dataTransfer: { files: [new File(['x'], 'scan.pdf', { type: 'application/pdf' })] } })
-    document.querySelector('textarea[rows="14"]')!.dispatchEvent(event)
-    await new Promise(ok => setTimeout(ok, 20))
-  })
-  expect(field('Text or code').value).toContain('Grüße')
+  await tool('steps')
+  await drop(input(), new File(['x'], 'scan.pdf', { type: 'application/pdf' }))
+  expect(input().value).toContain('Grüße')
   await area('Image and video')
-  expect(all('summary', 'Rework an image or video')).toHaveLength(0)
+  expect(choices()).not.toContain('convert')
   models = [chat('alpha'), chat('wav2lip-96', { role: 'video', backend: 'wav2lip' })]
   await reopen()
   await area('Image and video')
-  expect(all('summary', 'Rework an image or video')).toHaveLength(1)
+  expect(choices()).toContain('convert')
+})
+
+it('says why no pictures can be made here, and offers no tool that would need them', async () => {
+  studio.status = { features: { platform: { os: 'linux', arch: 'arm64', apple_silicon: false }, images: { supported: false, available: false, reason: 'platform' } } } as unknown as Partial<Status>
+  await reopen()
+  expect(visible('.area-card__tools button', 'New clip')).toHaveLength(0)
+  await area('Image and video')
+  expect(choices()).toEqual(['layers'])
+  expect(visible('.tool-need')[0].textContent).toBe('Images are not available on Linux in this version.')
+  expect(visible('button', 'Start with an empty page')).toHaveLength(1)
 })
 
 it('opens a layout that was saved before the areas were tidied up', async () => {
@@ -568,23 +585,44 @@ it('opens a layout that was saved before the areas were tidied up', async () => 
     { name: 'Old', tab: 'overview', split: 60, expert: true }, { name: 'Pictures', tab: 'visualTab', split: 50, expert: false, dock: 'rightDock', wide: true }]))
   await reopen()
   await click(all('.studio-layouts button', 'Pictures')[0])
-  expect(shown(field('Describe the image or clip'))).toBe(true)
+  expect(visible('.work-area')[0].dataset.area).toBe('visualTab')
   await click(all('.studio-layouts button', 'Old')[0])
-  expect(shown(field('Text or code'))).toBe(true)
+  expect(visible('.area-card').length).toBeGreaterThan(0)
+  // "expert" of an old layout opens the further settings
+  await tool('steps')
   expect(shown(field('Response style'))).toBe(true)
+  expect(field('Response style').closest('details')!.open).toBe(true)
+})
+
+it('shows the first tool of an area where the chosen one is not here', async () => {
+  await tool('song')
+  expect(choices()).not.toContain('song')
+  expect(visible('.tool-pane').map(e => e.dataset.pane)).toEqual(['speak'])
+  models = [chat('alpha'), chat('ace', { role: 'singing', backend: 'acestep' })]
+  await reopen()
+  await tool('song')
+  expect(visible('.tool-pane').map(e => e.dataset.pane)).toEqual(['song'])
+})
+
+it('brings a saved layout back with its tool', async () => {
+  await tool('batch')
+  await type(dialog().querySelector<HTMLInputElement>('input[aria-label="Layout name"]')!, 'Files')
+  await click(button('Save layout'))
+  await tool('speak')
+  await click(all('.studio-layouts button', 'Files')[0])
+  expect(visible('.tool-pane .tool-head h3, .tool-pane h3')[0].textContent).toBe('Change several files')
 })
 
 it('says for a dropped file what is missing: the speech model or the type', async () => {
-  const drop = (name: string, type: string) => act(async () => {
-    const event = new Event('drop', { bubbles: true, cancelable: true })
-    Object.assign(event, { dataTransfer: { files: [new File(['x'], name, { type })] } })
-    document.querySelector('textarea[rows="14"]')!.dispatchEvent(event)
-  })
-  const alerts = () => [...document.querySelectorAll('[role=alert]')].map(a => a.textContent).join(' ')
-  await drop('talk.mp3', 'audio/mpeg')
+  const alerts = () => visible('[role=alert]').map(a => a.textContent).join(' ')
+  await tool('steps')
+  await drop(input(), new File(['x'], 'talk.mp3', { type: 'audio/mpeg' }))
   expect(alerts()).toContain('Whisper Tiny')
-  await drop('data.zip', 'application/zip')
+  await drop(input(), new File(['x'], 'data.zip', { type: 'application/zip' }))
   expect(alerts()).toContain('This type of file')
+  // a message about this tool is gone at the next one
+  await tool('speak')
+  expect(alerts()).toBe('')
 })
 
 it('shows how far a clip of the assistant is, and takes it when it is complete', async () => {
@@ -595,7 +633,8 @@ it('shows how far a clip of the assistant is, and takes it when it is complete',
     : call.path !== '/api/workspace/render' ? []
       : call.method === 'GET' ? [{ name: 'wan', kind: 'video', license: 'Apache-2.0', sha256: 'a' }]
         : new Response(new ReadableStream<Uint8Array>({ start: c => { stream = c } }))
-  await type(all<HTMLTextAreaElement>('textarea').find(e => e.maxLength === 4000 && e.rows === 3)!, 'Make a clip')
+  await tool('goal')
+  await type(all<HTMLTextAreaElement>('[data-area=workflowTab] textarea').find(e => e.placeholder.startsWith('For example: Find'))!, 'Make a clip')
   await click(button('Run agent'))
   await click(all('.action-preview input[type=checkbox]')[0])
   await click(all('.action-preview fieldset button')[0])
@@ -616,38 +655,42 @@ it('shows how far a clip of the assistant is, and takes it when it is complete',
 })
 
 it('keeps what was typed over a new start of the page', async () => {
-  const texts: [string, string][] = [['Text or code', 'my notes'], ['Steps', 'one step'], ['What should the model', 'rename it']]
-  const file = () => openCode(all('.text-tool', 'Open files')[0], 'let a = 1\n')
+  const file = () => openCode(all('[data-pane=code]')[0], 'let a = 1\n')
   await file()
-  for (const [label, text] of texts) await type(field(label), text)
-  await type(dialog().querySelector<HTMLInputElement>('input[aria-label="Workflow name"]')!, 'Week')
-  const compared = () => all('.text-tool').find(e => e.querySelector('.text-pair'))!.querySelectorAll('textarea')
+  await type(input(), 'my notes')
+  await type(all<HTMLTextAreaElement>('.step-list textarea')[0], 'one step\nand one more')
+  await type(field('What should the model'), 'rename it')
+  const small = (label: string) => dialog().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+  const names = { 'Workflow name': 'Week', 'Layout name': 'Wide', 'Tool name': 'Letters' }
+  for (const [label, text] of Object.entries(names)) await type(small(label), text)
+  const compared = () => [...all('[data-pane=diff]')[0].querySelectorAll('textarea')].slice(0, 2)
   await type(compared()[0], 'before'); await type(compared()[1], 'after')
   const graph = () => dialog().querySelector<HTMLTextAreaElement>('.flow-node textarea')!
   await type(graph(), 'my step')
-  const small = (label: string) => dialog().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
-  await type(small('Layout name'), 'Wide'); await type(small('Tool name'), 'Letters')
   await reopen()
   await file()
-  for (const [label, text] of texts) expect(field(label).value, label).toBe(text)
-  expect(dialog().querySelector<HTMLInputElement>('input[aria-label="Workflow name"]')!.value).toBe('Week')
-  expect([...compared()].slice(0, 2).map(e => e.value)).toEqual(['before', 'after'])
+  expect(input().value).toBe('my notes')
+  // several lines in one step have become steps of their own
+  expect(stepTexts()).toEqual(['one step', 'and one more', ...stepTexts().slice(2)])
+  expect(field('What should the model').value).toBe('rename it')
+  expect(Object.keys(names).map(label => small(label).value)).toEqual(Object.values(names))
+  expect(compared().map(e => e.value)).toEqual(['before', 'after'])
   expect(graph().value).toBe('my step')
-  expect([small('Layout name').value, small('Tool name').value]).toEqual(['Wide', 'Letters'])
   // emptied steps stay empty while the window is open
-  await type(field('Steps'), '')
-  expect(field('Steps').value).toBe('')
+  await writeSteps('only this')
+  await type(all<HTMLTextAreaElement>('.step-list textarea')[0], '')
+  expect(stepTexts()).toEqual([''])
 })
 
 it('goes on with the other tools when one of them breaks', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  await type(field('Text or code'), 'my notes')
+  await type(input(), 'my notes')
   broken.now = true
   await reopen()
   broken.now = false
   const notice = all('.crash-tool')
   expect(notice).toHaveLength(1)
-  expect(field('Text or code').value).toBe('my notes')
+  expect(input().value).toBe('my notes')
   await click(notice[0].querySelector('button')!)
   expect(all('.crash-tool')).toHaveLength(0)
   vi.restoreAllMocks()
@@ -655,7 +698,8 @@ it('goes on with the other tools when one of them breaks', async () => {
 
 it('says that a run is done and leads to its result', async () => {
   const status = () => all('.workspace-bar [role=status]')[0].textContent
-  await type(field('Text or code'), 'source')
+  await tool('steps')
+  await type(input(), 'source')
   await click(button('Run steps'))
   expect(status()).toBe('Done.')
   await click(button('Go to the result'))
@@ -667,15 +711,14 @@ it('says that a run is done and leads to its result', async () => {
 })
 
 it('takes every dropped file and names the ones it cannot read', async () => {
-  const event = Object.assign(new Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: { types: ['Files'], files: [
-    new File(['first'], 'a.txt', { type: 'text/plain' }), new File(['PK'], 'b.docx'),
-    new File(['x'.repeat(400001)], 'big.txt', { type: 'text/plain' }), new File(['last'], 'z.md')] } })
-  await act(async () => { field('Text or code').dispatchEvent(event) })
-  const text = field('Text or code').value
+  answer = () => Response.json({ detail: 'This Word file is damaged.' }, { status: 422 })
+  await drop(input(), new File(['first'], 'a.txt', { type: 'text/plain' }), new File(['PK'], 'b.docx'),
+    new File(['x'.repeat(400001)], 'big.txt', { type: 'text/plain' }), new File(['last'], 'z.md'))
+  const text = input().value
   expect(text).toContain('first')
   expect(text).toContain('last')
   const alert = all('[role=alert]').map(e => e.textContent).join()
-  expect(alert).toContain('b.docx: ')
+  expect(alert).toContain('b.docx: This Word file is damaged.')
   expect(alert).toContain('big.txt: This file is too large. Up to 0.4 MB are possible.')
   expect(alert).not.toContain('a.txt')
 })
@@ -684,9 +727,8 @@ it('says whether folders have nothing or the input leaves no room', async () => 
   let hits: object[] = []
   answer = call => call.path.startsWith('/api/wissen/suche') ? { treffer: hits } : call.path.endsWith('/step') ? { text: 'x', model: 'alpha' } : []
   const tick = (text: string) => all('label', text).find(e => e.querySelector('[type=checkbox]'))!.querySelector('input')!
-  await click(tick('Expert view'))
   await click(tick('Search shared knowledge'))
-  await type(field('Text or code'), 'y'.repeat(99990))
+  await type(input(), 'y'.repeat(99990))
   const status = () => all('.workspace-bar [role=status]')[0].textContent
   await click(button('Run steps'))
   expect(status()).toContain('No matching passage')
@@ -699,10 +741,10 @@ it('names a policy without a chat model, but does not send anyone to the Models 
   studio.status = { features: { chat: { available: false, reason: 'not_approved', detail: 'No chat model is approved. Ask your IT.' } } } as unknown as Partial<Status>
   await act(async () => root.render(<ToastProvider><Workspace key="policy" /></ToastProvider>))
   await act(async () => host.querySelector('button')!.click())
-  await type(field('Text or code'), 'a slow waltz')
-  const compose = button('Create melody from input text')
+  await tool('compose')
+  const compose = button('Compose the piece')
   expect(compose.disabled).toBe(true)
-  expect(compose.nextElementSibling!.textContent!.trim()).toBe('No chat model is approved. Ask your IT.')
+  expect(compose.closest('.tool-go')!.querySelector('.tool-why')!.textContent!.trim()).toBe('No chat model is approved. Ask your IT.')
 })
 
 it('leads to the Models page where a chat model is missing', async () => {
@@ -710,16 +752,19 @@ it('leads to the Models page where a chat model is missing', async () => {
   await act(async () => root.render(<ToastProvider><Workspace /></ToastProvider>))
   await act(async () => root.render(<ToastProvider key="again"><Workspace /></ToastProvider>))
   await act(async () => host.querySelector('button')!.click())
-  await type(field('Text or code'), 'a slow waltz')
-  const compose = button('Create melody from input text')
+  await tool('compose')
+  const compose = button('Compose the piece')
   expect(compose.disabled).toBe(true)
-  expect(compose.nextElementSibling!.textContent).toBe('No chat model yet. Open Models')
-  answer = () => Response.json({ detail: 'No chat model is installed.' }, { status: 409 })
-  await click(button('Run steps'))
-  expect(all('[role=alert]', 'No chat model is installed.')[0].querySelector('button')!.textContent).toBe('Open Models')
+  expect(compose.closest('.tool-go')!.querySelector('.tool-why')!.textContent).toBe('No chat model yet. Open Models')
+  await tool('steps')
+  expect(button('Run steps').disabled).toBe(true)
+  expect(visible('.tool-why')[0].querySelector('button')!.textContent).toBe('Open Models')
+  // the list of tools says it before anybody has opened one
+  expect(visible('.tool-choice [data-tool=goal]')[0].textContent).toContain('No model yet')
 })
 
 it('changes the width of the columns with the handle, also from the keyboard', async () => {
+  await tool('steps')
   const handle = () => all('.workspace-divider')[0]
   const press = (key: string) => act(async () => { handle().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
   await act(async () => { handle().dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })

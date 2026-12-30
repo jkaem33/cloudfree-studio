@@ -1,0 +1,167 @@
+/* The start page of a new chat, below the message field (StartPage.tsx) */
+.start {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  max-width: calc(var(--conv-w) - 64px);
+  margin: var(--s-5) auto 0;
+}
+.start ul {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.start__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+.start__tile {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+  text-align: left;
+}
+.start__tile > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.start__words {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.start__name {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--ink);
+}
+.start__hint {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.start > .menu-anchor {
+  margin-top: var(--s-2);
+}
+.start__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 10px;
+}
+.start__list {
+  width: 100%;
+  margin-top: var(--s-4);
+}
+.start__list h3 {
+  margin: 0 0 2px;
+  padding: 0 12px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.start__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  color: var(--ink-2);
+}
+.start__row > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.start__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start__note {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.start__note.is-loud {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.start__tile:active,
+.start__row:active {
+  background: var(--bg-muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .start__tile:hover {
+    border-color: var(--line-strong);
+    background: var(--bg-side);
+  }
+  .start__row:hover {
+    background: var(--bg-muted);
+    color: var(--ink);
+  }
+}
+@media (max-width: 743px) {
+  .start__tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .start__tile {
+    align-items: center;
+    min-height: 48px;
+    padding: 8px 10px;
+  }
+  .start__tiles .start__hint {
+    display: none;
+  }
+  .start__row {
+    min-height: 44px;
+  }
+}
+/* the field holds a list, files or a skill: they come first on a small screen */
+@media (max-width: 640px) {
+  .composer-wrap:has(.at__group, .composer__docs, .skill-chosen, .slash) .start {
+    display: none;
+  }
+}
+
+/* no chat model yet: what is missing, and the way to it */
+.conv-empty__model {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-3);
+  max-width: 48ch;
+  margin: var(--s-4) auto var(--s-2);
+}
+/* the rarer possibilities open under their own button */
+.start .menu--below {
+  right: auto;
+  left: 0;
+}
+/* more than the window holds (a phone, a low window, large text): the page scrolls below its header */
+.chat--empty:not([data-beside]) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chat--empty:not([data-beside]) > .pane-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg);
+}
+.chat--empty > .composer-wrap {
+  flex: none;
+}

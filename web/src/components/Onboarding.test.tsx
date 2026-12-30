@@ -23,6 +23,7 @@ const calls: string[] = []
 beforeEach(() => {
   calls.length = 0
   sessionStorage.clear()
+  localStorage.clear()
   setLang('en', { persist: false })
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
@@ -158,8 +159,8 @@ beforeEach(() => {
 
 it('says what a set contains and shows one size for it', async () => {
   await openSets({ recommended: set(FULL), without_extras: set(FULL.slice(0, 4)), minimal: set(['chat-engine', 'small']) }, { chat: 'good', small: 'good' }, [{ id: 'image', fit: 'good' }])
-  expect(names()).toEqual(['Recommended', 'Without extras', 'Minimal'])
-  expect(hints()).toEqual(['Chat, images and all extras', 'Chat and images only', 'A small chat model'])
+  expect(names()).toEqual(['Recommended', 'Without extras', 'Start small'])
+  expect(hints()).toEqual(['Chat, images, dictation and search in your files', 'Chat and images only', 'Only a small chat, ready soonest'])
   expect(host.textContent).not.toContain('graphics card')
   // 8 GB to download, 8.3 GB of space: only the first number is shown
   expect(host.querySelector('.ob__preset-size')!.textContent).toBe('8 GB')
@@ -180,14 +181,14 @@ it('stays with the recommended set on a computer without a graphics card and say
   const small = ['chat-engine', 'small']
   await openSets({ recommended: set([...small, 'extra']), without_extras: set(small), minimal: set(small) }, { small: 'cpu' }, [{ id: 'image', fit: 'cpu' }])
   // "Without extras" would be the same as "Minimal"
-  expect(names()).toEqual(['Recommended', 'Minimal'])
-  expect(hints()).toEqual(['Chat and extras', 'A small chat model'])
+  expect(names()).toEqual(['Recommended', 'Start small'])
+  expect(hints()).toEqual(['Chat, dictation and search in your files', 'Only a small chat, ready soonest'])
   expect(chosen()).toBe('recommended')
   expect(host.textContent).toContain('answers come slowly')
   expect(host.textContent).toContain('Images would run on the processor here instead of a graphics card and take minutes each. You can add an image model later under Models.')
   for (const name of ['recommended', 'minimal']) {
     await pick(name)
-    expect(host.textContent).not.toContain('Choose Minimal')
+    expect(host.textContent).not.toContain('Better start small')
   }
 })
 
@@ -195,11 +196,11 @@ it('advises Minimal only where its chat model is a smaller one', async () => {
   const sets = { recommended: set(['chat-engine', 'chat', 'extra']), without_extras: set(['chat-engine', 'chat']), minimal: set(['chat-engine', 'small']) }
   await openSets(sets, { chat: 'partial', small: 'partial' }, [{ id: 'image', fit: 'too_large' }])
   expect(chosen()).toBe('minimal')
-  expect(host.textContent).not.toContain('Choose Minimal')
+  expect(host.textContent).not.toContain('Better start small')
   expect(host.textContent).toContain('Images need more memory or a suitable graphics card. With either, you can add an image model later under Models.')
   await pick('recommended')
-  expect(host.textContent).toContain('Choose Minimal')
-  expect(hints()).toEqual(['Chat and extras', 'Chat only', 'A small chat model'])
+  expect(host.textContent).toContain('Better start small')
+  expect(hints()).toEqual(['Chat, dictation and search in your files', 'Chat only', 'Only a small chat, ready soonest'])
 })
 
 it('does not advise a graphics card on a Mac', async () => {
@@ -355,4 +356,62 @@ it('follows a set that another window started, also when its downloads arrive on
   // later nothing of it is loading any more: the set stays
   for (const id of ['chat-engine', 'chat', 'extra']) await say(id, 'installed')
   expect(host.querySelectorAll('.ob__progress .ob__items li')).toHaveLength(3)
+})
+
+/* ---------- the first message does not wait for the large model ---------- */
+
+const withHelper = () => {
+  models = [...rows(), row('helper', 200, { role: 'helper', roles: ['helper', 'chat'], requires: [{ id: 'chat-engine', installed: false }] })]
+  const full = { ...set([...FULL, 'helper']), chat: 'chat', extras: ['extra', 'helper'] }
+  return { recommended: full, without_extras: set(FULL.slice(0, 4)), minimal: set(['chat-engine', 'small']) }
+}
+const usual = (active: string, llm = 'unloaded') => ({ ...studio.value, status: { llm: { state: llm }, models: { needs_setup: false, downloads: [], active_chat: active } } })
+
+it('loads a small chat model of the set first and lets the chat start with it', async () => {
+  vi.useFakeTimers()
+  await openSets(withHelper(), { chat: 'good' }, [{ id: 'image', fit: 'good' }])
+  expect(host.textContent).toContain('You can chat after about 1 min')
+  await act(async () => start().click())
+  expect(downloads()).toEqual(['chat-engine', 'helper', 'chat', 'image-engine', 'image', 'extra'])
+  await say('chat-engine', 'installed')
+  active = 'helper'
+  await say('helper', 'installed')
+  await wait(1)
+  expect(host.textContent).toContain('A small model answers first')
+  expect(button('Start chatting')).toBeDefined()
+  expect(calls).not.toContain('POST /api/models/active')
+})
+
+it('moves the chat to the large model once it is there and nobody waits for an answer', async () => {
+  localStorage.setItem('studio.onboarding.nextChat', JSON.stringify({ small: 'helper', big: 'chat' }))
+  studio.value = usual('helper', 'ready')
+  withHelper()
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    calls.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`)
+    return Response.json({ models, active: { chat: 'helper' }, model: models[2] })
+  })
+  const asked = () => calls.filter((c) => c.startsWith('POST /api/models/active'))
+  await act(async () => root.render(<Onboarding onFinish={() => {}} />))
+  await say('chat', 'installed')
+  expect(asked()).toHaveLength(0)
+  studio.value = usual('helper')
+  await act(async () => root.render(<Onboarding onFinish={() => {}} />))
+  expect(asked()).toHaveLength(1)
+  expect(asked()[0]).toContain('"id":"chat"')
+  studio.value = usual('chat')
+  await act(async () => root.render(<Onboarding onFinish={() => {}} />))
+  expect(localStorage.getItem('studio.onboarding.nextChat')).toBeNull()
+})
+
+it('leaves the chat model alone when the person has chosen another one', async () => {
+  localStorage.setItem('studio.onboarding.nextChat', JSON.stringify({ small: 'helper', big: 'chat' }))
+  studio.value = usual('small')
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    calls.push(`${init?.method ?? 'GET'} ${url}`)
+    return Response.json({ models: models.map((m) => ({ ...m, state: 'installed' })), active: { chat: 'small' } })
+  })
+  await act(async () => root.render(<Onboarding onFinish={() => {}} />))
+  await act(async () => {})
+  expect(localStorage.getItem('studio.onboarding.nextChat')).toBeNull()
+  expect(calls).not.toContain('POST /api/models/active')
 })

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { request } from '../api/client'
 import { useT } from '../i18n'
 import { useDraft } from '../lib/drafts'
@@ -6,7 +6,7 @@ import { validFlow, type FlowNode } from '../lib/flow'
 
 /** Describe a workflow, and the chat model drafts its steps. They only appear in the editor; nothing runs. */
 export function FlowDraft({ blocked, perform, progress, onDraft }: {
-  blocked: string | null
+  blocked: ReactNode
   perform: (task: (signal: AbortSignal) => Promise<void>) => Promise<void>
   progress: (text: string) => void
   onDraft: (nodes: FlowNode[]) => void

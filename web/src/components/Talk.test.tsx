@@ -132,8 +132,8 @@ it('names what is missing and never asks for the microphone then', async () => {
   await p.draw()
   await wait()
   expect(ear.open).toBe(0)
-  expect(p.state()).toContain('A model that understands speech is missing')
-  expect(p.button('Models')).toBeTruthy()
+  expect(p.state()).toContain('it still needs a small model for speech')
+  expect(p.button('Choose a model')).toBeTruthy()
   p.end()
 })
 

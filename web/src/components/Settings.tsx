@@ -1,7 +1,7 @@
 import { SecurityModes } from './SecurityModes'
 import { SettingsNav } from './SettingsNav'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Check, ChevronDown, Menu } from 'lucide-react'
+import { Check, ChevronDown, Menu, Search } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
 import { glassOff, onTheme, safeColors, setGlassOff, setSafeColors, setTheme, themePreference, type Theme } from '../lib/theme'
 import { api } from '../api/client'
@@ -20,9 +20,11 @@ import { UpdateSection } from './UpdateSection'
 import { MoreSection } from './MoreSection'
 import { KeyboardSection } from './KeyboardSection'
 import { VoiceRow } from './VoiceRow'
-import { ChatNotifyRow, ChatViewRows } from './ChatViewSettings'
+import { ChatNotifyRow, ChatViewRows, MannerRow } from './ChatViewSettings'
+import { filterSettings } from '../lib/settingsSearch'
 import { openModelsPage } from '../state/models'
-import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useAnnounce, useToast } from './ui'
+import '../styles/settings.css'
+import { ConfirmDialog, ErrorNote, IconButton, SETTINGS_EVENT, Segmented, Spinner, cx, useAnnounce, useToast } from './ui'
 import { adoptServerLang, dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
 
 /**
@@ -48,12 +50,7 @@ export function SettingsPage({
   const settingsBody = useRef<HTMLDivElement>(null)
   const [noMatch, setNoMatch] = useState(false)
   useEffect(() => {
-    let shown = 0
-    settingsBody.current?.querySelectorAll<HTMLElement>('.set-sec').forEach(section => {
-      section.hidden = !(section.textContent || '').toLowerCase().includes(filter.trim().toLowerCase())
-      if (!section.hidden) shown++
-    })
-    setNoMatch(shown === 0)
+    setNoMatch(!filterSettings(settingsBody.current, filter, otherWords(tr)))
     // the texts searched change with the language, the settings and the state of this computer
   }, [filter, settings, status, tr])
   const [loadFailed, setLoadFailed] = useState(false)
@@ -64,6 +61,13 @@ export function SettingsPage({
   const [trashAsk, setTrashAsk] = useState<{ days: number; older: number | null } | null>(null)
   const savedTimer = useRef<number | undefined>(undefined)
   const headingRef = useRef<HTMLHeadingElement>(null)
+
+  // whoever sends a person here means one place, not what was searched for last time
+  useEffect(() => {
+    const on = () => setFilter('')
+    window.addEventListener(SETTINGS_EVENT, on)
+    return () => window.removeEventListener(SETTINGS_EVENT, on)
+  }, [])
 
   // fresh values whenever the page opens (another tab may have changed them)
   useEffect(() => {
@@ -142,44 +146,23 @@ export function SettingsPage({
         </h1>
       </header>
       <div className="settings__scroll settings__scroll--nav">
-        <SettingsNav body={settingsBody} active={active} />
+        <SettingsNav body={settingsBody} active={active} searching={!!filter.trim()} />
         <div className="settings__body" ref={settingsBody}>
-          <div className="library-tools">
+          <div className="library-tools settings__find">
+            <Search width={16} height={16} strokeWidth={1.75} aria-hidden />
             <input type="search" value={filter} onChange={e => setFilter(e.target.value)}
-              placeholder={tr('models.library.settings')} aria-label={tr('models.library.settings')} />
+              placeholder={tr('look.settings.find')} aria-label={tr('look.settings.findLabel')} />
           </div>
           <div role="status" className={noMatch ? 'settings__none' : 'sr-only'}>
             {noMatch && <p>{tr('look.settings.none', { query: filter.trim() })}</p>}
           </div>
           {noMatch && <button type="button" className="btn btn--secondary btn--sm settings__clear" onClick={() => setFilter('')}>{tr('look.settings.clear')}</button>}
-          {status?.protection?.switchable && <SecurityModes state={status.protection} />}
-          <details className="set-sec">
-            <summary>{tr('models.library.help')}</summary>
-            <p>{tr('models.library.guide')}</p>
-            {status?.enterprise ? <p>{tr(status.protection?.mode === 'offline' ? 'models.workspace.hint_offline' : 'models.workspace.managedInfo')}</p> :
-              <><h3>{tr('models.library.hub')}</h3><p>{tr('models.workspace.helpHub')}</p></>}
-            <h3>{tr('models.workspace.title')}</h3><p>{tr('models.workspace.helpSteps')}</p>
-            <h3>{tr('models.workspace.editor')}</h3><p>{tr('models.workspace.helpLayers')}</p>
-          </details>
-          <LanguageSection />
-          <AppearanceSection />
-          <KeyboardSection />
-          <Section title={tr('models.settings.title')}>
-            <ActionRow
-              label={tr('models.settings.row')}
-              hint={
-                status?.models?.drive_missing
-                  ? tr('backup.drive.text', { path: status.models.drive_missing })
-                  : status?.models && !status.models.active_chat && status.models.needs_setup
-                  ? tr('models.settings.hintNone')
-                  : tr('models.settings.hint', { name: status?.llm.model ?? '–' })
-              }
-              action={tr('models.settings.open')}
-              onClick={openModelsPage}
-            />
-          </Section>
-          {/* Windows/Linux: what runs here and why the rest does not (never on the Mac) */}
-          {!isMacUI(status) && <PlatformSection status={status} active={active} />}
+          <Group id="general" title={tr('look.settings.group.general')}>
+            <LanguageSection />
+            <AppearanceSection />
+            <NotifySection />
+            <KeyboardSection />
+          </Group>
           {!s && !loadFailed && (
             <p className="settings__loading">
               <Spinner size={16} /> {tr('shell.settings.loading')}
@@ -190,22 +173,62 @@ export function SettingsPage({
               {tr('shell.settings.loadFailed')}
             </ErrorNote>
           )}
-          {s && (
-            <>
-              <Section title={tr('shell.settings.qwen.title')}>
-                <SelectRow
-                  label={tr('shell.settings.qwen.unloadAfter')}
-                  hint={tr('shell.settings.qwen.unloadHint')}
-                  value={s.leerlauf_minuten == null ? '' : String(s.leerlauf_minuten)}
-                  options={[
-                    { value: '', label: tr('shell.settings.defaultValue', { value: minutesText(s.leerlauf_standard) }) },
-                    ...s.auswahl.leerlauf_minuten.map((m) => ({ value: String(m), label: m === 0 ? tr('shell.settings.qwen.neverAuto') : minutesText(m) })),
-                  ]}
-                  onChange={(v) => save('leerlauf', { leerlauf_minuten: v === '' ? null : Number(v) })}
-                  {...row('leerlauf')}
+          <Group id="chat" title={tr('look.settings.group.chat')} hidden={!s}>
+            {s && (
+              <>
+              <Section title={tr('look.settings.answers')}>
+                <MannerRow settings={s} save={save} row={row} />
+                <ActionRow
+                  label={tr('shell.settings.chat.baseInstruction')}
+                  hint={tr('shell.settings.chat.baseHint')}
+                  action={tr('shell.settings.chat.edit')}
+                  onClick={() => setChatDialog({ open: true, tab: 'grundanweisung' })}
+                />
+                <ActionRow
+                  label={tr('shell.settings.chat.personas')}
+                  hint={tr('shell.settings.chat.personasHint')}
+                  action={tr('shell.settings.chat.open')}
+                  onClick={() => setChatDialog({ open: true, tab: 'personas' })}
+                />
+                <ToggleRow
+                  label={tr('shell.settings.chat.imagesInChat')}
+                  hint={tr('shell.settings.chat.imagesHint')}
+                  checked={s.bilder_im_chat}
+                  onChange={(v) => save('chatbilder', { bilder_im_chat: v })}
+                  {...row('chatbilder')}
                 />
               </Section>
-
+              <Section title={tr('look.settings.helpers')}>
+                <ChatViewRows settings={s} save={save} row={row} />
+                <ToggleRow
+                  label={tr('sources.settings.suggest')}
+                  hint={tr('sources.settings.suggestHint')}
+                  checked={s.suggest_notes ?? true}
+                  onChange={(v) => save('suggest_notes', { suggest_notes: v })}
+                  {...row('suggest_notes')}
+                />
+                <VoiceRow />
+              </Section>
+              <KnowledgeSection settings={s} save={save} row={row} />
+              </>
+            )}
+          </Group>
+          <Group id="models" title={tr('look.settings.group.models')}>
+            <Section title={tr('models.settings.title')}>
+              <ActionRow
+                label={tr('models.settings.row')}
+                hint={
+                  status?.models?.drive_missing
+                    ? tr('backup.drive.text', { path: status.models.drive_missing })
+                    : status?.models && !status.models.active_chat && status.models.needs_setup
+                    ? tr('models.settings.hintNone')
+                    : tr('models.settings.hint', { name: status?.llm.model ?? '–' })
+                }
+                action={tr('models.settings.open')}
+                onClick={openModelsPage}
+              />
+            </Section>
+            {s && (
               <Section title={tr('shell.settings.image.title')}>
                 <SelectRow
                   label={tr('shell.settings.image.defaultFormat')}
@@ -219,9 +242,63 @@ export function SettingsPage({
                   {...row('format')}
                 />
               </Section>
-
-              <NotifySection />
-
+            )}
+            {/* Windows/Linux: what runs here and why the rest does not (never on the Mac) */}
+            {!isMacUI(status) && <PlatformSection status={status} active={active} />}
+          </Group>
+          <Group id="data" title={tr('look.settings.group.data')}>
+            {status?.protection?.switchable && <SecurityModes state={status.protection} />}
+            {/* these need the server, not the settings file: shown even if settings did not load */}
+            {connection !== 'offline' && <BackupSection active={active} />}
+            {connection !== 'offline' && <ChatImportSection />}
+            {s && (
+              <Section title={tr('shell.settings.trash.title')}>
+                <SelectRow
+                  label={tr('shell.settings.trash.deleteForGood')}
+                  hint={tr('shell.settings.trash.hint')}
+                  value={s.papierkorb_tage == null ? '' : String(s.papierkorb_tage)}
+                  options={[
+                    { value: '', label: tr('shell.settings.trash.never') },
+                    ...s.auswahl.papierkorb_tage.map((d) => ({ value: String(d), label: tr('shell.settings.trash.afterDays', { count: d }) })),
+                  ]}
+                  onChange={(v) => askTrash(v === '' ? null : Number(v))}
+                  {...row('papierkorb')}
+                />
+              </Section>
+            )}
+          </Group>
+          <Group id="help" title={tr('look.settings.group.help')}>
+            {connection !== 'offline' && <MoreSection save={save} row={row} />}
+            {status?.enterprise ? (
+              <Section title={tr('shell.settings.about.title')}>
+                <div className="set-row">
+                  <div className="set-row__text">
+                    <span className="set-row__label">Cloudfree Studio {status.version}</span>
+                    <p className="set-row__hint">
+                      {tr(status.protection?.mode === 'offline' ? 'models.workspace.mode_offline' : 'models.workspace.enterprise')}. {tr('look.settings.noUpdates')}
+                    </p>
+                  </div>
+                </div>
+              </Section>
+            ) :
+              <UpdateSection active={active} version={status?.version} applyState={status?.update?.apply} />}
+          </Group>
+          <Group id="expert" title={tr('look.settings.group.expert')} note={tr('look.settings.group.expertNote')} folded searching={!!filter.trim()}>
+            {s && (
+              <>
+              <Section title={tr('shell.settings.qwen.title')}>
+                <SelectRow
+                  label={tr('shell.settings.qwen.unloadAfter')}
+                  hint={tr('shell.settings.qwen.unloadHint')}
+                  value={s.leerlauf_minuten == null ? '' : String(s.leerlauf_minuten)}
+                  options={[
+                    { value: '', label: tr('shell.settings.defaultValue', { value: minutesText(s.leerlauf_standard) }) },
+                    ...s.auswahl.leerlauf_minuten.map((m) => ({ value: String(m), label: m === 0 ? tr('shell.settings.qwen.neverAuto') : minutesText(m) })),
+                  ]}
+                  onChange={(v) => save('leerlauf', { leerlauf_minuten: v === '' ? null : Number(v) })}
+                  {...row('leerlauf')}
+                />
+              </Section>
               <Section title={tr('shell.settings.later.title')}>
                 <SelectRow
                   label={tr('shell.settings.later.nightFrom')}
@@ -246,54 +323,12 @@ export function SettingsPage({
                   {...row('abkuehlen')}
                 />
               </Section>
-
-              <Section title={tr('shell.settings.trash.title')}>
-                <SelectRow
-                  label={tr('shell.settings.trash.deleteForGood')}
-                  hint={tr('shell.settings.trash.hint')}
-                  value={s.papierkorb_tage == null ? '' : String(s.papierkorb_tage)}
-                  options={[
-                    { value: '', label: tr('shell.settings.trash.never') },
-                    ...s.auswahl.papierkorb_tage.map((d) => ({ value: String(d), label: tr('shell.settings.trash.afterDays', { count: d }) })),
-                  ]}
-                  onChange={(v) => askTrash(v === '' ? null : Number(v))}
-                  {...row('papierkorb')}
-                />
-              </Section>
-
-              <KnowledgeSection settings={s} save={save} row={row} />
-
-              <Section title={tr('shell.settings.chat.title')}>
-                <ToggleRow
-                  label={tr('shell.settings.chat.imagesInChat')}
-                  hint={tr('shell.settings.chat.imagesHint')}
-                  checked={s.bilder_im_chat}
-                  onChange={(v) => save('chatbilder', { bilder_im_chat: v })}
-                  {...row('chatbilder')}
-                />
-                <ToggleRow
-                  label={tr('sources.settings.suggest')}
-                  hint={tr('sources.settings.suggestHint')}
-                  checked={s.suggest_notes ?? true}
-                  onChange={(v) => save('suggest_notes', { suggest_notes: v })}
-                  {...row('suggest_notes')}
-                />
-                <ChatViewRows settings={s} save={save} row={row} />
-                <VoiceRow />
-                <ActionRow
-                  label={tr('shell.settings.chat.baseInstruction')}
-                  hint={tr('shell.settings.chat.baseHint')}
-                  action={tr('shell.settings.chat.edit')}
-                  onClick={() => setChatDialog({ open: true, tab: 'grundanweisung' })}
-                />
-                <ActionRow
-                  label={tr('shell.settings.chat.personas')}
-                  hint={tr('shell.settings.chat.personasHint')}
-                  action={tr('shell.settings.chat.open')}
-                  onClick={() => setChatDialog({ open: true, tab: 'personas' })}
-                />
-              </Section>
-
+              </>
+            )}
+            {connection !== 'offline' && <McpSection active={active} blocked={status?.enterprise ? (status.protection?.mode === 'offline' ? 'offline' : 'enterprise') : undefined} />}
+            {connection !== 'offline' && <LocalApiSection active={active} blocked={status?.enterprise ? (status.protection?.mode === 'offline' ? 'offline' : 'enterprise') : undefined} />}
+            {s && (
+              <>
               {status?.engine?.id === 'sdcpp' ? (
                 <SdCppEngineSection
                   status={status}
@@ -305,27 +340,9 @@ export function SettingsPage({
               ) : (
                 <EngineSection settings={s} engineLabel={engineName(status?.engine)} version={status?.engine?.version ?? null} ready={status?.engine?.ready ?? null} />
               )}
-            </>
-          )}
-          {/* these need the server, not the settings file: shown even if settings did not load */}
-          {connection !== 'offline' && <MoreSection save={save} row={row} />}
-          {connection !== 'offline' && <BackupSection active={active} />}
-          {connection !== 'offline' && <ChatImportSection />}
-          {connection !== 'offline' && <LocalApiSection active={active} blocked={status?.enterprise ? (status.protection?.mode === 'offline' ? 'offline' : 'enterprise') : undefined} />}
-          {connection !== 'offline' && <McpSection active={active} blocked={status?.enterprise ? (status.protection?.mode === 'offline' ? 'offline' : 'enterprise') : undefined} />}
-          {status?.enterprise ? (
-            <Section title={tr('shell.settings.about.title')}>
-              <div className="set-row">
-                <div className="set-row__text">
-                  <span className="set-row__label">Cloudfree Studio {status.version}</span>
-                  <p className="set-row__hint">
-                    {tr(status.protection?.mode === 'offline' ? 'models.workspace.mode_offline' : 'models.workspace.enterprise')}. {tr('look.settings.noUpdates')}
-                  </p>
-                </div>
-              </div>
-            </Section>
-          ) :
-            <UpdateSection active={active} version={status?.version} applyState={status?.update?.apply} />}
+              </>
+            )}
+          </Group>
         </div>
       </div>
 
@@ -365,6 +382,58 @@ export function SettingsPage({
         </p>
       </ConfirmDialog>
     </main>
+  )
+}
+
+/** What people type for a section that is called something else ("microphone", "delete"). */
+const otherWords = (tr: typeof translate): Record<string, string> => ({
+  [tr('common.language.title')]: tr('look.settings.words.language'),
+  [tr('look.appearance.title')]: tr('look.settings.words.appearance'),
+  [tr('shell.settings.notify.title')]: tr('look.settings.words.notify'),
+  [tr('appMore.keys.section')]: tr('look.settings.words.keyboard'),
+  [tr('look.settings.answers')]: tr('look.settings.words.answers'),
+  [tr('look.settings.helpers')]: tr('look.settings.words.helpers'),
+  [tr('chat.knowledge.title')]: tr('look.settings.words.knowledge'),
+  [tr('models.settings.title')]: tr('look.settings.words.models'),
+  [tr('shell.settings.image.title')]: tr('look.settings.words.image'),
+  [tr('models.workspace.securityTitle')]: tr('look.settings.words.security'),
+  [tr('backup.title')]: tr('look.settings.words.backup'),
+  [tr('share.import.label')]: tr('look.settings.words.import'),
+  [tr('shell.settings.trash.title')]: tr('look.settings.words.trash'),
+  [tr('appMore.section')]: tr('look.settings.words.help'),
+  [tr('shell.settings.qwen.title')]: tr('look.settings.words.memory'),
+  [tr('shell.settings.later.title')]: tr('look.settings.words.later'),
+  [tr('connect.mcp.title')]: tr('look.settings.words.mcp'),
+  [tr('shell.settings.localApi.title')]: tr('look.settings.words.api'),
+})
+
+/** What people look for together. The last group is folded: few need it, and it says so. */
+function Group({ id, title, note, folded, searching, hidden, children }: {
+  id: string
+  title: string
+  note?: string
+  folded?: boolean
+  /** A search opens the group, so what it finds can be seen. */
+  searching?: boolean
+  hidden?: boolean
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  if (!folded)
+    return (
+      <div className="set-group" role="group" aria-labelledby={`set-group-${id}`} hidden={hidden || undefined}>
+        <p className="set-group__title" id={`set-group-${id}`}>{title}</p>
+        {children}
+      </div>
+    )
+  return (
+    <details className="set-group" open={open || searching} onToggle={(e) => { if (!searching) setOpen(e.currentTarget.open) }}>
+      <summary>
+        <span className="set-group__title">{title}</span>
+        <span className="set-group__note">{note}</span>
+      </summary>
+      {children}
+    </details>
   )
 }
 

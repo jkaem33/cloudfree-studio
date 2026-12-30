@@ -159,13 +159,13 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
     overlay: visible && copying && settled ? <SelectionBar scroller={scroller} onQuote={quote} onAside={answers ? askAside : null} onChat={(words) => ownChat(words)} /> : null,
     again,
     /** For the menu of an answer. */
-    more: (m: UiMessage, first: boolean, last: boolean): MenuEntry[] => [
-      { key: 'topic', label: t('flow.topic.menu'), hint: t('flow.topic.menuHint'), icon: <SquarePen {...icon} />, onSelect: () => ownChat(m.content) },
-      ...(m.id && !condensed.inside.has(m.key) ? [
-        ...(last ? [] : [{ key: 'upto', separated: true, label: t('flow.condense.upTo'), icon: <FoldVertical {...icon} />, disabled: !canCondense, onSelect: () => void condense.start({ last: m.id }) }]),
+    more: (m: UiMessage, first: boolean, last: boolean): { topic: MenuEntry; condense: MenuEntry[] } => ({
+      topic: { key: 'topic', label: t('flow.topic.menu'), hint: t('flow.topic.menuHint'), icon: <SquarePen {...icon} />, onSelect: () => ownChat(m.content) },
+      condense: m.id && !condensed.inside.has(m.key) ? [
+        ...(last ? [] : [{ key: 'upto', label: t('flow.condense.upTo'), icon: <FoldVertical {...icon} />, disabled: !canCondense, onSelect: () => void condense.start({ last: m.id }) }]),
         ...(first || last ? [] : [{ key: 'from', label: t('flow.condense.from'), icon: <FoldVertical {...icon} />, disabled: !canCondense, onSelect: () => void condense.start({ first: m.id }) }]),
-      ] : []),
-    ],
+      ] : [],
+    }),
     isCondensed: (m: UiMessage) => condensed.inside.has(m.key),
     /** After a message: the card of the part that ends with it. */
     card: (m: UiMessage) => {

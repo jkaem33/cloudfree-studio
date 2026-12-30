@@ -175,7 +175,7 @@ export function Tour({ onEnd }: { onEnd: () => void }) {
         </div>
         <footer>
           {models ? (
-            <button type="button" className="btn btn--secondary btn--sm" onClick={() => { end(); openModelsPage() }}>{t('models.page.title')}</button>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => { end(); openModelsPage(step?.id === 'image' ? 'image' : 'chat') }}>{t('models.page.title')}</button>
           ) : step && view.box && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => findTarget(step.targets())?.focus()}>{t('appMore.tour.focus')}</button>
           )}
@@ -225,11 +225,20 @@ export function TourOffer() {
       window.clearTimeout(timer)
     }
   }, [ready, open, announce, t])
-  if (!open) return null
-  const close = () => {
+  const close = useCallback(() => {
     rememberTour()
     setOpen(false)
-  }
+  }, [])
+  // whoever starts to write has found the most important place: the offer gets out of the way
+  useEffect(() => {
+    if (!open) return
+    const on = (e: Event) => {
+      if (e.target instanceof HTMLTextAreaElement && e.target.value) close()
+    }
+    document.addEventListener('input', on)
+    return () => document.removeEventListener('input', on)
+  }, [open, close])
+  if (!open) return null
   return createPortal(
     <section className="tour-card tour-card--offer" aria-label={t('appMore.tour.name')}>
       <p>{t('appMore.tour.offer')}</p>

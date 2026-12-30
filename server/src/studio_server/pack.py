@@ -70,11 +70,11 @@ if not any(prefix == READ_PATH for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((READ_PATH, FILE_BYTES + 1024))
 
 texts({
-    "pack.section.personas": {"en": "Personas", "de": "Personas"},
+    "pack.section.personas": {"en": "Personas", "de": "Rollen"},
     "pack.section.skills": {"en": "Skills", "de": "Skills"},
     "pack.section.manners": {"en": "Manners of answering", "de": "Antwortarten"},
     "pack.section.instruction": {"en": "Base instruction", "de": "Grundanweisung"},
-    "pack.section.prompts": {"en": "Saved prompts", "de": "Gespeicherte Prompts"},
+    "pack.section.prompts": {"en": "Saved texts", "de": "Gespeicherte Texte"},
     "pack.section.workflows": {"en": "Workflows", "de": "Abläufe"},
     "pack.section.tools": {"en": "Own tools", "de": "Eigene Werkzeuge"},
     "pack.section.layouts": {"en": "Layouts of the workspace", "de": "Anordnungen des Arbeitsbereichs"},

@@ -104,16 +104,16 @@ i18n.register({
         "de": "Prompt des Bildes:\n{prompt}\n\nBewerte dieses Bild.",
     },
     # Errors (HTTP details)
-    "nightshift.prompts_missing": {"en": "The prompts are missing.", "de": "Die Prompts fehlen."},
+    "nightshift.prompts_missing": {"en": "The ideas are missing.", "de": "Die Ideen fehlen."},
     "nightshift.count_not_number": {
         "en": "The number of images is not a number.",
         "de": "Die Zahl der Bilder ist keine Zahl.",
     },
-    "nightshift.per_prompt_range": {"en": "1 to {max} images per prompt.", "de": "Je Prompt 1 bis {max} Bilder."},
-    "nightshift.prompt_needed": {"en": "Write down at least one prompt.", "de": "Schreib mindestens einen Prompt auf."},
+    "nightshift.per_prompt_range": {"en": "1 to {max} images per idea.", "de": "Je Idee 1 bis {max} Bilder."},
+    "nightshift.prompt_needed": {"en": "Write down at least one idea.", "de": "Schreib mindestens eine Idee auf."},
     "nightshift.too_many_prompts": {
-        "en": "At most {max} prompts per night shift.",
-        "de": "Höchstens {max} Prompts pro Nachtschicht.",
+        "en": "At most {max} ideas per night shift.",
+        "de": "Höchstens {max} Ideen pro Nachtschicht.",
     },
     "nightshift.too_many_drafts": {
         "en": "At most {max} images per night (now {total}).",

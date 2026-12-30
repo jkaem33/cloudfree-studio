@@ -80,7 +80,7 @@ it.each([undefined, 7])('leaves the written prompt alone when the picture has no
   await open({ prompt: '', seed, art: 'werkzeug' })
   await press('use prompt')
   expect(seen.setDraft).not.toHaveBeenCalled()
-  expect(seen.toast).toHaveBeenCalledWith('This picture has no prompt.')
+  expect(seen.toast).toHaveBeenCalledWith('This picture has no description.')
   expect(host.textContent).toContain('use prompt')
 })
 

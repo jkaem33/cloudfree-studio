@@ -139,7 +139,7 @@ Models from the online search never run in Enterprise. Studio checks each model,
 | Save workspace content | yes | yes | yes |
 | Save one chat or one image as a file | yes | yes | yes |
 | Export everything as one archive | yes | yes | no |
-| Take over chats from other AI apps | yes | yes | no |
+| Bring in chats from other AI apps | yes | yes | no |
 | Pass on or import packages with personas, skills and settings | yes | yes | no |
 | Backup under Settings | no | no | no |
 | Online search, updates, local API, connections (MCP) | no | no | no |

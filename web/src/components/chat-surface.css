@@ -224,6 +224,14 @@
   content: none;
 }
 
+/* the conversation fades at its edges (a mask), so glass in it cannot blur what lies behind:
+   its menus have a ground of their own */
+.conv .pop {
+  background: var(--bg-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* ---------- under an answer ---------- */
 
 .msg--ai .msg__foot {
@@ -457,9 +465,33 @@
   flex: none;
   width: 8px;
   height: 8px;
-  margin-inline-end: 8px;
+  margin-inline: 8px 3px;
   border-radius: 50%;
   background: var(--accent);
+}
+.chat-item__title.is-new {
+  color: var(--ink);
+  font-weight: 600;
+}
+/* the menu of the row takes the place of the dot; on a touch screen it is always there */
+@media (pointer: coarse), (max-width: 743px) {
+  .chat-item__new {
+    margin-inline-end: 38px;
+  }
+  .chat-item .chat-item__title.is-new {
+    -webkit-mask-image: none;
+    mask-image: none;
+    text-overflow: ellipsis;
+  }
+}
+.chat-item.has-menu .chat-item__new,
+.chat-item:has(.chat-item__more:focus-visible) .chat-item__new {
+  visibility: hidden;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-item:hover .chat-item__new {
+    visibility: hidden;
+  }
 }
 .archive-head {
   margin-top: var(--s-3);
@@ -472,12 +504,24 @@
 .archive-head__chev.is-open {
   transform: rotate(90deg);
 }
-.bookmarks-nav {
-  margin-top: var(--s-3);
-  color: var(--ink-3);
+/* the search and the menu with the rarer places of the chats, in one row */
+.side-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: var(--s-1) 0 var(--s-2);
 }
-.bookmarks-nav + .deleted-chats {
-  margin-top: 0;
+.side-tools > .side-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.side-tools > .sidebar__label:not(.sr-only) {
+  flex: 1;
+}
+.side-tools .menu {
+  right: 0;
+  left: auto;
 }
 .archive-older {
   margin: 2px 10px 6px;
@@ -534,6 +578,12 @@
     display: none;
   }
 }
+/* the narrowest phones: the names of the chips go before the send button wraps */
+@media (max-width: 359px) {
+  .composer__bar .chip--menu .chip-label {
+    display: none;
+  }
+}
 /* "Personas, notes and skills" has more parts than fit side by side on a phone: they wrap */
 @media (max-width: 560px) {
   .cs-dialog .seg {
@@ -562,4 +612,42 @@
   .pane[data-beside] {
     padding-right: 0;
   }
+}
+
+/* The name of the chat in the header: a click changes it */
+.pane-head__rename {
+  max-width: 100%;
+  margin-left: -8px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-head__title.is-editing {
+  overflow: visible;
+}
+.pane-head__title .input {
+  width: min(100%, 420px);
+  height: 36px;
+  margin-left: -8px;
+  padding: 0 8px;
+  font-weight: 600;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pane-head__rename:hover {
+    background: var(--bg-muted);
+  }
+}
+/* dictating, talking and sending stand at the end of the bar */
+.composer__gap {
+  flex: 1;
+  min-width: 0;
+}
+/* how fast an answer came is for the view "All details" (and in its menu) */
+.chat:not([data-view='details']) .msg__numbers {
+  display: none;
 }

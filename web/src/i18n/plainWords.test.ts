@@ -6,7 +6,7 @@ import { DICTIONARIES } from './dictionaries'
 const JARGON = new RegExp([
   'embedding[- ]model', 'inference', 'quanti[sz]', 'vocoder', '\\bVAE\\b', 'text[- ]encoder', '\\bCFG\\b',
   'repositor', 'manifest', 'weight files', 'Gewichtsdatei', 'metadat', 'latency', 'latenz', '\\bmedian\\b',
-  'markov', 'transfer service', '\\bvolumes?\\b(?=.*(encrypt|verschlüsselt))', '\\bgraph(en)?\\b',
+  'markov', 'Shotliste', 'Kontaktbogen', 'contact sheet', 'transfer service', '\\bvolumes?\\b(?=.*(encrypt|verschlüsselt))', '\\bgraph(en)?\\b',
 ].join('|'), 'i')
 
 function texts(node: unknown, path = ''): [string, string][] {

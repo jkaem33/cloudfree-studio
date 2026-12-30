@@ -28,11 +28,15 @@ import {
   nextPace,
   noImages,
   progressLine,
+  purposeState,
+  quickChat,
+  roughTime,
   setProgress,
   shouldOnboard,
   shownPresets,
   stateLabel,
   stateTone,
+  suggestedModels,
 } from './models'
 
 describe('chatModelName', () => {
@@ -154,11 +158,36 @@ describe('groups', () => {
       model({ id: 'llama', role: 'engine', roles: ['engine'], fit: null }),
     ]
     const g = groupModels(list)
-    expect(g.map((x) => x.id)).toEqual(['chat', 'image', 'video', 'extras', 'engines'])
-    expect(g[0].models.map((m) => m.id)).toEqual(['rec', 'small', 'big'])
+    expect(g.map((x) => x.id)).toEqual(['chat', 'image', 'video', 'voice', 'knowledge', 'engines'])
+    expect(g[0].models.map((m) => m.id)).toEqual(['rec', 'helper', 'small', 'big'])
     expect(g[2].models[0].id).toBe('wan')
-    expect(g[3].models.map((m) => m.id).sort()).toEqual(['helper', 'whisper'])
-    expect(g[4].models[0].id).toBe('llama')
+    expect(g[3].models.map((m) => m.id)).toEqual(['whisper'])
+    expect(g[5].models[0].id).toBe('llama')
+  })
+
+  it('suggests a model where the catalog recommends none: what runs best here, moves a picture, speaks the language', () => {
+    const video = (id: string, name: string, fit: 'good' | 'too_large' | 'cpu', over: Partial<Model> = {}) =>
+      model({ id, name, role: 'video', roles: ['video'], fit: { fit, reason: '' }, ...over })
+    const all = [
+      video('t2v', 'Wan T2V', 'good', { size_bytes: 1 }), video('ti2v', 'Wan TI2V', 'good', { size_bytes: 9 }), video('huge', 'H3 I2V', 'too_large'),
+      video('lips', 'Wav2Lip', 'good', { backend: 'wav2lip', size_bytes: 0 }),
+      model({ id: 'kerstin', name: 'Kerstin · Deutsch', role: 'tts', roles: ['tts'] }), model({ id: 'lessac', name: 'Lessac · English', role: 'tts', roles: ['tts'] }),
+      model({ id: 'pic', role: 'image', roles: ['image'], recommended: true }), model({ id: 'pic2', role: 'image', roles: ['image'] }),
+    ]
+    expect(suggestedModels(all, 'de')).toEqual(['ti2v', 'kerstin'])
+    expect(suggestedModels(all, 'en')).toEqual(['ti2v', 'lessac'])
+    expect(suggestedModels([video('slow', 'Wan', 'cpu')], 'en')).toEqual(['slow'])
+    expect(suggestedModels([video('huge', 'H3', 'too_large')], 'en')).toEqual([])
+  })
+
+  it('says for every purpose whether it works here', () => {
+    const image = (over: Partial<Model>) => model({ role: 'image', roles: ['image'], ...over })
+    expect(purposeState([image({})], 'image').state).toBe('missing')
+    // an upscaler alone makes no picture
+    expect(purposeState([model({ role: 'upscale', roles: ['upscale'], state: 'installed' })], 'image').state).toBe('missing')
+    expect(purposeState([image({ state: 'downloading', job: job({ progress: 0.4 }) })], 'image')).toEqual({ state: 'loading', percent: 0.4 })
+    expect(purposeState([image({ state: 'installed' })], 'image').state).toBe('ready')
+    expect(purposeState([model({ role: 'helper', roles: ['helper', 'chat'], state: 'installed' })], 'chat').state).toBe('ready')
   })
 })
 
@@ -253,12 +282,12 @@ describe('fit', () => {
     expect(fitTone('tight')).toBe('wait')
     expect(fitTone('too_large')).toBe('err')
     expect(fitTone(null)).toBe('neutral')
-    expect(fitLabel('too_large')).toBe('Too large')
+    expect(fitLabel('too_large')).toBe('Too large for this computer')
     expect(fitReason(model({ fit: { fit: 'too_large', reason: 'not_enough_memory', needed_bytes: 24e9 } }))).toBe(
       'Needs about 22 GB of memory; this computer does not have enough.',
     )
     setLang('de', { persist: false })
-    expect(fitLabel('tight')).toBe('Knapp')
+    expect(fitLabel('tight')).toBe('Läuft, wird aber knapp')
   })
 })
 
@@ -326,6 +355,18 @@ describe('onboarding', () => {
     expect(downloadOrder(rec, 'recommended', list)).toEqual(['chat', 'engine', 'image', 'extra'])
     expect(downloadOrder(rec, 'recommended', [...list.slice(0, 2), model({ id: 'image', state: 'installed' }), model({ id: 'extra', state: 'queued' })])).toEqual(['chat', 'engine'])
     expect(downloadOrder(rec, 'minimal', list)).toEqual(['chat'])
+  })
+
+  it('loads a much smaller chat model of the set first', () => {
+    const helper = (size: number) => [model({ id: 'chat', size_bytes: 1000 }), model({ id: 'image' }), model({ id: 'extra', roles: ['helper', 'chat'], size_bytes: size })]
+    expect(downloadOrder(rec, 'recommended', helper(100))[0]).toBe('extra')
+    expect(downloadOrder(rec, 'recommended', helper(900))[0]).toBe('chat')
+    expect(quickChat(rec, 'minimal', helper(100))).toBeNull()
+  })
+
+  it('says roughly how long a download takes', () => {
+    setLang('en', { persist: false })
+    expect([1e6, 3.1e9, 20e9, 42e9].map((b) => roughTime(b))).toEqual(['1 min', '9 min', '55 min', '2 hours'])
   })
 
   it('hides "Without extras" only where it is the same as "Minimal"', () => {

@@ -5,20 +5,24 @@ import { chatDate } from '../lib/format'
 import { useDraft } from '../lib/drafts'
 import { freeName, LEARN_CHARS, readCards, readQuestions, savedSets, setsFull, storeSets, titleOf, type Card, type LearnKind, type LearnSet, type Question } from '../lib/learn'
 import { runStep } from '../lib/step'
-import { FileField } from './FileField'
+import { useUndoable } from '../lib/undoable'
 import { Markdown } from './Markdown'
+import { ModelsButton } from './ModelsButton'
 import { Speech } from './Speech'
-import { ConfirmDialog, IconButton, cx, useToast } from './ui'
+import { IconButton, cx } from './ui'
+import { WorkText } from './WorkText'
 import './learn.css'
 
 const KINDS = ['quiz', 'cards', 'summary'] as const
 const ICONS = { quiz: BookOpenCheck, cards: GalleryHorizontalEnd, summary: AudioLines }
 
 /** Learn with one's own text: a quiz, flash cards or a summary to listen to. */
-export function LearnArea({ busy, blocked, model, read, fail, perform, progress, toSound }: {
+export function LearnArea({ busy, blocked, canInstall, model, read, fail, perform, progress, toSound }: {
   busy: boolean
   /** Why the model may not work, null: it may. */
   blocked: string | null
+  /** The Models page can change that. */
+  canInstall?: boolean
   model?: string
   read: (file: File) => Promise<string>
   fail: (error: unknown) => void
@@ -28,12 +32,11 @@ export function LearnArea({ busy, blocked, model, read, fail, perform, progress,
   toSound: (text: string) => void
 }) {
   const t = useT()
-  const toast = useToast()
+  const undoable = useUndoable()
   const [material, setMaterial] = useDraft('learn.text')
   const [name, setName] = useDraft('learn.name')
   const [sets, setSets] = useState(savedSets)
   const [openId, setOpenId] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState<LearnSet | null>(null)
   const [reading, setReading] = useState(false)
   const list = useRef<HTMLElement>(null)
   /** Something was just made: once the work is over, the focus goes there. */
@@ -47,12 +50,25 @@ export function LearnArea({ busy, blocked, model, read, fail, perform, progress,
       made?.querySelector('h4')?.focus({ preventScroll: true })
     })
   }, [busy])
-  const why = useId()
+  const id = useId()
   const current = sets.find((s) => s.id === openId)
 
   const keep = (next: LearnSet[]) => {
     storeSets(next)
     setSets(next)
+  }
+  /** Gone at once, with a way back: it goes to where it stood, even if something new was made meanwhile. */
+  const drop = (set: LearnSet) => {
+    const at = sets.indexOf(set)
+    try {
+      keep(savedSets().filter((s) => s.id !== set.id))
+      if (openId === set.id) setOpenId(null)
+      undoable('gone', set.name, () => {
+        const now = savedSets()
+        try { keep([...now.slice(0, at), set, ...now.slice(at)]) } catch (err) { fail(err) }
+      })
+    } catch (err) { fail(err) }
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('.learn__sets button, textarea')?.focus())
   }
   const take = async (files: File[]) => {
     setReading(true)
@@ -83,112 +99,86 @@ export function LearnArea({ busy, blocked, model, read, fail, perform, progress,
       fresh.current = true
     })
 
-  const reason = blocked ?? (material.length > LEARN_CHARS ? t('work.learn.tooLong', { max: LEARN_CHARS, count: material.length }) : setsFull(sets) ? t('work.learn.full') : null)
+  const reason = (material.length > LEARN_CHARS ? t('work.learn.tooLong', { max: LEARN_CHARS, count: material.length }) : setsFull(sets) ? t('work.learn.full') : null)
+
+  const why = blocked || !material.trim() && t('work.learn.needText') || reason
 
   return (
     <section className="text-tool learn" ref={list}>
-      <h3>{t('work.learn.title')}</h3>
-      <p>{t('work.learn.hint')}</p>
-      <label>
-        {t('work.learn.material')}
-        <textarea
-          rows={8}
-          value={material}
-          placeholder={t('work.learn.placeholder')}
-          onChange={(e) => setMaterial(e.target.value)}
-          onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
-          onDrop={(e) => {
-            if (!e.dataTransfer.files.length) return
-            e.preventDefault()
-            void take([...e.dataTransfer.files])
-          }}
-        />
-      </label>
-      <div className="library-tools">
-        <FileField label={t('work.learn.files')} multiple disabled={busy || reading} onFiles={(files) => void take(files)} />
-        <input className="input learn__name" aria-label={t('work.learn.name')} placeholder={t('work.learn.name')} maxLength={50} value={name} onChange={(e) => setName(e.target.value)} />
-        {material && (
-          <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setMaterial(''); setName('') }}>{t('work.learn.clear')}</button>
+      <header className="tool-head"><h3>{t('work.learn.title')}</h3><p>{t('work.learn.hint')}</p></header>
+      <div className="tool-split learn__split" data-with={sets.length > 0 || undefined}>
+        <div className="learn__main">
+          <div className="tool-form" hidden={!!current}>
+            <WorkText label={t('work.learn.material')} placeholder={t('work.learn.placeholder')} rows={10} value={material} put={setMaterial}
+              take={(files) => void take(files)} add={{ label: t('work.learn.files') }} disabled={busy || reading}>
+              {!material && <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setMaterial(t('work.learn.example')); setName(t('work.learn.exampleName')) }}>{t('work.learn.try')}</button>}
+            </WorkText>
+            <label className="field-short">
+              {t('work.learn.name')}
+              <input type="text" maxLength={50} value={name} disabled={busy} placeholder={t('work.learn.nameExample')} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <div className="choice-row" role="group" aria-label={t('work.learn.what')}>
+              {KINDS.map((kind) => {
+                const Icon = ICONS[kind]
+                return (
+                  <button key={kind} type="button" className="work-choice work-choice--go" disabled={busy || reading || !!why} aria-describedby={why ? id : undefined} onClick={() => void make(kind)}>
+                    <Icon width={18} height={18} strokeWidth={1.75} aria-hidden />
+                    <strong>{t(`work.learn.make.${kind}`)}</strong>
+                    <span>{t(`work.learn.about.${kind}`)}</span>
+                  </button>
+                )
+              })}
+            </div>
+            {why && <p id={id} className="tool-note">{why} {blocked && canInstall && <ModelsButton purpose="chat" />}</p>}
+          </div>
+
+          {current && (
+            <div className="learn__open" key={current.id}>
+              <header className="learn__head">
+                <h4 tabIndex={-1}>{current.name}</h4>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => {
+                  setOpenId(null)
+                  requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-set="${current.id}"] button`)?.focus())
+                }}>{t('work.learn.close')}</button>
+              </header>
+              {current.questions && <Quiz questions={current.questions} />}
+              {current.cards && <Cards cards={current.cards} />}
+              {current.summary && (
+                <>
+                  <div className="library-tools">
+                    <span className="learn__speech"><Speech text={current.summary} /></span>
+                    <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => toSound(current.summary!)}>{t('work.learn.toSound')}</button>
+                  </div>
+                  <div className="learn__summary md"><Markdown text={current.summary} /></div>
+                </>
+              )}
+              <p className="learn__check">{t('work.learn.check')}</p>
+            </div>
+          )}
+        </div>
+
+        {sets.length > 0 && (
+          <section className="tool-side" aria-labelledby={id + 'saved'}>
+            <h4 id={id + 'saved'}>{t('work.learn.saved')}</h4>
+            <ul className="learn__sets">
+              {sets.map((s) => {
+                const Icon = ICONS[s.kind]
+                return (
+                  <li key={s.id} data-set={s.id}>
+                    <button type="button" className="learn__set" aria-expanded={s.id === openId} onClick={() => setOpenId(s.id === openId ? null : s.id)}>
+                      <Icon width={16} height={16} strokeWidth={1.75} aria-hidden />
+                      <span><strong>{s.name}</strong> <span>{chatDate(s.date)}</span></span>
+                    </button>
+                    <IconButton label={t('work.learn.remove', { name: s.name })} size="sm" onClick={() => drop(s)}>
+                      <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
+                    </IconButton>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
         )}
       </div>
-      <div className="library-tools">
-        {KINDS.map((kind) => {
-          const Icon = ICONS[kind]
-          return (
-            <button key={kind} type="button" className="btn btn--secondary" disabled={busy || reading || !material.trim() || !!reason} aria-describedby={reason ? why : undefined} onClick={() => void make(kind)}>
-              <Icon width={16} height={16} strokeWidth={1.75} aria-hidden />
-              {t(`work.learn.make.${kind}`)}
-            </button>
-          )
-        })}
-      </div>
-      {reason && <p id={why}>{reason}</p>}
-
-      {current && (
-        <div className="learn__open" key={current.id}>
-          <header className="learn__head">
-            <h4 tabIndex={-1}>{current.name}</h4>
-            <IconButton label={t('work.learn.close')} size="sm" onClick={() => {
-              setOpenId(null)
-              requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-set="${current.id}"] button`)?.focus())
-            }}>
-              <X width={16} height={16} aria-hidden />
-            </IconButton>
-          </header>
-          {current.questions && <Quiz questions={current.questions} />}
-          {current.cards && <Cards cards={current.cards} />}
-          {current.summary && (
-            <>
-              <div className="library-tools">
-                <span className="learn__speech"><Speech text={current.summary} /></span>
-                <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => toSound(current.summary!)}>{t('work.learn.toSound')}</button>
-              </div>
-              <Markdown text={current.summary} />
-            </>
-          )}
-          <p className="learn__check">{t('work.learn.check')}</p>
-        </div>
-      )}
-
-      {sets.length > 0 && (
-        <>
-          <h4>{t('work.learn.saved')}</h4>
-          <ul className="learn__sets">
-            {sets.map((s) => {
-              const Icon = ICONS[s.kind]
-              return (
-                <li key={s.id} data-set={s.id}>
-                  <Icon width={16} height={16} strokeWidth={1.75} aria-hidden />
-                  <button type="button" className="link-btn" aria-expanded={s.id === openId} onClick={() => setOpenId(s.id === openId ? null : s.id)}>{s.name}</button>
-                  <span>{chatDate(s.date)}</span>
-                  <IconButton label={t('work.learn.remove', { name: s.name })} size="sm" onClick={() => setDeleting(s)}>
-                    <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
-                  </IconButton>
-                </li>
-              )
-            })}
-          </ul>
-        </>
-      )}
-      <ConfirmDialog
-        open={!!deleting}
-        title={t('work.learn.removeTitle')}
-        confirmLabel={t('work.learn.removeConfirm')}
-        danger
-        onCancel={() => setDeleting(null)}
-        onConfirm={() => {
-          try {
-            keep(savedSets().filter((s) => s.id !== deleting?.id))
-            if (openId === deleting?.id) setOpenId(null)
-            toast(t('work.learn.removed'))
-          } catch (err) {
-            fail(err)
-          }
-          setDeleting(null)
-        }}
-      >
-        {t('work.learn.removeBody', { name: deleting?.name ?? '' })}
-      </ConfirmDialog>
     </section>
   )
 }

@@ -28,6 +28,12 @@ function loadVideo(url:string,signal?:AbortSignal) {
 }
 export async function videoLength(url:string) {
   const video=await loadVideo(url)
+  // A recording of the browser, also Studio's own film, does not say how long it is before one went to its end
+  if(video.duration===Infinity)await new Promise<void>(done=>{
+    const timer=setTimeout(done,10_000)
+    video.ondurationchange=()=>{if(video.duration!==Infinity){clearTimeout(timer);done()}}
+    video.currentTime=1e7
+  })
   const {duration}=video
   video.removeAttribute('src')
   video.load()

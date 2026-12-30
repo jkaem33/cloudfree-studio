@@ -7,6 +7,7 @@ import { dateValue } from '../lib/format'
 import { t } from '../i18n'
 import { chatDraft, forgetChatDrafts, hasDraft, keepOnPage, setDraft, TEMPORARY_DRAFT } from '../lib/drafts'
 import { storedProjekt } from '../lib/project'
+import { forgetQueues } from './queue'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 import { chatViewApi } from '../api/chatView'
 import { useShelfNews } from './chatShelf'
@@ -353,7 +354,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       setChats(list)
       for (const c of list) if (c.temporary) keepOnPage(c.id, true)
       // a chat this page knows can be newer than the list
-      forgetChatDrafts((id) => list.some((c) => c.id === id) || id in convRef.current)
+      const known = (id: string) => list.some((c) => c.id === id) || id in convRef.current
+      forgetChatDrafts(known)
+      forgetQueues(known)
       setChatsError(null)
       setChatsLoaded(true)
       return list
@@ -1295,6 +1298,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         throw err
       }
       setDraft(chatDraft(id), '')
+      forgetQueues((chat) => chat !== id)
       remoteChats.current.delete(id)
       attachments.current.get(id)?.abort()
       resumeAt.current.delete(id)

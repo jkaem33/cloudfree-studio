@@ -1,22 +1,69 @@
 // @vitest-environment jsdom
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { StudioImage } from '../api/types'
-vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ jobs: [], gallery: { images: [] }, status: {} }) }))
-import { TileMenu } from './GalleryTools'
+import { VIDEO_NEW_EVENT, type VideoStart } from '../state/videos'
 
-afterEach(() => vi.unstubAllGlobals())
-it.each([['', false], ['a red bridge', true]])('offers “Use prompt” only for a picture with a prompt (%j)', async (prompt, offered) => {
+const make = (id: string, over: object = {}) =>
+  ({ id, sheet: `B-${id}`, prompt: id, preset: 'final', url: `/media/${id}.png`, width: 1216, height: 896, seed: 7, ...over }) as unknown as StudioImage
+const images = [make('one'), make('two', { favorit: true }), make('three')]
+const bulkImages = vi.hoisted(() => vi.fn(async (ids: string[]) => ({ ok: ids, images: [] })))
+vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ jobs: [], gallery: { images }, status: {}, projekte: [], bulkImages }) }))
+import { SelectionBar, TileMenu, takeChange } from './GalleryTools'
+
+let host: HTMLDivElement, root: Root
+const no = () => {}
+const starts: (VideoStart | undefined)[] = []
+const onVideo = (e: Event) => void starts.push((e as CustomEvent<VideoStart | undefined>).detail)
+beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  HTMLElement.prototype.showPopover = () => {}
-  HTMLElement.prototype.hidePopover = () => {}
-  const img = { id: 'one', sheet: 'B-0001', prompt, preset: 'final', art: 'werkzeug', width: 40, height: 30, seed: 7 } as unknown as StudioImage
-  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host), no = () => {}
-  await act(async () => root.render(<TileMenu target={{ img, x: 0, y: 0 } as never} selection={null} selected={false}
-    onClose={no} onOpen={no} onUsePrompt={no} onToggleSelect={no} onClearSelection={no} onTrashed={no} />))
-  expect(host.textContent).toContain('Open')
-  expect(host.textContent!.includes('Use prompt')).toBe(offered)
+  HTMLElement.prototype.showPopover = no
+  HTMLElement.prototype.hidePopover = no
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+  starts.length = 0
+  bulkImages.mockClear()
+  window.addEventListener(VIDEO_NEW_EVENT, onVideo)
+})
+afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  window.removeEventListener(VIDEO_NEW_EVENT, onVideo)
+  vi.unstubAllGlobals()
+})
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent!.includes(text))
+const menu = (img: StudioImage, over: object = {}) =>
+  <TileMenu target={{ img, x: 0, y: 0, from: null }} selection={null} selected={false}
+    onClose={no} onOpen={no} onUsePrompt={no} onToggleSelect={no} onClearSelection={no} onTrashed={no} {...over} />
+
+it.each([['', false], ['a red bridge', true]])('offers a new picture with the same description only when there is one (%j)', async (prompt, offered) => {
+  await act(async () => root.render(menu(make('one', { prompt, art: 'werkzeug', width: 40, height: 30 }))))
+  expect(host.textContent).toContain('Open')
+  expect(host.textContent!.includes('New picture with this description')).toBe(offered)
+})
+
+it('leads from a picture to its change and to a video', async () => {
+  const onOpen = vi.fn()
+  await act(async () => root.render(menu(images[0], { onOpen })))
+  await act(async () => button('Change this picture')!.click())
+  expect(onOpen).toHaveBeenCalledWith(images[0])
+  // the viewer takes the wish once, and only for this picture
+  expect([takeChange('two'), takeChange('one'), takeChange('one')]).toEqual([false, true, false])
+  await act(async () => button('Make a video from it')!.click())
+  expect(starts).toEqual([{ image: { id: 'one', url: expect.stringContaining('/media/one.png'), width: 1216, height: 896 } }])
+})
+
+it('makes a film of the chosen pictures, in the order they were chosen', async () => {
+  const bar = (ids: string[]) => <SelectionBar ids={ids} allCount={3} onSelectAll={no} onClear={no} onTrashed={no} />
+  await act(async () => root.render(bar(['three', 'one'])))
+  await act(async () => button('Make a film from them')!.click())
+  expect(starts).toEqual([{ way: 'film', film: [{ id: 'three', url: expect.any(String) }, { id: 'one', url: expect.any(String) }] }])
+  // one star button: it takes the mark away only when every chosen picture has it
+  await act(async () => button('Favorite')!.click())
+  expect(bulkImages).toHaveBeenLastCalledWith(['three', 'one'], 'favorit')
+  await act(async () => root.render(bar(['two'])))
+  expect(button('Make a video from it')).toBeDefined()
+  await act(async () => button('Not a favorite')!.click())
+  expect(bulkImages).toHaveBeenLastCalledWith(['two'], 'kein_favorit')
 })

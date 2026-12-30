@@ -1,8 +1,9 @@
-import { useId, useState } from 'react'
-import { Check, ChevronDown, FileSearch, X } from 'lucide-react'
+import { useId } from 'react'
+import { Check, ChevronDown, FileSearch, Minus, X } from 'lucide-react'
 import type { KnowledgePassage } from '../api/types'
 import type { ResearchState } from '../api/sources'
-import { duration } from '../lib/format'
+import { useFolded } from '../lib/chatView'
+import { duration, integer } from '../lib/format'
 import { t as translate, useT } from '../i18n'
 import { sourceName } from './Knowledge'
 import { Markdown } from './Markdown'
@@ -39,7 +40,7 @@ export function ResearchCard({ research, live, passages, onSource, onWrite, disa
   disabled?: boolean
 }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useFolded()
   const id = useId()
   const running = live && research.state === 'running'
   const passage = (n: number) => passages.find((p) => p.n === n)
@@ -49,7 +50,7 @@ export function ResearchCard({ research, live, passages, onSource, onWrite, disa
       {research.questions.map((q, i) => (
         <li key={i}>
           <span className="research__mark" aria-hidden>
-            {q.found != null ? <Check width={13} height={13} strokeWidth={2} /> : running ? <Spinner size={12} /> : <X width={13} height={13} strokeWidth={2} />}
+            {q.found ? <Check width={13} height={13} strokeWidth={2} /> : q.found === 0 ? <Minus width={13} height={13} strokeWidth={2} /> : running ? <Spinner size={12} /> : <X width={13} height={13} strokeWidth={2} />}
           </span>
           <span className="research__q">{q.text}</span>
           {q.found != null && <span className="research__n">{q.found ? t('sources.research.passages', { count: q.found }) : t('sources.research.nothing')}</span>}
@@ -84,7 +85,7 @@ export function ResearchCard({ research, live, passages, onSource, onWrite, disa
         <FileSearch width={14} height={14} strokeWidth={1.75} aria-hidden />
         <span>
           {t(stopped ? 'sources.research.stopped' : 'sources.research.done', { sums: sums(research) })}
-          {!stopped && !!research.seconds && <> · {duration(research.seconds)}</>}
+          {!stopped && !!research.seconds && <> · {research.seconds < 60 ? t('common.unit.seconds', { n: integer(research.seconds) }) : duration(research.seconds)}</>}
         </span>
         <ChevronDown className={cx('msg-sources__chev', open && 'is-open')} width={14} height={14} strokeWidth={1.75} aria-hidden />
       </button>

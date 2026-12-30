@@ -28,6 +28,8 @@ export const chatTools = {
     off: 'Start a temporary chat',
     group: 'Temporary',
     emptyText: 'This chat is not saved. It is gone when you delete it or quit Studio. You can still keep it later.',
+    hint: 'is not saved',
+    leave: 'Start a normal chat instead',
     note: 'Temporary chat: not saved, gone when Studio quits.',
     keep: 'Keep this chat',
     kept: 'The chat is saved now.',
@@ -50,7 +52,7 @@ export const chatTools = {
   },
   skills: {
     tab: 'Skills',
-    intro: 'A skill is a saved instruction for a certain kind of task. The chat model sees the name and when it applies, and fetches the instruction by itself when a question calls for it. You can also choose one with / in the message field.',
+    intro: 'A skill is an instruction you write once. Studio uses it by itself when a question fits. Or you choose it with / in the message field.',
     manage: 'Skills',
     manageHint: 'saved instructions for certain tasks',
     named: 'Skill: {name}',

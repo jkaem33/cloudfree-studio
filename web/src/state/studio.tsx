@@ -9,6 +9,7 @@ import { inChunks } from '../lib/palette'
 import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/project'
 import { t } from '../i18n'
 import { setCopyOff } from '../components/ui'
+import { VIDEO_EVENT } from './videos'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -664,6 +665,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         resyncImages()
       }
       window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: { missed: true } }))
+      window.dispatchEvent(new CustomEvent(VIDEO_EVENT))
       everOpened.current = true
     }
     es.onerror = () => {
@@ -709,6 +711,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     es.addEventListener('recognition', (e) => {
       const d = parse(e)
       if (d) window.dispatchEvent(new CustomEvent(RECOGNITION_EVENT, { detail: d }))
+    })
+    es.addEventListener('video', (e) => {
+      window.dispatchEvent(new CustomEvent(VIDEO_EVENT, { detail: parse(e) }))
     })
     es.addEventListener('schedule', (e) => {
       window.dispatchEvent(new CustomEvent('studio:schedule', { detail: parse(e) }))

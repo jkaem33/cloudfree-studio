@@ -82,7 +82,7 @@ export const sources: Shape<typeof en> = {
   },
   settings: {
     suggest: 'Notizen vorschlagen',
-    suggestHint: 'Wenn du etwas Dauerhaftes über dich sagst, kann das Chatmodell eine Notiz vorschlagen. Gespeichert wird sie erst, wenn du auf „Merken“ klickst.',
+    suggestHint: 'Wenn du etwas Dauerhaftes über dich sagst. Gespeichert wird es nur, wenn du zustimmst.',
   },
   export: {
     chats: 'Frühere Chats als Quellen: {list}',

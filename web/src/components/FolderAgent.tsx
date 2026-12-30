@@ -10,6 +10,7 @@ import { AgentRunView, toStart } from './AgentRunView'
 import { FolderPicker } from './Knowledge'
 import { ModelsButton } from './ModelsButton'
 import { StatesPanel } from './StatesPanel'
+import { Go, More } from './ToolPane'
 import { ConfirmDialog, ErrorNote, useToast } from './ui'
 import './folder-agent.css'
 
@@ -188,26 +189,27 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
         : f.before === null || f.after === null ? t('agent.folder.noText') : undefined }))
   }
 
-  if (enterprise) return <section className="text-tool"><h3>{t('agent.folder.title')}</h3><p>{t('agent.folder.enterprise')}</p></section>
+  if (enterprise) return <section className="text-tool"><header className="tool-head"><h3>{t('agent.folder.title')}</h3></header><p className="tool-need">{t('agent.folder.enterprise')}</p></section>
   const current = run && run.id === shown ? run : undefined
   const others = runs.filter(r => r.id !== shown)
-  const missing = blocked ?? (folder ? null : t('agent.folder.noFolder'))
+  const missing = blocked ? <>{blocked} {canInstall && <ModelsButton purpose="chat" />}</> : !folder && t('agent.folder.noFolder')
   return <section className="text-tool folder-agent" ref={place} data-agent-run={current?.id}>
-    <h3>{t('agent.folder.title')}</h3>
-    {!current && <>
-      <p>{t('agent.folder.hint')}</p>
-      <div className="library-tools">
-        {folder && <span className="agent-badge"><Folder size={16} strokeWidth={1.75} aria-hidden /> {folder.anzeige}</span>}
-        <button type="button" ref={picker} className="btn btn--secondary btn--sm" onClick={() => {
-          api.knowledge().then(data => setShortcuts(data.schnellwahl ?? []), () => { /* the list is enough */ })
-          pick(true)
-        }}>{t(folder ? 'agent.folder.change' : 'agent.folder.pick')}</button>
+    <header className="tool-head"><h3>{t('agent.folder.title')}</h3>{!current && <p>{t('agent.folder.hint')}</p>}</header>
+    {!current && <div className="tool-form">
+      <div className="agent-place">
+        <span id={id + 'place'}>{t('agent.folder.place')}</span>
+        <div className="library-tools">
+          {folder && <span className="agent-badge"><Folder size={16} strokeWidth={1.75} aria-hidden /> {folder.anzeige}</span>}
+          <button type="button" ref={picker} className={folder ? 'btn btn--secondary btn--sm' : 'btn btn--primary'} onClick={() => {
+            api.knowledge().then(data => setShortcuts(data.schnellwahl ?? []), () => { /* the list is enough */ })
+            pick(true)
+          }}>{!folder && <Folder size={16} strokeWidth={1.75} aria-hidden />}{t(folder ? 'agent.folder.change' : 'agent.folder.pick')}</button>
+        </div>
       </div>
       <label>{t('agent.folder.goal')}
         <textarea rows={3} maxLength={6000} value={goal} placeholder={t('agent.folder.goalPlaceholder')} onChange={e => setGoal(e.target.value)} /></label>
       {!goal.trim() && <div className="library-tools" role="group" aria-label={t('agent.folder.examples')}>
-        <span aria-hidden>{t('agent.folder.examples')}</span>
-        {EXAMPLES.map(key => <button type="button" key={key} className="btn btn--ghost btn--sm" onClick={() => {
+        {EXAMPLES.map(key => <button type="button" key={key} className="chip" onClick={() => {
           setGoal(t(`agent.folder.example.${key}.goal`))
           if (READ_ONLY.includes(key)) setRights('read')
           else if (rights === 'read') setRights('ask')
@@ -220,21 +222,19 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
           <span><strong>{t(`agent.folder.right.${right}`)}</strong> <span id={id + right}>{t(`agent.folder.rightHint.${right}`)}</span></span>
         </label>)}
       </fieldset>
-      <div className="agent-option">
-        <label><input type="checkbox" checked={planFirst} aria-describedby={id + 'plan'} onChange={e => setPlanFirst(e.target.checked)} /> {t('agent.folder.planFirst')}</label>
-        <p id={id + 'plan'}>{t('agent.folder.planFirstHint')}</p>
-      </div>
-      <div className="library-tools agent-option">
-        <label>{t('agent.folder.rounds')} <select value={rounds} aria-describedby={id + 'rounds'} onChange={e => setRounds(Number(e.target.value))}>
-          {Array.from({ length: limits.rounds }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>
-        <p id={id + 'rounds'}>{t('agent.folder.roundsHint')}</p>
-      </div>
-      <div className="library-tools">
-        <button type="button" className="btn btn--primary" disabled={busy || !!missing || !goal.trim()} aria-describedby={missing ? id + 'why' : undefined}
-          onClick={() => void start()}>{t('agent.folder.start')}</button>
-        {missing && <span id={id + 'why'}>{missing} {blocked && canInstall && <ModelsButton />}</span>}
-      </div>
-    </>}
+      <Go label={t('agent.folder.start')} disabled={busy} why={missing || !goal.trim() && t('agent.folder.noGoal')} onClick={() => void start()} />
+      <More state={[planFirst ? '' : t('agent.folder.noPlan'), rounds === 3 ? '' : `${t('agent.folder.rounds')}: ${rounds}`].filter(Boolean).join(' · ')}>
+        <div className="agent-option">
+          <label><input type="checkbox" checked={planFirst} aria-describedby={id + 'plan'} onChange={e => setPlanFirst(e.target.checked)} /> {t('agent.folder.planFirst')}</label>
+          <p id={id + 'plan'}>{t('agent.folder.planFirstHint')}</p>
+        </div>
+        <div className="library-tools agent-option">
+          <label>{t('agent.folder.rounds')} <select value={rounds} aria-describedby={id + 'rounds'} onChange={e => setRounds(Number(e.target.value))}>
+            {Array.from({ length: limits.rounds }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>
+          <p id={id + 'rounds'}>{t('agent.folder.roundsHint')}</p>
+        </div>
+      </More>
+    </div>}
     {error && <ErrorNote>{error}</ErrorNote>}
     {current && <AgentRunView key={current.id} run={current} live={live} onRun={next => {
       setRun(next)

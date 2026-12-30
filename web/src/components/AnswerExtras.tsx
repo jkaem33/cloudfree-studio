@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Bookmark, CornerDownRight, Ellipsis, Eye, History, X } from 'lucide-react'
+import { Bookmark, CornerDownRight, Ellipsis, Eye, FilePenLine, FoldVertical, GitFork, History, SquarePen, X } from 'lucide-react'
 import type { AnswerCheck } from '../api/chatView'
 import { calm, chatAction } from '../lib/chatView'
 import { clearView } from '../lib/underlap'
@@ -8,50 +8,68 @@ import type { HintsApi } from '../state/chatHints'
 import type { UiMessage } from '../state/chats'
 import { errorText } from '../state/studio'
 import { useT } from '../i18n'
-import { MenuButton, type MenuEntry } from './ChatExtras'
-import { IconButton, Spinner, cx, useToast } from './ui'
+import { MenuButton, NOTHING, type MenuEntry } from './ChatExtras'
+import { IconButton, Spinner, useToast } from './ui'
 import './chat-surface.css'
 
-/** In the foot of an answer: the bookmark, and a menu for what is needed less often. */
-export function AnswerButtons({ chat, m, hints, more = [] }: { chat: string; m: UiMessage; hints: HintsApi; more?: MenuEntry[] }) {
+/** What the menu of an answer also offers. */
+export interface AnswerMore {
+  edit?: () => void
+  /** A new chat with everything up to this answer. */
+  branch?: () => void
+  /** From working in the chat (useChatFlow): an own chat with this answer, condensing. */
+  flow: { topic: MenuEntry; condense: MenuEntry[] }
+}
+
+/** At the end of the foot of an answer: the bookmark once it is set, and the menu with everything that is needed less often. */
+export function AnswerButtons({ chat, m, hints, more }: { chat: string; m: UiMessage; hints: HintsApi; more: AnswerMore }) {
   const t = useT()
   const toast = useToast()
   const [on, toggle] = useBookmark(chat, m)
   const id = m.id!
   const label = on ? t('chatView.bookmark.remove') : t('chatView.bookmark.add')
+  const mark = async () => {
+    try {
+      if (await toggle()) toast(t('chatView.bookmark.added'), 'neutral', { label: t('chatView.bookmark.show'), onClick: () => chatAction({ do: 'bookmarks' }) })
+      else toast(t('chatView.bookmark.removed'))
+    } catch (err) {
+      toast(t('chatView.bookmark.failed', { error: errorText(err) }), 'error')
+    }
+  }
   // the message field covers the bottom of the chat: a menu there opens upwards
   const [up, setUp] = useState(false)
   const measure = (e: React.SyntheticEvent<HTMLElement>) => {
     const scroller = e.currentTarget.closest('.conv-scroll')
     if (scroller) setUp(clearView(scroller).bottom - e.currentTarget.getBoundingClientRect().bottom < 60 + items.length * 50)
   }
+  const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
   const items: MenuEntry[] = [
+    { key: 'bookmark', label, icon: <Bookmark {...icon} fill={on ? 'currentColor' : 'none'} />, onSelect: () => void mark() },
+    ...(more.edit ? [{ key: 'edit', label: t('chatTools.editor.open'), hint: t('chatView.more.editHint'), icon: <FilePenLine {...icon} />, onSelect: more.edit }] : []),
     {
       key: 'check',
       label: t('chatView.more.check'),
       hint: t('chatView.more.checkHint'),
-      icon: <Eye width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      icon: <Eye {...icon} />,
       disabled: hints.checks[id]?.state === 'running',
       onSelect: () => void hints.check(id).catch((err) => toast(errorText(err), 'error')),
     },
-    ...more,
+    { key: 'new', label: t('chatView.more.newChat'), icon: <SquarePen {...icon} />, onSelect: NOTHING, items: [
+      more.flow.topic,
+      ...(more.branch ? [{ key: 'branch', label: t('chatView.more.branch'), hint: t('chatView.more.branchHint'), icon: <GitFork {...icon} />, onSelect: more.branch }] : []),
+    ] },
+    ...(more.flow.condense.length ? [{ key: 'shorten', label: t('flow.condense.group'), hint: t('flow.condense.groupHint'), icon: <FoldVertical {...icon} />, onSelect: NOTHING, items: more.flow.condense }] : []),
   ]
   return (
     <>
-      <button type="button" className={cx('msg__copy', on && 'is-marked')} aria-pressed={on} aria-label={label} title={label}
-        onClick={async () => {
-          try {
-            if (await toggle()) toast(t('chatView.bookmark.added'), 'neutral', { label: t('chatView.bookmark.show'), onClick: () => chatAction({ do: 'bookmarks' }) })
-            else toast(t('chatView.bookmark.removed'))
-          } catch (err) {
-            toast(t('chatView.bookmark.failed', { error: errorText(err) }), 'error')
-          }
-        }}>
-        <Bookmark width={15} height={15} strokeWidth={1.75} fill={on ? 'currentColor' : 'none'} aria-hidden />
-      </button>
+      {on && (
+        <button type="button" className="msg__copy is-marked" aria-pressed aria-label={label} title={label} onClick={() => void mark()}>
+          <Bookmark {...icon} fill="currentColor" />
+        </button>
+      )}
       <span onPointerDownCapture={measure} onKeyDownCapture={measure}>
         <MenuButton label={t('chatView.more.label')} className="msg__copy" placement={up ? 'up' : 'down'} items={items}>
-          <Ellipsis width={15} height={15} strokeWidth={1.75} aria-hidden />
+          <Ellipsis {...icon} />
         </MenuButton>
       </span>
     </>

@@ -8,6 +8,7 @@ import { chatAction, setViewMode } from '../lib/chatView'
 import { saveNotifyPrefs } from '../lib/notify'
 import { useChatNotice } from '../state/chatNotice'
 import { useChats } from '../state/chats'
+import { QUEUE_KEY, enqueue } from '../state/queue'
 import { CHAT_EVENT } from '../state/studio'
 import { BookmarksDialog } from './BookmarksDialog'
 import { chatCommands } from './chatCommands'
@@ -107,6 +108,15 @@ beforeEach(() => {
       return json(null, 204)
     }
     if (path.endsWith('/archive')) return json(null, 204)
+    if (path === '/api/chats/c2' && method === 'DELETE') {
+      list = list.filter((c) => c.id !== 'c2')
+      return json(null, 204)
+    }
+    if (path === '/api/chats/papierkorb') return json({ chats: [{ key: 'k2', id: 'c2', title: 'Offer', deleted_at: null }] })
+    if (path === '/api/chats/papierkorb/k2/wiederherstellen') {
+      list = [...list, { id: 'c2', title: 'Offer', updated_at: '2026-12-28T08:00:00Z' }]
+      return json({ id: 'c2', title: 'Offer', messages: [] })
+    }
     return json({}, 404)
   })
   host = document.createElement('div')
@@ -139,12 +149,12 @@ describe('the chat list', () => {
   it('marks a chat with an answer nobody has seen, in words too', async () => {
     await show(<Shelf />)
     const rows = () => texts('a.chat-item__link, .chat-item a')
-    expect(rows()).toContain('New answer: Offer')
+    expect(rows()).toContain('Offer, New answer')
     expect(rows()).toContain('Lisbon')
     await news({ id: 'c2', unseen: false })
     expect(rows()).toContain('Offer')
     await news({ id: 'c1', unseen: true, run: 'r1', failed: false })
-    expect(rows()).toContain('New answer: Lisbon')
+    expect(rows()).toContain('Lisbon, New answer')
   })
 
   it('keeps archived chats at the end, closed until somebody looks', async () => {
@@ -167,6 +177,40 @@ describe('the chat list', () => {
     await click('Undo')
     expect(titles()).toEqual(['Lisbon', 'Offer'])
     expect(asked('PUT', '/api/chats/c1/archive')).toEqual([{ archived: true }, { archived: false }])
+  })
+
+  it('keeps the places for now and then in one menu, and the archive opened from there stands first', async () => {
+    await show(<Shelf />)
+    const pick = async (line: string) => {
+      await click('More about your chats')
+      const item = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((i) => i.textContent?.startsWith(line))!
+      await act(async () => item.click())
+      await settle(300) // the menu leaves first
+    }
+    await click('More about your chats')
+    expect(texts('[role=menuitem]').map((l) => l!.replace(/from .*/, ''))).toEqual(['Bookmarks', 'Archived (1)', 'Deleted chats', 'Bring in chats'])
+    await click('More about your chats')
+    await pick('Archived')
+    expect(titles()).toEqual(['Old recipe', 'Lisbon', 'Offer'])
+    await click('Archived (1)')
+    expect(titles()).toEqual(['Lisbon', 'Offer'])
+    await pick('Deleted chats')
+    expect($('dialog[open]')!.textContent).toContain('Deleted chats')
+  })
+
+  it('deletes after a question, forgets what waited there, and brings the chat back with Undo', async () => {
+    enqueue('c1', 'stays', {})
+    enqueue('c2', 'goes', {})
+    await show(<Shelf />)
+    await menuLine('Offer', 'Delete …')
+    const yes = [...$('dialog[open]')!.querySelectorAll('button')].find((b) => b.textContent === 'Delete')!
+    await act(async () => yes.click())
+    await settle()
+    expect(titles()).toEqual(['Lisbon'])
+    expect(Object.keys(JSON.parse(localStorage.getItem(QUEUE_KEY)!))).toEqual(['c1'])
+    await click('Undo')
+    expect(asked('POST', '/api/chats/papierkorb/k2/wiederherstellen')).toHaveLength(1)
+    expect(titles()).toEqual(['Lisbon', 'Offer'])
   })
 
   it('says how many old chats it would archive before it does, and can undo all of them', async () => {
@@ -232,7 +276,7 @@ describe('own manners', () => {
     const onDirty = vi.fn()
     await show(<MannersPanel onDirty={onDirty} />)
     expect(texts('.cs-row__name')).toEqual(['For my boss'])
-    await click('New manner')
+    await click('New style')
     const name = $<HTMLInputElement>('.cs-form input')!
     expect(document.activeElement).toBe(name)
     type(name, 'Pirate')
@@ -253,8 +297,8 @@ describe('own manners', () => {
   it('stop at twenty', async () => {
     manners = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, name: `Manner ${i}`, text: 'x' }))
     await show(<MannersPanel onDirty={nothing} />)
-    expect(named('New manner')).toBeUndefined()
-    expect(document.body.textContent).toContain('That is the limit: 20 manners.')
+    expect(named('New style')).toBeUndefined()
+    expect(document.body.textContent).toContain('That is the limit: 20 styles.')
   })
 })
 

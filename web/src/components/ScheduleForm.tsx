@@ -6,7 +6,7 @@ import { askNotifyPermission, notifyPermission } from '../lib/notify'
 import { FILE_TYPES, weekday, when, type FileType, type Timing } from '../lib/schedules'
 import { FolderPicker } from './Knowledge'
 
-const KINDS = ['every', 'time', 'once', 'file'] as const
+const KINDS = ['time', 'every', 'once', 'file'] as const
 const FORMATS = ['md', 'txt', 'docx'] as const
 const WORKDAYS = [0, 1, 2, 3, 4]
 type Chosen = { pfad: string; anzeige: string }
@@ -25,7 +25,7 @@ function local(date: Date) {
 export function newSchedule(): ScheduleDraft {
   const next = new Date()
   next.setHours(next.getHours() + 1, 0, 0, 0)
-  return { kind: 'every', minutes: 60, at: '07:30', days: [0, 1, 2, 3, 4, 5, 6], once: local(next), types: ['pdf', 'word', 'text'],
+  return { kind: 'time', minutes: 60, at: '07:30', days: [0, 1, 2, 3, 4, 5, 6], once: local(next), types: ['pdf', 'word', 'text'],
     notify: false, save: false, format: 'md' }
 }
 
@@ -73,6 +73,7 @@ export function ScheduleForm({ draft, change, files }: { draft: ScheduleDraft; c
   </div>
 
   return <>
+    <div className="schedule-when">
     <label>{t('connect.schedule.start')} <select value={draft.kind} onChange={e => set({ kind: e.target.value as ScheduleDraft['kind'] })}>
       {KINDS.filter(kind => files || kind !== 'file').map(kind => <option key={kind} value={kind}>{t(`connect.schedule.kind.${kind}`)}</option>)}
     </select></label>
@@ -107,6 +108,8 @@ export function ScheduleForm({ draft, change, files }: { draft: ScheduleDraft; c
       </fieldset>
     </>}
     <p className="schedule-note">{t(`connect.schedule.${draft.kind === 'file' ? 'fileHint' : draft.kind === 'once' ? 'onceHint' : 'timeHint'}`)}</p>
+    </div>
+    <div className="schedule-then">
     <div>
       <label><input type="checkbox" checked={draft.notify} aria-describedby={`${id}-notify`} onChange={e => {
         set({ notify: e.target.checked })
@@ -124,6 +127,7 @@ export function ScheduleForm({ draft, change, files }: { draft: ScheduleDraft; c
         </select></label>
       </>}
     </div>}
+    </div>
     {picking && <FolderPicker open shortcuts={shortcuts} onClose={close} choose={{
       title: t(picking === 'folder' ? 'connect.schedule.watchTitle' : 'connect.schedule.saveTitle'),
       hint: t(picking === 'folder' ? 'connect.schedule.watchHint' : 'connect.schedule.saveFolderHint'),

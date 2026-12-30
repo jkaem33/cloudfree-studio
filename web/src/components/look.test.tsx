@@ -154,15 +154,41 @@ it('lets the header give way in a narrow window, so no button leaves the screen'
   expect(narrow.some(rule => /\.pane-head__title \{\s*min-width: 1\.5em/.test(rule) && /\.pill-wrap \{\s*flex: 0 1 auto;\s*min-width: 0/.test(rule))).toBe(true)
 })
 
-it('the settings list their sections, and the list follows the search', async () => {
+it('the settings list their groups, and a click opens the place that is meant', async () => {
   studio.value = { connection: 'online', status: { llm: {} }, settings: null, reloadSettings: async () => {}, patchSettings: async () => {} }
   Element.prototype.scrollIntoView ??= () => {}
   await act(async () => root.render(<SettingsPage active showMenuButton={false} onOpenDrawer={() => {}} />))
-  const names = () => [...host.querySelectorAll('.set-nav button')].map((b) => b.textContent)
-  expect(names()).toEqual([...host.querySelectorAll('.set-sec:not([hidden])')].flatMap((s) => s.querySelector('h2')?.textContent ?? []))
-  const target = [...host.querySelectorAll<HTMLButtonElement>('.set-nav button')].find((b) => b.textContent === 'Appearance')!
-  await act(async () => target.click())
-  expect(document.activeElement!.textContent).toBe('Appearance')
+  const names = (kind = 'button') => [...host.querySelectorAll('.set-nav ' + kind)].map((b) => b.textContent)
+  const nav = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('.set-nav button')].find((b) => b.textContent === text)!
+  expect(names('.set-nav__group')).toEqual(['General', 'Models and images', 'Your data', 'Help and updates', 'For advanced users'])
+  // the group in view shows its sections
+  expect(names('.set-nav__entry')).toContain('About & updates')
+  await act(async () => nav('About & updates').click())
+  expect(document.activeElement!.textContent).toBe('About & updates')
+  await act(async () => nav('General').click())
+  expect(document.activeElement!.textContent).toBe('Language / Sprache')
+  // the last group is folded until someone wants it
+  const fold = host.querySelector<HTMLDetailsElement>('details.set-group')!
+  expect(fold.open).toBe(false)
+  await act(async () => nav('For advanced users').click())
+  expect(fold.open).toBe(true)
+})
+
+it('the search in the settings shows single rows and opens the folded group', async () => {
+  studio.value = { connection: 'online', status: { llm: {} }, settings: null, reloadSettings: async () => {}, patchSettings: async () => {} }
+  await act(async () => root.render(<SettingsPage active showMenuButton={false} onOpenDrawer={() => {}} />))
+  const search = (text: string) => act(async () => {
+    const field = host.querySelector<HTMLInputElement>('input[type=search]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const rows = () => [...host.querySelectorAll<HTMLElement>('.set-row')].filter((r) => !r.hidden && !r.closest<HTMLElement>('.set-sec')!.hidden).map((r) => r.querySelector('.set-row__label')?.textContent)
+  await search('transparency')
+  expect(rows()).toEqual(['Reduce transparency'])
+  await search('programs allow')
+  expect(host.querySelector<HTMLDetailsElement>('details.set-group')!.open).toBe(true)
+  await search('')
+  expect(rows().length).toBeGreaterThan(5)
 })
 
 describe('status rows', () => {
@@ -171,9 +197,9 @@ describe('status rows', () => {
     betrieb: { power: { source: 'netzteil', percent: 80, has_battery: true, charging: false }, disk: { free: 1e11 }, memory: { pressure: 'normal' }, broken_chats: [], broken_files: [], worker: { state: 'aus', restarts: 0 }, awake: { available: true, active: [] } },
     security: { network: { state: 'sauber' }, integrity: { engine: { state: 'ok' }, models: { state: 'ok' } } },
   }
-  const rows = async (over: object) => {
+  const rows = async (over: object, mode: 'chat' | 'bild' = 'bild') => {
     studio.value = { connection: 'online', status: { ...well, ...over } }
-    await act(async () => root.render(<StatusRows />))
+    await act(async () => root.render(<StatusRows mode={mode} />))
     return [...host.querySelectorAll<HTMLElement>('.engine')].map((e) => e.hasAttribute('data-quiet'))
   }
 
@@ -182,6 +208,11 @@ describe('status rows', () => {
     expect(host.querySelector('.status-rows__head')!.textContent).toBe('All ready, local only')
     expect(await rows({ engine: { ...well.engine, ready: false } })).toEqual([false, true, true])
     expect(host.querySelector('.status-rows__head')!.textContent).toBe('Status')
+    // whoever only chats is not asked to set up pictures
+    expect(await rows({ engine: { ...well.engine, ready: false } }, 'chat')).toEqual([true, true, true])
+    expect(host.querySelector('.status-rows__head')!.textContent).toBe('Chat ready, local only')
+    expect(await rows({ features: { chat: { supported: true, available: false, reason: 'model_missing' } } }, 'chat')).toEqual([true, true, true])
+    expect(host.querySelector('.status-rows__head')!.textContent).toBe('No chat model yet')
     expect(await rows({ betrieb: { ...well.betrieb, memory: { pressure: 'kritisch' } } })).toEqual([true, false, true])
     expect(await rows({ enterprise: true, protection: { mode: 'offline', switchable: true, downloads: [] } })).toEqual([true, true, false])
   })

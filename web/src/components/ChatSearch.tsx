@@ -87,7 +87,7 @@ export function SearchField({ search, resultsId }: { search: SearchState; result
         ref={ref}
         className="side-search__input"
         type="search"
-        placeholder={t('chat.search.label')}
+        placeholder={t('chat.search.placeholder')}
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"

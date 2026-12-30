@@ -142,6 +142,8 @@
   flex: none;
   align-self: center;
 }
-.chat-import-nav {
-  color: var(--ink-3);
+.chat-import-link {
+  margin: 2px 10px;
+  white-space: normal;
+  text-align: left;
 }

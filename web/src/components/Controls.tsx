@@ -44,6 +44,8 @@ import { ShortcutEditor } from './ShortcutEditor'
 import type { Mode } from './Sidebar'
 import { openModelsPage } from '../state/models'
 import { moreCommands } from './moreCommands'
+import { startCommands } from './startCommands'
+import { workspaceCommands } from './workspaceCommands'
 import { openMore } from '../state/more'
 import { agentCommands } from './agentCommands'
 import { chatCommands } from './chatCommands'
@@ -251,6 +253,7 @@ export function CommandPalette(props: PaletteProps) {
         primary: true,
         run: props.onNewImage,
       },
+      ...startCommands(status),
       {
         id: 'qwen-entladen',
         group: 'aktionen',
@@ -259,7 +262,6 @@ export function CommandPalette(props: PaletteProps) {
         sub: unloadReason ? undefined : t('shell.palette.unloadSub'),
         text: t('shell.palette.kw.unload'),
         disabled: unloadReason,
-        primary: llm?.state === 'ready',
         run: async () => {
           try {
             await unloadLlm()
@@ -277,7 +279,6 @@ export function CommandPalette(props: PaletteProps) {
             label: t('shell.palette.toImage'),
             text: t('shell.palette.kw.toImage'),
             hint: hintFor('app.image'),
-            primary: true,
             run: () => props.onMode('bild'),
           }
         : {
@@ -287,7 +288,6 @@ export function CommandPalette(props: PaletteProps) {
             label: t('shell.palette.toChat'),
             text: t('shell.palette.kw.toChat'),
             hint: hintFor('app.chat'),
-            primary: true,
             run: () => props.onMode('chat'),
           },
       { id: 'v-alle', group: 'aktionen', icon: <Images {...ICON} />, label: t('shell.palette.showAll'), text: t('shell.palette.kw.all'), run: goBild('alle') },
@@ -300,7 +300,6 @@ export function CommandPalette(props: PaletteProps) {
         label: t('shell.palette.shortcuts'),
         text: t('shell.palette.kw.shortcuts'),
         hint: hintFor('app.keys'),
-        primary: true,
         run: props.onShortcuts,
       },
       {
@@ -351,6 +350,7 @@ export function CommandPalette(props: PaletteProps) {
       },
       ...moreCommands(props, studio.settings?.usage_overview !== false),
       ...agentCommands(),
+      ...workspaceCommands(status),
       ...chatCommands({ chat: !!chats.activeId, phone }),
       ...shareCommands(status),
       ...(['light', 'dark', 'system'] as const).map((theme): Cmd => ({

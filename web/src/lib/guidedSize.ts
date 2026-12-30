@@ -12,6 +12,11 @@ export const edges = (kind:'wan'|'lips'|'restore'|'upscale'|'other', zoom=1) =>
 export const bestEdge = (options:number[], {width,height}:Size) =>
   options.find(edge=>edge>=Math.max(width,height))??options.at(-1)!
 
+/** Making a picture larger has to give more pixels: the first size clearly above the source, or the largest one.
+ *  A film calculates every frame, so it only goes one step up. */
+export const largerEdge = (options:number[], {width,height}:Size, film=false) =>
+  options.find(edge=>edge>Math.max(width,height)*(film?1:1.5))??options.at(-1)!
+
 const even = (value:number) => Math.max(2,Math.round(value/2)*2)
 
 /** Upscaling and lip sync keep the exact shape and never enlarge the input. */

@@ -36,6 +36,7 @@ export const SHORTCUTS = [
   { id: 'app.newChat', scope: 'everywhere', keys: 'mod+shift+o', text: 'shell.keys.row.newChat' },
   { id: 'app.chat', scope: 'everywhere', keys: 'mod+1', text: 'shell.keys.row.chatFocus' },
   { id: 'app.image', scope: 'everywhere', keys: 'mod+2', text: 'shell.keys.row.imageFocus' },
+  { id: 'app.video', scope: 'everywhere', keys: 'mod+3', text: 'video.keys.focus' },
   { id: 'app.settings', scope: 'everywhere', keys: 'mod+,', text: 'shell.keys.row.settings' },
   { id: 'app.keys', scope: 'everywhere', keys: '?', text: 'shell.keys.row.thisOverview' },
   { id: 'chat.talk', scope: 'chat', keys: 'mod+shift+l', text: 'appMore.keys.row.talk' },

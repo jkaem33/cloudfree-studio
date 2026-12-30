@@ -6,20 +6,29 @@ import { useMannerOptions } from './Manners'
 import { SelectRow, Switch, ToggleRow } from './Settings'
 import { useToast } from './ui'
 
-/** Settings > Chat: what Studio says beside a chat, and how it answers in new ones. */
-export function ChatViewRows({ settings: s, save, row }: {
+interface Rows {
   settings: Settings
   save: (key: string, patch: SettingsPatch) => Promise<unknown>
   row: (key: string) => { busy?: boolean; saved?: boolean; error?: string | null }
-}) {
+}
+
+/** Settings > Chat: how it answers in new chats. */
+export function MannerRow({ settings: s, save, row }: Rows) {
   const t = useT()
   const manners = useMannerOptions(true)
   const now = s.answer_manner ?? 'standard'
   return (
+    <SelectRow label={t('chatView.settings.manner')} hint={t('chatView.settings.mannerHint')} options={manners}
+      value={manners.some((m) => m.value === now) ? now : 'standard'}
+      onChange={(v) => void save('answer_manner', { answer_manner: v === 'standard' ? null : v })} {...row('answer_manner')} />
+  )
+}
+
+/** Settings > Chat: what Studio says beside a chat. */
+export function ChatViewRows({ settings: s, save, row }: Rows) {
+  const t = useT()
+  return (
     <>
-      <SelectRow label={t('chatView.settings.manner')} hint={t('chatView.settings.mannerHint')} options={manners}
-        value={manners.some((m) => m.value === now) ? now : 'standard'}
-        onChange={(v) => void save('answer_manner', { answer_manner: v === 'standard' ? null : v })} {...row('answer_manner')} />
       <ToggleRow label={t('chatView.settings.followUps')} hint={t('chatView.settings.followUpsHint')} checked={s.chat_follow_ups !== false}
         onChange={(v) => void save('chat_follow_ups', { chat_follow_ups: v })} {...row('chat_follow_ups')} />
       <ToggleRow label={t('chatView.settings.recap')} hint={t('chatView.settings.recapHint')} checked={s.chat_recap !== false}

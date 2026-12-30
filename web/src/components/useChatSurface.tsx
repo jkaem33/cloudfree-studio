@@ -12,7 +12,7 @@ import { useChatHints } from '../state/chatHints'
 import { useSeen } from '../state/chatShelf'
 import type { ChatsApi, UiMessage } from '../state/chats'
 import { useT, type MessageKey } from '../i18n'
-import { AnswerButtons, CheckNote, NextQuestions, RecapNote } from './AnswerExtras'
+import { AnswerButtons, CheckNote, NextQuestions, RecapNote, type AnswerMore } from './AnswerExtras'
 import { ArchivedNote, useArchive } from './Archive'
 import { ChatBeside } from './ChatBeside'
 import { NOTHING, type MenuEntry } from './ChatExtras'
@@ -88,7 +88,7 @@ export interface ChatSurface {
   /** For `data-view` of the chat area. */
   view: ViewMode
   /** For the menu in the header. */
-  menu: MenuEntry[]
+  menu: { find: MenuEntry; view: MenuEntry; archive: MenuEntry[] }
   headerButton: ReactNode
   manner: { items: MenuEntry[]; name: string | null }
   /** For the commands after "/". */
@@ -101,7 +101,7 @@ export interface ChatSurface {
   narrow: boolean
   onInputKey: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean
   /** For one answer: buttons in its foot, and what stands below it. */
-  answer: (m: UiMessage, last: boolean, more?: MenuEntry[]) => { buttons: ReactNode; below: ReactNode } | null
+  answer: (m: UiMessage, last: boolean, more: AnswerMore) => { buttons: ReactNode; below: ReactNode } | null
 }
 
 export function useChatSurface({ chats, visible, phone, pane, scroller, input, home, text, setText, busy, panelOpen, closePanel, editManners }: Options): ChatSurface {
@@ -227,25 +227,27 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
   const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
   const temporary = !!activeId && chats.temporary
   const archived = !!activeSummary?.archived
-  const menu: MenuEntry[] = [
-    { key: 'find', separated: true, label: t('chatView.menu.find'), icon: <Search {...icon} />, disabled: !messages.length, onSelect: openFind },
-    { key: 'outline', label: t('chatView.menu.outline'), icon: <ListTree {...icon} />, disabled: !questions.questions.length, onSelect: toggleOutline },
-    ...(phone ? [] : [{ key: 'beside', label: t('chatView.menu.beside'), icon: <Columns2 {...icon} />, onSelect: chooseBeside }]),
-    { key: 'view', label: t('chatView.view.title'), hint: mode === 'normal' ? undefined : t(VIEWS[mode].name), icon: <Rows3 {...icon} />, onSelect: NOTHING, items: VIEW_MODES.map((m) => ({
-      key: `view-${m}`,
-      label: t(VIEWS[m].name),
-      hint: VIEWS[m].hint && t(VIEWS[m].hint),
-      checked: m === mode,
-      onSelect: () => setViewMode(m),
-    })) },
-    ...(activeId && !temporary ? [{
+  const menu: ChatSurface['menu'] = {
+    find: { key: 'find', label: t('chatView.menu.find'), icon: <Search {...icon} />, disabled: !messages.length, onSelect: openFind },
+    view: { key: 'view', label: t('chatView.view.title'), hint: mode === 'normal' ? undefined : t(VIEWS[mode].name), icon: <Rows3 {...icon} />, onSelect: NOTHING, items: [
+      ...VIEW_MODES.map((m) => ({
+        key: `view-${m}`,
+        label: t(VIEWS[m].name),
+        hint: VIEWS[m].hint && t(VIEWS[m].hint),
+        checked: m === mode,
+        onSelect: () => setViewMode(m),
+      })),
+      ...(questions.questions.length ? [{ key: 'outline', separated: true, label: t('chatView.menu.outline'), icon: <ListTree {...icon} />, onSelect: toggleOutline }] : []),
+      ...(phone ? [] : [{ key: 'beside', separated: !questions.questions.length, label: t('chatView.menu.beside'), icon: <Columns2 {...icon} />, onSelect: chooseBeside }]),
+    ] },
+    archive: activeId && !temporary ? [{
       key: 'archive',
       label: t(archived ? 'chatView.menu.unarchive' : 'chatView.menu.archive'),
       icon: archived ? <ArchiveRestore {...icon} /> : <Archive {...icon} />,
       disabled: !!active?.deleted,
       onSelect: () => void archive(activeId, !archived),
-    }] : []),
-  ]
+    }] : [],
+  }
 
   return {
     view,

@@ -5,7 +5,8 @@ import type { KnowledgeFolder, Note, Projekt } from '../api/types'
 import { chatDraft, staysHere } from '../lib/drafts'
 import { errorText, useStudio } from '../state/studio'
 import { useT } from '../i18n'
-import { ErrorNote, SETTINGS_EVENT, Spinner } from './ui'
+import { ErrorNote, Spinner } from './ui'
+import { openSettingsAt } from '../state/more'
 import './sources.css'
 
 /** The shared folders, read again when `key` changes. null: not known (yet). */
@@ -46,7 +47,7 @@ export function ProjectFolders({ folders, knowledge, onChange, onLeave }: {
       {shared?.length === 0 && !gone.length && (
         <p className="project-folders__note">
           {t('sources.project.noneShared')}{' '}
-          {onLeave && <button type="button" className="link-btn" onClick={() => { onLeave(); window.dispatchEvent(new Event(SETTINGS_EVENT)) }}>{t('sources.at.openSettings')}</button>}
+          {onLeave && <button type="button" className="link-btn" onClick={() => { onLeave(); openSettingsAt(t('chat.knowledge.title')) }}>{t('sources.at.openSettings')}</button>}
         </p>
       )}
       {!!(shared?.length || gone.length) && (

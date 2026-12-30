@@ -80,7 +80,7 @@ def test_feature_errors_in_request_language(en_client):
         assert en_client.get(url).json()["detail"] == en, url
         assert en_client.get(url, headers={"X-Cloudfree-Lang": "de"}).json()["detail"] == de, url
     r = en_client.post("/api/storyboards", json={"geschichte": "x", "anzahl": 1})
-    assert r.status_code == 422 and r.json()["detail"] == "A storyboard has 2 to 12 shots."
+    assert r.status_code == 422 and r.json()["detail"] == "A storyboard has 2 to 12 images."
 
 
 def test_queue_pause_reason_in_both_languages(en_client):

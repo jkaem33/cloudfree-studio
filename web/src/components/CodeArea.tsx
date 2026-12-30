@@ -10,12 +10,15 @@ import { leaveOut, type Place } from '../lib/editBlocks'
 import { shortPrompt } from '../lib/format'
 import { cachedHighlight, highlight, HIGHLIGHT_MAX_CHARS } from '../lib/highlight'
 import { runDocument, type OtherFile } from '../lib/htmlRun'
+import { useUndoable } from '../lib/undoable'
 import { useUnsaved } from '../lib/unsaved'
 import { FileField } from './FileField'
 import { HtmlRun } from './HtmlRun'
 import { HtmlPreview } from './Markdown'
+import { ModelsButton } from './ModelsButton'
 import { ProposalReview } from './ProposalReview'
 import { StatesPanel } from './StatesPanel'
+import { Go } from './ToolPane'
 import { useCopyAllowed } from './ui'
 
 const language = (name: string) => name.split('.').at(-1)
@@ -62,15 +65,18 @@ function Editor({ file, readOnly, change }: { file: CodeFile; readOnly: boolean;
 }
 
 /** Several open files with line numbers and colours. The model only proposes; every file is accepted or rejected by the person. */
-export function CodeArea({ busy, blocked, model, perform, progress }: {
+export function CodeArea({ busy, blocked, canInstall, model, perform, progress }: {
   busy: boolean
   /** Why the model may not work here, null: it may. */
   blocked: string | null
+  /** The Models page can change that. */
+  canInstall?: boolean
   model?: string
   perform: (task: (signal: AbortSignal) => Promise<void>) => Promise<void>
   progress: (text: string) => void
 }) {
   const t = useT()
+  const undoable = useUndoable()
   const id = useId()
   const [files, setFiles] = useState<CodeFile[]>([])
   const [shown, show] = useState('')
@@ -95,10 +101,13 @@ export function CodeArea({ busy, blocked, model, perform, progress }: {
   }
   function close(name: string) {
     const gone = files.find(f => f.name === name)!
-    if (gone.text !== gone.saved && !window.confirm(t('work.code.closeChanged', { name }))) return
     const at = files.indexOf(gone), rest = files.filter(f => f !== gone)
     setFiles(rest)
     show((rest[at] ?? rest[at - 1])?.name ?? '')
+    if (gone.text !== gone.saved) undoable('gone', name, () => {
+      setFiles(old => old.some(f => f.name === name) ? old : [...old.slice(0, at), gone, ...old.slice(at)])
+      show(name)
+    })
     requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true], button')?.focus())
   }
   const ask = (chosen: CodeFile[]) => perform(async signal => {
@@ -145,14 +154,14 @@ export function CodeArea({ busy, blocked, model, perform, progress }: {
   const isPage = !!file && /\.x?html?$/i.test(file.name)
   const shownPage = isPage && file.proposal === undefined && page?.name === file.name ? page : null
   return <section className="text-tool" ref={panel}>
-    <h3>{t('work.code.title')}</h3>
-    <p>{t('work.code.hint')}</p>
-    <div className="library-tools">
-      <FileField label={t('work.code.open')} multiple disabled={busy}
+    <header className="tool-head"><h3>{t('work.code.title')}</h3><p>{t('work.code.hint')}</p></header>
+    <div className="tool-row code-open">
+      <FileField label={t('work.code.open')} multiple disabled={busy} files={file ? undefined : []}
         onFiles={chosen => void perform(async () => add(await Promise.all(chosen.map(async f => {
           return openFile(f.name, f.size > MAX_CHARS * 4 ? '\0' : await readFile(f))
         }))))} />
-      <input aria-label={t('work.code.name')} placeholder={t('work.code.name')} maxLength={100} value={fresh} onChange={e => setFresh(e.target.value)} />
+      {!file && <span className="tool-note">{t('work.code.or')}</span>}
+      <input type="text" aria-label={t('work.code.name')} placeholder={t('work.code.name')} maxLength={100} value={fresh} onChange={e => setFresh(e.target.value)} />
       <button type="button" className="btn btn--secondary btn--sm" disabled={busy || !fresh.trim()}
         onClick={() => void perform(async () => { add([openFile(fresh.trim(), '')]); setFresh('') })}>{t('work.code.create')}</button>
     </div>
@@ -170,6 +179,7 @@ export function CodeArea({ busy, blocked, model, perform, progress }: {
           {f.name}{f.text !== f.saved && ' · ' + t('work.code.changed')}{f.proposal !== undefined && ' · ' + t('models.workspace.preview')}
         </button>)}
       </div>
+      <div className="code-work" data-proposal={file.proposal !== undefined || undefined}>
       <div role="tabpanel" id={id} aria-labelledby={id + encodeURIComponent(file.name)}>
         {file.proposal === undefined
           ? shownPage?.running ? <HtmlRun code={shownPage.code} others={shownPage.others} onStop={() => setPage(null)} onAgain={() => open(true)}
@@ -201,16 +211,16 @@ export function CodeArea({ busy, blocked, model, perform, progress }: {
             onClick={() => close(file.name)}><X size={14} aria-hidden /> {t('models.workspace.close')}</button>
         </div>
       </div>
-      <label>{t('work.code.task')}
-        <textarea rows={2} maxLength={3000} value={task} disabled={busy} onChange={e => setTask(e.target.value)} />
-      </label>
-      <div className="library-tools">
-        <button type="button" className="btn btn--primary" disabled={asking} aria-describedby={blocked ? id + 'why' : undefined}
-          onClick={() => void ask([file])}>{t('work.code.ask')}</button>
-        {files.length > 1 && <button type="button" className="btn btn--secondary" disabled={asking} aria-describedby={blocked ? id + 'why' : undefined}
-          onClick={() => void ask(files)}>{t('work.code.all')}</button>}
+      <div className="tool-form code-task">
+        <label>{t('work.code.task')}
+          <textarea rows={3} maxLength={3000} value={task} disabled={busy} placeholder={t('work.code.taskExample')} onChange={e => setTask(e.target.value)} />
+        </label>
+        <Go label={t('work.code.ask')} disabled={busy} onClick={() => void ask([file])}
+          why={blocked ? <>{blocked} {canInstall && <ModelsButton purpose="chat" />}</> : files.some(f => f.proposal !== undefined) ? t('work.code.decideFirst') : !task.trim() && t('work.code.needTask')}>
+          {files.length > 1 && <button type="button" className="btn btn--secondary" disabled={asking} onClick={() => void ask(files)}>{t('work.code.all')}</button>}
+        </Go>
       </div>
-      {blocked && <p id={id + 'why'}>{blocked}</p>}
+      </div>
     </>}
     <p role="status">{said}</p>
     {states.length > 0 && <StatesPanel busy={busy} rows={[...states].reverse().map(s => ({

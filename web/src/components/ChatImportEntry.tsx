@@ -1,4 +1,3 @@
-import { FolderInput } from 'lucide-react'
 import { useT } from '../i18n'
 import { importOffered, importOpen } from '../lib/chatImport'
 import { useStudio } from '../state/studio'
@@ -18,14 +17,13 @@ export function ChatImportSection() {
   )
 }
 
-/** At the end of the chat list. */
-export function ChatImportNav() {
+/** In the empty chat list: whoever comes from another app brings the chats along. */
+export function ChatImportLink() {
   const t = useT()
   if (!useOffered()) return null
   return (
-    <button type="button" className="nav-item chat-import-nav" onClick={() => importOpen.set(true)}>
-      <FolderInput width={16} height={16} strokeWidth={1.75} aria-hidden />
-      <span>{t('share.import.entry')}</span>
+    <button type="button" className="link-btn chat-import-link" onClick={() => importOpen.set(true)}>
+      {t('share.import.fromApps')}
     </button>
   )
 }

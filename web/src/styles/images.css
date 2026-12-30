@@ -1,0 +1,362 @@
+/* Image mode, viewer and gallery (2026-12-30): from a picture to the next one. */
+
+/* ---------- a tile's own menu: right click finds it too, but nobody has to know that ---------- */
+.feed__item {
+  position: relative;
+}
+.tile__menu {
+  position: absolute;
+  z-index: 2;
+  right: var(--s-2);
+  bottom: var(--s-2);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--image-tag);
+  color: var(--on-image);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: opacity var(--dur) ease;
+}
+.tile__menu:focus-visible {
+  outline-offset: 2px;
+}
+.tile__caption {
+  padding-right: 44px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tile__menu:not(:focus-visible) {
+    opacity: 0;
+  }
+  .feed__item:hover .tile__menu,
+  .feed__item:focus-within .tile__menu {
+    opacity: 1;
+  }
+}
+@media (pointer: coarse) {
+  .tile__menu {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* ---------- viewer: first what to do with the picture, then what is known about it ---------- */
+/* one list to read down: words stay whole in every language and at 200 % text */
+.viewer__info .viewer__actions-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: var(--s-1);
+  border-radius: var(--r-lg);
+  background: var(--bg-muted);
+}
+.viewer__info .viewer__actions-row .btn {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-base);
+  text-align: left;
+  white-space: normal;
+  overflow: visible;
+}
+.viewer__info .viewer__actions-row .btn svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.viewer__actions-row .btn__text {
+  flex: 1;
+  min-width: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .viewer__info .viewer__actions-row .btn:hover:not(:disabled) {
+    background: var(--bg-raised);
+  }
+}
+@media (pointer: coarse) {
+  .viewer__info .viewer__actions-row .btn {
+    min-height: 44px;
+  }
+}
+.viewer__missing {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--bg-muted);
+  color: var(--ink-2);
+}
+.viewer__rating {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.viewer__facts .specs {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.viewer__facts-note {
+  margin: 0 0 var(--s-3);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+/* ---------- composer: the settings most people never need ---------- */
+.composer-wrap--image .composer-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px var(--s-3);
+}
+.image-more__toggle {
+  min-height: 24px;
+  font-size: inherit;
+}
+.image-more__chev {
+  transition: transform var(--dur) var(--ease-out);
+}
+.image-more__chev.is-open {
+  transform: rotate(180deg);
+}
+.image-more {
+  gap: var(--s-3);
+  padding-bottom: var(--s-3);
+}
+.image-more__row {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px var(--s-3);
+}
+.image-more__name {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.image-more__field,
+.image-more .chip-seed {
+  width: 100%;
+  min-width: 0;
+}
+.image-more .chip-seed__input {
+  flex: 1;
+  width: auto;
+}
+.image-more__note {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.image-more__consent {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.chip-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 5px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+@container (max-width: 640px) {
+  .image-more__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.viewer__actions .btn--block {
+  min-height: 40px;
+}
+/* phone: what can be done with the picture is one tap away, and says so */
+.viewer__open {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--s-5) + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 44px;
+  padding: 0 var(--s-5);
+  border-radius: var(--r-pill);
+  background: var(--bg-raised);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* ---------- several pictures chosen: the bar stays inside the pane at every width ---------- */
+.select-bar {
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--s-3));
+  height: auto;
+  min-height: 48px;
+  padding-block: 6px;
+  row-gap: 4px;
+}
+@media (max-width: 1180px) {
+  .select-bar__sep {
+    display: none;
+  }
+}
+@media (max-width: 1180px) {
+  .select-bar .btn--sm svg {
+    display: none;
+  }
+}
+/* no image model yet: only the way to one, in the middle */
+.images--empty .feed-scroll:has(+ .composer-wrap[hidden]) {
+  margin-block: auto;
+}
+
+/* ---------- first screen of a storyboard or night shift ---------- */
+.start-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-3) var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.start-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.start-steps__n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.start-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.start-examples__label {
+  margin-right: var(--s-1);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.start-examples .suggest {
+  height: auto;
+  min-height: 32px;
+  padding-block: 4px;
+  white-space: normal;
+  text-align: left;
+}
+.start-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-4);
+  padding: var(--s-4) var(--s-5);
+  border-radius: var(--r-lg);
+  background: var(--bg-muted);
+}
+.start-missing p {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: var(--fs-base);
+  line-height: 1.5;
+  color: var(--ink);
+}
+.start-more {
+  font-size: var(--fs-sm);
+}
+.start-more > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+.start-more[open] > summary {
+  margin-bottom: var(--s-3);
+}
+.sb-new__row.sb-new__row--two {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sb-new__row.ns-new__row {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+.cs-field > .start-examples {
+  margin-top: var(--s-1);
+}
+.sb-editor__note {
+  margin: 0 0 var(--s-4);
+  max-width: 72ch;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.sb-new__own {
+  grid-column: 1 / -1;
+}
+.sb-render__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+@media (max-width: 720px) {
+  .start-steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-2);
+  }
+  .sb-new__row.sb-new__row--two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sb-render {
+    flex-wrap: wrap;
+  }
+  .sb-render__actions,
+  .sb-render__actions .btn {
+    width: 100%;
+  }
+}
+/* phone: the scene's picture above its fields, not beside them */
+@media (max-width: 480px) {
+  .sb-shot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sb-shot__thumb {
+    max-width: 200px;
+  }
+}
