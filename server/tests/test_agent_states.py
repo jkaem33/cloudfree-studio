@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import subprocess
+import struct
 import sys
 
 import pytest
@@ -280,6 +281,75 @@ def test_a_file_the_person_closed_since_then_stays_closed(states, folder, trash)
     (folder.root / "a.txt").chmod(0o600)
     go_back(states, folder, point)
     assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"}
+
+
+def shut_out_group(path):
+    others = [gid for gid in os.getgroups() if gid != path.stat().st_gid] or ([path.stat().st_gid + 1] if os.getuid() == 0 else [])
+    if not others:
+        pytest.skip("this account is in one group only")
+    os.chown(path, -1, others[0])
+
+
+def let_in(path):
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "+a", "everyone allow read", str(path)], check=True)
+        return
+    # user::rw- user:1234:r-- group::--- mask::r-- other::---
+    entries = ((1, 6, 0xffffffff), (2, 4, 1234), (4, 0, 0xffffffff), (16, 4, 0xffffffff), (32, 0, 0xffffffff))
+    try:
+        os.setxattr(path, "system.posix_acl_access", struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *one) for one in entries))
+    except OSError:
+        pytest.skip("this drive has no access lists")
+
+
+def shut_out_named(path):
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "-N", str(path)], check=True)
+    else:
+        os.removexattr(path, "system.posix_acl_access")
+        path.chmod(0o640)  # the same bits as with the list: they say nothing about it
+
+
+def named_accounts(path):
+    with open(path, "rb") as f:
+        return platform_support._named_access(f.fileno())
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["group", "access list"])
+def test_whom_the_person_shut_out_since_then_stays_out(states, folder, trash, how):
+    """The bits of the mode are the same before and after."""
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", 0o640)
+    if how == "access list":
+        let_in(path)
+        assert named_accounts(path)
+    point = write(states, folder, "a.txt", "two")
+    assert rights(folder) == {"a.txt": "0o640"} and bool(named_accounts(path)) == (how == "access list")
+    (shut_out_group if how == "group" else shut_out_named)(path)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"} and not named_accounts(path)
+
+
+@posix_only
+def test_an_access_list_nobody_touched_comes_back(states, folder, trash):
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", 0o640)
+    let_in(path)
+    before = named_accounts(path)
+    point = write(states, folder, "a.txt", "two")
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o640"} and named_accounts(path) == before != []
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="access lists that a folder hands on")
+def test_what_the_folder_hands_on_is_no_difference(states, folder, trash):
+    subprocess.run(["chmod", "+a", "everyone allow read,file_inherit", str(folder.root)], check=True)
+    make(folder, "a.txt", "one", 0o640)
+    assert named_accounts(folder.root / "a.txt") == []
+    point = write(states, folder, "a.txt", "two")
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o640"}
 
 
 @posix_only

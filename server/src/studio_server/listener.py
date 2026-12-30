@@ -216,7 +216,9 @@ def far_end(here: Any, there: Any, busy: float = 0) -> str:
             if not any(row.local == ours and row.remote == theirs and _mine(row) for row in rows):
                 raise RuntimeError("The table does not show our own connection")
             answer = _taken_by(rows, ours, theirs, last)
-            listening = _listening(rows, theirs)
+            # Only who listens at this very address can still take it. Another account can have the port on another one
+            at = (theirs[0], ANY6) if theirs[0].version == 6 else (theirs[0], ANY4, ANY6)
+            listening = _listening([row for row in rows if row.local[0] in at], theirs)
             own = bool(listening) and _whose(listening) == OWN
         except Exception:  # noqa: BLE001
             log.debug("Could not see whom this connection leads to", exc_info=True)

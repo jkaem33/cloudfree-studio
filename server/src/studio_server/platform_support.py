@@ -1195,25 +1195,88 @@ def move_to_trash(path: Path) -> Path | None:
 
 
 # ---- A new version of a file ---------------------------------------------------------------
-def keep_traits(old: int, new: int) -> None:
+_ACL = "system.posix_acl_access"
+
+
+def same_access(one: int, other: int) -> bool:
+    """macOS and Linux: are two files open to the same group and the same named accounts? The rights in the mode are not
+    compared, nor what a Mac took over from the folder: a new file gets that by itself."""
+    if os.fstat(one).st_gid != os.fstat(other).st_gid:
+        return False
+    try:
+        return _named_access(one) == _named_access(other)
+    except OSError:
+        return False
+
+
+def _named_access(fd: int) -> list[bytes]:
+    if hasattr(os, "getxattr"):
+        try:
+            raw = os.getxattr(fd, _ACL)
+        except OSError as exc:
+            if exc.errno in (errno.ENODATA, errno.ENOTSUP):
+                return []
+            raise
+        # a version, then entries of 8 bytes: kind, rights, account. 2 is a named account, 8 a named group, 4 the group of the file
+        entries = [raw[at:at + 8] for at in range(4, len(raw), 8)]
+        return sorted(one for one in entries if int.from_bytes(one[:2], "little") in (2, 4, 8))
+    if not IS_MACOS:
+        return []
+    import ctypes
+
+    try:
+        lib = ctypes.CDLL(None, use_errno=True)
+        read, text_of, free = lib.acl_get_fd_np, lib.acl_to_text, lib.acl_free
+    except AttributeError:  # tests that only pretend to run on a Mac
+        return []
+    read.argtypes, read.restype = [ctypes.c_int, ctypes.c_int], ctypes.c_void_p
+    text_of.argtypes, text_of.restype = [ctypes.c_void_p, ctypes.c_void_p], ctypes.c_void_p
+    free.argtypes = [ctypes.c_void_p]
+    extended = 0x100
+    found = read(fd, extended)
+    if not found:
+        code = ctypes.get_errno()
+        if code in (errno.ENOENT, errno.ENOTSUP):  # it has none
+            return []
+        raise OSError(code, os.strerror(code))
+    try:
+        text = text_of(found, None)
+        if not text:
+            raise OSError(ctypes.get_errno(), "acl_to_text")
+        try:
+            # "user:<id>:<name>:<number>:allow,inherited:read", one a line; the order counts
+            entries = [line.split(b":") for line in ctypes.string_at(text).splitlines()[1:]]
+            return [b":".join(one) for one in entries if b"inherited" not in b":".join(one[-2:-1]).split(b",")]
+        finally:
+            free(text)
+    finally:
+        free(found)
+
+
+def keep_traits(old: int, new: int, *, shared: bool = True) -> None:
     """macOS and Linux: the new version of a file (`new`, open for writing) takes over what belongs to the old one besides
     its text: rights, group, access list, extended attributes (tags of Finder, the mark of a download), and on a Mac
-    also "hidden" and the date of creation. The date of change is the new one."""
+    also "hidden" and the date of creation. The date of change is the new one. Without `shared` neither the group nor the
+    access list: then its group and the accounts named there may do nothing."""
     st = os.fstat(old)
     # Without the marks that let a program run with the rights of its file: they were given to the old text
     mode = st.st_mode & 0o777
-    if st.st_gid != os.fstat(new).st_gid:
+    if not shared:
+        mode &= ~0o070
+    elif st.st_gid != os.fstat(new).st_gid:
         try:
             os.fchown(new, -1, st.st_gid)
         except OSError:  # not a member of that group: the new one gets only what everybody may do
             mode &= ~0o070 | (mode & 0o007) << 3
     if IS_MACOS:
-        _mac_traits(old, new, st)
+        _mac_traits(old, new, st, shared)
     elif hasattr(os, "listxattr"):
         names: list[str] = []
         with contextlib.suppress(OSError):  # a drive without them
             names = os.listxattr(old)
         for name in names:
+            if name == _ACL and not shared:
+                continue
             try:
                 os.setxattr(new, name, os.getxattr(old, name))
             except OSError as exc:  # "security." and "trusted." belong to the system
@@ -1245,7 +1308,7 @@ def traits_size(fd: int) -> int:
     return sum(max(size_of(fd, name, None, 0, 0, 0), 0) for name in names.raw[:length].split(b"\0") if name)
 
 
-def _mac_traits(old: int, new: int, st: os.stat_result) -> None:
+def _mac_traits(old: int, new: int, st: os.stat_result, shared: bool) -> None:
     import ctypes
 
     class AttrList(ctypes.Structure):
@@ -1267,7 +1330,7 @@ def _mac_traits(old: int, new: int, st: os.stat_result) -> None:
     seconds = int(st.st_birthtime)  # type: ignore[attr-defined]
     created = TimeSpec(seconds, int((st.st_birthtime - seconds) * 1e9))  # type: ignore[attr-defined]
     results = [
-        copy(old, new, None, access_list | attributes),
+        copy(old, new, None, access_list | attributes if shared else attributes),
         set_attributes(new, ctypes.byref(AttrList(5, 0, date_of_creation)), ctypes.byref(created), ctypes.sizeof(created), 0),
         # no other flag: a locked file could not be moved into its place any more
         set_flags(new, hidden) if st.st_flags & hidden else 0,  # type: ignore[attr-defined]
@@ -1874,7 +1937,7 @@ __all__ = [
     "AwakeHandle", "keep_awake_method", "keep_awake_for_pid", "keep_awake_hold",
     "read_power", "read_memory", "disk_free", "mount_point", "unmounted", "external_drives", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
     "windows_memory",
-    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "replace_text",
+    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "same_access", "replace_text",
     "AlreadyRunning", "lock_instance", "configure_listen_socket",
     "SHUTDOWN_TOKEN_ENV", "take_shutdown_token", "set_shutdown_handler", "request_shutdown", "ensure_utf8_stdio",
     "process_private_bytes", "limit_self", "only_online",

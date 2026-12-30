@@ -537,8 +537,9 @@ class Folder:
             with contextlib.suppress(FileNotFoundError):
                 opened.append(old := os.open(name, flags, dir_fd=folder))
             if kept is not None:
-                # What is there now can be another file of that name, with a group and an access list of its own
-                platform_support.keep_traits(kept, new)
+                # What is there now can be another file of that name, with a group and an access list of its own, or the
+                # person has shut somebody out since then: if they differ, nobody gets in through either of them
+                platform_support.keep_traits(kept, new, shared=old is None or platform_support.same_access(kept, old))
                 if old is not None:  # what the person closed to others since then stays closed
                     now, then = (os.fstat(fd).st_mode for fd in (old, new))
                     os.fchmod(new, then & now & 0o077 | (then | now) & 0o700)
