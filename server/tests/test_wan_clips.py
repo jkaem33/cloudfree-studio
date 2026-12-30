@@ -94,6 +94,32 @@ def test_the_order_is_measured_also_behind_a_video_encoder(tmp_path):
     assert [wan_clips.crossed([picture]) for picture in (flat, slope, noise)] == [None]*3
 
 
+def test_a_film_of_two_half_pictures_is_left_alone(tmp_path):
+    """An old camcorder: each frame holds two moments, in alternate lines. With a camera that tilts this looks smoother
+    with exchanged pixels."""
+    half = []
+    for seed in range(4):
+        first = scene((720, 576), seed)
+        for down, right in ((8, 0), (3, 0), (0, 4), (0, 12), (5, 9), (8, 1)):
+            film_frame = first.copy()
+            film_frame[1::2] = np.roll(first, (down, right), (0, 1))[1::2]
+            half.append(film_frame)
+    assert not any(wan_clips.crossed([frame]) for frame in half)
+    assert not any(wan_clips.crossed([frame]) for frame in read(mp4(tmp_path/"a.mp4", half)))
+    images = [(Image.fromarray(frame), n/25) for n, frame in enumerate(half)]
+    assert all(a is b for (a, _), (b, _) in zip(wan_clips.put_right(images), images, strict=True))
+    assert wan_clips.straight(images[0][0]) is images[0][0]
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_edges_in_one_direction_are_enough(turned):
+    """A row of poles, or a horizon."""
+    lines = np.repeat(np.random.default_rng(3).integers(0, 256, 120), 7)[:832].astype(np.uint8)
+    poles = np.repeat(np.broadcast_to(lines[None, :, None], (832, 832, 1)), 3, axis=2)
+    poles = poles.transpose(1, 0, 2).copy() if turned else poles
+    assert wan_clips.crossed([poles]) is False and wan_clips.crossed([wan_clips.uncrossed(poles)]) is True
+
+
 def test_the_last_answer_counts_for_this_build_of_the_engine(tmp_path):
     binary = tmp_path/"cli"
     binary.write_bytes(b"one")

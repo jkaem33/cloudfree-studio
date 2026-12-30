@@ -27,7 +27,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     /// Kept for as long as the app runs: a new web view (`forgetPage`) finds its unsent texts here. Standard and Offline
     /// each keep their own localStorage (settings, drafts, language). Enterprise leaves nothing outside the encrypted
     /// volume; the server keeps its saved content there.
-    private lazy var store: WKWebsiteDataStore = AppConfig.enterprise ? .nonPersistent()
+    /// A start test (`scripts/app_smoke.py`) keeps nothing either: its home folder does not count for WebKit.
+    private lazy var store: WKWebsiteDataStore = AppConfig.enterprise || AppConfig.trial ? .nonPersistent()
         : AppConfig.offline ? WKWebsiteDataStore(forIdentifier: Self.offlineStore) : .default()
     /// Protected modes: the key the open page shows to the server.
     private var cookie: HTTPCookie?
@@ -74,7 +75,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.center()
-        window.setFrameAutosaveName("CloudfreeHauptfenster")
+        if !AppConfig.trial { window.setFrameAutosaveName("CloudfreeHauptfenster") }
         super.init(window: window)
         window.delegate = self
         recovery.onRetry = { [weak self] in self?.onRetry?() }

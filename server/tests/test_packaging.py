@@ -66,6 +66,42 @@ def test_the_smoke_test_waits_until_its_folder_is_free(tmp_path, monkeypatch):
         pass
 
 
+def test_the_start_test_never_uses_the_browser_store_of_the_account(tmp_path, monkeypatch):
+    """The page of the finished app once ran in the store of the person's own Studio."""
+    smoke = runpy.run_path(str(ROOT / "scripts/app_smoke.py"))
+    started = []
+    monkeypatch.setitem(smoke["main"].__globals__, "start", lambda _app, mode, _home: started.append(mode))
+    info = tmp_path / "Cloudfree.app/Contents/Info.plist"
+    info.parent.mkdir(parents=True)
+    monkeypatch.setattr("sys.argv", ["app_smoke.py", str(tmp_path / "Cloudfree.app"), "standard", "offline"])
+    ours = plistlib.loads((ROOT / "mac-app/Info.plist.in").read_bytes())
+    info.write_bytes(plistlib.dumps({k: v for k, v in ours.items() if k != "CloudfreeTrial"}))
+    with pytest.raises(SystemExit, match="Nothing was started"):
+        smoke["main"]()
+    assert started == []
+    info.write_bytes(plistlib.dumps(ours))
+    smoke["main"]()
+    assert started == ["standard", "offline"]
+
+
+@pytest.mark.skipif(platform_support.IS_WINDOWS, reason="a script as the app")
+@pytest.mark.parametrize("mode", ["standard", "offline", "enterprise"])
+def test_the_launcher_hands_on_that_an_app_is_only_tried(tmp_path, monkeypatch, mode):
+    launch = runpy.run_path(str(ROOT / "scripts/studio_modes.py"))["launch"]
+    app = tmp_path / "Cloudfree"
+    app.write_text('#!/bin/sh\nenv > "$STUDIO_HOME/seen"\n')
+    app.chmod(0o755)
+    for name, value in {"PC": None, "APP": app, "approved": lambda _config: {}, "stop_leftovers": lambda _pid: None,
+                        "vault": type("V", (), {"locked": staticmethod(lambda *_: ["/usr/bin/env"])})}.items():
+        monkeypatch.setitem(launch.__globals__, name, value)
+    monkeypatch.setenv("CLOUDFREE_TRIAL", "1")
+    monkeypatch.setenv("CLOUDFREE_SNAPSHOT", "x")
+    assert launch(mode, {}, tmp_path) is None
+    seen = (tmp_path / "seen").read_text().splitlines()
+    assert f"STUDIO_MODE={mode}" in seen and ("CLOUDFREE_TRIAL=1" in seen) is (mode != "enterprise")
+    assert not any(line.startswith("CLOUDFREE_SNAPSHOT") for line in seen)
+
+
 @mac
 def test_free_space_in_the_encrypted_volume(monkeypatch, tmp_path):
     """The volume may grow to 160 GB, but only as far as the Mac has room."""

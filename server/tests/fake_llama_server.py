@@ -8,6 +8,7 @@ starts llama-server with a filtered environment. Keys (all optional):
 - load_seconds: /health answers 503 "Loading model" this long after start
 - scripts: list of such lists, one for each /completion request in turn (the last one stays)
 - lost_ids: the ids of this many pieces never arrive (as with a character made of several tokens)
+- turn_id: the token that ends the turn arrives too, without a text, and counts
 - token_delay: seconds between streamed pieces
 - prompt_seconds: /completion sends nothing at all this long (reading the prompt or a picture)
 - crash_after: exit the whole process (code 3) after this many pieces
@@ -91,7 +92,7 @@ def arg(name, default=None):
 # Token ids of the fake tokenizer (the Qwen3 values, so logs look familiar)
 BOS_ID = 151642
 EOS_ID = 151643
-SPECIAL = {"<|endoftext|>": EOS_ID, "<|im_start|>": 151644, "<|im_end|>": 151645, "<tool_call>": 151657}
+SPECIAL = {"<|endoftext|>": EOS_ID, "<|im_start|>": 151644, "<|im_end|>": 151645, "<tool_call>": 151657, "</think>": 151668}
 _SPECIAL_RE = re.compile("(" + "|".join(re.escape(t) for t in SPECIAL) + ")")
 
 
@@ -310,14 +311,19 @@ class Handler(BaseHTTPRequestHandler):
                     os._exit(3)
                 event = {"content": text, "stop": False, "tokens_predicted": i, "tokens_evaluated": n_prompt}
                 if i > int(CONFIG.get("lost_ids") or 0):
-                    event["tokens"] = [100 + i]  # the real server sends them in a stream in any case
+                    event["tokens"] = [SPECIAL.get(text, 100 + i)]  # the real server sends them in a stream in any case
                 # like the real server: characters outside ASCII are not escaped
                 self.wfile.write(f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode())
                 self.wfile.flush()
+            total = len(script)
+            if CONFIG.get("turn_id") and stop_type == "eos":
+                total += 1
+                event = {"content": "", "stop": False, "tokens_predicted": total, "tokens_evaluated": n_prompt, "tokens": [SPECIAL["<|im_end|>"]]}
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
             final = {
-                "content": "", "stop": True, "stop_type": stop_type, "tokens_predicted": len(script),
+                "content": "", "stop": True, "stop_type": stop_type, "tokens_predicted": total,
                 "tokens_evaluated": n_prompt,
-                "timings": {"predicted_per_second": 42.5, "prompt_n": n_prompt, "predicted_n": len(script), "cache_n": 0},
+                "timings": {"predicted_per_second": 42.5, "prompt_n": n_prompt, "predicted_n": total, "cache_n": 0},
             }
             self.wfile.write(f"data: {json.dumps(final)}\n\n".encode())
             self.wfile.flush()

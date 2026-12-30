@@ -586,7 +586,8 @@ THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", 
 def launch(mode, config, home):
     if PC:
         return launch_pc(mode, config, home)
-    keep = ("USER", "LANG", "HOME", "LOGNAME", "TMPDIR", "CLOUDFREE_LANG", *(STORAGE[1:] if mode != "enterprise" else ()))
+    keep = ("USER", "LANG", "HOME", "LOGNAME", "TMPDIR", "CLOUDFREE_LANG",
+            *((*STORAGE[1:], "CLOUDFREE_TRIAL") if mode != "enterprise" else ()))
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env.update(
         PATH=PATH,

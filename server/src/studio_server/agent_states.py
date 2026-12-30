@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import itertools
 import logging
 import os
 import re
@@ -26,7 +27,8 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Collection, Iterable, Sequence
+from types import MappingProxyType
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from . import i18n, platform_support
 from .agent_files import Folder, Refused, decode, digest
@@ -57,13 +59,17 @@ i18n.register({
     "agent.state.copy_lost": {
         "en": "There is no copy of {path} here. If the agent deleted it, it is still in the Trash.",
         "de": "Von {path} gibt es hier keine Kopie. Hat der Agent die Datei gelöscht, liegt sie noch im Papierkorb."},
+    "agent.state.only_here": {
+        "en": "{path} stays as it is: its content belongs to a file that you leave out.",
+        "de": "{path} bleibt, wie es ist: Der Inhalt gehört zu einer Datei, die du auslässt."},
 })
 
 
 @dataclass
 class Write:
     """One file: `data` None moves it to the Trash. `expect` is the digest it must have now, None: it must not be there.
-    With `source` the file moves here from there, where it must have `expect_source`; then `data` None keeps its content.
+    With `source` the file moves here from there, where it must have `expect_source`; then `data` None keeps its content,
+    and what is here now (`expect`) goes to the Trash.
     `traits`: an earlier state comes back, and this was kept of its rights and tags ("": nothing)."""
 
     path: str
@@ -96,10 +102,11 @@ class States:
         with self._lock:
             folder.still_there()
             files, todo = [], []
-            leaving = {w.source for w in writes if w.source is not None} | {w.path for w in writes if w.data is None and w.source is None}
-            for write in writes:
+            planned: dict[str, tuple[str | None, str]] = {}
+            # What goes and what moves comes first: on a disk that ignores case, "a.txt" needs the place of "A.txt"
+            for write in sorted(writes, key=lambda one: 1 if one.source is not None else 0 if one.data is None else 2):
                 try:
-                    rows = self._keep(folder, write, leaving)
+                    rows = self._keep(folder, write, planned)
                 except Refused as exc:
                     problems[write.path] = exc
                     continue
@@ -108,6 +115,11 @@ class States:
                     continue
                 files += rows
                 todo.append((write, rows))
+                if write.source is not None:
+                    planned[write.path] = rows[0]["after"], planned.get(write.source, ("", write.source))[1]
+                    planned[write.source] = None, ""
+                else:
+                    planned[write.path] = rows[0]["after"], write.path
             if not todo:
                 return None, problems
             point = {"id": self._next(), "at": now_iso(), "folder": str(folder.root), "reason": reason, "files": files}
@@ -116,8 +128,7 @@ class States:
                 write_json(note, point, mode=0o600)
             except OSError as exc:
                 return None, {**problems, **{w.path: Refused("agent.state.no_copy", path=w.path, reason=exc.strerror or "") for w, _ in todo}}
-            # What goes and what moves comes first: on a disk that ignores case, "a.txt" needs the place of "A.txt"
-            for write, rows in sorted(todo, key=lambda one: 1 if one[0].source is not None else 0 if one[0].data is None else 2):
+            for write, rows in todo:
                 try:
                     self._check(folder, write)  # once more: the files before it took their time
                     self._write(folder, write)
@@ -129,6 +140,7 @@ class States:
                 else:
                     continue
                 point["files"] = [row for row in point["files"] if row not in rows]
+            point["files"] = self._direct(point["files"])
             try:
                 if not point["files"]:
                     note.unlink(missing_ok=True)
@@ -141,28 +153,39 @@ class States:
             return point["id"], problems
 
     @staticmethod
-    def _check(folder: Folder, write: Write, leaving: Collection[str] = ()) -> None:
-        """The files are still as the person saw them. `leaving`: these are gone before this one is written."""
+    def _direct(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Without the names a file had only in between (`_in_turn`)."""
+        between = {row["path"]: row["from"] for row in rows if row["kind"] == "rename" and row["before"] is None}
+        between = {path: source for path, source in between.items() if [r["after"] for r in rows if r["path"] == path][-1] is None}
+        return [{**row, "from": between[row["from"]]} if row.get("from") in between else row for row in rows if row["path"] not in between]
+
+    @staticmethod
+    def _check(folder: Folder, write: Write, planned: Mapping[str, tuple[str | None, str]] = MappingProxyType({})) -> None:
+        """The files are still as the person saw them. `planned`: {path: (digest, where that file is now)}, what the writes
+        before this one will have done by then."""
         shown = folder.path(write.path, new=True)[0] if write.expect is None else write.path
-        free = shown != write.path and shown in leaving or write.source is not None and not folder.taken(write.path, write.source)
-        now = None if free else folder.sha(write.path)
+        if shown in planned:
+            now = planned[shown][0]
+        else:
+            now = None if write.source is not None and not folder.taken(write.path, write.source) else folder.sha(write.path)
         if now != write.expect:
             raise Refused("agent.state.changed" if write.expect or now is None else "agent.file.exists", path=write.path)
-        if write.source is not None and folder.sha(write.source) != write.expect_source:
+        if write.source is not None and (planned[write.source][0] if write.source in planned else folder.sha(write.source)) != write.expect_source:
             raise Refused("agent.state.changed", path=write.source)
 
-    def _keep(self, folder: Folder, write: Write, leaving: Collection[str]) -> list[dict[str, Any]]:
+    def _keep(self, folder: Folder, write: Write, planned: Mapping[str, tuple[str | None, str]]) -> list[dict[str, Any]]:
         """Check that the files are as expected, and keep their content. The rows for the restore point."""
-        self._check(folder, write, leaving)
+        self._check(folder, write, planned)
         now = write.expect
         after = digest(write.data) if write.data is not None else write.expect_source if write.source is not None else None
         kind = "remove" if after is None else "edit" if now else "create"
         rows = [{"path": write.path, "before": self._copy(folder, write.path, now), "after": after, "kind": kind,
                  "traits": self._traits(folder, write.path) if now else None}]
         if write.source is not None:
+            source = planned.get(write.source, ("", write.source))[1]
             rows[0] |= {"kind": "rename", "from": write.source}
-            before = write.expect_source if after == write.expect_source else self._copy(folder, write.source, write.expect_source)
-            rows.append({"path": write.source, "before": before, "after": None, "kind": "moved", "traits": self._traits(folder, write.source)})
+            before = write.expect_source if after == write.expect_source else self._copy(folder, source, write.expect_source)
+            rows.append({"path": write.source, "before": before, "after": None, "kind": "moved", "traits": self._traits(folder, source)})
         return rows
 
     def _copy(self, folder: Folder, rel: str, sha: str | None) -> str | None:
@@ -244,6 +267,17 @@ class States:
                 with folder.open(folder.path(old)[0]) as gone:
                     folder.trash(old)  # too large for a copy: the Trash keeps it
                     folder.write(write.path, write.data, like, gone.fileno())
+        elif write.source is not None and write.expect is not None:
+            if platform_support.IS_WINDOWS:
+                folder.trash(write.path)
+                folder.rename(write.source, write.path)
+            else:
+                with folder.open(folder.path(write.path)[0]) as gone:
+                    folder.trash(write.path)
+                    folder.rename(write.source, write.path)
+                    folder.narrow(write.path, gone.fileno())
+                if write.traits:
+                    folder.narrow(write.path, like)
         elif write.source is not None:
             folder.rename(write.source, write.path)
             if write.data is not None and digest(write.data) != write.expect_source:
@@ -313,23 +347,49 @@ class States:
                 rows.append({"path": path, "now": now, "target": target, "changed": now != last[path], "traits": was.get("traits") or ""})
         return rows
 
-    @staticmethod
-    def _names_back(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    def _names_back(self, rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """{earlier name: the row of the name now} of renamed files. They move back, without an entry in the Trash.
-        The content says what belongs together. What is left can be a new spelling of a file that changed since."""
-        rows = list(rows)
-        gone = [row for row in rows if row["now"] is None and row["target"] is not None]
+        The content says what belongs together. What is left can be a new spelling of a file that changed since.
+        A file without a copy moves back also if its earlier name is taken now, or if another file wants the name it has now."""
+        rows = sorted(rows, key=lambda row: row["target"] is None)  # `pop` takes a name first that nobody wants
+        here = {row["now"] for row in rows}
+        only = {row["target"] for row in rows if row["target"] in here and self._data(row["target"] or "") is None} - {None}
         back: dict[str, dict[str, Any]] = {}
         for alike in (lambda sha, path: (sha, _fold(path)), lambda sha, path: sha, lambda sha, path: _fold(path)):
             used = {row["path"] for row in back.values()}
             spare: dict[Any, list[dict[str, Any]]] = {}
             for row in rows:
-                if row["target"] is None and row["now"] != "?" and row["path"] not in used:
+                if row["now"] not in (None, "?") and row["path"] not in used and (row["target"] is None or row["now"] in only):
                     spare.setdefault(alike(row["now"], row["path"]), []).append(row)
-            for row in gone:
-                if row["path"] not in back and (found := spare.get(alike(row["target"], row["path"]))):
+            for row in rows:
+                if row["path"] in back or row["target"] is None or row["now"] is not None and row["target"] not in only:
+                    continue
+                found = spare.get(alike(row["target"], row["path"]))
+                # by its name alone only what is not wanted anywhere
+                if found and (found[-1]["now"] == row["target"] or row["now"] is None and found[-1]["target"] is None):
                     back[row["path"]] = found.pop()
         return back
+
+    @staticmethod
+    def _in_turn(folder: Folder, moves: list[Write]) -> list[Write]:
+        """Files that take each other's names, in an order in which every name is free. In a circle, one goes aside first."""
+        done: list[Write] = []
+        names = {_fold(name) for write in moves for name in (write.path, write.source or "")}
+        while moves:
+            taken = {_fold(write.source or ""): write for write in moves}
+            free = [w for w in moves if taken.get(_fold(w.path), w) is w]
+            if not free:
+                write = taken[_fold(moves[0].path)]
+                stem, dot, suffix = (write.source or "").rpartition(".")
+                if not stem or "/" in suffix:
+                    stem, dot, suffix = write.source or "", "", ""
+                aside = next(name for n in itertools.count(2) if _fold(name := f"{stem} ({n}){dot}{suffix}") not in names and not folder.taken(name))
+                names.add(_fold(aside))
+                done.append(Write(aside, None, None, write.source, write.expect_source))
+                write.source = aside
+            done += free
+            moves = [w for w in moves if w not in free]
+        return done
 
     def _content(self, folder: Folder, rows: Iterable[dict[str, Any]], sha: str) -> bytes | None:
         """The kept copy of an earlier content. A file that was only renamed has none, so then from the file that has it now."""
@@ -356,11 +416,15 @@ class States:
         back = self._names_back(rows)
         used = {row["path"] for row in back.values()}
         for row in rows:
-            if row["path"] in used:
+            now = back.get(row["path"])
+            if now is not None and row["now"] is not None and row["path"] not in used:
+                used.discard(now["path"])  # takes the place of another file: shown are both
+        for row in rows:
+            if row["path"] in used and row["target"] is None:
                 continue  # shown with the name it gets back
             old = new = data = None
             now = back.get(row["path"])
-            source = now["path"] if now else None
+            source = now["path"] if now and now["path"] in used else None
             same = now is not None and now["now"] == row["target"]
             try:
                 old = folder.load(source or row["path"])[1].text if row["now"] or source else ""
@@ -368,7 +432,7 @@ class States:
                 pass  # no text any more: the page says so
             if row["target"] is None:
                 new = ""
-            elif same:
+            elif same and source:
                 new = old
             elif (data := self._content(folder, rows, row["target"])) is not None:
                 try:
@@ -387,12 +451,23 @@ class States:
         if self._mark(rows) != mark:
             raise Refused("agent.state.moved_on")
         problems: dict[str, Refused] = {}
-        writes: dict[str, Write] = {}
+        writes: list[Write] = []
         back = self._names_back(rows)
         used = {row["path"] for row in back.values()}
+        out = {row["path"] for row in rows if (row["changed"] or back.get(row["path"], row)["changed"]) and row["path"] not in also}
+        stay = set(out)
+        wanted = {row["path"] for row in rows if row["target"] is not None}
+        # what belongs to a name that is left out is nowhere else, and a file that is left out does not get another name
+        while more := {one for path, now in back.items() for one, other in ((now["path"], path), (path, now["path"]))
+                       if other in stay and (one == now["path"] or other in wanted)} - stay:
+            stay |= more
         for row in rows:
             now = back.get(row["path"])
-            if row["path"] in used or (row["changed"] or now is not None and now["changed"]) and row["path"] not in also:
+            if row["path"] in stay:
+                if row["path"] not in out and row["target"] is not None:
+                    problems[row["path"]] = Refused("agent.state.only_here", path=row["path"])
+                continue
+            if row["path"] in used and row["target"] is None:
                 continue
             data = None
             if row["target"] is not None and not (now is not None and now["now"] == row["target"]):
@@ -400,10 +475,12 @@ class States:
                 if data is None:
                     problems[row["path"]] = Refused("agent.state.copy_lost", path=row["path"])
                     continue
-            source = (None, now["path"], now["now"]) if now else (row["now"], None, None)
-            writes[row["path"]] = Write(row["path"], data, *source, row["traits"])
+            source = (now["path"], now["now"]) if now else (None, None)
+            writes.append(Write(row["path"], data, None if row["path"] in used else row["now"], *source, row["traits"]))
+        moves = self._in_turn(folder, [w for w in writes if w.source is not None])
+        writes = [w for w in writes if w.source is None] + moves
         at = (self._point(pid) or {}).get("at")
-        done, failed = self.write_all(folder, list(writes.values()), {"kind": "back", "to": at}) if writes else (None, {})
+        done, failed = self.write_all(folder, writes, {"kind": "back", "to": at}) if writes else (None, {})
         return done, {**problems, **failed}
 
     def drop_all(self) -> None:

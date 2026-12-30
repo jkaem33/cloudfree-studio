@@ -33,6 +33,10 @@ struct AppConfig: Sendable {
     private static func randomBytes() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
     private static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
+    /// A start only to see that the app works: it leaves nothing in the browser store or the settings of the account.
+    /// It opens nothing, so Offline has it too. `CloudfreeTrial` in the Info.plist says that this app knows it.
+    static let trial = ProcessInfo.processInfo.environment["CLOUDFREE_TRIAL"] == "1"
+
     /// Switches for tests (`mac-app/README.md`). They write what the window shows to a file, so the protected modes have none.
     static func testSwitch(_ name: String) -> String? {
         restricted ? nil : ProcessInfo.processInfo.environment[name].flatMap { $0.isEmpty ? nil : $0 }

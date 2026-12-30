@@ -136,6 +136,8 @@
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
+.answer-editor__check p {margin:0}
+.answer-editor__check p+p {margin-top:4px}
 .answer-editor__error {
   padding: 0 var(--s-6) var(--s-3);
 }

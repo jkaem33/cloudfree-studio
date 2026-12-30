@@ -41,7 +41,7 @@ enum L10n {
     /// Sets the language and remembers it. Returns true if it changed.
     @discardableResult
     static func set(_ language: AppLanguage) -> Bool {
-        UserDefaults.standard.set(language.rawValue, forKey: defaultsKey)
+        if !AppConfig.trial { UserDefaults.standard.set(language.rawValue, forKey: defaultsKey) }
         guard language != current else { return false }
         current = language
         return true

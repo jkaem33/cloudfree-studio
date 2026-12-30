@@ -40,20 +40,25 @@ def uncrossed(pixels):
 
 
 def _steps(light):
-    """The edges from block to block. Those inside a block are the same in both orders."""
+    """The edges from block to block, to the right and down. Those inside a block are the same in both orders."""
     across, down = np.abs(light[:, 2::2]-light[:, 1:-1:2]), np.abs(light[2::2]-light[1:-1:2])
-    return int(np.maximum(across-EDGE, 0).sum()+np.maximum(down-EDGE, 0).sum())
+    return np.array([np.maximum(across-EDGE, 0).sum(), np.maximum(down-EDGE, 0).sum()], np.int64)
 
 
 def crossed(frames):
-    """Are the pixels exchanged? A picture is smoother in the right order. None if it cannot be told (a flat one)."""
-    now = right = size = 0
+    """Are the pixels exchanged? A picture is smoother in the right order. None if it cannot be told (a flat one).
+
+    An exchange makes edges in both directions. The film of an old camcorder shows two moments in alternate lines: that
+    looks alike, but only from line to line."""
+    now = right = np.zeros(2, np.int64)
+    size = 0
     for frame in frames:
         light = frame.sum(axis=2, dtype=np.int32)
         now, right, size = now+_steps(light), right+_steps(uncrossed(light)), size+light.size
+    both, (now, right) = (now > right).all(), (now.sum(), right.sum())
     if max(now, right) < .05*size:
         return None
-    return True if now > right*MARGIN else False if right > now*MARGIN else None
+    return True if both and now > right*MARGIN else False if right > now*MARGIN else None
 
 
 def straight(image):

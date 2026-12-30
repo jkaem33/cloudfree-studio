@@ -4,6 +4,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [4.0.1] – 2026-12-31
+
+### Fixed
+- **If the model stops in the middle of its thinking**, it now writes its answer all the same. Until now the chat only said that no answer came and offered **Regenerate**.
+- **With GGUF models**, thoughts that only mention the sign `</think>` no longer end up in the answer. This already worked with MLX models.
+- **"Simpler" keeps the meaning more often:** the chat model now compares its suggestion with your text and corrects it before you see it. In a test with 24 tricky texts, 3 suggestions changed the meaning, before it was 11. It takes a few seconds longer. If the comparison comes to nothing, Studio says so.
+- **"Shorter" and "Simpler":** above the suggestion, Studio now also says when a number is gone, or when a "not" is missing or new.
+- **Agent for a folder, going back:** files over 20 MB that took each other's names get their own names back. Until now one of them could land in the Trash. If you leave out a file, the ones that depend on it stay where they are, and Studio names them.
+- **Films from old camcorders** (two half pictures in one) are no longer mistaken for an old clip of Wan 2.2 and changed when you use them in a video tool.
+
+### Security
+- **Agent for a folder on a Mac:** if a folder gives other accounts the right to read its new files, they could open a new file while it was still empty and later read what the agent wrote into it, even if they may not read that file. This is no longer possible.
+
 ## [4.0.0] – 2026-12-30
 
 ### Added
@@ -446,7 +459,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.1...HEAD
+[4.0.1]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.6.0...v4.0.0
 [3.6.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.1...v3.6.0
 [3.5.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.0...v3.5.1

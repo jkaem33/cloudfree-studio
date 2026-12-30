@@ -1159,6 +1159,99 @@ describe('an answer as a document', () => {
     expect(sent(/workspace\/step$/)[1].body!.instruction).toContain('Say that it came on May 3, 2026 at five')
   })
 
+  it('says when a number or the only negation is gone, but not when the person asked freely', async () => {
+    const notes = () => [...host.querySelectorAll('.answer-editor__check p')].map((p) => p.textContent)
+    const reply = (text: string) => on('POST', /workspace\/step$/, () => json({ text, truncated: false }))
+    type(area(), 'You must not cancel before May 14.')
+    reply('You must cancel in May.')
+    await chip('Shorter')
+    expect(notes()).toEqual(['Check the numbers. Gone now: 14', 'Check the meaning. A negation is missing now: “not”'])
+    await chip('Discard')
+    reply('Do not cancel before May 14.')
+    await chip('Shorter')
+    expect(notes()).toEqual([])
+    await chip('Discard')
+    reply('Cancel.')
+    type(host.querySelector<HTMLInputElement>('.answer-editor__row input')!, 'Turn it around, without the date')
+    await chip('Change')
+    expect(host.querySelector('.answer-editor .diff')).not.toBeNull()
+    expect(notes()).toEqual([])
+    await chip('Use this change')
+    reply('Never cancel.')
+    await chip('Shorter')
+    expect(notes()).toEqual(['Check the meaning. A negation is new: “Never”'])
+  })
+
+  describe('has the model compare its simpler version with the passage', () => {
+    const [passage, first] = ['Pay Ann only if Ben agrees.', 'Pay Ann. Ben must agree.']
+    const notes = () => [...host.querySelectorAll('.answer-editor__check p')].map((p) => p.textContent)
+    const unsure = 'Check the meaning. The chat model could not confirm that the suggestion says the same.'
+    const taken = async () => {
+      await chip('Use this change')
+      return area().value
+    }
+    /** The first request gets `first`, the second one `reply`. */
+    const answers = (reply: () => Response | Promise<Response>) => {
+      type(area(), passage)
+      select(0, 0)
+      on('POST', /workspace\/step$/, (call) => String(call.body!.instruction).includes('two versions') ? reply() : json({ text: first, truncated: false }))
+    }
+
+    it('and takes the corrected one', async () => {
+      answers(() => json({ text: 'The condition is a duty now: <passage> marks it.\n<passage>Pay Ann if Ben agrees, not before.</passage>', truncated: false }))
+      await chip('Simpler')
+      expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>`, profile: 'praezise' })
+      expect(notes()).toEqual(['Check the meaning. A negation is new: “not”'])
+      expect(await taken()).toBe('Pay Ann if Ben agrees, not before.')
+    })
+
+    it('and says so when that gave nothing to go by', async () => {
+      for (const reply of [
+        () => json({ text: first, truncated: false }),
+        () => json({ text: `<passage>${first}</passage>`, truncated: true }),
+        () => json({ detail: 'The model is busy.' }, 409),
+      ]) {
+        answers(reply)
+        await chip('Simpler')
+        expect(notes()).toEqual([unsure])
+        expect(text()).not.toContain('busy')
+        expect(await taken()).toBe(first)
+      }
+    })
+
+    it('and suggests nothing if only the old words come back', async () => {
+      answers(() => json({ text: `<passage>${passage}</passage>`, truncated: false }))
+      await chip('Simpler')
+      expect(text()).toContain('found no simpler version that says the same')
+      expect(area().value).toBe(passage)
+    })
+
+    it('but not without end, and not after Stop', async () => {
+      let gone = 0
+      const before = fetch
+      vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) => !String(init.body).includes('two versions') ? before(input, init)
+        : new Promise<Response>((_, no) => init.signal!.addEventListener('abort', () => { gone++; no(init.signal!.reason) })))
+      answers(() => json({}))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        act(() => [...host.querySelectorAll<HTMLButtonElement>('.answer-editor button')].find((b) => b.textContent === 'Simpler')!.click())
+        await act(async () => { await vi.advanceTimersByTimeAsync(19_000) })
+        expect(text()).toContain('is comparing the meaning')
+        await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+      } finally {
+        vi.useRealTimers()
+      }
+      expect([gone, notes()]).toEqual([1, [unsure]])
+      expect(await taken()).toBe(first)
+      answers(() => json({}))
+      await chip('Simpler')
+      await chip(' Stop')
+      expect(gone).toBe(2)
+      expect(area().value).toBe(passage)
+      expect(host.querySelector('.answer-editor__error')).toBeNull()
+    })
+  })
+
   it('changes nothing when the passage broke off, was empty or failed', async () => {
     for (const [reply, say] of [
       [() => json({ text: 'lazy', truncated: true }), 'stopped in the middle'],

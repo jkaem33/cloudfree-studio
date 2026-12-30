@@ -290,9 +290,9 @@ def shut_out_group(path):
     os.chown(path, -1, others[0])
 
 
-def entries(*named, group, other):
-    """An access list of Linux: rw for the person, `named` = (account, rights)."""
-    whole = [(1, 6, 0xffffffff), *((2, may, who) for who, may in named), (4, group, 0xffffffff), (16, 4, 0xffffffff), (32, other, 0xffffffff)]
+def entries(*named, group, other, own=6):
+    """An access list of Linux: `own` = the rights of the person, `named` = (account, rights)."""
+    whole = [(1, own, 0xffffffff), *((2, may, who) for who, may in named), (4, group, 0xffffffff), (16, 4, 0xffffffff), (32, other, 0xffffffff)]
     return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *one) for one in whole)
 
 
@@ -322,7 +322,8 @@ def hand_on(root):
     if sys.platform == "darwin":
         subprocess.run(["chmod", "+a", "everyone allow read,file_inherit", str(root)], check=True)
     else:
-        set_list(root, "default", entries((1234, 4), group=4, other=0))
+        # `own`: the person can enter a folder made in here, as with every list of this kind. root enters it anyway.
+        set_list(root, "default", entries((1234, 4), group=4, other=0, own=7))
 
 
 def drop_list(path, mode=0o640):
@@ -365,8 +366,76 @@ def test_an_access_list_nobody_touched_comes_back(states, folder, trash):
     assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o640"} and named_accounts(path) == before != []
 
 
+@pytest.fixture
+def as_on_a_mac(monkeypatch):
+    """The list a folder hands on lets somebody in as soon as the file is there."""
+    if sys.platform == "linux":
+        monkeypatch.setattr(platform_support, "open_from_birth", lambda fd: bool(platform_support._access_list(fd)))
+
+
 @posix_only
-def test_a_list_from_the_folder_stays_as_well(states, folder, trash):
+@pytest.mark.parametrize("what", ["new", "edit", "back"])
+def test_who_opens_a_file_in_its_first_moment_reads_nothing(states, folder, trash, monkeypatch, as_on_a_mac, what):
+    path, point = folder.root / "sub" / "a.txt", None
+    path.parent.mkdir()
+    if what != "new":
+        make(folder, "sub/a.txt", "one", 0o600)
+    if what == "back":
+        point = write(states, folder, "sub/a.txt", None)
+    hand_on(path.parent)
+    looks, seen = platform_support.open_from_birth, []
+
+    def stranger(fd):
+        for name in path.parent.iterdir():
+            if name != path:
+                seen.append(open(name, "rb"))  # noqa: SIM115 - it stays open, that is the point
+        return looks(fd)
+
+    monkeypatch.setattr(platform_support, "open_from_birth", stranger)
+    if point:
+        go_back(states, folder, point)
+    else:
+        write(states, folder, "sub/a.txt", "secret")
+    assert content(folder) == {"sub/a.txt": "one" if point else "secret"}
+    assert [f.read() for f in seen] == [b""]
+    seen[0].close()
+    assert [p.name for p in path.parent.iterdir()] == ["a.txt"]
+    if what == "new":
+        assert named_accounts(path)
+    else:
+        assert not named_accounts(path) and path.stat().st_mode & 0o777 == 0o600
+
+
+@posix_only
+def test_a_closed_folder_that_fails_leaves_nothing_behind(states, folder, trash, monkeypatch, as_on_a_mac):
+    hand_on(folder.root)
+    for name in ("close_to_others", "take_list", "keep_traits"):
+        make(folder, "a.txt", "one", 0o640)
+        before = named_accounts(folder.root / "a.txt")
+        with monkeypatch.context() as m:
+            real, calls = getattr(platform_support, name), []
+
+            def refuses(*args, real=real, calls=calls, **more):
+                calls.append(args)
+                if len(calls) == 1:
+                    raise PermissionError(13, "Permission denied")
+                return real(*args, **more)
+
+            sha = folder.sha("a.txt")
+            if name == "keep_traits":  # not already for the note about the rights
+                m.setattr(states, "_traits", lambda *_: None)
+            m.setattr(platform_support, name, refuses)
+            _, problems = states.write_all(folder, [Write("a.txt", b"two", sha)], {})
+        assert problems["a.txt"].key == "agent.file.denied"
+        assert content(folder) == {"a.txt": "one"} and named_accounts(folder.root / "a.txt") == before
+        assert [p.name for p in folder.root.iterdir()] == ["a.txt"]
+
+
+@posix_only
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_list_from_the_folder_stays_as_well(states, folder, trash, request, apart):
+    if apart:
+        request.getfixturevalue("as_on_a_mac")
     hand_on(folder.root)
     make(folder, "a.txt", "one", 0o640)
     before = named_accounts(folder.root / "a.txt")
@@ -378,7 +447,7 @@ def test_a_list_from_the_folder_stays_as_well(states, folder, trash):
 
 
 @posix_only
-def test_a_list_the_person_took_from_a_file_does_not_come_from_the_folder(states, folder, trash):
+def test_a_list_the_person_took_from_a_file_does_not_come_from_the_folder(states, folder, trash, as_on_a_mac):
     path = folder.root / "a.txt"
     hand_on(folder.root)
     make(folder, "a.txt", "one", 0o640)
@@ -419,7 +488,7 @@ def test_another_group_gets_no_more_than_everybody(states, folder, trash, before
 
 
 @posix_only
-def test_a_deleted_file_comes_back_with_the_list_its_folder_still_hands_on(states, folder, trash):
+def test_a_deleted_file_comes_back_with_the_list_its_folder_still_hands_on(states, folder, trash, as_on_a_mac):
     hand_on(folder.root)
     make(folder, "a.txt", "one", 0o640)
     before = named_accounts(folder.root / "a.txt")
@@ -676,3 +745,149 @@ def test_a_large_file_goes_to_the_trash_before_a_text_takes_its_place(states, fo
     assert go_back(states, folder, point) is None and content(folder) == {"A.txt": "a long film of the person"}
     go_back(states, folder, point, also=["a.txt"])
     assert content(folder) == {"a.txt": "note"} and "a long film of the person" in [p.read_text() for p in trash.iterdir()]
+
+
+# ---- Files that took each other's names ----------------------------------------------------------------------
+def rename(states, folder, source, target):
+    point, problems = states.write_all(folder, [Write(target, None, None, source, folder.sha(source))], {})
+    assert problems == {}
+    return point
+
+
+def in_trash(trash):
+    return sorted(p.read_text() for p in trash.iterdir())
+
+
+@pytest.fixture(params=["small", "large"])
+def any_size(request, monkeypatch):
+    if request.param == "large":
+        monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 3)
+
+
+FILMS = {"a.mp4": "film of a", "b.mp4": "film of b", "c.mp4": "film of c"}
+
+
+@pytest.mark.parametrize("steps", [
+    [("b", "x"), ("a", "b")],
+    [("c", "x"), ("b", "c"), ("a", "b")],
+    [("a", "x"), ("b", "a"), ("x", "b")],
+    [("a", "x"), ("b", "a"), ("c", "b"), ("x", "c")],
+    [("a", "x"), ("b", "a"), ("x", "b"), ("c", "y")],
+    [("a", "x/a"), ("b", "a"), ("x/a", "b")],
+])
+def test_files_that_took_each_others_names_move_back(states, folder, trash, any_size, any_disk, steps):
+    for name, text in FILMS.items():
+        (folder.root / name).write_text(text)
+    first, *_ = [rename(states, folder, f"{source}.mp4", f"{target}.mp4") for source, target in steps]
+    after = content(folder)
+    seen = states.preview(folder, first)["files"]
+    assert {f["kind"] for f in seen} == {"rename"} and not any(f["lost"] or f["changed"] for f in seen)
+    assert {f["path"]: f["from"] for f in seen} == {name: now for now, text in after.items() for name, was in FILMS.items()
+                                                    if was == text and name != now}
+    back = go_back(states, folder, first)
+    assert content(folder) == FILMS and in_trash(trash) == []
+    listed = next(p for p in states.listing() if p["id"] == back)["files"]
+    assert {f["path"]: f["from"] for f in listed} == {f["path"]: f["from"] for f in seen}
+    again = go_back(states, folder, back)
+    assert content(folder) == after and in_trash(trash) == []
+    go_back(states, folder, again)
+    assert content(folder) == FILMS and in_trash(trash) == []
+
+
+def test_the_name_aside_is_free_and_stays_visible_if_the_circle_breaks(states, folder, trash, monkeypatch, any_size):
+    for name in ("a", "b", "a (2)"):
+        (folder.root / name).write_text(f"film of {name}")
+    first = rename(states, folder, "a", "x")
+    rename(states, folder, "b", "a")
+    rename(states, folder, "x", "b")
+    seen = states.preview(folder, first)
+    real, moved = Folder.rename, []
+
+    def breaks(self, source, target):
+        moved.append((source, target))
+        if len(moved) == 3:
+            raise OSError(28, "No space left on device")
+        real(self, source, target)
+
+    with monkeypatch.context() as m:
+        m.setattr(Folder, "rename", breaks)
+        done, problems = states.restore(folder, first, seen["mark"])
+    assert [p.key for p in problems.values()] == ["agent.file.denied"] and in_trash(trash) == []
+    assert sorted(content(folder).values()) == ["film of a", "film of a (2)", "film of b"] and not {"a (2)"} & {t for _, t in moved}
+    go_back(states, folder, done)
+    assert content(folder) == {"a": "film of b", "b": "film of a", "a (2)": "film of a (2)"}
+
+
+def test_a_film_moves_back_over_a_new_file_with_its_name(states, folder, trash, monkeypatch, any_disk):
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    (folder.root / "a.mp4").write_text("a long film")
+    first = rename(states, folder, "a.mp4", "b.mp4")
+    write(states, folder, "a.mp4", "new")
+    seen = states.preview(folder, first)["files"]
+    assert {(f["path"], f["kind"], f["lost"]) for f in seen} == {("a.mp4", "edit", False), ("b.mp4", "remove", False)}
+    back = go_back(states, folder, first)
+    assert content(folder) == {"a.mp4": "a long film"} and in_trash(trash) == ["new"]
+    go_back(states, folder, back)
+    assert content(folder) == {"a.mp4": "new", "b.mp4": "a long film"}
+
+
+def test_a_text_comes_back_where_a_film_moves_away(states, folder, trash, monkeypatch, any_disk):
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    (folder.root / "a.mp4").write_text("a long film")
+    (folder.root / "b.mp4").write_text("text")
+    first = write(states, folder, "b.mp4", None)
+    rename(states, folder, "a.mp4", "b.mp4")
+    back = go_back(states, folder, first)
+    assert content(folder) == {"a.mp4": "a long film", "b.mp4": "text"} and in_trash(trash) == ["text"]
+    go_back(states, folder, back)
+    assert content(folder) == {"b.mp4": "a long film"}
+
+
+def test_what_is_left_out_keeps_the_others_in_their_place(states, folder, trash, monkeypatch, any_size):
+    """The person has a new file with an earlier name. Without a yes for it nothing goes to the Trash."""
+    for name in ("a", "b"):
+        (folder.root / name).write_text(f"film of {name}")
+    first = rename(states, folder, "b", "c")
+    rename(states, folder, "a", "b")
+    (folder.root / "a").write_text("my own film")
+    seen = states.preview(folder, first)
+    assert {f["path"]: f["changed"] for f in seen["files"]} == {"a": True, "b": False}
+    now = content(folder)
+    done, problems = states.restore(folder, first, seen["mark"])
+    assert done is None and {path: p.key for path, p in problems.items()} == {"b": "agent.state.only_here"}
+    assert content(folder) == now and in_trash(trash) == []
+    go_back(states, folder, first, also=["a"])
+    assert content(folder) == {"a": "film of a", "b": "film of b"} and in_trash(trash) == ["my own film"]
+
+
+def test_a_folder_with_the_earlier_name_costs_no_film(states, folder, trash, monkeypatch, any_size):
+    (folder.root / "a").write_text("film of a")
+    first = rename(states, folder, "a", "b")
+    (folder.root / "a").mkdir()
+    seen = states.preview(folder, first)
+    _, problems = states.restore(folder, first, seen["mark"], ["a", "b"])
+    assert list(problems) == ["a"] and content(folder) == {"b": "film of a"} and in_trash(trash) == []
+
+
+@posix_only
+def test_moving_back_in_turn_lets_nobody_in_again(states, folder, trash, monkeypatch, any_size):
+    make(folder, "a", "film of a", 0o644)
+    make(folder, "b", "film of b", 0o640)
+    first = rename(states, folder, "a", "x")
+    rename(states, folder, "b", "a")
+    rename(states, folder, "x", "b")
+    (folder.root / "b").chmod(0o600)  # the film of a
+    (folder.root / "a").chmod(0o666)
+    go_back(states, folder, first)
+    assert content(folder) == {"a": "film of a", "b": "film of b"} and rights(folder) == {"a": "0o600", "b": "0o640"}
+
+
+@posix_only
+def test_a_film_over_a_closed_file_is_closed_too(states, folder, trash, monkeypatch):
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    make(folder, "a", "a long film", 0o644)
+    first = rename(states, folder, "a", "b")
+    write(states, folder, "a", "new")
+    (folder.root / "a").chmod(0o600)
+    go_back(states, folder, first)
+    assert content(folder) == {"a": "a long film"} and rights(folder) == {"a": "0o600"}

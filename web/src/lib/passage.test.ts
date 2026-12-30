@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chatTools as de } from '../i18n/de/chatTools'
 import { chatTools as en } from '../i18n/en/chatTools'
-import { newNumbers, passageAt, passageFrom, passageRequest } from './passage'
+import { newNumbers, passageAt, passageCompared, passageFrom, passageRequest, turned } from './passage'
 
 const text = '# Title\n\nThe first sentence. The second one.\n'
 
@@ -26,6 +26,11 @@ it('takes only the new passage from the answer', () => {
   expect(passageFrom('new words</passage>', 'old')).toBe('new words')
   expect(passageFrom('```markdown\nnew\n```', 'old')).toBe('new')
   expect(passageFrom('```js\nnew()\n```', '```js\nold()\n```')).toBe('```js\nnew()\n```')
+})
+
+it('takes the corrected passage from behind the list of mistakes', () => {
+  expect(passageCompared('- <passage> lost a date.\n\n<passage>new words</passage>\nDone.', 'old')).toBe('new words')
+  for (const answer of ['new words', '<passage>new wor', 'no mistakes </passage>', '<passage> </passage>']) expect(passageCompared(answer, 'old')).toBe('')
 })
 
 describe('numbers that were not there', () => {
@@ -53,6 +58,16 @@ describe('numbers that were not there', () => {
   })
 })
 
+it('sees when a passage lost its only negation, or got one', () => {
+  expect(turned('Der Mieter darf nicht untervermieten.', 'Der Mieter darf untervermieten.')).toEqual({ gone: 'nicht' })
+  expect(turned('Zahlen Sie keinen Vorschuss.', 'Zahlen Sie einen Vorschuss.')).toEqual({ gone: 'keinen' })
+  expect(turned('You can’t cancel.', 'You can cancel.')).toEqual({ gone: 'can’t' })
+  expect(turned('Rauchen verboten.', 'Sie dürfen hier nicht rauchen.')).toEqual({ added: 'nicht' })
+  expect(turned('Das geht nicht ohne Antrag.', 'Ohne Antrag geht es nicht.')).toEqual({})
+  // only whole words, and "No. 5" is a number
+  expect(turned('Vernichten Sie die Niederschrift No. 5 im Norden.', 'Weg damit.')).toEqual({})
+})
+
 describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model is asked (%s)', (lang, editor) => {
   const has = (text: string, ...words: [string, string][]) => words.forEach(([inEnglish, inGerman]) => expect(text).toContain(lang === 'en' ? inEnglish : inGerman))
 
@@ -73,6 +88,13 @@ describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model i
     has(editor.ask.formal, ['Change only the choice of words and the form of address', 'Ändere nur die Wortwahl und die Form der Anrede'], ['Add no sentence', 'Füg keinen Satz hinzu'])
     has(editor.ask.shorter, ['with its names, numbers and dates', 'mit ihren Namen, Zahlen und Daten'])
     has(editor.ask.correct, ['word for word', 'Wort für Wort'])
+  })
+
+  it('puts the meaning first where sentences are cut or built anew', () => {
+    has(editor.prompt, ['who does something and who gets it', 'wer etwas tut und wer etwas bekommt'], ['on what condition', 'unter welcher Bedingung'])
+    for (const ask of [editor.ask.shorter, editor.ask.simpler]) {
+      has(ask, ['stays the same person', 'bleibt dieselbe Person'], ['“not”, “only”, “if”', '„nicht“, „nur“, „wenn“'], ['do not guess', 'rate nicht'])
+    }
   })
 
   it('keeps the greeting and the closing of a letter in the wishes that cut or split sentences', () => {

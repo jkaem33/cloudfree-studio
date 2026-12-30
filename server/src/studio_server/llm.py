@@ -221,6 +221,8 @@ class LLMBackend(Protocol):
     `vision_only` (True: there is no text mode to reload into, see `text_reload`),
     `accepts_stop` (True: `stream(..., stop=threading.Event)` aborts promptly),
     `limits_thinking()` (True: `stream(..., thinking_budget=n)` ends the thinking after n tokens),
+    `thinking_first` (True: with `stream(..., in_thinking=True)`, for a prompt that ends inside the thinking, a model that
+    ends its turn there still writes its answer),
     `as_text(text)` (the marks of the chat template in it as ordinary text; `render_prompt` does that by itself),
     `changed` (what both changed since `render_prompt` began; the answer gets it back),
     `alive()` (False: the backend died while loaded, e.g. a crashed subprocess),
@@ -343,11 +345,32 @@ class ThinkingBudget:
         return len(written) > self.budget and self.end not in written[: self.budget]
 
 
+class ThinkingFirst:
+    """Logits processor of one answer: a model that wants to end its turn inside its thinking ends only the thinking,
+    and goes on with the answer. Without this the person gets no answer at all. `turn`: the tokens that end a turn."""
+
+    def __init__(self, end: int, turn: Sequence[int]) -> None:
+        self.end, self.turn = end, list(turn)
+        self._start: int | None = None
+
+    def __call__(self, tokens: Any, logits: Any) -> Any:
+        import mlx.core as mx
+
+        if self._start is None:
+            self._start = tokens.size
+        ended = mx.any(tokens[self._start :] == self.end)
+        ids = mx.arange(logits.shape[-1])
+        wish = mx.logsumexp(logits[..., mx.array([self.end, *self.turn])], axis=-1, keepdims=True)
+        leaves = mx.any(ids[:, None] == mx.array(self.turn)[None], axis=-1)
+        return mx.where(ended, logits, mx.where(ids == self.end, wish, mx.where(leaves, -mx.inf, logits)).astype(logits.dtype))
+
+
 class MlxBackend:
     """MLX model (Apple silicon). All calls run in the same worker thread."""
 
     backend_id = "mlx"
     accepts_stop = True
+    thinking_first = True
 
     def __init__(self, model_dir: Path, display_name: str | None = None) -> None:
         self.model_dir = Path(model_dir)
@@ -555,6 +578,14 @@ class MlxBackend:
             return call if len(call) == 1 and unplanned_tools(self.tokenizer.decode(thought), tool_names) else []
 
         return ThinkingBudget(budget, self._encode(THINKING_CLOSING), self._encode(ThinkParser.CLOSE)[0], block)
+
+    def _thinking_first(self, in_thinking: bool) -> ThinkingFirst | None:
+        end = self._thinking_end() if in_thinking else None
+        if end is None:
+            return None
+        turn = set(getattr(self.tokenizer, "eos_token_ids", None) or ())
+        turn |= {ids[0] for mark in (IM_END, "<|endoftext|>") if len(ids := self._encode(mark)) == 1}
+        return ThinkingFirst(end, sorted(turn - {end})) if turn - {end} else None
 
     def _continuation(self, prompt: str, tokens: list[int], cache: CacheUse) -> list[int] | None:
         if self.model_dir.name.startswith("hf-"):
@@ -778,7 +809,7 @@ class MlxBackend:
 
     def _stream_vision(
         self, prompt: str, max_tokens: int, cfg: dict[str, float], images: list[str] | None,
-        limit: ThinkingBudget | None,
+        limit: ThinkingBudget | None, first: ThinkingFirst | None = None,
     ) -> Iterator[Chunk]:
         from mlx_vlm import stream_generate as vlm_stream_generate
 
@@ -797,8 +828,8 @@ class MlxBackend:
         if cfg.get("presence_penalty"):
             kwargs["presence_penalty"] = cfg["presence_penalty"]
             kwargs["presence_context_size"] = PRESENCE_CONTEXT
-        if limit is not None:
-            kwargs["logits_processors"] = [limit]  # mlx-vlm runs it after its own penalty
+        if first is not None or limit is not None:
+            kwargs["logits_processors"] = [p for p in (first, limit) if p is not None]  # mlx-vlm runs them after its own penalty
         seen: list[int] = []
         end = self._thinking_end()
         is_open = end is not None
@@ -834,6 +865,7 @@ class MlxBackend:
         stop: threading.Event | None = None,
         thinking_budget: int | None = None,
         tool_names: Sequence[str] = (),
+        in_thinking: bool = False,
     ) -> Iterator[Chunk]:
         """With `stop`, reading the prompt ends between two parts and nothing is yielded (not in image mode)."""
         from mlx_lm import stream_generate
@@ -843,8 +875,9 @@ class MlxBackend:
             raise RuntimeError(msg("llm.not_loaded"))
         cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
         limit = self._thinking_budget(thinking_budget, tool_names)
+        first = self._thinking_first(in_thinking)
         if self.mode == "vision":
-            yield from self._stream_vision(prompt, max_tokens, cfg, images, limit)
+            yield from self._stream_vision(prompt, max_tokens, cfg, images, limit, first)
             return
         if images:
             raise RuntimeError(msg("llm.images_need_vision"))
@@ -885,8 +918,9 @@ class MlxBackend:
                 processors = [_penalty_with_context(p, session.tokens[-PRESENCE_CONTEXT:]) for p in processors]
         else:
             ids = self._encode(prompt)
-        if limit is not None:
-            processors = [*(processors or []), limit]  # last, so nothing changes the closing text any more
+        if first is not None or limit is not None:
+            # `limit` last, so nothing changes the closing text any more
+            processors = [*(processors or []), *(p for p in (first, limit) if p is not None)]
         base = len(session.tokens) if session is not None else 0
         max_tokens = min(max_tokens, self.room(base + len(ids)))
         seen: list[int] = []
@@ -1760,6 +1794,8 @@ class LLMService:
             # The backend watches the stop flag itself (e.g. closes its HTTP stream),
             # so Stop works even while it is still reading a long prompt
             opts["stop"] = stop
+        if in_thinking and getattr(backend, "thinking_first", False):
+            opts["in_thinking"] = True
         if budget is not None:
             opts["thinking_budget"] = budget
             opts["tool_names"] = names_of(tools or [])
