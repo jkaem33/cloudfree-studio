@@ -510,17 +510,24 @@ class Folder:
                 with os.fdopen(fd, "wb") as f:
                     if folder is None:
                         self._really_there(f"{above}/{part.name}" if above else part.name, fd)
-                    if folder is not None:  # before the text: a folder can hand on that others may read
-                        self._take_over(path.name, folder, fd, like, gone)
-                    f.write(data)
-                    f.flush()
-                    os.fsync(fd)
-                if folder is not None:
-                    os.replace(part.name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
-                elif path.exists():
-                    platform_support.replace_text(path, part)
-                else:
-                    replace(part, path)
+                    try:
+                        if folder is not None:  # before the text: a folder can hand on that others may read
+                            self._take_over(path.name, folder, fd, like, gone)
+                        f.write(data)
+                        f.flush()
+                        os.fsync(fd)
+                        if folder is not None:
+                            os.replace(part.name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
+                    except BaseException:
+                        if folder is not None:
+                            with contextlib.suppress(OSError):  # the list can also forbid to delete it
+                                platform_support.close_to_others(fd)
+                        raise
+                if folder is None:
+                    if path.exists():
+                        platform_support.replace_text(path, part)
+                    else:
+                        replace(part, path)
             except BaseException:
                 with contextlib.suppress(OSError):
                     os.unlink(here, dir_fd=folder)
@@ -548,7 +555,7 @@ class Folder:
                     same_group = os.fstat(kept).st_gid == os.fstat(old).st_gid
                     platform_support.keep_traits(kept, new, access=platform_support.same_list(kept, old), group=same_group)
                     now, then = (os.fstat(fd).st_mode for fd in (old, new))
-                    may = now if same_group else platform_support.without_group(now)
+                    may = now if same_group else platform_support.without_group(old)
                     os.fchmod(new, then & may & 0o077 | (then | now) & 0o700)
             elif like is not None:
                 platform_support.close_to_others(new)
@@ -566,7 +573,7 @@ class Folder:
             before, after = os.fstat(kept.fileno()), os.fstat(f.fileno())
             then, now = stat_mod.S_IMODE(before.st_mode), stat_mod.S_IMODE(after.st_mode)
             if before.st_gid != after.st_gid:
-                then = platform_support.without_group(then) & platform_support.without_group(now)
+                then = platform_support.without_group(kept.fileno()) & platform_support.without_group(f.fileno())
             if not platform_support.same_list(kept.fileno(), f.fileno()):
                 platform_support.close_to_others(f.fileno())
             elif now & ~then & 0o077:

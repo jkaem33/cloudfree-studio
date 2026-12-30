@@ -1207,19 +1207,18 @@ def same_list(one: int, other: int) -> bool:
         return False
 
 
-def handed_on_alike(one: int, other: int) -> bool:
-    """macOS: did two files take over the same from their folders? Linux does not note where an entry comes from."""
+def handed_on_alike(old: int, new: int) -> bool:
+    """macOS and Linux: does the folder of `new`, a file just made, still hand on what the file `old` has from it?
+    Linux does not note where an entry comes from: there a list from the folder has to be the one of `old`."""
     try:
-        return _handed_on(one) == _handed_on(other)
+        one, other = _access_list(old), _access_list(new)
+        if hasattr(os, "getxattr"):
+            return not other or one == other
+        # "user:<id>:<name>:<number>:allow,inherited:read"
+        one, other = ([entry for entry in entries if b"inherited" in entry.split(b":")[-2].split(b",")] for entries in (one, other))
+        return one == other
     except OSError:
         return False
-
-
-def _handed_on(fd: int) -> list[bytes]:
-    if hasattr(os, "getxattr"):
-        return []
-    # "user:<id>:<name>:<number>:allow,inherited:read"
-    return [entry for entry in _access_list(fd) if b"inherited" in entry.split(b":")[-2].split(b",")]
 
 
 def _access_list(fd: int) -> list[bytes]:
@@ -1287,7 +1286,7 @@ def _drop_list(fd: int) -> bool:
         note = lib.filesec_init()
         if note:
             try:
-                # FILESEC_ACL and _FILESEC_REMOVE_ACL of sys/stat.h: the way of `chmod -N`
+                # FILESEC_ACL and _FILESEC_REMOVE_ACL of sys/fcntl.h: the way of `chmod -N`
                 if not lib.filesec_set_property(note, 5, ctypes.c_void_p(1)):
                     lib.fchmodx_np(fd, note)
             finally:
@@ -1331,10 +1330,15 @@ def _mac_list(lib: Any, fd: int) -> int | None:
     return found
 
 
-def without_group(mode: int) -> int:
+def without_group(fd: int) -> int:
     """The rights of a file for another group: everybody gets only what its group and all others may do. A group can also
     have fewer rights than all others, and then its members are kept out."""
+    mode = os.fstat(fd).st_mode
     both = mode & mode >> 3 & 0o007
+    if hasattr(os, "getxattr"):  # with an access list the mode shows the most any entry gives, not what the group may do
+        for entry in _access_list(fd):
+            if entry[0] == 4:
+                both &= entry[2]
     return mode & 0o700 | both << 3 | both
 
 
@@ -1370,12 +1374,12 @@ def keep_traits(old: int, new: int, *, access: bool = True, group: bool = True) 
         close_to_others(new)
         mode &= 0o700
     elif not group:
-        mode = without_group(mode)
+        mode = without_group(old)
     elif st.st_gid != os.fstat(new).st_gid:
         try:
             os.fchown(new, -1, st.st_gid)
         except OSError:  # not a member of that group
-            mode = without_group(mode)
+            mode = without_group(old)
     os.fchmod(new, mode)  # last: an access list has a place for the group as well, and this limits it
 
 

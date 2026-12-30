@@ -418,6 +418,54 @@ def test_another_group_gets_no_more_than_everybody(states, folder, trash, before
     assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": oct(after)}
 
 
+@posix_only
+def test_a_deleted_file_comes_back_with_the_list_its_folder_still_hands_on(states, folder, trash):
+    hand_on(folder.root)
+    make(folder, "a.txt", "one", 0o640)
+    before = named_accounts(folder.root / "a.txt")
+    point = write(states, folder, "a.txt", None)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o640"}
+    assert named_accounts(folder.root / "a.txt") == before != []
+
+
+@posix_only
+def test_whom_the_folder_keeps_out_by_now_does_not_read_a_deleted_file(states, folder, trash):
+    make(folder, "a.txt", "one", 0o644)
+    point = write(states, folder, "a.txt", None)
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "+a", "nobody deny read,file_inherit", str(folder.root)], check=True)
+    else:
+        set_list(folder.root, "default", entries((1234, 0), group=4, other=4))
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"} and not named_accounts(folder.root / "a.txt")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only there the mode hides what the group may do")
+def test_the_group_of_a_file_with_a_list_is_not_judged_by_its_mode(states, folder, trash):
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", 0o644)
+    set_list(path, "access", entries((1234, 4), group=0, other=4))
+    point = write(states, folder, "a.txt", "two")
+    assert rights(folder) == {"a.txt": "0o644"}
+    shut_out_group(path)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="an access list that forbids to delete")
+@pytest.mark.parametrize("on", ["file", "folder"])
+def test_a_change_that_is_not_possible_leaves_nothing_behind(states, folder, trash, on):
+    if on == "file":
+        make(folder, "a.txt", "one", 0o644)
+    entry, where = ("everyone deny delete", folder.root / "a.txt") if on == "file" else ("everyone deny delete,file_inherit,only_inherit", folder.root)
+    subprocess.run(["chmod", "+a", entry, str(where)], check=True)
+    _, problems = states.write_all(folder, [Write("a.txt", b"two", folder.sha("a.txt"))], {})
+    assert problems and content(folder) == ({"a.txt": "one"} if on == "file" else {})
+    for path in (where, *states.traits_dir.glob("*")):  # so that pytest can clean up
+        subprocess.run(["chmod", "-N", str(path)], check=True)
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac notes what comes from the folder")
 def test_a_deleted_file_does_not_bring_back_what_the_folder_no_longer_hands_on(states, folder, trash):
     hand_on(folder.root)
