@@ -290,9 +290,9 @@ def shut_out_group(path):
     os.chown(path, -1, others[0])
 
 
-def entries(*named, group, other):
-    """An access list of Linux: rw for the person, `named` = (account, rights)."""
-    whole = [(1, 6, 0xffffffff), *((2, may, who) for who, may in named), (4, group, 0xffffffff), (16, 4, 0xffffffff), (32, other, 0xffffffff)]
+def entries(*named, group, other, own=6):
+    """An access list of Linux: `own` = the rights of the person, `named` = (account, rights)."""
+    whole = [(1, own, 0xffffffff), *((2, may, who) for who, may in named), (4, group, 0xffffffff), (16, 4, 0xffffffff), (32, other, 0xffffffff)]
     return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *one) for one in whole)
 
 
@@ -322,7 +322,8 @@ def hand_on(root):
     if sys.platform == "darwin":
         subprocess.run(["chmod", "+a", "everyone allow read,file_inherit", str(root)], check=True)
     else:
-        set_list(root, "default", entries((1234, 4), group=4, other=0))
+        # `own`: the person can enter a folder made in here, as with every list of this kind. root enters it anyway.
+        set_list(root, "default", entries((1234, 4), group=4, other=0, own=7))
 
 
 def drop_list(path, mode=0o640):
