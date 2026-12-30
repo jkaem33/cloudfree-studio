@@ -3,6 +3,7 @@ import { Download, Pencil, Play, RefreshCw, RotateCcw, Scissors, Star, StepForwa
 import { videosApi, type Video } from '../api/videos'
 import { request } from '../api/client'
 import { useT } from '../i18n'
+import { openTool } from '../lib/workspaceTools'
 import { errorText } from '../state/studio'
 import { dropVideo, isWorking, loadVideos, newVideo, putVideo } from '../state/videos'
 import type { MenuEntry } from './ChatExtras'
@@ -68,7 +69,9 @@ export function useVideoActions() {
         try {
           const blob = await (await request(video.url!)).blob()
           const file = new File([blob], `${video.title || 'Video'}.${video.type === 'video/webm' ? 'webm' : 'mp4'}`, { type: video.type ?? 'video/mp4' })
-          window.dispatchEvent(new CustomEvent('studio:clip', { detail: { file } }))
+          // the cutting room has to be open to take the clip
+          openTool('film')
+          requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('studio:clip', { detail: { file } })))
         } catch {
           toast(t('video.act.cutFailed'), 'error')
         }

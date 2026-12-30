@@ -63,7 +63,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
   const {clips,filter,edge,burn}=cut
   const [saved,setSaved]=useState<Cut>(empty)
   const [cursor,seek]=useState(0)
-  const [out,setOut]=useState<{url:string;ext:string;cut:Cut;kept?:boolean}>()
+  const [out,setOut]=useState<{url:string;ext:string;cut:Cut;film?:Blob;kept?:boolean}>()
   const [problem,setProblem]=useState('')
   const [playing,setPlaying]=useState(false)
   const counter=useRef(0)
@@ -332,7 +332,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
       const heard=await new OfflineAudioContext(1,1,8000).decodeAudioData(await whole.arrayBuffer()).catch(()=>undefined)
       signal.throwIfAborted()
       if(heard && heard.duration<duration-1)throw Error(t('creative.timeline.cutShort',{length:recordClock(heard.duration),whole:recordClock(duration)}))
-      setOut({url:URL.createObjectURL(whole),ext:mime.split('/')[1],cut})
+      setOut({url:URL.createObjectURL(whole),ext:mime.split('/')[1],film:whole,cut})
     } finally {
       recording.current=false
       if(recorder?.state==='recording')recorder.stop()
@@ -396,7 +396,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
         <p role="status">{result.ext==='wav'?'':t('creative.timeline.ready')}</p>
         {result.ext==='wav'?<audio controls src={result.url}/>:<video className="timeline-view" controls src={result.url}/>}
         <div className="library-tools">
-          {result.ext!=='wav' && <KeepVideo key={result.url} film={result.url} onKept={()=>setOut(old=>old && {...old,kept:true})}/>}
+          {result.film && <KeepVideo key={result.url} film={result.film} onKept={()=>setOut(old=>old && {...old,kept:true})}/>}
           <a className="btn btn--secondary btn--sm" href={result.url} download={'Studio.'+result.ext} onClick={()=>setOut(old=>old && {...old,kept:true})}>{t('models.workspace.download')} · {result.ext.toUpperCase()}</a>
         </div></div>}
     </div>
