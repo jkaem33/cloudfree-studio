@@ -61,6 +61,7 @@ def test_follow_ups_in_a_reply():
 
 def test_recap_and_check_in_a_reply():
     assert recap_in("„Es ging um\ndie Pumpe.“\n\nSoll ich weitermachen?") == "Es ging um die Pumpe."
+    assert recap_in("**Ziel:** vier Tage in `Lissabon`.") == "Ziel: vier Tage in Lissabon."
     assert len(recap_in("Ein Satz mit Worten. " * 60)) <= chat_hints.RECAP_CHARS
     assert [check_in(t) for t in ("NICHTS", "Nothing.", "**NICHTS**", "")] == ["", "", "", None]
     assert check_in("Nichts spricht dagegen, aber die Frist endet am 1. März.") == "Nichts spricht dagegen, aber die Frist endet am 1. März."

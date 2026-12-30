@@ -150,11 +150,12 @@ texts({
 
 _BULLET = re.compile(r"^\s*(?:[-*+•–]\s+|\(?\d{1,2}[.):]\s*|#{1,6}\s+)")
 _QUOTES = "\"'„“”«»‚‘’`*_ "
+_BOLD = re.compile(r"\*\*|__|`")  # these sentences are shown as plain text
 _NOTHING = re.compile(r"\W*(?:nothing|nichts|none)\b\W*", re.I)
 
 
 def _said(raw: str) -> str:
-    return (raw or "").rsplit("</think>", 1)[-1].strip()
+    return _BOLD.sub("", (raw or "").rsplit("</think>", 1)[-1]).strip()
 
 
 def follow_ups_in(raw: str, asked: str = "") -> list[str]:
