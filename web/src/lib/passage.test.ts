@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chatTools as de } from '../i18n/de/chatTools'
 import { chatTools as en } from '../i18n/en/chatTools'
-import { newNumbers, passageAt, passageFrom, passageRequest, turned } from './passage'
+import { newNumbers, passageAt, passageCompared, passageFrom, passageRequest, turned } from './passage'
 
 const text = '# Title\n\nThe first sentence. The second one.\n'
 
@@ -26,6 +26,11 @@ it('takes only the new passage from the answer', () => {
   expect(passageFrom('new words</passage>', 'old')).toBe('new words')
   expect(passageFrom('```markdown\nnew\n```', 'old')).toBe('new')
   expect(passageFrom('```js\nnew()\n```', '```js\nold()\n```')).toBe('```js\nnew()\n```')
+})
+
+it('takes the corrected passage from behind the list of mistakes', () => {
+  expect(passageCompared('- <passage> lost a date.\n\n<passage>new words</passage>\nDone.', 'old')).toBe('new words')
+  for (const answer of ['new words', '<passage>new wor', 'no mistakes </passage>', '<passage> </passage>']) expect(passageCompared(answer, 'old')).toBe('')
 })
 
 describe('numbers that were not there', () => {

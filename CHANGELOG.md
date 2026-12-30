@@ -9,7 +9,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 ### Fixed
 - **If the model stops in the middle of its thinking**, it now writes its answer all the same. Until now the chat only said that no answer came and offered **Regenerate**.
 - **With GGUF models**, thoughts that only mention the sign `</think>` no longer end up in the answer. This already worked with MLX models.
-- **"Shorter" and "Simpler"** tell the chat model that the meaning comes first: who does what, and what "not", "only" or "if" applies to. Above the suggestion, Studio now also says when a number is gone, or when a "not" is missing or new.
+- **"Simpler" keeps the meaning more often:** the chat model now compares its suggestion with your text and corrects it before you see it. In a test with 24 tricky texts, 3 suggestions changed the meaning, before it was 11. It takes a few seconds longer. If the comparison comes to nothing, Studio says so.
+- **"Shorter" and "Simpler":** above the suggestion, Studio now also says when a number is gone, or when a "not" is missing or new.
 - **Agent for a folder, going back:** files over 20 MB that took each other's names get their own names back. Until now one of them could land in the Trash. If you leave out a file, the ones that depend on it stay where they are, and Studio names them.
 - **Films from old camcorders** (two half pictures in one) are no longer mistaken for an old clip of Wan 2.2 and changed when you use them in a video tool.
 

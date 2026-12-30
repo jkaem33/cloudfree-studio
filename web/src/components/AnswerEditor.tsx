@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Undo2, X } from 'lucide-react'
 import { errorText } from '../state/studio'
-import { newNumbers, passageAt, passageFits, passageFrom, passageRequest, turned } from '../lib/passage'
-import { runStep } from '../lib/step'
+import { newNumbers, passageAt, passageCompared, passageFits, passageFrom, passageRequest, turned } from '../lib/passage'
+import { runStep, STEP_CHARS } from '../lib/step'
 import { useUnsaved } from '../lib/unsaved'
 import { useT } from '../i18n'
 import { DiffView } from './DiffView'
@@ -64,6 +64,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const [marked, setMarked] = useState<[number, number]>([0, 0])
   const [wish, setWish] = useState('')
   const [working, setWorking] = useState<AbortController | null>(null)
+  const [comparing, setComparing] = useState(false)
   /** What the model suggests for one passage. Nothing changes until it is taken over. */
   const [offer, setOffer] = useState<{ start: number; end: number; text: string; checks: string[] } | null>(null)
   const [past, setPast] = useState<string[]>([])
@@ -101,7 +102,29 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     ]
   }
 
-  const change = async (instruction: string, said = '') => {
+  /** The suggestion after the model has compared it with the passage and corrected it. The passage itself: it found no other words
+   * with the same meaning. '': it did not get that far in `limit` milliseconds (a model can go on listing differences). */
+  const compared = async (next: string, limit: number, signal: AbortSignal): Promise<string> => {
+    const step = { instruction: t('chatTools.editor.compare'), text: t('chatTools.editor.versions', { before: passage, after: next }), profile: 'praezise' }
+    if (step.text.length > STEP_CHARS) return ''
+    const late = new AbortController()
+    const stop = () => late.abort()
+    const timer = setTimeout(stop, limit)
+    signal.addEventListener('abort', stop)
+    try {
+      const result = await runStep(step, late.signal)
+      return result.truncated ? '' : passageCompared(result.text, passage)
+    } catch {
+      signal.throwIfAborted()
+      return ''
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
+  }
+
+  /** `compare`: for a request that changes the meaning easily. */
+  const change = async (instruction: string, said = '', compare = false) => {
     if (!instruction.trim() || locked || !passage) return
     if (!passageFits(passage.length)) {
       setError(t('chatTools.editor.tooLong'))
@@ -111,15 +134,24 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     setWorking(control)
     setError(null)
     try {
+      const began = performance.now()
       const result = await runStep({ instruction: t('chatTools.editor.prompt', { wish: instruction.trim() }), text: passageRequest(text, start, end), profile: 'praezise' }, control.signal)
       const next = passageFrom(result.text, passage)
       if (result.truncated) setError(t('chatTools.editor.cut'))
       else if (!next) setError(t('chatTools.editor.empty'))
-      else setOffer({ start, end, text: next, checks: checksOf(next, said) })
+      else if (!compare || next === passage) setOffer({ start, end, text: next, checks: checksOf(next, said) })
+      else {
+        setComparing(true)
+        const better = await compared(next, Math.max(20_000, 5 * (performance.now() - began)), control.signal)
+        const checks = checksOf(better || next, said)
+        if (better === passage) setError(t('chatTools.editor.same'))
+        else setOffer({ start, end, text: better || next, checks: better ? checks : [t('chatTools.editor.unsure'), ...checks] })
+      }
     } catch (err) {
       if (!control.signal.aborted) setError(errorText(err))
     } finally {
       setWorking(null)
+      setComparing(false)
     }
   }
 
@@ -255,12 +287,12 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
             </div>
             <div className="answer-editor__quick">
               {QUICK.map((q) => (
-                <button key={q} type="button" className="chip" disabled={locked} onClick={() => void change(t(`chatTools.editor.ask.${q}`))}>
+                <button key={q} type="button" className="chip" disabled={locked} onClick={() => void change(t(`chatTools.editor.ask.${q}`), '', q === 'simpler')}>
                   {t(`chatTools.editor.quick.${q}`)}
                 </button>
               ))}
             </div>
-            <span className="sr-only" role="status">{working ? t('chatTools.editor.working') : ''}</span>
+            <span className="sr-only" role="status">{comparing ? t('chatTools.editor.comparing') : working ? t('chatTools.editor.working') : ''}</span>
           </form>
           <footer className="bt__foot dc-foot">
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => requestClose.current()}>{t('common.action.cancel')}</button>

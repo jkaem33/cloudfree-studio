@@ -57,3 +57,9 @@ export function passageFrom(answer: string, before: string): string {
   if (fence && !before.startsWith('```') && !fence[1].includes('```')) out = fence[1].trim()
   return out
 }
+
+/** The corrected passage from an answer that lists the differences first: what stands between the last marks. '' without them. */
+export function passageCompared(answer: string, before: string): string {
+  const at = answer.toLowerCase().lastIndexOf('<passage>')
+  return at < 0 || !/<\/passage>/i.test(answer.slice(at)) ? '' : passageFrom(answer.slice(at), before)
+}
