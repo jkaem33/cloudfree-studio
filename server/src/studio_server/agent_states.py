@@ -207,15 +207,24 @@ class States:
                 return kept.name  # else: a drive without rights, where every file looks open to everybody
         except OSError as exc:
             log.warning("The rights and tags of a file could not be kept: %s", type(exc).__name__)
-        with contextlib.suppress(OSError):
-            kept.unlink(missing_ok=True)
+        self._forget(kept)
         return None
 
     def _drop_traits(self, needed: Collection[str] = ()) -> None:
         for path in self.traits_dir.glob("*"):
             if path.name not in needed:
-                with contextlib.suppress(OSError):  # the access list can forbid it. There is no text in there
-                    path.unlink(missing_ok=True)
+                self._forget(path)
+
+    @staticmethod
+    def _forget(path: Path) -> None:
+        """An empty file with the traits of another one, whose access list can also forbid to delete it."""
+        with contextlib.suppress(OSError):
+            try:
+                path.unlink(missing_ok=True)
+            except PermissionError:
+                with open(path, "rb") as f:
+                    platform_support.close_to_others(f.fileno())
+                path.unlink()
 
     def _data(self, sha: str) -> bytes | None:
         try:

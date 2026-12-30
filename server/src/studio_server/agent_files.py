@@ -547,16 +547,7 @@ class Folder:
             if old is None:
                 old = gone
             if kept is not None:
-                # What is there now can be another file of that name, with a group and an access list of its own, or the
-                # person has shut somebody out since then, here or for the whole folder: what they closed stays closed
-                if old is None:
-                    platform_support.keep_traits(kept, new, access=platform_support.handed_on_alike(kept, new))
-                else:
-                    same_group = os.fstat(kept).st_gid == os.fstat(old).st_gid
-                    platform_support.keep_traits(kept, new, access=platform_support.same_list(kept, old), group=same_group)
-                    now, then = (os.fstat(fd).st_mode for fd in (old, new))
-                    may = now if same_group else platform_support.without_group(old)
-                    os.fchmod(new, then & may & 0o077 | (then | now) & 0o700)
+                platform_support.keep_traits(kept, new, back=True, now=old)
             elif like is not None:
                 platform_support.close_to_others(new)
             elif old is not None:

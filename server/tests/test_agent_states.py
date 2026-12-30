@@ -462,8 +462,9 @@ def test_a_change_that_is_not_possible_leaves_nothing_behind(states, folder, tra
     subprocess.run(["chmod", "+a", entry, str(where)], check=True)
     _, problems = states.write_all(folder, [Write("a.txt", b"two", folder.sha("a.txt"))], {})
     assert problems and content(folder) == ({"a.txt": "one"} if on == "file" else {})
-    for path in (where, *states.traits_dir.glob("*")):  # so that pytest can clean up
-        subprocess.run(["chmod", "-N", str(path)], check=True)
+    states.drop_all()
+    assert not list(states.traits_dir.glob("*"))
+    subprocess.run(["chmod", "-N", str(where)], check=True)  # so that pytest can clean up
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac notes what comes from the folder")

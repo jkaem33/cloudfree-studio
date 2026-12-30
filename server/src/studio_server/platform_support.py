@@ -1254,14 +1254,19 @@ def _access_list(fd: int) -> list[bytes]:
 
 
 def _take_list(old: int, new: int) -> bool:
-    """`new` gets the access list of `old` as it is, also if that is none and the folder hands one on. False: not possible."""
+    """`new` gets the access list of `old` as it is, also if that is none and the folder hands one on. False: not possible.
+    On Linux nobody gets in through it before `os.fchmod` says how much its entries and all others may do at most."""
     try:
         if _access_list(old) == _access_list(new):
             return True
         if not _access_list(old):
             return _drop_list(new)
         if hasattr(os, "getxattr"):
-            os.setxattr(new, _ACL, os.getxattr(old, _ACL))
+            raw = bytearray(os.getxattr(old, _ACL))
+            for at in range(4, len(raw), 8):
+                if raw[at] in (16, 32):  # the most any entry gives, and all others
+                    raw[at + 2] = 0
+            os.setxattr(new, _ACL, bytes(raw))
         elif lib := _mac_lists():
             found = _mac_list(lib, old)
             try:
@@ -1348,11 +1353,13 @@ def close_to_others(fd: int) -> None:
     _drop_list(fd)
 
 
-def keep_traits(old: int, new: int, *, access: bool = True, group: bool = True) -> None:
+def keep_traits(old: int, new: int, *, back: bool = False, now: int | None = None) -> None:
     """macOS and Linux: the new version of a file (`new`, open for writing) takes over what belongs to the old one besides
     its text: rights, group, access list, extended attributes (tags of Finder, the mark of a download), and on a Mac
-    also "hidden" and the date of creation. The date of change is the new one. Without `access` only the person gets any
-    rights: a list can also keep somebody out. Without `group` it stays in the group it has."""
+    also "hidden" and the date of creation. The date of change is the new one. `back`: `old` is an earlier state that comes
+    back, and `now` what has its name at the moment. That can be another file, or the person has shut somebody out since
+    then, there or for the whole folder. If the lists differ, only the person gets any rights: a list can also keep
+    somebody out. Nobody gets in who could not read both."""
     st = os.fstat(old)
     # Without the marks that let a program run with the rights of its file: they were given to the old text
     mode = st.st_mode & 0o777
@@ -1370,17 +1377,22 @@ def keep_traits(old: int, new: int, *, access: bool = True, group: bool = True) 
             except OSError as exc:  # "security." and "trusted." belong to the system
                 if name.startswith("user."):
                     log.warning("An extended attribute of a file could not be kept: %s", exc.strerror)
+    access = not back or (handed_on_alike(old, new) if now is None else same_list(old, now))
+    group = now is None or os.fstat(now).st_gid == st.st_gid
+    if group and st.st_gid != os.fstat(new).st_gid:  # before the list, which has a place for the group as well
+        try:
+            os.fchown(new, -1, st.st_gid)
+        except OSError:  # not a member of that group
+            group = False
     if not access or not _take_list(old, new):
         close_to_others(new)
         mode &= 0o700
     elif not group:
         mode = without_group(old)
-    elif st.st_gid != os.fstat(new).st_gid:
-        try:
-            os.fchown(new, -1, st.st_gid)
-        except OSError:  # not a member of that group
-            mode = without_group(old)
-    os.fchmod(new, mode)  # last: an access list has a place for the group as well, and this limits it
+    if now is not None:
+        current = os.fstat(now).st_mode
+        mode = mode & (current if group else without_group(now)) & 0o077 | (mode | current) & 0o700
+    os.fchmod(new, mode)  # last and only once: until now nobody else could open the new file
 
 
 def traits_size(fd: int) -> int:
@@ -2035,7 +2047,7 @@ __all__ = [
     "AwakeHandle", "keep_awake_method", "keep_awake_for_pid", "keep_awake_hold",
     "read_power", "read_memory", "disk_free", "mount_point", "unmounted", "external_drives", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
     "windows_memory",
-    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "same_list", "handed_on_alike", "without_group",
+    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "same_list", "without_group",
     "close_to_others", "replace_text",
     "AlreadyRunning", "lock_instance", "configure_listen_socket",
     "SHUTDOWN_TOKEN_ENV", "take_shutdown_token", "set_shutdown_handler", "request_shutdown", "ensure_utf8_stdio",

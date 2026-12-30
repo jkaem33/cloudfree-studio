@@ -1,5 +1,6 @@
 """What the folder agent may read and write: only text files in the chosen folder, no secrets, no links."""
 
+import contextlib
 import os
 import stat
 import struct
@@ -257,6 +258,27 @@ def test_an_access_list_does_not_open_it_either(folder, new_rights):
     except OSError:
         pytest.skip("this drive has no access lists")
     assert [new_rights(file, member) for member in (True, False)] == [0o660, 0o600]
+
+
+@posix_only
+@pytest.mark.parametrize("back", [False, True])
+def test_nobody_else_opens_the_new_version_before_its_rights_are_final(folder, monkeypatch, back):
+    file, names = folder.root / "a.txt", ("a.txt", "new")
+    file.write_text("old")
+    file.chmod(0o664)
+    if sys.platform == "linux":
+        with contextlib.suppress(OSError):  # a drive without access lists
+            entries = ((1, 6, 0xffffffff), (2, 6, 1234), (4, 6, 0xffffffff), (16, 6, 0xffffffff), (32, 4, 0xffffffff))
+            os.setxattr(file, "system.posix_acl_access", struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *one) for one in entries))
+    old, new = (os.open(folder.root / name, os.O_RDWR | os.O_CREAT, 0o600) for name in names)
+    seen, fchmod = [], os.fchmod
+    try:
+        monkeypatch.setattr(os, "fchmod", lambda fd, mode: (seen.append(stat.S_IMODE(os.fstat(fd).st_mode)), fchmod(fd, mode)))
+        platform_support.keep_traits(old, new, back=back, now=old if back else None)
+        assert seen == [0o600] and stat.S_IMODE(os.fstat(new).st_mode) == 0o664
+    finally:
+        os.close(old)
+        os.close(new)
 
 
 def test_a_new_version_keeps_what_belongs_to_the_file(folder):
