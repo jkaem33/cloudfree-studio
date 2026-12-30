@@ -16,7 +16,7 @@ from fastapi import HTTPException, Request, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
-from . import engine, enterprise, films, i18n, image_tools, model_download, platform_support, sdcpp_session
+from . import engine, enterprise, films, i18n, image_tools, model_download, platform_support, sdcpp_session, wan_clips
 from .image_sdcpp import FRAME, WAN_NEGATIVE, SdCppEngine, Shot
 from .storage import load_or_set_aside, write_json
 from .security import PATH_BODY_LIMITS
@@ -174,6 +174,10 @@ def own_adapters(storage):
     return result
 
 
+def only_text(item):
+    return item.name == "wan-2.1-t2v-1.3b" or getattr(item, "text_only", False)
+
+
 def stage_models(root, folder, item, entry, extra=(), cancel=None):
     # Draw Things can split a checkpoint into a SQLite header and a
     # -tensordata file on first use. Never let it mutate a catalog file.
@@ -221,7 +225,7 @@ def stage_models(root, folder, item, entry, extra=(), cancel=None):
     return stage
 
 
-def command(backend, item, body, folder, entry=None, model_root=None, styles=(), cancel=None):
+def command(backend, item, body, folder, entry=None, model_root=None, styles=(), cancel=None, crossed=True):
     path = (model_root or backend.models_dir) / item.file
     if item.license != body.license or item.sha256 != body.sha256 or not body.prompt.strip() or path.is_symlink():
         raise ValueError
@@ -266,7 +270,7 @@ def command(backend, item, body, folder, entry=None, model_root=None, styles=(),
         argv.extend(refs)
     elif item.kind == "video":
         width, height = VIDEO_SIZES[body.video_size]
-        text_only = item.name == "wan-2.1-t2v-1.3b" or getattr(item, "text_only", False)
+        text_only = only_text(item)
         if text_only and (body.image is not None or not model_root or not entry):
             raise ValueError
         models = stage_models(model_root or backend.models_dir, folder, item, entry, cancel=cancel)
@@ -279,7 +283,8 @@ def command(backend, item, body, folder, entry=None, model_root=None, styles=(),
                 "--video-format", "h264", "-o", str(output)]
         if body.image:
             start = image_tools.read_photo(base64.b64decode(body.image, validate=True), 2048, still=True)
-            ImageOps.fit(start, (width, height)).save(folder / "start.png")
+            start = ImageOps.fit(wan_clips.straight(start), (width, height))
+            wan_clips.start_picture(start, crossed).save(folder / "start.png")
             # Full denoising generates from noise and ignores the Wan canvas.
             argv.extend(["--image", str(folder / "start.png"), "--strength", str(body.strength)])
     else:
@@ -790,7 +795,7 @@ def register(app, studio):
                 or body.gallery and item.kind == "video"):
             raise HTTPException(422, i18n.msg("creative.invalid"))
         await studio.assistant.preload_ended()
-        if not studio.workbench.try_acquire(Holder("bild", item.name)):
+        if not studio.workbench.try_acquire(Holder("bild", item.name, clip=item.kind == "video")):
             raise Later(i18n.msg("creative.busy"), soon=True)
         try:
             status = await asyncio.to_thread(backend.check)
@@ -825,11 +830,15 @@ def register(app, studio):
                 gate = await asyncio.to_thread(ops.memory_gate, engine.DEFAULT_PRESET, needed, False)
                 if gate and not could_fit(studio, needed):
                     raise Later(gate[1], memory=True)
+                # Draw Things makes clips with Wan 2.1, which knows only text, and with Wan 2.2: that one exchanges pixels
+                order = (wan_clips.Order(studio.settings.data_dir, backend.binary)
+                         if item.kind == "video" and not sdcpp and not only_text(item) else None)
                 if sdcpp:
                     shot = await asyncio.to_thread(sdcpp_shot, backend, item, body, Path(work), entry, styles)
                     output = shot.output
                 else:
-                    argv, output = await asyncio.to_thread(command, backend, item, body, Path(work), entry, root, styles, cancel)
+                    argv, output = await asyncio.to_thread(command, backend, item, body, Path(work), entry, root, styles,
+                                                           cancel, order is None or order.crossed)
                 if studio.jobs.user_paused or studio.update_locked() or cancel.is_set():
                     raise Later(i18n.msg("creative.busy"))
                 gate = await asyncio.to_thread(ops.disk_check_now) or ops.queue_gate()
@@ -843,7 +852,7 @@ def register(app, studio):
                 if gate:
                     raise Later(gate[1], memory=True)
                 dims = {"video": VIDEO_SIZES[body.video_size], "image": (body.width, body.height)}.get(item.kind, (1024, 1024))
-                steps = {"video": 30 if getattr(item, "text_only", False) or item.name == "wan-2.1-t2v-1.3b" else 26,
+                steps = {"video": 30 if only_text(item) else 26,
                          "image": getattr(item, "steps", None)}.get(item.kind)
 
                 def step(p):
@@ -868,6 +877,10 @@ def register(app, studio):
                 if sdcpp and video:
                     output = Path(work) / "clip.mp4"
                     await asyncio.to_thread(sdcpp_session.clip, Path(work), body.frames, dims, entry.sdcpp["video"]["fps"], output)
+                right = False
+                if order:
+                    output, right = await asyncio.to_thread(wan_clips.mend, output, Path(work) / "mended.mp4", order,
+                                                            Path(work) / "start.png" if body.image else None)
                 if not video:
                     checked = Path(work) / "checked.png"
                     await asyncio.to_thread(engine._finalize_png, output, checked, *dims)
@@ -875,7 +888,8 @@ def register(app, studio):
                 data = await asyncio.to_thread(output.read_bytes)
                 if video and data[4:8] != b"ftyp":
                     raise ValueError
-                headers = {"Cache-Control": "no-store", "X-Render-Seconds": f"{elapsed:.2f}"}
+                headers = {"Cache-Control": "no-store", "X-Render-Seconds": f"{elapsed:.2f}",
+                           **({wan_clips.RIGHT: "1"} if right else {})}
                 if isinstance(item, ImageCheckpoint):
                     finish = {"detail": body.detail, "denoise": body.denoise}
                     if any(finish.values()):

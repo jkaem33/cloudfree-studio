@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Square, Volume2 } from 'lucide-react'
 import { getLang, useT } from '../i18n'
+import { speechText } from '../lib/talk'
 
 import type { UiMessage } from '../state/chats'
 
@@ -37,7 +38,7 @@ export function AutoRead({ message, live, on: enabled }: { message?: UiMessage; 
     pending.current = null
     if (!message || key !== message.key || message.pending || message.stopped ||
         message.interrupted || message.error || !message.content || document.hidden) return
-    const utterance = new SpeechSynthesisUtterance(message.content)
+    const utterance = new SpeechSynthesisUtterance(speechText(message.content))
     utterance.voice = voice
     utterance.lang = voice.lang
     window.speechSynthesis.speak(utterance)
@@ -45,6 +46,7 @@ export function AutoRead({ message, live, on: enabled }: { message?: UiMessage; 
   return null
 }
 
+/** The button that reads a text of the model aloud. */
 export function Speech({ text }: { text: string }) {
   const t = useT()
   const [playing, setPlaying] = useState(false)
@@ -72,7 +74,7 @@ export function Speech({ text }: { text: string }) {
     mine.current = null
     setPlaying(!playing)
     if (playing) return
-    const utterance = new SpeechSynthesisUtterance(text)
+    const utterance = new SpeechSynthesisUtterance(speechText(text))
     utterance.voice = voice
     utterance.lang = voice.lang
     utterance.onend = utterance.onerror = () => {

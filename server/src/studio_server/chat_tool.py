@@ -27,9 +27,10 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 
 from . import i18n
+from .api_tools import BEGINNING_CHARS, OPEN_TAG, call_begins
 from .engine import SIZES
 from .i18n import msg
 
@@ -96,7 +97,6 @@ PROMPT_MAX = 2000
 FORMATS = ("quer", "hoch", "quadrat", "breit", "story")
 DEFAULT_FORMAT = "quer"
 
-OPEN_TAG = "<tool_call>"
 CLOSE_TAG = "</tool_call>"
 
 
@@ -133,40 +133,84 @@ def tool_spec(figuren: list[str] | None = None) -> dict[str, Any]:
     }
 
 
+_FENCE_RE = re.compile(r"[\s>*+-]{0,40}(?:\d{1,9}[.)]\s{1,4})?(`{3,}|~{3,})")
+_NAMED_RE = re.compile(r'(?:<tool_call>\s*)?(?:<function=([^>\s]{1,200})>|\{\s*"name"\s*:\s*"([^"]{1,200})")')
+
+
+def _in_code(text: str) -> bool:
+    """Does this text end inside a code block or behind an opening backtick?"""
+    *rows, last = text.split("\n")
+    fence = ""
+    for row in rows:
+        if mark := _FENCE_RE.match(row):
+            rest = row[mark.end():]
+            if not fence:
+                fence = "" if "`" in rest else mark[1]
+            elif mark[1].startswith(fence) and not rest.strip():
+                fence = ""
+    return bool(fence) or len(re.findall("`+", last)) % 2 == 1
+
+
 class ToolCallFilter:
     """Separates tool calls from the visible answer text, also across chunk boundaries.
 
-    `feed` returns the text that may be shown right away. A started `<tool_call>` is held
-    back; everything from the first call on is no longer answer text (by the template, Qwen
-    writes nothing after a call).
+    `feed` returns the text that may be shown right away. What could begin a call is held back until that is clear
+    (`api_tools.call_begins`); everything from the first call on is no longer answer text (by the template, Qwen writes
+    nothing after a call). A tag that is only mentioned stays text, and so does an example in a code block or in
+    backticks, unless it names one of the tools of this answer (`names`).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, names: Iterable[str] = ()) -> None:
+        self._names = list(names)
+        self._shown: list[str] = []
         self._hold = ""
-        self.raw = ""  # everything from the first <tool_call> on
+        self.raw = ""  # everything from the first call on
         self.started = False
 
     def feed(self, text: str) -> str:
         if self.started:
             self.raw += text
             return ""
-        buf = self._hold + text
-        self._hold = ""
-        i = buf.find(OPEN_TAG)
-        if i >= 0:
-            self.started = True
-            self.raw = buf[i:]
-            return buf[:i]
-        # hold back an end that could be the start of "<tool_call>"
-        for k in range(min(len(OPEN_TAG) - 1, len(buf)), 0, -1):
-            if OPEN_TAG.startswith(buf[-k:]):
-                self._hold = buf[-k:]
-                return buf[:-k]
-        return buf
+        buf, self._hold = self._hold + text, ""
+        at = buf.find("<")
+        while at >= 0:
+            begins = call_begins(buf, at, self._names)
+            if begins and _in_code("".join(self._shown) + buf[:at]):
+                begins = self._ours(buf[at:])
+            if begins:
+                self.started, self.raw = True, buf[at:]
+                if not self.raw.startswith(OPEN_TAG):  # a small model left it out, `parse_calls` needs it
+                    self.raw = OPEN_TAG + self.raw
+                break
+            if begins is None:
+                self._hold = buf[at:]
+                break
+            at = buf.find("<", at + 1)
+        ready = buf[:at] if at >= 0 else buf
+        self._shown.append(ready)
+        return ready
+
+    def _ours(self, call: str) -> bool | None:
+        """Does this call name a tool of this answer? None: the name is not there yet."""
+        if found := _NAMED_RE.match(call):
+            return (found[1] or found[2]) in self._names
+        return None if len(call) < BEGINNING_CHARS else False
 
     def flush(self) -> str:
+        """The rest of the text at the end of the answer, also what only looked like a call."""
         out, self._hold = self._hold, ""
-        return "" if self.started else out
+        if self.started:
+            if CLOSE_TAG not in self.raw or parse_calls(self.raw) or any(f"={n}>" in self.raw or f'"{n}"' in self.raw for n in self._names):
+                return ""
+            # closed, but nothing in it can be read and it names no tool: an example like <tool_call>{"name": …}</tool_call>
+            out, self.raw, self.started = self.raw, "", False
+        elif out.startswith((OPEN_TAG, "<function=")):
+            # The answer broke off where a call began. A sentence that ends with the bare tag is none.
+            before = "".join(self._shown)
+            alone = not before or before.endswith("\n")
+            if not _in_code(before) and (alone or out.startswith(OPEN_TAG) and out.strip() != OPEN_TAG):
+                self.started, self.raw, out = True, out, ""  # `raw` says that the model wrote more than was shown
+        return out
 
 
 _FUNC_RE = re.compile(r"<function=([^>\s]{1,200})>")

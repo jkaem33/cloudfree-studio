@@ -43,7 +43,7 @@ describe('an answer that is still being written', () => {
     for (const whole of ['```json\n{"name": "Tea", "price": 3}\n```', '{"questions": [1, 2]}', '```python\nprint({})\n```', 'A set: {1, 2}'])
       expect(settleChoice(whole.slice(0, 16), true), whole).toBe(whole.slice(0, 16))
     // complete, and more than a question
-    const more = `\`\`\`json\n${QUESTION.replace('}', ', "answer": "Tea"}')}`
+    const more = `\`\`\`json\n${QUESTION.replace(/\}$/, ', "answer": "Tea"}')}`
     expect(settleChoice(more, true)).toBe(more)
     // the text goes on: it was not the end
     const goesOn = `${QUESTION}\nThis is the JSON you wanted.`

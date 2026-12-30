@@ -99,7 +99,7 @@ export interface Job {
 }
 
 export type LaterMode = 'netzteil' | 'nacht'
-export type HoldKind = 'akku' | 'platz' | 'speicher' | 'spaeter' | 'abkuehlen' | 'engine' | 'nutzer' | 'update'
+export type HoldKind = 'akku' | 'platz' | 'speicher' | 'spaeter' | 'abkuehlen' | 'engine' | 'nutzer' | 'update' | 'ablauf'
 
 export type JobPhase = 'wartet' | 'laedt_modell' | 'rechnet' | 'speichert'
 
@@ -325,6 +325,8 @@ export interface Status {
   /** paused: stopped by hand ("Pause"); battery, disk and engine check live in betrieb. */
   queue: { waiting: number; later?: number; running: Job | null; paused?: boolean }
   workbench: Workbench
+  /** What holds it as `bild` makes a clip, not a picture. Absent on older servers. */
+  workbench_clip?: boolean
   /**
    * Optional: learned durations in seconds for 1216×896 (timing.json): "entwurf" (image
    * from text), "entwurf-bild" (edit/retouch/photo) and "hochskalieren-x2"/"-x4".

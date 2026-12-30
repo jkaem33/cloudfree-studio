@@ -391,6 +391,44 @@ def test_film_from_pictures_needs_no_model(client, monkeypatch):
     assert client.post(videos.ENDPOINT + "/film", json={"images": shots * 30, "seconds": 30}).status_code == 422
 
 
+@pytest.mark.parametrize("pictures, seconds, fade, frames", [
+    (1, 1.5, True, 45), (1, 4, True, 120), (2, 1.5, True, 68), (4, 1.5, True, 114), (3, 1.5, False, 135), (3, 2, True, 132)])
+def test_a_film_is_as_long_as_it_says(client, monkeypatch, pictures, seconds, fade, frames):
+    monkeypatch.setitem(picture_film.SIZES, "1920x1080", (64, 36))
+    shots = ["upload:" + upload(client, picture((60 * n, 200, 0), (160, 90))) for n in range(pictures)]
+    answer = client.post(videos.ENDPOINT + "/film", json={"images": shots, "seconds": seconds, "fade": fade, "motion": False})
+    assert answer.status_code == 201, answer.text
+    assert client.app.state.studio.videos.rows[answer.json()["id"]]["duration"] == round(frames / 30, 1)
+    done = one(client, answer.json()["id"], "done", "failed")
+    assert done["state"] == "done" and done["duration"] == round(frames / 30, 2)
+    path = client.app.state.studio.videos.film(client.app.state.studio.videos.rows[done["id"]])
+    red = [np.asarray(frame.to_image())[18, 32, 0].astype(int) for frame in picture_film.frames(path)]
+    assert len(red) == frames
+    if fade:  # every picture is there on its own for a moment, and nothing jumps on the way to the next one
+        assert np.abs(np.diff(red)).max(initial=0) < 12
+        assert all(min(abs(value - 60 * n) for value in red) < 6 for n in range(pictures))
+
+
+def test_only_a_template_has_a_strength(area, monkeypatch):
+    drawn, text_only = listed(area)["models"]
+    assert drawn["template"] is True and text_only["template"] is False
+    token = upload(area, picture())
+    rows = area.app.state.studio.videos.rows
+    assert rows[order(area, length=1, picture=token, strength=.4)["id"]]["strength"] == .4
+    # stable-diffusion.cpp begins with the picture itself, whatever the strength says
+    item = SimpleNamespace(name="wan-2.2-ti2v-5b-sdcpp", kind="video", text_only=False)
+
+    async def offered():
+        return [item]
+    monkeypatch.setattr(area.app.state.studio, "render_options", offered)
+    model, = listed(area)["models"]
+    assert model["template"] is False
+    drawn = order(area, length=1, picture=token, strength=.4)
+    assert rows[drawn["id"]]["strength"] is None
+    rows[drawn["id"]]["strength"] = .4  # an earlier version noted it all the same
+    assert area.app.state.studio.videos.view(rows[drawn["id"]])["strength"] is None
+
+
 def tone(path, kind, codec, rate=44100, picture=False):
     """Two seconds of a tone (at least one block) in a file of this kind."""
     with av.open(str(path), mode="w", format=kind) as target:

@@ -125,6 +125,17 @@
   font-size: var(--fs-md);
   line-height: 1.6;
 }
+.answer-editor__check {
+  flex: none;
+  margin: 0 0 var(--s-3);
+  padding: 8px 12px;
+  border: 1px solid var(--wait-line);
+  border-radius: var(--r-md);
+  background: var(--wait-soft);
+  color: var(--wait-ink);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
 .answer-editor__error {
   padding: 0 var(--s-6) var(--s-3);
 }

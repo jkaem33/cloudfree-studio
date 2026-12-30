@@ -1093,15 +1093,21 @@ class Studio:
         free = memory.get("available")
         if free is None:
             return None if reader is None else "memory"
-        entry = self.models.cat.get(self.models.active_chat or "")
-        size = entry.runtime_bytes if entry else TEXT_MEMORY_BYTES
-        need = catalog.entry_fit(entry, self.models.hw)["needed_bytes"] if entry else hardware.needed_bytes(size)
+        size, need = self.chat_memory()
         if self.llm.loaded:
             free += size  # a change of the mode unloads it first
         if (knowledge and self.wissen.available and self.wissen.folders.items
                 and free - size < self._memory_need(self.einbettung, EMBED_MEMORY_BYTES)):
             return "memory"  # the search would send the model away again, and the question loads it twice
-        return "memory" if free < PRELOAD_MEMORY_SHARE * need else None
+        return "memory" if free < need else None
+
+    def chat_memory(self) -> tuple[int, int]:
+        """What the chosen chat model takes, and how much of it must be free before Studio loads it unasked
+        (while somebody types, for the rating of a night shift). The rest comes from what other apps do not use."""
+        entry = self.models.cat.get(self.models.active_chat or "")
+        size = entry.runtime_bytes if entry else TEXT_MEMORY_BYTES
+        need = catalog.entry_fit(entry, self.models.hw)["needed_bytes"] if entry else hardware.needed_bytes(size)
+        return size, int(PRELOAD_MEMORY_SHARE * need)
 
     def _title_gate(self) -> str | None:
         """May the helper model write a title now? The reason if not."""
@@ -1387,6 +1393,7 @@ class Studio:
             "engine": self.engine_view(),
             "queue": self.jobs.queue_status(),
             "workbench": self.workbench.state,
+            "workbench_clip": self.workbench.holder is not None and self.workbench.holder.clip,
             "media_job": self.media_job,
             "estimates": self.estimates(),
             "images_total": self.images.count(),

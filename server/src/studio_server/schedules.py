@@ -20,6 +20,7 @@ from .schedule_files import SETTLE_SECONDS, Inbox, SaveTo, Watch
 from .schedule_files import save as save_file
 from .schedule_times import missed, moment, upcoming
 from .storage import fitting, load_or_set_aside, write_json
+from .videos import WORKING
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,8 @@ i18n.register({
 # A run that Studio was too busy for, or that ended with Studio, starts again after this many
 # seconds. After the last one it waits for its regular time.
 RETRY_SECONDS = (60, 300, 900)
+# Behind a long row of pictures or clips Studio is never idle. Who waited this long takes a place in the queue.
+TURN_SECONDS = 900
 # Nobody is there to press "Continue": an answer cut at the length limit goes on this often
 CONTINUE_ROUNDS = 4
 KEPT_RUNS = 5
@@ -281,6 +284,8 @@ class Schedules:
         self.inbox = Inbox(studio.settings.data_path("schedule_files"), studio.wissen.folders)
         self.active = {}
         self.notes = {}  # what the last look into a watched folder said, until the next one
+        self.arrivals = {}  # schedule -> since when a new file waits in its folder because Studio is busy
+        self.ended = None  # when the last run ended, until the queue behind it had its turn
         self.wake = asyncio.Event()
 
     def read(self):
@@ -302,9 +307,9 @@ class Schedules:
             uid, watch = row["id"], row.get("watch")
             runs = uid in self.active
             due = "manual" in row or row["enabled"] and (row["next"] <= now and (not watch or "file" in row)
-                                                         or watch and why not in (None, "busy"))
+                                                         or watch and (uid in self.arrivals or why not in (None, "busy")))
             shown.append(dict(
-                row, running=runs, waiting=why if due and not runs else None,
+                row, running=runs, waiting=("next" if self.behind() else None) if runs else why if due else None,
                 shown={key: folders.display(Path(row[key]["folder"])) for key in ("watch", "save") if row.get(key)},
                 **{"looked": self.inbox.looked.get(uid), "note": self.notes.get(uid)} if watch else {}))
         return shown
@@ -354,6 +359,7 @@ class Schedules:
             raise HTTPException(409, i18n.msg("schedule.over"))
         if uid in self.active:
             self.active[uid].stopped = True
+        self.arrivals.pop(uid, None)
         if action == "remove":
             rows.remove(row)
         else:
@@ -381,9 +387,26 @@ class Schedules:
         gate = s.betrieb.queue_gate()
         if gate:
             return {"akku": "battery", "platz": "space", "engine": "check"}.get(gate[0], "busy")
-        if s.workbench.holder or s.workbench.waiting or s.llm.busy or self.active:
+        if s.workbench.holder or s.workbench.waiting or s.llm.busy or self.active or self.owes():
             return "busy"
         return None
+
+    def behind(self):
+        """A run that took its place in the queue still waits for the picture or the part of a clip in front of it."""
+        bench = self.studio.workbench
+        return bench.turn and bench.holder is not None and bench.holder.kind == "bild"
+
+    def owes(self):
+        """After a run, a waiting picture or clip comes before the next schedule: several that are due must not
+        keep the queue back. Work that does not begin for so long has another reason, and nobody waits for it."""
+        if self.ended is None:
+            return False
+        s, videos = self.studio, self.studio.videos
+        queued = s.jobs.may_start() or any(row["kind"] == "clip" and row["state"] in WORKING for row in videos.rows.values())
+        begun = s.workbench.holder is not None and s.workbench.holder.kind == "bild"
+        if begun or not queued or not 0 <= time.time() - self.ended < TURN_SECONDS:
+            self.ended = None
+        return self.ended is not None
 
     def put_right(self, rows, now):
         """Runs that ended with Studio start again soon; a clock set back must not hold a row for years."""
@@ -440,8 +463,9 @@ class Schedules:
         return min((row for row in rows if row["enabled"] and row["next"] <= now and (not row.get("watch") or "file" in row)),
                    key=lambda row: row["next"], default=None)
 
-    async def arrived(self, rows, now, wanted=None):
-        """(id, name) of a new file in a watched folder. `wanted`: the person asked to look into this one now."""
+    async def arrived(self, rows, now, wanted=None, busy=False):
+        """(id, name) of a new file in a watched folder. `wanted`: the person asked to look into this one now.
+        `busy`: only a file that has waited long enough."""
         for row in [wanted] if wanted else rows:
             uid, watch = row["id"], row.get("watch")
             if not watch or not wanted and not (row["enabled"] and self.inbox.due(uid, now)):
@@ -453,9 +477,13 @@ class Schedules:
                     name = await asyncio.to_thread(self.inbox.look, uid, watch)
             except WissenError as exc:
                 self.notes[uid] = {"at": now, "error": exc.detail}
+                self.arrivals.pop(uid, None)
                 continue
             self.notes.pop(uid, None)
-            if name is not None:
+            if name is None:
+                self.arrivals.pop(uid, None)
+            elif wanted or not busy or now - self.arrivals.setdefault(uid, now) >= TURN_SECONDS:
+                self.arrivals.pop(uid, None)
                 return uid, name
             if wanted:
                 self.notes[uid] = {"at": now}
@@ -476,13 +504,14 @@ class Schedules:
             await asyncio.to_thread(s.betrieb.refresh)
             rows = self.read()  # the person may have paused or removed one meanwhile
             why = self.waiting()
-        if why:
+        busy = why == "busy"
+        if why and not busy or self.active or self.owes():
             return
-        row = self.due(rows, now)
+        row = self.due(rows, now - TURN_SECONDS if busy else now)
         if not row or row.get("watch") and "file" not in row:
             if enterprise.managed():
                 return  # no folder outside the volume, also when a restored list names one
-            found = await self.arrived(rows, now, row)
+            found = await self.arrived(rows, now, row, busy)
             uid = found[0] if found else row and row["id"]
             rows = self.read()
             row = next((r for r in rows if r["id"] == uid and (r["enabled"] or "manual" in r)), None)
@@ -494,9 +523,10 @@ class Schedules:
                 return
             row["file"] = found[1]
             self.inbox.take(*found)
-        await self.run(row, rows, now)
+        await self.run(row, rows, now, busy)
 
-    async def run(self, row, rows, now):
+    async def run(self, row, rows, now, turn=False):
+        """`turn`: Studio is busy. The run waits for what is being made now, and the queue waits for the run."""
         s = self.studio
         spec = Spec.model_validate(row)
         uid = row["id"]
@@ -516,24 +546,15 @@ class Schedules:
         self.save(rows)
         run = self.active[uid] = Run(foreign=bool(spec.watch or spec.knowledge))
         retry = False
-        infer = partial(complete, self.infer)
         try:
             text = spec.text
             if spec.watch:
                 text, result["file_cut"] = await self.inbox.text(row["watch"], row["file"])
             if spec.knowledge:
                 text, result["sources"] = with_passages(text, await s.wissen.search(text[:1000], folder=spec.folders))
-            if spec.graph:
-                text = await execute_graph(spec, text, infer, run, result)
-            for instruction in spec.steps:
-                if run.stopped:
-                    return
-                response = await infer(instruction, text, spec.profile, run)
-                if response is None:
-                    return
-                text = response["text"]
-                if not response.get("skipped") or "model" not in result:
-                    result["model"] = response["model"]
+            text = await self.steps(spec, text, run, result, turn)
+            if text is None:
+                return
             result["text"] = text[:KEPT_CHARS]
             result["shortened"] = len(text) > KEPT_CHARS
             if spec.save and text.strip() and not run.stopped:
@@ -569,6 +590,29 @@ class Schedules:
                 # No text of the result: the system keeps its notifications and may show them on the locked screen
                 s.bus.publish("schedule", {"id": uid, "name": spec.name, "at": now, "notify": spec.notify and not retry,
                                            "ok": not ("error" in result or "truncated" in result)})
+
+    async def steps(self, spec, text, run, result, turn):
+        """The answer after all steps. None: the run was stopped."""
+        infer, bench = partial(complete, self.infer), self.studio.workbench
+        bench.turn = turn
+        try:
+            if spec.graph:
+                return await execute_graph(spec, text, infer, run, result)
+            for instruction in spec.steps:
+                if run.stopped:
+                    return None
+                response = await infer(instruction, text, spec.profile, run)
+                if response is None:
+                    return None
+                text = response["text"]
+                if not response.get("skipped") or "model" not in result:
+                    result["model"] = response["model"]
+            return text
+        finally:
+            self.ended = time.time()
+            if turn:
+                bench.turn = False
+                self.studio.jobs.wake()
 
     async def keep(self, spec, text, result):
         """Save the whole result as a new file. If that fails, the result is still in the list."""

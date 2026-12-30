@@ -2231,7 +2231,7 @@ function AssistantMessage({
                 {copied ? <Check width={15} height={15} aria-hidden /> : <Copy width={15} height={15} strokeWidth={1.75} aria-hidden />}
               </button>
             )}
-            {m.content && !live && <Speech text={plainChoices(m.content)} />}
+            {m.content && !live && <Speech text={m.content} />}
             {onRegenerate && !m.interrupted && again.length > 0 && canRegenerate && (
               <MenuButton label={t('flow.model.regenerate')} title={t('chat.answer.regenerateFootTitle')} className="msg__copy" placement="up" items={again}>
                 <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />

@@ -5,6 +5,7 @@ import {formatNumber,useT} from '../i18n'
 import {downloadText} from '../lib/chatExport'
 import {encodeWav,recordClock,toMono16k} from '../lib/dictation'
 import {transcribe} from '../lib/audioTools'
+import {filmType} from '../lib/filmType'
 import {looks,MAX_CLIPS,MAX_CUES,MAX_FILE,MAX_SECONDS,readCut,saveCut} from '../lib/cutProject'
 import {plain,interpolate,type Motion,mix,stereo,sampleRate,span,splitClip,subtitles,subRip,readSubtitles,followCues,shownCues,speechParts,type Clip,type Cue} from '../lib/timeline'
 import {refuseLong} from '../lib/mediaLength'
@@ -279,8 +280,8 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
   }
   async function movie(signal:AbortSignal) {
     const surface=canvas.current
-    const mime=window.MediaRecorder && ['video/mp4','video/webm'].find(v=>MediaRecorder.isTypeSupported(v))
-    if(!mime || !surface?.captureStream)throw Error(t('creative.timeline.noRecorder'))
+    const kind=filmType()
+    if(!kind || !surface?.captureStream)throw Error(t('creative.timeline.noRecorder'))
     const hidden=()=>surface.ownerDocument.hidden || document.hidden
     await readable(clips.map(c=>c.file))
     recording.current=true
@@ -302,7 +303,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
       source.buffer=buffer;source.connect(dest)
       stream=surface.captureStream(30)
       stream.addTrack(dest.stream.getAudioTracks()[0])
-      recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:Math.max(6000000,surface.width*surface.height*5)})
+      recorder=new MediaRecorder(stream,{mimeType:kind.mime,videoBitsPerSecond:Math.max(6000000,surface.width*surface.height*5)})
       const parts:Blob[]=[]
       recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)}
       const done=new Promise<void>(ok=>{recorder!.onstop=()=>ok()})
@@ -330,12 +331,12 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
       }
       recorder.stop();await done
       if(failed || !parts.length)throw Error(t('creative.timeline.noRecorder'))
-      const whole=new Blob(parts,{type:mime})
+      const whole=new Blob(parts,{type:kind.type})
       // What was recorded counts, not what the file says about its length
       const heard=await new OfflineAudioContext(1,1,8000).decodeAudioData(await whole.arrayBuffer()).catch(()=>undefined)
       signal.throwIfAborted()
       if(heard && heard.duration<duration-1)throw Error(t('creative.timeline.cutShort',{length:recordClock(heard.duration),whole:recordClock(duration)}))
-      setOut({url:URL.createObjectURL(whole),ext:mime.split('/')[1],film:whole,cut})
+      setOut({url:URL.createObjectURL(whole),ext:kind.ext,film:whole,cut})
     } finally {
       recording.current=false
       if(recorder?.state==='recording')recorder.stop()

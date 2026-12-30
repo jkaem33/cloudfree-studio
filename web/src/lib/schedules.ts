@@ -40,7 +40,7 @@ export interface Scheduled extends Timing {
   /** The new file it works on, or tries again */
   file?: string
   /** Why a due entry does not start right now. */
-  waiting?: 'battery' | 'paused' | 'update' | 'busy' | 'space' | 'check' | null
+  waiting?: 'battery' | 'paused' | 'update' | 'busy' | 'space' | 'check' | 'next' | null
   /** Failed attempts since the last regular run. */
   tries?: number
   /** Folders as people see them */

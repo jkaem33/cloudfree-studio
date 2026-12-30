@@ -434,7 +434,7 @@ export const models = {
     speedPreset: "Fast",
     qualityPreset: "Quality",
     graphResults: "The result holds the output of every last step, in the order shown.",
-    automationHint: "Studio keeps the input, the steps and the last five results on this computer. A schedule runs with the active model while Studio is open, idle and on power. It only writes text and starts nothing else.",
+    automationHint: "Studio keeps the input, the steps and the last five results on this computer. A schedule runs with the active model while Studio is open and on power. If Studio is busy, it waits up to 15 minutes, then it is next in line. It only writes text and starts nothing else.",
     every: "Interval",
     allowKnowledge: "Search shared knowledge folders",
     scheduleGo: "Schedule it",

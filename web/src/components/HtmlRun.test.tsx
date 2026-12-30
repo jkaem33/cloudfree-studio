@@ -55,6 +55,32 @@ it('shows an error of the page as text, and only from its own frame', () => {
   expect(fix).toHaveBeenCalledWith('<b>x</b> is not defined')
 })
 
+it('keeps saying that a loop was stopped until the page starts again', () => {
+  const fix = vi.fn()
+  act(() => root.render(<HtmlRun code="<p>hi" onStop={() => {}} onError={fix} />))
+  const inside = frame()!.contentWindow
+  tells(inside, { preview: 'alert', text: 'before' })
+  tells(inside, { preview: 'loop' })
+  expect(status()).toBe('A part of the page ran without end. Studio stopped it.')
+  tells(inside, { preview: 'alert', text: 'after' })
+  expect(status()).toBe('A part of the page ran without end. Studio stopped it. The page says: after')
+  tells(inside, { preview: 'error', text: 'x is not defined' })
+  expect(status()).toBe('A part of the page ran without end. Studio stopped it. The page reports an error: x is not defined')
+  act(() => button('Ask the model to fix it')!.click())
+  expect(fix).toHaveBeenCalledWith('x is not defined')
+  act(() => button('Start again')!.click())
+  expect(status()).toContain('Runs sealed off')
+})
+
+it('says it plainly when the browser hides what went wrong', () => {
+  act(() => root.render(<HtmlRun code="<p>hi" onStop={() => {}} onError={() => {}} />))
+  tells(frame()!.contentWindow, { preview: 'error', text: 'Script error.' })
+  expect(status()).toBe('The page reports an error. This browser hides the details.')
+  expect(button('Ask the model to fix it')).toBeDefined()
+  tells(frame()!.contentWindow, { preview: 'error', text: 'Script error. (more)' })
+  expect(status()).toBe('The page reports an error: Script error. (more)')
+})
+
 it('starts only after a click, and closing takes the frame away', () => {
   act(() => root.render(<Markdown text={'```html\n<script>while(true){}</script>\n```'} />))
   expect(host.querySelector('iframe[src]')).toBeNull()

@@ -20,6 +20,7 @@ export const agent: Shape<typeof en> = {
     frame: 'Laufende Seite',
     sealed: 'Läuft abgeschottet: kein Internet, kein Zugriff auf Studio oder deine Dateien. Was du eingibst, ist nach dem Schließen vergessen.',
     error: 'Die Seite meldet einen Fehler: {text}',
+    hidden: 'Die Seite meldet einen Fehler. Dieser Browser verbirgt die Einzelheiten.',
     alert: 'Die Seite sagt: {text}',
     link: 'Die Seite möchte {text} öffnen. Links bleiben hier zu.',
     loop: 'Ein Teil der Seite lief ohne Ende. Studio hat ihn gestoppt.',

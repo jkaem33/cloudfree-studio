@@ -395,16 +395,16 @@ def test_a_folder_replaced_by_a_link_while_the_run_rested(client, work, fake_llm
     ended(client, run_id)
     other = tmp_path / "other"
     other.mkdir()
-    (other / "a.txt").write_text("private")
+    (other / "a.txt").write_text("salary")
     work.rename(work.with_name("Away"))
     try:
         work.symlink_to(other, target_is_directory=True)
     except OSError:
         pytest.skip("no links on this system")
-    fake_llm.answers = ['{"do":"read","path":"a.txt"}', '{"do":"list"}', '{"do":"search","text":"private"}', finish(), OK]
+    fake_llm.answers = ['{"do":"read","path":"a.txt"}', '{"do":"list"}', '{"do":"search","text":"salary"}', finish(), OK]
     client.post(f"{RUNS}/{run_id}/continue", json={"text": "Lies weiter"})
     run = ended(client, run_id)
-    assert run["status"] == "failed" and "Work" in run["reason"] and "private" not in json.dumps([run, fake_llm.messages])
+    assert run["status"] == "failed" and "Work" in run["reason"] and "salary" not in json.dumps([run, fake_llm.messages])
 
 
 def test_other_kinds_of_files_can_be_moved(client, work, fake_llm):

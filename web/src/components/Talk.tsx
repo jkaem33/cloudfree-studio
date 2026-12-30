@@ -6,7 +6,7 @@ import type { UiMessage } from '../state/chats'
 import { canDictate, micErrorText } from '../lib/dictation'
 import { featureReason } from '../lib/platform'
 import { toolBlocked } from '../lib/policy'
-import { talk, type TalkNote, type TalkPhase, type TalkState } from '../lib/talk'
+import { readable, talk, type TalkNote, type TalkPhase, type TalkState } from '../lib/talk'
 import { openEar, prepareVoice, writeDown } from '../lib/talkEar'
 import { setVoicePrefs, useVoicePrefs } from '../lib/voicePrefs'
 import { formatNumber, getLang, t as translate, useT, type MessageKey } from '../i18n'
@@ -130,7 +130,7 @@ export function TalkPanel({ message, busy, onSend, onStopAnswer, onClose }: Prop
               const m = now.current.message
               if (m?.role !== 'assistant' || m.key === before) return { text: '', done: over }
               if (m.error) throw Error(m.error)
-              return { text: m.content, done: !m.pending }
+              return { text: readable(m.content, !m.pending), done: !m.pending }
             }
           },
           stopAnswer: async () => {

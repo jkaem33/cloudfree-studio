@@ -1,6 +1,7 @@
 import { micErrorText, pickRecorderType, recordingToWav } from './dictation'
 import { playSpeech, transcribe } from './audioTools'
 import { runStep } from './step'
+import { speechText } from './talk'
 import { t } from '../i18n'
 
 export class VoiceGate {
@@ -108,8 +109,9 @@ export async function converse(signal: AbortSignal, voice: SpeechSynthesisVoice 
     const reply = (await runStep({ instruction, text: turns.slice(-9).join('\n').slice(-12000) }, signal)).text
     turns.push('Assistant: ' + reply)
     update('speak', reply)
-    if (typeof voice === 'string') await playSpeech(reply.slice(0, 4000), voice, speed, signal)
-    else await speak(reply, voice, signal)
+    const aloud = speechText(reply)
+    if (typeof voice === 'string') await playSpeech(aloud.slice(0, 4000), voice, speed, signal)
+    else await speak(aloud, voice, signal)
   }
   return 'full'
 }

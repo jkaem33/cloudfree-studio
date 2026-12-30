@@ -67,7 +67,7 @@ export const viewer = {
   variants: 'More like this',
   toTrash: 'Move to Trash',
   video: 'Make a video from it',
-  videoTitle: 'The picture becomes the first image of a short video',
+  videoTitle: 'Turns this picture into a short video',
   more: 'More',
   moreLabel: 'More to do with this picture',
   facts: 'All details',

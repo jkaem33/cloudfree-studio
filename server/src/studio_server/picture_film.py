@@ -15,7 +15,7 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 from . import film, i18n, image_tools, platform_support
 
 FPS = 30
-FADE = 0.8  # seconds two pictures overlap
+FADE = 0.8  # seconds two pictures overlap, less if they are shown only briefly
 OUT = 1.5  # seconds the music needs to end
 ZOOM = 0.09  # how much closer the camera gets during one picture
 RATE = 48_000
@@ -90,16 +90,22 @@ def _music(path: Path, seconds: float) -> np.ndarray:
     return np.ascontiguousarray(np.clip(sound, -1, 1))
 
 
+def _timing(seconds: float, fade: bool) -> tuple[int, int]:
+    """Frames of a picture, and how many of them it shares with the next one: at most half, or three would overlap."""
+    each = round(seconds * FPS)
+    return each, min(round(FADE * FPS), each // 2) if fade else 0
+
+
 def length(pictures: int, seconds: float, fade: bool) -> float:
-    return pictures * seconds - (FADE * (pictures - 1) if fade else 0)
+    each, overlap = _timing(seconds, fade)
+    return (each * pictures - overlap * (pictures - 1)) / FPS
 
 
 def make(pictures: list[Path], output: Path, *, size: tuple[int, int], seconds: float, motion: bool, fade: bool,
          music: Path | None, cancelled: Callable[[], bool], progress: Callable[[int, int], None]) -> None:
     """Writes the film as an MP4."""
     import av
-    overlap = round(FADE * FPS) if fade else 0
-    each = round(seconds * FPS)
+    each, overlap = _timing(seconds, fade)
     step = each - overlap
     total = step * len(pictures) + overlap
     sound = _music(music, total / FPS) if music else None
@@ -164,6 +170,18 @@ def frames(path: Path) -> Iterator[Any]:
                 yield frame
     except FFmpegError as exc:
         raise film.MediaError(i18n.msg("film.damaged")) from exc
+
+
+def write(pictures: list[np.ndarray], output: Path, fps: Fraction | int, bit_rate: int) -> None:
+    """Pictures of one size (height, width, RGB) behind each other as an MP4 without sound."""
+    import av
+    with av.open(str(output), mode="w", format="mp4", options={"movflags": "+faststart"}) as target:
+        track = _writer(target, (pictures[0].shape[1], pictures[0].shape[0]), fps, bit_rate)
+        for at, pixels in enumerate(pictures):
+            frame = film.video_frame(Image.fromarray(pixels))
+            frame.pts = at
+            target.mux(track.encode(frame))
+        target.mux(track.encode())
 
 
 def join(clips: list[Path], output: Path) -> None:

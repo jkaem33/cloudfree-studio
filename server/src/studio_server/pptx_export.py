@@ -22,7 +22,7 @@ from . import choices, charts, i18n
 from .export import document_label, source_label
 from .i18n import msg
 from .markdown_html import FENCE, Room, render
-from .office_export import BASE, REL, XML, Blocks, Run, clean, plain
+from .office_export import BASE, FONT, REL, XML, Blocks, Run, clean, plain
 from .pptx_text import MAX_SLIDES
 
 i18n.register({
@@ -206,13 +206,14 @@ def outline(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 # ---- Measuring ---------------------------------------------------------------------------------
 def _em(char: str) -> float:
+    """Width in Arial, with a little to spare for bold words."""
     if char in "iljt.,;:'’|!()[]{} fI-":
         return 0.29
     if char in "mwMW@%—":
         return 0.85
     if char.isupper() or char in "&€":
-        return 0.62
-    return 1.0 if ord(char) > 0x2E7F else 0.51
+        return 0.7
+    return 1.0 if ord(char) > 0x2E7F else 0.54
 
 
 def lines_of(text: str, size: float, width: float, em: float = 0) -> int:
@@ -596,7 +597,9 @@ def clean_attr(text: str) -> str:
 
 def _title(slide: dict[str, Any], kind: str = "title") -> str:
     text = slide["title"]
-    size = ' sz="2200"' if len(text) > TITLE_CHARS else ""
+    # two lines of the design's 28 points fit above the content, bold letters are a little wider
+    long = len(text) > TITLE_CHARS or slide["kind"] == "content" and lines_of(text, 28 * 1.05, WIDE - 14.4) > 2
+    size = ' sz="2200"' if long else ""
     if len(text) > 180:
         size = ' sz="1800"'
     return _placeholder(2, "Title 1", f'type="{kind}"', "<a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p>"
@@ -744,7 +747,7 @@ def _theme(name: str) -> str:
     colors = {"dk1": "1C1C1E", "lt1": "FFFFFF", "dk2": "0B3D2E", "lt2": "F4F4F5", "accent1": "0C8A5F", "accent2": "6A4CE2",
               "accent3": "E8622A", "accent4": "257DE0", "accent5": "F2A600", "accent6": "EE7FAC", "hlink": "0A5F42", "folHlink": "5B5B60"}
     scheme = "".join(f'<a:{key}><a:srgbClr val="{value}"/></a:{key}>' for key, value in colors.items())
-    font = '<a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/>'
+    font = f'<a:latin typeface="{FONT}"/><a:ea typeface=""/><a:cs typeface=""/>'
     fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
     line = "".join(f'<a:ln w="{w}">{fill}</a:ln>' for w in (6350, 12700, 19050))
     effect = "<a:effectStyle><a:effectLst/></a:effectStyle>"

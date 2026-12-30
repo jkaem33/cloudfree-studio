@@ -158,14 +158,14 @@ function State({ item }: { item: Scheduled }) {
   const t = useT()
   const over = !!item.once && !item.enabled && new Date(item.once).getTime() <= Date.now()
   const reason = item.waiting && t(`work.schedule.wait.${item.waiting}`)
-  if (item.running) return <p role="status">{t('models.workspace.running')}{item.file && ' · ' + item.file}</p>
+  if (item.running) return <p role="status">{item.waiting ? reason : t('models.workspace.running')}{item.file && ' · ' + item.file}</p>
   return <>
     <p>{item.enabled ? !item.watch ? t('models.workspace.next') + ' ' + date(item.next)
         : item.looked ? t('connect.schedule.watching', { time: time(item.looked) }) : t('connect.schedule.watchingSoon')
       : over ? t('connect.schedule.over') : t('models.workspace.paused')}</p>
     {item.manual ? <p role="status">{reason ? t('connect.schedule.manualWaits', { reason })
         : item.manual * 1000 > Date.now() ? t('work.schedule.retry', { date: date(item.manual) }) : t('connect.schedule.manualSoon')}</p>
-      : item.enabled && (reason ? <p>{item.watch ? t('connect.schedule.watchWaits', { reason }) : t('work.schedule.waiting', { reason })}</p>
+      : item.enabled && (reason ? <p>{item.watch && item.waiting !== 'busy' ? t('connect.schedule.watchWaits', { reason }) : t('work.schedule.waiting', { reason })}</p>
         : !!item.tries && <p>{t('work.schedule.retry', { date: date(item.next) })}</p>)}
     {item.note && (item.note.error ? <p role="alert">{item.note.error}</p> : <p role="status">{t('connect.schedule.nothingNew', { time: time(item.note.at) })}</p>)}
   </>

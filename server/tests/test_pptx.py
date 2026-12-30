@@ -212,6 +212,21 @@ def test_long_content_goes_on_on_the_next_slide_and_nothing_is_lost():
     assert slides[1]["blocks"][1]["text"] == "Text"
 
 
+def test_the_letters_are_there_on_every_system_and_measured_with_their_widths():
+    """Calibri comes with Microsoft Office only. Arial is wider: text measured too narrow would leave the slide."""
+    _, data = pptx_export.answer("## " + "Die Nebenkosten der Wohnungen im Vergleich " * 3 + "\n\nText\n\n## Kurz\n\nText", "Chat")
+    files = package(data)
+    fonts = set(re.findall(rb'<a:latin typeface="([^+"]*)"', b"".join(files.values())))
+    assert fonts == {b"Arial"}
+    assert b'sz="2200"' in files["ppt/slides/slide2.xml"] and b'sz="2200"' not in files["ppt/slides/slide3.xml"]
+    arial = dict(zip("abcdefghijklmnopqrstuvwxyz ä.", (556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556,
+                                                       556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 278, 556, 278), strict=True))
+    arial |= dict(zip("ABDEGHIKLMNRSTUVW", (667, 667, 722, 667, 778, 722, 278, 667, 556, 833, 722, 722, 667, 611, 722, 667, 944), strict=True))
+    for text in ("Die Nebenkosten der neuen Wohnung haben sich gegenüber dem Vorjahr kaum geändert.".replace("ü", "ue"),
+                 "The rent of the new house has hardly changed compared with the year before and nobody knows why.", "NEUE REGELN BEI DER ANMELDUNG"):
+        assert sum(map(pptx_export._em, text)) >= sum(arial[c] for c in text) / 1000, text
+
+
 def test_a_wide_table_repeats_its_first_column():
     head = "|" + "|".join(["Name"] + [f"M{i}" for i in range(1, 20)]) + "|"
     _, slides = made(f"## Jahr\n\n{head}\n{'|---' * 20}|\n|Süd{'|1' * 19}|", "T")

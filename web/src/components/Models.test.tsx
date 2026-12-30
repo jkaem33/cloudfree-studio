@@ -444,6 +444,21 @@ it.each([
   expect(host.querySelector('.mem-legend__hint')!.textContent).toContain(hint)
 })
 
+it.each([
+  ['a picture', false, ['Image at work', 'Image model at work', 'Chat waits for the image model'], 'Image model'],
+  ['a clip', true, ['Making a clip', 'Video model at work', 'Chat waits for the video model'], 'Video model'],
+  ['an older server says nothing', undefined, ['Image at work', 'Image model at work', 'Chat waits for the image model'], 'Image model'],
+])('the model display names what really runs: %s', async (_, workbench_clip, words, row) => {
+  studio.value = { connection: 'online', status: { llm: { state: 'unloaded' }, workbench: 'bild', workbench_clip } }
+  await show(<ModelPill stream={null} compact />)
+  expect(host.querySelector('.pill__sizer')!.textContent).toBe(words[0])
+  expect(host.querySelector('button.pill')!.getAttribute('aria-label')).toContain(words[1])
+  await click((b) => b.className.includes('pill'))
+  expect([...host.querySelectorAll('.mem-legend dt')].map((e) => e.textContent)).toContain(row)
+  await show(<ModelPill key="wide" stream={{ phase: 'waiting' } as never} />)
+  expect(host.querySelector('.pill__sizer')!.textContent).toBe(words[2])
+})
+
 it('the model display says when the chat runs on the processor, and what to do', async () => {
   const llm = { state: 'ready', idle_unload_minutes: 15, unload_at: null, cpu_reason: 'cuda_runtime_missing' }
   studio.value = { connection: 'online', status: { models: { downloads: [], needs_setup: false, active_chat: 'm' }, llm, workbench: 'frei' } }

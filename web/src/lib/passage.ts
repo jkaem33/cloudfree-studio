@@ -22,6 +22,23 @@ export function passageRequest(text: string, start: number, end: number): string
   return `${text.slice(Math.max(0, start - AROUND), start)}<passage>${text.slice(start, end)}</passage>${text.slice(end, end + AROUND)}`
 }
 
+/** "drei" in the text and "3" in the suggestion are the same number. */
+const WORDS = ['zero null', 'one ein eins eine einen einem einer eines', 'two zwei', 'three drei', 'four vier', 'five fünf', 'six sechs',
+  'seven sieben', 'eight acht', 'nine neun', 'ten zehn', 'eleven elf', 'twelve zwölf']
+const NUMBER = new Map(WORDS.flatMap((words, n) => words.split(' ').map((word) => [word, String(n)] as const)))
+
+/** The whole numbers in a text: "1.000" is one, "09:30" and "3.10." are two each. */
+const numbersIn = (text: string) =>
+  (text.replace(/(\d)[.,'’\u00a0\u202f](?=\d{3}(?!\d))/g, '$1').match(/\d+/g) ?? []).map((n) => n.replace(/^0+(?=\d)/, ''))
+
+/** The numbers and dates of a suggestion that stand nowhere in `known`, as they are written there. The model may have made them up. */
+export function newNumbers(suggestion: string, known: string): string[] {
+  const have = new Set(['0', ...numbersIn(known), ...(known.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((word) => NUMBER.get(word) ?? [])])
+  let item = 0 // the numbers of a list: 1., 2., 3.
+  const text = suggestion.replace(/^[ \t>]*(\d{1,3})(?=[.)][ \t])/gm, (all, n) => (+n === 1 || +n === item + 1 ? ((item = +n), '') : all))
+  return [...new Set(text.match(/\d+(?:[.,:/'’\u00a0\u202f-]\d+)*/g) ?? [])].filter((number) => numbersIn(number).some((n) => !have.has(n)))
+}
+
 /** The answer of the model as a passage: without the marks, and without a code fence the passage did not have. */
 export function passageFrom(answer: string, before: string): string {
   let out = answer.trim()

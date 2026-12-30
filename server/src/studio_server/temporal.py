@@ -7,7 +7,7 @@ from fractions import Fraction
 import numpy as np
 from PIL import Image
 
-from . import engine, film, platform_support
+from . import engine, film, platform_support, wan_clips
 
 FPS = 24
 WINDOW = 39
@@ -84,20 +84,22 @@ def read_output(path, count, size):
         return frames
 
 
-def wan_anchor(folder, first, previous, stability):
+def wan_anchor(folder, first, previous, stability, order):
     # Wan TI2V accepts a picture, not an input movie. Carry over generated
     # detail only where motion matching supports the previous prediction.
     anchor = first
     if previous and stability:
         match = film.motion(previous[0], first, previous[1])
         anchor = film.blend(first, match, .55*stability)
-    anchor.save(folder/"anchor.png")
+    wan_clips.start_picture(anchor, order.crossed).save(folder/"anchor.png")
     return ["--image", str(folder/"anchor.png"), "--strength", "0.75"]
 
 
-async def transform(source, output, body, stage, entry, backend, report, cancel, paint, cache, wan):
-    """`paint(args, result, size)` runs the engine once, `cancel` ends the film between two frames."""
+async def transform(source, output, body, stage, entry, backend, report, cancel, paint, cache, order=None):
+    """`paint(args, result, size)` runs the engine once, `cancel` ends the film between two frames.
+    `order` (wan_clips.Order) comes with Wan 2.2."""
     folder = source.parent
+    wan = order is not None
     audio = await asyncio.to_thread(reference_audio, source) if body.audio_guide else None
     prompt = ("Animate <Picture 1> in sync with the reference speech. " if body.audio_guide
               else "Restyle <Video 1> and preserve its motion. ") + body.prompt
@@ -142,7 +144,7 @@ async def transform(source, output, body, stage, entry, backend, report, cancel,
                     painted.append(saved)
             if len(painted) != len(batch):
                 if wan:
-                    inputs = await asyncio.to_thread(wan_anchor, folder, batch[0][0], previous, body.stability)
+                    inputs = await asyncio.to_thread(wan_anchor, folder, batch[0][0], previous, body.stability, order)
                 else:
                     inputs = await asyncio.to_thread(write_input, folder, batch, count, audio)
                 result = folder/"segment.mp4"
@@ -157,6 +159,8 @@ async def transform(source, output, body, stage, entry, backend, report, cancel,
                         *inputs, "--video-format", "h264", "-o", str(result)]
                 await paint(args, result, movie.size)
                 generated = await asyncio.to_thread(read_output, result, count, movie.size)
+                if wan:
+                    generated = await asyncio.to_thread(wan_clips.pictures, generated, order)
                 probes = [generated[i] for i in (0, count//2, -1)]
                 if all([await asyncio.to_thread(engine.result_problem, image) for image in probes]):
                     await asyncio.to_thread(engine.check_result, probes[1], batch[len(batch)//2][0])

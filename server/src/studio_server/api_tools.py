@@ -173,16 +173,16 @@ def history_call(name: Any, arguments: Any, call_id: Any = None) -> dict[str, An
 # ---- what the model writes ------------------------------------------------------------------
 _FUNCTION_TAG = "<function="
 # No beginning of a call is longer: from here on it is text, however much white space goes on
-_BEGINNING_CHARS = 600
+BEGINNING_CHARS = 600
 
 
-def _call_begins(text: str, at: int, names: list[str]) -> bool | None:
+def call_begins(text: str, at: int, names: list[str]) -> bool | None:
     """Does a call begin at this "<"? None: the text ends before that is clear.
 
     The tag alone is none: an answer may write about `<tool_call>`. Behind it comes the JSON of a call or a function,
     and behind the function its first parameter or its end."""
-    rest = text[at:at + _BEGINNING_CHARS]
-    unclear = None if len(rest) < _BEGINNING_CHARS else False
+    rest = text[at:at + BEGINNING_CHARS]
+    unclear = None if len(rest) < BEGINNING_CHARS else False
     wrapped = rest.startswith(OPEN_TAG)
     if wrapped:
         rest = rest[len(OPEN_TAG):].lstrip()
@@ -226,7 +226,7 @@ class ToolFilter:
         buf, self._hold = self._hold + text, ""
         at = buf.find("<")
         while at >= 0:
-            begins = _call_begins(buf, at, self._names)
+            begins = call_begins(buf, at, self._names)
             if begins:
                 ready = buf[:at].rstrip()
                 self.started, self._gap, self.raw = True, buf[len(ready):at], buf[at:]

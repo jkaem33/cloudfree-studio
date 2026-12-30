@@ -69,7 +69,7 @@ export const viewer: Shape<typeof en> = {
   variants: 'Ähnliche Bilder',
   toTrash: 'In den Papierkorb',
   video: 'Video daraus machen',
-  videoTitle: 'Das Bild wird das erste Bild eines kurzen Videos',
+  videoTitle: 'Aus diesem Bild entsteht ein kurzes Video',
   more: 'Mehr',
   moreLabel: 'Mehr mit diesem Bild machen',
   facts: 'Alle Angaben',

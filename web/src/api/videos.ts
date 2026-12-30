@@ -53,6 +53,8 @@ export interface VideoModel {
   name: string
   /** Knows only text, no first picture. */
   text_only: boolean
+  /** The first picture is a template for all frames, not the first of them; `strength` says how closely it is kept. */
+  template: boolean
   /** Lengths in seconds it can make. */
   lengths: number[]
 }

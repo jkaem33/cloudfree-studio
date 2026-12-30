@@ -105,7 +105,7 @@ it('brings cards back until each was known', async () => {
 })
 
 it('hands a summary over to the speech tools, and brings a deleted one back', async () => {
-  reply = { text: 'The lease runs for three years.' }
+  reply = { text: 'The lease runs for **three years** [1].' }
   await click('Summarize to listen')
   await click('Save as an audio file …')
   expect(toSound).toHaveBeenCalledWith('The lease runs for three years.')
@@ -116,7 +116,7 @@ it('hands a summary over to the speech tools, and brings a deleted one back', as
   expect(host.querySelector('textarea')!.closest('[hidden]')).toBeNull()
   await click('Undo')
   expect(host.querySelectorAll('.learn__sets li')).toHaveLength(1)
-  expect(JSON.parse(localStorage.getItem(LEARN_KEY)!)[0].summary).toBe('The lease runs for three years.')
+  expect(JSON.parse(localStorage.getItem(LEARN_KEY)!)[0].summary).toBe('The lease runs for **three years** [1].')
 })
 
 it('keeps nothing when the answer cannot be used, and says why it cannot start', async () => {

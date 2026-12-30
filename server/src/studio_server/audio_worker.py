@@ -307,11 +307,11 @@ def pauses(samples, rate=16000, limit=27, search=3):
 
 
 def transcribe(s, files, samples):
-    """`parts` are the texts of the windows: the server drops invented closing lines one by one."""
+    """`parts` are the windows: the server drops invented sentences one by one (`dictation.windows_text`)."""
     import numpy as np
     recognizer = s.OfflineRecognizer.from_whisper(encoder=files[1], decoder=files[0], tokens=files[2],
                                                  language="", task="transcribe", num_threads=2)
-    texts = []
+    parts = []
     for start, end in pauses(samples):
         window = samples[start:end]
         if not len(window) or np.max(np.abs(window)) < 330/32768:
@@ -319,8 +319,8 @@ def transcribe(s, files, samples):
         stream = recognizer.create_stream()
         stream.accept_waveform(16000, window)
         recognizer.decode_stream(stream)
-        texts.append(stream.result.text.strip())
-    return {"text": " ".join(texts).strip(), "parts": texts}
+        parts.append({"text": stream.result.text.strip(), "start": start/16000, "end": end/16000})
+    return {"text": " ".join(part["text"] for part in parts).strip(), "parts": parts}
 
 
 if __name__ == "__main__":

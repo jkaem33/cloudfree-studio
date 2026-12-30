@@ -23,7 +23,7 @@ export const FILM_SIZES = ['1920x1080', '1080x1920', '1080x1080'] as const
 export const EACH = [2, 3, 4, 5, 6, 8, 10] as const
 export const FILM_PICTURES = 60
 export const FILM_SECONDS = 600
-/** Seconds two pictures overlap (server: picture_film.FADE). */
+/** Seconds two pictures overlap, at most half of the time each one is shown (server: picture_film.py). */
 const FADE = 0.8
 
 const KEY = 'studio.videoDraft.v1'
@@ -62,7 +62,7 @@ export function saveVideoDraft(draft: VideoDraft) {
   }
 }
 
-export const filmSeconds = (pictures: number, each: number, fade: boolean) => (pictures ? pictures * each - (fade ? FADE * (pictures - 1) : 0) : 0)
+export const filmSeconds = (pictures: number, each: number, fade: boolean) => (pictures ? pictures * each - (fade ? Math.min(FADE, each / 2) * (pictures - 1) : 0) : 0)
 
 /** The clip format closest to the shape of a picture. */
 export function sizeFor(width: number, height: number): string {

@@ -69,9 +69,9 @@ async function open() {
   await settle()
 }
 const field = () => host.querySelector<HTMLTextAreaElement>('#composer-input')!
-function type(el: HTMLTextAreaElement, value: string) {
+function type(el: HTMLTextAreaElement | HTMLInputElement, value: string) {
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, value)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value)
     el.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
@@ -1110,7 +1110,8 @@ describe('an answer as a document', () => {
     await chip('Shorter')
     const [step] = sent(/workspace\/step$/)
     expect(step.body!.text).toBe('The quick fox. The <passage>slow snail</passage>.')
-    expect(step.body!.instruction).toContain('Shorter')
+    expect(step.body!.instruction).toContain('Make it clearly shorter')
+    expect(step.body!.profile).toBe('praezise') // no penalty for words that come again: it makes the model invent some
     expect(host.querySelector('.answer-editor .diff')!.textContent).toContain('lazy')
     await chip('Discard')
     expect(area().value).toBe('The quick fox. The slow snail.')
@@ -1120,6 +1121,22 @@ describe('an answer as a document', () => {
     expect(area().value).toBe('The quick fox. The lazy snail.')
     await chip('Undo the change')
     expect(area().value).toBe('The quick fox. The slow snail.')
+  })
+
+  it('names the numbers of a suggestion that are neither in the text nor in the wish', async () => {
+    const note = () => host.querySelector('.answer-editor__check')
+    on('POST', /workspace\/step$/, () => json({ text: 'The quick fox came on May 3, 2026 at 5 pm.', truncated: false }))
+    await chip('More formal')
+    expect(note()!.textContent).toBe('Check the numbers. Not in your text: 3 · 2026 · 5')
+    const take = [...host.querySelectorAll('.answer-editor button')].find((b) => b.textContent === 'Use this change')!
+    expect(take.getAttribute('aria-describedby')).toBe(note()!.id)
+    await chip('Discard')
+    expect(note()).toBeNull()
+    type(host.querySelector<HTMLInputElement>('.answer-editor__row input')!, 'Say that it came on May 3, 2026 at five')
+    await chip('Change')
+    expect(host.querySelector('.answer-editor .diff')).not.toBeNull()
+    expect(note()).toBeNull()
+    expect(sent(/workspace\/step$/)[1].body!.instruction).toContain('Say that it came on May 3, 2026 at five')
   })
 
   it('changes nothing when the passage broke off, was empty or failed', async () => {

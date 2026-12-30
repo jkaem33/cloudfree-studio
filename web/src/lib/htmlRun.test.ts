@@ -104,6 +104,30 @@ describe('a page that runs with its scripts', () => {
     expect(missing).toEqual(['a.svg', 'a.js'])
     expect(performance.now() - from).toBeLessThan(8000)
   }, 60_000)
+  it('tells once about a loop it stopped, and still about other errors', async () => {
+    const told: [string, string][] = []
+    let now = 0
+    // the clock jumps instead of running for four seconds
+    const { window } = new JSDOM(runDocument(`<script>function go() { while (true) {} }</script>`).page, {
+      runScripts: 'dangerously', beforeParse: (w: typeof globalThis) => {
+        w.Date.now = () => (now += 100)
+        w.postMessage = ((data: { preview: string; text: string }) => { told.push([data.preview, data.text]) }) as typeof w.postMessage
+      },
+    })
+    const fails = (message: string) => window.dispatchEvent(new window.ErrorEvent('error', { message }))
+    let stopped = ''
+    try { window.go() } catch (e) { stopped = (e as Error).message }
+    expect(stopped).toContain('ran too long')
+    // what the browsers say about it right after: Chromium and Firefox the text, WebKit nothing; a promise hands over the error
+    fails('Uncaught Error: ' + stopped)
+    fails('Script error.')
+    window.dispatchEvent(Object.assign(new window.Event('unhandledrejection'), { reason: new Error(stopped) }))
+    fails('x is not defined')
+    expect(told).toEqual([['loop', ''], ['error', 'x is not defined']])
+    await new Promise(done => setTimeout(done, 20))
+    fails('Script error.')
+    expect(told.at(-1)).toEqual(['error', 'Script error.'])
+  })
   it('puts in the other open files', () => {
     const others = [{ name: 'style.css', text: 'p { color: red }' }, { name: 'app.js', text: 'console.log("</script>")' }, { name: 'late.js', text: 'late()' },
       { name: 'logo.svg', text: '<svg a="1"/>' }]

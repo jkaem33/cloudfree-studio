@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Undo2, X } from 'lucide-react'
 import { errorText } from '../state/studio'
-import { passageAt, passageFits, passageFrom, passageRequest } from '../lib/passage'
+import { newNumbers, passageAt, passageFits, passageFrom, passageRequest } from '../lib/passage'
 import { runStep } from '../lib/step'
 import { useUnsaved } from '../lib/unsaved'
 import { useT } from '../i18n'
@@ -65,7 +65,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const [wish, setWish] = useState('')
   const [working, setWorking] = useState<AbortController | null>(null)
   /** What the model suggests for one passage. Nothing changes until it is taken over. */
-  const [offer, setOffer] = useState<{ start: number; end: number; text: string } | null>(null)
+  const [offer, setOffer] = useState<{ start: number; end: number; text: string; numbers: string[] } | null>(null)
   const [past, setPast] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -86,7 +86,8 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const some = !!text.slice(...marked).trim() && text.slice(start, end) !== text.trim()
   const passage = text.slice(start, end)
 
-  const change = async (instruction: string) => {
+  /** `said`: what the person wrote; numbers from there are not made up. */
+  const change = async (instruction: string, said = '') => {
     if (!instruction.trim() || locked || !passage) return
     if (!passageFits(passage.length)) {
       setError(t('chatTools.editor.tooLong'))
@@ -96,11 +97,11 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     setWorking(control)
     setError(null)
     try {
-      const result = await runStep({ instruction: t('chatTools.editor.prompt', { wish: instruction.trim() }), text: passageRequest(text, start, end) }, control.signal)
+      const result = await runStep({ instruction: t('chatTools.editor.prompt', { wish: instruction.trim() }), text: passageRequest(text, start, end), profile: 'praezise' }, control.signal)
       const next = passageFrom(result.text, passage)
       if (result.truncated) setError(t('chatTools.editor.cut'))
       else if (!next) setError(t('chatTools.editor.empty'))
-      else setOffer({ start, end, text: next })
+      else setOffer({ start, end, text: next, numbers: newNumbers(next, text + '\n' + said) })
     } catch (err) {
       if (!control.signal.aborted) setError(errorText(err))
     } finally {
@@ -178,7 +179,14 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       </div>}
       <div className="bt__body answer-editor__body">
         {offer ? (
-          <DiffView before={text.slice(offer.start, offer.end)} after={offer.text} label={t('chatTools.editor.offer')} />
+          <>
+            {offer.numbers.length > 0 && (
+              <p id={`${id}-numbers`} className="answer-editor__check">
+                {t('chatTools.editor.numbers', { numbers: offer.numbers.slice(0, 8).join(' · ') + (offer.numbers.length > 8 ? ' …' : '') })}
+              </p>
+            )}
+            <DiffView before={text.slice(offer.start, offer.end)} after={offer.text} label={t('chatTools.editor.offer')} />
+          </>
         ) : view === 'preview' ? (
           <Markdown text={text} />
         ) : (
@@ -197,7 +205,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       {offer ? (
         <footer className="bt__foot dc-foot">
           <button type="button" className="btn btn--ghost btn--sm" onClick={discard}>{t('chatTools.editor.discard')}</button>
-          <button type="button" className="btn btn--primary btn--sm" autoFocus onClick={take}>{t('chatTools.editor.take')}</button>
+          <button type="button" className="btn btn--primary btn--sm" autoFocus aria-describedby={offer.numbers.length ? `${id}-numbers` : undefined} onClick={take}>{t('chatTools.editor.take')}</button>
         </footer>
       ) : (
         <>
@@ -205,7 +213,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
             className="answer-editor__ask"
             onSubmit={(e) => {
               e.preventDefault()
-              void change(wish)
+              void change(wish, wish)
             }}
           >
             <label htmlFor={`${id}-wish`} className="answer-editor__scope">
@@ -233,7 +241,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
             </div>
             <div className="answer-editor__quick">
               {QUICK.map((q) => (
-                <button key={q} type="button" className="chip" disabled={locked} onClick={() => void change(t(`chatTools.editor.quick.${q}`))}>
+                <button key={q} type="button" className="chip" disabled={locked} onClick={() => void change(t(`chatTools.editor.ask.${q}`))}>
                   {t(`chatTools.editor.quick.${q}`)}
                 </button>
               ))}

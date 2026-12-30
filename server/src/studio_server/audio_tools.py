@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from . import enterprise, i18n, workers
 from .creative import Progress
-from .dictation import clean_transcript, read_wav
+from .dictation import read_wav, windows_text
 from .security import PATH_BODY_LIMITS
 from .storage import replace
 
@@ -288,8 +288,7 @@ def register(app, studio):
                     return Response(result, media_type="audio/wav", headers={"Cache-Control": "no-store"})
                 parsed = json.loads(result)
                 if entry.role == "asr":
-                    parts = parsed.get("parts") or [parsed["text"]]
-                    parsed = {"text": " ".join(filter(None, map(clean_transcript, parts)))}
+                    parsed = {"text": await asyncio.to_thread(windows_text, parsed["parts"], data)}
                 manager.record_probe(entry, "passed")
                 return parsed
             except (ValueError, KeyError, OSError) as exc:

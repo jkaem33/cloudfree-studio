@@ -3,8 +3,8 @@ import { ArrowUp, ChevronDown, Dices, ImagePlus, Images, Monitor, Music, Rectang
 import { videosApi, type VideoModel } from '../api/videos'
 import { imageThumbUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
-import { t, useT } from '../i18n'
-import { approx, integer, randomSeed, strengthText } from '../lib/format'
+import { formatNumber, t, useT } from '../i18n'
+import { approx, randomSeed, strengthText } from '../lib/format'
 import { useFoldingBar } from '../lib/foldingBar'
 import { englishFieldProps, promptLang } from '../lib/promptTools'
 import { useDock } from '../lib/underlap'
@@ -30,7 +30,8 @@ const isSong = (f: File) => f.type.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|f
 interface First {
   send: { image_id: string } | { picture: string } | { from_video: string } | { start_of: string }
   url: string | null
-  text: string
+  /** Where it comes from, if it is not simply a picture. */
+  text?: string
 }
 interface Song {
   send: { music: string } | { music_of: string }
@@ -95,7 +96,7 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
     }
     if (s.image) {
       patch({ way: 'clip', size: sizeFor(s.image.width, s.image.height) })
-      setFirst({ send: { image_id: s.image.id }, url: s.image.url, text: tr('video.start.fromPicture') })
+      setFirst({ send: { image_id: s.image.id }, url: s.image.url })
     }
     if (s.video) {
       const { id, title, poster, width, height } = s.video
@@ -286,7 +287,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
     try {
       const { picture, width, height } = await videosApi.picture(file)
       patch({ size: sizeFor(width, height) })
-      begin({ send: { picture }, url: URL.createObjectURL(file), text: tr('video.start.fromPicture') })
+      begin({ send: { picture }, url: URL.createObjectURL(file) })
       field.current?.focus({ preventScroll: true })
     } catch (err) {
       setError(errorText(err))
@@ -297,7 +298,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
   const choose = ([img]: StudioImage[]) => {
     setPicking(false)
     patch({ size: sizeFor(img.width, img.height) })
-    begin({ send: { image_id: img.id }, url: imageThumbUrl(img), text: tr('video.start.fromPicture') })
+    begin({ send: { image_id: img.id }, url: imageThumbUrl(img) })
     requestAnimationFrame(() => field.current?.focus({ preventScroll: true }))
   }
   const go = async () => {
@@ -308,7 +309,8 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
       putVideo(await videosApi.clip({
         prompt: draft.prompt.trim(), model: model.id, size: draft.size, length,
         ...(seed && { seed: Number(seed) }),
-        ...(begins && { ...begins.send, strength: draft.strength }),
+        ...begins?.send,
+        ...(begins && model.template && { strength: draft.strength }),
       }))
       announce(tr('video.act.ordered'))
       onOrdered()
@@ -357,6 +359,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
           </button>
         </p>
       )}
+      {model?.template && parts(length) > 1 && <p className="composer-info">{tr('video.hint.scenes')}</p>}
       <form
         className={cx('composer composer--image', over && 'is-dropping')}
         onSubmit={(e) => { e.preventDefault(); void go() }}
@@ -369,7 +372,8 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
               {reading ? <Spinner size={16} /> : first?.url ? <img src={first.url} alt="" onError={(e) => { e.currentTarget.hidden = true }} /> : <ImagePlus {...CHIP} />}
             </span>
             <span className="video-first__text">
-              {reading ? tr('video.start.reading') : model?.text_only ? tr('video.start.textOnly', { name: model.name }) : first?.text}
+              {reading ? tr('video.start.reading') : model?.text_only ? tr('video.start.textOnly', { name: model.name })
+                : model?.template ? [first?.text, tr('video.start.template')].filter(Boolean).join(' ') : first?.text ?? tr('video.start.fromPicture')}
             </span>
             {!reading && (
               <IconButton label={tr('video.start.remove')} size="sm" onClick={() => begin(null)}>
@@ -409,7 +413,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
                 <p className="image-more__note">{tr('video.more.modelNote')}</p>
               </div>
             )}
-            {begins && (
+            {begins && model.template && (
               <div className="image-more__row">
                 <label className="image-more__name" htmlFor="video-strength">{tr('video.more.strength')}: {strengthText(draft.strength)}</label>
                 <input id="video-strength" type="range" className="image-more__field" min={0.3} max={0.9} step={0.05} value={draft.strength} onChange={(e) => patch({ strength: Number(e.target.value) })} />
@@ -580,7 +584,7 @@ function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures,
         <input id="video-title" className="composer__input video-title-field" maxLength={120} value={draft.title} placeholder={tr('video.field.namePlaceholder')} onChange={(e) => patch({ title: e.target.value })} />
         <div className="composer__bar composer__bar--image" ref={bar}>
           <SizeChip sizes={FILM_SIZES} value={draft.filmSize} onChange={(filmSize) => patch({ filmSize })} />
-          <ChipMenu icon={<Timer {...CHIP} />} text={tr('video.film.each', { n: integer(draft.each) })} label={tr('video.film.eachLabel')} items={eachItems} />
+          <ChipMenu icon={<Timer {...CHIP} />} text={tr('video.film.each', { n: formatNumber(draft.each) })} label={tr('video.film.eachLabel')} items={eachItems} />
           <button type="button" className={cx('chip chip--collapse', draft.motion && 'is-on')} aria-pressed={draft.motion} title={tr('video.film.motionNote')} onClick={() => patch({ motion: !draft.motion })}>
             <Monitor {...CHIP} />
             <span className="chip-label">{tr('video.film.motion')}</span>

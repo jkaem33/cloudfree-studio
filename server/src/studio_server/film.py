@@ -51,7 +51,7 @@ i18n.register({
 
 CLOCK = Fraction(1, 90000)
 MAX_SECONDS = 600
-CACHE_VERSION = "film-v3"  # frames saved by a build with another canvas or other colours do not fit
+CACHE_VERSION = "film-v4"  # frames saved by a build with another canvas or other colours do not fit
 MAX_PIXELS = 9_000_000
 MAX_RATE = 61  # 60 fps clips with uneven timestamps average slightly more
 LONGEST = MAX_SECONDS+1  # the sound of a film of exactly ten minutes ends a moment later than its picture

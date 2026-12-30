@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { InterruptGate, SpeechGate, isEcho, nextSpeech, plainSpeech, talk, type Answer, type TalkState, type TalkTools } from './talk'
+import { InterruptGate, SpeechGate, isEcho, nextSpeech, plainSpeech, readable, speechText, talk, type Answer, type TalkState, type TalkTools } from './talk'
 
 const notes = { code: 'The code is in the chat.', table: 'The table is in the chat.' }
+const QUESTION = '```choice\n{"question": "Tea or coffee?", "options": ["Tea", "Coffee"]}\n```'
 
 describe('listening', () => {
   const run = (levels: [number, number][], gate = new SpeechGate()) => {
@@ -54,6 +55,34 @@ describe('what is read aloud', () => {
     expect(plainSpeech('- one\n- two')).toBe('one two')
     expect(plainSpeech('snake_case_name stays')).toBe('snake_case_name stays')
   })
+  it('takes a source mark out with its brackets and the space before it', () => {
+    for (const mark of ['[W1]', '[1]', '[W1, W3]', '[W2; W4]', '[^2]', '([W1])', '([W1], [W2])', '[1](https://a.example/x)', '[W1][W2]', '[1] [2]'])
+      expect(plainSpeech(`It costs 840 euros ${mark}. Really.`)).toBe('It costs 840 euros. Really.')
+    expect(plainSpeech('In [2024] it was less (see [W1]).')).toBe('In [2024] it was less (see).')
+  })
+  it('keeps the lines of a finished answer, the words of code and tables, and lists a question', () => {
+    expect(speechText('## Rent\n\nIt is **840 euros** [W1].\n- heating [1]\n- water\n\n---\n| Item | Cost |\n|---|---|\n| Heat | 70 [W2] |'))
+      .toBe('Rent\n\nIt is 840 euros.\nheating\nwater\n\nItem, Cost\nHeat, 70')
+    expect(speechText('Your mail:\n```text\nDear Ann, see list[1]\n```\nDone.')).toBe('Your mail:\nDear Ann, see list[1]\nDone.')
+    expect(speechText(`Sure.\n${QUESTION}`)).toBe('Sure.\nTea or coffee?\n\nTea\nCoffee')
+    expect(speechText('👍')).toBe('👍')
+  })
+  it('reads a question with buttons as its list, once the answer is complete', () => {
+    const whole = `Sure. ${'Very well. '.repeat(3)}\n${QUESTION}`
+    for (const text of [whole, whole.replace('choice', 'json'), whole.replace(/```(choice)?/g, '')]) {
+      let at = 0
+      const said: string[] = []
+      for (let n = 1; n <= text.length; n++) {
+        const soFar = readable(text.slice(0, n), false)
+        for (let piece; (piece = nextSpeech(soFar, at, false, notes)); at = piece.to) if (piece.text) said.push(piece.text)
+      }
+      expect(said.join(' ')).toBe('Sure. Very well. Very well. Very well.')
+      for (let piece; (piece = nextSpeech(readable(text, true), at, true, notes)); at = piece.to) if (piece.text) said.push(piece.text)
+      expect(said.at(-1)).toBe('Tea or coffee? Tea, Coffee')
+    }
+    // of an answer with something else in a block nothing is lost
+    expect(readable('Look:\n```json\n{"a": 1}\n```\nDone', false)).toBe('Look:\n```json\n{"a": 1}\n```\nDone')
+  })
   it('reads a link with brackets in its address', () => {
     expect(plainSpeech('See [the bank](https://a.example/Bank_(river)) and ![a photo](data:image/png;base64,AAAA) here')).toBe('See the bank and here')
   })
@@ -62,7 +91,8 @@ describe('what is read aloud', () => {
     expect(nextSpeech('.'.repeat(1_000_000), 0, false, notes)).toBeNull()
     expect(nextSpeech('a. '.repeat(400_000), 0, false, notes)).toBeNull()
     expect(nextSpeech('.'.repeat(1_000_000) + ' Next', 0, false, notes)?.to).toBe(1_000_000)
-    for (const part of ['[', '![', '[a](']) plainSpeech(part.repeat(400_000))
+    for (const part of ['[', '![', '[a](', '[1](', '([1]', '[1, ', ' (']) plainSpeech(part.repeat(400_000))
+    for (const part of ['|', '```\n', '- a [1]\n', '| \n', ' ']) speechText(part.repeat(300_000))
     expect(Date.now() - begin).toBeLessThan(8000)
   })
   it('only mentions code and tables, and waits until they are complete', () => {

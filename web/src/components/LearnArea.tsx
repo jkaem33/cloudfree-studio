@@ -5,6 +5,7 @@ import { chatDate } from '../lib/format'
 import { useDraft } from '../lib/drafts'
 import { freeName, LEARN_CHARS, readCards, readQuestions, savedSets, setsFull, storeSets, titleOf, type Card, type LearnKind, type LearnSet, type Question } from '../lib/learn'
 import { runStep } from '../lib/step'
+import { speechText } from '../lib/talk'
 import { useUndoable } from '../lib/undoable'
 import { Markdown } from './Markdown'
 import { ModelsButton } from './ModelsButton'
@@ -147,7 +148,7 @@ export function LearnArea({ busy, blocked, canInstall, model, read, fail, perfor
                 <>
                   <div className="library-tools">
                     <span className="learn__speech"><Speech text={current.summary} /></span>
-                    <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => toSound(current.summary!)}>{t('work.learn.toSound')}</button>
+                    <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => toSound(speechText(current.summary!))}>{t('work.learn.toSound')}</button>
                   </div>
                   <div className="learn__summary md"><Markdown text={current.summary} /></div>
                 </>

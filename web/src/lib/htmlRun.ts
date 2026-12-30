@@ -32,6 +32,9 @@ export function readMessage(data: unknown): RunMessage | null {
     from: typeof message.from === 'string' ? message.from : '' }
 }
 
+/** All that WebKit says about an error in a sealed page: no text and no line. */
+export const HIDDEN_ERROR = 'Script error.'
+
 const start = String.raw`(function(){
 var told=0,toldAt=0,from=window.name
 window.name=''
@@ -75,8 +78,11 @@ window.prompt=function(t,d){tell('alert',t);return d===undefined?'':String(d)};w
 var since=0,count=0
 fix('__loop',function(){if(++count%16)return true;var now=Date.now()
 if(!since){since=now;setTimeout(function(){since=0},0)}else if(now-since>4000){tell('loop');throw new Error('This loop ran too long and was stopped.')}return true})
-addEventListener('error',function(e){if(e.message&&e.message.indexOf('ran too long')<0)tell('error',e.message)},true)
-addEventListener('unhandledrejection',function(e){tell('error',e.reason&&e.reason.message||e.reason)})
+// Studio has told about the loop already. WebKit says only "Script error." about it, still in the task the loop ran in
+var report=function(text){text=String(text===undefined?'':text)
+if(text.indexOf('ran too long')<0&&!(text==='${HIDDEN_ERROR}'&&since&&Date.now()-since>4000))tell('error',text)}
+addEventListener('error',function(e){if(e.message)report(e.message)},true)
+addEventListener('unhandledrejection',function(e){report(e.reason&&e.reason.message||e.reason)})
 // not beforeunload: that also comes when the person only thinks about leaving Studio
 addEventListener('pagehide',function(){tell('gone')})
 addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a)return;var to=a.getAttribute('href')

@@ -32,7 +32,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import creative, enterprise, film, i18n, image_tools, picture_film, platform_support
+from . import creative, enterprise, film, i18n, image_tools, picture_film, platform_support, wan_clips
 from .engine import EngineCancelled
 from .i18n import msg
 from .security import PATH_BODY_LIMITS
@@ -263,12 +263,14 @@ class Videos:
         path = self.film(row)
         base = f"{ENDPOINT}/{row['id']}"
         poster = path is not None and self.path(row, ".jpg").is_file()
+        entry = self.studio.models.cat.get(row.get("model") or "")
         return {
             "id": row["id"], "state": row["state"], "kind": row["kind"], "title": row.get("title") or "", "prompt": row.get("prompt") or "",
             "created_at": row.get("created_at"), "started_at": row.get("started_at"), "finished_at": row.get("finished_at"),
             "model": row.get("model"), "model_name": row.get("model_name"), "size": row.get("size") or "",
             "width": row.get("width") or 0, "height": row.get("height") or 0, "duration": row.get("duration") or 0,
-            "parts": row.get("parts") or 1, "seed": row.get("seed"), "strength": row.get("strength"), "seconds": row.get("seconds"),
+            "parts": row.get("parts") or 1, "seed": row.get("seed"), "seconds": row.get("seconds"),
+            "strength": None if entry and entry.backend == "sdcpp" else row.get("strength"),  # it had no effect there
             "percent": row.get("percent"), "expected": self.expected(row), "hold": row.get("hold"),
             "error": row.get("error"), "note": row.get("note"), "favorite": bool(row.get("favorite")), "deleted_at": row.get("deleted_at"),
             "url": base + "/file" if path else None, "poster": base + "/poster" if poster else None,
@@ -334,6 +336,8 @@ class Videos:
                 continue  # a row written by hand asks for its license with every clip: that is the workspace
             text_only = bool(getattr(item, "text_only", False)) or item.name == "wan-2.1-t2v-1.3b"
             found.append({"id": item.name, "name": entry.name, "text_only": text_only,
+                          # Draw Things takes the first picture as a template for all frames, not as the first of them
+                          "template": not text_only and entry.backend == "drawthings",
                           "lengths": list(TEXT_LENGTHS if text_only else LENGTHS), "item": item})
         return sorted(found, key=lambda m: m["text_only"])
 
@@ -369,20 +373,29 @@ class Videos:
             raise HTTPException(422, msg("videos.length"))
         parts, frames = (TEXT_LENGTHS if model["text_only"] else LENGTHS)[body.length]
         row = self._new("clip", first_words(body.prompt), prompt=body.prompt.strip(), model=model["id"], model_name=model["name"],
-                        size=body.size, length=body.length, parts=parts, frames=frames, strength=body.strength,
+                        size=body.size, length=body.length, parts=parts, frames=frames,
+                        strength=body.strength if model["template"] else None,
                         seed=body.seed if body.seed is not None else secrets.randbelow(2**32 - 100))
 
         def begin() -> None:
+            earlier = self.get(body.from_video) if body.from_video else None
             source = (self.upload(body.picture) if body.picture else self.gallery(body.image_id) if body.image_id
-                      else self.part(body.start_of, ".start.png") if body.start_of else self.film(self.get(body.from_video or "")))
+                      else self.part(body.start_of or "", ".start.png") if earlier is None else self.film(earlier))
             if source is None:
                 raise HTTPException(404, msg("videos.gone"))
-            image = picture_film.last_frame(source) if body.from_video else image_tools.read_photo(source, 2048)
+            image = (image_tools.read_photo(source, 2048) if earlier is None
+                     else (wan_clips if self._crossed(earlier) else picture_film).last_frame(source))
             image.save(self.path(row, ".start.png"))
         if begins:
             await asyncio.to_thread(self._readable, begin)
             row["start"] = True
         return self._add(row)
+
+    def _crossed(self, row: dict[str, Any]) -> bool:
+        """A clip of Draw Things from before `wan_clips`: its pixels are still exchanged on the disk."""
+        entry = self.studio.models.cat.get(row.get("model") or "")
+        return row["kind"] == "clip" and not row.get("pixels_right") and (
+            row.get("model") == "Wan-2.2-TI2V-5B-Q8P" or bool(entry) and entry.raw.get("workspace_profile") == "wan22-ti2v")
 
     def _readable(self, task: Any) -> Any:
         try:
@@ -396,12 +409,11 @@ class Videos:
     async def order_film(self, body: FilmIn) -> dict[str, Any]:
         if not body.images:
             raise HTTPException(422, msg("videos.few_pictures"))
-        if body.fade and body.seconds < picture_film.FADE * 2:
-            raise HTTPException(422, msg("videos.length"))
-        if picture_film.length(len(body.images), body.seconds, body.fade) > film.MAX_SECONDS:
+        duration = picture_film.length(len(body.images), body.seconds, body.fade)
+        if duration > film.MAX_SECONDS:
             raise HTTPException(422, msg("videos.too_long"))
         row = self._new("film", body.title.strip() or msg("videos.from_pictures"), size=body.size, each=body.seconds, motion=body.motion,
-                        fade=body.fade, images=[], duration=round(picture_film.length(len(body.images), body.seconds, body.fade), 1))
+                        fade=body.fade, images=[], duration=round(duration, 1))
 
         def collect() -> None:
             uploads = {}
@@ -706,7 +718,7 @@ class Videos:
         if start and not start.is_file():
             raise HTTPException(404, msg("videos.picture_gone"))
         clips: list[Path] = []
-        note = None
+        note, right = None, True
         for part in range(row["parts"]):
             body = creative.Render(
                 name=model.name, sha256=model.sha256, license=model.license, consent=True, prompt=row["prompt"],
@@ -725,11 +737,14 @@ class Videos:
             clip = work / f"{part}.mp4"
             await asyncio.to_thread(clip.write_bytes, answer.body)
             clips.append(clip)
+            right = right and wan_clips.RIGHT in answer.headers
             if cancel.is_set():
                 raise Stopped
             if part + 1 < row["parts"]:
                 start = work / f"{part}.png"
                 await asyncio.to_thread(lambda source, target: picture_film.last_frame(source).save(target), clip, start)
+        if right:
+            row["pixels_right"] = True
         if len(clips) == 1:
             return clips[0], note
         film_path = work / "film.mp4"

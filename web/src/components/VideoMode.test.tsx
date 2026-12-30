@@ -51,7 +51,7 @@ const video = (over: Partial<Video> = {}): Video => ({
   model: 'wan', model_name: 'Wan', size: '832x512', width: 832, height: 512, duration: 2, length: 2, parts: 1, seed: 7, strength: 0.65, seconds: 100, percent: null, expected: null, hold: null,
   error: null, note: null, favorite: false, deleted_at: null, url: '/api/videos/a/file', poster: '/api/videos/a/poster', type: 'video/mp4', start: false, pictures: 0, bytes: 1000, start_url: null, film: null, ...over,
 })
-const WAN = { id: 'wan', name: 'Wan', text_only: false, lengths: [1, 2, 4] }
+const WAN = { id: 'wan', name: 'Wan', text_only: false, template: false, lengths: [1, 2, 4] }
 let list: VideoList, calls: { path: string; method: string; body: unknown }[], answers: Record<string, unknown>
 
 vi.mock('./Dictation', () => ({ DictateChip: () => null }))
@@ -117,7 +117,29 @@ it('begins with a picture and takes over its shape', async () => {
   answers['POST /api/videos'] = video({ id: 'c'.repeat(16), state: 'waiting', url: null })
   await click(get('button', /Create video/))
   await until(() => sent('/api/videos').length === 1)
-  expect(sent('/api/videos')[0]).toMatchObject({ image_id: 'pic', size: '512x832', strength: 0.65 })
+  expect(sent('/api/videos')[0]).toEqual({ prompt: 'The trees move', model: 'wan', size: '512x832', length: 2, image_id: 'pic' })
+  await click(get('button', 'More settings'))
+  expect(document.getElementById('video-strength')).toBeNull()
+})
+
+it('says what a picture is good for where it is only a template', async () => {
+  list.models = [{ ...WAN, template: true }]
+  const { again } = await page()
+  const scenes = () => document.body.textContent!.includes('Several short scenes')
+  again({ start: { seq: 1, start: { image: { id: 'pic', url: '/pic.png', width: 900, height: 600 } } } })
+  await until(() => shows('The picture is the template for the whole clip: it moves only a little, and colors can change slightly.'))
+  expect(shows('The clip begins with this picture.')).toBe(false)
+  await click(get('button', 'More settings'))
+  expect((document.getElementById('video-strength') as HTMLInputElement).value).toBe('0.65')
+  expect(scenes()).toBe(false)
+  await write(field('Describe the clip'), 'The trees move')
+  answers['POST /api/videos'] = video({ id: 'c'.repeat(16), state: 'waiting', url: null })
+  await click(get('button', /Create video/))
+  await until(() => sent('/api/videos').length === 1)
+  expect(sent('/api/videos')[0]).toMatchObject({ image_id: 'pic', strength: 0.65 })
+  again({ start: { seq: 2, start: { like: video({ length: 4, start: true, start_url: '/start.png' }) } } })
+  await until(scenes)
+  expect(shows('The same beginning as “Waves”. The picture is the template for the whole clip: it moves only a little, and colors can change slightly.')).toBe(true)
 })
 
 it('says what is missing without a video model and offers the way that works', async () => {
@@ -254,6 +276,8 @@ it('guesses times and shapes', () => {
   expect(sizeFor(1000, 1000)).toBe('512x512')
   expect(filmSeconds(3, 4, true)).toBeCloseTo(10.4)
   expect(filmSeconds(3, 4, false)).toBe(12)
+  expect(filmSeconds(3, 1.5, true)).toBe(3)
+  expect(filmSeconds(1, 1.5, true)).toBe(1.5)
   expect(guessClip([video()], 'wan', '832x512', 4)).toBeCloseTo(200)
   expect(guessClip([video()], 'other', '832x512', 4)).toBeNull()
 })

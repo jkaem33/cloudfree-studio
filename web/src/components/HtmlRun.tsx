@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { RotateCw, Square } from 'lucide-react'
 import { useT } from '../i18n'
-import { MAX_MESSAGES, readMessage, RUN_PAGE, RUN_SANDBOX, runDocument, type OtherFile, type RunMessage } from '../lib/htmlRun'
+import { HIDDEN_ERROR, MAX_MESSAGES, readMessage, RUN_PAGE, RUN_SANDBOX, runDocument, type OtherFile, type RunMessage } from '../lib/htmlRun'
 import './html-run.css'
 
 /** A page that leaves its frame sooner after its start would only go on doing so. */
@@ -26,6 +26,8 @@ export function HtmlRun({ code, others, onStop, onAgain, onError }: {
   const [run, begin] = useState({ round: 0, code, others })
   const [taking, take] = useState(false)
   const [said, say] = useState<RunMessage | null>(null)
+  /** Studio stopped a loop. That stays: without it nobody knows why the page stands still. */
+  const [looped, loop] = useState(false)
   /** Why Studio took the frame away. */
   const [ended, end] = useState<'flood' | 'restless' | null>(null)
   if (taking) {
@@ -33,6 +35,7 @@ export function HtmlRun({ code, others, onStop, onAgain, onError }: {
     take(false)
     begin({ round: run.round + 1, code, others })
     say(null)
+    loop(false)
     end(null)
   }
   const frame = useRef<HTMLIFrameElement>(null)
@@ -55,12 +58,16 @@ export function HtmlRun({ code, others, onStop, onAgain, onError }: {
       if (message.preview === 'ready' && !handed) {
         handed = now
         inside.postMessage(page, '*') // it has no origin that could be named
+      } else if (message.preview === 'loop') {
+        loop(true)
+        say(null)
       } else if (message.preview !== 'ready' && message.preview !== 'gone') say(message)
       else if (now - handed < RESTLESS_MS) end('restless')
       else {
         // `location.reload()`, for many games the way to a new round: the server gives the empty page only to Studio
         refocus.current = document.activeElement === frame.current
         say({ preview: 'gone' })
+        loop(false)
         begin(old => ({ ...old, round: old.round + 1 }))
       }
     }
@@ -68,8 +75,9 @@ export function HtmlRun({ code, others, onStop, onAgain, onError }: {
     return () => window.removeEventListener('message', listen)
   }, [page, name])
   const again = () => { onAgain?.(); take(true) }
-  const state = ended ? t(`agent.run.${ended}`)
-    : said ? t(`agent.run.${said.preview as Exclude<RunMessage['preview'], 'ready'>}`, { text: said.text ?? '' }) : t('agent.run.sealed')
+  const latest = !said ? '' : said.preview === 'error' && said.text === HIDDEN_ERROR ? t('agent.run.hidden')
+    : t(`agent.run.${said.preview as Exclude<RunMessage['preview'], 'ready'>}`, { text: said.text ?? '' })
+  const state = ended ? t(`agent.run.${ended}`) : [looped && t('agent.run.loop'), latest].filter(Boolean).join(' ') || t('agent.run.sealed')
   return <div className="html-run" data-ended={ended ? '' : undefined}>
     {!ended && <iframe key={run.round} ref={frame} name={name} className="html-run__frame" title={t('agent.run.frame')} sandbox={RUN_SANDBOX} src={RUN_PAGE} referrerPolicy="no-referrer" />}
     <div className="html-run__bar">

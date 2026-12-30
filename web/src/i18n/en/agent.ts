@@ -19,6 +19,7 @@ export const agent = {
     frame: 'Running page',
     sealed: 'Runs sealed off: no internet, no access to Studio or your files. What you enter is forgotten when you close it.',
     error: 'The page reports an error: {text}',
+    hidden: 'The page reports an error. This browser hides the details.',
     alert: 'The page says: {text}',
     link: 'The page wants to open {text}. Links stay closed here.',
     loop: 'A part of the page ran without end. Studio stopped it.',

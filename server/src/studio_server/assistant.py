@@ -1924,9 +1924,9 @@ class Assistant:
                 return any(t["function"]["name"] == name for t in gen.get("tools") or [])
 
             # one round, or one more for each time the model fetches a skill
-            filtered = bool(gen.get("tools"))
+            tool_names = [t["function"]["name"] for t in gen.get("tools") or []]
             while True:
-                tool_filter = own_filter or (chat_tool.ToolCallFilter() if filtered else None)
+                tool_filter = own_filter or (chat_tool.ToolCallFilter(tool_names) if tool_names else None)
                 said = len(answer)
                 async for kind, data in self.llm.generate(messages, thinking, run.stop, **gen):
                     if kind == "thinking":

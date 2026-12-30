@@ -78,6 +78,21 @@ it('sends what was said as a message, reads the answer and listens again', async
   expect(ear.closed).toBeGreaterThan(0)
 })
 
+it('reads a question with buttons aloud, and no source marks', async () => {
+  ear.heard = ['Can I pay?']
+  const p = show()
+  await p.draw()
+  await wait()
+  const block = '```choice\n{"question": "Pay now?", "options": ["Yes", "No"]}\n```'
+  await p.draw({ message: answer(`Yes, 840 euros [W1].\n${block}`, true) })
+  await wait(120)
+  expect(ear.played).toEqual(['Yes, 840 euros.'])
+  await p.draw({ message: answer(`Yes, 840 euros [W1].\n${block}`) })
+  await wait(120)
+  expect(ear.played).toEqual(['Yes, 840 euros.', 'Pay now? Yes, No'])
+  p.end()
+})
+
 it('interrupts with the space bar or the button, and Esc or the button end it', async () => {
   ear.heard = ['Tell me something']
   ear.hold = true

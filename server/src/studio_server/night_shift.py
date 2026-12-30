@@ -9,8 +9,8 @@ Steps (one night shift at a time):
 2. **Rating**: when all images are done, Qwen3.6 in image mode (mlx-vlm) looks at every
    one on its own and gives 1-10 points with a one-sentence reason (in the UI
    language). Also only on power, after the cool-down pause and when none of your own
-   jobs wait. If Qwen cannot see images, there is no rating and nothing is picked: the
-   overview says so and you pick in the morning yourself. Whether Qwen's judgment is
+   jobs wait. If Qwen cannot see images, or its memory is not free for ten minutes, there is
+   no rating and nothing is picked: the overview says why and you pick in the morning yourself. Whether Qwen's judgment is
    reliable is not measured; the overview calls it "Qwen's assessment".
 3. **Pick**: the best images (`finals`: how many, default 3, from `MIN_FINAL_SCORE`
    points) get `auswahl: true`. Nothing is rendered again. The picks are spread over your
@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import secrets
 import shutil
@@ -43,7 +44,6 @@ from . import enterprise, i18n
 from .engine import SIZES
 from .i18n import msg
 from .jobs import ACTIVE_STATES, DONE, TERMINAL_STATES, WAITING, JobError
-from .llm import TEXT_MEMORY_BYTES, VISION_MEMORY_NEEDED_BYTES
 from .storage import filled, fitting, name_damaged, now_iso, read_json, unique_target, write_json
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -184,6 +184,18 @@ i18n.register({
     "nightshift.gate.memory_low": {
         "en": "Waiting for memory, then the rating starts. Close other apps if it takes long.",
         "de": "Wartet auf Arbeitsspeicher, dann beginnt die Bewertung. Schließ andere Apps, wenn es dauert.",
+    },
+    "nightshift.no_memory": {
+        "en": "For {minutes} minutes there was too little free memory to load the chat model (at least {needed} must be "
+              "free). So there is no rating: pick the best images yourself.",
+        "de": "{minutes} Minuten lang war zu wenig Arbeitsspeicher frei, um das Chatmodell zu laden (mindestens {needed} "
+              "müssen frei sein). Darum gibt es keine Bewertung: Such dir die besten Bilder selbst aus.",
+    },
+    "nightshift.no_memory_rest": {
+        "en": "For {minutes} minutes there was too little free memory to load the chat model (at least {needed} must be "
+              "free). So not all images have a rating (rated: {count}).",
+        "de": "{minutes} Minuten lang war zu wenig Arbeitsspeicher frei, um das Chatmodell zu laden (mindestens {needed} "
+              "müssen frei sein). Darum sind nicht alle Bilder bewertet (bewertet: {count}).",
     },
     "nightshift.image_gone": {
         "en": "The image is no longer in the gallery.",
@@ -359,6 +371,8 @@ class Nachtschicht:
         # Night shift -> running rating (Qwen run), to stop it when cancelling
         self.rating: dict[str, Any] = {}
         self._cancelled: set[str] = set()
+        # Since when only the memory is missing for the rating (betrieb.clock), None: it is not
+        self._no_memory_since: float | None = None
         studio.jobs.watchers.append(self.on_job)
 
     # ---- Create -------------------------------------------------------------------
@@ -534,10 +548,14 @@ class Nachtschicht:
                 continue
             entry.update(state=job["state"], image_id=job.get("image_id"), error=job.get("error"), sheet=job.get("sheet"))
 
-    def _finish(self, ns: dict[str, Any], hinweis: str | None) -> None:
-        ns.update(phase=FINISHED, finished_at=now_iso(), hinweis=hinweis)
+    def _save(self, ns: dict[str, Any]) -> None:
+        """Save and tell the interface."""
         self.store.save(ns)
         self.studio.bus.publish("nachtschicht", self.summary(ns))
+
+    def _finish(self, ns: dict[str, Any], hinweis: str | None) -> None:
+        ns.update(phase=FINISHED, finished_at=now_iso(), hinweis=hinweis)
+        self._save(ns)
 
     async def advance(self, ns: dict[str, Any]) -> None:
         self._sync(ns)
@@ -561,8 +579,8 @@ class Nachtschicht:
                 self._finish(ns, msg("nightshift.no_vision"))
                 return
             ns["phase"] = RATING
-            self.store.save(ns)
-            self.studio.bus.publish("nachtschicht", self.summary(ns))
+            self._no_memory_since = None
+            self._save(ns)
         if ns["phase"] == RATING:
             if not await self._rate(ns):
                 return
@@ -580,6 +598,18 @@ class Nachtschicht:
     def _rate_gate(self) -> str | None:
         """Why Qwen may not rate yet (policy, pause, power, cool-down, your jobs, engine check, memory)."""
         studio = self.studio
+        gate = self._other_gate()
+        low = None if gate else self._memory_gate()
+        if low and studio.workbench.holder is not None and not studio.llm.loaded:
+            gate, low = msg("nightshift.gate.own_jobs"), None  # a clip or a song has the memory and gives it back
+        if low is None:
+            self._no_memory_since = None
+        elif self._no_memory_since is None:
+            self._no_memory_since = studio.betrieb.clock()
+        return gate or low
+
+    def _other_gate(self) -> str | None:
+        studio = self.studio
         if not enterprise.tool_allowed("image"):
             return msg(enterprise.denied())
         if studio.jobs.user_paused:  # also after a restore (backup._adapt)
@@ -590,7 +620,7 @@ class Nachtschicht:
         waiting_own = any(not j.get("spaeter") for j in studio.jobs.waiting())
         gate = studio.betrieb.later_gate("netzteil", others_waiting=waiting_own)
         if gate is None:
-            return self._memory_gate()
+            return None
         kind, _text = gate
         if kind == "abkuehlen":
             return msg("nightshift.gate.cooldown")
@@ -599,13 +629,12 @@ class Nachtschicht:
         return msg("nightshift.gate.power")
 
     def _memory_gate(self) -> str | None:
-        """Load Qwen in image mode unattended (~23 GB) only if enough is free.
+        """Load the chat model unattended only if enough is free for it, by the same measure as while somebody types.
 
-        Measured afresh; if Qwen is already in image mode, nothing more is needed. A
-        loaded text Qwen is unloaded first, so its memory counts too."""
-        betrieb = self.studio.betrieb
-        llm = self.studio.llm
-        if llm.loaded and llm.mode == "vision":
+        Measured afresh; the image engine ended with the last picture, so its memory is free. What goes before
+        the chat model loads counts too: its own text mode and the small models (Studio._free_before_qwen)."""
+        studio, betrieb, llm = self.studio, self.studio.betrieb, self.studio.llm
+        if not llm.guest_id and llm.fits(vision=True):
             return None
         if betrieb.memory_reader is None:
             return None
@@ -618,34 +647,47 @@ class Nachtschicht:
         free = betrieb.memory.get("available")
         if free is None:
             return None
-        if llm.loaded:
-            free += TEXT_MEMORY_BYTES
-        if free < VISION_MEMORY_NEEDED_BYTES:
-            return msg("nightshift.gate.memory_low")
-        return None
+        size, need = studio.chat_memory()
+        if llm.loaded and not llm.guest_id:
+            free += size
+        small = (studio.helper, studio.diktat, studio.seher, studio.einbettung)
+        free += sum(studio._memory_need(service) for service in small if service.loaded)
+        return msg("nightshift.gate.memory_low") if free < need else None
+
+    def _no_memory(self, ns: dict[str, Any]) -> str | None:
+        """What the overview says once the memory was missing for too long, so that a night shift always ends."""
+        since, betrieb = self._no_memory_since, self.studio.betrieb
+        if since is None or betrieb.clock() - since < betrieb.memory_wait_max:
+            return None
+        rated = sum(isinstance(d.get("punkte"), int) for d in ns["entwuerfe"])
+        return msg("nightshift.no_memory_rest" if rated else "nightshift.no_memory", count=str(rated),
+                   minutes=str(round(betrieb.memory_wait_max / 60)),
+                   needed=f"{math.ceil(self.studio.chat_memory()[1] / 1024**3)} GB")
 
     async def _rate(self, ns: dict[str, Any]) -> bool:
         """Rate all finished drafts that have no rating yet. True when done."""
         ns_id = ns["id"]
-        todo = [d for d in ns["entwuerfe"] if d.get("image_id") and d.get("punkte") is None and not d.get("bewertung_fehler")]
-        for d in todo:
+        todo = [i for i, d in enumerate(ns["entwuerfe"])
+                if d.get("image_id") and d.get("punkte") is None and not d.get("bewertung_fehler")]
+        for i in todo:
             if ns_id in self._cancelled:
                 return False
             gate = self._rate_gate()
-            if gate:
-                if ns.get("hinweis") != gate:
-                    ns["hinweis"] = gate
-                    self.store.save(ns)
-                    self.studio.bus.publish("nachtschicht", self.summary(ns))
+            if gate and (reason := self._no_memory(ns)):
+                self._pick(ns, reason)
                 return False
+            if ns.get("hinweis") != gate:
+                ns["hinweis"] = gate
+                self._save(ns)
+            if gate:
+                return False
+            d = ns["entwuerfe"][i]  # `ns` was read again after the picture before
             image = self.studio.images.get(d["image_id"])
             path = self.studio.images.media_path(image["file"]) if image and image.get("file") else None
             if path is None or not path.is_file():
                 d.update(bewertung_fehler=msg("nightshift.image_gone"))
-                self.store.save(ns)
+                self._save(ns)
                 continue
-            if ns.get("hinweis"):
-                ns["hinweis"] = None
             index = d["prompt_index"]
             prompt = ns["prompts"][index]["prompt"] if 0 <= index < len(ns["prompts"]) else ""
             answer = await self._ask(ns_id, rate_messages(prompt, str(path)))
@@ -656,7 +698,7 @@ class Nachtschicht:
                 return False
             ns.clear()
             ns.update(fresh)
-            entry = next(x for x in ns["entwuerfe"] if x["job_id"] == d["job_id"])
+            entry = ns["entwuerfe"][i]
             if answer is None:
                 entry.update(bewertung_fehler=msg("nightshift.rate_failed"))
             else:
@@ -665,8 +707,7 @@ class Nachtschicht:
                     entry.update(bewertung_fehler=msg("nightshift.no_score"), grund=grund or None)
                 else:
                     entry.update(punkte=score, grund=grund or None)
-            self.store.save(ns)
-            self.studio.bus.publish("nachtschicht", self.summary(ns))
+            self._save(ns)
         ns["rated_at"] = now_iso()
         return True
 
@@ -692,17 +733,17 @@ class Nachtschicht:
             self.rating.pop(ns_id, None)
         return result.get("answer")
 
-    def _pick(self, ns: dict[str, Any]) -> None:
-        """Mark the best images. They are finished already: nothing is rendered again."""
+    def _pick(self, ns: dict[str, Any], reason: str | None = None) -> None:
+        """Mark the best images. They are finished already: nothing is rendered again. `reason`: why ratings are missing."""
         rated = [d for d in ns["entwuerfe"] if isinstance(d.get("punkte"), int)]
         if not rated:
             ns["bewertung"] = {"modus": "fehler"}
-            self._finish(ns, msg("nightshift.rating_failed"))
+            self._finish(ns, reason or msg("nightshift.rating_failed"))
             return
         chosen = pick_finals(ns["entwuerfe"], int(ns.get("finals") or 0))
         for d in chosen:
             d["auswahl"] = True
-        self._finish(ns, None if chosen else msg("nightshift.no_good_draft", min=str(MIN_FINAL_SCORE)))
+        self._finish(ns, reason or (None if chosen else msg("nightshift.no_good_draft", min=str(MIN_FINAL_SCORE))))
 
     # ---- Control ----------------------------------------------------------------------
     def cancel(self, ns_id: str) -> dict[str, Any]:

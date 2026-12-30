@@ -53,6 +53,7 @@ def test_local_renderer(client, monkeypatch, kind):
     async def render(argv, folder, output, progress, callback, cancel):
         assert not engine.offline_violation(argv)
         assert studio.workbench.holder.kind == "bild"
+        assert studio.status()["workbench_clip"] is (kind == "video")
         if kind == "video":
             assert argv[argv.index("--cfg") + 1] == "5"
             assert json.loads(argv[argv.index("--config-json") + 1])["sampler"] == engine.SAMPLER_DDIM_TRAILING
@@ -93,7 +94,7 @@ def test_local_renderer(client, monkeypatch, kind):
     result = client.post(path, json=payload)
     assert result.status_code == 200, result.text
     assert result.headers["content-type"] == ("video/mp4" if kind == "video" else "image/png")
-    assert studio.workbench.holder is None
+    assert studio.workbench.holder is None and studio.status()["workbench_clip"] is False
     if kind == "video":
         assert (folder / "encoder.ckpt").read_bytes() == b"fixture"
         assert client.post(path, json={**payload, "strength": 1}).status_code == 422

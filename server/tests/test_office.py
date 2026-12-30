@@ -446,6 +446,15 @@ def test_an_answer_without_a_table_stands_in_column_a():
     assert [len(row[0]) for row in rows[7:]] == [16_000, 4_000] and "mergeCell" not in xml and xml.count("<col ") == 1
 
 
+@pytest.mark.parametrize("fmt, part, font", [("docx", "word/styles.xml", rb'w:(?:ascii|hAnsi|cs)="([^"]*)"'),
+                                             ("xlsx", "xl/styles.xml", rb'<name val="([^"]*)"')])
+def test_the_letters_are_there_without_microsoft_office(fmt, part, font):
+    from studio_server import office_export
+
+    with zipfile.ZipFile(io.BytesIO(office_export.answer("Text", "T", fmt)[1])) as z:
+        assert set(re.findall(font, z.read(part))) - {b"Courier New"} == {b"Arial"}
+
+
 def test_only_plain_digits_become_a_number_in_excel():
     from studio_server.office_export import _cell
 

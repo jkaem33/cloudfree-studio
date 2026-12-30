@@ -70,15 +70,18 @@ def test_silence_and_invented_closing_lines_are_left_out(client, monkeypatch):
     samples = np.concatenate([words_and_gaps(20)[0], np.zeros(60*RATE, np.float32)])
     recognizer = Recognizer(["Hallo", "Vielen Dank fürs Zuschauen.", "Untertitel im Auftrag des ZDF"])
     parts = audio_worker.transcribe(fake_sherpa(recognizer), "abc", samples)["parts"]
-    assert parts == ["Hallo"] and len(recognizer.lengths) == 1
+    assert parts == [{"text": "Hallo", "start": 0, "end": parts[0]["end"]}] and len(recognizer.lengths) == 1
 
     approve(client, monkeypatch)
 
     async def execute(*_):
-        return json.dumps({"text": "x", "parts": ["Hallo", "Vielen Dank fürs Zuschauen.", "Welt"]}).encode()
+        return json.dumps({"text": "x", "parts": [{"text": text, "start": i/2, "end": (i+1)/2} for i, text in enumerate(texts)]}).encode()
     monkeypatch.setattr(audio_tools, "execute", execute)
-    answer = client.post(audio_tools.PREFIX+"transcribe", content=wav_bytes(words_and_gaps(2)[0]))
-    assert answer.json() == {"text": "Hallo Welt"}
+    voice, still = wav_bytes(words_and_gaps(2)[0]), wav_bytes(np.random.default_rng(1).normal(0, .02, 2*RATE))
+    for texts, sound, written in (
+            (["Hallo", "Vielen Dank fürs Zuschauen.", "Welt"], voice, "Hallo Welt"), ([], voice, ""),
+            (["Vielen Dank."], voice, "Vielen Dank."), (["Vielen Dank."], still, "")):
+        assert client.post(audio_tools.PREFIX+"transcribe", content=sound).json() == {"text": written}
 
 
 def wav_bytes(samples):

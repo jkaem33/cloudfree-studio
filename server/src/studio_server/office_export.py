@@ -31,6 +31,9 @@ XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 BASE = "http://schemas.openxmlformats.org/"
 REL = BASE + "officeDocument/2006/relationships"
 MIME = "application/vnd.openxmlformats-officedocument."
+# Windows and macOS have it, LibreOffice brings one of the same widths. Calibri comes only with Microsoft Office:
+# without it a Mac shows Times.
+FONT = "Arial"
 # Excel allows 32,767 UTF-16 units per cell; an emoji takes two
 CELL_CHARS = 16_000
 LIST_DEPTH = 9
@@ -238,7 +241,7 @@ def _word_styles() -> str:
                       for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
     return (
         XML + f'<w:styles xmlns:w="{BASE}wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>'
-        '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault>'
+        f'<w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="22"/></w:rPr></w:rPrDefault>'
         '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
         + _style("Title", "Title", '<w:spacing w:after="160"/>', '<w:b/><w:sz w:val="40"/>')
@@ -338,7 +341,7 @@ def _sheet_styles() -> str:
 
     return (XML + f'<styleSheet xmlns="{BASE}spreadsheetml/2006/main">'
             '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.0"/></numFmts>'
-            '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+            f'<fonts count="2"><font><sz val="11"/><name val="{FONT}"/></font><font><b/><sz val="11"/><name val="{FONT}"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
             '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'

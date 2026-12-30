@@ -40,12 +40,13 @@ function derive(
   const family = name.split(' ')[0]
   if (status.workbench === 'bild') {
     const chatWaits = stream?.phase === 'waiting' || stream?.phase === 'sending'
+    const clip = status.workbench_clip
     return {
       holder: 'image',
       // amber only when something actually waits; an image job alone is ordinary work
       tone: chatWaits ? 'wait' : 'busy',
-      label: chatWaits ? t('chat.pill.imageChatWaits') : t('chat.pill.imageQwenPaused'),
-      short: chatWaits ? t('chat.pill.chatWaitsShort') : t('chat.pill.imageShort'),
+      label: chatWaits ? t(clip ? 'chat.pill.clipChatWaits' : 'chat.pill.imageChatWaits') : t(clip ? 'chat.pill.clipWorks' : 'chat.pill.imageQwenPaused'),
+      short: chatWaits ? t('chat.pill.chatWaitsShort') : t(clip ? 'chat.pill.clipShort' : 'chat.pill.imageShort'),
     }
   }
   // one grammar in both modes: the bar and the label name whatever holds the memory.
@@ -432,7 +433,7 @@ function MemoryPanel({
     },
     {
       key: 'bild',
-      label: t('chat.memory.imageModel'),
+      label: t(status?.workbench_clip ? 'chat.memory.clipModel' : 'chat.memory.imageModel'),
       bytes: engineBytes,
       tone: 'image',
       state:

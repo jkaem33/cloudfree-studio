@@ -11,8 +11,8 @@ event loop for large images). Measured and explained in the lab notes
   aspect ratio than the output, otherwise it becomes the canvas.
   `reference_crop` crops square, 3:4 for a square output.
 - **Retouch**: transparency (alpha 0) in the input image acts like a fill mask at
-  strength 1.0. Afterwards `blend_back` mixes the original back outside the mask
-  (dilated by 8 px, blurred by 8 px): bit-identical outside.
+  strength 1.0. Afterwards `blend_back` mixes the original back outside the mask:
+  bit-identical from a few pixels outside, with the soft edge inside the mask.
 - **PNG text**: prompt, seed, model and steps as iTXt chunks. Adding and removing
   works on the PNG chunks without re-encoding the image.
 """
@@ -75,9 +75,17 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 METADATA_CHUNKS = {b"tEXt", b"iTXt", b"zTXt", b"eXIf", b"tIME"}
 MAX_TEXT_BYTES = 1024 * 1024  # unpacked text of one chunk; the longest prompt is far below
 
-# Retouch: the mask is dilated and blurred by this much (lab f)
-MASK_DILATE_PX = 8
-MASK_BLUR_PX = 8
+# Retouch: the engine redraws whole blocks (up to 16 px beyond the mask), so the edge has to fade out inside it.
+# Blurred twice by this radius and cut below MASK_CUT it reaches 2 px outside a straight edge and 6 px inside.
+MASK_SOFT_PX = 3
+MASK_CUT = 0.21
+# New borders (outpainting): there is nothing of the original to fade to under the mask, so it fades outside
+BORDER_DILATE_PX = 8
+BORDER_BLUR_PX = 8
+# Around the mask both pictures show the same thing: how far to look for a different brightness or colour, and up to
+# which difference (levels of 255) it is still the same thing
+RING_PX = 24
+SAME_LEVELS = 60
 
 # Photos as templates: largest side after reading, largest pixel count before decoding
 PHOTO_MAX_SIDE = 4096
@@ -507,9 +515,8 @@ def masked_canvas(src: Path, mask_png: Path, dest: Path) -> None:
     _save_png(rgba, dest)
 
 
-def blend_back(original: Path, result: Path, mask_png: Path, dest: Path,
-               dilate: int = MASK_DILATE_PX, blur: int = MASK_BLUR_PX, *, empty_outside: bool = False) -> None:
-    """Mix the original back outside the mask: the result only inside the (soft) mask.
+def blend_back(original: Path, result: Path, mask_png: Path, dest: Path, *, empty_outside: bool = False) -> None:
+    """Mix the original back outside the mask: the result only inside, brought to the brightness of its surroundings.
 
     `empty_outside` (outpainting): the original has nothing under the mask but black. The soft edge
     would mix that black into the new border, so the result fills it first.
@@ -523,15 +530,53 @@ def blend_back(original: Path, result: Path, mask_png: Path, dest: Path,
     if new.size != orig.size:
         raise BildwerkError(msg("bildwerk.size_changed"))
     mask = _load_mask(mask_png, orig.size)
+    new = _match_surroundings(orig, new, mask)
     if empty_outside:
         orig.paste(new, mask=mask)
-    if dilate > 0:
-        mask = mask.filter(ImageFilter.MaxFilter(2 * dilate + 1))
-    if blur > 0:
-        mask = mask.filter(ImageFilter.GaussianBlur(blur))
-    out = Image.composite(new, orig, mask)
+        soft = mask.filter(ImageFilter.MaxFilter(2 * BORDER_DILATE_PX + 1)).filter(ImageFilter.GaussianBlur(BORDER_BLUR_PX))
+    else:
+        soft = _soft_edge(mask)
+    out = Image.composite(new, orig, soft)
     out.info = {}
     _save_png(out, dest)
+
+
+def _soft_edge(mask):
+    """The mask with an edge that fades out inside it. Bounded: 2 * MASK_SOFT_PX outside there is nothing left."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    blurred = mask.filter(ImageFilter.BoxBlur(MASK_SOFT_PX)).filter(ImageFilter.BoxBlur(MASK_SOFT_PX))
+    # The middle of a thin stroke is not full after that, so it counts against the fullest spot nearby
+    full = _widen(blurred, 4 * MASK_SOFT_PX)
+    share = np.asarray(blurred, np.float32) / np.maximum(np.asarray(full, np.float32), 1)
+    return Image.fromarray(np.rint(np.clip((share - MASK_CUT) / (1 - MASK_CUT), 0, 1) * 255).astype(np.uint8))
+
+
+def _widen(mask, pixels: int):
+    """In three steps, which is much faster than one large square."""
+    from PIL import ImageFilter
+
+    for _ in range(3):
+        mask = mask.filter(ImageFilter.MaxFilter(2 * (pixels // 3) + 1))
+    return mask
+
+
+def _match_surroundings(orig, new, mask):
+    """`new` with the brightness and colour of `orig`, measured where both show the same thing: around the mask."""
+    import numpy as np
+    from PIL import Image
+
+    ring = (np.asarray(_widen(mask, RING_PX)) > 0) & (np.asarray(mask) == 0)
+    pixels = np.asarray(new, np.int16)
+    differences = np.asarray(orig, np.int16)[ring] - pixels[ring]
+    same = np.abs(differences).max(axis=1, initial=0) <= SAME_LEVELS
+    if not len(same) or same.mean() < 0.5:
+        return new  # the engine drew something else there too: nothing to measure
+    shift = np.rint(np.median(differences[same], axis=0)).astype(np.int16)
+    if not shift.any():
+        return new
+    return Image.fromarray(np.clip(pixels + shift, 0, 255).astype(np.uint8))
 
 
 def _load_mask(path: Path, size: tuple[int, int]):

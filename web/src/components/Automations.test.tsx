@@ -79,6 +79,18 @@ it('says why a due entry waits, what is missing and how a run ended', async () =
   expect(runs[2]).toContain('No branch')
 })
 
+it('says that an entry behind a long row of pictures is next, and what a new file waits for', async () => {
+  const watch = { folder: '/h/In', types: ['pdf'] }
+  reply = () => Response.json([{ ...row, running: true, waiting: 'next' }, { ...row, id: 'y', running: true, waiting: null },
+    { ...row, id: 'z', minutes: null, next: 0, watch, waiting: 'busy' }, { ...row, id: 'b', minutes: null, next: 0, watch, waiting: 'battery' }])
+  await open()
+  const [next, running, busy, battery] = Array.from(host.querySelectorAll('article')).map(e => e.textContent)
+  expect(next).toContain('Next in line')
+  expect(running).toContain('Running')
+  expect(busy).toContain('Due and waiting: Studio is working on something else. After 15 minutes')
+  expect(battery).toContain('does not look right now because the computer runs on battery')
+})
+
 const inside = (text: string) => Array.from(host.querySelectorAll<HTMLElement>('button, label')).find(e => e.textContent!.includes(text))!
 const pick = (select: Element, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value)

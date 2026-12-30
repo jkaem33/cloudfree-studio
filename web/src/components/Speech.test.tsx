@@ -101,3 +101,32 @@ it('stops reading when the window around it closes, although the text stays', ()
     vi.unstubAllGlobals()
   }
 })
+
+it('reads the same cleaned text by itself and with the button', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const synth = Object.assign(new EventTarget(), {
+    getVoices: () => [{ lang: getLang(), localService: true }], speak: vi.fn(), cancel: vi.fn(),
+  })
+  vi.stubGlobal('speechSynthesis', synth)
+  vi.stubGlobal('SpeechSynthesisUtterance', class {
+    text: string
+    constructor(text: string) { this.text = text }
+  })
+  const content = 'It is **840 euros** [W1] ([W2]).\n```choice\n{"question": "Pay now?", "options": ["Yes", "No"]}\n```'
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const render = (pending: boolean) => act(() => root.render(<>
+    <AutoRead on live={pending} message={{ role: 'assistant', key: 'id', content, pending }} />
+    <Speech text={content} />
+  </>))
+  try {
+    render(true)
+    render(false)
+    act(() => container.querySelector('button')!.click())
+    const aloud = 'It is 840 euros.\nPay now?\n\nYes\nNo'
+    expect(synth.speak.mock.calls.map(([speech]) => speech.text)).toEqual([aloud, aloud])
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

@@ -19,7 +19,7 @@ import uvicorn
 from fastapi import HTTPException
 from PIL import Image, ImageCms, ImageDraw
 
-from studio_server import creative, engine, film, films, guided, image_tools, lipsync, platform_support, temporal, workers
+from studio_server import creative, engine, film, films, guided, image_tools, lipsync, platform_support, temporal, wan_clips, workers
 
 pytestmark = pytest.mark.usefixtures("on_mac")  # MLX and Draw Things; the PC path has its own tests
 
@@ -593,7 +593,7 @@ def test_wan_segments_check_the_result_and_drop_the_bars(tmp_path, monkeypatch):
 
     async def render():
         return await temporal.transform(source, tmp_path/"out.mp4", body, tmp_path, entry, backend, guided.nothing,
-                                        asyncio.Event(), paint, None, True)
+                                        asyncio.Event(), paint, None, wan_clips.Order(tmp_path, tmp_path/"cli"))
     assert asyncio.run(render()) == 6
     assert decode(tmp_path/"out.mp4")[0][0].size == (512, 288)
     tones.append(0)
@@ -839,7 +839,7 @@ def test_a_cut_inside_a_segment_shows_only_the_new_shot(tmp_path, monkeypatch, v
     monkeypatch.setattr(temporal, "read_output", read)
     entry = SimpleNamespace(files=[SimpleNamespace(path="m")])
     count = asyncio.run(temporal.transform(source, tmp_path/"out.mp4", body, tmp_path, entry, SimpleNamespace(binary="cli"),
-                                           guided.nothing, asyncio.Event(), paint, None, False))
+                                           guided.nothing, asyncio.Event(), paint, None))
     assert count == 20 and [len(frames) for frames, _ in shown] == [10, 10]  # no window holds both shots
     frames = decode(tmp_path/"out.mp4")[0]
     assert all(frame.getpixel((250, 150))[0] < 90 for frame in frames[:10])
@@ -1012,6 +1012,7 @@ def test_a_job_is_visible_before_its_first_frame(client, monkeypatch, tmp_path):
 
     async def watched(*args):
         seen.append(dict(studio.media_job))
+        assert studio.status()["workbench_clip"] is True
         return await run(*args)
     monkeypatch.setattr(guided, "run", watched)
     source = write_clip(tmp_path/"clip.mp4", [scene((192, 128))]*3)

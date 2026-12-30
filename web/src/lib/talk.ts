@@ -4,6 +4,7 @@
  * Whisper, the voice, the chat) come from outside, so this file holds only the order of things and
  * the measuring, and can be tested without any of them. Everything runs on this computer.
  */
+import { plainChoices, settleChoice } from './choice'
 
 /** Nobody spoke for this long: the microphone closes. */
 export const SILENCE_MS = 30_000
@@ -85,12 +86,17 @@ function sentenceEnd(text: string, final: boolean): number {
   return final && text ? text.length : -1
 }
 
+/** Where a statement comes from: "[W1]", "[1]", "[W1, W3]", "[^2]", also with a link behind it. */
+const SOURCE = String.raw`\[[W^]?\d{1,3}(?:\s*[,;]\s*[W^]?\d{1,3})*\](?:\([^()\s]*\))?`
+/** With the space before it and the round brackets around it, which would stay empty. */
+const SOURCES = new RegExp(String.raw` ?(?:\((?:${SOURCE}[\s,;]*)+\)|${SOURCE})`, 'g')
+
 /** Text without the marks of markdown; what makes no sense aloud goes. */
 export function plainSpeech(text: string): string {
   return text
     .replace(/!\[[^[\]]*\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ')
+    .replace(SOURCES, '')
     .replace(/\[([^[\]]+)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
-    .replace(/\[W?\d+(?:\s*,\s*W?\d+)*\]/g, '')
     .replace(/<?https?:\/\/[^\s>]+>?/g, (url) => url.replace(/^<?https?:\/\/(?:www\.)?|[/?#].*$|>$/g, ''))
     .replace(/`([^`]*)`/g, '$1')
     .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
@@ -101,6 +107,37 @@ export function plainSpeech(text: string): string {
     .replace(/\p{Extended_Pictographic}[\u{fe0f}\u{200d}\p{Extended_Pictographic}]*/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/**
+ * A finished answer as the voice reads it, for the button, for new answers and for the workspace: no source marks, no
+ * markdown, a question with buttons as its list. Every line stays one, the voice pauses there. The words of code and
+ * tables are read; a conversation only mentions them (`nextSpeech`).
+ */
+export function speechText(answer: string): string {
+  let code = false
+  const lines = plainChoices(answer).split('\n').flatMap((line) => {
+    if (/^\s*(?:`{3}|~{3})/.test(line)) {
+      code = !code
+      return []
+    }
+    if (code || !line.trim()) return line
+    const said = plainSpeech(/^\s*\|/.test(line) ? line.split('|').map((cell) => cell.trim()).filter(Boolean).join(', ') : line)
+    return /[\p{L}\p{N}]/u.test(said) ? said : []
+  })
+  // an answer of nothing but signs: the voice has names for some of them
+  return lines.join('\n').trim() || answer
+}
+
+/**
+ * What a conversation may read of an answer already. A question with buttons is read as its list too, but once the
+ * answer is complete: until then its form can still change, and what was read has to stay where it is.
+ */
+export function readable(answer: string, done: boolean): string {
+  if (done) return plainChoices(answer)
+  const soFar = settleChoice(answer, true)
+  const question = soFar.search(/^[ \t]*(?:`{3,}|~{3,})[ \t]*choice[ \t]*$/im)
+  return question < 0 ? soFar : soFar.slice(0, question)
 }
 
 /**
@@ -134,7 +171,8 @@ export function nextSpeech(content: string, from: number, final: boolean, notes:
     const next = plainSpeech(rest.slice(0, end))
     if (said && said.length + next.length > most) break
     at += end
-    if (/[\p{L}\p{N}]/u.test(next)) said = said ? `${said} ${next}` : next
+    // the entries of a list: without a mark between them they sound like one sentence
+    if (/[\p{L}\p{N}]/u.test(next)) said = said ? `${said}${/[\p{L}\p{N}]$/u.test(said) ? ',' : ''} ${next}` : next
     if (said && from === 0) break
   }
   return said ? { text: said, to: at } : at > from ? { text: '', to: at } : null

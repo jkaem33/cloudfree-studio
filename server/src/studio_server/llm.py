@@ -106,14 +106,11 @@ TOOL_CALL = "<tool_call>"
 # Upper limit for the context of one chat. Qwen3.6 could do more, but the memory for
 # the history grows with it (roughly 2.6 GB at 128k next to a ~20 GB model).
 CONTEXT_LIMIT = 65536
-# This much memory must be free before Studio loads Qwen3.6 in image mode unattended
-# (night shift rating): footprint 23.0 GB (lab, mlx-vlm) plus some headroom.
-VISION_MEMORY_NEEDED_BYTES = 24 * 1024**3
 # A borrowed model waits this long for the next step that uses it, then its memory is free again
 GUEST_SECONDS = 20
 # A model loaded while somebody was typing goes after this time if no question came
 PRELOAD_SECONDS = 180
-# A text Qwen (mlx-lm) takes roughly this much; it is unloaded before image mode.
+# What a chat model is taken to need if the catalog does not know it (Studio.chat_memory): roughly a text Qwen
 TEXT_MEMORY_BYTES = 20 * 1024**3
 # From this share on, Studio suggests "Summarize and continue in a new chat"
 CONTEXT_WARN = 0.75

@@ -38,7 +38,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 - **Make a presentation:** ask for one ("Make a presentation about our move, six slides"), then **Open as document** › **PowerPoint**. Each heading of the answer becomes a slide with its points, tables and charts; what you should say stands in the speaker notes. Text that does not fit goes on on the next slide. The slides are plain on purpose: choose a design in PowerPoint, Keynote or LibreOffice afterwards. Studio shows their text, not how they look.
 - **Bring chats from other apps:** ⋯ next to the chat search › **Bring in chats**, or Settings › **Chats from other apps**. Ask ChatGPT or Claude for a copy of your data first (in their settings: *Export data*) and choose the .zip you get; chats saved as JSON or Markdown work too. Studio lists every chat with its date, you choose, and only then they are saved. They keep their title and date, the search finds them, and you can write on. Pictures and files stay in the other app, only their names come along. The same file a second time doubles nothing; it only adds new messages to chats you have not continued here. If a later file lacks messages Studio already has, the earlier state goes to **Deleted chats**.
 - **Temporary chat:** **Temporary** at the top of a new chat (on a phone in the ⋯ menu) starts one that is never written to the disk; only pictures and documents you attach are there meanwhile. All of it is gone when you delete the chat or quit Studio; **Keep this chat** saves it after all. It does not look into earlier chats by itself.
-- **Edit an answer as a document:** ⋯ under an answer › **Edit as a document** opens it as text. Mark a passage and say what should change, and the chat model rewrites only that passage. You see the difference first and decide. The version before stays under the question.
+- **Edit an answer as a document:** ⋯ under an answer › **Edit as a document** opens it as text. Mark a passage and say what should change, and the chat model rewrites only that passage. You see the difference first and decide. If numbers turn up that are not in your text, Studio names them. The version before stays under the question.
 - **Charts and diagrams:** ask for a chart, or let the model decide. Studio draws bars, lines, areas and pies from the numbers of the answer, and flowcharts and sequences from Mermaid code. **Table** and **Code** show what is behind it. Check the numbers: they come from the model. Exports contain the table instead of the picture; other Mermaid diagrams stay code.
 - **Saved texts:** **+** › **Templates and skills** › **Saved texts** keeps a message you use often, and you insert it with a click later.
 - **Search in a chat:** ⌘F, or ⋯ › **Search in this chat**. Enter goes to the next hit, ⇧Enter back, Esc closes. Hits in closed parts such as the thinking are counted apart; **Open them** shows them.
@@ -88,7 +88,7 @@ Open them with ⋯ › **Personas, notes and skills** or in Settings.
 
 ### Dictation and reading aloud
 
-The microphone next to the **+** records up to 10 minutes and shows the time (⌘⇧E). Click it again to insert the text, or press Esc to discard it. Studio writes a long recording down in parts, some of them while you still speak. If one part fails, the text before it is in the field and the rest stays for **Try again**. While you record, the paper plane next to the time turns on **Send right after dictating**: the message goes out as soon as it is written, if it has at least three words. The same switch is in Settings › **Small helpers**. A recording also stops when you go to another page or open a window over it. What you said is still written, into the text where you started. The recording is not stored. This needs a Whisper model from the Models page: on a PC, Whisper Small, or Whisper Turbo for a strong processor. Dictation on a PC is not yet tested on real hardware. The speaker symbol reads new answers aloud with a voice of your system.
+The microphone next to the **+** records up to 10 minutes and shows the time (⌘⇧E). Click it again to insert the text, or press Esc to discard it. Studio writes a long recording down in parts, some of them while you still speak. If one part fails, the text before it is in the field and the rest stays for **Try again**. While you record, the paper plane next to the time turns on **Send right after dictating**: the message goes out as soon as it is written, if it has at least three words. The same switch is in Settings › **Small helpers**. A recording also stops when you go to another page or open a window over it. What you said is still written, into the text where you started. The recording is not stored. Whisper sometimes writes "Thank you." when it hears only noise; Studio leaves that out if there is no voice in the recording. This needs a Whisper model from the Models page: on a PC, Whisper Small, or Whisper Turbo for a strong processor. Dictation on a PC is not yet tested on real hardware. The speaker symbol reads new answers aloud with a voice of your system, without source marks such as [W1].
 
 ### Talk with the chat model
 
@@ -192,7 +192,7 @@ A project keeps chats, images and an image style together. Choose or create one 
 
 ## Night shift
 
-Your computer makes many images while you sleep, and in the morning you choose the best ones. Choose **Plan a night shift** in image mode, write down up to 8 ideas with up to 12 images each, at most 48 in all, then **Plan for tonight** or **Start now**. The images run on power, after your own jobs. If your chat model understands images, it can also rate each one from 1 to 10 and pick out up to three. The points are the model's opinion, not a measurement.
+Your computer makes many images while you sleep, and in the morning you choose the best ones. Choose **Plan a night shift** in image mode, write down up to 8 ideas with up to 12 images each, at most 48 in all, then **Plan for tonight** or **Start now**. The images run on power, after your own jobs. If your chat model understands images, it can also rate each one from 1 to 10 and pick out up to three. The points are the model's opinion, not a measurement. If too little memory is free for the chat model for ten minutes, the night shift ends without the rating and says so; the images are there, and you choose yourself.
 
 Keep the computer on power. A MacBook with a closed lid goes to sleep.
 
@@ -200,12 +200,13 @@ Keep the computer on power. A MacBook with a closed lid goes to sleep.
 
 Switch to **Video** at the top of the sidebar (⌘3). Everything you make here is ordered and then made in the background: go on chatting or close the page, a note tells you when it is ready. Studio itself has to stay open.
 
-**A short clip.** Describe what should move, or choose **First picture** and let one of your pictures come alive. **Improve** turns your words into a full description in English, which video models understand best; **Back to my words** undoes it. Choose the format and the length, then **Create video**. The line below says about how long it takes; before your first clip Studio does not know that yet.
+**A short clip.** Describe what should move, or choose **First picture** and start from one of your pictures. **Improve** turns your words into a full description in English, which video models understand best; **Back to my words** undoes it. Choose the format and the length, then **Create video**. The line below says about how long it takes; before your first clip Studio does not know that yet.
 
 - A clip needs a video model. Without one, the page offers the one that suits your computer and its size. **Wan 2.2** takes a first picture, **Wan 2.1** only text.
-- Clips of more than about two seconds are made in parts, each from the last picture of the one before. That takes longer, and movement can change at the joints.
+- On a Mac the first picture is the template for the whole clip: it moves only a little, and colors can change slightly. A clip from text alone moves more. On other computers the clip begins with the picture itself.
+- Clips of more than about two seconds are made in parts, each from the last picture of the one before. That takes longer, and movement can change at the joints. On a Mac there is little movement after the first part: several short scenes look livelier. Join them in the [timeline](#timeline) and let them overlap for a soft transition.
 - Clips take long: count in minutes on a fast computer and in hours without a graphics card. They wait for each other and for pictures. Keep the computer on power.
-- **More settings** has the model, the **Freedom** from the first picture and the start number (seed). The same number with the same description gives the same clip.
+- **More settings** has the model, the **Freedom** from the first picture (on a Mac) and the start number (seed). The same number with the same description gives the same clip.
 
 **A film from pictures.** Choose up to 60 pictures from your gallery or this computer, put them in order by dragging or with the arrows, and choose how long each one stays. Studio adds slow camera movement, soft transitions and, if you like, a song that ends softly. No model is needed. A film of 20 seconds takes a minute or two, one of 10 minutes, the longest possible, about an hour on a slow computer.
 
@@ -294,7 +295,7 @@ A small chat model can lose the thread. Then give it a smaller task, or choose a
 
 #### Running a page
 
-An HTML block in the chat and an .html file in the code area can **run**. The page works with its buttons and scripts, but in a sealed frame: no internet, no access to Studio or your files, and nothing it stores is kept. Still, type no passwords into such a page. Pictures, scripts and fonts from the internet are missing; Studio says which. If the page reports an error, Studio shows it; in the code area **Ask the model to fix it** puts it into the task field. Most endless loops are stopped after a few seconds, and **Close** ends everything at once. If a page loads itself again, Studio starts it anew and says so. If the code changes while a page runs, the old page goes on until you click **Start again**. Only **Run** and **Start again** start scripts, because a model wrote them; the preview never does. Not in Enterprise.
+An HTML block in the chat and an .html file in the code area can **run**. The page works with its buttons and scripts, but in a sealed frame: no internet, no access to Studio or your files, and nothing it stores is kept. Still, type no passwords into such a page. Pictures, scripts and fonts from the internet are missing; Studio says which. If the page reports an error, Studio shows it; in the code area **Ask the model to fix it** puts it into the task field. Some browsers, Safari and the Mac app among them, say only that there was an error, not which. Most endless loops are stopped after a few seconds; Studio keeps saying so until the page starts again. **Close** ends everything at once. If a page loads itself again, Studio starts it anew and says so. If the code changes while a page runs, the old page goes on until you click **Start again**. Only **Run** and **Start again** start scripts, because a model wrote them; the preview never does. Not in Enterprise.
 
 ### Learn
 
@@ -338,7 +339,7 @@ It has up to 16 steps. A step can be a model instruction, a team review, a templ
 
 Under **Run on a schedule** a workflow runs at an interval (15 minutes to a week), at a time of day on the days you choose, once at a date and time, or for each new file in a folder. Enter the text and the steps, or take your workflow with branches, give it a name and a time, and choose **Schedule it**. The schedule then stands at the top of the page, with its results.
 
-- Studio has to be open, idle and on power. If a run has to wait, the reason is shown.
+- Studio has to be open and on power. If it is busy, a run waits until it is free, but no longer than about 15 minutes: then it is next, after the answer, the picture or the part of a clip that is being made. Nothing is interrupted, and between two schedules at least one waiting picture or clip has its turn. If a run has to wait, the reason is shown.
 - The time of your computer counts, also after the clocks change. If Studio was closed at that time, it makes up for the run once and says so. An entry for one time switches itself off afterwards.
 - **Run now** starts a schedule by hand, also a paused one. Its regular time stays the same.
 - **Notify me when a result is there** shows a system notification with the name of the workflow while Studio is not in front. A click opens the result.
@@ -463,7 +464,7 @@ Add clips and sound, or send results here with **Add to timeline**. Limits: 12 c
 - **Play preview** plays the whole film. ⌘Z takes back the last change.
 - A result you send here counts as saved once the timeline has taken it. If you remove its clip again, save the result first.
 - **Generate captions** needs Whisper Tiny from the Models page. Long sound is divided at quiet places, not in the middle of a word. You can edit them, open and save SRT or WebVTT files, and show them in the film.
-- **Create the film** records the film in real time: a film of five minutes takes five minutes, and the window has to stay visible. The format is MP4 or WebM, depending on the browser. If the recording is shorter than the film, Studio says so instead of offering it.
+- **Create the film** records the film in real time: a film of five minutes takes five minutes, and the window has to stay visible. The format is MP4 with AAC sound, or WebM if the browser cannot write that. If the recording is shorter than the film, Studio says so instead of offering it.
 - **Save the project** writes a `.cfcut` file. It contains the complete original files, also the parts you cut away and their captions. Share the exported video, not the project.
 
 ## Audio and music

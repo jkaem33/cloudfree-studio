@@ -959,7 +959,9 @@ def test_the_account_of_a_process():
             assert not ps.process_is_own_account(1)
     finally:
         child.communicate(b"\n")
-    assert not ps.process_is_own_account(child.pid) and not ps.process_is_own_account(-1)
+    assert not ps.process_is_own_account(-1)
+    if sys.platform != "win32":  # there an ended process can be asked as long as somebody (`child`) has a handle
+        assert not ps.process_is_own_account(child.pid)
 
 
 def test_the_account_of_a_process_on_each_system(monkeypatch):

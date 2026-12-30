@@ -84,3 +84,13 @@ async def test_cancelled_waiter_is_skipped():
     assert wb.holder.label == "später"
     wb.release()
     assert wb.state == "frei"
+
+
+async def test_while_a_schedule_has_its_turn_pictures_stay_in_their_queue():
+    wb = Workbench()
+    wb.turn = True
+    assert not wb.try_acquire(Holder("bild"))
+    assert wb.try_acquire(Holder("text"))  # an answer may come between two steps
+    wb.release()
+    wb.turn = False
+    assert wb.try_acquire(Holder("bild"))
