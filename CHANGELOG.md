@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [4.0.1] – 2026-12-31
+
 ### Fixed
 - **If the model stops in the middle of its thinking**, it now writes its answer all the same. Until now the chat only said that no answer came and offered **Regenerate**.
 - **With GGUF models**, thoughts that only mention the sign `</think>` no longer end up in the answer. This already worked with MLX models.
@@ -456,7 +458,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.1...HEAD
+[4.0.1]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.6.0...v4.0.0
 [3.6.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.1...v3.6.0
 [3.5.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.0...v3.5.1
