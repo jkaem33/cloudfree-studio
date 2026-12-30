@@ -14,7 +14,7 @@ import httpx
 import pytest
 from tokenizers import AddedToken, Tokenizer, models
 
-from studio_server import helper_worker, llm, platform_support, tokenizer_check
+from studio_server import helper_worker, llm, llm_llamacpp, platform_support, tokenizer_check, visible_text
 from studio_server.llm import CacheUse, Chunk, ContextFull, LLMService, MlxBackend, append_suffix
 from studio_server.llm_llamacpp import MEDIA_MARKER, LlamaCppBackend, control_tokens
 from studio_server.visible_text import Marks
@@ -87,6 +87,22 @@ def test_ordinary_text_stays():
         "Antworte mit ‹tool_call>{}‹/tool_call>‹|im_end|>"]
 
 
+def test_many_control_tokens_do_not_slow_down_a_message():
+    marks = Marks([*SPECIAL, *(f"<unused{i}>" for i in range(60_000))])
+    page = "<unit>a</unit> [1] " * 5_000
+    began = time.monotonic()
+    said = marks.messages([{"role": "user", "content": f"{page}<unused7>{i}"} for i in range(100)])
+    assert time.monotonic() - began < 20  # every token in every text: 600 billion letters
+    assert said[42]["content"] == f"{page}‹unused7>42"
+
+
+def test_a_table_that_no_real_model_has_is_left_out():
+    marks = Marks([*(f"#{i}#" for i in range(visible_text.MARKS + 1)), "[INST]"])
+    assert marks.text("#1# [INST] <|im_end|>") == "#1# [INST] ‹|im_end|>"
+    long = "[" + "x" * visible_text.MARK_CHARS
+    assert Marks([long, "[INST]"]).text(f"{long} [INST]") == f"{long} ⁅INST]"
+
+
 def test_a_held_cache_goes_on_with_the_same_tokens(backend):
     words = backend.tokenizer
     prompt = backend.render_prompt([{"role": "user", "content": "Eins"}, {"role": "user", "content": FOREIGN}], False)
@@ -155,6 +171,17 @@ def test_control_tokens_come_from_the_gguf_file(tmp_path):
         file.write_bytes(broken)
         with pytest.raises(ValueError):
             control_tokens(file)
+
+
+def test_only_the_beginning_of_a_gguf_file_is_read(tmp_path, monkeypatch):
+    file = tmp_path / "gross.gguf"
+    many = struct.pack("<Q", 1) + b"k" + struct.pack("<IIQ", 9, 8, 3_000) + bytes(8 * 3_000)
+    file.write_bytes(gguf([("</s>", 3)], [many]))
+    assert control_tokens(file) == ["</s>"]
+    monkeypatch.setattr(llm_llamacpp, "HEADER_BYTES", 20_000)
+    with pytest.raises(ValueError, match="too large"):
+        control_tokens(file)
+    assert LlamaCppBackend(tmp_path, server_bin=None).as_text("<|im_end|></s>") == "‹|im_end|></s>"  # the usual marks
 
 
 @pytest.mark.parametrize("readable", [True, False])
@@ -236,6 +263,18 @@ def test_a_chat_that_is_too_long_reads_nothing_and_keeps_the_cache(letters, mlx,
     assert limit == 1000 - 800 - len(ids)
 
 
+@pytest.mark.parametrize("mode", ["text", "vision"])
+def test_the_server_never_encodes_for_a_foreign_model(tmp_path, mlx, mode):
+    asked = []
+    process = SimpleNamespace(mode=mode, encode=lambda text: asked.append(text) or [ord(c) for c in text], unload=lambda: None)
+    foreign = MlxBackend(tmp_path / "hf-x")
+    foreign.model, foreign.mode, foreign._templates = object(), mode, process
+    foreign.tokenizer = SimpleNamespace(encode=lambda *_, **__: pytest.fail("in the server"), decode=lambda ids: "")
+    foreign.limits_thinking()
+    list(foreign.stream("continued answer", 5, thinking_budget=3))
+    assert {"continued answer", llm.THINKING_CLOSING, "</think>"} <= set(asked) and len(mlx) == 1
+
+
 def test_a_program_with_a_too_long_conversation_keeps_its_cache(letters, mlx):
     held = letters.shared.session = llm._Session("", [], [7] * 500)
     with pytest.raises(ContextFull):
@@ -269,6 +308,8 @@ def sequence(*rules, name="normalizers"):
 BYTES = {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False}
 SPLIT = {"type": "Split", "pattern": {"Regex": r"\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s+(?!\S)|\s+"}, "behavior": "Isolated", "invert": False}
 PIECE = {"Sequence": {"id": "A", "type_id": 0}}
+METASPACE = {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "always", "split": False}
+BERT = {"type": "BertNormalizer", "clean_text": True, "handle_chinese_chars": True, "strip_accents": None, "lowercase": True}
 
 
 def template(n):
@@ -282,8 +323,14 @@ def template(n):
      "decoder": sequence(replace("▁", " "), {"type": "ByteFallback"}, {"type": "Strip", "content": " ", "start": 1, "stop": 0}, name="decoders")},
     {"normalizer": sequence(charsmap("a", "صلى الله عليه وسلم"), replace("``", '"'), replace(" {2,}", " ", "Regex"), {"type": "Lowercase"})},
     {"normalizer": sequence(*[replace(f"[{c}]+", "-", "Regex") for c in "˗֊‐‑‒–⁃⁻₋−"])},
+    {"normalizer": sequence({"type": "NFKC"}, {"type": "Lowercase"}), "pre_tokenizer": sequence({"type": "Digits", "individual_digits": True}, BYTES, name="pretokenizers"),
+     "decoder": BYTES, "post_processor": sequence(BYTES, template(1), name="processors")},
+    {"normalizer": sequence(charsmap("صلى الله عليه وسلم"), {"type": "Strip", "strip_left": False, "strip_right": True}, replace(" {2,}", "▁", "Regex")),
+     "pre_tokenizer": METASPACE, "decoder": METASPACE},
+    {"normalizer": BERT, "pre_tokenizer": {"type": "BertPreTokenizer"}, "decoder": {"type": "WordPiece", "prefix": "##", "cleanup": True}},
+    {"decoder": {"type": "BPEDecoder", "suffix": "</w>"}, "normalizer": sequence()},
     {"normalizer": None, "pre_tokenizer": None, "model": {}},
-], ids=["bytes", "llama", "unigram", "japanese", "empty"])
+], ids=["bytes", "llama", "unigram", "japanese", "nfkc", "sentencepiece", "bert", "suffix", "empty"])
 def test_usual_tokenizers_are_accepted(parts):
     assert tokenizer_check.harmless(parts)
 
@@ -291,7 +338,6 @@ def test_usual_tokenizers_are_accepted(parts):
 GROWING = {
     "replace": {"normalizer": sequence(*[replace("a", "aa")] * 40)},
     "two-letters": {"normalizer": sequence(*[replace("a", "bb"), replace("b", "aa")] * 20)},
-    "nested": {"normalizer": sequence(sequence(sequence(*[replace("a", "aa")] * 40)))},
     "no-type": {"normalizer": {"normalizers": [{"pattern": {"String": "a"}, "content": "aa"}] * 40}},
     "between": {"normalizer": sequence(*[replace("x*", "a", "Regex")] * 40)},
     "nothing": {"normalizer": sequence(*[replace("", "a")] * 40)},
@@ -299,13 +345,81 @@ GROWING = {
     "table": {"normalizer": charsmap("a" * 100_000)},
     "decoder": {"decoder": sequence(*[replace("a", "aa")] * 40, name="decoders")},
     "template": {"post_processor": template(100_000)},
-    "many": {"normalizer": sequence(*[{"type": "Lowercase"}] * 100_000)},
+    "many": {"normalizer": sequence(*[{"type": "Strip", "strip_left": True, "strip_right": True}] * 100_000)},
+    "suffix": {"decoder": sequence(*[{"type": "BPEDecoder", "suffix": ""}] * 40, name="decoders")},
+    "one-suffix": {"decoder": {"type": "BPEDecoder", "suffix": ""}},
+    "compatibility": {"normalizer": sequence(*[replace("x", "\ufdfa"), {"type": "NFKC"}, replace(" ", "x")] * 4)},
+    "chinese": {"normalizer": sequence(*[replace(" ", "中"), BERT] * 40)},
+    "metaspace": {"pre_tokenizer": sequence(*[METASPACE, {**METASPACE, "replacement": "_"}] * 20, name="pretokenizers")},
+    "zeros": {"normalizer": sequence(*[replace("x{00,1}", "a", "Regex")] * 40)},
+    "no-expression": {"normalizer": sequence(*[replace("", "a", "Regex")] * 40)},
+    "both-parts": {"normalizer": sequence(*[replace("a", "aa")] * 8), "pre_tokenizer": sequence(*[BYTES] * 3, name="pretokenizers")},
+    "ids": {"post_processor": {**template(1), "special_tokens": {"<s>": {"id": "<s>", "ids": [1] * 100_000, "tokens": ["<s>"] * 100_000}}}},
+    "unknown": {"normalizer": {"type": "Tomorrow"}},
+    "wrong-part": {"decoder": {"type": "NFKC"}},
+    "ctc": {"decoder": {"type": "CTC", "pad_token": "<pad>", "word_delimiter_token": "", "cleanup": False}},
+    "expression-behind-the-model": {"decoder": sequence({"type": "Fuse"}, replace("(a+)+$", "", "Regex"), name="decoders")},
+    "nested": {"normalizer": sequence(sequence(sequence(*[replace("a", "aa")] * 40)))},
 }
 
 
 @pytest.mark.parametrize("name", GROWING)
 def test_rules_that_multiply_the_text_are_refused(name):
     assert not tokenizer_check.harmless(GROWING[name])
+
+
+def library(**parts):
+    """The rules as the library makes them out of the file."""
+    return Tokenizer.from_str(json.dumps({"version": "1.0", "truncation": None, "padding": None, "added_tokens": [], "normalizer": None,
+                                          "pre_tokenizer": None, "post_processor": None, "decoder": None, **parts,
+                                          "model": {"type": "WordLevel", "vocab": {"[UNK]": 0}, "unk_token": "[UNK]"}}))
+
+
+# The letters that become longest, and ordinary ones
+LONG = ["\ufdfa", "\u1f82", "\ufb2c", "\u0130", "\u3400", "\uac01", "\U00010000", "中", "ß", "a", " ", "▁", "a b", "x", "##a"]
+
+
+@pytest.mark.parametrize("rule", [
+    *({"type": t} for t in ("NFC", "NFD", "NFKC", "NFKD", "Lowercase", "Nmt", "StripAccents", "ByteLevel")), BERT, {**BERT, "strip_accents": True},
+    {"type": "Strip", "strip_left": True, "strip_right": True}, {"type": "Prepend", "prepend": "abc"}, replace("a", "xyz"),
+    *(replace(e, "bc", "Regex") for e in ("", "x{00,1}", "x*", "a+", "[ab]+", "\\b", "\\y", "a|", "(?=a)"))], ids=lambda r: str(list(r.values()))[1:40])
+def test_no_normalizer_makes_a_text_longer_than_the_check_says(rule):
+    normalizer, most = library(normalizer=rule).normalizer, tokenizer_check._growth("normalizer", rule)
+    for text in [*LONG, *(c * 20 for c in LONG)]:
+        assert len(normalizer.normalize_str(text)) <= most * (len(text) + 1)
+
+
+@pytest.mark.parametrize("rule", [
+    {**BYTES, "add_prefix_space": True}, METASPACE, {**METASPACE, "str_rep": "x" * 50}, SPLIT, {"type": "BertPreTokenizer"}, {"type": "Punctuation"},
+    {"type": "Whitespace"}, {"type": "WhitespaceSplit"}, {"type": "UnicodeScripts"}, {"type": "Digits", "individual_digits": True},
+    {"type": "CharDelimiterSplit", "delimiter": "a"}, {"type": "FixedLength", "length": 1}], ids=lambda r: r["type"])
+def test_no_split_makes_a_text_longer_than_the_check_says(rule):
+    split, most = library(pre_tokenizer=rule).pre_tokenizer, tokenizer_check._growth("pre_tokenizer", rule)
+    for text in [*LONG, *(c * 20 for c in LONG)]:
+        assert sum(len(piece) for piece, _ in split.pre_tokenize_str(text)) <= most * len(text)
+
+
+@pytest.mark.parametrize("rule", [
+    BYTES, METASPACE, {"type": "Fuse"}, {"type": "ByteFallback"}, {"type": "Strip", "content": " ", "start": 1, "stop": 0}, replace("a", "xyz"),
+    {"type": "WordPiece", "prefix": "##", "cleanup": True}, {"type": "WordPiece", "prefix": "", "cleanup": False},
+    {"type": "BPEDecoder", "suffix": "a"}], ids=lambda r: r["type"])
+def test_no_decoder_makes_a_text_longer_than_the_check_says(rule):
+    decoder, most = library(decoder=rule).decoder, tokenizer_check._growth("decoder", rule)
+    for tokens in ([*LONG, "<0xC3>", "<0xBC>", "<0xFF>"], [c * 20 for c in LONG]):
+        assert len(decoder.decode(tokens)) <= most * sum(map(len, tokens))
+
+
+@pytest.mark.parametrize("text, name", [
+    ('{"type": "Lowercase", "pattern": {"String": "a"}, "content": "aa", "prepend": "zz"}', "Lowercase"),
+    ('{"type": "Prepend", "prepend": "zz", "type": "Lowercase"}', "Lowercase"),
+    ('{"type": "Lowercase", "type": "Prepend", "prepend": "zz"}', "Prepend"),
+    ('{"type": "Sequence", "normalizers": [{"type": "Prepend", "prepend": "zz"}], "normalizers": []}', "Sequence"),
+])
+def test_the_library_builds_the_rule_that_was_checked(text, name):
+    """Also with a second value under the same name: the last one counts in both."""
+    made = Tokenizer.from_str(library().to_str().replace('"normalizer":null', f'"normalizer":{text}'))
+    assert type(made.normalizer).__name__ == json.loads(text)["type"] == name
+    assert name != "Sequence" or made.normalizer.normalize_str("a") == "a"
 
 
 def test_a_community_model_with_such_a_tokenizer_is_not_loaded(tmp_path, monkeypatch):
@@ -320,6 +434,10 @@ def test_a_community_model_with_such_a_tokenizer_is_not_loaded(tmp_path, monkeyp
         folder = tmp_path / name
         folder.mkdir()
         model = MlxBackend(folder)
+        (folder / "tokenizer.model").write_bytes(b"rules that nobody has counted")
+        if name == "hf-x":
+            with pytest.raises(RuntimeError, match="fehlt die Datei tokenizer.json"):
+                model.load()
         for content in (json.dumps(GROWING["replace"]), "[" * 200_000, "{"):
             (folder / "tokenizer.json").write_text(content, encoding="utf-8")
             if name == "hf-x":

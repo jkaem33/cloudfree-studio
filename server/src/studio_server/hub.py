@@ -738,7 +738,7 @@ def mlx_bundle(repo, info, license_id, fmt):
         return None
     siblings = {item["rfilename"]: item for item in info.get("siblings", []) if "rfilename" in item}
     whisper = fmt == "whisper"
-    required = {"config.json", "weights.safetensors"} if whisper else {"config.json", "tokenizer.json" if "tokenizer.json" in siblings else "tokenizer.model"}
+    required = {"config.json", "weights.safetensors"} if whisper else {"config.json", "tokenizer.json"}  # tokenizer_check.py needs it
     if not required.issubset(siblings):
         return None
     names = set(required)

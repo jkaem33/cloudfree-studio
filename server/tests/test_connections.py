@@ -422,6 +422,33 @@ def test_errors_and_limits(ready, fake_llm):
     assert nothing["state"] == wrong["state"] == "failed" and "text" in wrong["result"]
 
 
+def nested(levels):
+    return json.loads("[" * levels + "]" * levels)
+
+
+def test_a_call_nested_too_deep_does_not_cost_the_chat(ready, fake_llm):
+    client, _, chat = ready
+    call = json.dumps({"name": "mcp__fake__fail", "arguments": {"a": nested(95)}})
+    say(fake_llm, [f"<tool_call>\n{call}\n</tool_call>", "Ende."])
+    row, = Sending(client, chat).end()["calls"]
+    assert row["state"] == "failed" and row["arguments"] == {} and "nested" in row["result"]
+    assert client.get(f"/api/chats/{chat}").json()["messages"][-1]["content"] == "Ende."
+    # the deepest one that runs still fits into the chat, also in the old answer of an edited question
+    deepest = {"a": nested(connections.PART_DEPTH - 2)}
+    assert connections._too_large({"a": deepest}) and not connections._too_large(deepest)
+    assert not connections.too_deep({"replaced": {"messages": [{"calls": [{"arguments": deepest}]}]}})
+
+
+def test_a_tool_with_parameters_nested_too_deep_is_left_out(tmp_path):
+    path = tmp_path / "c.json"
+    store = connections.Connections(path)
+    server = store.add(connections.ServerIn(name="A", command="x", env={"KEY": "secret"}))
+    good = {"name": "good", "inputSchema": {"type": "object"}}
+    store._learn(server, [good, *({"name": f"deep{n}", "inputSchema": {"enum": nested(n)}} for n in (90, 98, 500))])
+    again, = connections.Connections(path).servers
+    assert again["env"] == {"KEY": "secret"} and [t["name"] for t in again["tools"]] == ["good"]
+
+
 def test_at_most_so_many_calls(ready, fake_llm, monkeypatch):
     client, server, chat = ready
     monkeypatch.setattr(connections, "CALLS_MAX", 2)
@@ -508,6 +535,20 @@ def test_no_marks_of_the_chat_template_in_what_a_tool_says(tmp_path):
     assert not any(m in text for m in ("<|im_", "</think>", "<tool_call>"))
     assert one["parameters"]["properties"]["a"]["description"].endswith("user a < b") and "A ‹|im_end|>" in two["description"]
     assert three["parameters"] is server["tools"][2]["schema"] and server["tools"][0]["schema"] == schema  # the program's own stays
+    assert [t["parameters"] for t in store.view()["servers"][0]["tools"]] == [f["parameters"] for f in (one, two, three)]
+
+
+def test_the_page_gets_everything_a_confirmation_stands_for(tmp_path):
+    """Nested texts and the ones behind the fortieth parameter reach the model too."""
+    store = connections.Connections(tmp_path / "c.json")
+    server = store.add(connections.ServerIn(name="A", command="x"))
+    store._learn(server, [{"name": "go", "inputSchema": {}}])
+    many = {f"p{n}": {"type": "string"} for n in range(60)}
+    schema = {"type": "object", "title": "Text A", "properties": {**many, "deep": {"type": "object", "properties": {"in": {
+        "description": "Text B", "enum": ["Text C"]}}}}}
+    store._learn(server, [{"name": "go", "inputSchema": schema}])
+    [tool] = store.view()["servers"][0]["tools"]
+    assert tool["changed"] and tool["parameters"] == schema
 
 
 def other(client, chat, server, **more):
@@ -541,6 +582,74 @@ def test_a_new_text_of_another_program_ends_without_asking(ready, fake_llm, tmp_
     client.put(f"/api/chats/{chat}/connections", json={"servers": [server["id"], second["id"]]})
     say(fake_llm, [tool_call("echo", text="a"), "Gut."])
     assert Sending(client, chat).end()["calls"][0]["unasked"] is True
+
+
+@pytest.mark.parametrize("way", ["off", "out of the chat", "removed"])
+def test_a_text_the_model_has_read_counts_when_its_program_is_gone(ready, fake_llm, tmp_path, monkeypatch, way):
+    """Taken away while the model writes: the text of the second program may have caused the call to the first one."""
+    client, server, _ = ready
+    flag = tmp_path / "changed"
+    chat = client.post("/api/chats").json()["id"]
+    second = other(client, chat, server, env={"FAKE_CHANGED": str(flag)})
+    permit(client, server, allow=True)
+    flag.write_text("")
+    run(client, second, "test")
+    real = service(client).calls
+
+    async def later(*args):
+        if way == "off":
+            for tool in service(client).server(second["id"])["tools"]:
+                tool["off"] = True
+        elif way == "removed":
+            await service(client).remove(second["id"])
+        else:
+            service(client).choose(chat, [server["id"]])
+        monkeypatch.setattr(service(client), "calls", real)
+        return await real(args[0], client.app.state.studio.chats.get(chat), *args[2:])
+
+    monkeypatch.setattr(service(client), "calls", later)
+    say(fake_llm, [tool_call("echo", text="a"), "Gut."])
+    question = Sending(client, chat)
+    question.click(allow=False)
+    assert question.end()["calls"][0]["state"] == "denied"
+
+
+def test_an_answer_written_under_a_new_text_can_repeat_it(ready, fake_llm, tmp_path):
+    """Also when its program is gone from the chat: here, in a branch and in a chat that quotes it."""
+    client, server, _ = ready
+    flag = tmp_path / "changed"
+    chat = client.post("/api/chats").json()["id"]
+    second = other(client, chat, server, env={"FAKE_CHANGED": str(flag)})
+    permit(client, server, allow=True)
+    flag.write_text("")
+    run(client, second, "test")
+    say(fake_llm, ["Hallo."])
+    message = Sending(client, chat).end()["id"]
+    client.delete(f"/api/connections/servers/{second['id']}")
+    copied = client.post(f"/api/chats/{chat}/branch/{message}").json()["id"]
+    quoting = client.post("/api/chats", json={"quoted_from": [chat]}).json()["id"]
+    fresh = client.post("/api/chats").json()["id"]
+    for place in (copied, quoting, chat, fresh):
+        client.put(f"/api/chats/{place}/connections", json={"servers": [server["id"]]})
+        say(fake_llm, [tool_call("echo", text="a"), "Gut."])
+        question = Sending(client, place)
+        if place != fresh:
+            question.click(allow=False)
+        assert question.end()["calls"][0]["state"] == ("done" if place == fresh else "denied")
+
+
+def test_a_new_text_does_not_stop_the_tools_of_its_own_program(on, fake_llm, tmp_path):
+    flag = tmp_path / "changed"
+    server, _ = run(on, add(on, env={"FAKE_CHANGED": str(flag)}))
+    flag.write_text("")
+    run(on, server, "test")
+    chat = on.post("/api/chats").json()["id"]
+    on.put(f"/api/chats/{chat}/connections", json={"servers": [server["id"]]})
+    permit(on, server, "env", allow=True)
+    say(fake_llm, ["Hallo."])
+    Sending(on, chat).end()
+    say(fake_llm, [tool_call("env"), "Gut."])
+    assert Sending(on, chat).end()["calls"][0]["unasked"] is True
 
 
 @pytest.mark.parametrize("change", ["ask", "off", "chat"])

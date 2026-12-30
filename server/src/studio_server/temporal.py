@@ -1,5 +1,6 @@
 """Segmented local reference-to-video generation with source timestamps and audio."""
 import asyncio
+import json
 import math
 import wave
 from fractions import Fraction
@@ -78,7 +79,7 @@ def read_output(path, count, size):
         for image in clip.decode(video=0):
             if (image.width, image.height) != size or len(frames) >= count:
                 raise ValueError
-            frames.append(film.picture(image))
+            frames.append(film.picture(image, engine=True))
         if len(frames) != count:
             raise ValueError
         return frames
@@ -107,6 +108,7 @@ async def transform(source, output, body, stage, entry, backend, report, cancel,
     (folder/"prompt.txt").write_text(body.prompt if wan else prompt, encoding="utf-8")
     preview = body.kind == "preview"
     movie = await asyncio.to_thread(film.Movie, source, folder/"preview.mp4" if preview else output, body.pixels)
+    movie.frames = wan_clips.put_right(movie.frames)
     previous = None
     done = 0
     # One picture stands for the whole window (Wan, voice-guided H3): never across a cut
@@ -154,8 +156,8 @@ async def transform(source, output, body, stage, entry, backend, report, cancel,
                         "--prompt-file", str(folder/"prompt.txt"), "--seed", str(body.seed),
                         "--width", str(w), "--height", str(h), "--frames", str(count),
                         "--steps", str(body.steps), "--cfg", "5" if wan else "1", "--config-json",
-                        ('{"shift":5,"resolutionDependentShift":false,"sampler":%d}' if wan
-                         else '{"shift":12,"sampler":%d}') % engine.SAMPLER_DDIM_TRAILING,
+                        json.dumps({"shift": 5, "resolutionDependentShift": False, "sampler": engine.SAMPLER_DDIM_TRAILING,
+                                    **wan_clips.HOLD_COLOURS} if wan else {"shift": 12, "sampler": engine.SAMPLER_DDIM_TRAILING}),
                         *inputs, "--video-format", "h264", "-o", str(result)]
                 await paint(args, result, movie.size)
                 generated = await asyncio.to_thread(read_output, result, count, movie.size)

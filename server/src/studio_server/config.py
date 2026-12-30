@@ -341,11 +341,14 @@ class Settings:
         return self.broken_dir
 
     def ensure_dirs(self) -> None:
+        from .platform_support import create_private_folder
+
+        for d in (self.data_dir, self.media_dir):
+            create_private_folder(d)
         for d in (
             self.images_dir,
             self.images_trash_dir,
             self.previews_dir,
-            self.data_dir,
             self.chats_dir,
             self.chats_trash_dir,
         ):

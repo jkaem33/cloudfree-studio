@@ -101,8 +101,9 @@ export function plainSpeech(text: string): string {
     .replace(/`([^`]*)`/g, '$1')
     .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
     .replace(/(^|[^\p{L}\p{N}])[*_]([^*_]+)[*_](?![\p{L}\p{N}])/gu, '$1$2')
-    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
-    .replace(/^\s*(?:[-*_]\s*){3,}$/gm, '')
+    // blanks of one line only: `^` stands behind every kind of line end, and a row of them would be read from each one to its end
+    .replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, '')
     .replace(/\\([\\`*_{}[\]()#+.!|-])/g, '$1')
     .replace(/\p{Extended_Pictographic}[\u{fe0f}\u{200d}\p{Extended_Pictographic}]*/gu, '')
     .replace(/\s+/g, ' ')

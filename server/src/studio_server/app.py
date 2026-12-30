@@ -47,7 +47,7 @@ from .dictation import (
     whisper_folder,
 )
 from .chat_context import PROFILES, ChatContext, ContextError
-from .chats import ChatStore, chat_file_ids, has_foreign_text, has_skill_text, last_message_id, shown_files
+from .chats import ChatStore, chat_file_ids, has_foreign_text, last_message_id, passes_on_skill_text, shown_files
 from .chat_search import QUERY_MAX, ChatSearch, asks_back
 from .documents import (
     EXTRACT_TIMEOUT,
@@ -113,7 +113,7 @@ from .model_download import REMOTES as DOWNLOAD_REMOTES
 from .image_engines import create_image_engine
 from . import catalog, hardware
 from . import knowledge as knowledge_module
-from . import audio_tools, creative, layers, note_tool, platform_support, research, sources, workflows, workspace_state
+from . import audio_tools, creative, layers, note_tool, peer, platform_support, research, sources, workflows, workspace_state
 from . import answer_manners, chat_flow, chat_hints, chat_shelf, condense
 from . import folder_agent, html_run
 from .chat_sources import quote_chats
@@ -2297,7 +2297,7 @@ def create_app(
         quoted = [studio.chats.get(i) for i in dict.fromkeys(body.quoted_from)] if body else []
         return chat_view(studio.chats.create(
             body.title if body else None, persona_id=persona, projekt_id=projekt, temporary=bool(body and body.temporary),
-            foreign=any(c is None or has_foreign_text(c) for c in quoted), skilled=any(c is None or has_skill_text(c) for c in quoted),
+            foreign=any(c is None or has_foreign_text(c) for c in quoted), skilled=any(c is None or passes_on_skill_text(c) for c in quoted),
             manner=answer_manners.for_new_chat(studio, body.manner if body else None)))
 
     @app.get("/api/chats/suche")
@@ -2542,9 +2542,16 @@ def create_app(
         studio.bus.publish("chat", {"id": chat_id, "deleted": True})
         return Response(status_code=204)
 
+    async def folders_allowed(request: Request) -> None:
+        """The answer would show text of files outside Studio's folder, see `security.PROVEN_ONLY`."""
+        if await peer.unproven(request.scope):
+            raise HTTPException(403, msg("security.account_unknown"))
+
     @app.post("/api/chats/{chat_id}/messages")
-    async def post_message(chat_id: str, body: MessageIn):
+    async def post_message(chat_id: str, body: MessageIn, request: Request):
         content = body.content.strip()
+        if body.wissen or body.research:
+            await folders_allowed(request)
         if body.images and not studio.llm.vision:
             raise HTTPException(409, msg("app.no_vision_send"))
         # First check whether an answer may start here at all (409 busy, 404 chat):
@@ -2799,7 +2806,7 @@ def create_app(
         return chat_stream(run)
 
     @app.post("/api/chats/{chat_id}/messages/{message_id}/edit")
-    async def edit_message(chat_id: str, message_id: str, body: EditIn):
+    async def edit_message(chat_id: str, message_id: str, body: EditIn, request: Request):
         """Change an own message; everything after it is replaced (no branching)."""
         content = body.content.strip()
         if not content:
@@ -2813,6 +2820,8 @@ def create_app(
             # The question is new: search again, exactly where the person had asked to
             asked = old.get("asked") or {"folders": bool(old.get("wissen") is not None or old.get("wissen_hinweis"))}
             folders = studio.projekte.search_folders(chat, old.get("knowledge_folders"))
+            if asked.get("folders") or old.get("research"):
+                await folders_allowed(request)
             begin = studio.research.begin_with(folders) if old.get("research") else None
             passages = ([], None, False) if begin else await studio.find_passages(
                 content, knowledge=bool(asked.get("folders")), folders=folders,

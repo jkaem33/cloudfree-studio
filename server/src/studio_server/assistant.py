@@ -33,7 +33,7 @@ from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chat_context import ChatContext, history_key
 from .chat_sources import render_chats
-from .chats import ChatStore, has_foreign_text, has_skill_text, last_message_id
+from .chats import ChatStore, has_foreign_text, has_skill_text, last_message_id, passes_on_skill_text
 from .documents import estimate_tokens, message_text, prompt_tokens, text_tokens
 from .config import MODEL_NAME
 from .events import sse
@@ -266,9 +266,6 @@ class Run:
     noted_first: bool = False
     # calls of connected programs with their results (connections.py)
     calls: list[dict[str, Any]] = field(default_factory=list)
-    # text that came from a file (`imported`): in the system message, and in the sentences of the offered skills
-    imported: bool = False
-    offers_imported: bool = False
     # was it asked for from the own account? (connections.py; None: not known)
     own: asyncio.Future[bool] | None = field(default=None, repr=False)
     # "Regenerate" and "Edit": token of the messages this answer replaces (ChatStore.put_back)
@@ -660,6 +657,19 @@ class Assistant:
         return (self.context is not None and any(t["function"]["name"] == skills.TOOL_NAME for t in tools)
                 and any(s.get("imported") is True for s in self.context.skills.enabled()))
 
+    def mark(self, chat: dict[str, Any], tools: list[dict[str, Any]]) -> dict[str, Any]:
+        """Before the model writes something for this chat: does it read instructions beside the messages that the person
+        neither wrote nor confirmed (text from a file, a new text of a connected program)? Then the chat keeps that for good,
+        because everything written from then on can repeat them. Returns the chat as it is stored now."""
+        marks: dict[str, Any] = {}
+        if not has_skill_text(chat) and (self._imported(chat) or self._offers_imported(tools)):
+            marks["skilled"] = True
+        known = set(chat.get("unconfirmed") or [])
+        texts = self.connections.unconfirmed(chat, tools) if self.connections is not None else set()
+        if texts - known:
+            marks["unconfirmed"] = sorted(known | texts)
+        return self.chats.patch(chat["id"], marks) or chat if marks else chat
+
     def _tool(self) -> dict[str, Any] | None:
         """Tool "bild_erzeugen" if images in the chat are on (else None)."""
         from . import enterprise
@@ -980,7 +990,7 @@ class Assistant:
         if not any(m["role"] == "assistant" for m in history):
             raise AssistantError(409, msg("assistant.nothing_to_summarize"))
         system, system_key = self._system(chat)
-        imported = self._imported(chat)
+        chat = self.mark(chat, tools)
         instruction = summary = summary_instruction()
         fallback: list[dict[str, Any]] | None = None
         if tools:
@@ -1021,8 +1031,8 @@ class Assistant:
                 summary_of={"id": chat_id, "title": old_title},
                 # the summary may repeat text from a document: remember that for the image tool
                 foreign=has_foreign_text(chat),
-                # likewise for connected programs; the summary was written under the same system message
-                skilled=has_skill_text(chat) or imported,
+                # likewise for connected programs
+                skilled=passes_on_skill_text(chat),
                 temporary=bool(chat.get("temporary")),
                 manner=chat.get("manner"),
             )
@@ -1115,8 +1125,7 @@ class Assistant:
         images = flat_images(messages) if vision else []
         run = run or Run(kind="chat", chat_id=chat_id)
         run.own = self.connections.whose(chat) if self.connections is not None else None
-        # looked up after the prompt was put together: an import in between only makes Studio ask once more
-        run.imported, run.offers_imported = self._imported(chat), self._offers_imported(tools)
+        self.mark(chat, tools)
         self.chat_runs[chat_id] = run
         partial_id: str | None = cont.get("id") if cont else None
         old_answer = (cont.get("content") or "") if cont else ""
@@ -1139,8 +1148,6 @@ class Assistant:
             heard = {"calls": run.calls} if any(c["state"] in ("done", "failed") for c in run.calls) else {}
             if used := [s for s in run.skills if s["id"]]:
                 heard["skills"] = used
-            if run.imported:
-                heard["imported"] = True
             if not answer.strip() and not thought.strip() and "calls" not in heard:
                 return
             answer, thought = joined(answer, thought)
@@ -1265,8 +1272,6 @@ class Assistant:
                 fields["skills"] = [s for s in run.skills if s["id"]]
             if run.calls:
                 fields["calls"] = run.calls
-            if run.imported:
-                fields["imported"] = True
             if run.noted and not run.calls and not fields["stopped"]:
                 now = self.chats.get(chat_id) or chat
                 projekt = self.context.project_for(now) if self.context is not None and self.context.project_for is not None else None
@@ -2045,8 +2050,7 @@ class Assistant:
         if self.connections is None or chat is None:
             return []
         free = min(CONTEXT_LIMIT, self.llm.context_limit) - (stats.get("context_tokens") or 0) - connections.ROOM_TOKENS
-        others = (has_foreign_text(chat) or has_skill_text(chat) or any(s["id"] for s in run.skills)
-                  or run.imported or run.offers_imported)
+        others = has_foreign_text(chat) or has_skill_text(chat) or any(s["id"] for s in run.skills)
         messages = await self.connections.calls(run, chat, tools, free, others)
         if run.stop_async.is_set():
             stats["finish_reason"] = "stopped"

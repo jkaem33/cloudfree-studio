@@ -663,12 +663,12 @@ class Folders:
         text = (raw or "").strip()
         if not text:
             raise _err(422, "wissen.choose_folder")
-        p = Path(text).expanduser()
-        if not p.is_absolute():
-            p = self.root / p
         try:
+            p = Path(text).expanduser()
+            if not p.is_absolute():
+                p = self.root / p
             p = p.resolve(strict=True)
-        except (OSError, RuntimeError, ValueError):  # ValueError: a zero byte in the path
+        except (OSError, RuntimeError, ValueError):  # "~somebody" who is not there; ValueError: a zero byte in the path
             raise _err(404, "wissen.folder_missing") from None
         if not p.is_dir():
             raise _err(422, "wissen.not_a_folder")
@@ -944,12 +944,17 @@ def read_shared(path: Path, base: Path, most: int) -> bytes:
     question is what is there now: a regular file on this computer, reached without a link. FileNotFoundError: it is not."""
     if platform_support.only_online(path.lstat()):
         raise OnlyOnline(str(path))
-    with os.fdopen(_open_inside(path, base), "rb") as file:
-        st = os.fstat(file.fileno())
-        if not stat_mod.S_ISREG(st.st_mode):
+    fd = _open_inside(path, base)
+    try:
+        st = os.fstat(fd)
+        if not stat_mod.S_ISREG(st.st_mode):  # before `fdopen`: it refuses a folder and leaves it open
             raise FileNotFoundError(errno.ENOENT, "not a file", str(path))
         if platform_support.only_online(st):
             raise OnlyOnline(str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "rb") as file:
         return file.read(most + 1)
 
 

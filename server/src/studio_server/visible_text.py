@@ -17,6 +17,8 @@ _FILLERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u28
 _JOINER, _SELECTOR = "\u200d", "\ufe0f"
 _TURN = r"<(?=[|｜](?! )[\w ./▁-]{1,60}(?<! )[|｜]>|(?:start|end)_of_turn>)"  # not `a <| b |> c`, which is code
 _PART = r"<(?=/?(?:tool_call|tool_response|think)>)"
+MARKS = 100_000  # control tokens of one model; usual ones have up to 7,000, speech models up to 66,000
+MARK_CHARS = 100  # in one of them; usual ones have fewer than 40
 _TEMPLATE = re.compile(_TURN + r"|<(?=/?(?:tool_call|tool_response|tools|think|function|parameter)(?:=|>))")
 
 
@@ -52,11 +54,17 @@ class Marks:
     _SIGNS = {"<": "‹", "[": "⁅", "]": "⁆"}  # none of them turns back into the original in a normalizer
 
     def __init__(self, special: Iterable[str] = ()) -> None:
-        self._turn, self._any = re.compile(_TURN), re.compile(f"{_TURN}|{_PART}")
-        part = re.compile(_PART)
+        self._turn, self._any, self._part = re.compile(_TURN), re.compile(f"{_TURN}|{_PART}"), re.compile(_PART)
         # A letter or a space at the start: then it is a word (or a gap) of every text
-        marks = sorted({t for t in special if len(t) > 2 and not t[0].isalnum() and not t[0].isspace()})
-        self._own = [(t, self._SIGNS.get(t[0], t[0] + "·"), bool(part.match(t))) for t in marks]
+        self._own = {t for t in special if 2 < len(t) <= MARK_CHARS and not t[0].isalnum() and not t[0].isspace()}
+        if len(self._own) > MARKS:
+            self._own = set()  # not the table of a real model: only the usual marks count
+        # No loop over the tokens for every text of every message: the first three letters say how long one there can be
+        self._lengths: dict[str, set[int]] = {}
+        for token in self._own:
+            self._lengths.setdefault(token[:3], set()).add(len(token))
+        first = "".join(re.escape(c) for c in sorted({t[0] for t in self._own}))
+        self._start = re.compile(f"[{first}]") if first else None
 
     @classmethod
     def of(cls, tokenizer: Any) -> Marks:
@@ -66,10 +74,16 @@ class Marks:
 
     def text(self, text: str, turns_only: bool = False) -> str:
         text = (self._turn if turns_only else self._any).sub("‹", text)
-        for token, sign, is_part in self._own:
-            if token in text and not (turns_only and is_part):
-                text = re.sub(f"{re.escape(token[0])}(?={re.escape(token[1:])})", sign, text)
-        return text
+
+        def sign(found: re.Match[str]) -> str:
+            at, c = found.start(), found[0]
+            for length in self._lengths.get(text[at:at + 3], ()):
+                token = text[at:at + length]
+                if token in self._own and not (turns_only and self._part.match(token)):
+                    return self._SIGNS.get(c, c + "·")
+            return c
+
+        return self._start.sub(sign, text) if self._start else text
 
     def within(self, value: Any, turns_only: bool = False) -> Any:
         """The same for every text in a JSON value: the arguments of a call, the description of a tool."""

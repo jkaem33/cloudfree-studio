@@ -38,7 +38,7 @@ from typing import Any, Callable
 
 from . import i18n
 from .i18n import msg
-from .storage import load_or_set_aside, now_iso, parse_json, write_json, write_private_text
+from .storage import load_or_set_aside, now_iso, parse_json, read_json, write_json, write_private_text
 
 log = logging.getLogger("studio.chat_context")
 
@@ -358,9 +358,34 @@ def _fingerprint(text: str) -> str:
     return hashlib.sha256(_clean_block(text, SYSTEM_PROMPT_MAX).encode()).hexdigest()
 
 
+def read_origins(path: Path) -> list[str] | None:
+    """Fingerprints of the base instructions that came from a file. None: nobody can tell any more."""
+    try:
+        found = parse_json(path.read_bytes())
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    known = found.get("imported") if isinstance(found, dict) else None
+    return [h for h in known if isinstance(h, str)] if isinstance(known, list) else None
+
+
+def join_origins(current: Path, restored: Path, with_text: bool) -> None:
+    """A restore only adds fingerprints: those of this installation stay, at the end, because `mark_imported` drops the
+    first ones. `now` belongs to the text in effect, which comes from the backup (`with_text`) or stays."""
+    if not current.exists():  # nothing to add, or done before a crash
+        return
+    own, theirs = read_origins(current) or [], read_origins(restored) or []
+    told_by = restored if with_text else current
+    now = read_origins(told_by) is None or bool((read_json(told_by) or {}).get("now"))
+    known = set(own)
+    write_json(restored, {"version": 1, "imported": [*(h for h in theirs if h not in known), *own], **({"now": True} if now else {})})
+
+
 class SystemPromptStore:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._lock = threading.Lock()
 
     def ensure(self) -> None:
         """Write the default if the file is missing (so the person finds and can edit it)."""
@@ -389,16 +414,21 @@ class SystemPromptStore:
             return default
         return text
 
-    def write(self, text: str, imported: bool = False) -> str:
-        """`imported`: the text comes from a file (see `imported()`)."""
+    def write(self, text: str, imported: bool | None = None) -> str:
+        """`imported`: the text comes from a file (True), or it is what stood there before an import (what it was then).
+        Without it this is an edit, and an edit of a text from a file stays one, however much of it is new. Only the
+        standard text or an empty field ends that."""
         clean = _clean_block(text, SYSTEM_PROMPT_MAX + 1)
         if len(clean) > SYSTEM_PROMPT_MAX:
             raise ContextError(msg("context.system_prompt_too_long", max=SYSTEM_PROMPT_MAX))
-        if imported and clean:
-            self.mark_imported(clean)  # first: the text must not be there without its mark
-        elif self._origins() is None:
-            write_json(self.origin_path, {"version": 1, "imported": []})  # was damaged; this text is the person's own
-        write_private_text(self.path, (clean or default_system_prompt()) + "\n")
+        standard = not clean or _is_default_system_prompt(clean)
+        with self._lock:
+            marked = not standard and (self.imported() if imported is None else imported)
+            if marked:
+                self.mark_imported(clean)  # first: the text must not be there without its mark
+            write_private_text(self.path, (clean or default_system_prompt()) + "\n")
+            if not marked and self._origins() != []:
+                write_json(self.origin_path, {"version": 1, "imported": []})
         return self.read()
 
     @property
@@ -406,30 +436,21 @@ class SystemPromptStore:
         return self.path.with_name(ORIGIN_FILE)
 
     def _origins(self) -> list[str] | None:
-        """Fingerprints of the texts that came from a file. None: nobody can tell any more."""
-        try:
-            found = parse_json(self.origin_path.read_bytes())
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError):
-            return None
-        known = found.get("imported") if isinstance(found, dict) else None
-        return [h for h in known if isinstance(h, str)] if isinstance(known, list) else None
+        return read_origins(self.origin_path)
 
     def mark_imported(self, text: str) -> None:
-        """This text came from a file. It is the fingerprint that counts: another text is the person's own, a text that
-        comes back (undo of a later import) is still the same."""
+        """The text in effect, now or in a moment, came from a file. `now` holds for whatever becomes of it, also in an editor
+        outside Studio; the fingerprints say it after a restore, which can bring another text (`join_origins`)."""
         known, print_ = self._origins() or [], _fingerprint(text)
-        if print_ not in known:
-            write_json(self.origin_path, {"version": 1, "imported": [*known, print_][-ORIGINS_KEPT:]})
+        write_json(self.origin_path, {"version": 1, "imported": [*(h for h in known if h != print_), print_][-ORIGINS_KEPT:], "now": True})
 
     def imported(self) -> bool:
-        """Is the base instruction in effect a text from a file, just as it came?"""
+        """Is the base instruction in effect a text from a file, or was it made out of one?"""
         text = self.read()
         if _is_default_system_prompt(text):
             return False
-        known = self._origins()
-        return known is None or _fingerprint(text) in known
+        known, found = self._origins(), read_json(self.origin_path)
+        return known is None or _fingerprint(text) in known or isinstance(found, dict) and found.get("now") is True
 
     def view(self) -> dict[str, Any]:
         text = self.read()

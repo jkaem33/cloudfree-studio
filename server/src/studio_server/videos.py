@@ -383,8 +383,12 @@ class Videos:
                       else self.part(body.start_of or "", ".start.png") if earlier is None else self.film(earlier))
             if source is None:
                 raise HTTPException(404, msg("videos.gone"))
-            image = (image_tools.read_photo(source, 2048) if earlier is None
-                     else (wan_clips if self._crossed(earlier) else picture_film).last_frame(source))
+            if earlier is None:
+                image = image_tools.read_photo(source, 2048)
+            elif self._crossed(earlier):
+                image = wan_clips.last_frame(source)
+            else:
+                image = picture_film.last_frame(source, engine=earlier["kind"] == "clip")
             image.save(self.path(row, ".start.png"))
         if begins:
             await asyncio.to_thread(self._readable, begin)
@@ -742,7 +746,7 @@ class Videos:
                 raise Stopped
             if part + 1 < row["parts"]:
                 start = work / f"{part}.png"
-                await asyncio.to_thread(lambda source, target: picture_film.last_frame(source).save(target), clip, start)
+                await asyncio.to_thread(lambda source, target: picture_film.last_frame(source, engine=True).save(target), clip, start)
         if right:
             row["pixels_right"] = True
         if len(clips) == 1:

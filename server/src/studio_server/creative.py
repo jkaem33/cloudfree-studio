@@ -279,7 +279,8 @@ def command(backend, item, body, folder, entry=None, model_root=None, styles=(),
                 "--models-dir", str(models), "--model", item.file, "--prompt-file", str(prompt),
                 "--seed", str(body.seed), "--frames", str(body.frames), "--width", str(width), "--height", str(height),
                 "--steps", "30" if text_only else "26", "--cfg", "5", "--config-json",
-                json.dumps({"shift": 5, "resolutionDependentShift": False, "sampler": engine.SAMPLER_DDIM_TRAILING}),
+                json.dumps({"shift": 5, "resolutionDependentShift": False, "sampler": engine.SAMPLER_DDIM_TRAILING,
+                            **(wan_clips.HOLD_COLOURS if body.image else {})}),
                 "--video-format", "h264", "-o", str(output)]
         if body.image:
             start = image_tools.read_photo(base64.b64decode(body.image, validate=True), 2048, still=True)

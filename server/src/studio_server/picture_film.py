@@ -207,13 +207,14 @@ def join(clips: list[Path], output: Path) -> None:
         target.mux(track.encode())
 
 
-def last_frame(path: Path) -> Image.Image:
+def last_frame(path: Path, engine: bool = False) -> Image.Image:
+    """`engine`: a clip Studio made (`film.picture`)."""
     found = None
     for found in frames(path):
         pass
     if found is None:
         raise ValueError("no picture in this video")
-    return film.picture(found)
+    return film.picture(found, engine=engine)
 
 
 def facts(path: Path) -> dict[str, Any]:

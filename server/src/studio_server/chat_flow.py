@@ -84,6 +84,7 @@ def start_aside(studio: Any, chat_id: str, body: AsideIn) -> "Run":
     question = {"role": "user", "content": text}
     assistant._check_room(chat, chat["messages"], question, "off")
     prompt = assistant._chat_prompt({**chat, "messages": [*chat["messages"], question]}, False)
+    assistant.mark(chat, prompt.tools)  # the answer can go into the message field or into a new chat
     # no `chat_id`: for the chat and its list nothing happens here
     run = Run(kind="aside")
     from .llm import flat_images

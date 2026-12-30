@@ -19,7 +19,7 @@ from .knowledge import WissenError
 from .schedule_files import SETTLE_SECONDS, Inbox, SaveTo, Watch
 from .schedule_files import save as save_file
 from .schedule_times import missed, moment, upcoming
-from .storage import fitting, load_or_set_aside, write_json
+from .storage import PART_DEPTH, fitting, load_or_set_aside, too_deep, write_json
 from .videos import WORKING
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,7 @@ RUN_KEYS = ("manual", "by_hand", "started", "file", "tries", "hand_tries")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _LAST_MOMENT = 253_402_300_799  # the year 9999: no clock and no page knows a later one
 _RUN = {**dict.fromkeys(("text", "model", "error", "file", "saved", "save_error"), str), "sources": [str]}
+_RUN_FLAGS = ("by_hand", "file_cut", "truncated", "shortened", "empty")
 
 
 NodeId = Annotated[int, Field(strict=True, ge=1, le=9007199254740991)]
@@ -229,16 +230,26 @@ def is_moment(value):
 
 
 def sound(row):
+    """Every field Studio reads or shows is as Studio writes it. Whatever else a file holds stays there, see `shown`."""
     try:
         Spec.model_validate(row, strict=True)
         return bool(isinstance(row["id"], str) and _ID.fullmatch(row["id"])
                     and isinstance(row["enabled"], bool) and is_moment(row["next"])
                     and is_moment(row.get("manual", 0)) and isinstance(row.get("file", ""), str)
+                    and all(type(row.get(key, 0)) is int for key in ("tries", "hand_tries"))
                     and (row.get("started") is None or is_moment(row["started"])) and isinstance(row["history"], list)
                     and all(fitting(run, _RUN) == run and is_moment(run["at"]) and is_moment(run.get("late", 0))
                             for run in row["history"]))
     except (ValueError, TypeError, KeyError):
         return False
+
+
+def shown(row):
+    """A checked row for the page, only with the fields that `sound` looked at."""
+    known = {key: row[key] for key in (*Spec.model_fields, "id", "enabled", "next", "manual", "file", "tries", "damaged") if key in row}
+    runs = [{**{key: run[key] for key in ("at", "late", *_RUN) if key in run}, **{key: bool(run[key]) for key in _RUN_FLAGS if key in run}}
+            for run in row["history"]]
+    return {**known, "history": runs}
 
 
 def at_rest(row):
@@ -262,6 +273,8 @@ def checked(row):
         # The same entry gets the same id on every read, so its Remove button works
         uid = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()[:32]
         log.warning("Scheduled workflow %s is damaged and stays off", uid)
+    if too_deep(kept, PART_DEPTH):  # with the stand-in around it, the file could not be read any more
+        kept = json.dumps(kept, ensure_ascii=False)
     return {"id": uid, "name": name[:100] if isinstance(name, str) and name else "?", "steps": [], "text": "",
             "minutes": 60, "profile": "normal", "knowledge": False, "enabled": False, "next": 0, "history": [],
             "damaged": kept}
@@ -302,17 +315,17 @@ class Schedules:
         now = time.time()
         folders = self.studio.wissen.folders
         why = self.waiting()
-        shown = []
+        rows = []
         for row in self.read():
             uid, watch = row["id"], row.get("watch")
             runs = uid in self.active
             due = "manual" in row or row["enabled"] and (row["next"] <= now and (not watch or "file" in row)
                                                          or watch and (uid in self.arrivals or why not in (None, "busy")))
-            shown.append(dict(
-                row, running=runs, waiting=("next" if self.behind() else None) if runs else why if due else None,
+            rows.append(dict(
+                shown(row), running=runs, waiting=("next" if self.behind() else None) if runs else why if due else None,
                 shown={key: folders.display(Path(row[key]["folder"])) for key in ("watch", "save") if row.get(key)},
                 **{"looked": self.inbox.looked.get(uid), "note": self.notes.get(uid)} if watch else {}))
-        return shown
+        return rows
 
     def check_folders(self, uid, spec):
         """May this schedule use its folders? What is in a watched one now is not new."""

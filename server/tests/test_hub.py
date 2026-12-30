@@ -147,6 +147,14 @@ def test_mlx_bundles_and_rejected_code(client, settings, monkeypatch):
         assert not client.post(path + "search", json=query).json()["files"]
 
 
+def test_an_mlx_model_needs_the_tokenizer_file_that_studio_checks(monkeypatch):
+    monkeypatch.setattr(hub, "fetch", lambda *_, **__: b'{"model_type": "llama", "quantization": {}}')
+    for name, offered in (("tokenizer.json", True), ("tokenizer.model", False)):
+        info = {"sha": "a" * 40, "siblings": [{"rfilename": "config.json", "size": 43}, *(
+            {"rfilename": file, "size": 100, "lfs": {"sha256": "b" * 64}} for file in (name, "model.safetensors"))]}
+        assert bool(hub.mlx_bundle("test/model", info, "mit", "mlx")) == offered
+
+
 def test_a_config_nested_without_end_is_refused(client, monkeypatch):
     raw = b"[" * 200_000
     info = {"sha": "a" * 40, "cardData": {"license": "mit"}, "siblings": [

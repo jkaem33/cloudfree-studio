@@ -101,6 +101,23 @@ def test_a_pipe_or_a_device_in_place_of_a_file_holds_nothing_up(tmp_path, home, 
     assert all(e["fehler"] and not e["n_chunks"] for e in w.index.snapshot().values())
 
 
+def test_a_folder_in_place_of_a_file_is_closed_again(docs, monkeypatch):
+    (docs / "a.txt").mkdir()
+    opened, real = [], knowledge._open_inside
+
+    def noted(path, base):
+        opened.append(real(path, base))
+        return opened[-1]
+
+    monkeypatch.setattr(knowledge, "_open_inside", noted)
+    with pytest.raises(OSError):
+        knowledge.read_shared(docs / "a.txt", docs, 1000)
+    assert opened or platform_support.IS_WINDOWS  # Windows does not even open it
+    for fd in opened:
+        with pytest.raises(OSError):
+            os.fstat(fd)
+
+
 def test_a_file_that_grew_is_read_only_up_to_the_limit(tmp_path, home, docs, monkeypatch):  # noqa: F811
     monkeypatch.setattr(knowledge, "TEXT_MAX_BYTES", 1000)
     w = open_wissen(tmp_path, home)

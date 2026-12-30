@@ -5,7 +5,7 @@ import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, Cha
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
-import { chatDraft, draftOf, forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, quotedIn, setQuoted, TEMPORARY_DRAFT } from '../lib/drafts'
+import { chatDraft, forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, quotedIn, TEMPORARY_DRAFT } from '../lib/drafts'
 import { forgetQuestions } from '../lib/inputHistory'
 import { storedProjekt } from '../lib/project'
 import { forgetQueues, leaveQueue } from './queue'
@@ -667,9 +667,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         setStream(null)
       }
       if (!id) {
-        const draft = draftTemporary ? TEMPORARY_DRAFT : chatDraft(null)
-        const quotes = quotedIn(draft)
-        if (!draftOf(draft).trim()) setQuoted(draft, [])
+        const quotes = quotedIn(draftTemporary ? TEMPORARY_DRAFT : chatDraft(null))
         try {
           // a new chat belongs to the active project (its context goes to Qwen)
           const chat = await api.createChat(draftPersona, storedProjekt(), draftTemporary, draftManner, quotes)
@@ -688,7 +686,6 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           if (mode.kind === 'message') mode.created?.(chat.id)
           rememberActive(chat.id)
         } catch (err) {
-          setQuoted(draft, quotes) // the message goes back into the field
           endStream()
           throw new Error(errorText(err), { cause: err })
         }

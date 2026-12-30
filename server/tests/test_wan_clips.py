@@ -40,6 +40,26 @@ def mp4(path, frames, bit_rate=6_000_000):
     return path
 
 
+def untagged(path, frames):
+    """As Draw Things writes it: BT.709, and the file does not say so."""
+    with pytest.MonkeyPatch.context() as patch:
+        plain = picture_film._writer
+
+        def writer(target, size, fps, bit_rate):
+            track = plain(target, size, fps, bit_rate)
+            track.cctx.color_primaries = track.cctx.color_trc = track.cctx.colorspace = 2
+            return track
+        patch.setattr(picture_film, "_writer", writer)
+        convert = film.video_frame
+
+        def frame(image):
+            made = convert(image)
+            made.colorspace = made.color_trc = made.color_primaries = 2
+            return made
+        patch.setattr(film, "video_frame", frame)
+        return mp4(path, frames, 12_000_000)
+
+
 def read(path):
     return [np.asarray(film.picture(frame)) for frame in picture_film.frames(path)]
 
@@ -135,7 +155,7 @@ class Engine:
     """Draw Things with Wan 2.2: the clip shows the start picture moving, and gets dull."""
 
     def __init__(self, faulty=True, dull=0.):
-        self.faulty, self.dull, self.seen, self.made = faulty, dull, [], []
+        self.faulty, self.dull, self.seen, self.made, self.settings = faulty, dull, [], [], []
 
     async def __call__(self, argv, folder, output, *_):
         size = int(argv[argv.index("--width")+1]), int(argv[argv.index("--height")+1])
@@ -145,9 +165,10 @@ class Engine:
             with Image.open(argv[argv.index("--image")+1]) as start:
                 picture = turn(np.asarray(start.convert("RGB")))
         self.seen.append(picture)
+        self.settings.append(json.loads(argv[argv.index("--config-json")+1]))
         frames = moving(picture, int(argv[argv.index("--frames")+1]))
         frames = [np.clip((f-120.)*(1-self.dull*min(1, i/8))+120, 0, 255).astype(np.uint8) for i, f in enumerate(frames)]
-        mp4(output, [turn(frame) for frame in frames], 12_000_000)
+        untagged(output, [turn(frame) for frame in frames])
         self.made.append(output.read_bytes())
         return 2, output
 
@@ -201,6 +222,32 @@ def test_start_picture_and_frames_are_put_right(wan, tmp_path):
     assert off(engine.seen[1], start) == 0
 
 
+def test_only_a_clip_from_a_picture_holds_its_colours(wan, tmp_path):
+    """Without this setting a bright picture lost 32 of 209 levels within eight frames (measured on a Mac)."""
+    engine = wan.runs(Engine())
+    render(wan, tmp_path)
+    render(wan, tmp_path, scene())
+    assert [made.get("colorCalibration") for made in engine.settings] == [None, "lab"]
+    assert all(made["shift"] == 5 and made["resolutionDependentShift"] is False for made in engine.settings)
+
+
+def test_the_colours_of_the_engine_are_read_as_it_wrote_them(wan, tmp_path):
+    plain = np.zeros((512, 832, 3), np.uint8)
+    for at, colour in enumerate([(200, 40, 40), (40, 160, 50), (40, 60, 190), (187, 187, 187)]):
+        plain[:, at*208:] = colour
+    clip = untagged(tmp_path/"clip.mp4", [plain]*5)
+    assert off(read(clip)[0], plain) > 4  # what a reader takes it for that is not told
+    order = wan_clips.Order(tmp_path, tmp_path/"cli")
+    order.crossed = False
+    made, right = wan_clips.mend(clip, tmp_path/"out.mp4", order, None)
+    assert made == clip and right
+    assert off(np.asarray(picture_film.last_frame(clip, engine=True)), plain) < 2
+    start = tmp_path/"start.png"
+    Image.fromarray(plain).save(start)
+    made, right = wan_clips.mend(clip, tmp_path/"out.mp4", order, start)
+    assert right and off(read(made)[0], plain) < 2.5 and off(read(made)[-1], plain) < 2.5
+
+
 def test_a_repaired_engine_is_noticed_and_its_clip_stays_as_it_is(wan, tmp_path):
     engine = wan.runs(Engine(faulty=False))
     answer, _ = render(wan, tmp_path)
@@ -231,8 +278,8 @@ def ordered(client, **more):
 def test_a_new_clip_goes_on_from_an_old_one_that_is_still_wrong_on_the_disk(wan):
     studio, engine = wan.app.state.studio, wan.runs(Engine())
     first = ordered(wan)
-    note = json.loads((studio.videos.root/f"{first['id']}.json").read_text(encoding="utf-8"))
-    assert note["pixels_right"] is True
+    file = studio.videos.root/f"{first['id']}.json"
+    assert wait_for(lambda: json.loads(file.read_text(encoding="utf-8")).get("pixels_right") is True)
     path = studio.videos.film(first)
     last = read(path)[-1]
     second = ordered(wan, from_video=first["id"])
@@ -264,7 +311,25 @@ def test_a_reworked_clip_is_put_right_too(tmp_path):
     done = asyncio.run(temporal.transform(source, tmp_path/"out.mp4", body, tmp_path, entry, SimpleNamespace(binary="cli"),
                                           guided.nothing, asyncio.Event(), paint, None, order))
     assert done == 20 and len(engine.seen) == 2
+    assert engine.settings[0]["colorCalibration"] == "lab"
     before, after = read(source), read(tmp_path/"out.mp4")
     assert off(engine.seen[0], before[0]) < 1
     assert wan_clips.crossed(after) is False
     assert contrast(after[16]) > .9*contrast(before[16])
+
+
+def test_an_old_clip_is_put_right_before_it_is_reworked(tmp_path):
+    """From before the repair, still exchanged on the disk, and the canvas has another size than the clip."""
+    right = moving(scene((640, 400)), 17)
+    source = mp4(tmp_path/"source", [wan_clips.uncrossed(frame) for frame in right], 12_000_000)
+    body = guided.Transform(model="wan-2.2-ti2v-5b", kind="video", prompt="x", consent=True, stability=0)
+    engine, order = Engine(), wan_clips.Order(tmp_path, tmp_path/"cli")
+
+    async def paint(argv, target, size):
+        await engine(argv, tmp_path, target)
+    entry = SimpleNamespace(files=[SimpleNamespace(path="m")])
+    asyncio.run(temporal.transform(source, tmp_path/"out.mp4", body, tmp_path, entry, SimpleNamespace(binary="cli"),
+                                   guided.nothing, asyncio.Event(), paint, None, order))
+    size = engine.seen[0].shape[1::-1]
+    wanted = film.prepare(Image.fromarray(right[0]), size)
+    assert off(engine.seen[0], np.asarray(wanted)) < 3

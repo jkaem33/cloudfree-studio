@@ -122,10 +122,17 @@ def _read_files(research: Any) -> bool:
 
 def has_skill_text(chat: dict[str, Any]) -> bool:
     """True if instructions of a skill are or were in this chat, or an answer was written under a persona, a manner or a
-    base instruction from a file (`imported` on the answer, see `ChatContext.imported`). A skill may come from a file too,
-    and in older data nothing tells those apart. It counts only for connected programs that run without asking. Like
-    `foreign`, `skilled` is stored for good: the text of such an answer can outlive its marks."""
+    base instruction from a file or beside the sentence of a skill from one (`Assistant.mark`; earlier `imported` on the
+    answer). A skill may come from a file too, and in older data nothing tells those apart. It counts only for connected
+    programs that run without asking. Like `foreign`, `skilled` is stored for good: the text of such an answer can outlive
+    its marks."""
     return chat.get("skilled") is True or _any_message_with(chat, ("skill", "skills", "imported"))
+
+
+def passes_on_skill_text(chat: dict[str, Any]) -> bool:
+    """Is a chat that repeats text of this one (a summary, a quote) one with skill text? Also if the model read a text of a
+    connected program here that nobody had confirmed (`unconfirmed`)."""
+    return has_skill_text(chat) or bool(chat.get("unconfirmed"))
 
 
 def _all_messages(chat: dict[str, Any]) -> list[dict[str, Any]]:
@@ -222,7 +229,7 @@ _CHAT = {
     **dict.fromkeys(("title", "created_at", "updated_at", "pinned_at", "archived_at", "deleted_at", "persona_id", "projekt_id", "summary",
                      "manner", "title_source"), str),
     "messages": [_MESSAGE], "summary_of": {"id": str, "title": str}, "continued_in": {"id": str, "title": str},
-    "connections": [str], "refused_notes": [str], "imported": {"from": str, "at": str, "updated_at": str},
+    "connections": [str], "unconfirmed": [str], "refused_notes": [str], "imported": {"from": str, "at": str, "updated_at": str},
     "interrupted_edit": _EDIT, "replaced": {"token": str, "messages": [_MESSAGE], "interrupted_edit": _EDIT},
     "condensed": [{**dict.fromkeys(("id", "first", "last", "text", "created_at"), str), "saved": _NUMBER}],
     "recap": {"message_id": str, "text": str, "at": str}, "follow_ups": dict,
@@ -474,8 +481,8 @@ class ChatStore:
             if message.get("id") != message_id:
                 continue
             now = now_iso()
-            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "skilled", "temporary", "manner", "condensed")
-                      if key in source}
+            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "skilled", "unconfirmed",
+                                                   "temporary", "manner", "condensed") if key in source}
             branch.update(id=secrets.token_hex(16), title=("⑂ " + source["title"])[:TITLE_MAX],
                           auto_title=False, created_at=now, updated_at=now,
                           messages=source["messages"][:index + 1])

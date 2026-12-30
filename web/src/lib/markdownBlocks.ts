@@ -10,7 +10,7 @@
  * whole text in one piece anyway.
  */
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/
 const LIST_ITEM = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 /** Link reference or footnote definition: it acts on the whole document, not one block. */
 const DEFINITION = /^ {0,3}\[[^\]\n]+\]:/m
@@ -27,41 +27,184 @@ function startsFreshBlock(line: string): boolean {
   return true
 }
 
-/**
- * The parser's time grows with the square of the marks in one paragraph and of the lines outside of code, and it calls
- * itself once for each level. Beyond these numbers the window would stand still, or run out of stack.
- */
-const CHARS_MAX = 300_000, MARKS_MAX = 2_000, LINES_MAX = 20_000, CELLS_MAX = 50_000
-/** 100 levels: marks in one line, or a list item that far to the right. */
-const DEEP = /^(?:\s*(?:>|[-*+]\s|\d{1,9}[.)]\s)){100}|^(?: {2}|\t){100}\s*(?:[-*+]|\d{1,9}[.)])\s/
-const MARK = /[*_~]+|[[\]]/g
-const ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s/
-const DELIMITER = /^[\s|:-]+$/
-const columnsOf = (row: string) => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).length
+/* ---------- limits, so that no text makes the window stand still ---------- */
 
-/** Is this too much to be shown with formatting? No answer of a model comes near it, but a text somebody made can. */
+const CHARS_MAX = 300_000, STEPS_MAX = 50_000_000
+const BLANK = /^[ \t]*$/, UNDERLINE = /^[ \t]*(?:-+|=+)[ \t]*$/
+/** One mark at the start of a line that opens a list, a quote or a footnote, or goes on with it. */
+const CONTAINER = /[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)|\[\^(?:[^\]\\]|\\.)*\]:)/y
+
+function containersIn(line: string): number {
+  let count = 0
+  CONTAINER.lastIndex = line.startsWith('\ufeff') ? 1 : 0
+  while (CONTAINER.test(line)) count++
+  return count
+}
+
+/**
+ * Is this too long to be parsed? Each list item, line of a quote and underlined heading costs the parser a walk over all
+ * lines before it: 10,000 of them fit. They count in code too, because only the parser knows what is code, and a check that
+ * guesses can be led astray. Everything else is limited where the parser reads it (`remarkLimits`).
+ */
 export function tooMuchMarkdown(text: string): boolean {
   if (text.length > CHARS_MAX) return true
-  let fence = '', before = '', marks = 0, lines = 0, columns = 0, cells = 0
-  for (const line of text.split('\n')) {
-    const mark = FENCE.exec(line)?.[1] ?? ''
-    if (fence) {
-      if (mark.startsWith(fence) && line.trim() === mark) fence = ''
+  let lines = 0, steps = 0, inside = false, blank = true
+  for (const line of text.split(/\r\n?|\n/)) {
+    lines++
+    if (BLANK.test(line)) {
+      blank = true
       continue
     }
-    fence = mark
-    const blank = isBlank(line)
-    if (blank) columns = 0
-    else if (!columns && line.includes('|') && line.includes('-') && DELIMITER.test(line) && columnsOf(line) === columnsOf(before)) columns = columnsOf(line)
-    if (columns) cells += columns
-    else lines++
-    // a paragraph goes on over its lines; an item of a list and a row of a table stand alone
-    if (blank || columns || ITEM.test(line)) marks = 0
-    marks += line.match(MARK)?.length ?? 0
-    if (marks > MARKS_MAX || lines > LINES_MAX || cells > CELLS_MAX || DEEP.test(line)) return true
-    before = line
+    const opened = containersIn(line)
+    // only an empty line and then one without indentation surely end what is open
+    inside = opened > 0 || (inside && !(blank && /^[^ \t]/.test(line)))
+    blank = false
+    if (inside || UNDERLINE.test(line)) steps += (lines + line.length) * Math.max(1, opened)
+    if (steps > STEPS_MAX) return true
   }
   return false
+}
+
+/** What the parser hands to an extension (micromark), as far as it is used here. */
+type Code = number | null
+type State = (code: Code) => State | undefined
+interface Effects { enter(type: Part): unknown; exit(type: Part): unknown; consume(code: Code): void }
+type Part = 'data' | 'lineEnding'
+interface Reader { now(): { column: number; offset: number }; events: [string, { start: { offset: number } }][] }
+interface Node { type: string; children?: Node[]; align?: unknown[]; value?: string; position?: { start: { offset?: number }; end: { offset?: number } } }
+
+/** Steps over what stands before each sign in its paragraph, for the whole text. */
+const WALKED_MAX = 200_000_000
+/** A mark (emphasis, bracket) costs as much as this many other signs: about 2,000 marks fit into one paragraph. */
+const MARK = 10
+/** About 1,000 words into a paragraph. */
+const FAR = 2_000
+/** Searches in vain in one paragraph, how far to the right a list or a quote may begin, and cells of all tables. */
+const VAIN_MAX = 30, COLUMN_MAX = 100, CELLS_MAX = 50_000
+
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
+const WORD = `0123456789+-.${LETTERS}${LETTERS.toUpperCase()}`, MARKS = '*_~[]', SIGNS = '!&\\`$<'
+const codes = (signs: string): ReadonlySet<Code> => new Set([...signs].map((one) => one.charCodeAt(0)))
+const IN_WORD = codes(`${WORD}_`), ANY_SIGN = codes(MARKS + SIGNS)
+const endsLine = (code: Code) => code === null || code < -2
+
+/**
+ * remark plugin: limits that are counted while the parser reads, so nothing can stand for it as something else than what
+ * was counted. Beyond them the rest of a paragraph is text without formatting. It comes behind the plugins with signs of
+ * their own.
+ */
+export function remarkLimits(this: { data(): object }) {
+  const data = this.data() as { micromarkExtensions?: unknown[]; fromMarkdownExtensions?: unknown[] }
+  let walked = 0
+  /** Asked at a sign before the parser's own rules; with `nok` they read it. */
+  const rule = (cost: (reader: Reader) => number, words = false) => ({
+    tokenize(this: Reader, effects: Effects, ok: State, nok: State): State {
+      let all = false
+      const text: State = (code) => {
+        if (!endsLine(code) && (all || !ANY_SIGN.has(code))) {
+          effects.consume(code)
+          return text
+        }
+        effects.exit('data')
+        return all ? line(code) : ok(code)
+      }
+      const line: State = (code) => {
+        if (code === null) return ok(code)
+        if (!endsLine(code)) {
+          effects.enter('data')
+          return text(code)
+        }
+        effects.enter('lineEnding')
+        effects.consume(code)
+        effects.exit('lineEnding')
+        return line
+      }
+      return (code) => {
+        walked += cost(this)
+        all = walked > WALKED_MAX
+        // at each word gfm looks back for an open bracket, for the sake of bare addresses; it finds them again afterwards
+        if (!all && !(words && this.events.length > FAR)) return nok(code)
+        effects.enter('data')
+        return text(code)
+      }
+    },
+  })
+  /** A sign that looks for its end up to the end of the paragraph. After too often in vain, the next ones are text. */
+  const search = (next = '') => {
+    const vain = new WeakMap<object, number>(), follows = codes(next)
+    // `add: 'after'` is asked once the parser's own rule has failed
+    return [false, true].map((failed) => ({
+      ...(failed && { add: 'after' }),
+      tokenize(this: Reader, effects: Effects, ok: State, nok: State): State {
+        const second: State = (code) => {
+          if (next && !follows.has(code)) return nok(code)
+          const count = vain.get(this) ?? 0
+          if (failed) vain.set(this, count + 1)
+          if (failed || count < VAIN_MAX) return nok(code)
+          effects.exit('data')
+          return ok(code)
+        }
+        return (code) => {
+          effects.enter('data')
+          effects.consume(code)
+          return second
+        }
+      },
+    }))
+  }
+  // asked wherever a list, a quote or a footnote could begin, inside of those that are open
+  const depth = {
+    tokenize(this: Reader, _effects: Effects, _ok: State, nok: State): State {
+      return (code) => {
+        if (this.now().column > COLUMN_MAX) throw new RangeError('Markdown nested too deeply')
+        return nok(code)
+      }
+    },
+  }
+  /** `previous` as in the parser's own rules: a row of the same sign, and a word, is one thing. */
+  const at = (signs: string, rules: object[], same = (code: Code, sign: number) => code === sign) => Object.fromEntries([...signs].map((char) => {
+    const sign = char.charCodeAt(0)
+    return [sign, rules.map((one) => ({ ...one, previous: (code: Code) => !same(code, sign) }))]
+  }))
+  const steps = (reader: Reader) => reader.events.length
+  const sign = rule(steps), mark = rule((reader) => steps(reader) * MARK)
+  // a closing bracket copies what stands between it and the opening one, and goes over it a few times
+  const close = rule((reader) => steps(reader) * MARK + 4 * (reader.now().offset - (reader.events[0]?.[1].start.offset ?? 0)))
+  const inWord = (code: Code) => IN_WORD.has(code)
+  ;(data.micromarkExtensions ??= []).push({
+    text: {
+      ...at(MARKS, [mark]), ...at(SIGNS, [sign]), ...at(WORD, [rule(steps, true)], inWord), ...at('wW', [rule(steps, true), ...search('wW')], inWord),
+      ...at('`', [sign, ...search()]), ...at('$', [sign, ...search('$')]), ...at('<', [sign, ...search('!?')]), ...at(']', [close, ...search('(')]),
+    },
+    string: at('&\\', [sign]),
+    document: at('>*+-[0123456789', [depth]),
+  })
+
+  // Afterwards gfm looks for bare addresses in each text, from each "www." to the next blank. Not in such a text:
+  const far = (text = '') => text.split(/\s+/).some((part) => part.length > FAR && (part.match(/www\.|https?:/gi)?.length ?? 0) > VAIN_MAX)
+  const nodes = (tree: Node, see: (node: Node) => void) => {
+    const open = [tree]
+    for (let node; (node = open.pop()); ) {
+      see(node)
+      for (const child of node.children ?? []) open.push(child)
+    }
+  }
+  ;(data.fromMarkdownExtensions ??= []).unshift({ transforms: [(tree: Node) => nodes(tree, (node) => {
+    if (node.type === 'text' && far(node.value)) node.type = 'words'
+  })] })
+
+  return (tree: Node, file: { value: unknown }) => {
+    let cells = 0
+    nodes(tree, (node) => {
+      if (node.type === 'words') node.type = 'text'
+      // short rows are filled up: a few characters can be millions of cells
+      if (node.type === 'table' && (cells += (node.align?.length ?? 0) * (node.children?.length ?? 0)) > CELLS_MAX) {
+        node.type = 'code'
+        node.value = String(file.value).slice(node.position?.start.offset, node.position?.end.offset)
+        delete node.children
+      }
+    })
+  }
 }
 
 export function splitMarkdownBlocks(text: string): string[] {

@@ -37,19 +37,24 @@ function Arguments({ call }: { call: ConnectionCall }) {
   if (!rows.length) return <p className="call__none">{t('connect.calls.noArguments')}</p>
   return <dl className="call__args">
     {rows.map(([name, value]) => <div key={name}>
-      <dt translate="no">{plain(name)}</dt>
+      <dt translate="no"><Lines text={plain(name)} /></dt>
       <dd translate="no"><pre tabIndex={0}>{shownValue(value)}</pre></dd>
     </div>)}
   </dl>
 }
 
-/** Empty lines say how many they are: nobody scrolls past them to what comes after. */
-function Lines({ text }: { text: string }) {
+/** Long stretches of nothing say how long they are: nobody scrolls past them to what comes after. */
+export function Lines({ text }: { text: string }) {
   const t = useT()
-  const parts = text.split(/(\n(?:[^\S\n]*\n){5,})/)
-  return parts.map((part, i) => i % 2
-    ? <Fragment key={i}>{'\n'}<span className="call__gap" translate="yes">{t('connect.calls.emptyLines', { count: part.split('\n').length - 2 })}</span>{'\n'}</Fragment>
-    : part)
+  // five empty lines, or a hundred blanks of any kind, also mixed with line breaks
+  const parts = text.split(/(\n(?:[^\S\n]*\n){5,}|\s{100,})/)
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return part
+    const lines = part.split('\n').length - 2
+    const blanks = part.length - lines - 1
+    return <Fragment key={i}>{'\n'}<span className="call__gap" translate="yes">
+      {lines >= 5 && blanks < 100 ? t('connect.calls.emptyLines', { count: lines }) : t('connect.calls.blanks', { count: part.length })}</span>{'\n'}</Fragment>
+  })
 }
 
 /** What goes along with a call that waits. Nothing of it hides in a box that scrolls: a long value says how long it is and is opened with a button. */
@@ -65,7 +70,7 @@ function WaitingArguments({ call, seen, onSeen }: { call: ConnectionCall; seen: 
       const long = isLong(text)
       const whole = !long || !!open[name]
       return <div key={name}>
-        <dt translate="no">{plain(name)}</dt>
+        <dt translate="no"><Lines text={plain(name)} /></dt>
         <dd>
           {long && <button type="button" className={cx('btn btn--sm', seen.includes(name) ? 'btn--ghost' : 'btn--secondary')} aria-expanded={whole} aria-controls={`${id}-${i}`}
             onClick={() => { setOpen({ ...open, [name]: !whole }); onSeen(name) }}>
@@ -116,7 +121,7 @@ function OpenCall({ call, layout }: { call: ConnectionCall; layout: string }) {
   return <section ref={card} className={cx('call call--open', asks && 'call--asks')} aria-labelledby={`${id}-t`}>
     <h3 className="call__title" id={`${id}-t`}>
       {asks ? <Plug width={15} height={15} strokeWidth={1.75} aria-hidden /> : <Spinner size={14} />}
-      <span>{asks ? question : t('connect.calls.runs', { server: plain(call.server_name), tool: toolName(call) })}</span>
+      <span>{asks ? <Lines text={question} /> : t('connect.calls.runs', { server: plain(call.server_name), tool: toolName(call) })}</span>
     </h3>
     {asks ? <WaitingArguments call={call} seen={seen} onSeen={(name) => setSeen((before) => [...before, name])} /> : <Arguments call={call} />}
     {asks && <>

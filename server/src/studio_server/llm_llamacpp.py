@@ -269,6 +269,9 @@ def find_gguf(model_path: Path) -> tuple[Path | None, Path | None]:
     return (models[0] if models else None), (mmproj[0] if mmproj else None)
 
 
+HEADER_BYTES = 64 * 1024**2  # up to the kinds of the tokens; usual files have them within the first 10 MB
+
+
 def control_tokens(model: Path) -> list[str]:
     """The tokens llama-server reads as control tokens in a prompt, from the header of the GGUF file."""
     sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
@@ -280,6 +283,8 @@ def control_tokens(model: Path) -> list[str]:
             data = f.read(n)
             if len(data) != n:
                 raise ValueError("the header ends too early")
+            if f.tell() > HEADER_BYTES:
+                raise ValueError("the header is too large")
             return int.from_bytes(data, "little")
 
         def size(largest: int = 1 << 24) -> int:

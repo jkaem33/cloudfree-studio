@@ -53,6 +53,7 @@ describe('what is read aloud', () => {
   it('leaves out marks, links and sources', () => {
     expect(plainSpeech('## **Bold** and *soft*, see [the page](https://a.example/x) [W1] `run` 🙂')).toBe('Bold and soft, see the page run')
     expect(plainSpeech('- one\n- two')).toBe('one two')
+    expect(plainSpeech('one\r\r  - two\u2028***\r\t2. three\r ---\rfour')).toBe('one two three four')
     expect(plainSpeech('snake_case_name stays')).toBe('snake_case_name stays')
   })
   it('takes a source mark out with its brackets and the space before it', () => {
@@ -93,7 +94,12 @@ describe('what is read aloud', () => {
     expect(nextSpeech('.'.repeat(1_000_000) + ' Next', 0, false, notes)?.to).toBe(1_000_000)
     for (const part of ['[', '![', '[a](', '[1](', '([1]', '[1, ', ' (']) plainSpeech(part.repeat(400_000))
     for (const part of ['|', '```\n', '- a [1]\n', '| \n', ' ']) speechText(part.repeat(300_000))
-    expect(Date.now() - begin).toBeLessThan(8000)
+    // line ends that are no "\n": each one is the start of a line
+    for (const part of ['\r', '\u2028', '-\r\r', '- \u2029 ', '*\r\r_ ']) {
+      speechText(`Hello${part.repeat(300_000)}a`)
+      nextSpeech(`Hello${part.repeat(300_000)}a`, 0, true, notes)
+    }
+    expect(Date.now() - begin).toBeLessThan(12_000)
   })
   it('only mentions code and tables, and waits until they are complete', () => {
     const text = 'Try this:\n```py\nprint(1)\n```\nDone.\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThat is all.'

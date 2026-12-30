@@ -4,7 +4,7 @@
 to the question: `cat notes.txt | ./studio "Summarize this"`. It uses the local API of the Studio that is running, with
 its rules and limits. It finds the token and the port in the data folder, which only the same account can read, never
 prints the token and never switches the API on. Only the standard library, and only 127.0.0.1. The token and the
-question go to no program of another account that has taken the port (`listener.py`).
+question go only to a program of this account (`listener.far_end`).
 """
 from __future__ import annotations
 
@@ -48,6 +48,10 @@ i18n.register({
                                 "It got neither your question nor the token. Start Studio in your account, then try again.",
                           "de": "An 127.0.0.1:{port} antwortet ein Programm eines anderen Kontos dieses Computers. "
                                 "Es hat weder deine Frage noch das Token bekommen. Starte Studio in deinem Konto und versuch es dann noch einmal."},
+    "ask.unknown_account": {"en": "This command cannot see which account of this computer the program at 127.0.0.1:{port} belongs to. "
+                                  "It got neither your question nor the token. Try again in a moment, or ask in Studio itself.",
+                            "de": "Dieser Befehl sieht nicht, zu welchem Konto dieses Computers das Programm an 127.0.0.1:{port} gehört. "
+                                  "Es hat weder deine Frage noch das Token bekommen. Versuch es gleich noch einmal oder frag in Studio selbst."},
     "ask.lost": {"en": "The connection to Studio broke off.", "de": "Die Verbindung zu Studio ist abgerissen."},
     "ask.cut": {"en": "The answer stops here because it reached the length limit.",
                 "de": "Die Antwort hört hier auf, weil die Höchstlänge erreicht ist."},
@@ -200,9 +204,10 @@ def _ask(args: argparse.Namespace, port: int, token: str, content: str) -> int:
         body["response_format"] = {"type": "json_object"}
     connection = http.client.HTTPConnection(HOST, port, timeout=WAIT_SECONDS)
     try:
-        connection.connect()  # first, so that nobody can take the port between the look and the question
-        if listener.owner(HOST, port) == listener.OTHER:
-            raise Problem(NOT_RUNNING, msg("ask.other_account", port=port))
+        connection.connect()  # first: the look is at the program that holds this connection, and the question goes through it
+        whose = listener.far_end(connection.sock.getsockname(), connection.sock.getpeername())
+        if whose != listener.OWN:
+            raise Problem(NOT_RUNNING, msg("ask.other_account" if whose == listener.OTHER else "ask.unknown_account", port=port))
         connection.request("POST", "/v1/chat/completions", json.dumps(body).encode("utf-8"), {
             "Authorization": f"Bearer {token}", "Content-Type": "application/json", "X-Cloudfree-Lang": i18n.current_lang()})
         response = connection.getresponse()

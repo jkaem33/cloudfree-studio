@@ -397,6 +397,7 @@ class ChatHints:
             return (own, {}) if asked or kind == "recap" else ([], {})
         asked_last = {"role": "user", "content": _instruction(kind, chat, question, answer)}
         prompt = studio.assistant._chat_prompt({**chat, "messages": [*chat["messages"], asked_last]}, False)
+        studio.assistant.mark(chat, prompt.tools)
         began = self._began.get(chat["id"])
         if began is not None and prompt.messages[0]["role"] == "system":
             # word for word the start the last answer had, else the slot reads the whole chat again

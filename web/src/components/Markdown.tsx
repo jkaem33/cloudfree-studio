@@ -6,7 +6,7 @@ import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, Image
 import { HtmlRun } from './HtmlRun'
 import { Spinner, copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
-import { splitMarkdownBlocks, tooMuchMarkdown } from '../lib/markdownBlocks'
+import { remarkLimits, splitMarkdownBlocks, tooMuchMarkdown } from '../lib/markdownBlocks'
 import { ChoiceBlock, ChoiceWait } from './ChoiceBlock'
 import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
 import { parseChoice, settleChoice } from '../lib/choice'
@@ -427,7 +427,7 @@ function useMath(needed: boolean): MathPlugins | null {
   return needed ? (plugins ?? mathLoaded) : null
 }
 
-const BASE_PLUGINS: Plugins = [remarkGfm]
+const BASE_PLUGINS: Plugins = [remarkGfm, remarkLimits]
 const NO_PLUGINS: Plugins = []
 
 /** One parsed piece of Markdown. Memoised on its text: finished blocks are not parsed again. */
@@ -461,7 +461,12 @@ export const Markdown = memo(function Markdown({ text, answer = false, ...more }
   answer?: boolean
 }) {
   const shown = useMemo(() => (answer ? settleChoice(text, more.streaming) : text), [answer, text, more.streaming])
-  const tooMuch = useMemo(() => tooMuchMarkdown(shown), [shown])
+  const tooMuch = useMemo(() => {
+    if (tooMuchMarkdown(shown)) return true
+    // formulas get lines of their own, and with them what stands in them
+    const read = normalizeMath(shown)
+    return read !== shown && tooMuchMarkdown(read)
+  }, [shown])
   if (tooMuch) return <Unformatted text={text} />
   return <OwnCrash text={text}><Formatted text={shown} {...more} /></OwnCrash>
 })
@@ -540,8 +545,9 @@ function Formatted({
   const remarkPlugins = useMemo<Plugins>(() => {
     if (!math && !pages && !sources) return BASE_PLUGINS
     return [
-      ...BASE_PLUGINS,
+      remarkGfm,
       ...(math ? math.remark : []),
+      remarkLimits, // behind the signs of the others
       ...(pages ? [[remarkPageLinks, { maxPage: pages }]] : []),
       ...(sources ? [[remarkSourceLinks, { max: sources }]] : []),
     ] as Plugins

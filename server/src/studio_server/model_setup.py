@@ -235,8 +235,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.verify:
         from .models import ModelState
 
-        for d in (top_dir(home, "data", layout), top_dir(home, "media", layout), dirs.models_dir,
-                  settings.engine_models_dir, dirs.engine_root):
+        for d in (top_dir(home, "data", layout), top_dir(home, "media", layout)):
+            platform_support.create_private_folder(d)
+        for d in (dirs.models_dir, settings.engine_models_dir, dirs.engine_root):
             d.mkdir(parents=True, exist_ok=True)
         remember_models_drive(settings)
         state = ModelState(settings.data_path("model_state"))

@@ -166,7 +166,7 @@ Windows (then open a new PowerShell window):
 
 On Windows, keep the path short: many programs stop at 260 characters per path. `setup.ps1` warns above 100 characters.
 
-A folder outside your user folder, such as `D:\CloudfreeStudio`, can usually be read by every account of this PC, with your chats in it. If other people use the PC: right-click the folder › Properties › Security › Advanced, disable the inheritance and convert the rights, add your own account with full control, and then remove Users, Authenticated Users and Everyone. **Check Studio** in the app says whether this is the case.
+In a folder outside your user folder, such as `D:\CloudfreeStudio`, every account of this PC can usually read and change everything. `setup.ps1` closes the folders for chats, settings and pictures to other accounts if it creates them new, but not the models and programs beside them, and not folders that exist already or that the desktop app makes. If other people use the PC: right-click the folder › Properties › Security › Advanced, disable the inheritance and convert the rights, add your own account with full control, and then remove Users, Authenticated Users and Everyone. **Check Studio** in the app says whether the folder with your chats is open.
 
 An app that you open from the Finder does not see variables from `~/.zprofile`. With another `STUDIO_HOME` on a Mac, start Studio with `./start.sh` or start the app from Terminal as shown under [Mac app](#mac-app).
 

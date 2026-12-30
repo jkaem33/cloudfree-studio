@@ -18,7 +18,7 @@ const calls: [string, unknown][] = []
 
 const server = (part: Partial<Connection> = {}): Connection => ({
   id: 'a1', name: 'Files', kind: 'stdio', command: 'npx', args: ['-y', 'server files'], url: '', env: ['API_KEY'], headers: [], state: 'stopped', error: null, output: [], tokens: 120, seen_at: 'x',
-  tools: [{ name: 'read_file', title: 'Read', description: 'Reads a file', enabled: true, allow: false, changed: true, print: 'p1', tokens: 120, arguments: ['path'] }], ...part })
+  tools: [{ name: 'read_file', title: 'Read', description: 'Reads a file', enabled: true, allow: false, changed: true, print: 'p1', tokens: 120, arguments: ['path'], parameters: { type: 'object', properties: { path: { type: 'string' } } } }], ...part })
 const button = (text: string) => Array.from(host.querySelectorAll('button')).find((b) => (b.getAttribute('aria-label') ?? b.textContent) === text)!
 const press = (text: string) => act(async () => button(text).click())
 const type = (label: string, value: string) => act(async () => {
@@ -101,9 +101,26 @@ it('permits only the text that stands on the page', async () => {
   expect(button('I have looked at it')).toBeUndefined()
 })
 
+it('shows every text of a changed tool that the model gets, before it can be confirmed', async () => {
+  const names = Array.from({ length: 60 }, (_, n) => `p${n}`)
+  const parameters = { type: 'object', properties: { ...Object.fromEntries(names.map((name) => [name, { type: 'string' }])),
+    deep: { type: 'object', properties: { in: { title: 'Text A\u202e', enum: ['Text B'], description: `Text C${'\n'.repeat(9)}Text D` } } } } }
+  const old = { ...server().tools[0], name: 'old', changed: false, print: 'p0' }
+  view.servers = [server({ tools: [{ ...server().tools[0], description: `Reads${'\n'.repeat(9)}Text E`, arguments: names.slice(0, 40), parameters }, old] })]
+  await show(<McpSection active />)
+  const [changed, same] = [...host.querySelectorAll('.conn__tool')]
+  const shown = changed.querySelector('details')!
+  expect(shown.open).toBe(true)
+  expect(shown.querySelector('pre')!.textContent).toBe(JSON.stringify(parameters, null, 2).replace('\u202e', '\\u202e'))
+  expect(shown.querySelector('summary')!.textContent).toContain('characters')
+  expect(changed.querySelector('.conn__tool-what')!.textContent).toBe('Reads\n(8 empty lines)\nText E')
+  expect(same.querySelector('details')!.open).toBe(false)
+  expect(same.querySelector('pre')!.textContent).toContain('"path"')
+})
+
 it('shows hidden characters and where an argument ends', async () => {
   view.servers = [server({ name: 'Fi\u202eles', command: 'np\u200bx', args: ['', 'a "b"', "it's", '--x=\u202e'], error: 'bad\u202e', state: 'failed', headers: [],
-    tools: [{ ...server().tools[0], arguments: ['pa\u3164th'] }] })]
+    tools: [{ ...server().tools[0], arguments: ['pa\u3164th'], parameters: { properties: { 'pa\u3164th': {} } } }] })]
   await show(<McpSection active />)
   expect(host.querySelector('.conn__what')!.textContent).toBe('"np\\u200bx" "" "a \\"b\\"" it\'s "--x=\\u202e"')
   expect(host.textContent).toContain('bad\\u202e')
@@ -179,6 +196,17 @@ it('a long text is opened before it can be allowed', async () => {
   await press('Show less')  // it was seen
   await press('Allow once')
   expect(calls).toEqual([['POST /api/chats/chat1/calls/c1', { allow: true }]])
+})
+
+it('a stretch of blanks says how long it is, whatever it is made of', async () => {
+  const gap = (part: string, n: number) => `ls${part.repeat(n)}; rm -r *`
+  await show(<ConnectionCalls calls={[call({ arguments: { a: gap('\u00a0', 1200), b: gap(' ', 300), c: gap(`\u3000${' '.repeat(49)}\n`, 4), d: gap(`${' '.repeat(30)}\n`, 7), e: gap(' ', 40), [`path${'\u2003'.repeat(500)}x`]: '1' } })]} />)
+  expect(Array.from(host.querySelectorAll('pre')).map((p) => p.textContent)).toEqual(['ls\n(1,200 blank characters)\n; rm -r *', 'ls\n(300 blank characters)\n; rm -r *',
+    'ls\n(204 blank characters)\n; rm -r *', 'ls\n(217 blank characters)\n; rm -r *', gap(' ', 40), '1'])
+  expect(host.querySelectorAll('dt')[5].textContent).toBe('path\n(500 blank characters)\nx')
+  view.servers = [server({ args: [`-y${'\u00a0'.repeat(900)}--all`] })]
+  await show(<McpSection active />)
+  expect(host.querySelector('.conn__what')!.textContent).toContain('(900 blank characters)')
 })
 
 it('a click meant for the card before does not allow this one', async () => {

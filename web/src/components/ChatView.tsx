@@ -1,6 +1,6 @@
 import { clearView, useDock } from '../lib/underlap'
 import { redactDraft } from '../lib/redact'
-import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, setDraft, useDraft } from '../lib/drafts'
+import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, quotedIn, returnDraft, setDraft, useDraft } from '../lib/drafts'
 import { usePreload } from '../lib/preload'
 import { useUnsaved } from '../lib/unsaved'
 import { AnswerEditor } from './AnswerEditor'
@@ -621,8 +621,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     setSendNote(here, null)
     // back into the field of its chat, before anything written there meanwhile
     let home = here
+    const quotes = quotedIn(here)
     const putBack = () => {
-      setDraft(home, (now) => (now.trim() ? `${msg}\n${now}` : msg))
+      returnDraft(home, (now) => (now.trim() ? `${msg}\n${now}` : msg), quotes)
       chooseSkill(home, skill)
     }
     const created = (id: string) => {
@@ -849,10 +850,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       inputRef.current?.focus()
       return
     }
+    const quotes = quotedIn(here)
     setText('')
     setHelperFor(here)
     // nothing came of it (failed, cancelled): the words come back
-    if (!(await runPromptHelper(idea, 'chat'))) late.write((now) => (now.trim() ? `${idea}\n${now}` : idea))
+    if (!(await runPromptHelper(idea, 'chat'))) late.write((now) => (now.trim() ? `${idea}\n${now}` : idea), quotes)
   }
   const helperHere = !!chatHelper && helperFor === here && (chatHelper.running || !!chatHelper.result || !!chatHelper.error)
 

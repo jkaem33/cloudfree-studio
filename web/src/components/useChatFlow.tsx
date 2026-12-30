@@ -4,7 +4,7 @@
  */
 import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react'
 import { FoldVertical, MessageCircleQuestion, RotateCw, SquarePen } from 'lucide-react'
-import { TEMPORARY_DRAFT, chatDraft, draftOf, quotedIn, setDraft, setQuoted } from '../lib/drafts'
+import { TEMPORARY_DRAFT, addQuoted, chatDraft, setDraft } from '../lib/drafts'
 import { pressed } from '../lib/shortcuts'
 import { useAside } from '../state/aside'
 import type { ChatsApi, UiMessage } from '../state/chats'
@@ -85,19 +85,12 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
     onNewChat()
     if (temporary) chats.setDraftTemporary(true)
     const draft = temporary ? TEMPORARY_DRAFT : chatDraft(null)
-    if (activeId) setQuoted(draft, [...(draftOf(draft).trim() ? quotedIn(draft) : []), activeId])
+    if (activeId) addQuoted(draft, [activeId])
     setDraft(draft, (now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ''}${quoted(words)}${question}`)
     chats.setDraftPersona(persona)
     toast(t('flow.topic.started'))
     focusEnd()
   }
-
-  // the quote was deleted again: what is typed now is only the person's own
-  const emptied = !activeId && !stream && !text.trim()
-  const { temporary } = chats
-  useEffect(() => {
-    if (emptied) setQuoted(temporary ? TEMPORARY_DRAFT : chatDraft(null), [])
-  }, [emptied, temporary])
 
   /* ---------- keys ---------- */
   const onKey = useEffectEvent((e: KeyboardEvent) => {

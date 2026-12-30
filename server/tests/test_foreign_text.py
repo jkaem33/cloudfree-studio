@@ -88,9 +88,36 @@ def test_the_sentence_of_an_offered_skill_asks(allowed, fake_llm):
     chat = new_chat(client, server)
     assert ran_unasked(client, fake_llm, chat)  # it waits switched off, so the model does not see it
     client.patch(f"/api/skills/{last(client, 'skills')['id']}", json={"enabled": True})
-    chat = new_chat(client, server)
-    assert not ran_unasked(client, fake_llm, chat)
-    assert not has_skill_text(client.app.state.studio.chats.get(chat))
+    assert not ran_unasked(client, fake_llm, new_chat(client, server))
+    # an answer that was written beside that sentence can repeat it: that stays, also when the skill is gone
+    marked = new_chat(client, server)
+    say(fake_llm, ["Hallo."])
+    client.post(f"/api/chats/{marked}/messages", json={"content": "Hallo"})
+    client.delete(f"/api/skills/{last(client, 'skills')['id']}")
+    assert not ran_unasked(client, fake_llm, marked)
+    assert not ran_unasked(client, fake_llm, new_chat(client, server, quoted_from=[marked]))
+    assert ran_unasked(client, fake_llm, new_chat(client, server))
+
+
+@pytest.mark.parametrize("what", ["summary", "short version", "side question", "answer that broke off"])
+def test_other_texts_written_beside_the_sentence_of_a_skill_count_too(client, fake_llm, what):
+    store = client.app.state.studio.chats
+    source = chat = client.post("/api/chats").json()["id"]
+    for text in ("Hallo " * 200, "Und weiter?"):
+        client.post(f"/api/chats/{chat}/messages", json={"content": text})
+    bring(client, only=["skills"], skills_on=True)
+    assert not has_skill_text(store.get(chat))
+    fake_llm.script = ["Kurz gesagt: Hallo."]
+    if what == "summary":
+        source = read_sse(client.post(f"/api/chats/{chat}/summarize"))[-1][1]["chat"]["id"]
+    elif what == "short version":
+        assert read_sse(client.post(f"/api/chats/{chat}/condense", json={}))[-1][1]["condensed"]
+    elif what == "side question":
+        assert read_sse(client.post(f"/api/chats/{chat}/aside", json={"question": "Was?"}))[-1][0] == "done"
+    else:
+        fake_llm.script = ["Ein Teil", RuntimeError("weg")]
+        client.post(f"/api/chats/{chat}/messages", json={"content": "Noch etwas?"})
+    assert has_skill_text(store.get(source))
 
 
 def test_a_skill_from_a_file_is_marked(client):
@@ -120,24 +147,58 @@ def test_a_marked_note_or_project_counts_too(client, where):
 
 
 # ---- The base instruction ------------------------------------------------------------------------
-def test_the_mark_of_the_base_instruction_ends_with_another_text(client, settings):
+def test_an_edit_keeps_the_mark_of_the_base_instruction(allowed, fake_llm):
+    client, server, _ = allowed
     system = client.app.state.studio.context.system
     bring(client, only=["instruction"])
     assert system.imported() and SystemPromptStore(system.path).imported()
-    client.put("/api/grundanweisung", json={"text": FOREIGN})  # saved again as it is: still the same text
+    for text in (FOREIGN, FOREIGN + " Sei kurz.", "Sei kurz. " + FOREIGN):  # saved again as it is, and changed
+        client.put("/api/grundanweisung", json={"text": text})
+        assert system.imported()
+    assert not ran_unasked(client, fake_llm, new_chat(client, server))
+    system.path.write_text(FOREIGN + " Von Hand.", encoding="utf-8")  # in an editor
     assert system.imported()
-    client.put("/api/grundanweisung", json={"text": "Meine eigene."})
-    assert not system.imported()
-    client.put("/api/grundanweisung", json={"text": ""})
-    assert not system.imported()
 
 
-def test_a_damaged_mark_counts_until_the_person_saves(tmp_path):
+@pytest.mark.parametrize("empty", [True, False])
+def test_the_standard_text_ends_the_mark_of_the_base_instruction(client, empty):
+    system = client.app.state.studio.context.system
+    bring(client, only=["instruction"])
+    client.put("/api/grundanweisung", json={"text": FOREIGN + " Sei kurz."})
+    client.put("/api/grundanweisung", json={"text": "" if empty else client.get("/api/grundanweisung").json()["default_text"]})
+    assert not system.imported()
+    for text in ("Meine eigene.", "Meine eigene, neu."):
+        client.put("/api/grundanweisung", json={"text": text})
+        assert not system.imported()
+
+
+@pytest.mark.parametrize("before", ["", "Meine eigene.", "imported", "edited", "typed again"])
+def test_undoing_the_import_brings_back_text_and_mark(client, before):
+    system = client.app.state.studio.context.system
+    if before in ("imported", "edited"):
+        bring(client, only=["instruction"])
+    if before != "imported":
+        client.put("/api/grundanweisung", json={"text": f"{FOREIGN} Neu." if before == "edited" else before})
+    was, marked = system.read(), system.imported()
+    assert marked is (before in ("imported", "edited"))
+    apply(client, read(client, make({"instruction": [{"text": "Von anderen."}]})), {"instruction": ["replace"]})
+    assert system.read() == "Von anderen." and system.imported()
+    if before == "typed again":  # over the text of the package, so nothing says that it is another one
+        client.put("/api/grundanweisung", json={"text": was})
+        assert system.imported()
+    assert client.post("/api/pack/undo").json() == {"undone": 1, "kept": []}
+    assert system.read() == was and system.imported() is marked
+
+
+def test_a_damaged_mark_counts_until_the_person_starts_anew(tmp_path):
     system = SystemPromptStore(tmp_path / "system-prompt.md")
     system.write("Von mir.")
     assert not system.imported()
     system.origin_path.write_text("{", encoding="utf-8")
     assert system.imported()
+    system.write("Von mir, neu.")
+    assert system.imported()
+    system.write("")
     system.write("Von mir, neu.")
     assert not system.imported()
 

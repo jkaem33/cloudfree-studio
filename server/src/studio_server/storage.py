@@ -45,6 +45,7 @@ def now_iso() -> str:
 
 
 MAX_DEPTH = 100  # deeper content can be read, but a copy or an answer of it ends in a RecursionError
+PART_DEPTH = 80  # of what a model or another program wrote: the file it is kept in has levels of its own around it
 _HALF_CHARACTER = re.compile(rb"\\u[dD][89a-fA-F]")
 
 
@@ -57,6 +58,17 @@ _DECODER = json.JSONDecoder(parse_float=_finite, parse_constant=lambda _: None,
                             parse_int=lambda text: int(text) if len(text) <= 20 else None)
 
 
+def too_deep(data: Any, most: int = MAX_DEPTH) -> bool:
+    """Is it nested `most` levels or deeper? A tuple counts: a file holds it as a list."""
+    level = [[data]]
+    for _ in range(most):
+        level = [value for item in level for value in (item.values() if isinstance(item, dict) else item)
+                 if isinstance(value, (dict, list, tuple))]
+        if not level:
+            return False
+    return True
+
+
 def parse_json(raw: bytes) -> Any:
     """Content of a data file, which may come from somebody else's backup. ValueError: it is damaged.
 
@@ -67,12 +79,7 @@ def parse_json(raw: bytes) -> Any:
         data = _DECODER.decode(raw.decode("utf-8"))
     except RecursionError:
         raise ValueError("Nested too deep") from None
-    level = [[data]]
-    for _ in range(MAX_DEPTH):
-        level = [value for item in level for value in (item.values() if type(item) is dict else item) if type(value) in (dict, list)]
-        if not level:
-            break
-    else:
+    if too_deep(data):
         raise ValueError("Nested too deep")
     if _HALF_CHARACTER.search(raw):  # also in front of every whole one that is written this way
         text = json.dumps(data, ensure_ascii=False)
@@ -125,6 +132,9 @@ def name_damaged(log: logging.Logger, path: Path) -> None:
 
 
 def write_json(path: Path, data: Any, mode: int | None = None) -> None:
+    """ValueError for what `parse_json` would not read again: the file that is there stays."""
+    if too_deep(data):
+        raise ValueError("Nested too deep")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:

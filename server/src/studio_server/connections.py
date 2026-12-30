@@ -17,7 +17,8 @@ rights and may use the network, whatever Studio does. The rules, all of them kep
   program asks, nothing can be changed here.
 - A tool that changed since the person saw it (name, title, description or parameters) asks again and does not run on
   the click that was meant for the old one. Until the person has confirmed the new text, the tools of the other programs
-  in the chat ask as well: such a text could make the model call them.
+  in the chat ask as well: such a text could make the model call them. In a chat where the model has read it they go on
+  asking (`unconfirmed` on the chat), because its answers can repeat it.
 - The permission counts at the moment a call runs, not when the model asked for it.
 
 `data/connections.json` (0600) holds the servers with their environment values. It stays out of backups, exports,
@@ -46,7 +47,7 @@ from . import api_tools, enterprise, i18n, json_schema, peer
 from .documents import text_tokens
 from .i18n import msg
 from .mcp_client import Http, McpError, Session, Stdio, loopback, result_text
-from .storage import now_iso, read_json, write_json
+from .storage import PART_DEPTH, now_iso, read_json, too_deep, write_json
 from .visible_text import without_marks
 
 log = logging.getLogger("studio.connections")
@@ -121,7 +122,8 @@ i18n.register({
     # On a card in the chat
     "connections.call.unknown": {"en": "The model asked for a tool this chat does not have.", "de": "Das Modell wollte ein Werkzeug, das dieser Chat nicht hat."},
     "connections.call.arguments": {"en": "The arguments do not fit the tool: {error}", "de": "Die Angaben passen nicht zum Werkzeug: {error}"},
-    "connections.call.large": {"en": "The arguments are too long.", "de": "Die Angaben sind zu lang."},
+    "connections.call.large": {"en": "The arguments are too long or nested too deep.",
+                               "de": "Die Angaben sind zu lang oder zu tief verschachtelt."},
     "connections.call.changed": {
         "en": "This tool changed since you last saw it. Look at it under Settings › Connections, then ask again.",
         "de": "Dieses Werkzeug hat sich geändert, seit du es zuletzt gesehen hast. Sieh es dir unter Einstellungen › Verbindungen an und frag dann noch einmal.",
@@ -195,6 +197,10 @@ def _print(tool: dict[str, Any]) -> str:
     """Changes with everything the model or the person decides by."""
     raw = json.dumps([tool["name"], tool["title"], tool["description"], tool["schema"]], sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _too_large(arguments: dict[str, Any]) -> bool:
+    return too_deep(arguments, PART_DEPTH) or len(json.dumps(arguments, ensure_ascii=False)) > ARGUMENT_CHARS
 
 
 def _shortened(text: str, limit: int) -> str:
@@ -405,6 +411,9 @@ class Connections:
         for item in found[:TOOLS_MAX]:
             notes = item.get("annotations") if isinstance(item.get("annotations"), dict) else {}
             schema = item.get("inputSchema") if isinstance(item.get("inputSchema"), dict) else {"type": "object", "properties": {}}
+            if too_deep(schema, PART_DEPTH):
+                log.warning("A tool of a connected program is left out: its parameters are nested too deep")
+                continue
             tool = {"name": item["name"][:200], "title": _line(item.get("title") or notes.get("title"), 200),
                     "description": str(item.get("description") or "").strip()[:4000],
                     "schema": {k: v for k, v in schema.items() if k != "$schema"}}
@@ -507,8 +516,11 @@ class Connections:
         return state
 
     def _tool_view(self, server: dict[str, Any], tool: dict[str, Any]) -> dict[str, Any]:
+        spec = self._spec(server, tool)
+        # `parameters`: `print` stands for all of it, so the page shows all of it, as the model gets it
         return {"name": tool["name"], "title": tool["title"], "description": tool["description"], "enabled": not tool["off"], "allow": tool["allow"],
-                "changed": tool["changed"], "print": tool["print"], "tokens": text_tokens(json.dumps(self._spec(server, tool), ensure_ascii=False)),
+                "changed": tool["changed"], "print": tool["print"], "tokens": text_tokens(json.dumps(spec, ensure_ascii=False)),
+                "parameters": spec["function"]["parameters"],
                 "arguments": list(properties)[:40] if isinstance(properties := tool["schema"].get("properties"), dict) else []}
 
     def view(self) -> dict[str, Any]:
@@ -562,6 +574,11 @@ class Connections:
         """The tools this chat offers the model, in an order that stays the same (prompt cache)."""
         return [spec for spec, _, _ in self._offers(chat)]
 
+    def unconfirmed(self, chat: dict[str, Any], tools: list[dict[str, Any]]) -> set[str]:
+        """The programs with a new or changed text among `tools` that the person has not confirmed."""
+        names = {t["function"]["name"] for t in tools}
+        return {s["id"] for spec, s, t in self._offers(chat) if t["changed"] and spec["function"]["name"] in names}
+
     def chat_view(self, chat: dict[str, Any]) -> dict[str, Any]:
         wanted = chat.get("connections") or []
         offered = self._offers({"connections": [s["id"] for s in self.servers]})
@@ -607,7 +624,7 @@ class Connections:
             problem = self._problem(tool, call["arguments"])
             if problem:
                 row.update(state="failed", result=problem)
-                if tool is None or len(json.dumps(call["arguments"], ensure_ascii=False)) > ARGUMENT_CHARS:
+                if tool is None or _too_large(call["arguments"]):
                     row["arguments"] = {}
             future: asyncio.Future[bool] | None = None
             if not problem and server is not None and tool is not None:
@@ -638,8 +655,10 @@ class Connections:
         return future
 
     def _may_run(self, chat: dict[str, Any], server: dict[str, Any], tool: dict[str, Any]) -> bool:
-        """May it run without asking? Not while the model reads a text of another program that the person has not confirmed."""
-        return tool["allow"] and not any(t["changed"] for _, s, t in self._offers(chat) if s["id"] != server["id"])
+        """May it run without asking? Not if the model reads a text of another program that the person has not confirmed, or
+        has read one in this chat (`Assistant.mark`), also when that program is gone since."""
+        texts = {*(chat.get("unconfirmed") or []), *(s["id"] for _, s, t in self._offers(chat) if t["changed"])}
+        return tool["allow"] and not texts - {server["id"]}
 
     def _still(self, run: Any, row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
         """Chat, program and tool of a call as they are now. None: the tool was switched off, or its program left the chat."""
@@ -656,7 +675,7 @@ class Connections:
         """Why a call cannot run, before anybody is asked."""
         if tool is None:
             return msg("connections.call.unknown")
-        if len(json.dumps(arguments, ensure_ascii=False)) > ARGUMENT_CHARS:
+        if _too_large(arguments):
             return msg("connections.call.large")
         try:
             json_schema.check(tool["schema"])

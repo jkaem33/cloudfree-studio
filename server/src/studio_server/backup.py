@@ -41,6 +41,7 @@ from typing import Any, Callable, Collection, Iterator
 from uuid import uuid4
 
 from . import AlreadyRunning, acquire_instance_lock, i18n, platform_support
+from .chat_context import join_origins
 from .chat_images import ChatImageStore
 from .chats import shown_files
 from .config import LAYOUTS, ConfigError, Settings, load_settings
@@ -662,7 +663,7 @@ def _adapt(folder: Callable[[str], Path], own: bool) -> None:
         # Somebody else may have written them: nothing in them may start a tool or an order by itself
         for path in [path for path in folder("chats").iterdir() if path.suffix.casefold() == ".json"]:
             chat = read_json(path)
-            if isinstance(chat, dict) and chat.get("messages"):
+            if isinstance(chat, dict):  # also without messages: its summary goes to the model
                 write_json(path, {**chat, "foreign": True}, mode=0o600)
     path = folder("schedules")
     rows = read_json(path)
@@ -805,6 +806,8 @@ def _trash_in(folder: Path) -> list[Path]:
 
 def _fill_gaps(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
     """Parts the backup covers but does not have, although something of them must be there afterwards."""
+    if "system_prompt" in plan["parts"]:  # a backup from before that list, for example
+        plan["parts"].setdefault("system_prompt_origin", False)
     for part, has in plan["parts"].items():
         current, staged = part_path(settings, part), stage / part_name(settings, part)
         if has:
@@ -815,6 +818,8 @@ def _fill_gaps(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
                 continue
             # The browser must forget its values too
             write_json(staged, {"version": 1, "id": uuid4().hex, "values": dict.fromkeys(data["values"])}, mode=0o600)
+        elif part == "system_prompt_origin" and current.exists():
+            write_json(staged, {"version": 1, "imported": []})  # `join_origins` adds what this installation knows
         elif _trash_in(current):
             _make_folder(staged)
         else:
@@ -889,6 +894,8 @@ def apply_pending(settings: Settings) -> None:
                 continue
             if has and part in (*_MODEL_LISTS, "workspace"):
                 _merge_current(settings, staged, part)
+            if has and part == "system_prompt_origin":
+                join_origins(current, staged, "system_prompt" in plan["parts"])
             for trash in _trash_in(current):  # only with `has`, see _fill_gaps
                 move(trash, staged / trash.name)
             if current.exists():

@@ -103,8 +103,8 @@ Get-Content notes.txt | .\studio.ps1 "Summarize this"
 ```
 
 - Options: `--think` (the thoughts go to stderr), `--json` (one checked JSON object), `--no-stream`, `--system TEXT`, `--max-tokens N`, `--port N`, `--lang en|de`, `--help`.
-- Exit codes: 0 answered, 1 an error Studio named, 2 a wrong call, 3 Studio does not run or a program of another account answers on its port, 4 the local API is off, 5 the answer was cut off at the length limit, 130 stopped with Ctrl+C.
-- It works only in the account Studio runs in, because the token is readable only there. It never prints the token and never switches the API on. If a program of another account holds the port, it gets neither the token nor the question. In a terminal window, control characters in an answer are left out; a pipe or a file gets the answer unchanged.
+- Exit codes: 0 answered, 1 an error Studio named, 2 a wrong call, 3 Studio does not run, or the program on its port belongs to another account or to one the command cannot see, 4 the local API is off, 5 the answer was cut off at the length limit, 130 stopped with Ctrl+C.
+- It works only in the account Studio runs in, because the token is readable only there. It never prints the token and never switches the API on. Only a program of this account gets the token and the question. In a terminal window, control characters in an answer are left out; a pipe or a file gets the answer unchanged.
 - To call it from everywhere, put a link into a folder of your `PATH`: `ln -s "$PWD/studio" ~/.local/bin/studio`.
 - **Packaged apps** have no such script, but the same command inside: on a Mac `"/Applications/Cloudfree.app/Contents/Resources/Studio/runtime/bin/python3.13" -IB -m studio_server.ask "What is a haiku?"`. Settings › Local API shows the line for your computer. This path is taken from the build scripts and was not tried with a packaged app.
 

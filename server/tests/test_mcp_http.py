@@ -1,6 +1,8 @@
 """A connected program that runs already (mcp_client.Http): whose program gets the key and the calls."""
 import asyncio
+import os
 import socket
+import subprocess
 import sys
 
 import pytest
@@ -31,7 +33,7 @@ def web():
 def whose(monkeypatch):
     """What the system says about an address; own if nothing is set."""
     said = {}
-    monkeypatch.setattr(listener, "owner", lambda address, port: said.get(address, said.get("*", listener.OWN)))
+    monkeypatch.setattr(listener, "far_end", lambda here, there: said.get(there[0], said.get("*", listener.OWN)))
     return said
 
 
@@ -60,15 +62,43 @@ def test_nothing_goes_to_another_account(web, whose, path):
     assert seen == []
 
 
+def test_nothing_goes_out_if_the_look_fails(web, whose):
+    """Another account can bring that about, so it does not matter whether the connection holds a key."""
+    server, seen = web
+    whose["*"] = listener.UNCLEAR
+    for host in ("127.0.0.1", "localhost"):
+        for headers in (KEY, {}):
+            with pytest.raises(McpError, match="cannot see which account"):
+                asyncio.run(tools(f"http://{host}:{server.server_port}/mcp", headers))
+    assert seen == []
+
+
+@pytest.mark.parametrize("trick", ["s.close()", "pass"])
+def test_a_real_program_of_another_account(trick):
+    """It takes the connection and stops listening at once, so that nobody can say who listened."""
+    if not hasattr(os, "getuid") or os.getuid() != 0:
+        pytest.skip("only root can start a program as somebody else")
+    code = (f"import socket, sys; s = socket.create_server(('127.0.0.1', 0)); print(s.getsockname()[1], flush=True); c = s.accept()[0]; {trick}; "
+            "c.settimeout(30); print(c.recv(1000), flush=True)")
+    child = subprocess.Popen(["/usr/bin/python3", "-c", code], stdout=subprocess.PIPE, text=True, user=65534)
+    try:
+        port = int(child.stdout.readline())
+        with pytest.raises(McpError, match="another account"):
+            asyncio.run(tools(f"http://127.0.0.1:{port}/mcp", {}))
+        assert child.communicate(timeout=30)[0] == "b''\n"
+    finally:
+        child.kill()
+
+
 def test_an_unknown_account_gets_no_key(web, whose):
     server, seen = web
     url = f"http://127.0.0.1:{server.server_port}"
     whose["*"] = listener.UNKNOWN
-    for path, headers in (("/mcp", KEY), ("/mcp?key=1", {}), ("/s/4f0c9b1d2e3a4f5b6c7d/mcp", {})):
+    for path, headers in (("/mcp", KEY), ("/mcp?key=1", {}), ("/s/4f0c9b1d2e3a4f5b6c7d/mcp", {}), ("/s/4f0c9b1d/mcp", {}), ("/s/onlylettersinthiskey/mcp", {})):
         with pytest.raises(McpError, match="cannot see which account"):
             asyncio.run(tools(url + path, headers))
     assert seen == []
-    # nothing to protect: a server in a container may be one the system does not name
+    # nothing to protect, on a computer that cannot say it of any program
     with pytest.raises(McpError, match="401"):
         asyncio.run(tools(url + "/mcp", {}))
     assert len(seen) == 1

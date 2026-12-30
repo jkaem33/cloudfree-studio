@@ -9,12 +9,15 @@ import subprocess
 import sys
 import threading
 import time
+import typing
 from types import SimpleNamespace
 
 import pytest
+from pydantic import BaseModel
 
-from studio_server import guard_windows, peer, platform_support, security
-from studio_server.peer import OTHER, OWN, UNKNOWN, account, same_account
+from studio_server import connections, i18n, listener, peer, platform_support, security
+from studio_server.listener import OTHER, OWN, UNCLEAR, UNKNOWN
+from studio_server.peer import account, same_account
 
 CLIENT = "import socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1]))); sys.stdin.read()"
 
@@ -33,7 +36,7 @@ def test_a_program_of_this_account(server):
         _, client = s.accept()
         assert account(*client, port) == OWN and same_account(*client, port)
         assert account("127.0.0.2", client[1], port) == OTHER
-        assert account(*client, port + 1) == UNKNOWN and not same_account(*client, port + 1)  # nobody of us listens there
+        assert account(*client, port + 1) == UNCLEAR and not same_account(*client, port + 1)  # nobody of us listens there
     finally:
         child.communicate()
     if sys.platform != "win32":  # there the table may still name the program that has left, which was ours
@@ -57,137 +60,94 @@ def test_only_this_computer(host, answer):
     assert account(host, 50000, 8790) == answer and not same_account(host, 50000, 8790)
 
 
-def test_linux_table(tmp_path, monkeypatch):
-    monkeypatch.setattr(peer, "PROC", tmp_path)
-    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
-    row = "   1: {}:{} {}:{} {} 00000000:00000000 00:00000000 00000000 {} 0 1 1 0\n"
-    v4, mapped, v6 = "0100007F", "0000000000000000FFFF00000100007F", "00000000000000000000000001000000"
-    listening = (v4, "2256", "00000000", "0000", "0A", 501)
-
-    def client(address, state, uid):
-        return (address, "C350", address, "2256", state, uid)
-
-    def table(*rows, name="tcp"):
-        (tmp_path / name).write_text("  sl  local_address rem_address\n" + "".join(row.format(*r) for r in rows))
-
-    def ask(host="127.0.0.1"):
-        return account(host, 50000, 8790)
-
-    with platform_support.simulate_os("linux"):
-        table(listening, client(v4, "01", 501))
-        assert ask() == OWN
-        table(listening, client(v4, "01", 0))
-        assert ask() == OWN  # root can do everything anyway
-        table(listening, client(v4, "01", 502))
-        assert ask() == OTHER
-        # left at once: such a socket says uid 0
-        table(listening, client(v4, "06", 0))
-        assert ask() == OTHER
-        table(listening, client(mapped, "01", 501), name="tcp6")
-        assert ask() == OWN
-        # the same port on another loopback address is somebody else
-        table(client(v4, "01", 501), client(v6, "01", 502), name="tcp6")
-        assert ask("::1") == OTHER
-        # a table without our own port is the table of somebody else, for example of another network namespace
-        table(client(v4, "01", 501))
-        (tmp_path / "tcp6").unlink()
-        assert ask() == UNKNOWN
-        table((*listening[:5], 502), client(v4, "01", 501))
-        assert ask() == UNKNOWN
-        (tmp_path / "tcp").unlink()
-        assert ask() == UNKNOWN
-        table(("nonsense",) * 6)
-        assert ask() == UNKNOWN
-
-
-def test_nobody_is_refused_after_a_single_look(monkeypatch):
-    """A row can be missing if the table changes while it is read."""
-    answers = [OTHER, OWN]
-    monkeypatch.setattr(peer, "_linux", lambda *_: answers.pop(0))
-    with platform_support.simulate_os("linux"):
-        assert account("127.0.0.1", 50000, 8790) == OWN and not answers
-
-
-def test_mac(monkeypatch):
-    now, asked = {}, []
-    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
-
-    def run(argv, **_):
-        asked.append(argv)
-        if isinstance(now["out"], Exception):
-            raise now["out"]
-        return SimpleNamespace(stdout=now["out"])
-
-    monkeypatch.setattr(peer.subprocess, "run", run)
-    listening = f"p{os.getpid()}\ncpython\nf8\nPTCP\nn127.0.0.1:8790\nTST=LISTEN\n"
-    ours = listening + "f9\nPTCP\nn127.0.0.1:8790->127.0.0.1:50000\nTST=ESTABLISHED\n"
-    browser = "p77\ncWebKit\nf5\nPTCP\nn{0}:50000->{0}:8790\nTST=ESTABLISHED\n"
-    with platform_support.simulate_os("macos"):
-        now["out"] = ours + browser.format("127.0.0.1")
-        assert account("127.0.0.1", 50000, 8790) == OWN
-        # only the sockets of the own account are asked for, also if root started Studio
-        assert asked[0][1:7] == ["-w", "-nP", "-a", "-u", "501", "-iTCP:8790"]
-        assert account("::1", 50000, 8790) == OTHER
-        now["out"] = ours + browser.format("[::1]")
-        assert account("::1", 50000, 8790) == OWN
-        now["out"] = ours  # lsof shows no socket of another account
-        assert account("127.0.0.1", 50000, 8790) == OTHER
-        for broken in ("", browser.format("127.0.0.1"), FileNotFoundError(), subprocess.TimeoutExpired("lsof", 10)):
-            now["out"] = broken
-            assert account("127.0.0.1", 50000, 8790) == UNKNOWN
-
-
-def test_windows(monkeypatch):
-    address, table = guard_windows.ipaddress.ip_address, []
-    api = SimpleNamespace(tcp=lambda: table, own_account=lambda pid: pid == 77)
-    monkeypatch.setattr(guard_windows, "win32", lambda: api)
-    loop, listening, established, waiting = address("127.0.0.1"), 2, 5, 7
-
-    def row(state, port, remote, pid, host=loop):
-        return guard_windows.Tcp(state, host, port, host, remote, pid)
-
-    with platform_support.simulate_os("windows"):
-        for state in (established, waiting):  # the second: it said that it is done and waits for the answer
-            table[:] = [row(listening, 8790, 0, os.getpid()), row(established, 8790, 50000, os.getpid()), row(state, 50000, 8790, 77)]
-            assert account("127.0.0.1", 50000, 8790) == OWN
-            assert account("::1", 50000, 8790) == OTHER
-        table[-1] = row(established, 50000, 8790, 78)
-        assert account("127.0.0.1", 50000, 8790) == OTHER
-        table[0] = row(listening, 8790, 0, 78)
-        assert account("127.0.0.1", 50000, 8790) == UNKNOWN
-        api.tcp = lambda: (_ for _ in ()).throw(guard_windows.failure("GetExtendedTcpTable", 5))
-        assert account("127.0.0.1", 50000, 8790) == UNKNOWN
-
-
-def test_a_warning_only_once(monkeypatch, caplog):
-    monkeypatch.setattr(peer, "_warned", False)
-    for _ in range(3):
-        account("", 0, 0)
-    assert len([r for r in caplog.records if r.name == "studio.peer"]) == 1
+def test_the_warning_when_this_computer_cannot_say_it(monkeypatch, caplog):
+    for answer, rows in ((True, 0), (False, 1)):
+        monkeypatch.setattr(listener, "readable", lambda answer=answer: answer)
+        peer._begin()
+        assert len([r for r in caplog.records if r.name == "studio.peer"]) == rows
 
 
 # ---- one look for each connection --------------------------------------------------------------------------------
-def test_requests_of_a_connection_share_one_look(monkeypatch):
-    looks = []
-    monkeypatch.setattr(peer, "account", lambda *who: looks.append(who) or time.sleep(0.05) or OWN)
+def connection(port, desk):
+    return peer.Connection(("127.0.0.1", port), ("127.0.0.1", 8790), desk)
+
+
+@pytest.fixture
+def looks(monkeypatch):
+    """Which ports each reading of the table was for. `answers` by port; a port that is not in it is left out."""
+    found = SimpleNamespace(groups=[], answers={}, wait=0.05)
+
+    def look(asked, server_port):
+        assert server_port == 8790
+        found.groups.append([one.end[1] for one in asked])
+        time.sleep(found.wait)
+        for one in asked:
+            one.answer = found.answers.get(one.end[1])
+
+    monkeypatch.setattr(listener, "look", look)
+    return found
+
+
+def test_requests_of_a_connection_share_one_look(looks):
+    looks.answers[50000] = OWN
 
     async def run():
-        link = peer.Connection(("127.0.0.1", 50000), ("127.0.0.1", 8790))
+        link = connection(50000, peer.Desk())
         first, *others = [asyncio.create_task(link.account()) for _ in range(5)]
         await asyncio.sleep(0.01)
         first.cancel()  # its client left; the others still wait for the same answer
         assert await asyncio.gather(*others) == [OWN] * 4 and await link.account() == OWN
 
     asyncio.run(run())
-    assert looks == [("127.0.0.1", 50000, 8790)]
+    assert looks.groups == [[50000]]
+
+
+def test_many_connections_do_not_make_the_person_wait(looks):
+    """Another account opens a thousand connections. One reading answers all that wait, and the next one is for who came meanwhile."""
+    foreign = range(20000, 21000)
+    looks.answers.update({50000: OWN, 50001: OWN})
+
+    async def run():
+        desk = peer.Desk()
+        many = [connection(port, desk) for port in foreign]
+        await asyncio.sleep(0.02)
+        mine = connection(50000, desk)
+        gone = connection(30000, desk)
+        gone.ended()  # it does not wait any more, so nobody looks
+        assert await mine.account() == OWN and await gone.account() == OTHER
+        assert 50000 in looks.groups[1] and not any(30000 in group for group in looks.groups)
+        looks.answers.update(dict.fromkeys(foreign, OTHER))
+        assert {await link.account() for link in many} == {OTHER}
+        assert await connection(50001, desk).account() == OWN  # the desk opens again
+
+    asyncio.run(run())
+
+
+def test_the_look_does_not_wait_for_the_first_request(looks):
+    """Who chooses the moment could hand the connection on before, and end."""
+    async def run():
+        connection(50000, peer.Desk())
+        await asyncio.sleep(0.05)
+        assert looks.groups[0] == [50000]
+        looks.answers[50000] = OWN
+        await asyncio.sleep(0.2)
+
+    asyncio.run(run())
 
 
 def test_a_new_connection_is_a_new_question(monkeypatch):
     """The same port may belong to another program a moment later. Through the real HTTP server."""
     import uvicorn
 
-    answers, looks = [OWN, OTHER], []
-    monkeypatch.setattr(peer, "account", lambda *who: looks.append(who) or answers[len(looks) - 1])
+    answers, looks = [OWN, OTHER, UNCLEAR], []
+    says = {"page": "page", **{i18n.msg(f"security.{key}", lang): key for key in ("other_account", "account_unclear") for lang in ("en", "de")}}
+
+    def look(asked, server_port):
+        for one in asked:
+            looks.append((one.end[1], server_port))
+            one.answer = answers[len(looks) - 1]
+
+    monkeypatch.setattr(listener, "look", look)
 
     async def app(scope, receive, send):
         assert scope["type"] == "http"
@@ -201,16 +161,17 @@ def test_a_new_connection_is_a_new_question(monkeypatch):
         thread = threading.Thread(target=web.run, kwargs={"sockets": [s]}, daemon=True)
         thread.start()
         try:
-            links = [http.client.HTTPConnection("localhost", port, timeout=20) for _ in range(2)]
-            for link in links:
-                link.sock = socket.create_connection(("127.0.0.1", port), timeout=20)
-            seen = []
-            for link in (links[0], links[0], links[1], links[0]):
+            links, seen = [http.client.HTTPConnection("localhost", port, timeout=20) for _ in range(3)], []
+            for n in (0, 0, 1, 0, 2):
+                link = links[n]
+                if link.sock is None:
+                    link.sock = socket.create_connection(("127.0.0.1", port), timeout=20)
                 link.request("GET", "/")
                 answer = link.getresponse()
-                seen.append((answer.status, answer.read() == b"page", answer.headers["connection"]))
-            assert seen == [(200, True, None), (200, True, None), (403, False, "close"), (200, True, None)]
-            assert [who[2] for who in looks] == [port, port] and looks[0] != looks[1]
+                seen.append((answer.status, says.get(answer.read().decode()), answer.headers["connection"]))
+            page = (200, "page", None)
+            assert seen == [page, page, (403, "other_account", "close"), page, (403, "account_unclear", "close")]
+            assert len(looks) == 3 and {server for _, server in looks} == {port} and len(set(looks)) == 3
         finally:
             for link in links:
                 link.close()
@@ -287,12 +248,14 @@ CLOSED = [("GET", "/api/agent/runs/x"), ("POST", "/api/agent/runs"), ("POST", "/
           ("GET", "/api/sources/search"), ("POST", "/api/sources/files"), ("POST", "/api/workspace/schedules"),
           ("POST", "/api/workspace/schedules/x/run"), ("GET", "/api/local-api/token"), ("POST", "/api/local-api/token"),
           ("PATCH", "/api/connections"), ("POST", "/api/connections/servers"), ("POST", "/api/connections/servers/x/start"),
-          ("PUT", "/api/chats/x/connections"), ("POST", "/api/chats/x/calls/x")]
+          ("PUT", "/api/chats/x/connections"), ("POST", "/api/chats/x/calls/x"), ("GET", "/api/connections"),
+          ("POST", "/api/wissen/suche"), ("POST", "/api/update/apply"), ("GET", "/api/backup/folders"), ("POST", "/api/backup/create"),
+          ("POST", "/api/backup/auto"), ("POST", "/api/backup/verify"), ("POST", "/api/backup/restore")]
 
 
 def test_a_system_that_does_not_say_it_locks_nobody_out(ask, client):
     unknown = ask(UNKNOWN)
-    for path in ("/api/status", "/api/chats", "/api/agent", "/api/wissen", "/api/local-api", "/api/connections", "/api/workspace/schedules"):
+    for path in ("/api/status", "/api/chats", "/api/agent", "/api/wissen", "/api/local-api", "/api/backup", "/api/update", "/api/workspace/schedules"):
         assert unknown.get(path).status_code == 200, path
     assert unknown.post("/api/chats", json={}).status_code in (200, 201)
     for method, path in CLOSED:
@@ -309,6 +272,66 @@ def test_the_list_of_closed_routes_names_real_ones(client):
         assert any(path.startswith(start) and method in ("", got) for got, path in found), (method, start)
     assert {(method, path) for method, path in found if path.startswith("/api/agent") and not security.proven_only(method, path)} == {("GET", "/api/agent")}
     assert security.proven_only("GET", "/API/agent/runs/x") and not security.proven_only("GET", "/api/workspace/schedules")
+
+
+# What stays open when this computer cannot say whose program asks. Whole groups work only with what is in Studio's folder
+OPEN = """bookmarks chat-import chatbilder chats diagnose diktat dokumente einstellungen events export figuren grundanweisung hardware images
+    jobs llm manners models nachtschicht notizen pack papierkorb personas presets preview projekte prompt-helper self-check sicherheit skills
+    speicher status storyboards usage videos vorlagen warteschlange workspace/adapter workspace/audio workspace/films workspace/layers
+    workspace/picture workspace/render workspace/state workspace/step workspace/transform workspace/vision""".split()
+# and in the groups that have closed routes, these. `app`: only for the desktop app, with a token of its own or as a wish it decides on
+OPEN_ROUTES = {
+    ("GET", "/api/agent"), ("GET", "/api/backup"), ("GET", "/api/wissen"), ("DELETE", "/api/wissen/ordner/x"), ("POST", "/api/wissen/neu-indizieren"),
+    ("GET", "/api/local-api"), ("PATCH", "/api/local-api"), ("GET", "/api/update"), ("POST", "/api/update/check"), ("POST", "/api/update/restart"),
+    ("GET", "/api/workspace/schedules"), ("GET", "/api/app/pending"), ("POST", "/api/app/mode"), ("POST", "/api/app/shutdown")}
+# A field with such a name leads out of Studio's folder. A project holds only the ids of shared folders; the chat looks itself
+LEADS_OUT = {"path", "pfad", "folder", "folders", "command", "url"}
+CHECKED = {("POST", "/api/projekte"), ("PATCH", "/api/projekte/x"), ("POST", "/api/chats/x/messages")}
+
+
+def fields(kind, seen):
+    """The names of all fields of a body, also of the models inside it."""
+    if isinstance(kind, type) and issubclass(kind, BaseModel) and kind not in seen:
+        seen.add(kind)
+        for name, field in kind.model_fields.items():
+            yield name
+            yield from fields(field.annotation, seen)
+    for inner in typing.get_args(kind):
+        yield from fields(inner, seen)
+
+
+def test_every_route_is_decided_on(client):
+    """A new route fails here until somebody has decided: does it read or change files outside Studio's folder, hand out a secret or
+    start a program? Then it belongs into `security.PROVEN_ONLY`, else into the lists above."""
+    for route in client.app.routes:
+        path = re.sub(r"\{\w+(:path)?\}", "x", route.path)
+        dependant = getattr(route, "dependant", None)
+        names = {p.name for p in (*dependant.query_params, *dependant.path_params)} if dependant else set()
+        for body in dependant.body_params if dependant else ():
+            names |= {body.name, *fields(body.field_info.annotation, set())}
+        for method in route.methods or ():
+            one = (method, path)
+            if security.proven_only(*one) or any(d.dependency is connections._own_account for d in getattr(route, "dependencies", ())):
+                assert one not in OPEN_ROUTES, one
+                continue
+            assert not path.startswith("/api/") or one in OPEN_ROUTES or any(f"{path}/".startswith(f"/api/{group}/") for group in OPEN), one
+            assert not names & LEADS_OUT or one in CHECKED, (one, names & LEADS_OUT)
+
+
+def test_a_chat_does_not_search_the_folders_for_somebody_unknown(ask, client):
+    unknown, own = ask(UNKNOWN), ask(OWN)
+    chat = own.post("/api/chats", json={}).json()["id"]
+    messages = f"/api/chats/{chat}/messages"
+    for more in ({"wissen": True}, {"research": True}):
+        answer = unknown.post(messages, json={"content": "What is in my contract?", **more}, headers={"X-Cloudfree-Lang": "en"})
+        assert answer.status_code == 403 and "your account" in answer.json()["detail"]
+    assert own.get(f"/api/chats/{chat}").json()["messages"] == []
+    assert own.post(messages, json={"content": "What is in my contract?", "wissen": True}).status_code == 200
+    question = own.get(f"/api/chats/{chat}").json()["messages"][0]["id"]
+    # the same question in other words searches again
+    assert unknown.post(f"{messages}/{question}/edit", json={"content": "And in the other one?"}).status_code == 403
+    assert own.post(f"{messages}/{question}/edit", json={"content": "And in the other one?"}).status_code == 200
+    assert unknown.post(messages, json={"content": "Thank you"}).status_code == 200
 
 
 def test_connecting_programs_needs_it(client):

@@ -5,8 +5,8 @@ start picture, and again in every frame it writes. So it gets the start picture 
 exchanged back. A later engine may be repaired: every clip is measured, and the answer counts for the start picture
 of the next one (`Order`).
 
-A clip from a picture also turns dull after its first frames, because the picture is only the template for all of
-them. `steady` takes that back.
+A clip from a picture also turns dull and dark after its first frames, because the picture is only the template for all
+of them. The engine can hold its colours (`HOLD_COLOURS`); `steady` takes back what is left and leads over at the joints.
 """
 import logging
 from collections import deque
@@ -20,6 +20,7 @@ from .storage import read_json, write_json
 
 log = logging.getLogger("studio.wan_clips")
 RIGHT = "X-Studio-Pixels"  # header of a clip whose pixels were looked at and are in order
+HOLD_COLOURS = {"colorCalibration": "lab"}  # setting of the engine for a run with a start picture
 SAMPLES = 8  # about so many frames are measured
 EDGE = 24  # steps below this (8 levels a channel) say more about the video encoder than about the picture
 MARGIN = 1.1  # so much smoother one order has to be than the other
@@ -127,6 +128,19 @@ def steady(frames, start=None):
     return result
 
 
+def put_right(frames):
+    """(picture or sound, time) of a film as it is read. A clip from before this repair is put right on the way,
+    before anybody changes its size. The first picture tells."""
+    mixed = None
+    for frame, at in frames:
+        if isinstance(frame, Image.Image):
+            if mixed is None:
+                mixed = crossed([np.asarray(frame)])
+            if mixed:
+                frame = Image.fromarray(uncrossed(np.asarray(frame)))
+        yield frame, at
+
+
 def pictures(images, order):
     """The pictures of one run, for a film that takes its frames from them."""
     frames = [np.asarray(image) for image in images]
@@ -144,7 +158,7 @@ def mend(clip, output, order, start=None):
     try:
         with film.opened(clip) as source:
             fps = source.streams.video[0].average_rate or Fraction(24)
-        made = [np.asarray(film.picture(frame)) for frame in picture_film.frames(clip)]
+        made = [np.asarray(film.picture(frame, engine=True)) for frame in picture_film.frames(clip)]
         if not made:
             raise ValueError("no picture in this clip")
         mixed = order.judge(made)
@@ -166,5 +180,5 @@ def last_frame(path):
     end = deque(picture_film.frames(path), SAMPLES)
     if not end:
         raise ValueError("no picture in this video")
-    frames = [np.asarray(film.picture(frame)) for frame in end]
+    frames = [np.asarray(film.picture(frame, engine=True)) for frame in end]
     return Image.fromarray(frames[-1] if crossed(frames) is False else uncrossed(frames[-1]))

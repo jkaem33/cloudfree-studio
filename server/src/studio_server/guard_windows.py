@@ -262,7 +262,7 @@ class Win32:
                 return buffer.raw
             if code != ERROR_INSUFFICIENT_BUFFER:
                 raise failure(name, code)
-            size.value += 4096
+            size.value += 4096 + size.value // 4  # faster than another program can open connections
         raise RuntimeError(f"{name}: the table keeps growing")
 
     def tcp(self) -> list[Tcp]:

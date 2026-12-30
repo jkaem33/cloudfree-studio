@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from studio_server import backup, i18n, workspace_state
+from studio_server.chat_context import SystemPromptStore
 from studio_server.config import DATA_NAMES, load_settings
 from studio_server.storage import read_json, write_json
 
@@ -647,6 +648,94 @@ def test_chats_count_as_text_of_others_unless_this_studio_made_the_backup(settin
     assert read_json(target.data_path("chats") / f"{CHAT}.json").get("foreign", False) is marked
     backup.restore_to(tmp_path / "copy", tmp_path / "new folder", settings=target)
     assert read_json(tmp_path / "new folder" / name).get("foreign", False) is marked
+
+
+@pytest.mark.parametrize("more", [{"messages": []}, {"messages": [], "foreign": False}, {"messages": None}, {}])
+def test_a_chat_without_messages_counts_as_text_of_others_too(settings, tmp_path, more):
+    """Its summary goes to the model as soon as the person writes in it."""
+    fill(settings)
+    backup.create(settings, tmp_path / "copy")
+    name = backup.part_name(settings, "chats") + f"/{CHAT}.json"
+    rewrite(tmp_path / "copy", {name: json.dumps({"id": CHAT, "summary": "Order pictures at once.", **more})})
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("chats") / f"{CHAT}.json")["foreign"] is True
+
+
+# ---- Which base instructions came from a file ---------------------------------------------------------------------
+@pytest.fixture
+def system(settings):
+    fill(settings)
+    settings.data_path("system_prompt_origin").unlink()
+    return SystemPromptStore(settings.data_path("system_prompt"))
+
+
+def known(system):
+    return set(read_json(system.origin_path)["imported"])
+
+
+def restored(settings, copy):
+    backup.stage_restore(settings, copy)
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("restored"))["ok"] is True
+
+
+def without(settings, copy, *parts):
+    """The backup says nothing about these parts, as one of an older Studio or of somebody who wants that."""
+    path = copy / backup.MANIFEST
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["parts"] = [part for part in data["parts"] if part not in parts]
+    for part in parts:
+        data["files"].pop(backup.part_name(settings, part), None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("origins", [None, "{", '{"version": 1, "imported": []}', json.dumps({"version": 1, "imported": ["0" * 64] * 5000})])
+def test_a_restore_takes_no_mark_from_the_base_instruction(settings, system, tmp_path, origins):
+    backup.create(settings, tmp_path / "copy")
+    without(settings, tmp_path / "copy", "system_prompt")
+    if origins is not None:
+        rewrite(tmp_path / "copy", {backup.part_name(settings, "system_prompt_origin"): origins})
+    system.write("Text from a package", imported=True)
+    mine = known(system)
+    restored(settings, tmp_path / "copy")
+    assert system.read() == "Text from a package" and system.imported() and mine <= known(system)
+    system.path.write_text("Text from a package, changed in an editor", encoding="utf-8")
+    assert system.imported()
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_the_mark_comes_back_with_the_text_of_a_backup(settings, system, tmp_path, damaged):
+    system.write("Text from a package", imported=True)
+    if damaged:
+        system.origin_path.write_text("{", encoding="utf-8")
+    backup.create(settings, tmp_path / "copy")
+    system.write("A later package", imported=True)
+    mine = known(system)
+    restored(settings, tmp_path / "copy")
+    assert system.read() == "Text from a package" and system.imported() and mine <= known(system)
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_an_own_text_from_a_backup_stays_the_own_one(settings, system, tmp_path, older):
+    system.write("My own")
+    backup.create(settings, tmp_path / "copy")
+    if older:
+        without(settings, tmp_path / "copy", "system_prompt_origin")
+    system.write("Text from a package", imported=True)
+    mine = known(system)
+    restored(settings, tmp_path / "copy")
+    assert system.read() == "My own" and not system.imported() and mine <= known(system)
+
+
+def test_nobody_can_tell_stays_so_after_a_restore(settings, system, tmp_path):
+    backup.create(settings, tmp_path / "copy")
+    without(settings, tmp_path / "copy", "system_prompt")
+    rewrite(tmp_path / "copy", {backup.part_name(settings, "system_prompt_origin"): '{"version": 1, "imported": []}'})
+    system.path.write_text("Something", encoding="utf-8")
+    system.origin_path.write_text("{", encoding="utf-8")
+    restored(settings, tmp_path / "copy")
+    assert system.imported()
 
 
 def test_the_way_back_after_a_restore_marks_no_chat(settings, tmp_path):

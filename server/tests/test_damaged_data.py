@@ -46,6 +46,20 @@ def test_content_no_answer_could_send_again_does_not_stay():
             parse_json(raw)
 
 
+@pytest.mark.parametrize("wrap", [lambda inner: [inner], lambda inner: {"a": inner}, lambda inner: (inner,)])
+def test_nothing_is_written_that_could_not_be_read_again(tmp_path, wrap):
+    path = tmp_path / "file.json"
+    data = 1
+    for _ in range(storage.MAX_DEPTH - 1):
+        data = wrap(data)
+    write_json(path, data)
+    before = path.read_bytes()
+    assert parse_json(before) is not None
+    with pytest.raises(ValueError):
+        write_json(path, wrap(data))
+    assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
+
+
 def test_a_value_of_another_kind_costs_only_itself():
     shape = {"name": str, "size": (int, float), "tags": [str], "parts": [{"n": int}]}
     good = {"name": "a", "size": 1.5, "tags": ["x"], "parts": [{"n": 1, "more": {}}], "unknown": [3], "nothing": None}

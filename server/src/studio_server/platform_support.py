@@ -1200,10 +1200,13 @@ def keep_traits(old: int, new: int) -> None:
     its text: rights, group, access list, extended attributes (tags of Finder, the mark of a download), and on a Mac
     also "hidden" and the date of creation. The date of change is the new one."""
     st = os.fstat(old)
+    # Without the marks that let a program run with the rights of its file: they were given to the old text
+    mode = st.st_mode & 0o777
     if st.st_gid != os.fstat(new).st_gid:
-        with contextlib.suppress(OSError):  # not a member of that group
+        try:
             os.fchown(new, -1, st.st_gid)
-    os.fchmod(new, stat.S_IMODE(st.st_mode))
+        except OSError:  # not a member of that group: the new one gets only what everybody may do
+            mode &= ~0o070 | (mode & 0o007) << 3
     if IS_MACOS:
         _mac_traits(old, new, st)
     elif hasattr(os, "listxattr"):
@@ -1216,6 +1219,7 @@ def keep_traits(old: int, new: int) -> None:
             except OSError as exc:  # "security." and "trusted." belong to the system
                 if name.startswith("user."):
                     log.warning("An extended attribute of a file could not be kept: %s", exc.strerror)
+    os.fchmod(new, mode)  # last: an access list has a place for the group as well, and this limits it
 
 
 def _mac_traits(old: int, new: int, st: os.stat_result) -> None:
@@ -1283,7 +1287,7 @@ def lock_instance(lock_file: Path) -> int:
     free space once the file exists: on a full drive only the PID is missing.
     """
     path = Path(lock_file)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    create_private_folder(path.parent)
     if IS_WINDOWS:
         return _lock_windows(path)
     import fcntl
@@ -1688,6 +1692,28 @@ class _WinApi:
             free(text)
             free(rights)
 
+    def make_folder(self, path: str, access_list: str) -> None:
+        """Create a folder with its access list (SDDL) in one step."""
+        ctypes, wt, PTR = self.ctypes, self.wintypes, self.ctypes.c_void_p
+
+        class Attributes(ctypes.Structure):
+            _fields_ = [("length", wt.DWORD), ("descriptor", PTR), ("inherit", wt.BOOL)]
+
+        from_text = ctypes.WinDLL("advapi32", use_last_error=True).ConvertStringSecurityDescriptorToSecurityDescriptorW  # type: ignore[attr-defined]
+        from_text.restype = wt.BOOL
+        from_text.argtypes = [wt.LPCWSTR, wt.DWORD, ctypes.POINTER(PTR), ctypes.POINTER(wt.DWORD)]
+        create, free = self.k32.CreateDirectoryW, self.k32.LocalFree
+        create.restype, create.argtypes = wt.BOOL, [wt.LPCWSTR, ctypes.POINTER(Attributes)]
+        free.restype, free.argtypes = PTR, [PTR]
+        rights, revision = PTR(), 1
+        if not from_text(access_list, revision, ctypes.byref(rights), None):
+            raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        try:
+            if not create(path, ctypes.byref(Attributes(ctypes.sizeof(Attributes), rights.value, False))):
+                raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        finally:
+            free(rights)
+
     # a new version of a file
     def replace_file(self, path: str, new: str) -> int:
         """0, or the error code."""
@@ -1871,6 +1897,24 @@ def _all_may_read(access_list: str) -> bool:
         elif {rights[i:i + 2] for i in range(0, len(rights), 2)} & {"FA", "FR", "GA", "GR", "CC"}:
             return True
     return "NO_ACCESS_CONTROL" in access_list  # a drive without rights, such as exFAT
+
+
+def create_private_folder(folder: Path) -> None:
+    """Create the folder if it is not there. On Windows it takes over the rights of the folder above, and on another drive
+    those often let every account in: then a new one is only for this account, the system and administrators.
+
+    The locked modes keep the ordinary way: `modes_windows.py` lets the container in through the folder above."""
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if IS_WINDOWS and os.environ.get("STUDIO_MODE") not in ("offline", "enterprise") and not folder.exists() and open_to_all_accounts(folder.parent):
+        try:
+            from . import guard_windows
+
+            # The account by name, not Python's mode 0o700 (the owner): what an elevated Studio creates belongs to the administrators
+            _winapi().make_folder(str(folder), f"D:P(A;OICI;FA;;;{guard_windows.win32().user_sid()})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+            return
+        except Exception:  # noqa: BLE001 - a drive without rights, a path that is too long
+            log.warning("The new folder %s takes over the access rights of the one above", folder.name, exc_info=True)
+    folder.mkdir(exist_ok=True)
 
 
 def open_to_all_accounts(folder: Path) -> bool | None:

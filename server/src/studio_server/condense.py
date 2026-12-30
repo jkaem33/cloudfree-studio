@@ -224,6 +224,7 @@ class Condenser:
         if assistant._used(chat, chat["messages"]) + text_tokens(ask) + MAX_TOKENS <= self._limit():
             prompt = assistant._chat_prompt({**chat, "messages": [*chat["messages"], {"role": "user", "content": ask}]}, False)
             if not prompt.vision:
+                assistant.mark(chat, prompt.tools)
                 # as text, also with images in the chat: the cache is only kept for text
                 return prompt.messages, {"cache": prompt.cache, **({"tools": prompt.tools, "tools_fallback": prompt.fallback} if prompt.tools else {})}
         return self._own_prompt(chat, lo, hi), {}

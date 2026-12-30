@@ -29,6 +29,8 @@
 .conn__tool-name .cs-badge { margin-left: 8px; font-family: var(--font-sans, inherit); }
 .conn__tool-what { color: var(--ink-3); white-space: pre-line; max-height: 7.5em; overflow-y: auto; overflow-wrap: anywhere; }
 .conn__tool-args { color: var(--ink-3); overflow-wrap: anywhere; }
+.conn__tool-text .call__result { margin-top: 6px; }
+.conn__tool[data-changed] :is(.conn__tool-what, .call__result) { max-height: none; }
 .conn__tool-set { display: flex; align-items: center; gap: 12px; flex: none; }
 .conn .conn__allow { width: auto; max-width: 100%; height: 36px; font-size: var(--fs-sm); padding-right: 32px; }
 .conn__field, .conn__pairs { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }

@@ -359,13 +359,13 @@ class MlxBackend:
         self.shared = SharedPrefix(self)
         self._vision: bool | None = None
         self._vision_only: bool | None = None
-        # Applies the chat template of a model from outside the catalog (chat_template.py)
+        # Applies the chat template of a model from outside the catalog and its tokenizer (chat_template.py)
         self._templates: Any = None
         self._marks: tuple[Any, Marks] | None = None  # for this tokenizer
 
     @property
     def render_stops(self) -> bool:
-        """The chat template is not from the catalog: it runs in a process that Stop can end."""
+        """The chat template and the tokenizer are not from the catalog: they run in a process that can be ended."""
         own = os.environ.get("STUDIO_MODEL_DIR")
         return self.model_dir.name.startswith("hf-") or bool(own) and Path(own).expanduser() == self.model_dir
 
@@ -508,6 +508,9 @@ class MlxBackend:
         )
 
     def _encode(self, text: str) -> list[int]:
+        if self.render_stops:  # an expression of the tokenizer may never end
+            return self._template_process(self.mode or "text").encode(text)
+        self._ensure_tokenizer()
         return list(self.tokenizer.encode(text, add_special_tokens=False))
 
     def _own_marks(self) -> Marks:
@@ -527,7 +530,6 @@ class MlxBackend:
 
     def limits_thinking(self) -> bool:
         """The end of the thinking must be one token, or `ThinkingBudget` cannot see it."""
-        self._ensure_tokenizer()
         return len(self._encode(ThinkParser.CLOSE)) == 1
 
     def _thinking_budget(self, budget: int | None, tool_names: Sequence[str]) -> ThinkingBudget | None:

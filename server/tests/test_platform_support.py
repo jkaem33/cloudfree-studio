@@ -1176,6 +1176,52 @@ def test_open_to_all_accounts_when_nobody_can_say(monkeypatch):
         assert ps.open_to_all_accounts(Path("x")) is None
 
 
+def test_a_new_data_folder_does_not_take_over_that_everybody_may_read_it(tmp_path, monkeypatch, caplog):
+    from studio_server import guard_windows
+
+    made, rights = [], {"above": "D:(A;OICI;FR;;;BU)"}
+
+    def make_folder(path, access_list):
+        if "fails" in path:
+            raise OSError("no")
+        made.append((Path(path).name, access_list))
+        os.mkdir(path)
+
+    monkeypatch.setattr(ps, "_winapi", lambda: SimpleNamespace(access_list=lambda path: rights["above"], make_folder=make_folder))
+    monkeypatch.setattr(guard_windows, "win32", lambda: SimpleNamespace(user_sid=lambda: "S-1-5-21-7"))
+    monkeypatch.delenv("STUDIO_MODE", raising=False)
+    with ps.simulate_os("windows"):
+        ps.create_private_folder(tmp_path / "new" / "data")
+        assert made == [("data", "D:P(A;OICI;FA;;;S-1-5-21-7)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")]
+        (tmp_path / "there").mkdir()
+        ps.create_private_folder(tmp_path / "there")  # one that exists stays as it is
+        monkeypatch.setenv("STUDIO_MODE", "offline")
+        ps.create_private_folder(tmp_path / "locked")  # the container gets in through the folder above
+        monkeypatch.setenv("STUDIO_MODE", "standard")
+        ps.create_private_folder(tmp_path / "fails")
+        assert "fails takes over the access rights" in caplog.text
+        rights["above"] = "D:(A;OICI;FA;;;S-1-5-21-7)"  # in the user folder
+        ps.create_private_folder(tmp_path / "home")
+    ps.create_private_folder(tmp_path / "other system" / "data")
+    assert len(made) == 1 and all((tmp_path / name).is_dir() for name in ("there", "locked", "fails", "home", "other system/data"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows")
+def test_a_new_data_folder_on_a_real_windows(tmp_path):
+    above, data = tmp_path / "above", tmp_path / "above" / "data"
+    ps._winapi().make_folder(str(above), "D:P(A;OICI;FA;;;WD)")
+    ps.create_private_folder(data)
+    (data / "chats").mkdir()
+    (data / "chats" / "a.json").write_text("{}")
+    (above / "ordinary").mkdir()
+    open_to_all = {name: ps.open_to_all_accounts(above / name) for name in ("ordinary", "data", "data/chats", "data/chats/a.json")}
+    assert open_to_all == {"ordinary": True, "data": False, "data/chats": False, "data/chats/a.json": False}
+    assert (data / "chats" / "a.json").read_text() == "{}"
+    ps.create_private_folder(data)
+    with pytest.raises(OSError):
+        ps._winapi().make_folder(str(data), "D:P(A;OICI;FA;;;WD)")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows")
 def test_the_access_list_of_a_real_folder():
     assert ps.open_to_all_accounts(Path(os.environ["SystemRoot"])) is True

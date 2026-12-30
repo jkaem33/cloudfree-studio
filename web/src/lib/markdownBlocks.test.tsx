@@ -56,6 +56,10 @@ describe('splitMarkdownBlocks', () => {
     expect(indented).toEqual(['- Punkt\n\n    eingerückt\n\n', 'Danach'])
   })
 
+  it('knows that a line with a backtick behind three is no code', () => {
+    expect(splitMarkdownBlocks('```js` is a mark\n\nB')).toEqual(['```js` is a mark\n\n', 'B'])
+  })
+
   it('does not cut answers with footnote or link definitions', () => {
     expect(splitMarkdownBlocks(ANSWER)).toEqual([ANSWER])
     expect(splitMarkdownBlocks('Siehe [Doku][d].\n\n[d]: https://example.org\n\nMehr')).toHaveLength(1)
@@ -77,19 +81,18 @@ describe('splitMarkdownBlocks', () => {
   })
 })
 
+const x = (part: string, n: number) => part.repeat(n)
+
 describe('tooMuchMarkdown', () => {
-  const x = (part: string, n: number) => part.repeat(n)
   it.each([
-    ['quotes in quotes', x('>', 5_000)],
-    ['lists in one line', x('- ', 5_000) + 'x'],
-    ['lists further and further to the right', Array.from({ length: 300 }, (_, i) => x('  ', i) + '- a').join('\n')],
-    ['the same with tabs', Array.from({ length: 300 }, (_, i) => x('\t', i) + '1. a').join('\n')],
-    ['brackets', x('[', 50_000)],
-    ['stars that never close', x('*a **b ', 20_000)],
-    ['stars over many lines', x('*a **b\n', 5_000)],
-    ['a table of many cells', '|a'.repeat(300) + '|\n' + '|-'.repeat(300) + '|\n' + ('|1'.repeat(300) + '|\n').repeat(500)],
-    ['very many lines', x('a\n', 30_000)],
     ['a very long text', x('word ', 100_000)],
+    ['a list of very many lines', x('- a\n  - b\n', 15_000)],
+    ['the same with old line ends', x('- a\r  - b\r', 15_000)],
+    ['the same behind a line that only looks like code', '```a`b\n' + x('- a\n  - b\n', 15_000)],
+    ['one quote and very many lines that go on with it', '\ufeff> a\n' + x('b\n', 20_000)],
+    ['the same in a list, after an empty line', '- a\n\n  b\n' + x('b\n', 20_000)],
+    ['many levels in many lines', x(x('- ', 50) + 'a\n\nb\n\n', 2_000)],
+    ['headings with a line below', x('a\n===\n', 20_000)],
   ])('is true for %s', (_name, text) => {
     expect(tooMuchMarkdown(text)).toBe(true)
   })
@@ -99,11 +102,77 @@ describe('tooMuchMarkdown', () => {
     ['a long report', x('## Part\n\nSome **bold** words, a [link](https://example.org) and `code`.\n\n- one\n- **two**\n\n', 2_000)],
     ['a long list', x('- a **strong** point with *two* marks\n', 5_000)],
     ['a long table', '| a | b | c |\n|---|---|---|\n' + x('| **1** | 2 | 3 |\n', 5_000)],
+    ['a table of very many rows', '|a|\n|-|\n' + x('| 12 |\n', 40_000)],
     ['a program', '```c\n' + x('int *a[3] = **b;\n', 12_000) + '```'],
-    ['ten levels of a list', Array.from({ length: 10 }, (_, i) => x('    ', i) + '- a').join('\n')],
-    ['far indented code', '```\n' + x(' ', 300) + '- a\n```\n\n' + x(' ', 300) + 'word'],
+    ['a program of very many lines', '- first\n\n```\n' + x('a = 1\n', 45_000) + '```'],
   ])('is false for %s', (_name, text) => {
     expect(tooMuchMarkdown(text)).toBe(false)
+  })
+})
+
+describe('texts made to stop the parser', () => {
+  const html = (text: string) => renderToStaticMarkup(<Markdown text={text} />)
+  const words = (text: string) => html(text).replace(/<[^>]*>/g, '').replace(/&gt;/g, '>').replace(/&lt;/g, '<')
+  // each mark of these looks back at all the others: minutes without a limit
+  const marks = x('a* ', 90_000)
+  it.each([
+    ['marks alone', marks],
+    ['behind a line that only looks like code', '```a`b\n' + marks],
+    ['behind code that ends with its list item', '- a\n  ```\n' + marks],
+    ['behind code that begins with its list item', '- ```\n  ```\n  ' + marks],
+    ['behind three backticks in a comment', '<!--\n```\n-->\n' + marks],
+    ['behind code closed with an old line end', '```\n```\r' + marks],
+    ['in numbers that are no list', 'x\n' + x('2. a* a* a*\n', 20_000)],
+    ['in what only looks like a table', 'a|b\n:-:-|-\n' + x('a* a* a* |\n', 20_000)],
+    ['brackets', x('] ', 140_000)],
+    ['escaped signs', x('a\\?>', 70_000)],
+    ['comments that never end', x('a<!--', 58_000)],
+    ['titles that never end', x('[a](b (', 40_000)],
+    ['one endless word of addresses', x('_www.', 55_000)],
+    ['closing brackets far behind their opening one', '![' + x('. ', 70_000) + x(']', 140_000)],
+    ['one open bracket before very many words', '[' + x('a ', 140_000)],
+  ])('are read in no time: %s', (_name, text) => {
+    const begin = Date.now()
+    const out = html(text)
+    expect(Date.now() - begin).toBeLessThan(10_000)
+    expect(out.length).toBeGreaterThan(text.length / 2)
+  }, 300_000)
+
+  it('lose no sign, and what stands before keeps its form', () => {
+    const text = x('*a_ ~b [c <d \n', 20_000).trim()
+    // no diff of such texts in the output
+    expect(words(`**first**\n\n${text}`).replace(/\s+/g, '') === 'first' + text.replace(/\s+/g, '')).toBe(true)
+    expect(html(`**first**\n\n${text}`).includes('<strong>first</strong>')).toBe(true)
+  }, 60_000)
+
+  it('a table whose short rows would be filled up to millions of cells stands there as it was written', () => {
+    const table = `${x('|a', 5_000)}|\n${x('|-', 5_000)}|\n${x('|b\n', 5_000)}`
+    const out = html(`> ${table.replace(/\n(?=.)/g, '\n> ')}\n**after**`)
+    expect([out.includes('<table>'), out.includes('|b')]).toEqual([false, true])
+    expect(html('|a|\n|-|\n|b|')).toContain('<table>')
+  }, 60_000)
+
+  it('does not go too deep, however the levels are written', () => {
+    // the page shows such a text as it was written, see Markdown.test.tsx
+    for (const text of [x('>', 1_000), x('- ', 1_000) + 'x', x('[^a]: ', 1_000), Array.from({ length: 300 }, (_, i) => x(' \t', i) + '- a').join('\n'), '```a`b\n' + x('> ', 1_000)])
+      expect(() => html(text)).toThrow('nested too deeply')
+    expect(html(Array.from({ length: 12 }, (_, i) => x('    ', i) + '- a').join('\n')).match(/<ul>/g)).toHaveLength(12)
+    expect(html('```\n' + x(' ', 300) + '- a\n' + x('> ', 200) + '\n```').includes('<blockquote>')).toBe(false)
+  })
+
+  it('formats a long text to its end', () => {
+    const report = html(x('## Part\n\nSome **bold** words, a [link](https://example.org), `code` and a@example.org.\n\n- one\n- **two**\n\n', 1_500))
+    for (const part of ['<strong>bold</strong>', '<strong>two</strong>', 'href="https://example.org"', '<code>code</code>', 'href="mailto:a@example.org"'])
+      expect(report.split(part).length).toBe(1_501)
+    expect(html('```c\n' + x('int *a[3] = **b;\n', 12_000) + '```\n\n**end**').includes('<strong>end</strong>')).toBe(true)
+    const links = html(x('see [a](https://example.org) and *b*,\n', 400))
+    expect(links.split('<em>b</em>').length).toBe(401)
+  }, 60_000)
+
+  it('counts what formulas put on lines of their own', () => {
+    const text = '$$\n\\[> a\n' + x('b\n', 20_000) + '\\]'
+    expect(tooMuchMarkdown(text)).toBe(false)
+    expect(html(text).includes('cannot be shown with formatting')).toBe(true)
   })
 })
 

@@ -51,7 +51,7 @@ i18n.register({
 
 CLOCK = Fraction(1, 90000)
 MAX_SECONDS = 600
-CACHE_VERSION = "film-v4"  # frames saved by a build with another canvas or other colours do not fit
+CACHE_VERSION = "film-v5"  # frames saved by a build with another canvas or other colours do not fit
 MAX_PIXELS = 9_000_000
 MAX_RATE = 61  # 60 fps clips with uneven timestamps average slightly more
 LONGEST = MAX_SECONDS+1  # the sound of a film of exactly ten minutes ends a moment later than its picture
@@ -309,14 +309,15 @@ def standard_range(frame):
     return Image.fromarray((np.clip(pixels, 0, 1)*255+.5).astype(np.uint8))
 
 
-def picture(frame, aspect=None):
-    """Decoded frame -> upright sRGB picture with square pixels (`aspect`: shape of the stored ones)."""
+def picture(frame, aspect=None, engine=False):
+    """Decoded frame -> upright sRGB picture with square pixels (`aspect`: shape of the stored ones).
+    `engine`: Draw Things wrote it, in BT.709 at every size, and does not say so."""
     if int(frame.color_trc) in (HLG, PQ):
         image = standard_range(frame)
     else:
         # Untagged HD video is BT.709 by convention; the converter would assume BT.601
         tags = {}
-        if int(frame.colorspace) in (0, 2) and min(frame.width, frame.height) >= 720:
+        if int(frame.colorspace) in (0, 2) and (engine or min(frame.width, frame.height) >= 720):
             tags["src_colorspace"] = "ITU709"
         if int(frame.color_primaries) in WIDE:
             tags["dst_color_primaries"] = 1

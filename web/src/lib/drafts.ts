@@ -21,7 +21,11 @@ export const TEMPORARY_DRAFT = 'chat.temporary'
 const pageOnly = new Set([TEMPORARY_DRAFT])
 /** What belongs to a message besides its text (attachments.ts): files, and earlier chats as sources. */
 const ATTACHED = ['files.documents.', 'files.images.', 'files.chats.']
-/** `queue.`: files of messages that wait in the chat (state/queue.ts); `from.`: see `quotedIn`. */
+/** Before the name of a message: the chats it quotes, see `quotedIn`. */
+const FROM = 'from.'
+/** What a field shows and holds: the text, and for a message its quotes. */
+const held = (name: string) => (name.startsWith('chat.') ? [name, FROM + name] : [name])
+/** `queue.`: files of messages that wait in the chat (state/queue.ts). */
 const ofMessage = (name: string) => name.replace(/^((files|queue)\.(documents|images|chats)|from)\./, '')
 /** Is anything written or attached there? */
 export const hasDraft = (message: string) => ['', ...ATTACHED].some((kind) => !!draftOf(kind + message))
@@ -50,9 +54,7 @@ function removeStored(name: string) {
   }
 }
 
-export function draftOf(name: string): string {
-  const text = texts.get(name)
-  if (text !== undefined) return text
+function stored(name: string): string {
   try {
     return localStorage.getItem(PREFIX + name) ?? ''
   } catch {
@@ -60,9 +62,12 @@ export function draftOf(name: string): string {
   }
 }
 
+export const draftOf = (name: string): string => texts.get(name) ?? stored(name)
+
 /** Also works for a text no field shows right now, such as the message of another chat. */
 export function setDraft(name: string, next: string | ((now: string) => string)) {
   const text = typeof next === 'function' ? next(draftOf(name)) : next
+  const message = name.startsWith(FROM) ? name.slice(FROM.length) : name
   unstored.delete(name)
   if (staysHere(name)) {
     if (text) texts.set(name, text)
@@ -71,29 +76,36 @@ export function setDraft(name: string, next: string | ((now: string) => string))
     return
   }
   try {
-    if (!text) localStorage.removeItem(PREFIX + name)
-    else if (text.length > MAX) unstored.add(name)
+    if (!text) {
+      // a text another window put there keeps its quotes: this page speaks only for its own
+      if (message === name || stored(message) === draftOf(message)) localStorage.removeItem(PREFIX + name)
+    } else if (text.length > MAX) unstored.add(name)
     else localStorage.setItem(PREFIX + name, text)
   } catch {
     if (text) unstored.add(name) // the browser's store is full
   }
   markUnsaved('text:' + name, unstored.has(name))
-  if (fields.has(name) || unstored.has(name)) texts.set(name, text)
+  if (fields.has(message) || unstored.has(name)) texts.set(name, text)
   else texts.delete(name)
   fields.get(name)?.forEach((show) => show())
+  // text and quotes in the store are always from the same window
+  const quotes = texts.get(FROM + name)
+  if (quotes === undefined) return
+  removeStored(FROM + name) // so that it counts as changed, and persist.ts sends both
+  setDraft(FROM + name, quotes)
 }
 
 /** Like useState for a text. The setter stays with its name: it writes there even when the field moved on. */
 export function useDraft(name: string) {
   const subscribe = useCallback((show: () => void) => {
-    texts.set(name, draftOf(name))
+    for (const own of held(name)) texts.set(own, draftOf(own))
     const shown = fields.get(name) ?? new Set()
     fields.set(name, shown.add(show))
     return () => {
       shown.delete(show)
       if (shown.size) return
       fields.delete(name)
-      if (!unstored.has(name) && !staysHere(name)) texts.delete(name)
+      if (!unstored.has(name) && !staysHere(name)) for (const own of held(name)) texts.delete(own)
     }
   }, [name])
   const text = useSyncExternalStore(subscribe, () => draftOf(name))
@@ -114,23 +126,28 @@ export function leaveDraft(id: string): () => void {
 
 /**
  * Chats the unsent message of a new chat quotes. They go to the server with it: text from a document or a
- * program that stands in one of them stays foreign text in the new chat.
+ * program that stands in one of them stays foreign text in the new chat. Only a message that went out ends
+ * them, not an empty field: the quote can come back into it (the prompt helper was cancelled, Undo).
  */
-export const quotedIn = (message: string) => draftOf(`from.${message}`).split(' ').filter(Boolean)
-export const setQuoted = (message: string, chats: string[]) => setDraft(`from.${message}`, [...new Set(chats)].join(' '))
+export const quotedIn = (message: string) => draftOf(FROM + message).split(' ').filter(Boolean)
+export const addQuoted = (message: string, chats: string[]) => setDraft(FROM + message, [...new Set([...quotedIn(message), ...chats])].join(' '))
+
+/** A chat that exists was made with the quotes of its first message. */
+const isNew = (message: string) => message === chatDraft(null) || message === TEMPORARY_DRAFT
+
+/** For a text that was taken out of the field and comes back: with what it quotes. */
+export function returnDraft(name: string, change: (now: string) => string, quotes: string[] = []) {
+  if (quotes.length && isNew(name)) addQuoted(name, quotes)
+  setDraft(name, change)
+}
 
 /** Another chat goes on with the message, for example the one that was just created for it. */
 export function moveDraft(from: string, to: string) {
   const text = draftOf(from)
-  if (!text) return
   const quotes = quotedIn(from)
-  if (quotes.length) {
-    setQuoted(from, [])
-    // a chat that exists already has them
-    if (to === chatDraft(null) || to === TEMPORARY_DRAFT) setQuoted(to, [...quotedIn(to), ...quotes])
-  }
-  setDraft(from, '')
-  setDraft(to, (now) => (now ? `${text}\n${now}` : text))
+  if (text) setDraft(from, '')
+  returnDraft(to, (now) => (text && now ? `${text}\n${now}` : text || now), quotes)
+  if (quotes.length && !isNew(to)) setDraft(FROM + from, '')
 }
 
 /**
@@ -140,7 +157,7 @@ export function moveDraft(from: string, to: string) {
 export function draftWriter(name: string) {
   let to = name
   return {
-    write: (change: (now: string) => string) => setDraft(to, change),
+    write: (change: (now: string) => string, quotes?: string[]) => returnDraft(to, change, quotes),
     follow: (next: string) => { to = next },
   }
 }

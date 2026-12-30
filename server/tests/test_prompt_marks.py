@@ -371,6 +371,7 @@ def test_no_mark_when_the_earlier_state_is_not_certain(backend, tiny, tmp_path):
     assert not backend._can_mark(backend.session)
 
     search = TinyBackend(tmp_path / "hf-tiny", tiny)
+    search._template_process = lambda mode: Letters()  # it turns the prompt into tokens for a model from the search
     search.load()
     prompt = Letters().apply_chat_template([user("Eins")])
     list(search.stream(prompt, 5, cache=CacheUse("c1", "k0", "Eins")))

@@ -5,6 +5,7 @@ import { ApiError } from '../api/client'
 import { commandLine, connectionsApi, plain, type Connection, type ConnectionInput, type ConnectionTool, type ConnectionsView } from '../lib/connections'
 import { decimal, integer } from '../lib/format'
 import { errorText } from '../state/studio'
+import { Lines } from './ConnectionCalls'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, useAnnounce, useToast } from './ui'
 import { RowState, Section, Switch } from './Settings'
 import './connections.css'
@@ -171,7 +172,7 @@ function Server({ server, busy, limits, run, onEdit, onRemove, onTool, onSeen }:
       <h3 className="conn__name" id={id}>{name}</h3>
       <span className="conn__state" data-state={state}>{state === 'starting' || state === 'stopping' ? <Spinner size={12} /> : <span className="dot" aria-hidden />}{t(`connect.mcp.state.${state}`)}</span>
     </div>
-    <code className="conn__what" translate="no">{server.kind === 'http' ? plain(server.url) : commandLine([server.command, ...server.args])}</code>
+    <code className="conn__what" translate="no">{server.kind === 'http' ? plain(server.url) : <Lines text={commandLine([server.command, ...server.args])} />}</code>
     {!!secrets.length && <p className="set-row__hint">{t('connect.mcp.values', { names: plain(secrets.join(', ')) })}</p>}
     {server.error && <ErrorNote>{plain(server.error)}</ErrorNote>}
     {!!server.output.length && <details className="conn__more" open={server.state === 'failed' || undefined}>
@@ -203,12 +204,18 @@ function Server({ server, busy, limits, run, onEdit, onRemove, onTool, onSeen }:
 function Tool({ tool, disabled, change }: { tool: ConnectionTool; disabled: boolean; change: (part: { enabled?: boolean; allow?: boolean }) => void }) {
   const t = useT()
   const id = useId()
-  return <li className="conn__tool">
+  const parameters = plain(JSON.stringify(tool.parameters, null, 2))
+  // a changed one stands there whole, without a box that scrolls: "I have looked at it" is about all of it
+  return <li className="conn__tool" data-changed={tool.changed || undefined}>
     <div className="conn__tool-text">
       <span className="conn__tool-name" id={id} translate="no">{plain(tool.name)}{tool.changed && <span className="cs-badge">{t('connect.mcp.changedOne')}</span>}</span>
       {tool.title && tool.title !== tool.name && <span>{plain(tool.title)}</span>}
-      {tool.description && <p className="conn__tool-what" tabIndex={0} aria-labelledby={id}>{plain(tool.description)}</p>}
+      {tool.description && <p className="conn__tool-what" tabIndex={0} aria-labelledby={id}><Lines text={plain(tool.description)} /></p>}
       {!!tool.arguments.length && <p className="conn__tool-args">{t('connect.mcp.arguments', { names: plain(tool.arguments.join(', ')) })}</p>}
+      <details className="conn__more" open={tool.changed || undefined}>
+        <summary>{t('connect.mcp.parameters', { n: integer(parameters.length) })}</summary>
+        <pre className="call__result" tabIndex={0} translate="no"><Lines text={parameters} /></pre>
+      </details>
     </div>
     <div className="conn__tool-set">
       <Switch checked={tool.enabled} onChange={(enabled) => change({ enabled })} labelledBy={id} disabled={disabled} />

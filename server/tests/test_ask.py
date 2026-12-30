@@ -133,18 +133,16 @@ def test_each_problem_has_its_own_code_and_a_clear_text(studio, pipe, capsys):
     assert ask.main(["x"]) == ask.NOT_RUNNING and "läuft nicht" in capsys.readouterr().err
 
 
-def test_the_token_and_the_question_go_to_no_other_account(studio, pipe, capsys, monkeypatch):
+@pytest.mark.parametrize("whose, says", [(listener.OTHER, "another account"), (listener.UNKNOWN, "cannot see which account"),
+                                         (listener.UNCLEAR, "cannot see which account")])
+def test_the_token_and_the_question_go_only_to_the_own_account(studio, pipe, capsys, monkeypatch, whose, says):
     seen = []
-    monkeypatch.setattr(listener, "owner", lambda *where: seen.append(where) or listener.OTHER)
+    monkeypatch.setattr(listener, "far_end", lambda here, there: seen.append((here[0], there)) or whose)
     pipe(b"private notes")
     assert ask.main(["x", "--lang", "en"]) == ask.NOT_RUNNING
     out, err = capsys.readouterr()
-    assert "another account" in err and TOKEN not in out + err
-    assert Fake.seen == [] and seen == [("127.0.0.1", studio.server_port)]
-    # what the system cannot say must not lock the person out
-    monkeypatch.setattr(listener, "owner", lambda *where: listener.UNKNOWN)
-    Fake.answer = [(200, chunk("stop", content="x"))]
-    assert ask.main(["x"]) == ask.OK
+    assert says in err and TOKEN not in out + err
+    assert Fake.seen == [] and seen == [("127.0.0.1", ("127.0.0.1", studio.server_port))]
 
 
 def test_an_answer_cannot_steer_the_terminal(studio, pipe, monkeypatch):

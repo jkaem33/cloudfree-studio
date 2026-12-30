@@ -1,6 +1,8 @@
 """What the folder agent may read and write: only text files in the chosen folder, no secrets, no links."""
 
 import os
+import stat
+import struct
 import subprocess
 import sys
 import time
@@ -9,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import posix_only
 from studio_server import agent_files, platform_support
 from studio_server.agent_files import NEW_FILE, Folder, Refused, decode, digest, secret_name, with_line_ends
 from studio_server.knowledge import Folders
@@ -198,6 +201,62 @@ def test_write(folder):
         assert file.stat().st_mode & 0o777 == 0o640
     assert [p.name for p in file.parent.iterdir()] == ["a.txt"]
     assert folder.sha("new/a.txt") == digest(file.read_bytes()) and folder.sha("nothing.txt") is None
+
+
+class OtherGroup:
+    """What the system says about a file, but it belongs to another group."""
+
+    def __init__(self, found):
+        self.found, self.st_gid = found, found.st_gid + 1
+
+    def __getattr__(self, name):
+        return getattr(self.found, name)
+
+
+@pytest.fixture
+def new_rights(folder, monkeypatch):
+    """The rights of the new version of `file`, whose group the person belongs to or not."""
+    fstat = os.fstat
+
+    def rights(file, member):
+        def fchown(fd, uid, gid):
+            if not member:
+                raise PermissionError(1, "not a member")
+
+        old, new = os.open(file, os.O_RDONLY), os.open(folder.root / "new", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            monkeypatch.setattr(os, "fchown", fchown)
+            monkeypatch.setattr(os, "fstat", lambda fd: OtherGroup(fstat(fd)) if fd == old else fstat(fd))
+            platform_support.keep_traits(old, new)
+            return stat.S_IMODE(fstat(new).st_mode)
+        finally:
+            os.close(old)
+            os.close(new)
+
+    return rights
+
+
+@posix_only
+@pytest.mark.parametrize("before, kept, without_group", [
+    (0o640, 0o640, 0o600), (0o664, 0o664, 0o644), (0o660, 0o660, 0o600), (0o604, 0o604, 0o604), (0o4755, 0o755, 0o755)])
+def test_a_new_version_opens_the_file_to_no_other_group(folder, new_rights, before, kept, without_group):
+    file = folder.root / "a.txt"
+    file.write_text("old")
+    file.chmod(before)
+    assert [new_rights(file, member) for member in (True, False)] == [kept, without_group]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the access lists of Linux")
+def test_an_access_list_does_not_open_it_either(folder, new_rights):
+    file = folder.root / "a.txt"
+    file.write_text("old")
+    # user::rw- user:1234:r-- group::rw- mask::rw- other::---
+    entries = ((1, 6, 0xffffffff), (2, 4, 1234), (4, 6, 0xffffffff), (16, 6, 0xffffffff), (32, 0, 0xffffffff))
+    try:
+        os.setxattr(file, "system.posix_acl_access", struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *one) for one in entries))
+    except OSError:
+        pytest.skip("this drive has no access lists")
+    assert [new_rights(file, member) for member in (True, False)] == [0o660, 0o600]
 
 
 def test_a_new_version_keeps_what_belongs_to_the_file(folder):

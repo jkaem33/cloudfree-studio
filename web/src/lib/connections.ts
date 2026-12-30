@@ -30,6 +30,8 @@ export interface ConnectionTool {
   print: string
   tokens: number
   arguments: string[]
+  /** The whole schema with every text in it, as the model gets it. */
+  parameters: Record<string, unknown>
 }
 
 export interface Connection {

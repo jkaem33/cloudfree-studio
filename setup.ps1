@@ -516,6 +516,9 @@ Write-Ok "Data folder (STUDIO_HOME): $StudioHome"
 if ($StudioHome.Length -gt 100) {
     Write-Note 'This path is long. Windows limits most paths to 260 characters; a shorter STUDIO_HOME such as D:\CloudfreeStudio avoids problems.'
 }
+if ($env:USERPROFILE -and -not $StudioHome.StartsWith($env:USERPROFILE.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    Write-Note 'This folder is outside your user folder: other accounts of this PC can usually read and change what is in it. Studio closes only new folders for chats and pictures. docs/INSTALL.md, step 4, says how to close all of it.'
+}
 try {
     $drive = New-Object System.IO.DriveInfo -ArgumentList ([IO.Path]::GetPathRoot($StudioHome))
     $freeGB = [int][math]::Floor($drive.AvailableFreeSpace / 1GB)

@@ -463,7 +463,7 @@ class Instruction(Section):
     def write(self, entry: _Entry, replace: bool, skills_on: bool) -> dict[str, Any]:
         view = self.store.view()
         self._new = entry.text_view()
-        return {"do": "replaced", "after": self._new, "before": "" if view["is_default"] else view["text"]}
+        return {"do": "replaced", "after": self._new, "before": "" if view["is_default"] else view["text"], "imported": self.store.imported()}
 
     def finish(self) -> None:
         if self._new is not None:
@@ -471,11 +471,10 @@ class Instruction(Section):
 
     def undo(self, step: dict[str, Any]) -> bool:
         view = self.store.view()
-        if ("" if view["is_default"] else view["text"]) == step["before"]:
-            return True
-        if view["text"] != step["after"]:
+        if ("" if view["is_default"] else view["text"]) != step["before"] and view["text"] != step["after"]:
             return False
-        self.store.write(step["before"])
+        # a note from before the marks says nothing about it: the text was the person's own then
+        self.store.write(step["before"], imported=step.get("imported") is True)
         return True
 
     def mark(self, step: dict[str, Any]) -> None:

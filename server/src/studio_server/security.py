@@ -11,7 +11,7 @@ computer, which reach the same address. What helps:
   points to 127.0.0.1).
 - The client address must be loopback (second line of defense besides binding).
 - The program at the other end must belong to the account Studio runs in
-  (`peer.py`). If the system does not say so, only `PROVEN_ONLY` is closed.
+  (`peer.py`). If this computer cannot say so at all, only `PROVEN_ONLY` is closed.
 - State-changing requests (POST/PUT/PATCH/DELETE): `Origin`, if present, must be
   exactly our own address; `Origin: null` is rejected.
 - `Sec-Fetch-Site: cross-site` or `same-site` (e.g. another service on
@@ -70,6 +70,10 @@ i18n.register({
     "security.account_unknown": {
         "en": "Studio could not see whether this comes from your account on this computer. This works with files of your account, so it refused.",
         "de": "Studio konnte nicht erkennen, ob das aus deinem Konto auf diesem Computer kommt. Es geht hier um Dateien deines Kontos, deshalb hat es abgelehnt.",
+    },
+    "security.account_unclear": {
+        "en": "Studio could not check just now which account of this computer this comes from. Try again.",
+        "de": "Studio konnte gerade nicht prüfen, aus welchem Konto dieses Computers das kommt. Versuch es noch einmal.",
     },
     "security.wrong_host": {
         "en": "Cloudfree Studio can only be reached at http://localhost:{port}.",
@@ -136,13 +140,18 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 # Allowed values for STUDIO_HOST: loopback only
 LOOPBACK_BIND = {"127.0.0.1", "::1", "localhost"}
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-# What reads or changes files outside Studio's folder or hands out a secret: refused also when the system does not say
-# whose program asks. Method ("" = every one) and start of the path. The routes that connect and start programs have
-# the same rule (`connections._own_account`).
+# What reads or changes files outside Studio's folder, hands out a secret or starts a program: refused also when this
+# computer cannot say whose program asks. Method ("" = every one) and start of the path. The routes that connect and
+# start programs have the same rule (`connections._own_account`), and a question to a chat that searches the shared
+# folders (app.py). `tests/test_peer.py` goes through all routes.
 PROVEN_ONLY = (
     ("", "/api/agent/"),  # all but the list of the runs
+    ("", "/api/backup/"),  # all but the state
+    ("GET", "/api/connections"),  # commands and addresses can hold a key
+    ("POST", "/api/update/apply"),
     ("GET", "/api/wissen/durchsuchen"),
     ("POST", "/api/wissen/ordner"),
+    ("POST", "/api/wissen/suche"),
     ("", "/api/sources/"),
     ("POST", "/api/workspace/schedules"),
     ("GET", "/api/local-api/token"),
@@ -323,9 +332,11 @@ class LocalOnlyMiddleware:
         connection = peer.of(scope)
         if connection is not None:
             account = await connection.account()
-            if account == peer.OTHER:
+            if account not in (peer.OWN, peer.UNKNOWN):
                 self._log_denied()
-                return await _reject(send, 403, msg("security.other_account"), path, "other_account", [(b"connection", b"close")])
+                why = "other_account" if account == peer.OTHER else "account_unclear"
+                # The next connection is a new question
+                return await _reject(send, 403, msg(f"security.{why}"), path, why, [(b"connection", b"close")])
             if account == peer.UNKNOWN and proven_only(method, path):
                 self._log_denied()
                 return await _reject(send, 403, msg("security.account_unknown"), path, "account_unknown")

@@ -21,7 +21,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Collection, Iterable, Sequence
 
 from . import i18n
 from .agent_files import Folder, Refused, decode, digest
@@ -79,9 +79,10 @@ class States:
         with self._lock:
             folder.still_there()
             files, todo = [], []
+            leaving = {w.source for w in writes if w.source is not None} | {w.path for w in writes if w.data is None and w.source is None}
             for write in writes:
                 try:
-                    rows = self._keep(folder, write)
+                    rows = self._keep(folder, write, leaving)
                 except Refused as exc:
                     problems[write.path] = exc
                     continue
@@ -98,7 +99,8 @@ class States:
                 write_json(note, point, mode=0o600)
             except OSError as exc:
                 return None, {**problems, **{w.path: Refused("agent.state.no_copy", path=w.path, reason=exc.strerror or "") for w, _ in todo}}
-            for write, rows in todo:
+            # What goes and what moves comes first: on a disk that ignores case, "a.txt" needs the place of "A.txt"
+            for write, rows in sorted(todo, key=lambda one: 1 if one[0].source is not None else 0 if one[0].data is None else 2):
                 try:
                     self._check(folder, write)  # once more: the files before it took their time
                     self._write(folder, write)
@@ -122,17 +124,19 @@ class States:
             return point["id"], problems
 
     @staticmethod
-    def _check(folder: Folder, write: Write) -> None:
-        """The files are still as the person saw them."""
-        now = folder.sha(write.path) if write.source is None or folder.taken(write.path, write.source) else None
+    def _check(folder: Folder, write: Write, leaving: Collection[str] = ()) -> None:
+        """The files are still as the person saw them. `leaving`: these are gone before this one is written."""
+        shown = folder.path(write.path, new=True)[0] if write.expect is None else write.path
+        free = shown != write.path and shown in leaving or write.source is not None and not folder.taken(write.path, write.source)
+        now = None if free else folder.sha(write.path)
         if now != write.expect:
             raise Refused("agent.state.changed" if write.expect or now is None else "agent.file.exists", path=write.path)
         if write.source is not None and folder.sha(write.source) != write.expect_source:
             raise Refused("agent.state.changed", path=write.source)
 
-    def _keep(self, folder: Folder, write: Write) -> list[dict[str, Any]]:
+    def _keep(self, folder: Folder, write: Write, leaving: Collection[str]) -> list[dict[str, Any]]:
         """Check that the files are as expected, and keep their content. The rows for the restore point."""
-        self._check(folder, write)
+        self._check(folder, write, leaving)
         now = write.expect
         after = digest(write.data) if write.data is not None else write.expect_source if write.source is not None else None
         kind = "remove" if after is None else "edit" if now else "create"
@@ -176,7 +180,11 @@ class States:
         return data if digest(data) == sha else None
 
     def _write(self, folder: Folder, write: Write) -> None:
-        if write.source is not None:
+        old, sha = (write.path, write.expect) if write.source is None else (write.source, write.expect_source)
+        if write.data is not None and sha not in (None, digest(write.data)) and self._data(sha) is None:
+            folder.trash(old)  # too large for a copy: the Trash keeps it
+            folder.write(write.path, write.data)
+        elif write.source is not None:
             folder.rename(write.source, write.path)
             if write.data is not None and digest(write.data) != write.expect_source:
                 try:
@@ -187,8 +195,6 @@ class States:
         elif write.data is None:
             folder.trash(write.path)
         else:
-            if write.expect is not None and self._data(write.expect) is None:  # too large for a copy: the Trash keeps it
-                folder.trash(write.path)
             folder.write(write.path, write.data)
 
     # ---- Points -----------------------------------------------------------------------------
@@ -246,16 +252,20 @@ class States:
     @staticmethod
     def _names_back(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """{earlier name: the row of the name now} of renamed files. They move back, without an entry in the Trash.
-        The content says what belongs together; for a new spelling only, the name does."""
+        The content says what belongs together. What is left can be a new spelling of a file that changed since."""
         rows = list(rows)
         gone = [row for row in rows if row["now"] is None and row["target"] is not None]
-        spelled = {_fold(row["path"]): row for row in rows if row["target"] is None and row["now"] != "?"}
-        back = {row["path"]: spelled[_fold(row["path"])] for row in gone if _fold(row["path"]) in spelled}
-        spare: dict[str, list[dict[str, Any]]] = {}
-        for row in rows:
-            if row["target"] is None and not any(row is used for used in back.values()):
-                spare.setdefault(row["now"], []).append(row)
-        return back | {row["path"]: spare[row["target"]].pop() for row in gone if row["path"] not in back and spare.get(row["target"])}
+        back: dict[str, dict[str, Any]] = {}
+        for alike in (lambda sha, path: (sha, _fold(path)), lambda sha, path: sha, lambda sha, path: _fold(path)):
+            used = {row["path"] for row in back.values()}
+            spare: dict[Any, list[dict[str, Any]]] = {}
+            for row in rows:
+                if row["target"] is None and row["now"] != "?" and row["path"] not in used:
+                    spare.setdefault(alike(row["now"], row["path"]), []).append(row)
+            for row in gone:
+                if row["path"] not in back and (found := spare.get(alike(row["target"], row["path"]))):
+                    back[row["path"]] = found.pop()
+        return back
 
     def _content(self, folder: Folder, rows: Iterable[dict[str, Any]], sha: str) -> bytes | None:
         """The kept copy of an earlier content. A file that was only renamed has none, so then from the file that has it now."""

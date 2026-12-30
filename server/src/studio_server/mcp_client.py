@@ -22,7 +22,7 @@ import shutil
 import socket
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import httpx
@@ -49,7 +49,7 @@ ENV_KEPT = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CT
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _HALF = re.compile(r"\\u[dD][89a-fA-F]")
 _LINE_END = re.compile(rb"\r\n|\n|\r(?!\Z)")
-_KEY_IN_PATH = re.compile(r"/(?=[^/]*\d)[^/]{16,}")
+_KEY_IN_PATH = re.compile(r"/(?:[^/]{16,}|(?=[^/]*\d)[^/]{8,})")
 
 i18n.register({
     "mcp.not_found": {
@@ -75,8 +75,8 @@ i18n.register({
         "de": "Unter {url} antwortet ein Programm eines anderen Kontos dieses Computers. Studio hat ihm nichts geschickt. Starte den Server in deinem Konto.",
     },
     "mcp.unknown_account": {
-        "en": "Studio cannot see which account of this computer the program at {url} belongs to. This connection holds a key, so Studio sent nothing.",
-        "de": "Studio sieht nicht, zu welchem Konto dieses Computers das Programm unter {url} gehört. In dieser Verbindung steckt ein Schlüssel, deshalb hat Studio nichts geschickt.",
+        "en": "Studio cannot see which account of this computer the program at {url} belongs to, so it sent nothing. Try again. If that does not help, start the server in your account itself, not in a container.",
+        "de": "Studio sieht nicht, zu welchem Konto dieses Computers das Programm unter {url} gehört, und hat deshalb nichts geschickt. Versuch es noch einmal. Hilft das nicht, starte den Server direkt in deinem Konto und nicht in einem Container.",
     },
     "mcp.http": {"en": "The server answered with an error (HTTP {code}).", "de": "Der Server hat mit einem Fehler geantwortet (HTTP {code})."},
     "mcp.no_mcp": {
@@ -230,7 +230,8 @@ class Http:
     """A server that runs already. Each request is a POST; the answer is JSON or a short event stream.
 
     Another account of this computer can listen where the server is not running, or on the other address of `localhost`.
-    So Studio settles on one address and looks at each new connection, before it sends anything, who is at the other end.
+    So Studio settles on one address and looks at each new connection, before it sends anything, who holds the other end.
+    Only a program of this account gets something. Where this computer cannot say it at all, so does one without a key.
     """
 
     output: deque[str] = deque(maxlen=0)
@@ -264,9 +265,14 @@ class Http:
             for address in await asyncio.to_thread(_addresses, url.host, port):
                 with contextlib.suppress(OSError, TimeoutError):
                     _, writer = await asyncio.wait_for(asyncio.open_connection(address, port), 5)
-                    found.setdefault(await asyncio.to_thread(listener.owner, address, port), address)
-                    writer.close()
-            for whose in (listener.OWN, listener.UNKNOWN, listener.OTHER):
+                    try:
+                        whose = await self._whose(writer.get_extra_info)
+                    finally:
+                        writer.close()
+                    if whose == listener.OWN:
+                        return url.copy_with(host=address)
+                    found.setdefault(whose, address)
+            for whose in (listener.UNKNOWN, listener.UNCLEAR, listener.OTHER):
                 if whose in found:
                     return url.copy_with(host=found[whose])
         raise McpError(msg("mcp.unreachable", url=self.shown))
@@ -275,11 +281,20 @@ class Http:
     def _port(url: httpx.URL) -> int:
         return url.port or (443 if url.scheme == "https" else 80)
 
+    @staticmethod
+    async def _whose(about: Callable[[str], Any], here: str = "sockname", there: str = "peername") -> str:
+        """The account at the other end of this very connection. Who listens on the port may be somebody else by now."""
+        with contextlib.suppress(OSError):  # it has ended already
+            ends = about(here), about(there)
+            if all(ends):
+                return await asyncio.to_thread(listener.far_end, *ends)
+        return listener.UNCLEAR
+
     async def _look(self, event: str, info: dict[str, Any]) -> None:
         """Called by the HTTP library. The connection stands, and nothing went through it yet."""
         if event != "connection.connect_tcp.complete":
             return
-        whose = await asyncio.to_thread(listener.owner, self.target.host, self._port(self.target))
+        whose = await self._whose(info["return_value"].get_extra_info, "client_addr", "server_addr")
         if whose == listener.OWN or whose == listener.UNKNOWN and not self.holds_key:
             return
         await info["return_value"].aclose()

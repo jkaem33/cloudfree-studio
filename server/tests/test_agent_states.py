@@ -254,3 +254,37 @@ def test_a_new_spelling_then_other_changes(states, folder, trash, ignores_case):
     assert content(folder) == {"readme.md": "one"} and not list(trash.iterdir())
     go_back(states, folder, after)
     assert content(folder) == {"README.md": "mine"}
+
+
+# ---- A file too large for a copy, under the other spelling of a name that is wanted back ----------------------
+@pytest.fixture(params=["two files", "one file"])
+def any_disk(request):
+    """A disk on which "a.txt" and "A.txt" are two files, and one on which they are the same."""
+    if request.param == "one file":
+        request.getfixturevalue("ignores_case")
+
+
+def test_a_large_file_moves_back_from_the_name_of_a_deleted_one(states, folder, trash, monkeypatch, any_disk):
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    (folder.root / "a.txt").write_text("note")
+    (folder.root / "film.mp4").write_text("a long film")
+    point = write(states, folder, "a.txt", None)
+    assert states.write_all(folder, [Write("A.txt", None, None, "film.mp4", folder.sha("film.mp4"))], {})[1] == {}
+    seen = states.preview(folder, point)["files"]
+    assert {(f["path"], f["kind"], f.get("from"), f["lost"]) for f in seen} == {
+        ("a.txt", "create", None, False), ("film.mp4", "rename", "A.txt", False)}
+    back = go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "note", "film.mp4": "a long film"} and [p.read_text() for p in trash.iterdir()] == ["note"]
+    go_back(states, folder, back)
+    assert content(folder) == {"A.txt": "a long film"}
+
+
+def test_a_large_file_goes_to_the_trash_before_a_text_takes_its_place(states, folder, trash, monkeypatch, any_disk):
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    (folder.root / "a.txt").write_text("note")
+    point = write(states, folder, "a.txt", None)
+    write(states, folder, "A.txt", "new")
+    (folder.root / "A.txt").write_text("a long film of the person")
+    assert go_back(states, folder, point) is None and content(folder) == {"A.txt": "a long film of the person"}
+    go_back(states, folder, point, also=["a.txt"])
+    assert content(folder) == {"a.txt": "note"} and "a long film of the person" in [p.read_text() for p in trash.iterdir()]
