@@ -57,19 +57,25 @@ What runs on your computer depends on its memory and graphics card. The [hardwar
 ## Screenshots
 
 <p align="center">
-  <img src="docs/assets/demo.webp" width="840" alt="Animation: a question typed into the chat gets a two-sentence answer from the local Qwen model, then the image mode turns a short description into a picture of a black panther in dark water and opens it.">
+  <img src="docs/assets/demo.webp" width="840" alt="Animation: on the start page a question is typed into the chat and gets a two-sentence answer from the local Qwen model, then the image mode turns a short description into a picture of a black panther in dark water and opens it.">
 </p>
 
-<p align="center"><sub>The interface of version 3.0. The answer and the picture were made on a Mac by Qwen3.5 4B and Qwen Image 2.1 Turbo and are played back here. The picture took 69 seconds; the recording shortens that, the prompt and the size.</sub></p>
+<p align="center"><sub>The interface of version 4.0. The answer and the picture were made on a Mac with 32 GB by Qwen3.6 35B-A3B and Qwen Image 2.1 Turbo and are played back here. The waiting times are cut; the picture takes about a minute.</sub></p>
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshot-chat.webp" alt="Chat view: a question about local AI and privacy, the answer of the local model below it with 43 tokens per second, the context meter ("755 of 64k") and the model status in the header."></td>
-    <td width="50%"><img src="docs/assets/screenshot-image.webp" alt="Image viewer: a black panther in dark water with golden eyes, beside it the prompt, seed, size, model, engine and the buttons Use prompt, Download and Change."></td>
+    <td width="50%"><img src="docs/assets/screenshot-chat.webp" alt="Chat view: a question about local AI and privacy, the answer of the local model below it, three suggested next questions, and the name of the model in the header."></td>
+    <td width="50%"><img src="docs/assets/screenshot-image.webp" alt="Image viewer: a black panther in dark water with golden eyes, beside it the button Change this picture, a list with More like this, Make a video from it, Make larger and Download, then the prompt and a description written by Studio."></td>
   </tr>
   <tr>
-    <td>Chat with a local model: answer speed, context and model state at a glance.</td>
-    <td>Images in seconds to minutes, then change, retouch or enlarge them.</td>
+    <td>Chat with a local model, with suggestions for the next question.</td>
+    <td>Images in seconds to minutes, then change them, enlarge them or let them move.</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/assets/screenshot-video.webp" alt="Video page: three finished videos, a panther that comes closer, steam above a cup of coffee and a sailing boat in the morning, below them the field for the next clip with format and length."></td>
+  </tr>
+  <tr>
+    <td colspan="2">Short clips from a sentence or a picture, and films from your own pictures. The two clips were made by Wan 2.2 on the same Mac in 5 and 12 minutes.</td>
   </tr>
 </table>
 
