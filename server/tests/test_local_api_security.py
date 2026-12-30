@@ -26,7 +26,9 @@ BODY = {"messages": [{"role": "user", "content": "Hi"}]}
     {"Sec-Fetch-Site": "same-origin"},
     {"Sec-Fetch-Site": "cross-site"},
     {"Sec-Fetch-Site": "same-site"},
-    {"Sec-Fetch-Mode": "cors"},
+    {"Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "empty"},
+    {"Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"},
+    {"Sec-Fetch-Mode": "cors", "Origin": "http://localhost:3000"},
     {"Sec-Fetch-Mode": "no-cors"},
     {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"},  # typed into the address bar
 ])
@@ -45,6 +47,9 @@ def test_programs_pass(api):
     assert c.get("/v1/models", headers=auth).status_code == 200
     # Sec-Fetch-Site "none" alone (no browser mode) is not a browser request
     assert c.get("/v1/models", headers={**auth, "Sec-Fetch-Site": "none"}).status_code == 200
+    # the `fetch` of Node.js sends this one header alone, a browser always the others with it
+    assert c.get("/v1/models", headers={**auth, "Sec-Fetch-Mode": "cors"}).status_code == 200
+    assert c.get("/v1/models", headers={"Sec-Fetch-Mode": "cors"}).status_code == 401
     r = c.post("/v1/chat/completions", headers=auth, json=BODY)
     assert r.status_code == 200
     assert not any(k.lower().startswith("access-control-") for k in r.headers)
@@ -85,7 +90,7 @@ def test_chunked_body_over_the_limit(api):
     _app, c, auth = api
 
     def chunks():
-        for _ in range(17):
+        for _ in range(65):
             yield b"x" * 65536
 
     r = c.post("/v1/chat/completions", headers={**auth, "Content-Type": "application/json"}, content=chunks())

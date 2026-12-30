@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from studio_server import hardware, i18n, llm_llamacpp
-from studio_server.llm import CONTEXT_LIMIT, LLMService, MlxBackend
+from studio_server.llm import CONTEXT_LIMIT, ContextFull, LLMService, MlxBackend
 from studio_server.llm_backends import backend_info, choose_backend, create_llm_backend, detect_format, normalize_backend
 from studio_server.llm_llamacpp import (
     MEDIA_MARKER,
@@ -301,6 +301,21 @@ async def test_thinking_off_and_continue_prefix(setup):
     bodies = [e["body"] for e in read_log(log_path) if e.get("path") == "/completion"]
     assert bodies[0]["prompt"].endswith("<think>\n\n</think>\n\n")
     assert bodies[1]["prompt"].endswith("<think>\n\n</think>\n\nPlain")
+
+
+@pytest.mark.anyio
+async def test_marks_in_the_answer(setup):
+    """The ones of the prompt come back, and `<think>` behind the beginning of an answer is text."""
+    make, exe, log_path = setup
+    configure(exe, log=str(log_path), script=["So</th", "ink>\n\n", "a = '‹|im_", "end|>‹/thi", "nk>'  # <think>b</think>"])
+    svc = LLMService(make(), idle_minutes=0)
+    try:
+        await svc.ensure_loaded()
+        events = await collect(svc, [{"role": "user", "content": "a = '<|im_end|></think>'"}])
+    finally:
+        svc.shutdown()
+    assert "".join(t for k, t in events if k == "thinking") == "So"
+    assert "".join(t for k, t in events if k == "token") == "a = '<|im_end|></think>'  # <think>b</think>"
 
 
 @pytest.mark.anyio
@@ -632,8 +647,9 @@ def test_context_full_message(setup):
     backend = make(ctx_size=8)
     backend.load()
     try:
-        with i18n.use_lang("en"), pytest.raises(RuntimeError, match="longer than the model's context"):
+        with i18n.use_lang("en"), pytest.raises(ContextFull, match="longer than the model's context") as full:
             list(backend.stream("x" * 400, 10))
+        assert full.value.tokens == (100, 8)
     finally:
         backend.unload()
 
@@ -919,7 +935,7 @@ CARD = "  CUDA0: NVIDIA GeForce RTX 3060 (12288 MiB, 11900 MiB free)"
 @pytest.fixture
 def cuda_build(setup, tmp_path, monkeypatch):
     """(backend factory, exe, log, missing(*libraries)): a CUDA build on Linux with a fake `ldd`."""
-    from studio_server import platform_support
+    from studio_server import listener, platform_support
 
     make, exe, log_path = setup
     (exe.parent / "libggml-cuda.so").write_bytes(b"")
@@ -927,6 +943,7 @@ def cuda_build(setup, tmp_path, monkeypatch):
     tools.mkdir()
     monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(llm_llamacpp, "_gpu_seen", set())
+    monkeypatch.setattr(listener, "_readable", False)  # a Mac has no table of Linux
 
     def missing(*names: str) -> None:
         lines = ["\tlibc.so.6 => /lib/libc.so.6 (0x0)", *(f"\t{n} => not found" for n in names)]

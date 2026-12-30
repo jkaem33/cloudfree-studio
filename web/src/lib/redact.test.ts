@@ -22,6 +22,8 @@ it.each([
   ['Schlüssel ghp_abcdefghijklmnopqrstuvwxyz0123456789', `Schlüssel ${M}`],
   ['AKIAIOSFODNN7EXAMPLE', M],
   ['Authorization: Bearer abc.def', `Authorization: Bearer ${M}`],
+  ['Zugang my_eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0-dXJl_x fertig', `Zugang my_${M} fertig`],
+  ['Passwort: „drei kleine Worte“ bitte', `Passwort: ${M} bitte`],
 ])('finds %s', (draft, expected) => {
   expect(redactDraft(draft)).toBe(expected)
   expect(redactDraft(expected)).toBe(expected)
@@ -44,4 +46,9 @@ it('stays fast on long text', () => {
   redactDraft('DE12 '.repeat(20_000))
   redactDraft('1 '.repeat(40_000))
   expect(performance.now() - start).toBeLessThan(1000)
+  // starts of a key and of a quoted password that never end
+  redactDraft('_eyJ'.repeat(100_000))
+  redactDraft('-eyJaaaaaaaa'.repeat(40_000))
+  redactDraft('pin:„ '.repeat(60_000))
+  expect(performance.now() - start).toBeLessThan(6000)
 })

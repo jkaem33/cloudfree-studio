@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image, ImageFilter, ImageOps
 from pydantic import BaseModel, Field, model_validator
 
-from . import creative, engine, enterprise, film, i18n, image_tools, sdcpp_session
+from . import creative, engine, enterprise, film, i18n, image_tools, sdcpp_session, wan_clips
 from .security import PATH_BODY_LIMITS
 from .workbench import Holder
 
@@ -411,7 +411,8 @@ async def run(studio, body, folder, cancel, report):
             cache.mkdir(parents=True, mode=0o700, exist_ok=True)
         if temporal or wan:
             from .temporal import transform
-            completed = await transform(source, output, body, stage, entry, backend, report, cancel, paint, cache, wan)
+            order = wan_clips.Order(studio.settings.data_dir, backend.binary) if wan else None
+            completed = await transform(source, output, body, stage, entry, backend, report, cancel, paint, cache, order)
             proof.done = True  # checked segment by segment
         else:
             resumed = bool(cache) and (cache/"0.png").is_file()
@@ -524,6 +525,8 @@ def register(app, studio):
             temp = tempfile.TemporaryDirectory(prefix="eingabe-", dir=studio.settings.work_dir)
             folder = Path(temp.name)
             body = await upload(request, folder/"source")
+            studio.workbench.holder.clip = body.kind == "video"
+            studio.publish_status()
             entry = studio.models.cat.get(body.model)
             tools = {"video" if body.kind == "video" else "image"}
             if entry is not None and entry.role == "video":

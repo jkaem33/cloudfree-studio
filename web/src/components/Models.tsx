@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
-import { ChevronLeft, CircleCheck, Cpu, ExternalLink, HardDrive, Menu, ShieldCheck, SlidersHorizontal, Star, TriangleAlert } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react'
+import { AudioLines, BookOpenText, ChevronLeft, CircleCheck, Clapperboard, Cpu, Download, ExternalLink, ImageIcon, Menu, MessageSquare, ShieldCheck, SlidersHorizontal, Star, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { request, ApiError } from '../api/client'
 import { modelsApi, type Compatibility, type HubResults, type HubFile, type Hardware, type Model, type ModelLicense, type ModelList } from '../api/models'
 import { errorText, useStudio } from '../state/studio'
-import { useModelList } from '../state/models'
+import { MODELS_PAGE_EVENT, SETUP_EVENT, takePurpose, useModelList } from '../state/models'
+import { newVideo } from '../state/videos'
+import { MODEL_PURPOSES, type ModelPurpose } from '../lib/modelPurpose'
 import {
   LOW_DISK_BYTES,
   actionsFor,
@@ -29,21 +31,23 @@ import {
   licenseNotice,
   memoryNeed,
   progressLine,
+  purposeState,
   roleText,
   stateLabel,
   stateTone,
+  suggestedModels,
   type ActionId,
   type GroupId,
 } from '../lib/models'
 import { engineGroupTitle, engineGroups } from '../lib/platform'
 import { FileField } from './FileField'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useAnnounce, useToast } from './ui'
-import { formatList, t as translate, useT } from '../i18n'
+import { formatList, t as translate, useLang, useT } from '../i18n'
 import '../styles/models.css'
 
 /**
- * Models (/models): the in-app model manager. Lists the catalog for this computer grouped by
- * role, with size, license, hardware fit and install state; downloads (pause, resume, cancel),
+ * Models (/models): the in-app model manager. Lists the catalog for this computer by what a person
+ * wants to do, the recommended one first and the rest folded; downloads (pause, resume, cancel),
  * checks against the catalog's sha256, moves models to the Trash and switches the chat model.
  * The network is only used for a download the person clicks (SPEC.md "Model manager").
  */
@@ -66,6 +70,13 @@ export function ModelsPage({
   const [hw, setHw] = useState<Hardware | null>(null)
   const [hwFailed, setHwFailed] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  // "Open models" from the video area or another place starts at what is needed there
+  const [goal, setGoal] = useState<ModelPurpose | null>(null)
+  useEffect(() => {
+    const on = () => setGoal(takePurpose())
+    window.addEventListener(MODELS_PAGE_EVENT, on)
+    return () => window.removeEventListener(MODELS_PAGE_EVENT, on)
+  }, [])
 
   useEffect(() => {
     if (active) requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
@@ -112,16 +123,18 @@ export function ModelsPage({
       </header>
       <div className="settings__scroll">
         <div className="settings__body mm__body">
-          <p className="mm__intro">{tr('models.page.intro')}</p>
-          <HardwareSection hw={hw} failed={hwFailed} diskFree={list?.disk_free_bytes ?? hw?.disk_free_bytes ?? null} />
-          <NetworkNote hosts={list?.catalog.hosts ?? null} />
+          <div className="mm__lead">
+            <p className="mm__intro">{tr('models.page.intro')}</p>
+            <ThisComputer hw={hw} failed={hwFailed} diskFree={list?.disk_free_bytes ?? hw?.disk_free_bytes ?? null} />
+          </div>
           {!list && !error && (
             <p className="settings__loading">
               <Spinner size={16} /> {tr('models.page.loading')}
             </p>
           )}
           {!list && error && <ErrorNote onRetry={() => void reload()}>{tr('models.page.loadFailed')} {error}</ErrorNote>}
-          {list && <Catalog list={list} hw={hw} replace={replace} reload={reload} />}
+          {list && <Catalog list={list} hw={hw} replace={replace} reload={reload} goal={active ? goal : null} onGoal={() => setGoal(null)} />}
+          <NetworkNote hosts={list?.catalog.hosts ?? null} />
         </div>
       </div>
     </main>
@@ -148,49 +161,54 @@ function NetworkNote({ hosts }: { hosts: string[] | null }) {
   )
 }
 
-function HardwareSection({ hw, failed, diskFree }: { hw: Hardware | null; failed: boolean; diskFree: number | null }) {
+/** What counts for a model on this computer, in one line. */
+function ThisComputer({ hw, failed, diskFree }: { hw: Hardware | null; failed: boolean; diskFree: number | null }) {
   const tr = useT()
-  const gpu = hw && graphicsCard(hw)
+  if (!hw) return failed ? <p className="mm-hw">{tr('models.hardware.unknown')}</p> : null
+  const gpu = graphicsCard(hw)
   return (
-    <section className="set-sec" aria-labelledby="mm-hw-title">
-      <h2 className="set-sec__title" id="mm-hw-title">
-        {tr('models.hardware.title')}
-      </h2>
-      {failed && !hw && <p className="set-sec__intro">{tr('models.hardware.unknown')}</p>}
-      {!failed && !hw && (
-        <p className="settings__loading">
-          <Spinner size={14} /> {tr('common.state.loading')}
-        </p>
-      )}
-      {hw && (
-        <ul className="mm-hw">
-          <li>
-            <Cpu width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span>
-              {[hw.cpu || hw.gpus[0]?.name || hw.arch, hw.unified_memory ? tr('models.hardware.unified', { size: formatRam(hw.ram_bytes) }) : tr('models.hardware.memory', { size: formatRam(hw.ram_bytes) })]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </li>
-          {gpu && (
-            <li>
-              <Cpu width={15} height={15} strokeWidth={1.75} aria-hidden />
-              <span>{tr('models.hardware.gpu', { name: gpu.name, size: formatRam(gpu.vram_bytes) })}</span>
-            </li>
-          )}
-          <li>
-            <HardDrive width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span>{diskFree != null ? tr('models.hardware.free', { size: formatBytes(diskFree) }) : tr('models.hardware.freeUnknown')}</span>
-          </li>
-          <li>
-            <CircleCheck width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span>{tr('models.hardware.backend', { backend: backendText(hw.recommended_backend) })}</span>
-          </li>
-        </ul>
-      )}
-    </section>
+    <p className="mm-hw">
+      <Cpu width={15} height={15} strokeWidth={1.75} aria-hidden />
+      <span>
+        {[
+          hw.cpu || hw.gpus[0]?.name || hw.arch,
+          tr(hw.unified_memory ? 'models.hardware.unified' : 'models.hardware.memory', { size: formatRam(hw.ram_bytes) }),
+          gpu && tr('models.hardware.gpu', { name: gpu.name, size: formatRam(gpu.vram_bytes) }),
+          diskFree != null ? tr('models.hardware.free', { size: formatBytes(diskFree) }) : tr('models.hardware.freeUnknown'),
+        ].filter(Boolean).join(' · ')}
+      </span>
+    </p>
   )
 }
+
+const PURPOSE_ICON: Record<ModelPurpose, LucideIcon> = { chat: MessageSquare, image: ImageIcon, video: Clapperboard, voice: AudioLines, knowledge: BookOpenText }
+
+/** What Studio can do on this computer already, at one glance; a tile goes to its models. */
+function PurposeMap({ models, onGo }: { models: Model[]; onGo: (id: ModelPurpose) => void }) {
+  const tr = useT()
+  return (
+    <ul className="mm-map">
+      {MODEL_PURPOSES.filter((id) => models.some((m) => groupOf(m) === id)).map((id) => {
+        const Icon = PURPOSE_ICON[id]
+        const { state, percent } = purposeState(models, id)
+        return (
+          <li key={id}>
+            <button type="button" className="mm-map__tile" onClick={() => onGo(id)}>
+              <Icon width={18} height={18} strokeWidth={1.75} aria-hidden />
+              <span className="mm-map__name">{tr(`models.group.${id}`)}</span>
+              <span className={cx('mm-map__state', `is-${state}`)}>
+                {state === 'ready' && <CircleCheck width={13} height={13} strokeWidth={2} aria-hidden />}
+                {state === 'loading' ? tr('models.map.loading', { percent: formatPercent(percent) }) : tr(`models.map.${state}`)}
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+type Scope = 'all' | 'installed' | 'stars' | 'compare' | 'hub'
 
 type Ask =
   | { kind: 'remove'; model: Model }
@@ -198,8 +216,17 @@ type Ask =
   | { kind: 'cancel'; model: Model }
   | { kind: 'license'; model: Model }
 
-function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware | null; replace: (m: Model) => void; reload: () => Promise<ModelList | null> }) {
+function Catalog({ list, hw, replace, reload, goal, onGoal }: {
+  list: ModelList
+  hw: Hardware | null
+  replace: (m: Model) => void
+  reload: () => Promise<ModelList | null>
+  /** Purpose to show first; `onGoal` once it is shown. */
+  goal: ModelPurpose | null
+  onGoal: () => void
+}) {
   const tr = useT()
+  const lang = useLang()
   const toast = useToast()
   const announce = useAnnounce()
   const [pending, setPending] = useState<Record<string, ActionId | 'license'>>({})
@@ -212,13 +239,14 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
   const status = useStudio().status
   const managed = status?.enterprise
   const noDrive = status?.models?.drive_missing
-  // Without a chat model the page starts with the set for this computer; later with everything, recommended first
-  const [scope, setScope] = useState(() =>
-    list.models.some((m) => m.recommended && m.role === 'chat') && !list.models.some((m) => m.roles.includes('chat') && m.state === 'installed') ? 'recommended' : 'all')
+  const [scope, setScope] = useState<Scope>('all')
+  const noChat = !list.models.some((m) => m.roles.includes('chat') && m.state === 'installed')
+  const suggested = useMemo(() => suggestedModels(list.models, lang), [list.models, lang])
   const [showFilters, setShowFilters] = useState(false)
   const [query, setQuery] = useState('')
   const [maxGB, setMaxGB] = useState('')
   const [goodFit, setGoodFit] = useState(false)
+  const [picked, setPicked] = useState(false)
   const [level, setLevel] = useState('')
   const [facets, setFacets] = useState({publisher:'',licenseFilter:'',variantFilter:''})
   const filters = {
@@ -234,25 +262,28 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
       return Array.isArray(ids) ? ids : []
     } catch { return [] }
   })
-  const chosen = [level, role, maxGB, goodFit, ...Object.values(facets)].filter(Boolean).length
+  const chosen = [level, role, maxGB, goodFit, picked, ...Object.values(facets)].filter(Boolean).length
   const clearFilters = () => {
-    setLevel(''); setRole(''); setGoodFit(false); setMaxGB('')
+    setLevel(''); setRole(''); setGoodFit(false); setPicked(false); setMaxGB('')
     setFacets({publisher:'',licenseFilter:'',variantFilter:''})
   }
   const [comparison, setComparison] = useState<string[]>([])
   const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]
-  const scopes = {
-    all: tr('models.library.all'), recommended: tr('models.badge.recommended'),
-    installed: tr('models.library.installed'), downloads: tr('models.library.downloads'),
-    stars: tr('models.library.stars'), compare: tr('models.library.compare'), hub: 'Hugging Face',
-  }
+  const here = (m: Model) => m.install !== 'missing' || m.state !== 'not_installed'
+  // favorites and the comparison only show up once there is something in them
+  const scopes: [Scope, string, number | null][] = [
+    ['all', tr('models.library.all'), null],
+    ['installed', tr('models.library.installed'), list.models.filter(here).length],
+    ...(favorites.length || scope === 'stars' ? [['stars', tr('models.library.stars'), favorites.length] as [Scope, string, number]] : []),
+    ...(comparison.length || scope === 'compare' ? [['compare', tr('models.library.compare'), comparison.length] as [Scope, string, number]] : []),
+    ...(managed ? [] : [['hub', tr('models.library.hubTab'), null] as [Scope, string, null]]),
+  ]
   const visible = list.models.filter(m => {
     if (scope === 'hub') return m.id.startsWith('hf-')
     if (scope === 'compare') return comparison.includes(m.id)
     if (scope === 'stars' && !favorites.includes(m.id)) return false
-    if (scope === 'recommended' && !m.recommended) return false
-    if (scope === 'installed' && m.install === 'missing') return false
-    if (scope === 'downloads') return isBusy(m) || ['partial', 'paused', 'failed'].includes(m.state)
+    if (scope === 'installed' && !here(m)) return false
+    if (picked && !m.recommended) return false
     if (level && m.compatibility?.level !== level) return false
     if (goodFit && m.fit?.fit !== 'good') return false
     if (maxGB && m.size_bytes > Number(maxGB) * 1e9) return false
@@ -265,11 +296,11 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
   })
   const groups = groupModels(visible)
   // a search or filter shows its hits as one list: nothing hides behind a disclosure then
-  const filtering = scope !== 'all' || !!(query.trim() || level || goodFit || maxGB || role) || keys.some(key => facets[key])
+  const filtering = scope !== 'all' || !!(query.trim() || level || goodFit || picked || maxGB || role) || keys.some(key => facets[key])
   const [openRest, setOpenRest] = useState<readonly GroupId[]>([])
   // rows that stand first. A row only moves up while its disclosure is closed, and never back
   // down: otherwise it would jump away under the pointer and take the focus with it.
-  const [first, setFirst] = useState<ReadonlySet<string>>(() => new Set(list.models.filter(showsFirst).map(m => m.id)))
+  const [first, setFirst] = useState<ReadonlySet<string>>(() => new Set([...suggested, ...list.models.filter(showsFirst).map(m => m.id)]))
   const risen = list.models.filter(m => !first.has(m.id) && showsFirst(m) && !openRest.includes(groupOf(m)))
   if (risen.length) setFirst(new Set([...first, ...risen.map(m => m.id)]))
   const free = list.disk_free_bytes
@@ -329,7 +360,7 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
   const placeFocus = (id: string) => {
     const at = document.querySelector<HTMLElement>(`[data-model-id="${CSS.escape(id)}"]`)
     const button = at?.querySelector<HTMLElement>('.mm-row__actions button:not([aria-disabled="true"])')
-      ?? at?.querySelector<HTMLElement>('.mm-row__actions button') ?? at?.querySelector<HTMLElement>('.mm-star')
+      ?? at?.querySelector<HTMLElement>('.mm-row__actions button') ?? at?.querySelector<HTMLElement>('.mm-more > summary')
     // a control in a closed disclosure cannot take the focus
     const rest = button?.closest<HTMLDetailsElement>('.mm-rest')
     if (rest) rest.open = true
@@ -342,6 +373,32 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
   useEffect(() => {
     if (focused.current && document.activeElement === document.body) placeFocus(focused.current)
   })
+  /** Shows the models for one purpose: everything that hides them goes, then the page scrolls there. */
+  const [there, setThere] = useState<{ id: GroupId } | null>(null)
+  const go = (id: GroupId) => {
+    clearFilters()
+    setQuery('')
+    setScope('all')
+    setThere({ id })
+  }
+  useEffect(() => {
+    const at = there && document.getElementById('catalog-' + there.id)
+    at?.focus({ preventScroll: true })
+    at?.scrollIntoView?.({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }, [there])
+  const goRef = useRef(go)
+  goRef.current = go
+  const goalDone = useRef(onGoal)
+  goalDone.current = onGoal
+  useEffect(() => {
+    if (!goal) return
+    // after the page put the focus on its heading: this effect runs before the page's own
+    const frame = requestAnimationFrame(() => requestAnimationFrame(() => {
+      goRef.current(goal)
+      goalDone.current()
+    }))
+    return () => cancelAnimationFrame(frame)
+  }, [goal])
   const importFile = async (m: Model, index: number, file: File) => {
     const part = m.files[index]
     if (file.size !== part.size) return toast(tr('models.workspace.wrongSize'), 'error')
@@ -502,9 +559,39 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
   // stable-diffusion.cpp (Windows/Linux) has several image models; Draw Things (Mac) has one
   const sdImages = list.models.filter((m) => m.role === 'image' && m.backend === 'sdcpp')
   const activeImage = list.active.image ? byId.get(list.active.image) ?? null : null
+  /** What an installed model is for: the button that uses it. */
+  const applyFor = (m: Model) => {
+    if (!m.verified || m.retired) return null
+    const waits = !m.requires.every((r) => r.installed)
+    if (m.role === 'embedding' && !m.active) return (
+      <button type="button" className="btn btn--secondary btn--sm" disabled={waits} onClick={async () => {
+        if (!window.confirm(tr('models.library.reindexWarning'))) return
+        try { await modelsApi.setEmbedding(m.id); await reload() }
+        catch (e) { toast(errorText(e), 'error') }
+      }}>{tr('models.library.useEmbedding')}</button>)
+    if (m.role === 'dictation' && !m.active) return (
+      <button type="button" className="btn btn--secondary btn--sm" onClick={async () => {
+        try { await modelsApi.setDictation(m.id); await reload() }
+        catch (e) { toast(errorText(e), 'error') }
+      }}>{tr('models.library.dictate')}</button>)
+    if (!m.supported || m.state !== 'installed' || !(m.render_target || ['singing', 'tts', 'asr', 'music', 'diarization'].includes(m.role))) return null
+    const clip = m.role === 'video' && m.backend !== 'wav2lip'
+    return (
+      <button type="button" className="btn btn--secondary btn--sm"
+        aria-describedby={waits ? 'needs-' + m.id : undefined}
+        disabled={(m.id !== 'realesrgan' && waits) || (m.license.requires_acceptance && !m.license.accepted)}
+        onClick={() => clip ? newVideo() : window.dispatchEvent(new CustomEvent('studio:workspace', { detail: m }))}>
+        {tr(clip ? 'models.use.video' : 'models.workspace.useModel')}
+      </button>)
+  }
+  const names = new Map<string, number>()
+  for (const m of list.models) names.set(m.name, (names.get(m.name) ?? 0) + 1)
   const row = (m: Model, level: 3 | 4 = 3) => (
     <ModelRow
       key={m.id}
+      use={applyFor(m)}
+      twin={(names.get(m.name) ?? 0) > 1}
+      suggested={m.recommended || (suggested.includes(m.id) && (m.fit?.fit === 'good' || m.fit?.fit === 'tight'))}
       controls={<>
         {m.can_import && m.supported && !m.retired && m.role!=='engine' && m.compatibility?.level!=='incompatible' && (!m.job || m.job.importing) && m.files.some(f=>f.state==='missing') &&
           <details className="local-import">
@@ -520,32 +607,13 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
           <button className="btn btn--secondary btn--sm" onClick={() => void unregister(m.id, fullName(m), 'catalog-' + groupOf(m))}>
             {tr('models.registration.remove')}
           </button>}
-        {m.verified && m.supported && !m.retired && m.state === 'installed' &&
-          (m.render_target || m.role === 'singing' || m.role === 'tts' || m.role === 'asr' || m.role === 'music' || m.role === 'diarization') &&
-          <button className="btn btn--secondary btn--sm"
-            aria-describedby={m.requires.some(r => !r.installed) ? 'needs-' + m.id : undefined}
-            disabled={m.id!=='realesrgan' && !m.requires.every(r => r.installed) || (m.license.requires_acceptance && !m.license.accepted)}
-            onClick={() => window.dispatchEvent(new CustomEvent('studio:workspace', {detail: m}))}>
-            {tr('models.workspace.useModel')}
-          </button>}
-        {m.role === 'embedding' && m.verified && !m.retired && !m.active &&
-          <button className="btn btn--secondary btn--sm" disabled={!m.requires.every(r => r.installed)} onClick={async () => {
-            if (!window.confirm(tr('models.library.reindexWarning'))) return
-            try { await modelsApi.setEmbedding(m.id); await reload() }
-            catch (e) { toast(errorText(e), 'error') }
-          }}>{tr('models.library.useEmbedding')}</button>}
-        {m.role === 'dictation' && m.verified && !m.active &&
-          <button className="btn btn--secondary btn--sm" onClick={async () => {
-            try { await modelsApi.setDictation(m.id); await reload() }
-            catch (e) { toast(errorText(e), 'error') }
-          }}>{tr('models.library.dictate')}</button>}
-        <button type="button" className="icon-btn icon-btn--sm mm-star" aria-pressed={favorites.includes(m.id)}
+        <button type="button" className="btn btn--ghost btn--sm mm-star" aria-pressed={favorites.includes(m.id)}
           aria-label={tr('models.library.stars') + ' · ' + fullName(m)}
           onClick={() => {
             const ids = toggle(favorites, m.id)
             setFavorites(ids)
             localStorage.setItem('studio.favorites', JSON.stringify(ids))
-          }}><Star width={16} height={16} strokeWidth={1.75} aria-hidden /></button>
+          }}><Star width={16} height={16} strokeWidth={1.75} aria-hidden /> {tr('models.library.star')}</button>
         <label><input type="checkbox" checked={comparison.includes(m.id)}
           onChange={() => setComparison(toggle(comparison, m.id))} /> {tr('models.library.compare')}</label>
       </>}
@@ -562,29 +630,42 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
     />
   )
 
-  return (
-    <>
-      <section className="set-sec" aria-labelledby="mm-active-title">
-        <h2 className="set-sec__title" id="mm-active-title" tabIndex={-1}>
-          {tr('models.active.title')}
-        </h2>
+  const setBytes = list.models.filter((m) => m.recommended && m.state !== 'installed').reduce((n, m) => n + m.missing_bytes, 0)
+  const setCount = list.models.filter((m) => m.recommended && m.role !== 'engine').length
+  const missingChat = noDrive ? tr('backup.drive.text', { path: noDrive }) : !noChat ? tr('models.active.noneChosen')
+    : tr(!managed ? 'models.active.none' : status.protection?.mode === 'offline' ? 'models.active.noneOffline'
+      : list.models.some((m) => m.roles.includes('chat') && status.protection?.downloads.includes(m.id)) ? 'models.active.noneApproved' : 'models.active.noneEnterprise')
+  /** Which model works for this purpose now, or why none does. */
+  const inUse = (id: GroupId) => {
+    if (id === 'chat')
+      return <>
         {activeModel && !noDrive ? (
-          <p className="mm-active">
-            <span className="dot dot--ok" aria-hidden />
-            <span>
-              {tr('models.active.current', { name: fullName(activeModel) })}{' '}
-              {tr('models.active.via', { backend: backendText(activeModel.backend) })}
-            </span>
-          </p>
+          <p className="mm-active"><span className="dot dot--ok" aria-hidden /><span>{tr('models.active.current', { name: fullName(activeModel) })}</span></p>
         ) : (
-          <p className="mm-active mm-active--none">
-            <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
-            <span>{noDrive ? tr('backup.drive.text', { path: noDrive }) : list.models.some((m) => m.roles.includes('chat') && m.state === 'installed') ? tr('models.active.noneChosen')
-              : tr(!managed ? 'models.active.none' : status.protection?.mode === 'offline' ? 'models.active.noneOffline'
-                : list.models.some((m) => m.roles.includes('chat') && status.protection?.downloads.includes(m.id)) ? 'models.active.noneApproved' : 'models.active.noneEnterprise')}</span>
-          </p>
+          <p className="mm-active mm-active--none"><TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden /><span>{missingChat}</span></p>
         )}
         {list.active.source === 'env' && <p className="set-sec__intro">{tr('models.active.fromEnv')}</p>}
+      </>
+    // Windows, Linux: several image models, one renders. A Mac names it in the composer.
+    if (id === 'image' && sdImages.some((m) => m.state === 'installed'))
+      return activeImage
+        ? <p className="mm-active"><span className="dot dot--ok" aria-hidden /><span>{tr('platform.models.activeImage', { name: fullName(activeImage) })}</span></p>
+        : <p className="mm-active mm-active--none"><TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden /><span>{tr('platform.models.activeImageNone')}</span></p>
+    return null
+  }
+
+  return (
+    <>
+      <section className="set-sec mm-start" aria-labelledby="mm-active-title">
+        <h2 className="set-sec__title" id="mm-active-title" tabIndex={-1}>{tr('models.map.title')}</h2>
+        <PurposeMap models={list.models} onGo={go} />
+        {noChat && !managed && !noDrive && setCount > 1 && setBytes > 0 && (
+          <div className="mm-set">
+            <Download width={18} height={18} strokeWidth={1.75} aria-hidden />
+            <p>{tr('models.library.set', { count: setCount, size: formatBytes(setBytes) })}</p>
+            <button type="button" className="btn btn--primary btn--sm" onClick={() => window.dispatchEvent(new Event(SETUP_EVENT))}>{tr('models.library.setOpen')}</button>
+          </div>
+        )}
         {!!list.unusable?.length && (
           <div className="mm-warn" role="note">
             <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
@@ -627,33 +708,11 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
         )}
       </section>
 
-      {sdImages.length > 0 && (
-        <section className="set-sec" aria-labelledby="mm-image-title">
-          <h2 className="set-sec__title" id="mm-image-title">
-            {tr('platform.models.imageTitle')}
-          </h2>
-          {activeImage ? (
-            <p className="mm-active">
-              <span className="dot dot--ok" aria-hidden />
-              <span>
-                {tr('platform.models.activeImage', { name: fullName(activeImage) })}{' '}
-                {tr('models.active.via', { backend: backendText(activeImage.backend) })}
-              </span>
-            </p>
-          ) : (
-            <p className="mm-active mm-active--none">
-              <TriangleAlert width={15} height={15} strokeWidth={1.75} aria-hidden />
-              <span>{tr('platform.models.activeImageNone')}</span>
-            </p>
-          )}
-        </section>
-      )}
-
       <div className="mm-tools">
-      <div className="library-tools">
-        {Object.entries(scopes).filter(([id]) => !managed || (id !== 'hub' && (id !== 'downloads' || !!status?.protection?.downloads.length))).map(([id, title]) =>
+      <div className="library-tools mm-scopes" role="group" aria-label={tr('models.library.show')}>
+        {scopes.map(([id, title, count]) =>
           <button type="button" key={id} className="btn btn--sm btn--ghost" aria-pressed={scope === id}
-            onClick={() => setScope(id)}>{title}</button>)}
+            onClick={() => setScope(id)}>{title}{count != null && count > 0 && <span className="mm-scope__count"> {count}</span>}</button>)}
       </div>
       {scope === 'hub' ? <HubSearch platform={list.platform} reload={reload} models={list.models}
         show={m => {
@@ -662,12 +721,14 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
           requestAnimationFrame(() => document.getElementById('catalog-' + groupOf(m))?.focus())
         }} /> : scope === 'compare' ? (
         <div className="library-table">
-          <table><tbody>{visible.map(m => <tr key={m.id}><th>{fullName(m)}</th>
+          <table>
+            <thead><tr>{(['name', 'size', 'fit', 'kind', 'license'] as const).map((k) => <th key={k} scope="col">{tr(`models.facts.${k}`)}</th>)}</tr></thead>
+            <tbody>{visible.map(m => <tr key={m.id}><th scope="row">{fullName(m)}</th>
             <td>{formatBytes(m.size_bytes)}</td><td>{m.fit && fitLabel(m.fit.fit)}</td>
             <td>{roleText(m)} {m.vision && tr('models.badge.vision')}</td><td>{licenseName(m.license.name)}</td>
           </tr>)}</tbody></table>
         </div>
-      ) : scope !== 'downloads' && <div className="mm-filters">
+      ) : <div className="mm-filters">
         <input type="search" aria-label={tr('models.library.search')} placeholder={tr('models.library.search')}
           value={query} onChange={e => setQuery(e.target.value)} />
         <button type="button" className="btn btn--secondary" aria-expanded={showFilters} aria-controls="mm-filters-more"
@@ -677,14 +738,16 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
           {chosen > 0 && <span className="mm-count"><span className="sr-only">{tr('models.library.filtersOn', { count: chosen })}</span><span aria-hidden>{chosen}</span></span>}
         </button>
         <div id="mm-filters-more" className="mm-filters__more" hidden={!showFilters}>
+        <label><input type="checkbox" checked={goodFit} onChange={e => setGoodFit(e.target.checked)} /> {tr('models.library.fit')}</label>
+        <label><input type="checkbox" checked={picked} onChange={e => setPicked(e.target.checked)} /> {tr('models.library.picked')}</label>
+        <select aria-label={tr('look.models.allTypes')} value={role} onChange={e => setRole(e.target.value)}>
+          <option value="">{tr('look.models.allTypes')}</option>
+          {[...new Set(list.models.map(roleText))].map(r => <option key={r}>{r}</option>)}
+        </select>
         <select aria-label={tr('models.compatibility.filter')} value={level} onChange={e => setLevel(e.target.value)}>
           <option value="">{tr('models.compatibility.filter')}</option>
           {(['tested','compatible','experimental','limited','incompatible'] as const).map(key =>
             <option key={key} value={key}>{tr(`models.compatibility.${key}`)}</option>)}
-        </select>
-        <select aria-label={tr('models.page.title')} value={role} onChange={e => setRole(e.target.value)}>
-          <option value="">{tr('look.models.allTypes')}</option>
-          {[...new Set(list.models.map(roleText))].map(r => <option key={r}>{r}</option>)}
         </select>
         {keys.map(key => <select key={key} aria-label={tr(`models.workspace.${key}`)} value={facets[key]}
           onChange={e => setFacets({...facets,[key]:e.target.value})}>
@@ -694,23 +757,13 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
         </select>)}
         <input type="number" min="0" placeholder={tr('models.library.max')} aria-label={tr('models.library.max')}
           value={maxGB} onChange={e => setMaxGB(e.target.value)} />
-        <label><input type="checkbox" checked={goodFit} onChange={e => setGoodFit(e.target.checked)} /> {tr('models.library.fit')}</label>
         <button type="button" className="btn btn--ghost btn--sm" disabled={!chosen} onClick={clearFilters}>{tr('models.library.filtersClear')}</button>
         </div>
       </div>}
-      {scope === 'recommended' && visible.length > 0 && <p className="set-sec__intro">
-        {tr('models.library.set', { count: visible.length, size: formatBytes(visible.reduce((n, m) => n + m.size_bytes, 0)) })}</p>}
-      <p className="set-sec__intro">{tr('models.compatibility.notice')}</p>
-      {scope === 'installed' && <p>{tr('models.library.used', { size: formatBytes(visible.reduce((n, m) => n + m.size_bytes - m.missing_bytes, 0)) })}</p>}
-      {!visible.length && scope !== 'hub' && <p role="status">{tr('models.library.empty')}</p>}
-      <div className="library-tools">
-        {groups.filter(g => g.models.length).map(g => <button key={g.id} className="btn btn--secondary btn--sm"
-          onClick={() => document.getElementById('catalog-' + g.id)?.focus()}>
-          {tr(`models.group.${g.id}`)} · {g.models.length}
-        </button>)}
+      {scope === 'installed' && visible.length > 0 && <p className="set-sec__intro">{tr('models.library.used', { size: formatBytes(visible.reduce((n, m) => n + m.size_bytes - m.missing_bytes, 0)) })}</p>}
+      {!visible.length && scope !== 'hub' && <p role="status" className="set-sec__intro">{tr(scope === 'installed' && !query ? 'models.library.nothingHere' : 'models.library.empty')}</p>}
       </div>
-      </div>
-      {groups.map((g) => {
+      {scope !== 'compare' && scope !== 'hub' && groups.map((g) => {
         if (g.models.length === 0) return null
         // engines with several builds per program (Windows, Linux): one sub-list per program
         const sub = g.id === 'engines' ? engineGroups(g.models) : null
@@ -723,10 +776,12 @@ function Catalog({ list, hw, replace, reload }: { list: ModelList; hw: Hardware 
                 return own.length > 0 && <EngineSubgroup key={eg.backend} backend={eg.backend}>{own.map((m) => row(m, 4))}</EngineSubgroup>
               })
             : <ul className="mm-list">{(rest ? alone(g.models) : g.models).filter(show).map((m) => row(m))}</ul>
-        const top = (m: Model) => filtering || first.has(m.id)
+        // engines come with the model that needs them: nobody has to choose one
+        const top = (m: Model) => filtering || (first.has(m.id) && (g.id !== 'engines' || here(m)))
         const more = g.models.filter((m) => !top(m)).length
         return (
-          <Group key={g.id} id={g.id} hint={sub ? tr('platform.models.engineGroupHint') : undefined}>
+          <Group key={g.id} id={g.id}>
+            {!filtering && inUse(g.id)}
             {more < g.models.length && rows(top)}
             {more > 0 && (
               <details
@@ -814,17 +869,13 @@ function fullName(m: Pick<Model, 'name' | 'variant'>): string {
   return m.variant ? `${m.name} (${m.variant})` : m.name
 }
 
-function Group({ id, children, hint: ownHint }: { id: GroupId; children: ReactNode; hint?: string }) {
+function Group({ id, children }: { id: GroupId; children: ReactNode }) {
   const tr = useT()
   const headingId = useId()
-  const title = tr(`models.group.${id}`)
-  const hint = ownHint ?? tr(`models.group.${id}Hint`)
   return (
     <section id={'catalog-' + id} tabIndex={-1} className="set-sec mm-group" aria-labelledby={headingId}>
-      <h2 className="set-sec__title" id={headingId}>
-        {title}
-      </h2>
-      <p className="set-sec__intro">{hint}</p>
+      <h2 className="set-sec__title" id={headingId}>{tr(`models.group.${id}`)}</h2>
+      <p className="set-sec__intro">{tr(`models.group.${id}Hint`)}</p>
       {children}
     </section>
   )
@@ -844,6 +895,9 @@ function EngineSubgroup({ backend, children }: { backend: string; children: Reac
 }
 
 function ModelRow({
+  use,
+  twin,
+  suggested,
   controls,
   model: m,
   byId,
@@ -856,6 +910,12 @@ function ModelRow({
   onBlur,
   level = 3,
 }: {
+  /** The button that puts an installed model to work. */
+  use: ReactNode
+  /** Another model has the same name: the variant belongs to it then. */
+  twin: boolean
+  /** The one to take for its purpose on this computer. */
+  suggested: boolean
   controls: ReactNode
   model: Model
   byId: Map<string, Model>
@@ -872,11 +932,12 @@ function ModelRow({
   const Name = level === 4 ? 'h4' : 'h3'
   const tr = useT()
   const nameId = useId()
-  const stateId = useId()
   const spaceId = useId()
   const status = useStudio().status
   const managed = status?.enterprise && !status.protection?.downloads.includes(m.id)
-  const actions = actionsFor(m).filter(a => !managed || !['download', 'downloadEngine', 'downloadAgain', 'downloadRest', 'retry', 'resume'].includes(a))
+  const all = actionsFor(m).filter(a => !managed || !['download', 'downloadEngine', 'downloadAgain', 'downloadRest', 'retry', 'resume'].includes(a))
+  // checking the files again is a rare thing: it waits in the details
+  const actions = all.filter((a) => a !== 'verify' || m.state !== 'installed')
   const busy = isBusy(m)
   const frac = jobFraction(m.job)
   const showBar = busy || m.state === 'paused'
@@ -889,6 +950,21 @@ function ModelRow({
   const usedEngines = m.requires.filter((r) => r.installed).map((r) => byId.get(r.id)).filter((x): x is Model => !!x)
   const reason = fit ? fitReason(m) : null
   const need = fit && m.role !== 'engine' ? memoryNeed(fit, memory) : null
+  const action = (a: ActionId, i: number) => (
+    <ActionButton
+      key={a}
+      action={a}
+      model={m}
+      primary={
+        i === 0 && (a === 'download' || a === 'downloadEngine' || a === 'resume' || a === 'retry' || a === 'downloadRest' || a === 'downloadAgain' || a === 'useForChat' || a === 'useForImages')
+      }
+      pending={pending === a || (pending === 'download' && (a === 'downloadAgain' || a === 'downloadEngine'))}
+      blocked={!!pending || ((a === 'download' || a === 'downloadRest' || a === 'resume' || a === 'retry' || a === 'downloadAgain') && needsSpace)}
+      describedBy={`${nameId}${needsSpace ? ` ${spaceId}` : ''}`}
+      onClick={() => onAction(a)}
+    />
+  )
+  const fact = (name: string, value: ReactNode) => value ? <div><dt>{name}</dt><dd>{value}</dd></div> : null
 
   return (
     <li className={cx('mm-row', m.active && 'is-active')} data-model-id={m.id} onFocus={onFocus} onBlur={onBlur}>
@@ -896,63 +972,34 @@ function ModelRow({
         <div className="mm-row__head">
           <Name className="mm-row__name" id={nameId}>
             {m.name}
-            {m.variant && <span className="mm-row__variant"> · {m.variant}</span>}
+            {m.variant && (twin || m.role === 'engine') && <span className="mm-row__variant"> · {m.variant}</span>}
           </Name>
           <span className="mm-row__badges">
             {m.active && <span className="mm-badge mm-badge--active">{tr('models.badge.active')}</span>}
-            {m.recommended && !m.active && <span className="mm-badge">{tr('models.badge.recommended')}</span>}
-            {fit && <span className={cx('mm-badge', `mm-badge--${fitTone(fit.fit)}`)}>{fitLabel(fit.fit)}</span>}
+            {suggested && !m.active && <span className="mm-badge mm-badge--active">{tr('models.badge.recommended')}</span>}
           </span>
         </div>
         {m.description && <p className="mm-row__desc">{m.description}</p>}
         <p className="mm-row__meta">
           <span className="mm-row__size">{formatBytes(m.size_bytes)}</span>
-          <span aria-hidden> · </span>
-          <span>{roleText(m)}</span>
-          {m.role !== 'engine' && m.backend && (
-            <>
-              <span aria-hidden> · </span>
-              <span>{backendText(m.backend)}</span>
-            </>
-          )}
-          {m.vision && m.role === 'chat' && (
-            <>
-              <span aria-hidden> · </span>
-              <span>{tr('models.badge.vision')}</span>
-            </>
-          )}
-          <span aria-hidden> · </span>
-          <LicenseLink license={m.license} />
-          {m.license.requires_acceptance && (
-            <span className={cx('mm-row__lic', m.license.accepted && 'is-ok')}>
-              {' '}
-              ({m.license.accepted ? tr('models.meta.licenseAccepted') : tr('models.license.needed')})
-            </span>
-          )}
+          {fit && fitLabel(fit.fit) && <span className={cx('mm-row__runs', `is-${fitTone(fit.fit)}`)}><span className={cx('dot', fitTone(fit.fit) === 'ok' && 'dot--ok', fitTone(fit.fit) === 'wait' && 'dot--warn', fitTone(fit.fit) === 'err' && 'dot--err')} aria-hidden />{fitLabel(fit.fit)}</span>}
+          {m.vision && m.role === 'chat' && <span>{tr('models.badge.vision')}</span>}
+          {m.role !== 'chat' && m.role !== 'image' && m.role !== 'engine' && <span>{roleText(m)}</span>}
+          {m.license.requires_acceptance && !m.license.accepted && <span>{tr('models.license.needed')}</span>}
         </p>
-        {need && (
-          <p className="mm-mem">
-            <span className="mm-mem__bar" aria-hidden><i className={`is-${fitTone(fit?.fit)}`} style={{ width: `${need.share * 100}%` }} /></span>
-            <span>{tr(need.graphics ? 'models.meta.graphicsNeed' : 'models.meta.memoryNeed', { need: formatMemory(need.needed), total: formatRam(need.total) })}</span>
-          </p>
-        )}
-        {reason && fit && fit.fit !== 'good' && <p className={cx('mm-row__fit', `mm-row__fit--${fitTone(fit.fit)}`)}>{reason}</p>}
-        {m.roles.includes('chat') && m.role !== 'chat' && <p className="mm-row__note">{tr('models.badge.alsoChat')}</p>}
+        {reason && fit && fitTone(fit.fit) === 'err' && <p className={cx('mm-row__fit', `mm-row__fit--${fitTone(fit.fit)}`)}>{reason}</p>}
         {missingEngines.length > 0 && (m.state === 'installed' || !managed) && (
           <p className="mm-row__note" id={'needs-' + m.id}>
             {formatList(missingEngines.map((e) => tr(m.state === 'installed' ? 'models.meta.engineMissing' : 'models.meta.needs', { name: e.name, size: formatBytes(e.size_bytes) })))}
           </p>
         )}
-        {m.state === 'installed' && usedEngines.length > 0 && m.role === 'chat' && (
-          <p className="mm-row__note">{tr('models.meta.needsInstalled', { name: usedEngines.map((e) => e.name).join(', ') })}</p>
-        )}
 
-        <p className={cx('mm-state', `mm-state--${tone}`)} id={stateId}>
+        {(m.state !== 'not_installed' || m.retired) && <p className={cx('mm-state', `mm-state--${tone}`)}>
           <span className={cx('dot', tone === 'ok' && 'dot--ok', tone === 'wait' && 'dot--warn', tone === 'err' && 'dot--err', tone === 'busy' && 'mm-dot--busy')} aria-hidden />
           <span className="mm-state__label">{stateLabel(m)}</span>
           {m.state === 'partial' && m.missing_bytes > 0 && <span className="mm-state__sub">{tr('models.meta.missing', { size: formatBytes(m.missing_bytes) })}</span>}
           {m.job && (busy || m.state === 'paused') && <span className="mm-state__sub">{progressLine(m)}</span>}
-        </p>
+        </p>}
         {showBar && (
           <div
             className={cx('bar', 'mm-bar', frac == null && 'bar--indeterminate', m.state === 'paused' && 'mm-bar--paused')}
@@ -973,30 +1020,32 @@ function ModelRow({
           </p>
         )}
         {error && <ErrorNote>{error}</ErrorNote>}
+      </div>
+      {(actions.length > 0 || use) && (
+        <div className="mm-row__actions">
+          {actions[0] === 'remove' ? <>{use}{actions.map(action)}</> : <>{actions.slice(0, 1).map(action)}{use}{actions.slice(1).map((a) => action(a, 1))}</>}
+        </div>
+      )}
+      <details className="mm-more">
+        <summary><span className="sr-only">{m.name}: </span>{tr('models.facts.more')}</summary>
+        <dl className="mm-facts">
+          {fact(tr('models.facts.variant'), m.variant)}
+          {fact(tr('models.facts.kind'), <>{roleText(m)}{m.roles.includes('chat') && m.role !== 'chat' && <> · {tr('models.badge.alsoChat')}</>}</>)}
+          {fact(tr('models.facts.runsWith'), m.role !== 'engine' && m.backend && <>{backendText(m.backend)}{m.state === 'installed' && usedEngines.length > 0 && m.role === 'chat' && <> · {tr('models.meta.needsInstalled', { name: usedEngines.map((e) => e.name).join(', ') })}</>}</>)}
+          {fact(tr('models.facts.memory'), need && <span className="mm-mem">
+            <span className="mm-mem__bar" aria-hidden><i className={`is-${fitTone(fit?.fit)}`} style={{ width: `${need.share * 100}%` }} /></span>
+            <span>{tr(need.graphics ? 'models.meta.graphicsNeed' : 'models.meta.memoryNeed', { need: formatMemory(need.needed), total: formatRam(need.total) })}</span>
+          </span>)}
+          {fact(tr('models.facts.speed'), reason && fit && fit.fit !== 'good' && fitTone(fit.fit) !== 'err' && reason)}
+          {fact(tr('models.facts.license'), <><LicenseLink license={m.license} plain />{m.license.requires_acceptance && m.license.accepted && <> · {tr('models.meta.licenseAccepted')}</>}</>)}
+          {fact(tr('models.compatibility.filter'), m.compatibility && !m.retired && <CompatibilityFacts value={m.compatibility} />)}
+        </dl>
         <div className="library-tools mm-row__more">
-          {m.compatibility && !m.retired && <CompatibilityInfo value={m.compatibility} />}
+          {all.filter((a) => a === 'verify' && m.state === 'installed').map(action)}
           {controls}
         </div>
         {m.state === 'installed' && m.path && <ModelLocation model={m} shared={sharesFolder(m, byId)} />}
-      </div>
-      {actions.length > 0 && (
-        <div className="mm-row__actions">
-          {actions.map((a, i) => (
-            <ActionButton
-              key={a}
-              action={a}
-              model={m}
-              primary={
-                i === 0 && (a === 'download' || a === 'downloadEngine' || a === 'resume' || a === 'retry' || a === 'downloadRest' || a === 'downloadAgain' || a === 'useForChat' || a === 'useForImages')
-              }
-              pending={pending === a || (pending === 'download' && (a === 'downloadAgain' || a === 'downloadEngine'))}
-              blocked={!!pending || ((a === 'download' || a === 'downloadRest' || a === 'resume' || a === 'retry' || a === 'downloadAgain') && needsSpace)}
-              describedBy={`${nameId}${needsSpace ? ` ${spaceId}` : ''}`}
-              onClick={() => onAction(a)}
-            />
-          ))}
-        </div>
-      )}
+      </details>
     </li>
   )
 }
@@ -1045,7 +1094,7 @@ function ActionButton({
                       : action === 'useForImages'
                         ? tr('platform.models.useForImages')
                         : tr('models.action.useForChat')
-  const kind = action === 'remove' ? 'btn--ghost-danger' : primary ? 'btn--secondary mm-btn--main' : action === 'cancel' ? 'btn--ghost' : 'btn--secondary'
+  const kind = action === 'remove' ? 'btn--ghost' : primary ? 'btn--secondary mm-btn--main' : action === 'cancel' ? 'btn--ghost' : 'btn--secondary'
   return (
     <button
       type="button"
@@ -1064,9 +1113,9 @@ function ActionButton({
   )
 }
 
-export function LicenseLink({ license }: { license: Pick<ModelLicense, 'name' | 'url'> }) {
+export function LicenseLink({ license, plain }: { license: Pick<ModelLicense, 'name' | 'url'>; /** Only the name: a row beside it already says what it is. */ plain?: boolean }) {
   const tr = useT()
-  const label = tr('models.meta.license', { name: licenseName(license.name) })
+  const label = plain ? licenseName(license.name) : tr('models.meta.license', { name: licenseName(license.name) })
   if (!license.url) return <span>{label}</span>
   return (
     <a className="mm-link" href={license.url} target="_blank" rel="noopener noreferrer" aria-label={tr('models.meta.licenseOpens', { name: label })}>
@@ -1156,6 +1205,19 @@ function ModelLocation({ model: m, shared }: { model: Model; shared: boolean }) 
       )}
     </div>
   )
+}
+
+/** How sure Studio is that this model works here, and why. */
+function CompatibilityFacts({ value }: { value: Compatibility }) {
+  const tr = useT()
+  const check = value.check
+  return <span className="model-compatibility">
+    <span className={cx('mm-badge', 'compat-' + value.level)}>{tr(`models.compatibility.${value.level}`)}</span>
+    {' '}{value.architecture && value.architecture + '. '}{tr(`models.compatibility.${value.reason === 'experimental' ? 'untried' : value.reason}`)}
+    {(check === 'checked' || check === 'mapped' || check === 'deferred') && ' ' + tr(`models.compatibility.${check}`)}
+    {!!value.download_bytes && ` ${tr('models.compatibility.total')}: ${formatBytes(value.download_bytes)}.`}
+    {!!value.dependencies.length && ` ${tr('models.compatibility.needs')}: ${value.dependencies.join(', ')}.`}
+  </span>
 }
 
 function CompatibilityInfo({value}: {value: Compatibility}) {

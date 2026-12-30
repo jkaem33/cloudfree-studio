@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { anyUnsaved } from '../lib/unsaved'
 import { Timeline } from './Timeline'
 
-let host: HTMLElement, root: ReturnType<typeof createRoot>, failed: string
+let host: HTMLElement, root: ReturnType<typeof createRoot>, failed: string, length: number, decoded: number
 const perform = async (work: (signal: AbortSignal) => Promise<void>) => {
   await work(new AbortController().signal).catch(err => { failed = err.message })
 }
@@ -14,9 +14,17 @@ const named = (text: string) => [...host.querySelectorAll('button')].find(b => b
 
 beforeEach(async () => {
   failed = ''
+  length = 2
+  decoded = 0
+  vi.stubGlobal('Audio', class {
+    get duration() { return length }
+    set src(_: string) { queueMicrotask(() => (this as { onloadedmetadata?: () => void }).onloadedmetadata?.()) }
+    removeAttribute() {}
+    load() {}
+  })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('OfflineAudioContext', class {
-    decodeAudioData = async () => ({ duration: 2, length: 96000, numberOfChannels: 1, sampleRate: 48000, getChannelData: () => new Float32Array(96000) })
+    decodeAudioData = async () => ({ duration: (decoded++, 2), length: 96000, numberOfChannels: 1, sampleRate: 48000, getChannelData: () => new Float32Array(96000) })
   })
   // jsdom has no canvas: the waveform is not looked at here
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(new Proxy({}, { get: () => () => {}, set: () => true }) as never)
@@ -44,11 +52,19 @@ it('brings a removed clip back with the undo shortcut and warns before the windo
   expect(host.textContent).toContain('voice.wav')
 })
 
+it('does not decode a sound file that is hours long', async () => {
+  length = 3 * 3600
+  await add(sound())
+  expect(failed).toContain('10 minutes')
+  expect(decoded).toBe(0)
+  expect(host.textContent).not.toContain('voice.wav')
+})
+
 it('names a source file that was moved instead of saving a broken project', async () => {
   const file = sound()
   await add(file)
   file.slice = () => { throw Error('gone') }
-  await act(async () => named('Save project with source media').click())
+  await act(async () => named('Save the project').click())
   await later()
   expect(failed).toContain('voice.wav')
   expect(anyUnsaved()).toBe(true)

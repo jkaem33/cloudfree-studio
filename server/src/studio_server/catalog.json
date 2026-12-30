@@ -1577,7 +1577,7 @@
         }
       ],
       "description": {
-        "en": "Video from a prompt or a first picture. All parts it needs are included.",
+        "en": "Video from a description or a first picture. All parts it needs are included.",
         "de": "Video aus Text oder Startbild. Alle nötigen Teile sind dabei."
       },
       "memory_bytes": 17179869184
@@ -2220,8 +2220,8 @@
         "macos-arm64"
       ],
       "description": {
-        "en": "Creates and edits images in about 45 seconds on an M5. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
-        "de": "Erzeugt und bearbeitet Bilder, auf einem M5 in etwa 45 Sekunden. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das den Prompt liest."
+        "en": "Creates and edits images in about 45 seconds on an M5. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads your description.",
+        "de": "Erzeugt und bearbeitet Bilder, auf einem M5 in etwa 45 Sekunden. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das deine Beschreibung liest."
       },
       "roles": [
         "image"
@@ -2409,8 +2409,8 @@
         "macos-arm64"
       ],
       "description": {
-        "en": "Small helper model: chat titles, the prompt helper and image descriptions. Can also be the chat model on Macs with little memory.",
-        "de": "Kleines Hilfsmodell: Chat-Titel, Prompt-Helfer und Bildbeschreibungen. Kann auf Macs mit wenig Speicher auch das Chatmodell sein."
+        "en": "Small helper model: writes chat titles, improves image descriptions and says what is in your images. Can also be the chat model on Macs with little memory.",
+        "de": "Kleines Hilfsmodell: schreibt Chat-Titel, verbessert Beschreibungen für Bilder und sagt, was auf deinen Bildern ist. Kann auf Macs mit wenig Speicher auch das Chatmodell sein."
       },
       "requires": [],
       "required": false
@@ -4027,8 +4027,8 @@
         "windows-arm64"
       ],
       "description": {
-        "en": "Fast image generation (6B, 8 steps) with good text rendering, under a permissive license. All parts it needs are included, among them Qwen3 4B, which reads the prompt.",
-        "de": "Schnelle Bilderzeugung (6B, 8 Schritte) mit guter Schrift im Bild, unter freier Lizenz. Alle nötigen Teile sind dabei, darunter Qwen3 4B, das den Prompt liest."
+        "en": "Fast image generation (6B, 8 steps) with good text rendering, under a permissive license. All parts it needs are included, among them Qwen3 4B, which reads your description.",
+        "de": "Schnelle Bilderzeugung (6B, 8 Schritte) mit guter Schrift im Bild, unter freier Lizenz. Alle nötigen Teile sind dabei, darunter Qwen3 4B, das deine Beschreibung liest."
       },
       "roles": [
         "image"
@@ -4127,8 +4127,8 @@
         "windows-arm64"
       ],
       "description": {
-        "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
-        "de": "Erzeugt und bearbeitet Bilder in 8 Schritten. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das den Prompt liest."
+        "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads your description.",
+        "de": "Erzeugt und bearbeitet Bilder in 8 Schritten. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das deine Beschreibung liest."
       },
       "roles": [
         "image"
@@ -4223,8 +4223,8 @@
         "windows-arm64"
       ],
       "description": {
-        "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads the prompt.",
-        "de": "Erzeugt und bearbeitet Bilder in 8 Schritten. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das den Prompt liest."
+        "en": "Creates and edits images in 8 steps. All parts it needs are included, among them Qwen3-VL 8B (Apache-2.0), which reads your description.",
+        "de": "Erzeugt und bearbeitet Bilder in 8 Schritten. Alle nötigen Teile sind dabei, darunter Qwen3-VL 8B (Apache-2.0), das deine Beschreibung liest."
       },
       "roles": [
         "image"
@@ -4464,7 +4464,7 @@
         "windows-arm64"
       ],
       "description": {
-        "en": "Short videos from a prompt or a first picture. For 8 GB of graphics memory or more; without a graphics card a clip takes hours.",
+        "en": "Short videos from a description or a first picture. For 8 GB of graphics memory or more; without a graphics card a clip takes hours.",
         "de": "Kurze Videos aus Text oder Startbild. Ab 8 GB Grafikspeicher; ohne Grafikkarte dauert ein Clip Stunden."
       },
       "roles": [
@@ -4555,7 +4555,7 @@
         "windows-arm64"
       ],
       "description": {
-        "en": "Short videos from a prompt or a first picture, closer to the original weights. For 12 GB of graphics memory or more.",
+        "en": "Short videos from a description or a first picture, closer to the original weights. For 12 GB of graphics memory or more.",
         "de": "Kurze Videos aus Text oder Startbild, näher an den Originalgewichten. Ab 12 GB Grafikspeicher."
       },
       "roles": [

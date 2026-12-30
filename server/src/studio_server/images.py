@@ -8,6 +8,7 @@ final (`decorate`: draft/final_id; `stapeln` hides drafts that have a final); ne
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import secrets
@@ -17,11 +18,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .image_tools import PICTURE_FORMATS, fold, search_text
-from .storage import now_iso, read_json, unique_target, write_json
+from .image_tools import PHOTO_MAX_PIXELS, PICTURE_FORMATS, fold, search_text
+from .storage import fitting, now_iso, read_json, unique_target, write_json
 
 SHEET_IN_NAME_RE = re.compile(r"B-(\d{1,9})(?![0-9])")
 THUMB_SIZE = 512
+LARGE_PIXELS = 16_000_000  # previews of larger pictures are made one after another: each takes its pixels in memory
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")
 MEDIA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.(png|jpg|jpeg|webp)$", re.IGNORECASE)
 MAX_STARS = 5
@@ -54,19 +56,27 @@ def _extension(data: bytes) -> str:
     return ".png"
 
 
-# Texts and lists the gallery sorts, compares and joins
-_TEXTS = ("job_id", "parent_id", "source_image_id", "preset", "art", "group", "projekt_id", "sheet", "trashed_at", "trash_file")
-_LISTS = ("tags", "figuren")
+# What the gallery and the page sort, compare, join and show
+_SHAPE = {
+    **dict.fromkeys(("file", "prompt", "negative_prompt", "created_at", "job_id", "parent_id", "source_image_id", "preset", "art",
+                     "group", "projekt_id", "sheet", "trashed_at", "trash_file", "engine", "engine_label", "model", "model_name",
+                     "chat_id", "storyboard_id", "nachtschicht_id", "anweisung", "prompt_raw", "prompt_scene", "beschreibung",
+                     "beschreibung_modell"), str),
+    **dict.fromkeys(("width", "height", "seed", "seconds", "duration_seconds", "steps", "steps_sampled", "strength", "upscale",
+                     "group_index", "group_size"), (int, float)),
+    "tags": [str], "figuren": [str], "vorlage": {"rolle": str, "staerke": (int, float)},
+}
 
 
 def _readable(meta: Any) -> dict[str, Any] | None:
     """Metadata without fields of the wrong kind: one damaged file (a restored backup, for
     example) must not break the whole gallery. None if it is no metadata at all."""
-    if not isinstance(meta, dict):
+    meta = fitting(meta, _SHAPE)
+    if meta is None:
         return None
-    for key in (*_TEXTS, *_LISTS):
-        if meta.get(key) is not None and not isinstance(meta[key], list if key in _LISTS else str):
-            del meta[key]
+    for key in VIEW_FIELDS:
+        meta.pop(key, None)
+    meta["prompt"] = meta.get("prompt") or ""
     if "sterne" in meta:
         try:
             meta["sterne"] = max(0, min(MAX_STARS, int(meta["sterne"] or 0)))
@@ -85,6 +95,7 @@ class ImageStore:
         self._trash_cache: tuple[int, list[tuple[str, dict[str, Any]]]] | None = None
         self._deadlines: dict[str, dict[str, str]] | None = None
         self._deadline_lock = threading.RLock()
+        self._large = threading.Lock()
 
     # ---- Index ------------------------------------------------------------
     def _refresh(self) -> None:
@@ -746,7 +757,7 @@ class ImageStore:
         """Preview (WebP, max. 512 px) of an image in the images folder (or in the Trash).
 
         Created on first request and cached in the previews folder. None if the image
-        does not exist. If it cannot be decoded, the original comes back.
+        does not exist. If it cannot be decoded or is too large for that, the original comes back.
         """
         source = self.trash_media_path(filename) if trash else self.media_path(filename)
         if source is None:
@@ -764,8 +775,12 @@ class ImageStore:
 
             folder.mkdir(parents=True, exist_ok=True)
             with Image.open(source, formats=PICTURE_FORMATS) as im:
-                im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-                out = im if im.mode in ("RGB", "RGBA") else im.convert("RGBA" if "A" in im.getbands() else "RGB")
+                pixels = im.width * im.height
+                if pixels > PHOTO_MAX_PIXELS:
+                    return source
+                with self._large if pixels > LARGE_PIXELS else contextlib.nullcontext():
+                    im.thumbnail((THUMB_SIZE, THUMB_SIZE))
+                    out = im if im.mode in ("RGB", "RGBA") else im.convert("RGBA" if "A" in im.getbands() else "RGB")
                 out.save(tmp, "WEBP", quality=80, method=4)
             os.replace(tmp, target)
             return target

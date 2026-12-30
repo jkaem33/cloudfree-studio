@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Ask the running Cloudfree Studio something from the terminal:
+#   ./studio "What is a haiku?"
+#   cat notes.txt | ./studio "Summarize this"
+# Needs the local API (Settings > Local API). All options: ./studio --help
+set -eu
+script="$0"
+while [ -L "$script" ]; do # a link in a folder of the PATH
+  target="$(readlink "$script")"
+  case "$target" in /*) script="$target" ;; *) script="$(dirname "$script")/$target" ;; esac
+done
+python="$(cd "$(dirname "$script")" && pwd)/server/.venv/bin/python"
+if [ ! -x "$python" ]; then
+  echo "Studio is not set up here yet. Run ./setup.sh first." >&2
+  exit 2
+fi
+export STUDIO_ASK_NAME="$0"
+exec "$python" -IB -m studio_server.ask "$@"

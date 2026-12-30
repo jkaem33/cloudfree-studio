@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from studio_server import backup, i18n, workspace_state
+from studio_server.chat_context import SystemPromptStore
 from studio_server.config import DATA_NAMES, load_settings
 from studio_server.storage import read_json, write_json
 
@@ -25,7 +26,7 @@ def fill(settings, word="old"):
     settings.images_dir.mkdir(parents=True, exist_ok=True)
     (settings.images_dir / f"{word}.png").write_bytes(word.encode() * 100)
     for part in backup.PARTS:
-        path = settings.data_path(part)
+        path = backup.part_path(settings, part)
         path.parent.mkdir(parents=True, exist_ok=True)
         if "." not in path.name:
             path.mkdir(exist_ok=True)
@@ -45,7 +46,7 @@ def tree(folder):
 
 
 def test_every_kind_of_data_is_either_saved_or_named_as_left_out():
-    assert set(DATA_NAMES) == set(backup.PARTS) | set(backup.EXCLUDED)
+    assert set(DATA_NAMES) == (set(backup.PARTS) - set(backup.IN_MEDIA)) | set(backup.EXCLUDED)
     assert not set(backup.PARTS) & set(backup.EXCLUDED)
 
 
@@ -607,6 +608,232 @@ def test_restore_between_the_two_folder_layouts(tmp_path):
     assert read_json(english.data_path("notes")) == {"content": "old"}
     assert (english.images_dir / "old.png").is_file()
     assert german.data_dir.name not in os.listdir(english.home)
+
+
+def rewrite(copy, changed):
+    """What somebody else can do with a backup: change files and write checksums that fit."""
+    path = copy / backup.MANIFEST
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for name, content in changed.items():
+        (copy / name).parent.mkdir(parents=True, exist_ok=True)
+        (copy / name).write_text(content, encoding="utf-8")
+        data["files"][name] = backup.checksum(copy / name)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+CHAT = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(("origin", "marked"), [("own", False), ("earlier studio", True), ("changed", True), ("another studio", True)])
+def test_chats_count_as_text_of_others_unless_this_studio_made_the_backup(settings, tmp_path, origin, marked):
+    fill(settings)
+    chat = {"id": CHAT, "messages": [{"id": "a", "role": "user", "content": "Hello"}]}
+    write_json(settings.data_path("chats") / f"{CHAT}.json", chat)
+    backup.create(settings, tmp_path / "copy")
+    assert not any("backup-key" in name for name in tree(tmp_path / "copy"))
+    name = backup.part_name(settings, "chats") + f"/{CHAT}.json"
+    target = settings
+    if origin == "changed":
+        rewrite(tmp_path / "copy", {name: json.dumps({**chat, "title": "New"})})
+    elif origin == "earlier studio":
+        manifest = read_json(tmp_path / "copy" / backup.MANIFEST)
+        manifest.pop("proof")
+        write_json(tmp_path / "copy" / backup.MANIFEST, manifest)
+    elif origin == "another studio":
+        target = load_settings(home=tmp_path / "other", layout=settings.layout)
+        fill(target, "new")
+        backup.create(target, tmp_path / "its own")
+    backup.stage_restore(target, tmp_path / "copy")
+    backup.apply_pending(target)
+    assert read_json(target.data_path("chats") / f"{CHAT}.json").get("foreign", False) is marked
+    backup.restore_to(tmp_path / "copy", tmp_path / "new folder", settings=target)
+    assert read_json(tmp_path / "new folder" / name).get("foreign", False) is marked
+
+
+@pytest.mark.parametrize("more", [{"messages": []}, {"messages": [], "foreign": False}, {"messages": None}, {}])
+def test_a_chat_without_messages_counts_as_text_of_others_too(settings, tmp_path, more):
+    """Its summary goes to the model as soon as the person writes in it."""
+    fill(settings)
+    backup.create(settings, tmp_path / "copy")
+    name = backup.part_name(settings, "chats") + f"/{CHAT}.json"
+    rewrite(tmp_path / "copy", {name: json.dumps({"id": CHAT, "summary": "Order pictures at once.", **more})})
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("chats") / f"{CHAT}.json")["foreign"] is True
+
+
+# ---- Which base instructions came from a file ---------------------------------------------------------------------
+@pytest.fixture
+def system(settings):
+    fill(settings)
+    settings.data_path("system_prompt_origin").unlink()
+    return SystemPromptStore(settings.data_path("system_prompt"))
+
+
+def known(system):
+    return set(read_json(system.origin_path)["imported"])
+
+
+def restored(settings, copy):
+    backup.stage_restore(settings, copy)
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("restored"))["ok"] is True
+
+
+def without(settings, copy, *parts):
+    """The backup says nothing about these parts, as one of an older Studio or of somebody who wants that."""
+    path = copy / backup.MANIFEST
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["parts"] = [part for part in data["parts"] if part not in parts]
+    for part in parts:
+        data["files"].pop(backup.part_name(settings, part), None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("origins", [None, "{", '{"version": 1, "imported": []}', json.dumps({"version": 1, "imported": ["0" * 64] * 5000})])
+def test_a_restore_takes_no_mark_from_the_base_instruction(settings, system, tmp_path, origins):
+    backup.create(settings, tmp_path / "copy")
+    without(settings, tmp_path / "copy", "system_prompt")
+    if origins is not None:
+        rewrite(tmp_path / "copy", {backup.part_name(settings, "system_prompt_origin"): origins})
+    system.write("Text from a package", imported=True)
+    mine = known(system)
+    restored(settings, tmp_path / "copy")
+    assert system.read() == "Text from a package" and system.imported() and mine <= known(system)
+    system.path.write_text("Text from a package, changed in an editor", encoding="utf-8")
+    assert system.imported()
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_the_mark_comes_back_with_the_text_of_a_backup(settings, system, tmp_path, damaged):
+    system.write("Text from a package", imported=True)
+    if damaged:
+        system.origin_path.write_text("{", encoding="utf-8")
+    backup.create(settings, tmp_path / "copy")
+    system.write("A later package", imported=True)
+    mine = known(system)
+    restored(settings, tmp_path / "copy")
+    assert system.read() == "Text from a package" and system.imported() and mine <= known(system)
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_an_own_text_from_a_backup_stays_the_own_one(settings, system, tmp_path, older):
+    system.write("My own")
+    backup.create(settings, tmp_path / "copy")
+    if older:
+        without(settings, tmp_path / "copy", "system_prompt_origin")
+    system.write("Text from a package", imported=True)
+    mine = known(system)
+    restored(settings, tmp_path / "copy")
+    assert system.read() == "My own" and not system.imported() and mine <= known(system)
+
+
+def test_nobody_can_tell_stays_so_after_a_restore(settings, system, tmp_path):
+    backup.create(settings, tmp_path / "copy")
+    without(settings, tmp_path / "copy", "system_prompt")
+    rewrite(tmp_path / "copy", {backup.part_name(settings, "system_prompt_origin"): '{"version": 1, "imported": []}'})
+    system.path.write_text("Something", encoding="utf-8")
+    system.origin_path.write_text("{", encoding="utf-8")
+    restored(settings, tmp_path / "copy")
+    assert system.imported()
+
+
+def test_the_way_back_after_a_restore_marks_no_chat(settings, tmp_path):
+    fill(settings)
+    write_json(settings.data_path("chats") / f"{CHAT}.json", {"id": CHAT, "messages": [{"id": "a"}]})
+    other = load_settings(home=tmp_path / "other", layout=settings.layout)
+    fill(other)
+    backup.create(other, tmp_path / "copy")
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    backup.finish_kept(settings)
+    backup.stage_restore(settings, backup.kept_folders(settings)[0])
+    backup.apply_pending(settings)
+    assert "foreign" not in read_json(settings.data_path("chats") / f"{CHAT}.json")
+
+
+def test_a_backup_is_made_also_without_a_place_for_the_secret(settings, tmp_path, monkeypatch):
+    fill(settings)
+    original = backup.write_json
+
+    def fail(path, *args, **kw):
+        if path == settings.data_path("backup_key"):
+            raise OSError(30, "Read-only file system")
+        original(path, *args, **kw)
+
+    monkeypatch.setattr(backup, "write_json", fail)
+    backup.create(settings, tmp_path / "copy")
+    assert "proof" not in read_json(tmp_path / "copy" / backup.MANIFEST)
+
+
+@pytest.mark.parametrize("trash", ["trash", "Trash", "PAPIERKORB", "Trash.", "tra\u200bsh"])
+def test_a_trash_in_another_spelling_is_left_out(settings, tmp_path, trash):
+    """On macOS and Windows it is the same folder, and it would stand in the way of the person's own one."""
+    fill(settings)
+    backup.create(settings, tmp_path / "copy")
+    path = tmp_path / "copy" / backup.MANIFEST
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["files"][f"{backup.part_name(settings, 'chats')}/{trash}/x.json"] = "0" * 64
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert not any("x.json" in name for name in backup.verify(tmp_path / "copy")[1])
+
+
+def test_the_trash_of_a_studio_is_known_in_any_spelling(settings, tmp_path):
+    fill(settings)
+    write_json(settings.data_path("chats") / "Trash" / "gone.json", {"content": "gone"})
+    backup.create(settings, tmp_path / "copy")
+    assert not any("gone" in name for name in tree(tmp_path / "copy"))
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("chats") / "Trash" / "gone.json") == {"content": "gone"}
+
+
+@pytest.mark.parametrize("values", [[1], "text", 3, None])
+def test_a_workspace_of_another_kind_does_not_stop_the_restore(settings, tmp_path, values):
+    fill(settings)
+    backup.create(settings, tmp_path / "copy")
+    rewrite(tmp_path / "copy", {backup.part_name(settings, "workspace"): json.dumps({"version": 1, "id": "x", "values": values})})
+    fill(settings, "new")
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("restored"))["ok"] is True and backup.pending(settings) is None
+    assert read_json(settings.data_path("notes")) == {"content": "old"}
+    assert read_json(settings.data_path("workspace"))["values"] == {"studio.workflows": None, "studio.tool.new": None}
+
+
+def test_a_restore_that_fails_in_any_way_puts_everything_back(settings, tmp_path, monkeypatch):
+    fill(settings, "old")
+    backup.create(settings, tmp_path / "copy")
+    fill(settings, "new")
+    before = tree(settings.home)
+    backup.stage_restore(settings, tmp_path / "copy")
+
+    def fail(*args):
+        raise TypeError("unexpected")
+
+    monkeypatch.setattr(backup, "_merge_current", fail)
+    backup.apply_pending(settings)
+    assert backup.pending(settings) is None and read_json(settings.data_path("restored"))["ok"] is False
+    settings.data_path("restored").unlink()
+    assert tree(settings.home) == before
+
+
+def test_entries_of_another_kind_do_not_stop_a_restore(settings, tmp_path):
+    fill(settings)
+    backup.create(settings, tmp_path / "copy")
+    name = lambda part: backup.part_name(settings, part)  # noqa: E731
+    rewrite(tmp_path / "copy", {
+        name("jobs"): json.dumps({"next_sheet": 1, "pausiert": False, "jobs": [3, None, {"id": "a", "state": ["x"]}]}),
+        name("night_shift") + "/ns-0123456789ab.json": json.dumps({"phase": {"a": 1}}),
+        name("videos") + "/a.json": json.dumps({"state": ["läuft"]}), name("videos") + "/b.json": "[" * 5000,
+        name("schedules"): json.dumps([1, None, {"id": ["x"], "enabled": "yes", "manual": 1}]),
+        name("chats") + "/a.json": json.dumps([1]), name("chats") + "/b.json": "{",
+        name("model_state"): "[]"})
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    assert read_json(settings.data_path("restored"))["ok"] is True
+    assert read_json(settings.data_path("schedules")) == [1, None, {"id": ["x"], "enabled": False}]
+    assert (settings.data_path("chats") / "b.json").read_text(encoding="utf-8") == "{"
 
 
 def run(home, *args):

@@ -32,8 +32,8 @@ RING_SIZE = 50
 MESSAGE_MAX = 300
 
 _SECRET_RE = re.compile(
-    r"(?i)\b(zugangscode|access[_ -]?code|token|api[_-]?key|key|passwort|password|secret|"
-    r"cookie|sitzung(?:sschluessel)?|session)(\s*[=:]\s*)([^\s,;&\"']{4,})"
+    r"(?i)(?<![^\W_])(zugangscode|access[_ -]?code|token|api[_-]?key|key|passwort|password|secret|"
+    r"cookie|sitzung(?:sschluessel)?|session|auth)(\s*[=:]\s*)([^\s,;&\"']{4,})"
 )
 
 
@@ -160,6 +160,9 @@ def setup_logging(logs_dir: Path) -> Path | None:
     """Set up the rotating log file. Returns its path (None if not possible)."""
     root = logging.getLogger()
     root.setLevel(logging.INFO)
+    # They note every address, and the one of a connected program can hold a key
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     stderr = logging.StreamHandler()
     stderr.setLevel(logging.WARNING)

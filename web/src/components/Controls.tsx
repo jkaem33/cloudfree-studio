@@ -38,8 +38,19 @@ import { focusChatMessage } from '../lib/chatSearch'
 import { shortPrompt, type GalleryFilter } from '../lib/format'
 import { promptSnippet, rank, sheetQuery } from '../lib/palette'
 import { setTheme } from '../lib/theme'
+import { SHORTCUTS, isTypingTarget, ownShortcuts, pressed, shortcut, type ShortcutId, type ShortcutScope } from '../lib/shortcuts'
+import { Keys, useOwnShortcuts } from './ShortcutKeys'
+import { ShortcutEditor } from './ShortcutEditor'
 import type { Mode } from './Sidebar'
 import { openModelsPage } from '../state/models'
+import { moreCommands } from './moreCommands'
+import { startCommands } from './startCommands'
+import { videoCommands } from './videoCommands'
+import { workspaceCommands } from './workspaceCommands'
+import { openMore } from '../state/more'
+import { agentCommands } from './agentCommands'
+import { chatCommands } from './chatCommands'
+import { shareCommands } from './shareCommands'
 import { IconButton, Kbd, PHONE_QUERY, Spinner, cx, isMac, modKey, openBetrieb, openEngineSettings, useMediaQuery, useToast, useToastHost } from './ui'
 import { t, useLang, useT } from '../i18n'
 
@@ -55,12 +66,7 @@ function promptHistory(): string[] {
   }
 }
 
-/** Keys typed into a field belong to the field, not to Studio's shortcuts. */
-export function isTypingTarget(t: EventTarget | null): boolean {
-  const el = t as HTMLElement | null
-  if (!el || !el.closest) return false
-  return !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="slider"]')
-}
+export { isTypingTarget }
 
 /** A modal of Studio's own (confirm, Operations, Personas …) is open: global shortcuts wait. */
 export function modalOpen(except?: Element | null): boolean {
@@ -71,7 +77,7 @@ export function modalOpen(except?: Element | null): boolean {
 
 type Group = 'blatt' | 'aktionen' | 'chats' | 'bilder' | 'prompts'
 
-interface Cmd {
+export interface Cmd {
   id: string
   group: Group
   icon: ReactNode
@@ -107,12 +113,10 @@ export interface PaletteProps {
 
 const ICON = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
 
-function keys(...k: string[]) {
+function hintFor(id: ShortcutId) {
   return (
     <span className="palette__keys" aria-hidden>
-      {k.map((x) => (
-        <Kbd key={x}>{x}</Kbd>
-      ))}
+      <Keys id={id} />
     </span>
   )
 }
@@ -154,7 +158,6 @@ export function CommandPalette(props: PaletteProps) {
   const tr = useT()
   const lang = useLang()
   const phone = useMediaQuery(PHONE_QUERY)
-  const MOD = modKey()
   const toast = useToast()
   const ref = useRef<HTMLDialogElement>(null)
   useToastHost(ref)
@@ -238,7 +241,7 @@ export function CommandPalette(props: PaletteProps) {
         icon: <SquarePen {...ICON} />,
         label: t('shell.word.newChat'),
         text: t('shell.palette.kw.newChat'),
-        hint: keys(MOD, '⇧', 'O'),
+        hint: hintFor('app.newChat'),
         primary: true,
         run: props.onNewChat,
       },
@@ -251,6 +254,8 @@ export function CommandPalette(props: PaletteProps) {
         primary: true,
         run: props.onNewImage,
       },
+      ...startCommands(status),
+      ...videoCommands(status, () => props.onMode('video')),
       {
         id: 'qwen-entladen',
         group: 'aktionen',
@@ -259,7 +264,6 @@ export function CommandPalette(props: PaletteProps) {
         sub: unloadReason ? undefined : t('shell.palette.unloadSub'),
         text: t('shell.palette.kw.unload'),
         disabled: unloadReason,
-        primary: llm?.state === 'ready',
         run: async () => {
           try {
             await unloadLlm()
@@ -276,8 +280,7 @@ export function CommandPalette(props: PaletteProps) {
             icon: <ArrowRightLeft {...ICON} />,
             label: t('shell.palette.toImage'),
             text: t('shell.palette.kw.toImage'),
-            hint: keys(MOD, '2'),
-            primary: true,
+            hint: hintFor('app.image'),
             run: () => props.onMode('bild'),
           }
         : {
@@ -286,8 +289,7 @@ export function CommandPalette(props: PaletteProps) {
             icon: <ArrowRightLeft {...ICON} />,
             label: t('shell.palette.toChat'),
             text: t('shell.palette.kw.toChat'),
-            hint: keys(MOD, '1'),
-            primary: true,
+            hint: hintFor('app.chat'),
             run: () => props.onMode('chat'),
           },
       { id: 'v-alle', group: 'aktionen', icon: <Images {...ICON} />, label: t('shell.palette.showAll'), text: t('shell.palette.kw.all'), run: goBild('alle') },
@@ -299,8 +301,7 @@ export function CommandPalette(props: PaletteProps) {
         icon: <Keyboard {...ICON} />,
         label: t('shell.palette.shortcuts'),
         text: t('shell.palette.kw.shortcuts'),
-        hint: keys('?'),
-        primary: true,
+        hint: hintFor('app.keys'),
         run: props.onShortcuts,
       },
       {
@@ -328,7 +329,7 @@ export function CommandPalette(props: PaletteProps) {
         icon: <SettingsIcon {...ICON} />,
         label: t('shell.word.settings'),
         text: t('shell.palette.kw.settings'),
-        hint: keys(MOD, ','),
+        hint: hintFor('app.settings'),
         run: props.onSettings,
       },
       {
@@ -349,6 +350,11 @@ export function CommandPalette(props: PaletteProps) {
         primary: true,
         run: () => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('studio:workspace'))),
       },
+      ...moreCommands(props, studio.settings?.usage_overview !== false),
+      ...agentCommands(),
+      ...workspaceCommands(status),
+      ...chatCommands({ chat: !!chats.activeId, phone }),
+      ...shareCommands(status),
       ...(['light', 'dark', 'system'] as const).map((theme): Cmd => ({
         id: `darstellung-${theme}`,
         group: 'aktionen',
@@ -708,17 +714,17 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
   const or = <span className="keys__or">{t('shell.keys.word.or')}</span>
   const word = (k: 'click' | 'rightClick' | 'doubleClick' | 'dragPinch') => <span className="keys__word">{t(`shell.keys.word.${k}`)}</span>
   const space = t('shell.keys.word.space')
+  // the changeable ones stand in lib/shortcuts.ts; the others mean the same everywhere and stay as they are
+  const shown = (id: ShortcutId) => shortcut(id) ? <Keys id={id} />
+    : <span className="keys__word">{t(ownShortcuts().keys[id] === '' ? 'appMore.keys.none' : 'appMore.keys.off')}</span>
+  const own = (scope: ShortcutScope, without: readonly ShortcutId[] = []): Row[] =>
+    SHORTCUTS.filter((s) => s.scope === scope && !without.includes(s.id)).map((s) => ({ keys: shown(s.id), text: t(s.text) }))
   return [
     {
       title: t('shell.keys.sec.everywhere'),
       col: 1,
       rows: [
-        { keys: <><K>{MOD}</K><K>K</K></>, text: t('shell.keys.row.palette') },
-        { keys: <><K>{MOD}</K><K>⇧</K><K>O</K></>, text: t('shell.keys.row.newChat') },
-        { keys: <><K>{MOD}</K><K>1</K></>, text: t('shell.keys.row.chatFocus') },
-        { keys: <><K>{MOD}</K><K>2</K></>, text: t('shell.keys.row.imageFocus') },
-        { keys: <><K>{MOD}</K><K>,</K></>, text: t('shell.keys.row.settings') },
-        { keys: <K>?</K>, text: t('shell.keys.row.thisOverview') },
+        ...own('everywhere'),
       ],
     },
     {
@@ -727,6 +733,7 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
       rows: [
         { keys: <K>↵</K>, text: t('shell.keys.row.send') },
         { keys: <><K>⇧</K><K>↵</K></>, text: t('shell.keys.row.newLine') },
+        ...own('chat'),
       ],
     },
     {
@@ -738,7 +745,7 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
         { keys: <><K>{MOD}</K>{word('click')}{or}<K>⇧</K><K>{space}</K></>, text: t('shell.keys.row.selectToggle') },
         { keys: <><K>↵</K>{or}<K>{space}</K></>, text: t('shell.keys.row.selectMore') },
         { keys: <><K>⇧</K>{word('click')}</>, text: t('shell.keys.row.selectRange') },
-        { keys: <><K>{MOD}</K><K>A</K></>, text: t('shell.keys.row.selectAll') },
+        ...own('image'),
         { keys: <>{word('rightClick')}{or}<K>⇧</K><K>F10</K></>, text: t('shell.keys.row.imageMenu') },
         { keys: <K>⌫</K>, text: t('shell.keys.row.selectionTrash') },
         { keys: <><K>{MOD}</K><K>Z</K></>, text: t('shell.keys.row.undoTrash') },
@@ -750,10 +757,9 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
       col: 2,
       rows: [
         { keys: <><K>←</K><K>→</K></>, text: t('shell.keys.row.prevNext') },
-        { keys: <K>P</K>, text: t('shell.keys.row.usePrompt') },
-        { keys: <K>F</K>, text: t('shell.keys.row.favorite') },
-        { keys: <><K>Z</K>{or}{word('doubleClick')}</>, text: t('shell.keys.row.actualSize') },
-        { keys: <><K>+</K><K>−</K><K>0</K></>, text: t('shell.keys.row.zoom') },
+        ...own('viewer', ['viewer.actualSize', 'viewer.zoomIn', 'viewer.zoomOut', 'viewer.fit']),
+        { keys: <>{shown('viewer.actualSize')}{or}{word('doubleClick')}</>, text: t('shell.keys.row.actualSize') },
+        { keys: <>{shown('viewer.zoomIn')}{shown('viewer.zoomOut')}{shown('viewer.fit')}</>, text: t('shell.keys.row.zoom') },
         { keys: word('dragPinch'), text: t('shell.keys.row.pan') },
         { keys: <K>⌫</K>, text: t('shell.keys.row.trash') },
         { keys: <K>esc</K>, text: t('shell.keys.row.fitThenClose') },
@@ -772,7 +778,7 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
       title: t('look.keys.title'),
       col: 2,
       rows: [
-        { keys: <K>F1</K>, text: t('look.keys.guide') },
+        ...own('workspace'),
         { keys: <><K>{isMac ? '⌥' : 'Alt'}</K><K>1</K>–<K>7</K></>, text: t('look.keys.tabs') },
         { keys: <><K>{MOD}</K><K>Z</K></>, text: t('look.keys.undo') },
         { keys: <><K>{MOD}</K><K>⇧</K><K>Z</K></>, text: t('look.keys.redo') },
@@ -783,9 +789,12 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
   ]
 }
 
-export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+export function ShortcutsDialog({ onClose, edit = false }: { onClose: () => void; /** Opens where the keys can be changed. */ edit?: boolean }) {
   const tr = useT()
+  useOwnShortcuts()
   const SECTIONS = sections()
+  const [editing, setEditing] = useState(edit)
+  const recording = useRef(false)
   const ref = useRef<HTMLDialogElement>(null)
   useToastHost(ref)
   const titleId = useId()
@@ -811,11 +820,13 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()
-        close()
+        // Esc ends the recording of new keys first
+        if (!recording.current) close()
       }}
       onKeyDown={(e) => {
-        if (e.key === '?' && !e.metaKey && !e.ctrlKey) {
+        if (!editing && pressed(e, 'app.keys')) {
           e.preventDefault()
+          e.stopPropagation()
           close()
         }
       }}
@@ -825,14 +836,14 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     >
       <header className="keys-dialog__head">
         <h2 id={titleId} className="confirm__title">
-          {tr('shell.keys.title')}
+          {tr(editing ? 'appMore.keys.editTitle' : 'shell.keys.title')}
         </h2>
         <IconButton label={tr('shell.palette.close')} onClick={close} size="sm">
           <X width={16} height={16} aria-hidden />
         </IconButton>
       </header>
       <div className="keys-dialog__body" tabIndex={0} aria-label={tr('shell.keys.title')}>
-        {([1, 2] as const).map((col) => (
+        {editing ? <ShortcutEditor onRecording={(on) => { recording.current = on }} /> : ([1, 2] as const).map((col) => (
           <div key={col} className="keys-col">
         {SECTIONS.map((s, i) => ({ s, i })).filter(({ s }) => s.col === col).map(({ s, i }) => (
           // the index, not the title, in the id: "Edit …" has a space and would split the IDREF
@@ -853,9 +864,13 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </div>
-      <p className="keys-dialog__foot">
-        {tr('shell.keys.foot', { mod: modKey() })}
-      </p>
+      <div className="keys-dialog__foot keys-dialog__foot--edit">
+        <span>{tr('shell.keys.foot', { mod: modKey() })}</span>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => { close(); openMore('tour') }}>{tr('appMore.tour.start')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(!editing)}>
+          {tr(editing ? 'appMore.keys.done' : 'appMore.keys.edit')}
+        </button>
+      </div>
     </dialog>
   )
 }

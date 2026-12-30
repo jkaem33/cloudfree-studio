@@ -20,6 +20,12 @@ steps, sampler, shift) stay fixed and are deliberately not adjustable here (SPEC
 - `wissen_indizieren`: while idle, index the shared folders; False = paused.
 - `bilder_im_chat`: Qwen may order drafts in the chat itself (tool "bild_erzeugen");
   False = Qwen does not get the tool.
+- `suggest_notes`: the model may suggest a note about the person (note_tool.py); only a click saves it.
+- `auto_condense`: condense the older part of a chat before it is full (condense.py).
+- `chat_follow_ups`, `chat_recap`, `chat_check`: short extra runs beside the chat (chat_hints.py):
+  next questions, "where we stood" after a break, and a look for something overlooked.
+- `answer_manner`: manner of answering for new chats (answer_manners.py); None = standard.
+- `usage_overview`: the overview of the own use may be counted and shown (usage.py).
 """
 
 from __future__ import annotations
@@ -50,9 +56,17 @@ DEFAULTS: dict[str, Any] = {
     "wissen_indizieren": True,
     # Big ideas: images right in the chat
     "bilder_im_chat": True,
+    "suggest_notes": True,
+    "auto_condense": True,
+    # Beside the chat (chat_hints.py); the look after every answer costs time, so it is off
+    "chat_follow_ups": True,
+    "chat_recap": True,
+    "chat_check": False,
+    "answer_manner": None,
+    "usage_overview": True,
 }
 # Switches (true/false) instead of a choice
-BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren", "bilder_im_chat")
+BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren", "bilder_im_chat", "suggest_notes", "auto_condense", "chat_follow_ups", "chat_recap", "chat_check", "usage_overview")
 
 i18n.register({
     "settings.unknown_format": {"en": "Unknown format.", "de": "Unbekanntes Format."},
@@ -63,6 +77,7 @@ i18n.register({
     "settings.needs_bool": {"en": "“{key}” needs true or false.", "de": "„{key}“ braucht true oder false."},
     "settings.needs_int": {"en": "“{key}” must be a whole number.", "de": "„{key}“ muss eine ganze Zahl sein."},
     "settings.allowed": {"en": "“{key}”: allowed are {choices}.", "de": "„{key}“: erlaubt sind {choices}."},
+    "settings.unknown_manner": {"en": "Unknown manner of answering.", "de": "Unbekannte Antwortart."},
     "settings.unknown_key": {"en": "Unknown setting “{key}”.", "de": "Unbekannte Einstellung „{key}“."},
 })
 
@@ -109,6 +124,10 @@ class Einstellungen:
             return value
         if value is None and key != "standardformat":
             return None
+        if key == "answer_manner":  # an unknown id counts as standard, see answer_manners.for_new_chat
+            if not isinstance(value, str) or not 0 < len(value) <= 40:
+                raise EinstellungenError(msg("settings.unknown_manner"))
+            return value
         if isinstance(value, bool) or not isinstance(value, int):
             raise EinstellungenError(msg("settings.needs_int", key=key))
         allowed = {
@@ -121,17 +140,21 @@ class Einstellungen:
             raise EinstellungenError(msg("settings.allowed", key=key, choices=", ".join(str(v) for v in allowed)))
         return value
 
-    def update(self, changes: dict[str, Any]) -> dict[str, Any]:
-        """Check and store changed values. Returns {key: new value} of the changes."""
+    def check(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """The values as they would be stored. Raises EinstellungenError and stores nothing."""
         checked: dict[str, Any] = {}
         for key, value in changes.items():
             if key not in DEFAULTS:
                 raise EinstellungenError(msg("settings.unknown_key", key=key))
             checked[key] = self._check(key, value)
-        changed = {k: v for k, v in checked.items() if self.values.get(k) != v}
+        return checked
+
+    def update(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """Check and store changed values. Returns {key: new value} of the changes."""
+        changed = {k: v for k, v in self.check(changes).items() if self.values.get(k) != v}
         if changed:
+            write_json(self.path, {**self.values, **changed}, mode=0o600)
             self.values.update(changed)
-            write_json(self.path, self.values, mode=0o600)
         return changed
 
     def get(self, key: str) -> Any:

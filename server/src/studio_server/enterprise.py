@@ -420,6 +420,9 @@ def blocked(method, path):
         and method == "POST"
     ):
         return True
+    # The folders of the agent lie outside the encrypted volume, and no code of a model runs here (html_run.py)
+    if managed() and (path == "/api/agent" or path.startswith(("/api/agent/", "/api/preview/"))):
+        return True
     for prefix, name in [
         ("/api/workspace/schedules", "schedules"),
         ("/api/workspace/step", "workflows"),
@@ -436,15 +439,19 @@ def blocked(method, path):
     # A backup is a readable copy outside the encrypted volume. The page itself may load and explain that.
     if managed() and path.startswith("/api/backup/") and path not in ("/api/backup/cancel", "/api/backup/seen"):
         return True
-    # Saved content of the interface stays on the encrypted volume in every profile.
+    # Saved content of the interface stays on the encrypted volume in every profile. "high" knows no transfer of all chats
+    # at once, and none of skills.
     if (managed() and policy().get("profile") == "high" and path != "/api/workspace/state"
-            and path.startswith(("/api/workspace/", "/api/export"))):
+            and (path.startswith(("/api/workspace/", "/api/videos", "/api/export", "/api/chat-import", "/api/pack"))
+                 or path.startswith("/api/skills/") and path.endswith(("/export", "/import")))):
         return True
     if path.startswith("/api/models/") and path.endswith(("/download", "/resume")) and path.split("/")[-2] in downloads():
         return False
     return (
         path == "/v1"
-        or path.startswith(("/v1/", "/api/local-api", "/api/models/hub/"))
+        or path.startswith(("/v1/", "/api/local-api", "/api/models/hub/", "/api/connections"))
+        # Programs of the person with their own network access (connections.py)
+        or path.startswith("/api/chats/") and path.split("/")[4:5] in (["connections"], ["calls"])
         or path.startswith("/api/update")
         and method != "GET"
         or path.startswith("/api/models/")

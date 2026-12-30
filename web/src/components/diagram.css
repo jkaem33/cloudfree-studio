@@ -61,6 +61,10 @@
   height: 3px;
   border-radius: 2px;
 }
+.chart__mark {
+  flex: none;
+  forced-color-adjust: none;
+}
 .chart__plot {
   position: relative;
   border-radius: var(--r-xs);

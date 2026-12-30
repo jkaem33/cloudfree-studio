@@ -35,6 +35,15 @@ def _no_stop_code(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_umask():
+    """Offline and Enterprise make every new file private. That belongs to the process, and here it goes on."""
+    before = os.umask(0o022)
+    os.umask(before)
+    yield
+    os.umask(before)
+
+
+@pytest.fixture(autouse=True)
 def _supervisor_dir(monkeypatch, tmp_path_factory):
     """The list of engine files lies outside STUDIO_HOME: never write to the one of the person."""
     from studio_server import engine_files, platform_support
@@ -453,10 +462,49 @@ def _stored_language(monkeypatch):
     """Texts outside a request follow the stored setting: TEST_LANG (German) for the legacy tests."""
     from studio_server import preferences, i18n
 
-    monkeypatch.setattr(preferences, "DEFAULTS", {**preferences.DEFAULTS, "language": TEST_LANG})
+    # Without the next questions: they are one more run of the model after every answer (test_chat_hints.py)
+    monkeypatch.setattr(preferences, "DEFAULTS", {**preferences.DEFAULTS, "language": TEST_LANG, "chat_follow_ups": False})
     i18n.set_fallback(lambda: TEST_LANG)
     yield
     i18n.set_fallback(None)
+
+
+@pytest.fixture
+def ignores_case(tmp_path, monkeypatch):
+    """A disk that finds "readme.md" under "README.md", as on macOS and Windows. On Linux only as far as os.* goes."""
+    probe = tmp_path / "case-probe"
+    probe.touch()
+    found = probe.with_name("CASE-PROBE").exists()
+    probe.unlink()
+    if found:
+        return
+
+    def on_disk(path, dir_fd=None):
+        if not isinstance(path, (str, os.PathLike)):
+            return path
+        above, name = os.path.split(os.fspath(path))
+        try:
+            names = os.listdir(above or "." if dir_fd is None else dir_fd)
+        except OSError:
+            return path
+        same = [n for n in names if n.casefold() == name.casefold()]
+        return os.path.join(above, same[0]) if same and name not in names else path
+
+    def one(real):
+        return lambda path, *args, **kwargs: real(on_disk(path, kwargs.get("dir_fd")), *args, **kwargs)
+
+    def two(real):
+        def moved(source, target, *, src_dir_fd=None, dst_dir_fd=None):
+            source, there = on_disk(source, src_dir_fd), on_disk(target, dst_dir_fd)
+            new_name = os.path.basename(there) == os.path.basename(source)
+            return real(source, target if new_name else there, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+        return moved
+
+    # `in os.supports_dir_fd` is asked when agent_files is loaded, so before this
+    for name in ("open", "stat", "lstat", "unlink"):
+        monkeypatch.setattr(os, name, one(getattr(os, name)))
+    for name in ("rename", "replace"):
+        monkeypatch.setattr(os, name, two(getattr(os, name)))
 
 
 def read_sse(response) -> list[tuple[str, Any]]:

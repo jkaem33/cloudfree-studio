@@ -10,8 +10,9 @@ How it works:
   own random API key in `LLAMA_API_KEY`, never on the command line) with
   `-m <gguf> --embedding --pooling last -c/-b/-ub 1024 -np 1 --host 127.0.0.1 --port <free>
   --offline --no-webui`, and `-ngl` only when set (`llm_llamacpp.gpu_layers_setting`). Ready
-  means `GET /health` = 200 and `GET /props` names our model file (a foreign server that
-  grabbed the port is never used).
+  means `GET /health` = 200, the listening socket belongs to the child (`listener.py`) and
+  `GET /props` names our model file (a foreign server that grabbed the port is never used,
+  and does not even get the key).
 - Texts are cut to at most `MAX_CHARS` characters, queries get
   `QUERY_PREFIX`. Each text is tokenized by the server (`POST /tokenize`, special tokens in
   the text are NOT parsed, so a document cannot inject `<|endoftext|>`), cut to
@@ -47,10 +48,10 @@ from typing import Any, Callable
 
 import httpx
 
-from . import i18n, platform_support
+from . import i18n, listener, platform_support
 from .helper import HelperError
 from .i18n import msg
-from .llm_llamacpp import HOST, SERVER_NAME, child_env, find_gguf, free_port, graphics_memory_error
+from .llm_llamacpp import HOST, SERVER_NAME, answers, child_env, find_gguf, free_port, graphics_memory_error
 
 log = logging.getLogger("studio.embedding.llamacpp")
 
@@ -103,6 +104,8 @@ MEMORY_BYTES = int(1.5 * 1024**3)
 # Inputs are cut to MAX_LENGTH (512) tokens, so a context and batch of 1024 always hold one
 # whole input (llama-server refuses inputs longer than -ub) and keep the buffers small.
 CONTEXT = 1024
+# For a caller that wants no text cut (`embed(…, whole=True)`): leaves room in CONTEXT for the special tokens
+WHOLE_TOKENS = 1000
 START_TIMEOUT_SECONDS = 120.0
 STOP_GRACE_SECONDS = 5.0
 REQUEST_TIMEOUT_SECONDS = 120.0
@@ -116,6 +119,14 @@ _BIND_ERROR = re.compile(r"bind|address already in use|couldn't start|could not 
 # kill_orphan() of a second embedder (model switch) never touches them.
 _OWN_PIDS: set[int] = set()
 _OWN_PIDS_LOCK = threading.Lock()
+
+
+class TextTooLong(HelperError):
+    """Text number `at` has more than WHOLE_TOKENS tokens."""
+
+    def __init__(self, at: int) -> None:
+        super().__init__(f"text {at} has more than {WHOLE_TOKENS} tokens")
+        self.at = at
 
 
 class _PortTaken(Exception):
@@ -299,13 +310,7 @@ class LlamaCppEmbedder:
         self._record_pid(self.proc.pid)
         self._reader = threading.Thread(target=self._read_output, args=(self.proc,), name="llama-embed-log", daemon=True)
         self._reader.start()
-        self._client = httpx.Client(
-            base_url=self.base_url,
-            headers={"Authorization": f"Bearer {self._api_key}"},
-            timeout=httpx.Timeout(connect=5.0, read=REQUEST_TIMEOUT_SECONDS, write=60.0, pool=5.0),
-            trust_env=False,  # never through a proxy: our own child on loopback
-        )
-        self._wait_ready(model)
+        self._wait_ready(model, port)
 
     def _read_output(self, proc: subprocess.Popen) -> None:
         stream = proc.stdout
@@ -321,8 +326,8 @@ class LlamaCppEmbedder:
         except OSError:
             pass
 
-    def _wait_ready(self, model: Path) -> None:
-        assert self.proc is not None and self._client is not None
+    def _wait_ready(self, model: Path, port: int) -> None:
+        assert self.proc is not None
         deadline = time.monotonic() + self.start_timeout
         delay = 0.05
         while True:
@@ -337,14 +342,18 @@ class LlamaCppEmbedder:
                     log.warning("llama-server (embedding) found too little free graphics memory: %s", full)
                     raise HelperError(msg("embedding.llama.no_graphics_memory"))
                 raise HelperError(msg("embedding.llama.start_failed", code=code, detail=detail[-600:]).strip())
-            try:
-                r = self._client.get("/health", timeout=2.0)
-                if r.status_code == 200:
-                    if self._is_ours(model):
-                        return
-                    raise _PortTaken("another server answers on this port")
-            except httpx.TransportError:
-                pass
+            if answers(port):
+                if listener.of_child(self.proc.pid, HOST, port) == listener.OTHER:
+                    raise _PortTaken("a program of another account listens on this port")
+                self._client = httpx.Client(
+                    base_url=self.base_url,
+                    headers={"Authorization": f"Bearer {self._api_key}"},
+                    timeout=httpx.Timeout(connect=5.0, read=REQUEST_TIMEOUT_SECONDS, write=60.0, pool=5.0),
+                    trust_env=False,  # never through a proxy: our own child on loopback
+                )
+                if self._is_ours(model):
+                    return
+                raise _PortTaken("another server answers on this port")
             if time.monotonic() > deadline:
                 detail = " ".join(self.tail(6))
                 log.warning("Embedding llama-server not ready after %.0f s; last output: %s", self.start_timeout, detail or "(none)")
@@ -416,9 +425,13 @@ class LlamaCppEmbedder:
                 log.warning("Embedding model: no single end token found (%r); texts go without one", eos)
         self._prefix, self._suffix = prefix, suffix
 
-    def _tokens_for(self, text: str) -> list[int]:
-        room = max(1, self.max_tokens - len(self._prefix) - len(self._suffix))
-        body = self._tokenize(text, False)[:room]
+    def _tokens_for(self, text: str, whole_at: int | None = None) -> list[int]:
+        """`whole_at`: the place of a text that must not be cut."""
+        body = self._tokenize(text, False)
+        if whole_at is None:
+            body = body[:max(1, self.max_tokens - len(self._prefix) - len(self._suffix))]
+        elif len(body) > WHOLE_TOKENS:
+            raise TextTooLong(whole_at)
         if not body and not (self._prefix or self._suffix):
             body = self._tokenize(".", False)[:1]
         return [*self._prefix, *body, *self._suffix]
@@ -448,10 +461,11 @@ class LlamaCppEmbedder:
             return HelperError(msg("embedding.timeout"))
         return HelperError(msg("embedding.llama.error", detail=str(exc)[:300]))
 
-    def embed(self, texts: list[str], query: bool = False):
+    def embed(self, texts: list[str], query: bool = False, whole: bool = False):
+        """`whole`: a text too long for the model is an error (TextTooLong) instead of being cut."""
         import numpy as np
 
-        items = [str(t)[:MAX_CHARS] for t in texts]
+        items = [str(t) if whole else str(t)[:MAX_CHARS] for t in texts]
         if not items:
             return np.zeros((0, 0), dtype=np.float32)
         if query:
@@ -459,7 +473,7 @@ class LlamaCppEmbedder:
         self.load()
         parts = []
         for start in range(0, len(items), BATCH):
-            batch = [self._tokens_for(t) for t in items[start : start + BATCH]]
+            batch = [self._tokens_for(t, i if whole else None) for i, t in enumerate(items[start : start + BATCH], start)]
             parts.append(self._embed_tokens(batch))
         vectors = np.concatenate(parts, axis=0)
         if vectors.shape[0] != len(texts) or not np.all(np.isfinite(vectors)):

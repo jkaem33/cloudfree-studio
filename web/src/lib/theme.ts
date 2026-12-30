@@ -17,6 +17,8 @@ export function applyTheme() {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
   if (glassOff()) document.documentElement.dataset.glass = 'off'
   else delete document.documentElement.dataset.glass
+  if (safeColors()) document.documentElement.dataset.colors = 'safe'
+  else delete document.documentElement.dataset.colors
   document.documentElement.style.removeProperty('background-color') // set by theme.js for the first moment only
   // the browser's own bar and controls
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', dark ? 'dark' : 'only light')
@@ -42,6 +44,18 @@ export function glassOff(): boolean {
 
 export function setGlassOff(off: boolean) {
   localStorage.setItem('studio.glass', off ? 'off' : 'on')
+  applyTheme()
+  window.dispatchEvent(new Event('studio:theme'))
+}
+
+/** "Colors that are easier to tell apart": status, difference and chart colours for color-blind people (tokens.css). */
+export function safeColors(): boolean {
+  return localStorage.getItem('studio.colors') === 'safe'
+}
+
+export function setSafeColors(on: boolean) {
+  if (on) localStorage.setItem('studio.colors', 'safe')
+  else localStorage.removeItem('studio.colors')
   applyTheme()
   window.dispatchEvent(new Event('studio:theme'))
 }

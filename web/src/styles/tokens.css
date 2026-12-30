@@ -326,3 +326,53 @@
     --accent-2-ink: #ffcdb3;
   }
 }
+
+/* "Colors that are easier to tell apart" (Settings > Appearance, lib/theme.ts): ready is blue, waiting ochre or
+   yellow, an error a dark red or orange, and running work purple. The four, and the six chart colours, stay apart
+   in all three kinds of color blindness; safeColors.test.ts measures that and the contrast. */
+:root[data-colors="safe"]:not([data-theme="dark"]) {
+  --ok: #2a7de9;
+  --ok-ink: #0b4fa8;
+  --ok-soft: #cbe1fd;
+  --err: #890d05;
+  --err-ink: #7d0c05;
+  --err-soft: #fbd7bf;
+  --err-line: #e0a58c;
+  --accent-2: #5a139a;
+  --accent-2-ink: #4e0089;
+  --accent-2-soft: #efe5fa;
+  --chart-1: #023594;
+  --chart-2: #d27a29;
+  --chart-3: #15a0a8;
+  --chart-4: #5a092a;
+  --chart-5: #735621;
+  --chart-6: #a456fa;
+  --code-token-inserted: #0b4fa8;
+  --code-token-deleted: #7d0c05;
+}
+:root[data-theme="dark"][data-colors="safe"] {
+  --ok: #7ad1fc;
+  --ok-ink: #a6e0ff;
+  --ok-soft: #12354d;
+  --wait: #ffd153;
+  --err: #fa5a41;
+  --err-ink: #ffb8a8;
+  --err-soft: #56231a;
+  --err-line: #a5513f;
+  --accent-2: #ab6ffa;
+  --accent-2-ink: #d8bcff;
+  --accent-2-soft: #37215a;
+  --on-accent-2: #1d0b33;
+  --chart-1: #1370e8;
+  --chart-2: #eb9442;
+  --chart-3: #8dfcfa;
+  --chart-4: #b14f6b;
+  --chart-5: #ffea50;
+  --chart-6: #b0a4f4;
+}
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"][data-colors="safe"] {
+    --accent-2: #d8bcff;
+    --accent-2-ink: #eadbff;
+  }
+}

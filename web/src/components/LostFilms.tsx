@@ -31,7 +31,7 @@ export function LostFilms({busy}:{busy:boolean}) {
     task().catch(e=>setError(errorText(e)))
   }
   if(!films.length && !error)return null
-  return <section ref={box} aria-label={t('creative.films.title')}>
+  return <section ref={box} className="lost" aria-label={t('creative.films.title')}>
     <h3>{t('creative.films.title')}</h3>
     <p>{t('creative.films.help')}</p>
     <ul className="lost-films">

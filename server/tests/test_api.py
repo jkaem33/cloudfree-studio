@@ -13,6 +13,7 @@ def test_status_shape(client):
     s = client.get("/api/status").json()
     assert s["llm"] == {
         "model": "Qwen3.6 35B-A3B",
+        "guest": None,
         "state": "unloaded",
         "idle_unload_minutes": 15,
         "unload_at": None,

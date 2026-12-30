@@ -57,7 +57,6 @@ export const common = {
     minutes: '{n} min',
     hoursMinutes: '{h} h {m} min',
     minutesSeconds: '{m} min {s} s',
-    gigabytes: '{n} GB',
     percent: '{n} %',
     steps: { one: '{count} step', other: '{count} steps' },
   },
@@ -88,7 +87,7 @@ export const common = {
     /** Section title and control label: always in both languages, so anyone finds it. */
     title: 'Language / Sprache',
     label: 'Language of the interface',
-    hint: 'Menus, buttons and messages. Your chats and prompts stay as you wrote them.',
+    hint: 'Menus, buttons and messages. Your chats and texts stay as you wrote them.',
     en: 'English',
     de: 'Deutsch',
     changed: 'Language set to English',

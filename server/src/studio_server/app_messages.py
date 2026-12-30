@@ -71,7 +71,7 @@ i18n.register({
     "app.export_pick": {"en": "Choose chats, images or both.", "de": "Wähl Chats, Bilder oder beides."},
     "app.persona_missing": {
         "en": "This persona does not exist (anymore).",
-        "de": "Diese Persona gibt es nicht (mehr).",
+        "de": "Diese Rolle gibt es nicht (mehr).",
     },
     "app.chat_not_found": {"en": "Chat not found.", "de": "Chat nicht gefunden."},
     "app.nothing_to_change": {"en": "Nothing to change.", "de": "Nichts zu ändern."},

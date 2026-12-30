@@ -155,6 +155,17 @@ def test_a_nested_draft_does_not_stop_the_start(settings, make_app):
     make_app(start_workers=False)
 
 
+def test_the_files_of_a_waiting_message_are_kept(settings):
+    settings.ensure_dirs()
+    settings.data_path("workspace").write_text(json.dumps({"version": 1, "id": "x", "values": {
+        "studio.text.queue.documents.chat.a": '[{"id": "d1"}, {"id": "d2"}]',
+        "studio.text.queue.images.chat.a": '[{"id": "cb-1"}]',
+        "studio.text.queue.images.chat.b": None,
+    }}), encoding="utf-8")
+    assert workspace_state.drafted_ids(settings, "documents") == {"d1", "d2"}
+    assert workspace_state.drafted_ids(settings, "images") == {"cb-1"}
+
+
 @pytest.mark.parametrize("raw", [b"[" * 100_000, b"\xff\xfe{}", b"{"])
 def test_a_file_that_is_no_json_reads_as_the_default(tmp_path, raw):
     path = tmp_path / "x.json"

@@ -4,6 +4,67 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [4.0.0] – 2026-12-30
+
+### Added
+- **Video, a mode of its own** beside Chat and Image (⌘3). Describe a short scene, or let one of your pictures come alive. The clip is made in the background while you go on working or close the page; longer clips are made in parts. You see the time left, can stop it, try again, continue a finished clip, change it and make it again, cut it or add sound. Favorites, a trash with undo, your own videos in the same list, and a note when a video is ready. Videos are part of the backup. A clip needs a video model; without one, the page offers the one that suits your computer.
+- **Film from pictures:** up to 60 pictures with slow camera movement, soft transitions and your song, without any model. Each picture stays from 1.5 seconds on.
+- **Start page:** a new chat shows what Studio can do beside chatting, and your last chats.
+- **Write the next message while an answer is running.** Several can wait; **Send now** puts one first. **Side questions** do not become part of the chat. A question with buttons appears when the model needs a decision.
+- **Long chats go on:** Studio shows what fills a chat and summarizes the older part by itself before it is full. You keep every message and can correct or undo the short version.
+- **Find your way in a chat:** search in the open chat (⌘F), a list of your questions, bookmarks, an archive, two chats side by side, three views, a dot and a notification for answers you have not seen. ↑ in the empty field brings back earlier questions. **Undo** after deleting a chat brings it back with what you had not sent.
+- **More from an answer:** next questions, "What am I missing?", another model for one answer, quote or ask about a marked passage, own answer styles, a sentence about where you left off.
+- **@ brings in a file or an earlier chat.** **Research thoroughly** searches your folders in several rounds and shows its sources. The chat model can suggest a note, and you decide. You see the whole note before you save it. Projects can have their own folders and notes.
+- **PowerPoint:** Studio reads and searches presentations and makes them from an answer, with real charts and speaker notes.
+- **Skills as files:** import and export `SKILL.md` and .zip, ten templates, a skill from a chat, how often each one is used. Skills from a file are saved switched off unless you tick the box, and Studio remembers what came from a file.
+- **Chats from ChatGPT, Claude, JSON and Markdown** can be brought in. You choose which ones. Bringing in a newer export of a chat never loses messages: if the new file lacks some, the earlier state is under "Deleted chats".
+- **An agent for a folder** reads the files you allow, makes a plan and proposes changes file by file. You choose whether it may only read, propose or write. You accept exactly the version you saw. It keeps a copy before each change and you can go back. On macOS and Linux, a changed file and one that comes back keep their rights, tags and creation date.
+- **Code area:** the model changes only the places it has to, in files of up to 300,000 characters. An HTML page can run in a sealed frame without internet and without access to Studio; endless loops are stopped.
+- **Schedules:** chosen weekdays, once, or for each new file in a folder; run now, a notification, the result as a file. A schedule that is due waits at most about 15 minutes behind a long row of pictures or clips. Describe a workflow, and the chat model drafts the steps.
+- **Local API:** tools for programs that use it, the form Claude Code speaks, and `./studio "question"` in the terminal. Off by default, as before.
+- **Connections (MCP):** programs whose tools the chat model may ask for. Off by default; you see every call before it runs, with everything that goes to the program. Before you confirm a new or changed tool, you see every text of it that the model gets. "Without asking" ends when the program changes the tool, and pauses while text of others is in the chat: a skill, a package, a quote, another program. Read [SECURITY.md](SECURITY.md) first: a connected program has your rights and may use the network.
+- **Talk with the chat model:** Studio listens, answers aloud and listens again. A dictation can be 10 minutes long.
+- **Help:** a short tour, "Check Studio", an overview of what you made, own keyboard shortcuts, colors that are easier to tell apart, and packages (`.cfspack`) to pass on personas, skills and settings.
+
+### Changed
+- **Fewer buttons, plain words.** The chat shows what you need often and puts the rest into short menus. The bar for images has words instead of icons, and every picture has a ⋯ menu. Storyboards and the night shift explain themselves. Settings have a search and six groups. Models are sorted by what you want to do.
+- **Workspace:** it starts with an overview of all tools and shows one tool at a time. Rare settings are folded and say what you changed. Every tool is also in the command palette.
+- **Welcome screen:** it says when you can write your first message. A small chat model answers while the large one is still loading.
+- **Studio's own folder is off limits** for knowledge folders, folders of schedules and the agent. A folder you had shared inside it is left out from the next start; move it to another place and add it again.
+- **Editing a marked area of a picture** leaves everything outside it untouched, and the new part takes on the brightness and color of its surroundings, so the edge hardly shows.
+- **The buttons for rewriting** ("Shorter", "Simpler", "More formal", "Correct mistakes") tell the chat model exactly what may change and to add no facts. The greeting and the closing of a letter stay. If numbers turn up in a suggestion that are not in your text, Studio names them.
+- **Your own answer styles** have more weight, and the status names the model that is really answering.
+- Word, Excel and PowerPoint files from Studio use Arial, so that they look right without Microsoft Office too.
+- The image editor takes pictures of up to 200 megapixels.
+- If you start Studio with `sudo` or in another account than your browser, start it in your own account from now on (see Security).
+
+### Fixed
+- Notices no longer cover the message field, and menus are no longer see-through or cut off.
+- The card "Remember as a note?" appeared below the visible part of the chat.
+- The song tool is offered only if its model is installed, and a saved layout of the workspace opens with its tool again.
+- A summary that gets ready no longer takes you out of the chat you opened meanwhile.
+- An idea you gave to **Improve description** in the chat comes back if the helper fails.
+- With 200 % zoom, the message field and **Stop** stay visible, and the start page fits small phones.
+- **Clips made with Wan 2.2 on a Mac** no longer have frayed edges, and clips that begin with a picture or go on from another clip keep their brightness, colors and contrast. The page says what a first picture can do on a Mac, and "Freedom" appears only where it has an effect.
+- **Films from the timeline** are saved as MP4 only with AAC sound, which QuickTime and televisions can play, otherwise as WebM. In Chrome they no longer get too much contrast.
+- **Dictation** no longer writes "Vielen Dank." or "Thank you." when it only heard noise, and keeps these words when you say them. Sentences such as "Vielen Dank fürs Zuschauen und bis morgen" no longer disappear.
+- **Reading aloud** leaves out source marks such as [W1] and formatting everywhere. It reads dates, years and list numbers at the start of a line ("14. März 2027"), and rows of numbers such as [1, 2, 3].
+- **Night shift:** the rating now also starts on a Mac with 32 GB. If too little memory is free for ten minutes, the night shift ends without the rating, says why and keeps your pictures. The note about waiting for memory goes away when the wait is over.
+- Picture descriptions no longer contain "none" or names such as "Style" or "Colors" as keywords.
+- **Signs such as `<think>` or `<tool_call>` in code and texts** come back unchanged, and an answer that explains them no longer loses a part of its text. If the model thinks about such a sign, its thoughts no longer end up in the answer.
+- Very large presentations, comparisons, tables and pasted texts no longer freeze the window. Above a limit, Studio shows them as plain text and says so.
+- **Stop** also works while a model prepares your message.
+- If the model stops thinking without writing an answer, the chat says so and offers **Regenerate**.
+
+### Security
+- **Other accounts on the same computer no longer get an answer from Studio:** no pages, chats, files or local API. Before Studio sends a key, a token or a question to another program on this computer, it checks whose program is at the other end. If the computer cannot say whose program asks, backups, the search in your folders, the list of connections and updates stay closed. On Windows, the new folders for chats and pictures outside your user folder are closed to other accounts if you installed Studio from source. Studio does not start while another program holds its port on the address `::1`, and names that address.
+- **Text in documents, web pages and tool results** can no longer pass itself off as a new message to the chat model: marks such as `<|im_end|>` reach it as ordinary text. Invisible signs and signs that turn the text direction are written out wherever you decide about a text, and long rows of blanks are counted.
+- **Files from outside** (chat exports, PDF, Office, pictures, sound) can no longer fill the memory. Shared folders are read without following links, files that are only in OneDrive are not downloaded, and one odd file name no longer stops the index.
+- **A damaged file or a restored backup with unexpected content** no longer keeps Studio from starting: Studio leaves out only the damaged entry and keeps the file. Chats from a backup that this Studio did not make itself count as text of others, and restored schedules stay off until you switch them on.
+- **MLX models:** Studio checks the real length of a chat before the model reads it. It loads a model from the search only if it knows every kind of rule in its tokenizer, whose work runs in a process of its own. Models without the file `tokenizer.json` are no longer offered or loaded.
+- **Texts made to freeze the window** (Markdown files, imported answers, reading aloud) no longer do: only the extreme part is shown without formatting.
+- **Check Studio** tells you on Windows when other accounts can read your data folder, and its copied result holds no full paths.
+
 ## [3.6.0] – 2026-12-29
 
 ### Added
@@ -385,7 +446,8 @@ First release, for Macs with Apple silicon. Cloudfree Studio is now licensed und
 
 - Local chat with Qwen3.6 35B-A3B (MLX) and image generation with Qwen Image 2.1 via `draw-things-cli`.
 
-[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v3.6.0...HEAD
+[Unreleased]: https://github.com/jkaem33/cloudfree-studio/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.6.0...v4.0.0
 [3.6.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.1...v3.6.0
 [3.5.1]: https://github.com/jkaem33/cloudfree-studio/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/jkaem33/cloudfree-studio/compare/v3.4.1...v3.5.0

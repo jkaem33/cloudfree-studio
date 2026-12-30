@@ -28,6 +28,17 @@ Namespaces, one file each, so several people can work in parallel:
   stable-diffusion.cpp, engine builds per graphics card (`src/lib/platform.ts`)
 - `look`: appearance, search on the settings page, the workspace in palette and shortcuts
 - `chatTools`: chat since 3.3 (deleted and temporary chats, earlier chats, skills, diagrams, an answer as a document)
+- `flow`: working in a chat: queue, side questions, condensing
+- `chatView`: the chat surface: search, bookmarks, archive, side by side
+- `sources`: @ sources, research, notes
+- `share`: skills as files, PowerPoint, chats from other apps
+- `agent`: folder agent and code area
+- `connect`: schedules, workflows, connections
+- `appMore`: voice, self-check, overview, tour, shortcuts
+- `video`: the video area
+- `work`, `creative`: the workspace: overview and tools; timeline, music, picture and clip tools
+- `chatMore`: start page and menus of the chat
+- `backup`: backup and saving of the interface
 - `format`: texts built by `src/lib/format.ts` (presets, sizes, job progress)
 
 A new namespace: add `en/<ns>.ts` and `de/<ns>.ts` and list it in both `index.ts` files.

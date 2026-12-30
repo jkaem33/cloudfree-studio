@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Literal
+from typing import Annotated, Any, Awaitable, Callable, Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -47,7 +47,7 @@ from .dictation import (
     whisper_folder,
 )
 from .chat_context import PROFILES, ChatContext, ContextError
-from .chats import ChatStore, chat_file_ids, last_message_id, shown_files
+from .chats import ChatStore, chat_file_ids, has_foreign_text, last_message_id, passes_on_skill_text, shown_files
 from .chat_search import QUERY_MAX, ChatSearch, asks_back
 from .documents import (
     EXTRACT_TIMEOUT,
@@ -59,8 +59,10 @@ from .documents import (
     clean_name,
     extract_isolated,
     find_in_chat,
+    prompt_tokens,
     public as public_document,
     public_message,
+    text_tokens,
 )
 from . import app_messages  # noqa: F401 - registers the app.* messages
 from . import i18n
@@ -111,7 +113,10 @@ from .model_download import REMOTES as DOWNLOAD_REMOTES
 from .image_engines import create_image_engine
 from . import catalog, hardware
 from . import knowledge as knowledge_module
-from . import audio_tools, creative, layers, platform_support, workflows, workspace_state
+from . import audio_tools, creative, layers, note_tool, peer, platform_support, research, sources, workflows, workspace_state
+from . import answer_manners, chat_flow, chat_hints, chat_shelf, condense
+from . import folder_agent, html_run
+from .chat_sources import quote_chats
 from .netwatch import NetWatch
 from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware, api_error_payload, is_api_path
 from . import memory_usage
@@ -178,6 +183,7 @@ DOC_TYPES = {
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 # Compare two documents: below the 2,000,000 at which office_text stops reading, so a cut always shows
 COMPARE_MAX_CHARS = 1_900_000
@@ -215,6 +221,10 @@ class ChatCreateIn(BaseModel):
     projekt_id: str | None = Field(default=None, max_length=20)
     # never written to disk (ChatStore.temp)
     temporary: bool = False
+    # Manner of answering (answer_manners.py); omitted = the one from the settings
+    manner: str | None = Field(default=None, max_length=40)
+    # Chats the first message quotes: what is foreign text there stays so here
+    quoted_from: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=1000)
 
 
 class SkillIn(BaseModel):
@@ -223,6 +233,8 @@ class SkillIn(BaseModel):
     when: str = Field(default="", max_length=2000)
     text: str = Field(default="", max_length=100_000)
     enabled: bool = True
+    # The text comes from a file. Nobody can take the mark off here
+    imported: Literal[True] | None = None
 
 
 class AnswerIn(BaseModel):
@@ -238,6 +250,8 @@ class ChatPatchIn(BaseModel):
     projekt_id: str | None = Field(default=None, max_length=20)
     # only null: "Discard" for an edit that broke off (ChatStore.put_back)
     interrupted_edit: None = None
+    # None or "standard" = no instruction; field omitted = unchanged
+    manner: str | None = Field(default=None, max_length=40)
 
 
 class MessageIn(BaseModel):
@@ -258,6 +272,12 @@ class MessageIn(BaseModel):
     chats: bool | None = None
     # Skill chosen by hand for this message (id)
     skill: str | None = Field(default=None, max_length=40)
+    # Earlier chats chosen with @ (ids); their text goes along (chat_sources.py)
+    chat_sources: list[str] = Field(default_factory=list, max_length=20)
+    # Search the folders in several rounds first, then write a report (research.py)
+    research: bool = False
+    # Said in a spoken conversation: a short answer to listen to (talk.py)
+    spoken: bool = False
 
 
 class PreloadIn(BaseModel):
@@ -276,6 +296,8 @@ class RegenerateIn(BaseModel):
     profile: Profile | None = None
     # Last message the page shows; if the chat has newer ones, nothing is replaced (409 `stale`)
     last_message_id: str | None = Field(default=None, max_length=64)
+    # Another installed chat model for this answer only (id from the catalog)
+    model: str | None = Field(default=None, max_length=200)
 
 
 class EditIn(BaseModel):
@@ -307,6 +329,8 @@ class PersonaPatchIn(BaseModel):
 
 class NoteIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    # Only for the chats of this project (null: for every chat); omitted in a change: stays as it is
+    projekt_id: str | None = Field(default=None, max_length=20)
 
 
 class PromptHelperIn(BaseModel):
@@ -433,6 +457,13 @@ class EinstellungenIn(BaseModel):
     bilder_beschreiben: StrictBool | None = None
     wissen_indizieren: StrictBool | None = None
     bilder_im_chat: StrictBool | None = None
+    suggest_notes: StrictBool | None = None
+    chat_follow_ups: StrictBool | None = None
+    chat_recap: StrictBool | None = None
+    auto_condense: StrictBool | None = None
+    chat_check: StrictBool | None = None
+    answer_manner: str | None = Field(default=None, max_length=40)
+    usage_overview: StrictBool | None = None
 
 
 class UpdateApplyIn(BaseModel):
@@ -537,6 +568,7 @@ class Studio:
             personas_file=settings.data_path("personas"),
             notes_file=settings.data_path("notes"),
             skills_file=settings.data_path("skills"),
+            manners_file=settings.data_path("manners"),
             broken_dir=settings.broken_dir,
         )
         self.context.ensure_files()
@@ -650,6 +682,9 @@ class Studio:
         self.gross = Gross(self)
         # Projects: chats, images and a style bundled, context to Qwen (projects.py)
         self.projekte = Projekte(self)
+        # Notes about the person the model may suggest (note_tool.py)
+        self.assistant.suggest_notes = lambda: bool(self.einstellungen.get("suggest_notes"))
+        self.research = research.Research(self)
         # Night shift: many drafts overnight, Qwen rates them, the best become finals
         self.nachtschicht = Nachtschicht(self)
         # Idle work: only when Studio does nothing else (idle.py), never via the workbench
@@ -685,12 +720,15 @@ class Studio:
             on_image=lambda image: self.bus.publish("image_changed", image),
         )
         studio_home = settings.home.expanduser()
+        shared_root = Path(wissen_root or os.environ.get("STUDIO_WISSEN_ROOT") or Path.home()).expanduser()
         self.wissen = Wissen(
             settings.data_path("knowledge"),
-            home_root=Path(wissen_root or os.environ.get("STUDIO_WISSEN_ROOT") or Path.home()),
-            # Never index Studio's own folders (both layouts, in case both exist)
+            home_root=shared_root,
+            # Never index Studio's own folders (both layouts, in case both exist), and nothing else in its folder either:
+            # the data from before a restore lies there too. Only if everything of the person is in it, that stays open.
             excluded=[settings.data_dir, settings.media_dir, settings.models_dir, settings.engine_root,
-                      *(studio_home / name for names in TOP_DIRS.values() for name in dict.fromkeys(names))],
+                      *(studio_home / name for names in TOP_DIRS.values() for name in dict.fromkeys(names)),
+                      *([] if shared_root.resolve().is_relative_to(studio_home.resolve()) else [studio_home])],
             service=self.einbettung,
             gate=self.idle_gate,
             slot=idle_slot,
@@ -766,7 +804,10 @@ class Studio:
         ):
             tokens = self.assistant._estimate_history(chat)
             estimated = True
-        return {"tokens": tokens, "limit": limit, "warn_at": int(limit * CONTEXT_WARN), "estimated": estimated}
+        warn_at = int(limit * CONTEXT_WARN)
+        # the page then says that there is nothing to do, and a full chat still takes a question
+        condenses = (tokens or 0) >= warn_at and self.einstellungen.get("auto_condense") and condense.pick(chat, keep=1) is not None
+        return {"tokens": tokens, "limit": limit, "warn_at": warn_at, "estimated": estimated, **({"condenses": True} if condenses else {})}
 
     def update_locked(self) -> bool:
         """An update changed (or is changing) the files on disk: start no new work until the restart."""
@@ -777,7 +818,7 @@ class Studio:
         """Something runs that an update must not cut off (answer, image job, download, API)."""
         if self.llm.busy or self.workbench.holder is not None or self.media_job or self.backups.running:
             return True
-        if self.jobs.queue_status().get("running"):
+        if self.jobs.queue_status().get("running") or hasattr(self, "videos") and self.videos.working():
             return True
         models = getattr(self, "models", None)
         if models is not None and any(j.state in ("queued", "running") for j in models.jobs.values()):
@@ -1052,15 +1093,21 @@ class Studio:
         free = memory.get("available")
         if free is None:
             return None if reader is None else "memory"
-        entry = self.models.cat.get(self.models.active_chat or "")
-        size = entry.runtime_bytes if entry else TEXT_MEMORY_BYTES
-        need = catalog.entry_fit(entry, self.models.hw)["needed_bytes"] if entry else hardware.needed_bytes(size)
+        size, need = self.chat_memory()
         if self.llm.loaded:
             free += size  # a change of the mode unloads it first
         if (knowledge and self.wissen.available and self.wissen.folders.items
                 and free - size < self._memory_need(self.einbettung, EMBED_MEMORY_BYTES)):
             return "memory"  # the search would send the model away again, and the question loads it twice
-        return "memory" if free < PRELOAD_MEMORY_SHARE * need else None
+        return "memory" if free < need else None
+
+    def chat_memory(self) -> tuple[int, int]:
+        """What the chosen chat model takes, and how much of it must be free before Studio loads it unasked
+        (while somebody types, for the rating of a night shift). The rest comes from what other apps do not use."""
+        entry = self.models.cat.get(self.models.active_chat or "")
+        size = entry.runtime_bytes if entry else TEXT_MEMORY_BYTES
+        need = catalog.entry_fit(entry, self.models.hw)["needed_bytes"] if entry else hardware.needed_bytes(size)
+        return size, int(PRELOAD_MEMORY_SHARE * need)
 
     def _title_gate(self) -> str | None:
         """May the helper model write a title now? The reason if not."""
@@ -1291,6 +1338,8 @@ class Studio:
         # vision: can Qwen look at images in the chat; mode: "text" | "vision" (image mode) while loaded
         return {
             "model": self.llm.model_name or MODEL_NAME,
+            # another model that is in the memory for one answer
+            "guest": self.llm.live_name if self.llm.guest_id else None,
             **self.llm.status(),
             "vision": self.llm.vision,
             "mode": self.llm.mode,
@@ -1344,6 +1393,7 @@ class Studio:
             "engine": self.engine_view(),
             "queue": self.jobs.queue_status(),
             "workbench": self.workbench.state,
+            "workbench_clip": self.workbench.holder is not None and self.workbench.holder.clip,
             "media_job": self.media_job,
             "estimates": self.estimates(),
             "images_total": self.images.count(),
@@ -1359,6 +1409,7 @@ class Studio:
             # Version of the running server; local API and update state (cheap, no network)
             "version": self.version,
             "local_api": self.local_api.status_view() if self.local_api is not None else {"enabled": False, "active": 0},
+            "connections": self.assistant.connections.status_view() if self.assistant.connections is not None else {"enabled": False, "servers": 0, "running": []},
             "update": self.updates.status_view(),
         }
 
@@ -1667,11 +1718,15 @@ class Studio:
             self._spawn_supervised("studio-manifest", self.manifest.run)
             self._spawn_supervised("studio-betrieb", self.betrieb.run)
             self._spawn_supervised("studio-titel", self.titles.run)
+            self._spawn_supervised("studio-hints", self.hints.run)
             self._spawn_supervised("studio-dokumente", self._document_prune_loop)
             self._spawn_supervised("studio-beschreiben", self.describer.run)
             self._spawn_supervised("studio-wissen", self.wissen.run)
             self.nachtschicht.recover()
             self._spawn_supervised("studio-nachtschicht", self.nachtschicht.run)
+            if hasattr(self, "videos"):
+                self._spawn_supervised("studio-videos", self.videos.run_clips)
+                self._spawn_supervised("studio-films", self.videos.run_films)
             if getattr(self, "models", None) is not None:
                 await asyncio.to_thread(audio_tools.clean_old_voices, self.models)
                 self._spawn_supervised("studio-models", self.models.run)
@@ -1703,7 +1758,11 @@ class Studio:
         self._tasks.clear()
         await self.updates.close()
         await self.backups.close()
+        if hasattr(self, "folder_agent"):
+            await self.folder_agent.shutdown()
         await self.assistant.shutdown()
+        if self.assistant.connections is not None:
+            await self.assistant.connections.shutdown()
         self.llm.shutdown()
         self.helper.shutdown()
         self.diktat.shutdown()
@@ -1939,6 +1998,9 @@ def create_app(
 
     # ---- Knowledge: folders, idle work, discussing images (knowledge_api.py) ----
     register_wissen(app, studio)
+    # ---- Files and earlier chats chosen with @ (sources.py) -----------------------
+    sources.register(app, studio)
+    note_tool.register(app, studio)
     # ---- Images from the chat, storyboards (big_ideas_api.py) ---------------------
     register_gross(app, studio)
     # ---- Projects (projects.py) and night shift (night_shift.py) ------------
@@ -1952,16 +2014,39 @@ def create_app(
     local_api_module.register(app, studio)
     scheduled = workflows.register(app, studio)
     app.state.schedules = scheduled
+    # ---- Agent that works in a folder (folder_agent.py): /api/agent ..., page for HTML with scripts (html_run.py) ---
+    studio.folder_agent = folder_agent.register(app, studio)
+    html_run.register(app)
     # ---- Saved workspace content (workspace_state.py): /api/workspace/state -----------
-    workspace_state.register(app, settings)
+    studio.workspace = workspace_state.register(app, settings)
     # ---- Backup and restore (backup_api.py): /api/backup ... --------------------------
     backup_api.register(app, studio)
-    from . import films, guided
+    from . import films, guided, videos
     creative.register(app, studio)
+    studio.videos = videos.register(app, studio)
     guided.register(app, studio)
     films.register(app, studio)
     layers.register(app, settings)
     audio_tools.register(app, studio)
+    # ---- Manners of answering; bookmarks, archive, unseen answers; what is said beside a chat -----
+    answer_manners.register(app, studio)
+    chat_shelf.register(app, studio)
+    chat_hints.register(app, studio)
+    chat_hints.follow(studio)
+    # ---- Skills as files, from a chat, and how often they are used -----
+    from . import skills_api
+    skills_api.register(app, studio)
+    # ---- Chats from other AI apps -----
+    from . import chat_import_api
+    chat_import_api.register(app, studio)
+    # ---- "Check Studio", overview of the own use, packages to pass on -----
+    from . import pack, self_check, usage
+    self_check.register(app, studio)
+    usage.register(app, studio)
+    pack.register(app, studio)
+    # ---- Programs the person connects over MCP: /api/connections, calls in a chat -----
+    from . import connections
+    studio.assistant.connections = connections.register(app, studio)
 
     # ---- Status & events ------------------------------------------------
     @app.get("/api/status")
@@ -2067,6 +2152,8 @@ def create_app(
             studio.apply_settings()
             studio.describer.wake()
             studio.wissen.wake()
+            if changed.get("usage_overview") is False:
+                studio.usage_overview.forget()
             if "papierkorb_tage" in changed:
                 await studio.purge_trash_async()
                 await studio.expire_trash_async()
@@ -2177,6 +2264,7 @@ def create_app(
             "persona_id": chat.get("persona_id"),
             "context": studio.chat_context_info(chat),
             "meter": chat_meter(chat),
+            "condensed": condense.view(chat),
         }
 
     def check_persona(persona_id: str | None) -> str | None:
@@ -2186,24 +2274,31 @@ def create_app(
             raise HTTPException(422, msg("app.persona_missing"))
         return persona_id
 
-    def chat_stream(run) -> EventSourceResponse:
+    def chat_stream(run, stop_on_disconnect: bool = False) -> EventSourceResponse:
         return EventSourceResponse(
-            studio.assistant.stream(run, stop_on_disconnect=False),
+            studio.assistant.stream(run, stop_on_disconnect=stop_on_disconnect),
             ping=SSE_PING_SECONDS,
             headers=SSE_HEADERS,
         )
 
+    condense.register(app, studio, chat_stream)
+    chat_flow.register(app, studio, chat_stream)
+
     @app.get("/api/chats")
     async def list_chats():
         rows = [*studio.chats.temporary(), *studio.chats.list()]
-        return [{**c, "generating": studio.assistant.is_generating(c["id"])} for c in rows]
+        return [{**c, "generating": studio.assistant.is_generating(c["id"])} for c in studio.shelf.rows(rows)]
 
     @app.post("/api/chats", status_code=201)
     async def create_chat(body: ChatCreateIn | None = None):
         persona = check_persona(body.persona_id if body else None)
         projekt = studio.projekte.check_id(body.projekt_id if body else None)
+        # one that is gone meanwhile may have held anything
+        quoted = [studio.chats.get(i) for i in dict.fromkeys(body.quoted_from)] if body else []
         return chat_view(studio.chats.create(
-            body.title if body else None, persona_id=persona, projekt_id=projekt, temporary=bool(body and body.temporary)))
+            body.title if body else None, persona_id=persona, projekt_id=projekt, temporary=bool(body and body.temporary),
+            foreign=any(c is None or has_foreign_text(c) for c in quoted), skilled=any(c is None or passes_on_skill_text(c) for c in quoted),
+            manner=answer_manners.for_new_chat(studio, body.manner if body else None)))
 
     @app.get("/api/chats/suche")
     async def search_chats(q: str = Query(default="", max_length=QUERY_MAX)):
@@ -2315,8 +2410,8 @@ def create_app(
         }
 
     def office_response(chat_id: str, message_id: str | None, fmt: str, lang: str | None) -> Response:
-        """The chat as a Word or Excel file with the content of the HTML export, or only what one answer says."""
-        from . import office_export
+        """The chat as a Word, Excel or PowerPoint file with the content of the HTML export, or only what one answer says."""
+        from . import office_export, pptx_export
 
         chat = studio.chats.get(chat_id)
         if chat is None:
@@ -2327,7 +2422,12 @@ def create_app(
             if answer is None or answer["role"] != "assistant" or answer.get("partial"):
                 raise HTTPException(404, msg("app.answer_missing"))
             with i18n.use_lang(lang or i18n.current_lang()):  # numbers of a chart
-                title, data = office_export.answer(answer.get("content") or "", str(chat.get("title") or ""), fmt)
+                content, title = answer.get("content") or "", str(chat.get("title") or "")
+                title, data = pptx_export.answer(content, title) if fmt == "pptx" else office_export.answer(content, title, fmt)
+        elif fmt == "pptx":
+            title = str(chat.get("title") or "")
+            with i18n.use_lang(lang or i18n.current_lang()):
+                data = pptx_export.chat(chat, title, now)
         else:
             title = str(chat.get("title") or "")
             data = office_export.export(chat_html(
@@ -2341,12 +2441,17 @@ def create_app(
 
         return await sheets_isolated(data)
 
+    async def slides_view(data: bytes) -> dict[str, Any]:
+        from .pptx_text import slides_isolated
+
+        return await slides_isolated(data)
+
     @app.get("/api/chats/{chat_id}/office/{fmt}")
-    def office_chat(chat_id: str, fmt: Literal["docx", "xlsx"], lang: Literal["en", "de"] | None = None):
+    def office_chat(chat_id: str, fmt: Literal["docx", "xlsx", "pptx"], lang: Literal["en", "de"] | None = None):
         return office_response(chat_id, None, fmt, lang)
 
     @app.get("/api/chats/{chat_id}/messages/{message_id}/office/{fmt}")
-    def office_answer(chat_id: str, message_id: str, fmt: Literal["docx", "xlsx"], lang: Literal["en", "de"] | None = None):
+    def office_answer(chat_id: str, message_id: str, fmt: Literal["docx", "xlsx", "pptx"], lang: Literal["en", "de"] | None = None):
         return office_response(chat_id, message_id, fmt, lang)
 
     @app.get("/api/chats/{chat_id}/office/xlsx/tabellen")
@@ -2355,6 +2460,13 @@ def create_app(
         """The sheets of the Excel file these routes make, for the view in the page (office_view.py)."""
         made = await asyncio.to_thread(office_response, chat_id, message_id, "xlsx", lang)
         return await sheets_view(bytes(made.body))
+
+    @app.get("/api/chats/{chat_id}/office/pptx/slides")
+    @app.get("/api/chats/{chat_id}/messages/{message_id}/office/pptx/slides")
+    async def office_slides(chat_id: str, message_id: str | None = None, lang: Literal["en", "de"] | None = None):
+        """The slides of the PowerPoint file these routes make, for the view in the page (pptx_text.py)."""
+        made = await asyncio.to_thread(office_response, chat_id, message_id, "pptx", lang)
+        return await slides_view(bytes(made.body))
 
     @app.get("/api/chats/{chat_id}/export.html")
     async def export_chat_html(chat_id: str, lang: Literal["en", "de"] | None = None):
@@ -2411,6 +2523,8 @@ def create_app(
             if body.pinned is None:
                 raise HTTPException(422, msg("app.pinned_bool"))
             chat = studio.chats.set_pinned(chat_id, body.pinned)
+        if "manner" in fields:
+            chat = studio.chats.patch(chat_id, {"manner": answer_manners.checked(studio, body.manner)})
         if "interrupted_edit" in fields:
             chat = studio.chats.patch(chat_id, {"interrupted_edit": None})
         if chat is None:
@@ -2428,9 +2542,16 @@ def create_app(
         studio.bus.publish("chat", {"id": chat_id, "deleted": True})
         return Response(status_code=204)
 
+    async def folders_allowed(request: Request) -> None:
+        """The answer would show text of files outside Studio's folder, see `security.PROVEN_ONLY`."""
+        if await peer.unproven(request.scope):
+            raise HTTPException(403, msg("security.account_unknown"))
+
     @app.post("/api/chats/{chat_id}/messages")
-    async def post_message(chat_id: str, body: MessageIn):
+    async def post_message(chat_id: str, body: MessageIn, request: Request):
         content = body.content.strip()
+        if body.wissen or body.research:
+            await folders_allowed(request)
         if body.images and not studio.llm.vision:
             raise HTTPException(409, msg("app.no_vision_send"))
         # First check whether an answer may start here at all (409 busy, 404 chat):
@@ -2451,8 +2572,16 @@ def create_app(
                     raise HTTPException(422, msg("app.message_empty"))
                 else:
                     content = msg("app.default_question.doc" if len(docs) == 1 else "app.default_question.docs")
-            found, note, from_chats = await studio.find_passages(
-                content, knowledge=body.wissen, folders=body.folders, chats=body.chats, chat_id=chat_id)
+            folders = studio.projekte.search_folders(chat, body.folders)
+            begin = studio.research.begin_with(folders) if body.research else None
+            found, note, from_chats = ([], None, False) if begin else await studio.find_passages(
+                content, knowledge=body.wissen, folders=folders, chats=body.chats, chat_id=chat_id)
+            earlier: list[dict[str, Any]] = []
+            if body.chat_sources:
+                level = body.thinking_level or ("full" if body.thinking else "off")
+                room = studio.assistant.room(chat, level) - prompt_tokens(docs) - text_tokens(content)
+                earlier = await asyncio.to_thread(
+                    quote_chats, studio.chats, chat_id, body.chat_sources, content, room)
             run = studio.assistant.start_chat(
                 chat_id,
                 content,
@@ -2461,12 +2590,15 @@ def create_app(
                 documents=docs or None,
                 images=images or None,
                 wissen=found,
-                knowledge_folders=body.folders if body.wissen else None,
+                knowledge_folders=folders if body.wissen or begin else None,
                 from_chats=from_chats,
-                asked={"folders": body.wissen, "chats": body.chats},
+                asked={"folders": body.wissen or body.research, "chats": body.chats},
                 skill=skill,
                 level=body.thinking_level,
                 wissen_hinweis=note,
+                chat_sources=earlier or None,
+                spoken=body.spoken,
+                begin=begin,
             )
         except BaseException:
             # No message was created (chat busy, context full …): the images are
@@ -2541,6 +2673,11 @@ def create_app(
             raise HTTPException(409, msg("docs.not_xlsx"))
         return await sheets_view(await asyncio.to_thread(studio.documents.read_original, doc["id"]))
 
+    async def document_slides(doc: dict[str, Any]) -> dict[str, Any]:
+        if doc.get("kind") != "pptx":
+            raise HTTPException(409, msg("docs.not_pptx"))
+        return await slides_view(await asyncio.to_thread(studio.documents.read_original, doc["id"]))
+
     @app.get(DOC_UPLOAD_PATH + "/{doc_id}")
     def get_document(doc_id: str):
         """An attached document that is not sent yet, with the text of its pages."""
@@ -2554,6 +2691,10 @@ def create_app(
     async def get_document_sheets(doc_id: str):
         return await document_sheets(staged_document(doc_id))
 
+    @app.get(DOC_UPLOAD_PATH + "/{doc_id}/slides")
+    async def get_document_slides(doc_id: str):
+        return await document_slides(staged_document(doc_id))
+
     @app.get("/api/chats/{chat_id}/dokumente/{doc_id}")
     async def get_chat_document(chat_id: str, doc_id: str):
         """A sent document with the text of all taken-over pages (for the page view)."""
@@ -2566,6 +2707,10 @@ def create_app(
     @app.get("/api/chats/{chat_id}/dokumente/{doc_id}/tabellen")
     async def get_chat_document_sheets(chat_id: str, doc_id: str):
         return await document_sheets(chat_document(chat_id, doc_id))
+
+    @app.get("/api/chats/{chat_id}/dokumente/{doc_id}/slides")
+    async def get_chat_document_slides(chat_id: str, doc_id: str):
+        return await document_slides(chat_document(chat_id, doc_id))
 
     # ---- Images in the chat ---------------------------------------------------------
     @app.post(CHAT_IMAGE_UPLOAD_PATH, status_code=201)
@@ -2646,15 +2791,22 @@ def create_app(
 
     @app.post("/api/chats/{chat_id}/regenerate")
     async def regenerate(chat_id: str, body: RegenerateIn | None = None):
+        found = await studio.models.guest(body.model) if body and body.model else None
         run = studio.assistant.start_regenerate(
             chat_id, body.thinking if body else None, body.profile if body else None,
             level=body.thinking_level if body else None,
             last_seen=body.last_message_id if body else None,
+            guest=(found[0].id, found[1], found[0].name) if found else None,
         )
+        if found and run.task is not None:
+            # its files stay until the answer is there
+            using = studio.models.using(found[0])
+            using.__enter__()
+            run.task.add_done_callback(lambda _: using.__exit__(None, None, None))
         return chat_stream(run)
 
     @app.post("/api/chats/{chat_id}/messages/{message_id}/edit")
-    async def edit_message(chat_id: str, message_id: str, body: EditIn):
+    async def edit_message(chat_id: str, message_id: str, body: EditIn, request: Request):
         """Change an own message; everything after it is replaced (no branching)."""
         content = body.content.strip()
         if not content:
@@ -2663,16 +2815,20 @@ def create_app(
             raise HTTPException(404, msg("app.message_missing"))
         chat = studio.assistant.check_can_start(chat_id, last_seen=body.last_message_id)
         old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
-        passages = None
+        passages = begin = None
         if old is not None and old.get("role") == "user" and old.get("content") != content:
             # The question is new: search again, exactly where the person had asked to
             asked = old.get("asked") or {"folders": bool(old.get("wissen") is not None or old.get("wissen_hinweis"))}
-            passages = await studio.find_passages(
-                content, knowledge=bool(asked.get("folders")), folders=old.get("knowledge_folders"),
+            folders = studio.projekte.search_folders(chat, old.get("knowledge_folders"))
+            if asked.get("folders") or old.get("research"):
+                await folders_allowed(request)
+            begin = studio.research.begin_with(folders) if old.get("research") else None
+            passages = ([], None, False) if begin else await studio.find_passages(
+                content, knowledge=bool(asked.get("folders")), folders=folders,
                 chats=asked.get("chats"), chat_id=chat_id)
         run = studio.assistant.start_edit(
             chat_id, message_id, content, body.thinking, body.profile, level=body.thinking_level, passages=passages,
-            last_seen=body.last_message_id,
+            last_seen=body.last_message_id, begin=begin,
         )
         return chat_stream(run)
 
@@ -2778,15 +2934,16 @@ def create_app(
 
     @app.get("/api/notizen")
     async def list_notes():
-        return {"notizen": studio.context.notes.list()}
+        return {"notizen": studio.context.notes_view()}
 
     @app.post("/api/notizen", status_code=201)
     async def add_note(body: NoteIn):
-        return studio.context.notes.add(body.text)
+        return studio.context.notes.add(body.text, studio.projekte.check_id(body.projekt_id))
 
     @app.patch("/api/notizen/{note_id}")
     async def patch_note(note_id: str, body: NoteIn):
-        note = studio.context.notes.update(note_id, body.text)
+        move = {"projekt_id": studio.projekte.check_id(body.projekt_id)} if "projekt_id" in body.model_fields_set else {}
+        note = studio.context.notes.update(note_id, body.text, **move)
         if note is None:
             raise HTTPException(404, msg("app.note_missing"))
         return note

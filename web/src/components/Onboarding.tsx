@@ -1,16 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CircleCheck } from 'lucide-react'
 import { modelsApi, type Model, type PresetName, type Recommendations } from '../api/models'
-import { errorText, useStudio } from '../state/studio'
-import { openModelsPage, useModelList } from '../state/models'
+import { MODELS_EVENT, errorText, useStudio } from '../state/studio'
+import { SETUP_EVENT, openModelsPage, useModelList } from '../state/models'
 import {
   DISK_MARGIN_BYTES,
   backendText,
   downloadOrder,
   etaText,
+  firstChatBytes,
   firstPreset,
-  fitLabel,
-  fitTone,
   formatBytes,
   formatPercent,
   formatRam,
@@ -23,17 +22,20 @@ import {
   noImages,
   onlyProcessor,
   presetHint,
+  quickChat,
+  roughTime,
   runningPreset,
   setProgress,
   shouldOnboard,
   shownPresets,
   stateLabel,
+  TYPICAL_MBIT,
   type Pace,
   type SetProgress,
 } from '../lib/models'
-import { BrandMark, ErrorNote, Segmented, Spinner, cx, useAnnounce, useToastHost } from './ui'
+import { BrandMark, ErrorNote, Segmented, Spinner, cx, useAnnounce, useToast, useToastHost } from './ui'
 import { LicenseLink } from './Models'
-import { getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
+import { getLang, setLang, t as translate, tDynamic, useLang, useT, type Lang } from '../i18n'
 import { featureList, isMacUI, platformOff } from '../lib/platform'
 import '../styles/models.css'
 
@@ -46,6 +48,67 @@ function setAsideNow(): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * The small chat model answers until the large one is there. Kept across a reload, so the change
+ * also happens when the welcome screen is long closed; gone as soon as the person picks a model.
+ */
+const NEXT_CHAT_KEY = 'studio.onboarding.nextChat'
+interface NextChat {
+  small: string
+  big: string
+}
+function nextChat(): NextChat | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(NEXT_CHAT_KEY) ?? 'null') as NextChat | null
+    return v && typeof v.small === 'string' && typeof v.big === 'string' ? v : null
+  } catch {
+    return null
+  }
+}
+function setNextChat(v: NextChat | null) {
+  try {
+    if (v) localStorage.setItem(NEXT_CHAT_KEY, JSON.stringify(v))
+    else localStorage.removeItem(NEXT_CHAT_KEY)
+  } catch {
+    /* private mode: a restart of Studio uses the large model anyway */
+  }
+}
+
+/** Moves the chat from the small model to the large one once it is installed and nobody waits for an answer. */
+function useNextChat(paused: boolean) {
+  const { status } = useStudio()
+  const toast = useToast()
+  const active = status?.models?.active_chat ?? null
+  const idle = status?.llm?.state === 'unloaded'
+  const [installed, setInstalled] = useState(false)
+  useEffect(() => {
+    const next = nextChat()
+    if (!next) return
+    let ended = false
+    void modelsApi.list().then((l) => !ended && setInstalled(l.models.some((m) => m.id === next.big && m.state === 'installed'))).catch(() => undefined)
+    return () => {
+      ended = true
+    }
+  }, [])
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { id?: string; state?: string } | undefined
+      if (d?.state === 'installed' && d.id && d.id === nextChat()?.big) setInstalled(true)
+    }
+    window.addEventListener(MODELS_EVENT, on)
+    return () => window.removeEventListener(MODELS_EVENT, on)
+  }, [])
+  useEffect(() => {
+    const next = nextChat()
+    if (!next || paused || !active) return
+    if (active === next.big) {
+      setNextChat(null)
+      toast(translate('models.onboarding.bigChatReady'))
+    } else if (active !== next.small) setNextChat(null)
+    else if (installed && idle) void modelsApi.setActiveChat(next.big).catch(() => undefined)
+  }, [active, idle, installed, paused, toast])
 }
 
 /**
@@ -62,6 +125,8 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
   const [rec, setRec] = useState<Recommendations | null>(null)
   const [setAside, setSetAside] = useState(setAsideNow)
   const [open, setOpen] = useState(false)
+
+  useNextChat(open)
 
   // ask the server once it says setup is needed (onboarding_done lives there)
   useEffect(() => {
@@ -81,6 +146,19 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
       cancelled = true
     }
   }, [needsSetup, setAside, open, suppressed, connection])
+
+  // "See the selection" on the Models page: the same screen again, also after "Later"
+  useEffect(() => {
+    const on = () => {
+      if (connection === 'offline') return
+      void modelsApi.recommendations().then((r) => {
+        setRec(r)
+        setOpen(true)
+      }).catch(() => undefined)
+    }
+    window.addEventListener(SETUP_EVENT, on)
+    return () => window.removeEventListener(SETUP_EVENT, on)
+  }, [connection])
 
   // The dialog opened on its own, so there is no control to give the focus back to: the input is next
   const wasOpen = useRef(false)
@@ -241,7 +319,18 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
       setChatError(null)
     }
   }, [chatId, chatInstalled, chatActive])
-  const chatReady = phase === 'progress' && chatInstalled && chatActive
+  // the small model of the set is there first: with it the chat can start while the large one loads
+  const quick = useMemo(() => {
+    const small = p.extras.map((id) => byId.get(id)).find((m) => m?.roles?.includes('chat') && m.id !== p.chat)
+    const main = p.chat ? byId.get(p.chat) : undefined
+    return small && main && small.size_bytes * 3 < main.size_bytes ? small : undefined
+  }, [p, byId])
+  const quickReady = !!quick && !chatInstalled && quick.state === 'installed' && list?.active.chat === quick.id
+  // the wait that counts: until the first message, not until everything is here
+  const firstModel = quick ?? chat
+  const firstIds = useMemo(() => (underway && firstModel ? [firstModel.id, ...firstModel.requires.map((q) => q.id)] : null), [underway, firstModel])
+  const firstLeft = useTimeLeft(models, firstIds, firstIds ? setProgress(models, firstIds) : null)
+  const chatReady = phase === 'progress' && ((chatInstalled && chatActive) || quickReady)
 
   const needsLicense = p.licenses.length > 0 && !accepted
   const free = rec.disk_free_bytes
@@ -272,6 +361,8 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
     setError(null)
     try {
       for (const id of p.licenses) await modelsApi.acceptLicense(id, true)
+      const small = quickChat(rec, preset, models)
+      setNextChat(small && p.chat ? { small, big: p.chat } : null)
       for (const id of downloadOrder(rec, preset, models)) {
         replace((await modelsApi.download(id, p.licenses.includes(id))).model)
         setStarted(preset)
@@ -310,6 +401,16 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
     .filter(Boolean)
     .join(' · ')
 
+  const computer = [gpu?.name ?? hw.gpus[0]?.name ?? null, hw.ram_bytes ? tr('models.hardware.memory', { size: formatRam(hw.ram_bytes) }) : null].filter(Boolean).join(', ')
+  // before the download: how long it takes on an ordinary line, and when the chat can start
+  const firstBytes = firstChatBytes(rec, preset, models)
+  const loadBytes = p.remaining_bytes || p.download_bytes
+  const timing =
+    firstBytes > 0 && firstBytes * 1.5 < loadBytes
+      ? tr('models.onboarding.timeFirst', { mbit: TYPICAL_MBIT, first: roughTime(firstBytes), time: roughTime(loadBytes) })
+      : tr('models.onboarding.time', { mbit: TYPICAL_MBIT, time: roughTime(loadBytes) })
+  const partName = (m: Model) => m.id === quick?.id ? tr('models.onboarding.part.first') : tDynamic(`models.onboarding.part.${m.role}`, undefined, m.name)
+
   const presetLabel = (n: PresetName) =>
     n === 'recommended' ? tr('models.onboarding.presets.recommended') : n === 'without_extras' ? tr('models.onboarding.presets.without_extras') : tr('models.onboarding.presets.minimal')
   const progressText = progress
@@ -332,47 +433,34 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
     >
       <div className="ob__scroll">
         <div>
-          <div className="ob__brand">
-            <BrandMark size={32} />
-            <h1 className="ob__title" id={titleId}>
-              {phase === 'ready' ? tr('models.onboarding.readyTitle') : tr('models.onboarding.title')}
-            </h1>
+          <div className="ob__top">
+            <div className="ob__brand">
+              <BrandMark size={32} />
+              <h1 className="ob__title" id={titleId}>
+                {phase === 'ready' ? tr('models.onboarding.readyTitle') : tr('models.onboarding.title')}
+              </h1>
+            </div>
+            <Segmented<Lang>
+              name="onboarding-language"
+              label={tr('common.language.title')}
+              value={lang}
+              onChange={chooseLang}
+              size="sm"
+              options={[
+                { value: 'en', label: <span lang="en">{tr('common.language.en')}</span> },
+                { value: 'de', label: <span lang="de">{tr('common.language.de')}</span> },
+              ]}
+            />
           </div>
           <p className="ob__lead" id={leadId}>
-            {tr('models.onboarding.lead')}
+            {phase === 'choose' ? tr('models.onboarding.lead') : phase === 'progress' && !chatReady ? (firstLeft ? tr('models.onboarding.leadProgressEta', { eta: firstLeft }) : tr('models.onboarding.leadProgress')) : tr('models.onboarding.leadReady')}
           </p>
         </div>
-
-        <div className="ob__row">
-          <span className="ob__h" id={`${titleId}-lang`}>
-            {tr('models.onboarding.language')}
-          </span>
-          <Segmented<Lang>
-            name="onboarding-language"
-            label={tr('common.language.title')}
-            value={lang}
-            onChange={chooseLang}
-            options={[
-              { value: 'en', label: <span lang="en">{tr('common.language.en')}</span> },
-              { value: 'de', label: <span lang="de">{tr('common.language.de')}</span> },
-            ]}
-          />
-        </div>
-
-        <section className="ob__sec" aria-labelledby={`${titleId}-hw`}>
-          <h2 className="ob__h" id={`${titleId}-hw`}>
-            {tr('models.onboarding.hardwareTitle')}
-          </h2>
-          <p className="ob__total">{hwLine}</p>
-          <p className="ob__note">{tr('models.hardware.backend', { backend: backendText(rec.backend) })}</p>
-          {onlyProcessor(rec) && <p className="ob__note">{tr('models.onboarding.onlyProcessor')}</p>}
-          {notHere.length > 0 && <p className="ob__note">{tr('platform.onboarding.notHere', { features: featureList(notHere) })}</p>}
-        </section>
 
         {phase === 'choose' && (
           <section className="ob__sec" aria-labelledby={`${titleId}-choose`}>
             <h2 className="ob__h" id={`${titleId}-choose`}>
-              {tr('models.onboarding.choose')}
+              {computer ? tr('models.onboarding.chooseFor', { computer }) : tr('models.onboarding.choose')}
             </h2>
             <fieldset className="ob__presets">
               <legend className="sr-only">{tr('models.onboarding.choose')}</legend>
@@ -394,32 +482,10 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
                 </label>
               ))}
             </fieldset>
+            {nothingToDo ? <p className="ob__total">{tr('models.onboarding.nothing')}</p> : <p className="ob__total">{timing}</p>}
+            {onlyProcessor(rec) && <p className="ob__note">{tr('models.onboarding.onlyProcessor')}</p>}
             {withoutImages && <p className="ob__note">{tr(`models.onboarding.noImages.${withoutImages}`)}</p>}
-            <h3 className="sr-only">{tr('models.onboarding.list')}</h3>
-            <ul className="ob__items">
-              {shownOrder(p).map((id) => {
-                const m = byId.get(id)
-                if (!m) return null
-                return (
-                  <li key={id} className="ob__item">
-                    <span className="ob__item-name">
-                      {m.name} <span className="mm-row__variant">· {m.variant}</span>
-                      <small>
-                        {m.description} <LicenseLink license={m.license} />
-                      </small>
-                    </span>
-                    {m.fit && <span className={cx('mm-badge', `mm-badge--${fitTone(m.fit.fit)}`)}>{fitLabel(m.fit.fit)}</span>}
-                    <span className="ob__item-size">{m.state === 'installed' ? stateLabel(m) : formatBytes(m.size_bytes)}</span>
-                  </li>
-                )
-              })}
-            </ul>
-            <p className="ob__total">
-              {p.remaining_bytes < p.download_bytes && p.remaining_bytes > 0
-                ? tr('models.onboarding.totalMissing', { size: size(preset), total: formatBytes(p.download_bytes) })
-                : tr('models.onboarding.total', { size: size(preset) })}
-            </p>
-            {nothingToDo && <p className="ob__note">{tr('models.onboarding.nothing')}</p>}
+            {notHere.length > 0 && <p className="ob__note">{tr('platform.onboarding.notHere', { features: featureList(notHere) })}</p>}
             {minimalIsBetter(rec, preset) && (
               <p className="mm-warn" role="note">
                 {tr('models.onboarding.noFit')}
@@ -438,6 +504,34 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
                 </span>
               </label>
             )}
+            <details className="ob__more">
+              <summary>{tr('models.onboarding.list')}</summary>
+              <ul className="ob__items">
+                {shownOrder(p, quick?.id).map((id) => {
+                  const m = byId.get(id)
+                  if (!m) return null
+                  return (
+                    <li key={id} className="ob__item">
+                      <span className="ob__item-name">
+                        {partName(m)}
+                        <small>
+                          {m.name} · {m.variant}. <LicenseLink license={m.license} />
+                        </small>
+                      </span>
+                      <span className="ob__item-size">{m.state === 'installed' ? stateLabel(m) : formatBytes(m.size_bytes)}</span>
+                    </li>
+                  )
+                })}
+              </ul>
+              <p className="ob__total">
+                {p.remaining_bytes < p.download_bytes && p.remaining_bytes > 0
+                  ? tr('models.onboarding.totalMissing', { size: size(preset), total: formatBytes(p.download_bytes) })
+                  : tr('models.onboarding.total', { size: size(preset) })}
+              </p>
+              <p className="ob__note">
+                {tr('models.onboarding.hardwareTitle')}: {hwLine}. {tr('models.hardware.backend', { backend: backendText(rec.backend) })}
+              </p>
+            </details>
           </section>
         )}
 
@@ -457,7 +551,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
                 <CircleCheck width={20} height={20} strokeWidth={1.75} aria-hidden />
                 <span>
                   <strong>{tr('models.onboarding.chatReadyTitle')}</strong>
-                  {tr('models.onboarding.chatReadyBody')}
+                  {tr(quickReady ? 'models.onboarding.quickReadyBody' : 'models.onboarding.chatReadyBody')}
                 </span>
               </div>
             )}
@@ -484,7 +578,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
               </>
             )}
             <ul className="ob__items">
-              {shownOrder(p).map((id) => {
+              {shownOrder(p, quick?.id).map((id) => {
                 const m = byId.get(id)
                 if (!m) return null
                 const frac = jobFraction(m.job)
@@ -492,8 +586,8 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
                 return (
                   <li key={id} className="ob__item">
                     <span className="ob__item-name">
-                      {m.name} <span className="mm-row__variant">· {m.variant}</span>
-                      {m.state === 'failed' && <small>{jobErrorText(m.job?.error)}</small>}
+                      {partName(m)}
+                      <small>{m.state === 'failed' ? jobErrorText(m.job?.error) : m.name}</small>
                     </span>
                     <span className="ob__item-size">{formatBytes(m.size_bytes)}</span>
                     <span className={cx('ob__item-state', tone && `ob__item-state--${tone}`)}>
@@ -594,8 +688,8 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
   )
 }
 
-/** The set as a person reads it: chat model, image model, extras, then the engines they need. */
-function shownOrder(p: { ids: string[]; chat: string | null; image: string | null; extras: string[]; engines: string[] }): string[] {
-  const first = [p.chat, p.image, ...p.extras, ...p.engines].filter((x): x is string => !!x && p.ids.includes(x))
+/** The set as a person reads it and as it loads: the chat, the images, the extras, then the engines they need. */
+function shownOrder(p: { ids: string[]; chat: string | null; image: string | null; extras: string[]; engines: string[] }, quick?: string): string[] {
+  const first = [quick, p.chat, p.image, ...p.extras, ...p.engines].filter((x): x is string => !!x && p.ids.includes(x))
   return [...new Set([...first, ...p.ids])]
 }

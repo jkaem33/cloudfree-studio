@@ -1,0 +1,298 @@
+{
+ "about": "Cases for text_edits.py and web/src/lib/editBlocks.ts: both have to give the same result.",
+ "blocks": [
+  {
+   "name": "more separator lines than a block may have",
+   "text": "a\n",
+   "answer": "<<<<<<< SEARCH\na\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\nb\n>>>>>>> REPLACE",
+   "error": "more than 50"
+  },
+  {
+   "name": "one line",
+   "text": "a\nb\nc\n",
+   "answer": "<<<<<<< SEARCH\nb\n=======\nB\n>>>>>>> REPLACE",
+   "result": "a\nB\nc\n"
+  },
+  {
+   "name": "text around the blocks and a code fence",
+   "text": "a\nb\nc",
+   "answer": "Here it is:\n```\n<<<<<<< SEARCH\nb\n=======\nB\nBB\n>>>>>>> REPLACE\n```\nDone.",
+   "result": "a\nB\nBB\nc"
+  },
+  {
+   "name": "two blocks, the second sees the first",
+   "text": "one\ntwo\nthree\n",
+   "answer": "<<<<<<< SEARCH\none\n=======\ntwo again\n>>>>>>> REPLACE\n\n<<<<<<< SEARCH\nthree\n=======\n3\n>>>>>>> REPLACE",
+   "result": "two again\ntwo\n3\n"
+  },
+  {
+   "name": "lines go",
+   "text": "a\nb\nc\n",
+   "answer": "<<<<<<< SEARCH\nb\n=======\n>>>>>>> REPLACE",
+   "result": "a\nc\n"
+  },
+  {
+   "name": "several places",
+   "text": "x\na\nx\n",
+   "answer": "<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE",
+   "error": "several places (lines 1, 3)"
+  },
+  {
+   "name": "one more line makes it one place",
+   "text": "x\na\nx\n",
+   "answer": "<<<<<<< SEARCH\na\nx\n=======\na\ny\n>>>>>>> REPLACE",
+   "result": "x\na\ny\n"
+  },
+  {
+   "name": "spaces at the line end do not matter",
+   "text": "a  \nb\t\nc",
+   "answer": "<<<<<<< SEARCH\na\nb\n=======\nA\nB\n>>>>>>> REPLACE",
+   "result": "A\nB\nc"
+  },
+  {
+   "name": "other indentation, moved evenly",
+   "text": "def f():\n    if x:\n        return 1\n    return 2\n",
+   "answer": "<<<<<<< SEARCH\nif x:\n    return 1\n=======\nif x:\n    y = 1\n\n    return y\n>>>>>>> REPLACE",
+   "result": "def f():\n    if x:\n        y = 1\n\n        return y\n    return 2\n"
+  },
+  {
+   "name": "less indentation in the file",
+   "text": "a:\n  b: 1\n",
+   "answer": "<<<<<<< SEARCH\n    b: 1\n=======\n    b: 2\n    c: 3\n>>>>>>> REPLACE",
+   "result": "a:\n  b: 2\n  c: 3\n"
+  },
+  {
+   "name": "uneven indentation is no match",
+   "text": "a\n  b\n",
+   "answer": "<<<<<<< SEARCH\n a\n b\n=======\n a\n c\n>>>>>>> REPLACE",
+   "error": "is not in the file"
+  },
+  {
+   "name": "exact beats tolerant",
+   "text": "  a\na\n",
+   "answer": "<<<<<<< SEARCH\na\n=======\nA\n>>>>>>> REPLACE",
+   "result": "  a\nA\n"
+  },
+  {
+   "name": "tolerant only if it is one place",
+   "text": "  a\n\ta\n",
+   "answer": "<<<<<<< SEARCH\na\n=======\nA\n>>>>>>> REPLACE",
+   "error": "several places"
+  },
+  {
+   "name": "part of one long line",
+   "text": "<b>one</b><i>two</i>\nmore",
+   "answer": "<<<<<<< SEARCH\n<i>two</i>\n=======\n<i>2</i>\n>>>>>>> REPLACE",
+   "result": "<b>one</b><i>2</i>\nmore"
+  },
+  {
+   "name": "part that stands twice in the line",
+   "text": "one two one",
+   "answer": "<<<<<<< SEARCH\none\n=======\n1\n>>>>>>> REPLACE",
+   "error": "several places"
+  },
+  {
+   "name": "empty lines around the search text",
+   "text": "a\nb\nc\n",
+   "answer": "<<<<<<< SEARCH\n\nb\n\n=======\n\nB\n\n>>>>>>> REPLACE",
+   "result": "a\nB\nc\n"
+  },
+  {
+   "name": "not there, with a hint",
+   "text": "start\nmiddle\nend\n",
+   "answer": "<<<<<<< SEARCH\nstart\nother\n=======\nx\n>>>>>>> REPLACE",
+   "error": "Its first line stands in line 1"
+  },
+  {
+   "name": "empty search",
+   "text": "a",
+   "answer": "<<<<<<< SEARCH\n\n=======\nx\n>>>>>>> REPLACE",
+   "error": "SEARCH part is empty"
+  },
+  {
+   "name": "no end",
+   "text": "a",
+   "answer": "<<<<<<< SEARCH\na\n=======\nb",
+   "error": "no '>>>>>>> REPLACE' line"
+  },
+  {
+   "name": "no middle",
+   "text": "a",
+   "answer": "<<<<<<< SEARCH\na\n>>>>>>> REPLACE",
+   "error": "no '=======' line"
+  },
+  {
+   "name": "the file has such a line itself",
+   "text": "Title\n=======\ntext\n",
+   "answer": "<<<<<<< SEARCH\nTitle\n=======\n=======\nName\n=======\n>>>>>>> REPLACE",
+   "result": "Name\n=======\ntext\n"
+  },
+  {
+   "name": "other line ends in the answer",
+   "text": "a\nb",
+   "answer": "<<<<<<< SEARCH\r\nb\r\n=======\r\nc\r\n>>>>>>> REPLACE",
+   "result": "a\nc"
+  },
+  {
+   "name": "one of two blocks does not fit: nothing changes",
+   "text": "a\nb",
+   "answer": "<<<<<<< SEARCH\na\n=======\nA\n>>>>>>> REPLACE\n<<<<<<< SEARCH\nz\n=======\nZ\n>>>>>>> REPLACE",
+   "error": "Block 2: The SEARCH part is not in the file"
+  },
+  {
+   "name": "no block",
+   "text": "a",
+   "answer": "Nothing to change.",
+   "result": null
+  }
+ ],
+ "leave_out": [
+  {
+   "before": "a\nb\nc\nd",
+   "after": "A\nb\nC\nD\nd",
+   "places": [
+    [
+     0,
+     1,
+     0,
+     1
+    ]
+   ],
+   "result": "a\nb\nC\nD\nd"
+  },
+  {
+   "before": "a\nb\nc\nd",
+   "after": "A\nb\nC\nD\nd",
+   "places": [
+    [
+     2,
+     3,
+     2,
+     4
+    ]
+   ],
+   "result": "A\nb\nc\nd"
+  },
+  {
+   "before": "a\nb\nc\nd",
+   "after": "A\nb\nC\nD\nd",
+   "places": [
+    [
+     0,
+     1,
+     0,
+     1
+    ],
+    [
+     2,
+     3,
+     2,
+     4
+    ]
+   ],
+   "result": "a\nb\nc\nd"
+  },
+  {
+   "before": "a\nb",
+   "after": "a\nnew\nb",
+   "places": [
+    [
+     1,
+     1,
+     1,
+     2
+    ]
+   ],
+   "result": "a\nb"
+  },
+  {
+   "before": "",
+   "after": "a\n",
+   "places": [
+    [
+     0,
+     0,
+     0,
+     2
+    ]
+   ],
+   "result": ""
+  },
+  {
+   "before": "a\nb",
+   "after": "a",
+   "places": [
+    [
+     1,
+     2,
+     1,
+     1
+    ]
+   ],
+   "result": "a\nb"
+  },
+  {
+   "before": "a\nb",
+   "after": "A\nB",
+   "places": [
+    [
+     1,
+     2,
+     1,
+     2
+    ],
+    [
+     0,
+     1,
+     0,
+     1
+    ]
+   ],
+   "result": null
+  },
+  {
+   "before": "a",
+   "after": "b",
+   "places": [
+    [
+     0,
+     5,
+     0,
+     1
+    ]
+   ],
+   "result": null
+  },
+  {
+   "before": "a\nb\u2028c\fd\ne\n",
+   "after": "A\rA\nb\u2028c\fd\nE\n",
+   "places": [
+    [
+     2,
+     3,
+     2,
+     3
+    ]
+   ],
+   "result": "A\rA\nb\u2028c\fd\ne\n"
+  }
+ ],
+ "lines": [
+  {
+   "text": "a\rb\r\nc\u2028d\u2029e\u0085f\u000bg\fh\u001ci\n",
+   "count": 3
+  },
+  {
+   "text": "a\r\n\r\nb",
+   "count": 3
+  },
+  {
+   "text": "a\rb",
+   "count": 1
+  },
+  {
+   "text": "",
+   "count": 0
+  }
+ ]
+}

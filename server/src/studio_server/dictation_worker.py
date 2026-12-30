@@ -6,8 +6,8 @@ Linux; the files in the model folder decide (`dictation.onnx_files`).
 Commands:
 - `{"cmd": "load"}` → `{"ok": true}` or `{"ok": false, "error": "…"}`
 - `{"cmd": "transcribe", "pcm": "<base64, 16 bit, 16 kHz, mono>", "language": "de"}`
-  → `{"text": "…", "seconds": 0.5}` or `{"error": "…"}`; sherpa-onnx adds `"parts"`, the texts
-  of the windows it read
+  → `{"text": "…", "seconds": 0.5}` or `{"error": "…"}`; sherpa-onnx adds `"parts"`, the windows
+  it read, mlx-whisper `"segments"` (`dictation.without_ghosts`)
 - `{"cmd": "quit"}` → the process ends
 
 The audio comes as a sequence of numbers (no ffmpeg needed, lab 2026-12-16) and never
@@ -78,8 +78,9 @@ class OnnxWhisper:
             stream = self.recognizer.create_stream()
             stream.accept_waveform(SAMPLE_RATE, window)
             self.recognizer.decode_stream(stream)
-            parts.append(stream.result.text.strip())
-        return {"text": " ".join(parts).strip(), "parts": parts, "seconds": round(time.monotonic() - started, 2)}
+            parts.append({"text": stream.result.text.strip(), "start": start / SAMPLE_RATE, "end": end / SAMPLE_RATE})
+        return {"text": " ".join(part["text"] for part in parts).strip(), "parts": parts,
+                "seconds": round(time.monotonic() - started, 2)}
 
 
 def _load(model_dir: Path) -> None:
@@ -108,7 +109,10 @@ def _transcribe(model_dir: Path, req: dict[str, Any]) -> dict[str, Any]:
         temperature=(0.0, 0.2, 0.4),
         condition_on_previous_text=False,
     )
-    return {"text": str(result.get("text") or ""), "seconds": round(time.monotonic() - started, 2)}
+    measures = ("start", "end", "no_speech_prob", "avg_logprob", "compression_ratio")
+    segments = [{"text": str(segment["text"]), **{name: float(segment[name]) for name in measures}}
+                for segment in result["segments"]]
+    return {"text": str(result.get("text") or ""), "segments": segments, "seconds": round(time.monotonic() - started, 2)}
 
 
 def main(argv: list[str]) -> int:

@@ -12,6 +12,7 @@ deleted storyboards move to `storyboards/papierkorb/`.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 import shutil
@@ -20,7 +21,9 @@ from typing import Any
 
 from . import i18n
 from .i18n import msg
-from .storage import now_iso, read_json, unique_target, write_json
+from .storage import filled, fitting, name_damaged, now_iso, read_json, unique_target, write_json
+
+log = logging.getLogger("studio.storyboard")
 
 ID_RE = re.compile(r"^sb-[0-9a-f]{12}$")
 SHOT_ID_RE = re.compile(r"^s-[0-9a-f]{8}$")
@@ -54,6 +57,15 @@ SEED_MODES = ("gleich", "zufall")
 PLANNING = "plant"
 READY = "bereit"
 FAILED = "fehler"
+
+# What a stored storyboard may hold (a restored backup can bring any other kind), and what every reader relies on
+_SHOT = {**dict.fromkeys(("id", "titel", "beschreibung", "prompt", "job_id", "image_id", "sheet", "state", "error"), str), "seed": (int, float)}
+_BOARD = {**dict.fromkeys(("titel", "geschichte", "stil", "format", "seed_modus", "state", "error", "created_at", "updated_at",
+                           "gerendert_at"), str),
+          "anzahl": int, "seed": (int, float), "shots": [_SHOT]}
+_BOARD_NEEDS = {"titel": "", "geschichte": "", "stil": "", "format": "breit", "seed_modus": "gleich", "state": READY,
+                "created_at": "", "updated_at": "", "seed": 0}
+_SHOT_NEEDS = {"titel": "", "beschreibung": "", "prompt": ""}
 
 i18n.register({
     # Planning prompt: title and shot texts are shown in the UI, so they come in the UI
@@ -96,22 +108,22 @@ i18n.register({
     "prompt.storyboard.story": {"en": "Story:\n{story}", "de": "Geschichte:\n{story}"},
     # Errors (HTTP details, storyboard error)
     "storyboard.no_list": {
-        "en": "The chat model did not write a readable shot list. Try “Plan again”.",
-        "de": "Das Chatmodell hat keine lesbare Shotliste geschrieben. Versuch es mit „Neu planen“.",
+        "en": "The chat model did not write any readable scenes. Try “Plan again”.",
+        "de": "Das Chatmodell hat keine lesbaren Szenen geschrieben. Versuch es mit „Neu planen“.",
     },
     "storyboard.no_shots": {
-        "en": "The chat model did not write any shots with a prompt. Try “Plan again”.",
-        "de": "Das Chatmodell hat keine Shots mit Prompt geschrieben. Versuch es mit „Neu planen“.",
+        "en": "The chat model did not describe any scenes. Try “Plan again”.",
+        "de": "Das Chatmodell hat keine Szenen beschrieben. Versuch es mit „Neu planen“.",
     },
     "storyboard.story_needed": {"en": "Write down the story first.", "de": "Schreib zuerst die Geschichte auf."},
     "storyboard.story_too_long": {
         "en": "The story is too long (at most {max} characters).",
         "de": "Die Geschichte ist zu lang (höchstens {max} Zeichen).",
     },
-    "storyboard.count_not_number": {"en": "The number of shots is not a number.", "de": "Die Zahl der Shots ist keine Zahl."},
+    "storyboard.count_not_number": {"en": "The number of images is not a number.", "de": "Die Zahl der Bilder ist keine Zahl."},
     "storyboard.count_range": {
-        "en": "A storyboard has {min} to {max} shots.",
-        "de": "Ein Storyboard hat {min} bis {max} Shots.",
+        "en": "A storyboard has {min} to {max} images.",
+        "de": "Ein Storyboard hat {min} bis {max} Bilder.",
     },
     "storyboard.unknown_format": {"en": "Unknown format. Allowed: {allowed}.", "de": "Unbekanntes Format. Erlaubt: {allowed}."},
     "storyboard.seed_modes": {
@@ -127,10 +139,10 @@ i18n.register({
         "de": "Dieses Storyboard wird gerade geplant. Warte kurz oder stopp das Planen.",
     },
     "storyboard.title_empty": {"en": "The title is empty.", "de": "Der Titel ist leer."},
-    "storyboard.shots_missing": {"en": "The shot list is missing.", "de": "Die Shotliste fehlt."},
-    "storyboard.too_many_shots": {"en": "At most {max} shots.", "de": "Höchstens {max} Shots."},
-    "storyboard.shot_not_object": {"en": "A shot is not an object.", "de": "Ein Shot ist kein Objekt."},
-    "storyboard.shot_needs_prompt": {"en": "Every shot needs a prompt.", "de": "Jeder Shot braucht einen Prompt."},
+    "storyboard.shots_missing": {"en": "The scenes are missing.", "de": "Die Szenen fehlen."},
+    "storyboard.too_many_shots": {"en": "At most {max} scenes.", "de": "Höchstens {max} Szenen."},
+    "storyboard.shot_not_object": {"en": "A scene is not an object.", "de": "Eine Szene ist kein Objekt."},
+    "storyboard.shot_needs_prompt": {"en": "Every scene needs a description of its image.", "de": "Jede Szene braucht eine Beschreibung ihres Bildes."},
 })
 
 # German prompt, kept for old imports; plan_messages() follows the language
@@ -266,9 +278,13 @@ class StoryboardStore:
         path = self._path(sb_id)
         if path is None:
             return None
-        data = read_json(path)
-        if not isinstance(data, dict) or data.get("id") != sb_id or not isinstance(data.get("shots"), list):
+        data = fitting(read_json(path), _BOARD)
+        if data is None or data.get("id") != sb_id or data.get("shots") is None:
             return None
+        data = filled(data, _BOARD_NEEDS)
+        if not MIN_SHOTS <= (data.get("anzahl") or 0) <= MAX_SHOTS:
+            data["anzahl"] = DEFAULT_SHOTS
+        data["shots"] = [filled(shot, _SHOT_NEEDS) for shot in data["shots"] if shot.get("id")]
         return data
 
     def list(self) -> list[dict[str, Any]]:
@@ -279,7 +295,9 @@ class StoryboardStore:
             sb = self.get(path.stem)
             if sb is not None:
                 out.append(sb)
-        out.sort(key=lambda s: s.get("updated_at") or "", reverse=True)
+            else:
+                name_damaged(log, path)
+        out.sort(key=lambda s: s["updated_at"], reverse=True)
         return out
 
     def _write(self, sb: dict[str, Any]) -> dict[str, Any]:

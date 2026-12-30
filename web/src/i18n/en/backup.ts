@@ -3,7 +3,7 @@ export const backup = {
   title: 'Backup',
   create: {
     label: 'Back up your content',
-    hint: 'Copies everything you made to a folder of your choice, best on an external drive. You can keep working meanwhile.',
+    hint: 'Copies everything you made into a folder, best on an external drive.',
     action: 'Back up …',
     planTitle: 'Ready to back up',
     where: 'Folder',
@@ -17,7 +17,7 @@ export const backup = {
   },
   auto: {
     label: 'Automatic backup',
-    hint: 'Makes the same backup by itself when Studio is idle. Unchanged files take no extra space, except on exFAT drives.',
+    hint: 'Studio does it when it has nothing else to do.',
     every: { off: 'Off', day: 'Every day', week: 'Every week' },
     last: 'Last one',
     never: 'None yet',
@@ -37,7 +37,7 @@ export const backup = {
     chats: 'Chats with attachments and documents, notes, facts, personas and templates',
     images: 'Images, videos and audio',
     projects: 'Projects, storyboards, night shifts and waiting jobs',
-    workspace: 'Workflows, own tools, layouts, prompts, favorites and drafts',
+    workspace: 'Workflows, own tools, layouts, saved texts, favorites and drafts',
     schedules: 'Schedules. After a restore they are paused until you turn them on again.',
     settings: 'Settings, the list of your knowledge folders and your model choices',
     no: 'Not in the backup',
@@ -50,12 +50,12 @@ export const backup = {
   },
   verify: {
     label: 'Check a backup',
-    hint: 'Reads every file of a backup and compares it with the list made back then.',
+    hint: 'Reads every file and tells you whether the backup is whole.',
     action: 'Check …',
   },
   restore: {
     label: 'Restore a backup',
-    hint: 'Replaces your present content after a restart. The replaced content is kept in its own folder.',
+    hint: 'Brings it back after a restart. What you have now is kept in its own folder.',
     action: 'Restore …',
     askTitle: 'Restore this backup?',
     askWhat: 'Studio checks the backup first and copies it. It takes the place of your present content at the next start.',
@@ -116,7 +116,7 @@ export const backup = {
   notice: {
     restored: 'Your backup is back',
     restoredKept: 'The content from before is in this folder: {path}',
-    restoredSchedules: 'Schedules are paused. Turn them on again under Automations.',
+    restoredSchedules: 'Schedules are paused. Turn them on again under Workspace › Run on a schedule.',
     notRestored: 'The backup could not be put in place',
     ok: 'OK',
     late: 'Studio was slow to answer. Reload to see your saved workflows, prompts and drafts.',

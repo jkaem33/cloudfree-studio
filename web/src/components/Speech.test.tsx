@@ -5,7 +5,7 @@ import { it, expect, vi } from 'vitest'
 import { getLang } from '../i18n'
 import { AutoRead, Speech } from './Speech'
 
-it('only reads new completed local turns after opt-in and cancels on exit', () => {
+it('only reads new completed local turns while it is on, and cancels on exit', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const synth = Object.assign(new EventTarget(), {
     getVoices: () => [{ lang: getLang(), localService: false }],
@@ -18,17 +18,18 @@ it('only reads new completed local turns after opt-in and cancels on exit', () =
   })
   const container = document.createElement('div')
   const root = createRoot(container)
-  const render = (pending: boolean, stopped = false) => act(() => {
-    root.render(<AutoRead live={pending} message={{ role: 'assistant', key: 'id', content: 'Hello', pending, stopped }} />)
+  const render = (pending: boolean, stopped = false, on = true) => act(() => {
+    root.render(<AutoRead on={on} live={pending} message={{ role: 'assistant', key: 'id', content: 'Hello', pending, stopped }} />)
   })
   try {
     render(false)
-    expect(container.querySelector('button')).toBeNull()
-    synth.getVoices = () => [{ lang: getLang(), localService: true }]
-    act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
     render(true)
     render(false)
-    act(() => container.querySelector('button')!.click())
+    expect(synth.speak).not.toHaveBeenCalled() // no voice of this computer
+    synth.getVoices = () => [{ lang: getLang(), localService: true }]
+    act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
+    render(true, false, false)
+    render(false, false, false)
     render(true)
     render(false, true)
     expect(synth.speak).not.toHaveBeenCalled()
@@ -95,6 +96,35 @@ it('stops reading when the window around it closes, although the text stays', ()
     expect(button.getAttribute('aria-label')).toBe(idle)
     act(() => { dialog.dispatchEvent(new Event('close')) })
     expect(synth.cancel).toHaveBeenCalledOnce()
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('reads the same cleaned text by itself and with the button', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const synth = Object.assign(new EventTarget(), {
+    getVoices: () => [{ lang: getLang(), localService: true }], speak: vi.fn(), cancel: vi.fn(),
+  })
+  vi.stubGlobal('speechSynthesis', synth)
+  vi.stubGlobal('SpeechSynthesisUtterance', class {
+    text: string
+    constructor(text: string) { this.text = text }
+  })
+  const content = 'It is **840 euros** [W1] ([W2]).\n```choice\n{"question": "Pay now?", "options": ["Yes", "No"]}\n```'
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const render = (pending: boolean) => act(() => root.render(<>
+    <AutoRead on live={pending} message={{ role: 'assistant', key: 'id', content, pending }} />
+    <Speech text={content} />
+  </>))
+  try {
+    render(true)
+    render(false)
+    act(() => container.querySelector('button')!.click())
+    const aloud = 'It is 840 euros.\nPay now?\n\nYes\nNo'
+    expect(synth.speak.mock.calls.map(([speech]) => speech.text)).toEqual([aloud, aloud])
   } finally {
     act(() => root.unmount())
     vi.unstubAllGlobals()

@@ -14,7 +14,11 @@
   as name and instruction are unchanged.
 - **Notes** ("Remember this", `daten/notizen.json` / `data/notes.json`): a visible,
   editable list about the user. Only what the user confirms is stored; Qwen never
-  writes into it itself.
+  writes into it itself, it can only suggest one (note_tool.py). A note is for every
+  chat or for the chats of one project (`projekt_id`).
+- **Text from a file** (a package, a SKILL.md): the import marks the entry with `imported: true`, and the mark stays when
+  it is edited. `ChatContext.imported` says whether the system message holds such text; a connected program then asks
+  before each call (connections.py).
 
 Everything stays local. The files are small and read again for every answer, so a
 change by hand applies at once.
@@ -22,6 +26,7 @@ change by hand applies at once.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -33,11 +38,13 @@ from typing import Any, Callable
 
 from . import i18n
 from .i18n import msg
-from .storage import load_or_set_aside, now_iso, write_json, write_private_text
+from .storage import load_or_set_aside, now_iso, parse_json, read_json, write_json, write_private_text
 
 log = logging.getLogger("studio.chat_context")
 
 SYSTEM_PROMPT_FILE = "grundanweisung.md"
+ORIGIN_FILE = "system-prompt-origin.json"  # beside it; the same name in both layouts (config.DATA_NAMES)
+ORIGINS_KEPT = 50
 PERSONAS_FILE = "personas.json"
 NOTES_FILE = "notizen.json"
 SKILLS_FILE = "skills.json"
@@ -217,7 +224,11 @@ i18n.register({
         "de": "Die gespeicherten Einträge lassen sich gerade nicht lesen, deshalb wurde nichts geändert. Prüfe das "
               "Laufwerk und die Zugriffsrechte.",
     },
-    "context.persona_needs_name": {"en": "The persona needs a name.", "de": "Die Persona braucht einen Namen."},
+    "context.changed": {
+        "en": "Something was changed here in the meantime. Try it once more.",
+        "de": "Hier hat sich inzwischen etwas geändert. Versuch es noch einmal.",
+    },
+    "context.persona_needs_name": {"en": "The persona needs a name.", "de": "Die Rolle braucht einen Namen."},
     "context.persona_name_too_long": {
         "en": "The name may be at most {max} characters long.",
         "de": "Der Name darf höchstens {max} Zeichen lang sein.",
@@ -227,10 +238,10 @@ i18n.register({
         "de": "Die Anweisung darf höchstens {max} Zeichen lang sein.",
     },
     "context.unknown_profile": {"en": "Unknown answer style.", "de": "Unbekannter Antwortstil."},
-    "context.too_many_personas": {"en": "At most {max} personas.", "de": "Höchstens {max} Personas."},
+    "context.too_many_personas": {"en": "At most {max} personas.", "de": "Höchstens {max} Rollen."},
     "context.persona_exists": {
         "en": "A persona with this name already exists.",
-        "de": "Eine Persona mit diesem Namen gibt es schon.",
+        "de": "Eine Rolle mit diesem Namen gibt es schon.",
     },
     "context.note_empty": {"en": "The note is empty.", "de": "Die Notiz ist leer."},
     "context.note_too_long": {
@@ -241,13 +252,17 @@ i18n.register({
         "en": "At most {max} notes. Delete an old one before you save a new one.",
         "de": "Höchstens {max} Notizen. Lösch eine alte, bevor du eine neue speicherst.",
     },
+    "context.too_many_project_notes": {
+        "en": "At most {max} notes per project. Delete an old one before you save a new one.",
+        "de": "Höchstens {max} Notizen pro Projekt. Lösch eine alte, bevor du eine neue speicherst.",
+    },
     # Parts of the system message for Qwen (in the language of the UI)
     "context.role": {"en": "Role for this chat ({name}):", "de": "Rolle für diesen Chat ({name}):"},
     "context.notes": {
         "en": "Notes about the user (confirmed by them; use them when they fit and do not mention them unprompted):",
         "de": "Notizen über den Nutzer (von ihm bestätigt; nutze sie, wenn sie passen, und erwähne sie nicht ungefragt):",
     },
-    # What the page draws (web/src/lib/chart.ts, mermaid.ts). Not part of the base instruction: it
+    # What the page draws (web/src/lib/chart.ts, mermaid.ts), and the files an answer can become. Not part of the base instruction: it
     # also holds when the person wrote their own.
     "context.charts": {
         "en": "Cloudfree Studio draws two kinds of code blocks. When numbers are easier to grasp as a picture, or the "
@@ -255,13 +270,31 @@ i18n.register({
               "\"title\": \"…\", \"unit\": \"€\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Rent\", "
               "\"values\": [800, 820]}]}. The type is bar, line, area or pie. Use only numbers that are known, never "
               "invented ones. For steps, processes and conversations between parties write a mermaid block with flowchart "
-              "or sequenceDiagram and short labels.",
+              "or sequenceDiagram and short labels. The user can save every answer as a Word, Excel or PowerPoint file: "
+              "write the content and no program for it. A presentation has one heading (##) for each slide, below it a few "
+              "short bullet points, a table or a chart, and what is to be said as a line that starts with Notes:.",
         "de": "Cloudfree Studio zeichnet zwei Arten von Codeblöcken. Wenn Zahlen als Bild leichter zu erfassen sind oder "
               "der Nutzer ein Diagramm will, schreib einen Block mit der Sprache chart und diesem JSON: {\"type\": \"bar\", "
               "\"title\": \"…\", \"unit\": \"€\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Miete\", "
               "\"values\": [800, 820]}]}. Der Typ ist bar, line, area oder pie. Nimm nur bekannte Zahlen, nie erfundene. "
               "Für Schritte, Abläufe und den Austausch zwischen Beteiligten schreib einen mermaid-Block mit flowchart oder "
-              "sequenceDiagram und kurzen Beschriftungen.",
+              "sequenceDiagram und kurzen Beschriftungen. Der Nutzer kann jede Antwort als Word-, Excel- oder "
+              "PowerPoint-Datei speichern: Schreib den Inhalt und kein Programm dafür. Eine Präsentation hat für jede Folie "
+              "eine Überschrift (##), darunter wenige kurze Stichpunkte, eine Tabelle oder ein Diagramm, und was gesagt "
+              "werden soll in einer Zeile, die mit Notizen: beginnt.",
+    },
+    # Questions with buttons (web: ChoiceBlock.tsx)
+    "context.choice": {
+        "en": "If the user wants to choose with buttons, or you cannot go on without a decision by the user, end your message with this "
+              "block, with your own question and two to five short options instead of the dots, in the language of the user:\n"
+              "```choice\n{\"question\": \"…\", \"options\": [\"…\", \"…\"]}\n```\n"
+              "Cloudfree Studio makes buttons of it, without a tool. The user picks one or writes something else. Without being asked, "
+              "use it only when the answer really changes what you do.",
+        "de": "Wenn der Nutzer mit Knöpfen auswählen will oder du ohne eine Entscheidung des Nutzers nicht weiterkommst, beende deine "
+              "Nachricht mit diesem Block, mit deiner Frage und zwei bis fünf kurzen Möglichkeiten statt der Punkte, in der Sprache des "
+              "Nutzers:\n```choice\n{\"question\": \"…\", \"options\": [\"…\", \"…\"]}\n```\n"
+              "Cloudfree Studio macht daraus Knöpfe, ohne Werkzeug. Der Nutzer wählt eine oder schreibt etwas anderes. Ungefragt nur, "
+              "wenn die Antwort wirklich ändert, was du tust.",
     },
     "context.earlier_chat": {"en": "an earlier chat", "de": "einem früheren Chat"},
     "context.continues": {
@@ -288,6 +321,19 @@ def _clean_block(text: str, limit: int) -> str:
     return "\n".join(lines).strip()[:limit]
 
 
+def set_origin(item: dict[str, Any], data: dict[str, Any]) -> None:
+    """`imported`: the text came from a file, so somebody else may have written it. True marks the entry, a change without
+    a word about it keeps the mark, and only taking the import back (False) removes it."""
+    if data.get("imported") is True:
+        item["imported"] = True
+    elif data.get("imported") is False:
+        item.pop("imported", None)
+
+
+def origin_of(item: dict[str, Any]) -> dict[str, bool]:
+    return {"imported": True} if item.get("imported") is True else {}
+
+
 def date_values(now: datetime | None = None, lang: str | None = None) -> dict[str, str]:
     """Placeholder values in the given language; English and German placeholder names."""
     now = now or datetime.now()
@@ -308,9 +354,38 @@ def render_template(template: str, now: datetime | None = None, lang: str | None
     return text
 
 
+def _fingerprint(text: str) -> str:
+    return hashlib.sha256(_clean_block(text, SYSTEM_PROMPT_MAX).encode()).hexdigest()
+
+
+def read_origins(path: Path) -> list[str] | None:
+    """Fingerprints of the base instructions that came from a file. None: nobody can tell any more."""
+    try:
+        found = parse_json(path.read_bytes())
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    known = found.get("imported") if isinstance(found, dict) else None
+    return [h for h in known if isinstance(h, str)] if isinstance(known, list) else None
+
+
+def join_origins(current: Path, restored: Path, with_text: bool) -> None:
+    """A restore only adds fingerprints: those of this installation stay, at the end, because `mark_imported` drops the
+    first ones. `now` belongs to the text in effect, which comes from the backup (`with_text`) or stays."""
+    if not current.exists():  # nothing to add, or done before a crash
+        return
+    own, theirs = read_origins(current) or [], read_origins(restored) or []
+    told_by = restored if with_text else current
+    now = read_origins(told_by) is None or bool((read_json(told_by) or {}).get("now"))
+    known = set(own)
+    write_json(restored, {"version": 1, "imported": [*(h for h in theirs if h not in known), *own], **({"now": True} if now else {})})
+
+
 class SystemPromptStore:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._lock = threading.Lock()
 
     def ensure(self) -> None:
         """Write the default if the file is missing (so the person finds and can edit it)."""
@@ -339,12 +414,43 @@ class SystemPromptStore:
             return default
         return text
 
-    def write(self, text: str) -> str:
+    def write(self, text: str, imported: bool | None = None) -> str:
+        """`imported`: the text comes from a file (True), or it is what stood there before an import (what it was then).
+        Without it this is an edit, and an edit of a text from a file stays one, however much of it is new. Only the
+        standard text or an empty field ends that."""
         clean = _clean_block(text, SYSTEM_PROMPT_MAX + 1)
         if len(clean) > SYSTEM_PROMPT_MAX:
             raise ContextError(msg("context.system_prompt_too_long", max=SYSTEM_PROMPT_MAX))
-        write_private_text(self.path, (clean or default_system_prompt()) + "\n")
+        standard = not clean or _is_default_system_prompt(clean)
+        with self._lock:
+            marked = not standard and (self.imported() if imported is None else imported)
+            if marked:
+                self.mark_imported(clean)  # first: the text must not be there without its mark
+            write_private_text(self.path, (clean or default_system_prompt()) + "\n")
+            if not marked and self._origins() != []:
+                write_json(self.origin_path, {"version": 1, "imported": []})
         return self.read()
+
+    @property
+    def origin_path(self) -> Path:
+        return self.path.with_name(ORIGIN_FILE)
+
+    def _origins(self) -> list[str] | None:
+        return read_origins(self.origin_path)
+
+    def mark_imported(self, text: str) -> None:
+        """The text in effect, now or in a moment, came from a file. `now` holds for whatever becomes of it, also in an editor
+        outside Studio; the fingerprints say it after a restore, which can bring another text (`join_origins`)."""
+        known, print_ = self._origins() or [], _fingerprint(text)
+        write_json(self.origin_path, {"version": 1, "imported": [*(h for h in known if h != print_), print_][-ORIGINS_KEPT:], "now": True})
+
+    def imported(self) -> bool:
+        """Is the base instruction in effect a text from a file, or was it made out of one?"""
+        text = self.read()
+        if _is_default_system_prompt(text):
+            return False
+        known, found = self._origins(), read_json(self.origin_path)
+        return known is None or _fingerprint(text) in known or isinstance(found, dict) and found.get("now") is True
 
     def view(self) -> dict[str, Any]:
         text = self.read()
@@ -370,11 +476,36 @@ class _JsonList:
         # a damaged file waits here instead of being replaced by the next save (shown in the status)
         self.broken_dir = broken_dir or path.parent / "broken"
         self._lock = threading.Lock()
+        self._staged: list[dict[str, Any]] | None = None  # set in a copy from `staged`: nothing reaches the disk
+        self._base: bytes | None = None
+
+    def staged(self) -> _JsonList:
+        """A copy in memory that follows the same rules. What is changed in it is saved in one step with `commit`."""
+        with self._lock:
+            twin = copy.copy(self)
+            twin._lock = threading.Lock()
+            twin._staged = self._load()
+            twin._base = self._raw()
+        return twin
+
+    def commit(self, twin: _JsonList) -> None:
+        with self._lock:
+            if self._raw() != twin._base:
+                raise ContextError(msg("context.changed"), 409)
+            self._save(twin._load())
+
+    def _raw(self) -> bytes | None:
+        try:
+            return self.path.read_bytes()
+        except FileNotFoundError:
+            return None
 
     def _default(self) -> list[dict[str, Any]]:
         return []
 
     def _load(self) -> list[dict[str, Any]]:
+        if self._staged is not None:
+            return copy.deepcopy(self._staged)
         try:
             data, aside = load_or_set_aside(
                 self.path, lambda d: isinstance(d, dict) and isinstance(d.get(self.key), list), self.broken_dir
@@ -390,6 +521,9 @@ class _JsonList:
         return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
 
     def _save(self, items: list[dict[str, Any]]) -> None:
+        if self._staged is not None:
+            self._staged = copy.deepcopy(items)
+            return
         write_json(self.path, {"version": 1, self.key: items})
 
     def list(self) -> list[dict[str, Any]]:
@@ -418,7 +552,9 @@ class PersonaStore(_JsonList):
         profile = item.get("profile")
         name = _clean_line(str(item.get("name") or ""), PERSONA_NAME_MAX) or "Persona"
         prompt = _clean_block(str(item.get("prompt") or ""), PERSONA_PROMPT_MAX)
+        origin = origin_of(item)
         if (name, prompt) in _default_persona_texts(item["id"]):
+            origin = {}  # Studio's own words, whatever way they came
             # Built-in persona with unchanged texts: show it in the current language (file untouched)
             current = next(p for p in default_personas() if p["id"] == item["id"])
             name, prompt = current["name"], current["prompt"]
@@ -430,6 +566,7 @@ class PersonaStore(_JsonList):
             "profile": profile if profile in PROFILES else None,
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
+            **origin,
         }
 
     def _validate(self, data: dict[str, Any], partial: bool = False) -> dict[str, Any]:
@@ -465,6 +602,7 @@ class PersonaStore(_JsonList):
                 raise ContextError(msg("context.persona_exists"), 409)
             now = now_iso()
             item = {"id": secrets.token_hex(6), **fields, "created_at": now, "updated_at": now}
+            set_origin(item, data)
             items.append(item)
             self._save(items)
         return self._normalize(item)
@@ -482,6 +620,7 @@ class PersonaStore(_JsonList):
                 ):
                     raise ContextError(msg("context.persona_exists"), 409)
                 item.update(fields)
+                set_origin(item, data)
                 item["updated_at"] = now_iso()
                 self._save(items)
                 return self._normalize(item)
@@ -497,15 +636,24 @@ class PersonaStore(_JsonList):
             return True
 
 
+def _project_of(note: dict[str, Any]) -> str | None:
+    pid = note.get("projekt_id")
+    return pid if isinstance(pid, str) and pid else None
+
+
 class NoteStore(_JsonList):
+    """Notes: for every chat, or with `projekt_id` for the chats of one project (`ChatContext.notes_for`)."""
+
     key = "notizen"
 
     def _normalize(self, item: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": item["id"],
             "text": _clean_line(str(item.get("text") or ""), NOTE_MAX),
+            "projekt_id": _project_of(item),
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
+            **origin_of(item),
         }
 
     def _text(self, text: str) -> str:
@@ -516,32 +664,61 @@ class NoteStore(_JsonList):
             raise ContextError(msg("context.note_too_long", max=NOTE_MAX))
         return clean
 
-    def add(self, text: str) -> dict[str, Any]:
+    @staticmethod
+    def _check_room(items: list[dict[str, Any]], projekt_id: str | None) -> None:
+        """`NOTES_MAX` for the general ones and for each project: that is what one chat gets of each."""
+        if sum(_project_of(i) == projekt_id for i in items) >= NOTES_MAX:
+            raise ContextError(msg("context.too_many_project_notes" if projekt_id else "context.too_many_notes", max=NOTES_MAX), 409)
+
+    def add(self, text: str, projekt_id: str | None = None) -> dict[str, Any]:
         clean = self._text(text)
         with self._lock:
             items = self._load()
-            if len(items) >= NOTES_MAX:
-                raise ContextError(msg("context.too_many_notes", max=NOTES_MAX), 409)
-            for item in items:
-                if _clean_line(item.get("text") or "", NOTE_MAX).casefold() == clean.casefold():
+            same = [i for i in items if _clean_line(i.get("text") or "", NOTE_MAX).casefold() == clean.casefold()]
+            for item in same:
+                if _project_of(item) in (None, projekt_id):
                     return self._normalize(item)  # already there: do not store twice
+            self._check_room(items, projekt_id)
             now = now_iso()
-            item = {"id": secrets.token_hex(6), "text": clean, "created_at": now, "updated_at": now}
-            items.append(item)
+            if same and projekt_id is None:  # so far only for a project: now for every chat
+                item = same[0]
+                item.pop("projekt_id", None)
+                item["updated_at"] = now
+            else:
+                item = {"id": secrets.token_hex(6), "text": clean, "created_at": now, "updated_at": now,
+                        **({"projekt_id": projekt_id} if projekt_id else {})}
+                items.append(item)
             self._save(items)
         return self._normalize(item)
 
-    def update(self, item_id: str, text: str) -> dict[str, Any] | None:
+    def update(self, item_id: str, text: str, **project: str | None) -> dict[str, Any] | None:
+        """`projekt_id=`: move it to a project (None: to the general ones); left out, it stays where it is."""
         clean = self._text(text)
         with self._lock:
             items = self._load()
             for item in items:
                 if item["id"] == item_id:
+                    if "projekt_id" in project and project["projekt_id"] != _project_of(item):
+                        self._check_room(items, project["projekt_id"])
+                        item["projekt_id"] = project["projekt_id"]
                     item["text"] = clean
                     item["updated_at"] = now_iso()
                     self._save(items)
                     return self._normalize(item)
         return None
+
+    def leave_project(self, projekt_id: str, delete: bool = False) -> None:
+        """The project is deleted: its notes become general ones or go with it."""
+        with self._lock:
+            items = self._load()
+            own = [i for i in items if _project_of(i) == projekt_id]
+            if not own:
+                return
+            if delete:
+                items = [i for i in items if i not in own]
+            for item in own:
+                item.pop("projekt_id", None)
+            self._save(items)
 
     def delete(self, item_id: str) -> bool:
         with self._lock:
@@ -564,6 +741,7 @@ class ChatContext:
         personas_file: Path | None = None,
         notes_file: Path | None = None,
         skills_file: Path | None = None,
+        manners_file: Path | None = None,
         broken_dir: Path | None = None,
     ) -> None:
         # Files default to the legacy names; the app passes Settings.data_path(...) paths
@@ -573,8 +751,26 @@ class ChatContext:
         from .skills import SkillStore
 
         self.skills = SkillStore(skills_file or daten_dir / SKILLS_FILE, broken_dir)
+        from .answer_manners import MannerStore
+
+        self.manners = MannerStore(manners_file or daten_dir / "answer-manners.json", broken_dir)
         # Project of a chat (set by projects.py): context and style go to Qwen
         self.project_for: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None
+        self.project_ids: Callable[[], set[str]] | None = None
+
+    def notes_for(self, projekt: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """The notes for a chat of this project (None: of none): the general ones, then its own."""
+        notes = self.notes_view()
+        pid = (projekt or {}).get("id")
+        return [n for n in notes if not n["projekt_id"]] + [n for n in notes if pid and n["projekt_id"] == pid]
+
+    def notes_view(self) -> list[dict[str, Any]]:
+        """All notes. One of a project that is gone (deleted in an older version, another copy) is a general one."""
+        notes = self.notes.list()
+        if self.project_ids is not None and any(n["projekt_id"] for n in notes):
+            known = self.project_ids()
+            notes = [n if n["projekt_id"] in known else {**n, "projekt_id": None} for n in notes]
+        return notes
 
     def ensure_files(self) -> None:
         self.system.ensure()
@@ -583,36 +779,57 @@ class ChatContext:
         pid = (chat or {}).get("persona_id")
         return self.personas.get(pid) if isinstance(pid, str) and pid else None
 
-    def build(self, chat: dict[str, Any] | None, now: datetime | None = None) -> tuple[str, str]:
+    def _project(self, chat: dict[str, Any] | None) -> dict[str, Any] | None:
+        if self.project_for is None:
+            return None
+        try:
+            return self.project_for(chat)
+        except Exception:  # noqa: BLE001 - answering without project context beats not answering
+            return None
+
+    def imported(self, chat: dict[str, Any] | None) -> bool:
+        """Does the system message of this chat hold text that came from a file? The same entries as in `build`."""
+        projekt = self._project(chat)
+        entries = [self.persona_for(chat), self.manners.own_of(chat), projekt, *self.notes_for(projekt)]
+        return self.system.imported() or any(e is not None and e.get("imported") is True for e in entries)
+
+    def sections(self, chat: dict[str, Any] | None) -> list[tuple[str, str]]:
+        """The parts of the system message with a name each, for "what fills this chat" (chat_flow.py)."""
+        parts: list[tuple[str, str]] = []
+        self.build(chat, parts=parts)
+        return parts
+
+    def build(self, chat: dict[str, Any] | None, now: datetime | None = None,
+              parts: list[tuple[str, str]] | None = None) -> tuple[str, str]:
         """(system message, key). The key changes when the content changes (instruction,
         persona, notes, summary, date, language), but not with the time of day: so the
         prompt cache of a chat stays valid through the day."""
         lang = i18n.current_lang()
         template = self.system.read()
         persona = self.persona_for(chat)
-        notes = self.notes.list()
         summary = (chat or {}).get("summary")
-        projekt = None
-        if self.project_for is not None:
-            try:
-                projekt = self.project_for(chat)
-            except Exception:  # noqa: BLE001 - answering without project context beats not answering
-                projekt = None
+        projekt = self._project(chat)
+        notes = self.notes_for(projekt)
         values = date_values(now, lang)
-        parts = [render_template(template, now, lang), msg("context.charts", lang)]
+        named = parts if parts is not None else []
+        named += [("instruction", render_template(template, now, lang)),
+                  ("instruction", msg("context.charts", lang) + "\n" + msg("context.choice", lang))]
         if persona and persona.get("prompt"):
-            parts.append(msg("context.role", lang, name=persona["name"]) + "\n" + persona["prompt"])
+            named.append(("persona", msg("context.role", lang, name=persona["name"]) + "\n" + persona["prompt"]))
         if projekt:
             from .projects import context_text
 
-            parts.append(context_text(projekt))
+            named.append(("project", context_text(projekt)))
         if notes:
             lines = "\n".join(f"- {n['text']}" for n in notes if n.get("text"))
-            parts.append(msg("context.notes", lang) + "\n" + lines)
+            named.append(("notes", msg("context.notes", lang) + "\n" + lines))
         if isinstance(summary, str) and summary.strip():
             origin = ((chat or {}).get("summary_of") or {}).get("title") or msg("context.earlier_chat", lang)
-            parts.append(msg("context.continues", lang, origin=origin) + "\n" + summary.strip())
-        text = "\n\n".join(p for p in parts if p.strip())
+            named.append(("summary", msg("context.continues", lang, origin=origin) + "\n" + summary.strip()))
+        manner = self.manners.text_for(chat, lang)
+        if manner:
+            named.append(("manner", manner))  # last: what stands nearest to the question is followed best
+        text = "\n\n".join(p for _, p in named if p.strip())
         key_src = json.dumps(
             {
                 "template": template,
@@ -620,9 +837,11 @@ class ChatContext:
                 "persona": persona and {"name": persona["name"], "prompt": persona["prompt"]},
                 "notes": [n["text"] for n in notes],
                 "summary": summary if isinstance(summary, str) else None,
-                "charts": msg("context.charts", lang),
+                "charts": msg("context.charts", lang) + msg("context.choice", lang),
                 # only with a project: without one the key stays as before (existing prompt caches stay valid)
                 **({"projekt": {k: projekt.get(k) for k in ("name", "kontext", "stil")}} if projekt else {}),
+                # likewise: the standard manner adds nothing
+                **({"manner": manner} if manner else {}),
                 # only for English: German keys stay as before
                 **({"lang": lang} if lang != "de" else {}),
             },

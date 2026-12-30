@@ -87,7 +87,7 @@ export function SearchField({ search, resultsId }: { search: SearchState; result
         ref={ref}
         className="side-search__input"
         type="search"
-        placeholder={t('chat.search.label')}
+        placeholder={t('chat.search.placeholder')}
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"
@@ -209,6 +209,7 @@ export function SearchResults({
               <span className="hit__meta">
                 {chatDate(r.updated_at)}
                 {r.hit_count > 0 ? ` · ${t('chat.search.hits', { count: r.hit_count })}` : ''}
+                {r.archived ? ` · ${t('chatView.archive.badge')}` : ''}
               </span>
             </a>
             {r.hits.slice(0, 2).map((h, i) => (

@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from .diagnostics import Metrics
     from .templates import FigurenStore, VorlagenStore
 from .llm import LLMService
-from .storage import now_iso, replace, write_json
+from .storage import now_iso, parse_json, replace, write_json
 from .timing import Timing, Waerme
 from .workbench import Holder, Workbench
 
@@ -107,6 +107,10 @@ i18n.register({
     "jobs.hold.later_after_others": {
         "en": "Render later: starts when the other jobs are finished.",
         "de": "Später rechnen: startet, wenn die anderen Aufträge fertig sind.",
+    },
+    "jobs.hold.schedule": {
+        "en": "A schedule that has waited long enough goes first, then it continues.",
+        "de": "Ein Zeitplan, der lange genug gewartet hat, ist zuerst dran, danach geht es weiter.",
     },
     "jobs.hold.memory_deadline": {"en": "{reason} Starts at {time} at the latest.", "de": "{reason} Startet spätestens {time}."},
     "jobs.holder": {"en": "Image job {sheet} rendering", "de": "Bildauftrag {sheet} rechnet"},
@@ -440,11 +444,12 @@ class JobManager:
             raw = json.loads(data.decode("utf-8"))
             if not isinstance(raw, dict) or not isinstance(raw.get("jobs", []), list):
                 raise ValueError("not a list of jobs")
+            safe = parse_json(data)  # without what no answer could send, in a field nobody checks
         except (ValueError, RecursionError) as exc:
             self._keep_copy(type(exc).__name__)
             return {}
         rows = raw.get("jobs", [])
-        raw["jobs"] = [row for row in rows if _usable(row)]
+        raw = {**safe, "jobs": [good for good, row in zip(safe.get("jobs", []), rows, strict=True) if _usable(row)]}
         if len(raw["jobs"]) < len(rows):
             self._keep_copy(f"{len(rows) - len(raw['jobs'])} unusable jobs")
         return raw
@@ -1214,6 +1219,12 @@ class JobManager:
             if publish:
                 self._publish(job)
 
+    def _other_gate(self) -> tuple[str, str] | None:
+        """An update waits for the restart, or a schedule is next (Workbench.turn)."""
+        if self.update_gate is not None and (gate := self.update_gate()) is not None:
+            return gate
+        return ("ablauf", msg("jobs.hold.schedule")) if self.workbench.turn else None
+
     def _next_runnable(self, queue: list[dict[str, Any]], skip: set[str]) -> dict[str, Any] | None:
         """First waiting job that may start now (FIFO, without head-of-line blocking).
 
@@ -1229,8 +1240,8 @@ class JobManager:
             gate = ("richtlinie", msg(enterprise.denied()))  # ordered before the policy changed: keep, do not render
         if self.user_paused:
             gate = user_pause_gate()
-        if gate is None and self.update_gate is not None:
-            gate = self.update_gate()
+        if gate is None:
+            gate = self._other_gate()
         normal = [j for j in queue if not j.get("spaeter")]
         later = [j for j in queue if j.get("spaeter")]
         chosen: dict[str, Any] | None = None
@@ -1578,8 +1589,8 @@ class JobManager:
             return False
         if gate is None:
             gate = user_pause_gate() if self.user_paused else ops.queue_gate()
-        if gate is None and self.update_gate is not None:
-            gate = self.update_gate()
+        if gate is None:
+            gate = self._other_gate()
         if gate is not None:
             return self._requeue(job, gate)
         return None

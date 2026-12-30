@@ -117,7 +117,7 @@ def test_tool_can_be_switched_off_and_stop_orders_nothing(client, fake_llm, fake
     assert client.patch("/api/einstellungen", json={"bilder_im_chat": False}).status_code == 200
     fake_llm.script = ["Ohne Werkzeug."]
     send(client, chat["id"], "Hallo")
-    assert fake_llm.tools[-1] is None
+    assert chat_tool.TOOL_NAME not in [t["function"]["name"] for t in fake_llm.tools[-1] or []]
     client.patch("/api/einstellungen", json={"bilder_im_chat": True})
     # stopped: no job (only drafts without asking, but nothing against your stop)
     fake_llm.script = ["Ok.", CALL]

@@ -10,8 +10,9 @@ today, so the next question still has it.
 A skill can also be chosen by hand for one message (`skill` on the own message, a copy of name and
 text). That works in image mode too, where a model has no tools.
 
-Only the person writes skills (`skills.json`); the model cannot change them. The tool name stays
-as it is (stored data), like the one of `chat_tool.py`.
+Only the person writes skills (`skills.json`); the model cannot change them. One from a file carries
+`imported: true`: while it is switched on, its name and sentence stand in every prompt, so connected
+programs ask before each call. The tool name stays as it is (stored data), like the one of `chat_tool.py`.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import secrets
 from typing import Any
 
 from . import i18n
-from .chat_context import ContextError, _clean_block, _clean_line, _JsonList
+from .chat_context import ContextError, _clean_block, _clean_line, _JsonList, origin_of, set_origin
 from .i18n import msg
 from .storage import now_iso
 
@@ -123,6 +124,7 @@ class SkillStore(_JsonList):
             "enabled": bool(item.get("enabled", True)),
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
+            **origin_of(item),
         }
 
     def enabled(self) -> list[dict[str, Any]]:
@@ -164,6 +166,7 @@ class SkillStore(_JsonList):
             self._check_name(items, fields["name"])
             now = now_iso()
             item = {"id": secrets.token_hex(6), **fields, "created_at": now, "updated_at": now}
+            set_origin(item, data)
             self._save([*items, item])
         return self._normalize(item)
 
@@ -177,6 +180,7 @@ class SkillStore(_JsonList):
             if "name" in fields:
                 self._check_name(items, fields["name"], item_id)
             item.update(fields, updated_at=now_iso())
+            set_origin(item, data)
             self._save(items)
         return self._normalize(item)
 

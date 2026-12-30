@@ -12,6 +12,7 @@ import os
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PIL import ExifTags, Image
 
@@ -389,9 +390,9 @@ def test_masked_retouch_keeps_everything_outside_the_mask(client, fake_engine, s
     result = client.get(f"/api/images/{done['image_id']}").json()
     with Image.open(settings.bilder_dir / source["file"]) as a, Image.open(settings.bilder_dir / result["file"]) as b:
         orig, new = a.convert("RGB"), b.convert("RGB")
-        # far outside the mask: bit-identical with the original
-        for p in [(10, 10), (1200, 880), (400, 400), (800, 600)]:
-            assert orig.getpixel(p) == new.getpixel(p), p
+        # outside the mask and its soft edge: bit-identical with the original
+        changed = np.argwhere((np.asarray(orig) != np.asarray(new)).any(axis=2))
+        assert changed.min(axis=0).tolist() >= [298, 498] and (changed.max(axis=0) <= [501, 701]).all()
         # in the middle of the mask: the new result
         assert orig.getpixel((600, 400)) != new.getpixel((600, 400))
     empty = upload(client, png_bytes((1216, 896), (0, 0, 0, 0), "RGBA"), name="leer.png", zweck="maske").json()
@@ -399,19 +400,62 @@ def test_masked_retouch_keeps_everything_outside_the_mask(client, fake_engine, s
     assert r.status_code == 422 and "leer" in r.json()["detail"]
 
 
-def test_blend_back_unit(tmp_path):
-    orig = Image.new("RGB", (128, 128), (10, 20, 30))
-    new = Image.new("RGB", (128, 128), (200, 100, 50))
-    mask = Image.new("L", (128, 128), 0)
-    for x in range(48, 80):
-        for y in range(48, 80):
-            mask.putpixel((x, y), 255)
-    for name, im in (("o.png", orig), ("n.png", new), ("m.png", mask)):
-        im.save(tmp_path / name)
-    image_tools.blend_back(tmp_path / "o.png", tmp_path / "n.png", tmp_path / "m.png", tmp_path / "out.png")
-    with Image.open(tmp_path / "out.png") as out:
-        assert out.getpixel((2, 2)) == (10, 20, 30) and out.getpixel((64, 64)) == (200, 100, 50)
-        assert out.getpixel((50, 30)) != (10, 20, 30)  # the soft edge reaches beyond the mask
+def blend(folder, orig, new, mask, **more):
+    for name, pixels in (("o.png", orig), ("n.png", new), ("m.png", mask)):
+        Image.fromarray(np.clip(np.rint(pixels), 0, 255).astype(np.uint8)).save(folder / name)
+    image_tools.blend_back(folder / "o.png", folder / "n.png", folder / "m.png", folder / "out.png", **more)
+    with Image.open(folder / "out.png") as out:
+        return np.asarray(out.convert("RGB"), int)
+
+
+def test_blend_back_stays_inside_the_mask(tmp_path):
+    orig = np.full((128, 128, 3), (10, 20, 30))
+    new = np.full((128, 128, 3), (200, 100, 50))
+    mask = np.zeros((128, 128))
+    mask[48:80, 48:80] = 255
+    out = blend(tmp_path, orig, new, mask)
+    assert (out[64, 64] == (200, 100, 50)).all()
+    changed = (out != orig).any(axis=2)
+    changed[46:82, 46:82] = False
+    assert not changed.any()
+    # soft, and most of it inside: no step from one pixel to the next over a fifth of the difference
+    edge = out[64, 40:64, 0]
+    assert (np.diff(edge) >= 0).all() and np.diff(edge).max() <= 0.2 * 190 + 1
+    assert edge[7] < 10 + 190 * 0.35 and edge[14] > 10 + 190 * 0.9
+
+
+@pytest.mark.parametrize("wide", [1, 4, 8])
+def test_blend_back_takes_a_thin_stroke_whole(tmp_path, wide):
+    mask = np.zeros((128, 128))
+    mask[60:60 + wide, 20:100] = 255
+    out = blend(tmp_path, np.full((128, 128, 3), 20), np.full((128, 128, 3), 220), mask)
+    assert out[60 + wide // 2, 60, 0] >= 215
+    assert (np.delete(out, slice(54, 66 + wide), axis=0) == 20).all()
+
+
+@pytest.mark.parametrize("shift", [(18, -12, 9), (-40, -40, -40), (0, 0, 0)])
+def test_blend_back_matches_the_surroundings(tmp_path, shift):
+    """The engine's picture is a little brighter or more red everywhere: the edge must not show."""
+    noise = np.random.default_rng(7).normal(0, 2, (300, 400, 1))
+    sky = np.linspace(90, 190, 400)[None, :, None] + noise + (0, 10, 25)
+    new = sky + shift
+    new[130:170, 180:220] = (230, 40, 30)  # what the person asked for
+    new[95:108, 200:260] = (250, 250, 250)  # and a piece of it beyond the mask
+    mask = np.zeros((300, 400))
+    mask[100:200, 140:260] = 255
+    out = blend(tmp_path, sky, new, mask)
+    seam = np.abs(out - np.rint(sky))[96:204, 136:264]
+    seam[:12, 60:] = seam[34:74, 44:84] = 0  # the two new things
+    assert seam.max() <= 2
+    assert np.abs(out[150, 200] - np.clip(np.subtract((230, 40, 30), shift), 0, 255)).max() <= 2
+
+
+def test_blend_back_measures_nothing_where_the_pictures_differ(tmp_path):
+    orig, new, mask = np.full((200, 200, 3), 200), np.full((200, 200, 3), 60), np.zeros((200, 200))
+    mask[60:140, 60:140] = 255
+    assert (blend(tmp_path, orig, new, mask)[100, 100] == 60).all()
+    # a mask over everything has no surroundings
+    assert (blend(tmp_path, orig, orig - 20, np.full((200, 200), 255))[100, 100] == 180).all()
 
 
 # ---- Upscaling --------------------------------------------------------------

@@ -12,11 +12,13 @@ import type {
 } from '../api/types'
 import { NACHTSCHICHT_EVENT, errorText, useStudio } from '../state/studio'
 import { draftOf, setDraft } from '../lib/drafts'
+import { fixableOnModelsPage } from '../lib/platform'
 import { SIZES, approx, chatDate, hourStyle, integer, jobProgress, parseDate, progressLine, remainingLine } from '../lib/format'
 import { openImage } from './BigIdeas'
 import { useActiveProjekt } from './Projects'
+import { StartExamples, StartMissing, StartSteps } from './Starts'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
-import { dateFormat, t, t as tr, useLang, useT } from '../i18n'
+import { dateFormat, t, t as tr, useT } from '../i18n'
 
 /** Server pushed a change (image done, rated, best ones picked, finished). */
 function useNachtschichtEvents(fn: (detail: { id?: string; phase?: string } | undefined) => void) {
@@ -350,6 +352,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
   const filled = rows.filter((r) => r.prompt.trim())
   const total = filled.reduce((n, r) => n + r.anzahl, 0)
   const vision = !!status?.llm?.vision
+  const noImages = fixableOnModelsPage(status?.features?.images)
   const nightHour = settings?.wirksam?.nacht_ab ?? 22
   const cool = settings?.wirksam?.abkuehlen_minuten ?? 3
   // "10 PM" / "22 Uhr" for the start hour
@@ -388,7 +391,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
     )
 
   const submit = async () => {
-    if (!filled.length || total > MAX_IMAGES || busy) return
+    if (!filled.length || total > MAX_IMAGES || busy || noImages) return
     setBusy(true)
     setError(null)
     try {
@@ -419,17 +422,24 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
         void submit()
       }}
     >
-      <p className="sb-lead">
-        {t('image.nightShift.create.lead')}
-        {vision ? t('image.nightShift.create.leadVision') : t('image.nightShift.create.leadNoVision')}
-      </p>
+      <p className="sb-lead">{t('image.nightShift.create.lead')}</p>
+      {data?.list?.length === 0 && (
+        <StartSteps
+          label={t('image.mode.start.how')}
+          steps={[
+            t('image.nightShift.create.step1'),
+            t('image.nightShift.create.step2'),
+            vision ? t('image.nightShift.create.step3Vision') : t('image.nightShift.create.step3'),
+          ]}
+        />
+      )}
+      {noImages && <StartMissing purpose="image">{t('image.nightShift.create.noModel')}</StartMissing>}
       <ol className="ns-prompts">
         {rows.map((r, i) => (
           <li key={r.key} className="ns-prompt">
             <div className="ns-prompt__head">
               <label className="field__label" htmlFor={`ns-p-${r.key}`}>
-                {t('image.nightShift.create.prompt', { n: i + 1 })}{' '}
-                <span className="field__opt">{t('image.nightShift.create.english')}</span>
+                {t('image.nightShift.create.prompt', { n: i + 1 })}
               </label>
               <span className="cs-select-wrap ns-prompt__count">
                 <select
@@ -463,17 +473,29 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
               id={`ns-p-${r.key}`}
               ref={i === 0 ? firstRef : undefined}
               className="input cs-textarea ns-prompt__text"
-              lang="en"
               rows={3}
               maxLength={2000}
               value={r.prompt}
-              placeholder={i === 0 ? 'A cozy bookshop at night, warm window light, rain on the street' : t('image.nightShift.create.another')}
+              placeholder={i === 0 ? t('image.nightShift.create.placeholder') : t('image.nightShift.create.another')}
               onChange={(e) => setRows(rows.map((x) => (x.key === r.key ? { ...x, prompt: e.target.value } : x)))}
             />
           </li>
         ))}
       </ol>
-      {rows.length < 8 && (
+      {!filled.length && (
+        <StartExamples
+          items={[
+            { label: t('image.nightShift.create.example1'), text: t('image.nightShift.create.example1Text') },
+            { label: t('image.nightShift.create.example2'), text: t('image.nightShift.create.example2Text') },
+            { label: t('image.nightShift.create.example3'), text: t('image.nightShift.create.example3Text') },
+          ]}
+          onPick={(text) => {
+            setRows(rows.map((x, i) => (i === 0 ? { ...x, prompt: text } : x)))
+            firstRef.current?.focus()
+          }}
+        />
+      )}
+      {filled.length > 0 && rows.length < 8 && (
         <button
           type="button"
           className="btn btn--ghost btn--sm ns-add"
@@ -503,26 +525,22 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
             <ChevronDown width={16} height={16} strokeWidth={1.75} className="cs-select-wrap__chev" aria-hidden />
           </span>
         </div>
-        <div className="cs-field">
-          <label className="field__label" htmlFor={ids.finals}>
-            {t('image.nightShift.create.pick')}
-          </label>
-          <span className="cs-select-wrap">
-            <select
-              id={ids.finals}
-              className="input cs-select"
-              value={vision ? finals : 0}
-              disabled={!vision}
-              onChange={(e) => setFinals(Number(e.target.value))}
-            >
-              <option value={0}>{t('image.nightShift.create.none')}</option>
-              <option value={1}>{t('image.nightShift.create.best1')}</option>
-              <option value={2}>{t('image.nightShift.create.best2')}</option>
-              <option value={3}>{t('image.nightShift.create.best3')}</option>
-            </select>
-            <ChevronDown width={16} height={16} strokeWidth={1.75} className="cs-select-wrap__chev" aria-hidden />
-          </span>
-        </div>
+        {vision && (
+          <div className="cs-field">
+            <label className="field__label" htmlFor={ids.finals}>
+              {t('image.nightShift.create.pick')}
+            </label>
+            <span className="cs-select-wrap">
+              <select id={ids.finals} className="input cs-select" value={finals} onChange={(e) => setFinals(Number(e.target.value))}>
+                <option value={0}>{t('image.nightShift.create.none')}</option>
+                <option value={1}>{t('image.nightShift.create.best1')}</option>
+                <option value={2}>{t('image.nightShift.create.best2')}</option>
+                <option value={3}>{t('image.nightShift.create.best3')}</option>
+              </select>
+              <ChevronDown width={16} height={16} strokeWidth={1.75} className="cs-select-wrap__chev" aria-hidden />
+            </span>
+          </div>
+        )}
         <div className="cs-field">
           <span className="field__label" id={`${ids.hint}-start`}>
             {t('image.nightShift.create.start')}
@@ -540,8 +558,8 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
         </div>
       </div>
       <ul className="ns-facts" id={ids.hint}>
-        <li>
-          <strong>{total ? t('image.nightShift.create.images', { count: total }) : t('image.nightShift.create.noPrompt')}</strong>
+        {total > 0 && <li>
+          <strong>{t('image.nightShift.create.images', { count: total })}</strong>
           {total > MAX_IMAGES
             ? t('image.nightShift.create.maxPerNight', { max: MAX_IMAGES })
             : est
@@ -549,7 +567,7 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
                 ? t('image.nightShift.create.takesFrom', { time: approx(est.sekunden), start: nightTime })
                 : t('image.nightShift.create.takes', { time: approx(est.sekunden) })
               : ''}
-        </li>
+        </li>}
         <li>
           {t('image.nightShift.create.onPower')}
           {cool > 0 ? t('image.nightShift.create.coolDown', { count: cool }) : ''}
@@ -565,9 +583,9 @@ function NewNachtschicht({ onCreated, onOpen }: { onCreated: (ns: Nachtschicht) 
       </ul>
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="sb-new__actions">
-        <button type="submit" className="btn btn--primary" disabled={busy || !filled.length || total > MAX_IMAGES}>
+        <button type="submit" className="btn btn--primary" disabled={busy || noImages || !filled.length || total > MAX_IMAGES}>
           {busy ? <Spinner size={14} /> : <Moon width={16} height={16} strokeWidth={1.75} aria-hidden />}
-          {t('image.nightShift.create.submit')}
+          {t(start === 'nacht' ? 'image.nightShift.create.submit' : 'image.nightShift.create.submitNow')}
         </button>
         <span className="sb-new__note">{t('image.nightShift.create.note')}</span>
       </div>
@@ -615,7 +633,6 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
   const [busy, setBusy] = useState(false)
   const running = ACTIVE_PHASES.has(ns.phase)
   const z = ns.zahlen
-  const lang = useLang()
 
   const act = async (what: 'abbrechen' | 'jetzt' | 'loeschen') => {
     setBusy(true)
@@ -734,9 +751,9 @@ function NachtschichtView({ ns, onChange, onDeleted }: { ns: Nachtschicht; onCha
         <summary>{t('image.nightShift.view.prompts')}</summary>
         <ol className="ns-prompt-list">
           {ns.prompts.map((p, i) => (
-            <li key={i} lang="en">
+            <li key={i}>
               {p.prompt}{' '}
-              <span className="ns-prompt-list__n" lang={lang}>
+              <span className="ns-prompt-list__n">
                 · {t('image.nightShift.create.images', { count: p.anzahl })}
               </span>
             </li>

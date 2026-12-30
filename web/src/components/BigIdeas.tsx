@@ -15,17 +15,22 @@ import {
   Trash2,
   WandSparkles,
 } from 'lucide-react'
-import { api, ApiError } from '../api/client'
+import { api, ApiError, imageUrl } from '../api/client'
 import { getStream } from '../api/sse'
 import type { ChatAuftrag, Job, Storyboard, StoryboardShot, StoryboardSummary, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
+import { newVideo } from '../state/videos'
 import { useDraft } from '../lib/drafts'
 import { chatModelName } from '../lib/models'
+import { canRender, fixableOnModelsPage } from '../lib/platform'
+import { STYLES } from '../lib/promptTools'
 import { useUnsaved } from '../lib/unsaved'
 import { SIZES, approx, chatDate, integer, jobProgress, progressLine, remainingLine } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
+import { useFiguren } from './ImageExtras'
+import { StartExamples, StartMissing, StartSteps } from './Starts'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
-import { t as tr, useT } from '../i18n'
+import { t as tr, tDynamic, useT } from '../i18n'
 
 /* ---------- shared: open an image in the viewer from anywhere (App navigates) ---------- */
 
@@ -394,6 +399,11 @@ const formatLabel = (key: string) => {
   return s ? `${s.label}${ratio[key] && s.label !== ratio[key] ? ` · ${ratio[key]}` : ''}` : key
 }
 const SHOT_COUNTS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+/** A style of the list by its name, own words as they are. */
+const styleName = (stil: string) => {
+  const known = STYLES.find((st) => st.fragment === stil)
+  return known ? tDynamic(`image.mode.style.${known.key}`, undefined, known.label) : stil
+}
 /** One image ≈ 45 s on the M5 (Turbo, 8 steps). */
 const IMAGE_SECONDS = 45
 
@@ -619,26 +629,34 @@ function EllipsisIcon() {
 
 function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
   const t = useT()
-  const { connection } = useStudio()
+  const { connection, status } = useStudio()
+  const { list } = useStoryboards()
+  const figures = useFiguren(true).list ?? []
   const [story, setStory] = useDraft('storyboard')
   const [count, setCount] = useState(6)
   const [format, setFormat] = useState<string>('breit')
   const [stil, setStil] = useDraft('storyboard.style')
+  const [ownStyle, setOwnStyle] = useState(() => !!stil && !STYLES.some((st) => st.fragment === stil))
   const [sameSeed, setSameSeed] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const storyRef = useRef<HTMLTextAreaElement>(null)
+  const ownRef = useRef<HTMLInputElement>(null)
   const ids = {
     story: useId(),
     count: useId(),
     format: useId(),
     stil: useId(),
+    own: useId(),
     hint: useId(),
   }
+  const noChat = !!status?.models?.needs_setup && !status.models.active_chat
   const ok = story.trim().length > 0 && story.length <= 6000
   const [figuresBefore, figuresAfter = ''] = t('image.storyboard.create.figures', { code: '\u0000' }).split('\u0000')
+  const known = STYLES.find((st) => st.fragment === stil)
 
   const submit = async () => {
-    if (!ok || busy) return
+    if (!ok || busy || noChat) return
     setBusy(true)
     setError(null)
     try {
@@ -667,21 +685,27 @@ function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
         void submit()
       }}
     >
-      <p className="sb-lead">
-        {t('image.storyboard.create.lead')}
-      </p>
+      <p className="sb-lead">{t('image.storyboard.create.lead')}</p>
+      {list?.length === 0 && (
+        <StartSteps
+          label={t('image.mode.start.how')}
+          steps={[t('image.storyboard.create.step1'), t('image.storyboard.create.step2'), t('image.storyboard.create.step3')]}
+        />
+      )}
+      {noChat && <StartMissing purpose="chat">{t('image.storyboard.create.noChat')}</StartMissing>}
       <div className="cs-field">
         <label className="field__label" htmlFor={ids.story}>
           {t('image.storyboard.create.story')}
         </label>
         <textarea
           id={ids.story}
+          ref={storyRef}
           className="input cs-textarea sb-story"
           value={story}
-          rows={9}
+          rows={6}
           maxLength={6000}
           placeholder={t('image.storyboard.create.storyPlaceholder')}
-          aria-describedby={ids.hint}
+          aria-describedby={figures.length || story.length > 5000 ? ids.hint : undefined}
           onChange={(e) => setStory(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -690,18 +714,37 @@ function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
             }
           }}
         />
-        <p className="sb-hint" id={ids.hint}>
-          <span>
-            {figuresBefore}
-            <code>@Name</code>
-            {figuresAfter}
-          </span>
-          <span className="sb-hint__count">
-            {integer(story.length)} / {integer(6000)}
-          </span>
-        </p>
+        {(figures.length > 0 || story.length > 5000) && (
+          <p className="sb-hint" id={ids.hint}>
+            {figures.length > 0 && (
+              <span>
+                {figuresBefore}
+                <code>@{figures[0].name}</code>
+                {figuresAfter}
+              </span>
+            )}
+            {story.length > 5000 && (
+              <span className="sb-hint__count">
+                {integer(story.length)} / {integer(6000)}
+              </span>
+            )}
+          </p>
+        )}
+        {!story.trim() && (
+          <StartExamples
+            items={[
+              { label: t('image.storyboard.create.example1'), text: t('image.storyboard.create.example1Text') },
+              { label: t('image.storyboard.create.example2'), text: t('image.storyboard.create.example2Text') },
+              { label: t('image.storyboard.create.example3'), text: t('image.storyboard.create.example3Text') },
+            ]}
+            onPick={(text) => {
+              setStory(text)
+              storyRef.current?.focus()
+            }}
+          />
+        )}
       </div>
-      <div className="sb-new__row">
+      <div className="sb-new__row sb-new__row--two">
         <div className="cs-field">
           <label className="field__label" htmlFor={ids.count}>
             {t('image.storyboard.create.shots')}
@@ -732,36 +775,67 @@ function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
             <ChevronDown width={16} height={16} strokeWidth={1.75} className="cs-select-wrap__chev" aria-hidden />
           </span>
         </div>
-        <div className="cs-field sb-new__stil">
+        <div className="cs-field">
           <label className="field__label" htmlFor={ids.stil}>
-            {t('image.storyboard.create.style')} <span className="field__opt">{t('image.storyboard.create.optional')}</span>
+            {t('image.storyboard.create.style')}
           </label>
-          <input
-            id={ids.stil}
-            className="input"
-            lang="en"
-            spellCheck={false}
-            value={stil}
-            maxLength={300}
-            placeholder="soft watercolor, muted colors"
-            onChange={(e) => setStil(e.target.value)}
-          />
+          <span className="cs-select-wrap">
+            <select
+              id={ids.stil}
+              className="input cs-select"
+              value={ownStyle ? 'own' : (known?.key ?? '')}
+              onChange={(e) => {
+                const own = e.target.value === 'own'
+                setOwnStyle(own)
+                setStil(own ? '' : (STYLES.find((st) => st.key === e.target.value)?.fragment ?? ''))
+                if (own) requestAnimationFrame(() => ownRef.current?.focus())
+              }}
+            >
+              <option value="">{t('image.storyboard.create.styleNone')}</option>
+              {STYLES.map((st) => (
+                <option key={st.key} value={st.key}>
+                  {styleName(st.fragment)}
+                </option>
+              ))}
+              <option value="own">{t('image.storyboard.create.styleOwn')}</option>
+            </select>
+            <ChevronDown width={16} height={16} strokeWidth={1.75} className="cs-select-wrap__chev" aria-hidden />
+          </span>
         </div>
+        {ownStyle && (
+          <div className="cs-field sb-new__own">
+            <label className="field__label" htmlFor={ids.own}>
+              {t('image.storyboard.create.styleOwnLabel')}
+            </label>
+            <input
+              id={ids.own}
+              ref={ownRef}
+              className="input"
+              value={stil}
+              maxLength={300}
+              placeholder={t('image.storyboard.create.styleOwnPlaceholder')}
+              onChange={(e) => setStil(e.target.value)}
+            />
+          </div>
+        )}
       </div>
-      <label className="sb-check">
-        <input type="checkbox" checked={sameSeed} onChange={(e) => setSameSeed(e.target.checked)} />
-        <span>
-          {t('image.storyboard.create.sameSeed')}
-          <span className="sb-check__hint">{t('image.storyboard.create.sameSeedHint')}</span>
-        </span>
-      </label>
+      <details className="start-more">
+        <summary>{t('image.mode.composer.more')}</summary>
+        <label className="sb-check">
+          <input type="checkbox" checked={sameSeed} onChange={(e) => setSameSeed(e.target.checked)} />
+          <span>
+            {t('image.storyboard.create.sameSeed')}
+            <span className="sb-check__hint">{t('image.storyboard.create.sameSeedHint')}</span>
+          </span>
+        </label>
+      </details>
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="sb-new__actions">
-        <button type="submit" className="btn btn--primary" disabled={!ok || busy || connection === 'offline'}>
+        <button type="submit" className="btn btn--primary" disabled={!ok || busy || noChat || connection === 'offline'}>
           {busy ? <Spinner size={14} /> : <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />}
           {t('image.storyboard.create.plan')}
         </button>
-        <span className="sb-new__note">{t('image.storyboard.create.note', { count })}</span>
+        <span className="sb-new__note">{t('image.storyboard.create.note')}</span>
       </div>
     </form>
   )
@@ -953,9 +1027,8 @@ function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (s
           ]}
         />
         <span className="sb-tabs__meta">
-          {formatLabel(sb.format)} ·{' '}
-          {sb.seed_modus === 'gleich' ? t('image.storyboard.view.seed', { seed: String(sb.seed) }) : t('image.storyboard.view.randomSeed')}
-          {sb.stil ? ` · ${sb.stil}` : ''}
+          {formatLabel(sb.format)}
+          {sb.stil ? ` · ${styleName(sb.stil)}` : ''}
         </span>
       </div>
       {tab === 'liste' ? <ShotEditor sb={sb} onChange={onChange} flushRef={flushRef} /> : <ContactSheet sb={sb} onChange={onChange} />}
@@ -985,6 +1058,9 @@ function RenderBar({
   const done = sb.shots.filter((s) => s.image).length
   const all = sb.shots.length
   const first = done === 0 && running === 0
+  // pictures cannot be made here yet: the Models page solves it (or nothing does on this computer)
+  const noImages = missing > 0 && fixableOnModelsPage(status?.features?.images)
+  const pictures = sb.shots.flatMap((s) => (s.image ? [{ id: s.image.id, url: imageUrl(s.image) }] : []))
   const render = async () => {
     setBusy(true)
     try {
@@ -1003,6 +1079,7 @@ function RenderBar({
       setBusy(false)
     }
   }
+  if (noImages && running === 0) return <StartMissing purpose="image">{t('image.storyboard.render.noModel')}</StartMissing>
   return (
     <div className="sb-render">
       <div className="sb-render__text">
@@ -1026,14 +1103,22 @@ function RenderBar({
               : t('image.storyboard.render.doneHint')}
         </p>
       </div>
-      {missing > 0 && (
-        <button type="button" className="btn btn--primary" onClick={render} disabled={busy}>
-          {busy ? <Spinner size={14} /> : <Clapperboard width={15} height={15} strokeWidth={1.75} aria-hidden />}
-          {first
-            ? t('image.storyboard.render.renderAll', { count: missing })
-            : t('image.storyboard.render.renderMissing', { count: missing })}
-        </button>
-      )}
+      <div className="sb-render__actions">
+        {pictures.length > 1 && canRender(status) && (
+          <button type="button" className="btn btn--secondary" onClick={() => newVideo({ film: pictures, way: 'film' })}>
+            <Clapperboard width={15} height={15} strokeWidth={1.75} aria-hidden />
+            {t('image.gallery.film')}
+          </button>
+        )}
+        {missing > 0 && (
+          <button type="button" className="btn btn--primary" onClick={render} disabled={busy}>
+            {busy ? <Spinner size={14} /> : <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />}
+            {first
+              ? t('image.storyboard.render.renderAll', { count: missing })
+              : t('image.storyboard.render.renderMissing', { count: missing })}
+          </button>
+        )}
+      </div>
     </div>
   )
 }
@@ -1193,6 +1278,7 @@ function ShotEditor({
   const missingShown = missingAt >= 0
   return (
     <div className="sb-editor">
+      <p className="sb-editor__note">{t('image.storyboard.editor.note')}</p>
       <ol className="sb-shots" ref={listRef}>
         {drafts.map((d, i) => {
           const shot = d.id ? byId.get(d.id) : undefined
@@ -1243,17 +1329,6 @@ function ShotEditor({
                     </IconButton>
                   </span>
                 </div>
-                <label className="field__label sb-shot__flabel" htmlFor={`sbshot-${d.key}-desc`}>
-                  {t('image.storyboard.editor.desc')}
-                </label>
-                <input
-                  id={`sbshot-${d.key}-desc`}
-                  className="input sb-shot__desc"
-                  value={d.beschreibung}
-                  maxLength={300}
-                  placeholder={t('image.storyboard.editor.descPlaceholder')}
-                  onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, beschreibung: e.target.value } : x)))}
-                />
                 <label className="field__label sb-shot__flabel" htmlFor={`sbshot-${d.key}-prompt`}>
                   {t('image.storyboard.editor.prompt')}
                 </label>
@@ -1265,14 +1340,11 @@ function ShotEditor({
                   onBlur={() => {
                     if (!d.prompt.trim()) setTouched((s) => (s.has(d.key) ? s : new Set(s).add(d.key)))
                   }}
-                  lang="en"
                   spellCheck={false}
-                  autoCorrect="off"
-                  autoCapitalize="off"
                   rows={3}
                   value={d.prompt}
                   maxLength={2000}
-                  placeholder="English prompt for this shot"
+                  placeholder={t('image.storyboard.editor.promptPlaceholder')}
                   onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, prompt: e.target.value } : x)))}
                 />
                 {!d.prompt.trim() && touched.has(d.key) && (
@@ -1280,6 +1352,17 @@ function ShotEditor({
                     {t('image.storyboard.editor.promptMissing', { n: i + 1 })}
                   </p>
                 )}
+                <label className="field__label sb-shot__flabel" htmlFor={`sbshot-${d.key}-desc`}>
+                  {t('image.storyboard.editor.desc')}
+                </label>
+                <input
+                  id={`sbshot-${d.key}-desc`}
+                  className="input sb-shot__desc"
+                  value={d.beschreibung}
+                  maxLength={300}
+                  placeholder={t('image.storyboard.editor.descPlaceholder')}
+                  onChange={(e) => change(drafts.map((x, k) => (k === i ? { ...x, beschreibung: e.target.value } : x)))}
+                />
               </div>
             </li>
           )

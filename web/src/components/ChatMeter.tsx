@@ -5,6 +5,7 @@ import { tokensShort } from '../lib/chatExport'
 import { decimal, duration, integer } from '../lib/format'
 import { meterLevel, meterPercent, meterShare } from '../lib/meter'
 import { numberFormat, useT } from '../i18n'
+import { ChatFill } from './ChatFill'
 import { cx, usePresence } from './ui'
 
 /** "19%" / "19 %": whole percent in the active language (may exceed 100). */
@@ -18,9 +19,27 @@ function percentText(n: number): string {
  * and tabular numbers, so a new answer never moves the header. Near the limit the meter turns
  * amber, at the limit red, each with a warning icon and words (never colour alone).
  */
-export function ChatMeter({ ctx, meter }: { ctx: ChatContextInfo | null | undefined; meter: ChatMeterInfo }) {
+export function ChatMeter({ ctx, meter, chat = null, onCondense = null, asked = 0, quiet = false, never = false }: {
+  ctx: ChatContextInfo | null | undefined
+  meter: ChatMeterInfo
+  /** The open chat: its parts are listed, and it can be condensed from here. */
+  chat?: string | null
+  onCondense?: (() => void) | null
+  /** Counts up when the person asks for it in the menu: the details open. */
+  asked?: number
+  /** Only while the details are open or the chat is getting full: numbers help nobody before that. */
+  quiet?: boolean
+  /** No room for the warning either (phone): only while the details are open. */
+  never?: boolean
+}) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  const seen = useRef(asked)
+  useEffect(() => {
+    if (asked === seen.current) return
+    seen.current = asked
+    setOpen(true)
+  }, [asked])
   const { mounted, closing } = usePresence(open, 120)
   const wrap = useRef<HTMLDivElement>(null)
   const pop = useRef<HTMLDivElement>(null)
@@ -51,6 +70,7 @@ export function ChatMeter({ ctx, meter }: { ctx: ChatContextInfo | null | undefi
 
   if (!ctx || !(ctx.limit > 0)) return null
   const level = meterLevel(ctx)
+  if (!mounted && (never || (quiet && level !== 'warn' && level !== 'full'))) return null
   const tokens = ctx.tokens ?? 0
   const about = ctx.estimated === true
   const used = tokensShort(tokens)
@@ -147,7 +167,8 @@ export function ChatMeter({ ctx, meter }: { ctx: ChatContextInfo | null | undefi
             )}
           </dl>
           {!last && <p className="pop__note">{t('chat.meter.none')}</p>}
-          {alert && (
+          {chat && <ChatFill chat={chat} onCondense={onCondense && (() => { setOpen(false); onCondense() })} />}
+          {alert && !ctx.condenses && (
             <p className={cx('chat-meter__note', level === 'full' && 'is-full')}>
               <TriangleAlert width={14} height={14} aria-hidden className="chat-meter__note-icon" />
               {level === 'full' ? t('chat.meter.fullNote') : t('chat.meter.warnNote')}

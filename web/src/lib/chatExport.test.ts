@@ -15,6 +15,13 @@ describe('chatToMarkdown in English', () => {
     expect(md).toContain('## Answer\n\nGone\n\n_(Stopped)_')
     expect(md).toContain('_Attached: Lease.pdf (1 page)_\n\n_Images: a.png, b.png_\n\nSee this')
   })
+  it('a question as JSON is readable text in an answer and stays as written in your own words', () => {
+    const ask = '{"question": "Tea or coffee?", "options": ["Tea", "Coffee"]}'
+    const md = chatToMarkdown('Drinks', [{ role: 'user', content: ask }, { role: 'assistant', content: `Sure.\n\n${ask}` }])
+    expect(md).toContain(`## You\n\n${ask}`)
+    expect(md.split('## Answer')[1]).not.toContain('"options"')
+    expect(md.split('## Answer')[1]).toContain('- Coffee')
+  })
   it('puts persona and summary of a continued chat on top', () => {
     expect(chatToMarkdown('Parser', [], { persona: 'Code', summary: 'CSV', summary_of: { title: 'Parser' } })).toContain(
       '_Persona: Code_\n\n> Continues “Parser”. Summary:\n>\n> CSV',
@@ -48,7 +55,7 @@ describe('chatToMarkdown in German', () => {
   })
   it('puts persona and summary of a continued chat on top', () => {
     const md = chatToMarkdown('Parser · Fortsetzung', [], { persona: 'Code', summary: '- CSV\n\n- Tests', summary_of: { title: 'Parser' } })
-    expect(md).toContain('_Persona: Code_')
+    expect(md).toContain('_Rolle: Code_')
     expect(md).toContain('> Fortsetzung von „Parser“. Zusammenfassung:\n>\n> - CSV\n>\n> - Tests')
   })
 })
@@ -68,6 +75,13 @@ describe('rememberDraft', () => {
     expect(rememberDraft('Bitte merk dir das: Mein Steuerberater heißt Weber')).toBe('Mein Steuerberater heißt Weber')
     expect(rememberDraft('Merk dir bitte meine Schuhgröße 44')).toBe('Meine Schuhgröße 44')
   })
+
+  it('takes no time for a text full of dots', () => {
+    const before = performance.now()
+    rememberDraft('Merk dir, dass ich ' + '.'.repeat(1_000_000) + 'x wohne')
+    rememberDraft('Remember that ' + '!'.repeat(1_000_000) + 'x')
+    expect(performance.now() - before).toBeLessThan(10_000)
+  }, 60_000)
 
   it('leaves complex or separable clauses unrewritten instead of guessing', () => {
     expect(rememberDraft('Merk dir, dass ich morgens früh aufstehe')).toBe('Dass ich morgens früh aufstehe')
@@ -126,5 +140,9 @@ describe('chatToMarkdown with documents', () => {
       { role: 'user', content: 'Wie hoch ist die Kaution?', documents: [{ name: 'Mietvertrag.pdf', kind: 'pdf', pages_total: 6 }] },
     ])
     expect(md).toContain('_Angehängt: Mietvertrag.pdf (6 Seiten)_\n\nWie hoch ist die Kaution?')
+  })
+  it('names the earlier chats a question came with', () => {
+    const md = chatToMarkdown('Vertrag', [{ role: 'user', content: 'Und jetzt?', chat_sources: [{ title: 'Heizung' }, { title: 'Dach' }] }])
+    expect(md).toContain('_Frühere Chats als Quellen: Heizung; Dach_\n\nUnd jetzt?')
   })
 })

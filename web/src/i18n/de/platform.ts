@@ -46,8 +46,8 @@ export const platform: Shape<typeof en> = {
     },
     helper: {
       platform: 'Das kleine Helfer-Modell ist in dieser Version unter {os} nicht verfügbar.',
-      engine_missing: 'Chat-Titel und die Prompt-Hilfe brauchen die llama.cpp-Engine. Lade sie auf der Seite „Modelle“.',
-      model_missing: 'Chat-Titel und die Prompt-Hilfe brauchen ein kleines Chatmodell. Lade „Qwen3.5 4B“ (GGUF) auf der Seite „Modelle“.',
+      engine_missing: 'Chat-Titel und bessere Bildbeschreibungen brauchen die llama.cpp-Engine. Lade sie auf der Seite „Modelle“.',
+      model_missing: 'Chat-Titel und bessere Bildbeschreibungen brauchen ein kleines Chatmodell. Lade „Qwen3.5 4B“ (GGUF) auf der Seite „Modelle“.',
       not_approved: 'Das Helfer-Modell ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
     },
     describe: {
@@ -98,9 +98,6 @@ export const platform: Shape<typeof en> = {
     intro: 'Cloudfree Studio unter {os}. Alles läuft auf diesem Computer, offline. Ist etwas aus, steht der Grund daneben.',
     openModels: 'Modelle öffnen',
   },
-  knowledge: {
-    indexHint: 'Cloudfree Studio liest PDF, Word (.docx), Excel (.xlsx), TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt das Chatmodell die passenden Stellen und nennt sie als Quelle. Gerechnet wird nur im Leerlauf und am Netzteil; nichts verlässt diesen Computer.',
-  },
   dictation: {
     chipLabel: 'Diktieren (nicht verfügbar)',
     chipNotApproved: 'Diktieren (nicht freigegeben)',
@@ -138,13 +135,11 @@ export const platform: Shape<typeof en> = {
     switchedImage: '{name} rechnet jetzt die Bilder.',
     activeImage: '{name} rechnet die Bilder.',
     activeImageNone: 'Es ist noch kein Bildmodell installiert. Lade unten eines.',
-    imageTitle: 'Bildmodell',
     engineGroup: {
       llamacpp: 'llama.cpp: Chat und Wissenssuche',
       sdcpp: 'stable-diffusion.cpp: Bilder',
       drawthings: 'Draw Things',
     },
-    engineGroupHint: 'Ein Build pro Grafikkarte. Studio lädt den als „Empfohlen“ markierten mit einem Modell, das ihn braucht; die anderen sind da, falls er nicht startet.',
   },
   tools: {
     maskOnly: 'Dieses Bildmodell ändert nur einen markierten Bereich: Male die Stelle an, die sich ändern soll.',

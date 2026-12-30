@@ -81,9 +81,15 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "night_shift": ("nachtschicht", "night-shift"),
     "projects": ("projekte.json", "projects.json"),
     "system_prompt": ("grundanweisung.md", "system-prompt.md"),
+    # Which base instructions came from a file (chat_context.py)
+    "system_prompt_origin": ("system-prompt-origin.json", "system-prompt-origin.json"),
     "personas": ("personas.json", "personas.json"),
     "notes": ("notizen.json", "notes.json"),
     "skills": ("skills.json", "skills.json"),
+    # How often each skill was used (skills_api.py)
+    "skill_usage": ("skill-usage.json", "skill-usage.json"),
+    # What the last import of a package changed, for "Undo" (pack.py)
+    "pack_undo": ("pack-undo.json", "pack-undo.json"),
     # Model manager: accepted licenses, active chat model, verified files, paused downloads
     "model_state": ("modelle.json", "models.json"),
     # Local OpenAI-compatible API (local_api.py): on/off and the token (0600)
@@ -93,6 +99,10 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     # Unfinished layers of the image editor (layers.py)
     "layers": ("ebenen", "layers"),
     "schedules": ("schedules.json", "schedules.json"),
+    # Known files of the folders that schedules watch (schedule_files.py)
+    "schedule_files": ("schedule-files.json", "schedule-files.json"),
+    # Connected programs (connections.py) with their environment values (0600)
+    "connections": ("connections.json", "connections.json"),
     # Shared folders of the knowledge (the index next to it can be built again)
     "knowledge_folders": ("wissen/ordner.json", "knowledge/ordner.json"),
     "adapters": ("local-adapters.json", "local-adapters.json"),
@@ -108,6 +118,14 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "restored": ("wiederherstellung.json", "restore.json"),
     # Automatic backup: folder, rhythm and how the last ones went (backup_auto.py)
     "backup_auto": ("sicherung.json", "backup-auto.json"),
+    # Own manners of answering (answer_manners.py)
+    "manners": ("answer-manners.json", "answer-manners.json"),
+    # Secret of this installation: its backups carry a proof made with it (backup.py)
+    "backup_key": ("backup-key.json", "backup-key.json"),
+    # Chats with an answer nobody has looked at yet (chat_shelf.py)
+    "unseen": ("unseen.json", "unseen.json"),
+    # Runs of the folder agent, and copies of the files it changed (folder_agent.py, agent_states.py)
+    "agent": ("agent", "agent"),
 }
 # Files and folders inside media/ (medien/)
 MEDIA_NAMES: dict[str, tuple[str, str]] = {
@@ -115,6 +133,8 @@ MEDIA_NAMES: dict[str, tuple[str, str]] = {
     "previews": ("vorschau", "previews"),
     "trash": ("papierkorb", "trash"),
     "work": (".arbeit", ".work"),
+    # Clips and films of the video area with their notes (videos.py)
+    "videos": ("videos", "videos"),
 }
 
 
@@ -321,11 +341,14 @@ class Settings:
         return self.broken_dir
 
     def ensure_dirs(self) -> None:
+        from .platform_support import create_private_folder
+
+        for d in (self.data_dir, self.media_dir):
+            create_private_folder(d)
         for d in (
             self.images_dir,
             self.images_trash_dir,
             self.previews_dir,
-            self.data_dir,
             self.chats_dir,
             self.chats_trash_dir,
         ):

@@ -1,0 +1,325 @@
+/* Files and earlier chats for a question (@), research in the folders, notes and folders of a project. */
+
+/* ---------- the @ list (built on .slash) ---------- */
+.at__group + .at__group {
+  margin-top: var(--s-2);
+}
+.at__title {
+  margin: 0;
+  padding: 4px 10px 2px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.at__item {
+  align-items: flex-start;
+}
+.at__item .slash__icon {
+  height: 1.45em;
+  align-items: center;
+}
+.at__text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+}
+.at__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.at__hint {
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.at__item.is-on .at__hint {
+  color: var(--ink-2);
+}
+.at__item.is-off {
+  cursor: default;
+}
+.at__item.is-off .at__name {
+  color: var(--ink-3);
+}
+.at__more,
+.at__note {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.at__note {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+/* A phone has no room for the examples of a new chat once the field holds more than text. */
+@media (max-width: 640px) {
+  .composer-wrap:has(.at__group, .composer__docs, .skill-chosen) .suggest-row {
+    display: none;
+  }
+}
+
+/* ---------- research, under its question ---------- */
+.research {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: stretch;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+/* where the answer begins; the actions of the question stand in the gap above */
+.research-line {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.research p,
+.research ul {
+  margin: 0;
+}
+.research__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.research__title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.research__list,
+.research__open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+.research__list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.research__mark {
+  flex: none;
+  display: inline-flex;
+  width: 14px;
+  color: var(--ink-3);
+  transform: translateY(2px);
+}
+.research__q {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.research__n {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.research__open {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.research__sums {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.research__toggle {
+  height: auto;
+  min-height: 30px;
+  padding-block: 4px;
+  text-align: left;
+}
+.research__toggle svg {
+  flex: none;
+}
+.research .md {
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+}
+@media (max-width: 480px) {
+  .research__list li {
+    flex-wrap: wrap;
+  }
+  .research__q {
+    flex-basis: calc(100% - 30px);
+  }
+  .research__n {
+    margin-left: 22px;
+  }
+}
+
+/* ---------- notes ---------- */
+.msg__body > .note-suggest {
+  margin-top: var(--s-4);
+}
+.note-place {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.note-place label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  overflow-wrap: anywhere;
+}
+.note-place input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.note-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.note-tag svg {
+  flex: none;
+}
+.note-select {
+  max-width: 100%;
+  min-width: 0;
+}
+.note-select .cs-select {
+  flex: 1;
+  width: 100%;
+  height: 36px;
+  font-size: var(--fs-sm);
+}
+.note-filter {
+  display: flex;
+  justify-content: flex-end;
+}
+@media (max-width: 480px) {
+  .note-suggest__row {
+    flex-wrap: wrap;
+  }
+  .note-suggest__text {
+    flex-basis: 100%;
+  }
+}
+/* the place of a note and the buttons below its text: beside it they would cut the text off */
+.cs-note-edit:has(.note-select),
+.cs-note-add:has(.note-select) {
+  flex-wrap: wrap;
+}
+.cs-note-edit:has(.note-select) > .input,
+.cs-note-add:has(.note-select) > .input {
+  flex-basis: 100%;
+}
+
+/* ---------- folders of a project ---------- */
+.project-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.project-folders legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.project-folders p {
+  margin: 0;
+}
+.project-folders__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  padding: 6px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.project-folders label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-height: 30px;
+  padding: 4px 0;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.project-folders label > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-folders input {
+  flex: none;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+.project-folders__note {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.project-folders__off {
+  color: var(--ink-3);
+}
+.project-folders__line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.project-folders__line svg {
+  flex: none;
+  transform: translateY(2px);
+}
+.project-folders__line span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-folders__line strong {
+  font-weight: 500;
+  color: var(--wait-ink);
+}
+.project-notes {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-basis: 100%;
+  order: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.project-notes input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}

@@ -9,6 +9,7 @@ import { inChunks } from '../lib/palette'
 import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/project'
 import { t } from '../i18n'
 import { setCopyOff } from '../components/ui'
+import { VIDEO_EVENT } from './videos'
 
 export type Connection = 'checking' | 'online' | 'offline'
 
@@ -135,7 +136,8 @@ interface StudioValue {
    * chat card kept aside while the Image composer uses the helper (null = no card).
    */
   chatHelper: HelperState | null
-  runPromptHelper: (idea: string, target?: HelperTarget) => Promise<void>
+  /** False: nothing came of it (failed, cancelled, replaced by another run). */
+  runPromptHelper: (idea: string, target?: HelperTarget) => Promise<boolean>
   cancelPromptHelper: () => void
   /** Chat target: drop the finished prompt card. */
   dismissHelperResult: () => void
@@ -213,6 +215,9 @@ export function useStudio(): StudioValue {
   return v
 }
 
+/** Only the status, for a part that also works alone: null outside the provider and before the first answer. */
+export const useStatus = () => useContext(StudioContext)?.status ?? null
+
 function errorText(err: unknown): string {
   if (err instanceof ApiError || err instanceof OfflineError) return err.message
   // The browser words these itself, in English and for developers
@@ -247,9 +252,14 @@ function loadDraft(): Draft {
     if (!raw) return fallback
     // `preset` is the quality an earlier version stored: there is only one way to render now
     const { preset: _quality, ...d } = JSON.parse(raw)
+    const side = (value: unknown, otherwise: number) => (Number.isFinite(value) && Number(value) > 0 ? Number(value) : otherwise)
     return {
       ...fallback,
       ...d,
+      // It can come from a restored backup, and the image page draws it at every start
+      prompt: typeof d.prompt === 'string' ? d.prompt : '',
+      width: side(d.width, fallback.width),
+      height: side(d.height, fallback.height),
       negative: '',
       // Earlier builds could store 'undefined' here, and nothing could be generated any more
       seed: typeof d.seed === 'string' && /^\d+$/.test(d.seed) ? d.seed : '',
@@ -664,6 +674,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         resyncImages()
       }
       window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: { missed: true } }))
+      window.dispatchEvent(new CustomEvent(VIDEO_EVENT))
       everOpened.current = true
     }
     es.onerror = () => {
@@ -709,6 +720,15 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     es.addEventListener('recognition', (e) => {
       const d = parse(e)
       if (d) window.dispatchEvent(new CustomEvent(RECOGNITION_EVENT, { detail: d }))
+    })
+    es.addEventListener('video', (e) => {
+      window.dispatchEvent(new CustomEvent(VIDEO_EVENT, { detail: parse(e) }))
+    })
+    es.addEventListener('schedule', (e) => {
+      window.dispatchEvent(new CustomEvent('studio:schedule', { detail: parse(e) }))
+    })
+    es.addEventListener('agent', (e) => {
+      window.dispatchEvent(new CustomEvent('studio:agent-run', { detail: parse(e) }))
     })
     es.addEventListener('chat', (e) => {
       const d = parse(e)
@@ -1127,11 +1147,11 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const runPromptHelper = useCallback(
     async (idea: string, target: HelperTarget = 'draft') => {
       const text = idea.trim()
-      if (!text) return
+      if (!text) return false
       const cur = helperRef.current
       if (target === 'draft') {
         // never cut off the chat's run from the Image composer (the UI disables this too)
-        if (cur.target === 'chat' && cur.running) return
+        if (cur.target === 'chat' && cur.running) return false
         if (cur.target === 'chat' && (cur.result || cur.error))
           setParkedCard({ idea: cur.idea ?? null, result: cur.result ?? null, error: cur.error ?? null })
       } else {
@@ -1238,9 +1258,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
             result: (h.result ?? acc).trim() || null,
           }))
         }
+        return finished || !!acc.trim()
       } catch (err) {
         batcher.cancel()
-        if (helperAbort.current !== ctrl) return // replaced by a newer run
+        if (helperAbort.current !== ctrl) return false // replaced by a newer run
         const aborted = ctrl.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')
         // aborted or failed: the original idea comes back, never a half-written prompt
         if (toDraft) writeDraft({ prompt: before })
@@ -1254,6 +1275,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           idea: toDraft || aborted ? null : text,
           result: null,
         })
+        return false
       } finally {
         if (helperAbort.current === ctrl) helperAbort.current = null
       }

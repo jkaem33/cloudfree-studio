@@ -12,6 +12,14 @@ import { models } from './models'
 import { platform } from './platform'
 import { shell } from './shell'
 import { work } from './work'
+import { flow } from './flow'
+import { chatView } from './chatView'
+import { sources } from './sources'
+import { share } from './share'
+import { agent } from './agent'
+import { connect } from './connect'
+import { appMore } from './appMore'
+import { video } from './video'
 
 /** The German dictionary: the same namespaces and keys as ../en/index.ts. */
-export const de: Messages = { common, chat, image, shell, format, models, platform, backup, work, chatMore, chatTools, creative, look }
+export const de: Messages = { common, chat, image, shell, format, models, platform, backup, work, chatMore, chatTools, creative, look, flow, chatView, sources, share, agent, connect, appMore, video }

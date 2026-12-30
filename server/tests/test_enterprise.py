@@ -457,6 +457,16 @@ def test_tool_grants(monkeypatch, config, allowed):
         assert not enterprise.blocked("GET", "/api/jobs") and not enterprise.blocked("POST", "/api/chats")
 
 
+@pytest.mark.parametrize("profile, refused", [("high", True), ("enterprise", False)])
+def test_skills_as_files_in_the_strict_profile(monkeypatch, profile, refused):
+    monkeypatch.setenv("STUDIO_ENTERPRISE", "1")
+    monkeypatch.setenv("STUDIO_POLICY", json.dumps({"profile": profile}))
+    for method, path in (("GET", "/api/skills/export"), ("GET", "/api/skills/ab12/export"), ("POST", "/api/skills/import"), ("POST", "/api/skills/import/")):
+        assert enterprise.blocked(method, path) is refused, path
+    for method, path in (("GET", "/api/skills"), ("POST", "/api/skills"), ("PATCH", "/api/skills/ab12"), ("GET", "/api/skills/usage")):
+        assert not enterprise.blocked(method, path), path
+
+
 def test_no_limits_outside_enterprise(monkeypatch):
     monkeypatch.setenv("STUDIO_MODE", "offline")
     assert len(enterprise.state()["tools"]) == 8 and enterprise.state()["idle"] is None

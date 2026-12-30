@@ -3,13 +3,28 @@ import { modelsApi, type Model, type ModelEvent, type ModelList } from '../api/m
 import type { Status } from '../api/types'
 import { MODELS_EVENT, errorText, useStudio } from './studio'
 import { applyEvent, isBusy } from '../lib/models'
+import type { ModelPurpose } from '../lib/modelPurpose'
 import { useLang } from '../i18n'
 
 /** Window event: open the Models page (palette, model pill, settings, onboarding). */
 export const MODELS_PAGE_EVENT = 'studio:open-models'
 export const MODELS_PATH = '/models'
+/** Window event: open the welcome screen with the set for this computer again (Models page). */
+export const SETUP_EVENT = 'studio:setup'
 
-export function openModelsPage() {
+export type { ModelPurpose }
+
+let wanted: ModelPurpose | null = null
+/** The purpose the page was opened at; read once by the page. */
+export function takePurpose(): ModelPurpose | null {
+  const purpose = wanted
+  wanted = null
+  return purpose
+}
+
+/** Opens the Models page, at one purpose if given. Also usable as a click handler: the event counts as no purpose. */
+export function openModelsPage(purpose?: ModelPurpose | object) {
+  wanted = typeof purpose === 'string' ? purpose : null
   window.dispatchEvent(new Event(MODELS_PAGE_EVENT))
 }
 

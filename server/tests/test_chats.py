@@ -162,7 +162,7 @@ def test_load_error_is_reported_in_german(client, fake_llm):
     events = send(client, chat["id"], "Hallo")
     assert events[-1][0] == "error"
     # nothing is installed: the way to Models helps, the path of the missing folder does not
-    assert events[-1][1]["detail"] == "Noch kein Chatmodell installiert. Füg unter Einstellungen › Modelle eins hinzu."
+    assert events[-1][1]["detail"] == "Noch kein Chatmodell installiert. Füg unter „Modelle“ eins hinzu."
     assert client.get("/api/status").json()["llm"]["state"] == "unloaded"
 
 

@@ -29,7 +29,22 @@ def render(messages, thinking, tools):
         pass
     print("noise of a library")
     return f"{text}|{thinking}|{tools}"
-chat_template.renderer = lambda folder, mode: render
+class Letters:
+    vocabulary = {"a": 0}
+    def encode(self, prompt, add_special_tokens):
+        while "slow expression" in prompt:
+            pass
+        if "panic" in prompt:
+            raise BaseException
+        return [ord(c) for c in prompt]
+    def decode(self, ids):
+        text = "".join(map(chr, ids))
+        while "slow decoder" in text:
+            pass
+        return text
+    def get_vocab(self):
+        return self.vocabulary
+chat_template.renderer = lambda folder, mode: (render, Letters())
 chat_template.main("folder", "text")
 """
 
@@ -55,7 +70,7 @@ def test_the_process_stays_for_the_next_message(process):
 
 
 @helper_pipes
-@pytest.mark.parametrize("text", ["bad", "long"])
+@pytest.mark.parametrize("text", ["bad", "long", "fine panic"])
 def test_a_broken_template_is_reported_and_the_next_message_works(process, text):
     with pytest.raises(RuntimeError, match="Chat-Vorlage"):
         process.render(ask(text), False)
@@ -74,14 +89,36 @@ def test_a_template_without_end_meets_the_deadline(process, monkeypatch):
 
 
 @helper_pipes
-def test_stop_ends_a_template_without_end(process):
+@pytest.mark.parametrize("text", ["loop", "fine slow expression", "fine slow decoder"])
+def test_stop_ends_a_template_and_a_tokenizer_without_end(process, text):
     process.render(ask("Reply OK"), False)
     stop = threading.Event()
     threading.Timer(.3, stop.set).start()
     began = time.monotonic()
     with pytest.raises(Stopped):
-        process.render(ask("loop"), False, stop=stop)
+        process.render(ask(text), False, stop=stop)
     assert time.monotonic() - began < 2 and process.proc is None
+
+
+@helper_pipes
+def test_the_process_turns_every_text_into_tokens(process, monkeypatch):
+    assert process.encode("ü a") == [252, 32, 97]
+    assert len(process.encode("x" * (llm.CONTEXT_LIMIT + 5))) == llm.CONTEXT_LIMIT  # enough to be refused as too long
+    pid = process.proc.pid
+    monkeypatch.setattr(chat_template, "RENDER_SECONDS", .5)
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match="nicht rechtzeitig"):
+        process.encode("slow expression")
+    assert time.monotonic() - began < 5 and process_gone(pid)
+
+
+@helper_pipes
+def test_a_token_as_long_as_a_book_is_refused(tmp_path):
+    worker = WORKER.replace('{"a": 0}', '{"a": 0, "a" * 1_000_000: 1}')
+    made = TemplateProcess(tmp_path, "text", [sys.executable, "-c", worker])
+    with pytest.raises(RuntimeError, match="Chat-Vorlage"):
+        made.render(ask("fine"), False)
+    made.unload()
 
 
 @pytest.fixture
@@ -195,5 +232,8 @@ def test_the_prompt_is_the_same_as_in_the_server(tmp_path, monkeypatch):
     process = TemplateProcess(folder, "text")
     try:
         assert process.render(messages, True, tools) == here
+        own = MlxBackend(folder)
+        own._ensure_tokenizer()
+        assert process.encode(here) == own.tokenizer.encode(here, add_special_tokens=False) != []
     finally:
         process.unload()

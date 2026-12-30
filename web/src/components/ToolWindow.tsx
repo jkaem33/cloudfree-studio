@@ -19,7 +19,10 @@ function start(id:string):Bounds{
   return clamp({x:innerWidth*.35,y:innerHeight*.15,width:560,height:540})
 }
 
-type Props={children:ReactNode;title:string;id:string;open:boolean;onDetached?:(value:boolean)=>void
+type Props={children:ReactNode;title:string;
+  /** How to begin, under the title while the tool stands in its place. */
+  hint?:string
+  id:string;open:boolean;onDetached?:(value:boolean)=>void
   /** Opens the area the tool belongs to: docked into a hidden one it would vanish. */
   reveal?:()=>void
   /** What runs in the workspace. A tool in its own window shows it as well: the main window can be hidden behind it. */
@@ -34,7 +37,7 @@ function place(host:HTMLElement,target:HTMLElement){
     inner.dispatchEvent(new Event('close'))
   }
 }
-export function ToolWindow({children,title,id,open,onDetached,reveal,run}:Props){
+export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:Props){
   const t=useT()
   const [host]=useState(()=>document.createElement('div'))
   const slot=useRef<HTMLDivElement>(null)
@@ -91,6 +94,7 @@ export function ToolWindow({children,title,id,open,onDetached,reveal,run}:Props)
       const root=popup.document.documentElement
       root.lang=document.documentElement.lang
       root.dataset.theme=document.documentElement.dataset.theme||''
+      root.dataset.colors=document.documentElement.dataset.colors||''
       popup.document.title=title+' · Cloudfree Studio'
     }
     theme()
@@ -197,11 +201,12 @@ export function ToolWindow({children,title,id,open,onDetached,reveal,run}:Props)
       if(at!==halt.current)used.current=at
     }}>
       <div className="tool-strip">
-        {floating?<button type="button" className="tool-handle" {...controls(false)} title={move} aria-label={title+' · '+move}><GripHorizontal size={16}/>{title}</button>:<strong>{title}</strong>}
+        {floating?<button type="button" className="tool-handle" {...controls(false)} title={move} aria-label={title+' · '+move}><GripHorizontal size={16}/>{title}</button>:hint?<h3>{title}</h3>:<span className="tool-strip__name" />}
         {detached?<button type="button" className="icon-btn" onClick={dock} aria-label={label} title={label}><PanelsTopLeft size={17}/></button>:
           <button type="button" className="icon-btn" onClick={()=>float(true)} aria-label={t('models.workspace.floatTool')+' · '+title} title={t('models.workspace.floatTool')}><PictureInPicture2 size={17}/></button>}
         {!popup&&<button type="button" className="icon-btn" onClick={separate} aria-label={t('models.workspace.externalTool')+' · '+title} title={t('models.workspace.externalTool')}><AppWindow size={17}/></button>}
       </div>
+      {hint&&!detached&&<p className="tool-hint">{hint}</p>}
       {popup&&run&&<div className="tool-run">
         <p role="status" className={run.busy?'is-working':undefined}>{run.text||(run.busy?t('creative.tool.running'):'')}</p>
         {run.busy&&<button ref={halt} type="button" className="btn btn--secondary btn--sm" onClick={run.stop}>{t('models.workspace.cancel')}</button>}

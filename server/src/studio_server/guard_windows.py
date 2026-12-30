@@ -108,6 +108,8 @@ PROTOTYPES: dict[str, dict[str, tuple]] = {
 Token = namedtuple("Token", "container sid capabilities")
 Process = namedtuple("Process", "pid parent name")
 Socket = namedtuple("Socket", "protocol local remote pid")
+Tcp = namedtuple("Tcp", "state local local_port remote remote_port pid")
+LISTENING = 2  # MIB_TCP_STATE_LISTEN
 
 
 def failure(name: str, code: int) -> OSError:
@@ -184,6 +186,29 @@ class Win32:
         finally:
             self.kernel32.CloseHandle(handle)
 
+    def user_sid(self, process: Any = None) -> str:
+        """The account a process runs in. `process` is a handle; None = this process."""
+        handle = HANDLE()
+        self.check("OpenProcessToken", self.advapi32.OpenProcessToken(
+            process or self.kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(handle)))
+        try:
+            buffer = self._token_information(handle, TOKEN_USER)
+            return self.sid_text(PTR.from_buffer(buffer).value)
+        finally:
+            self.kernel32.CloseHandle(handle)
+
+    def own_account(self, pid: int) -> bool:
+        """The process runs in the account of this one. That it can be opened says nothing: its owner decides who may."""
+        handle = self.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        try:
+            return self.user_sid(handle) == self.user_sid()
+        except OSError:
+            return False
+        finally:
+            self.kernel32.CloseHandle(handle)
+
     def package_sid(self, pid: int) -> str | None:
         """The SID of the AppContainer a process runs in, or None (no container, gone, or not ours to ask)."""
         handle = self.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
@@ -237,16 +262,20 @@ class Win32:
                 return buffer.raw
             if code != ERROR_INSUFFICIENT_BUFFER:
                 raise failure(name, code)
-            size.value += 4096
+            size.value += 4096 + size.value // 4  # faster than another program can open connections
         raise RuntimeError(f"{name}: the table keeps growing")
 
+    def tcp(self) -> list[Tcp]:
+        call, found = self.iphlpapi.GetExtendedTcpTable, []
+        for row in rows(self._table(call, "GetExtendedTcpTable", AF_INET, TCP_TABLE_OWNER_PID_ALL), TCP4_ROW):
+            found.append(Tcp(row[0], address(row[1]), port_number(row[2]), address(row[3]), port_number(row[4]), row[5]))
+        for row in rows(self._table(call, "GetExtendedTcpTable", AF_INET6, TCP_TABLE_OWNER_PID_ALL), TCP6_ROW):
+            found.append(Tcp(row[6], address(row[0]), port_number(row[2]), address(row[3]), port_number(row[5]), row[7]))
+        return found
+
     def connections(self) -> list[Socket]:
-        tcp, udp = self.iphlpapi.GetExtendedTcpTable, self.iphlpapi.GetExtendedUdpTable
-        found = []
-        for row in rows(self._table(tcp, "GetExtendedTcpTable", AF_INET, TCP_TABLE_OWNER_PID_ALL), TCP4_ROW):
-            found.append(Socket("TCP", address(row[1]), address(row[3]), row[5]))
-        for row in rows(self._table(tcp, "GetExtendedTcpTable", AF_INET6, TCP_TABLE_OWNER_PID_ALL), TCP6_ROW):
-            found.append(Socket("TCP", address(row[0]), address(row[3]), row[7]))
+        udp = self.iphlpapi.GetExtendedUdpTable
+        found = [Socket("TCP", row.local, row.remote, row.pid) for row in self.tcp()]
         for row in rows(self._table(udp, "GetExtendedUdpTable", AF_INET, UDP_TABLE_OWNER_PID), UDP4_ROW):
             found.append(Socket("UDP", address(row[0]), None, row[2]))
         for row in rows(self._table(udp, "GetExtendedUdpTable", AF_INET6, UDP_TABLE_OWNER_PID), UDP6_ROW):
@@ -264,6 +293,21 @@ def rows(table: bytes, row: struct.Struct) -> list[tuple]:
 def address(raw: bytes) -> Any:
     found = ipaddress.ip_address(raw)
     return getattr(found, "ipv4_mapped", None) or found
+
+
+def port_number(raw: int) -> int:
+    """A port of the tables: two bytes in network order at the start of a DWORD."""
+    return int.from_bytes((raw & 0xFFFF).to_bytes(2, "little"), "big")
+
+
+def own_client(api: Any, host: Any, client_port: int, server_port: int) -> bool | None:
+    """Does the client of a connection to our `server_port` run in this account? None: the list does not even show us."""
+    table = api.tcp()
+    if not any(row.state == LISTENING and row.local_port == server_port and row.pid == os.getpid() for row in table):
+        return None
+    # Not only established ones: a client may say that it is done and still wait for the answer
+    owners = {row.pid for row in table if (row.local, row.local_port, row.remote_port) == (host, client_port, server_port)}
+    return bool(owners) and all(api.own_account(pid) for pid in owners)
 
 
 _win32: Any = None

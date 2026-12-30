@@ -447,7 +447,8 @@ def test_an_image_call_that_was_not_offered_orders_nothing(client, fake_llm, tem
     Rounds(fake_llm, ["Gern. " + raw])
     cid = new_chat(client, temporary=temporary)
     events = send(client, cid, "Mal eine Katze")
-    assert [t["function"]["name"] for t in fake_llm.tools[-1]] == [skills.TOOL_NAME]
+    names = [t["function"]["name"] for t in fake_llm.tools[-1]]
+    assert skills.TOOL_NAME in names and chat_tool.TOOL_NAME not in names
     assert "werkzeug" not in [e for e, _ in events]
     assert client.get("/api/jobs").json() == []
     assert not client.get(f"/api/chats/{cid}").json()["messages"][-1].get("auftraege")
@@ -511,3 +512,19 @@ def test_continue_still_knows_the_skill(client, fake_llm):
         assert read_sse(r)[-1][0] == "done"
     question = [m for m in fake_llm.messages[-1] if m["role"] == "user"][-1]["content"]
     assert SKILL["text"] in question and question.endswith("Schreib ein Angebot")
+
+
+def test_a_chart_with_too_many_numbers_stays_code():
+    from studio_server import charts, markdown_html
+
+    def chart(labels, series):
+        return json.dumps({"type": "bar", "labels": [0] * labels, "series": [{"values": [1]}] * series})
+
+    huge = chart(200, 100_000)  # 20 million numbers, almost all of them gaps
+    assert charts.read(huge) is None
+    out = markdown_html.render(f"```chart\n{huge}\n```")
+    assert out.startswith('<pre><code class="language-chart">') and "<td>" not in out
+    assert charts.read(chart(200, 25)) and not charts.read(chart(200, 26)) and charts.read(chart(10, 500))
+    # many charts share the limit of the file
+    out = markdown_html.render(f"```chart\n{chart(200, 25)}\n```\n\n" * 50)
+    assert out.count("<table>") == 40 and out.count("<pre>") == 10

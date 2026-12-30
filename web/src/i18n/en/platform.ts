@@ -49,8 +49,8 @@ export const platform = {
     },
     helper: {
       platform: 'The small helper model is not available on {os} in this version.',
-      engine_missing: 'Chat titles and prompt help need the llama.cpp engine. Download it on the Models page.',
-      model_missing: 'Chat titles and prompt help need a small chat model. Download “Qwen3.5 4B” (GGUF) on the Models page.',
+      engine_missing: 'Chat titles and better image descriptions need the llama.cpp engine. Download it on the Models page.',
+      model_missing: 'Chat titles and better image descriptions need a small chat model. Download “Qwen3.5 4B” (GGUF) on the Models page.',
       not_approved: 'The helper model is not approved in the Enterprise mode. Ask your IT to approve it.',
     },
     describe: {
@@ -102,9 +102,6 @@ export const platform = {
     intro: 'Cloudfree Studio on {os}. Everything runs on this computer, offline. If something is off, the reason is next to it.',
     openModels: 'Open Models',
   },
-  knowledge: {
-    indexHint: 'Cloudfree Studio reads PDF, Word (.docx), Excel (.xlsx), TXT and Markdown in the folders below. With “Knowledge” in the chat, the chat model gets the matching passages and cites them as sources. It only works in idle time and on power; nothing leaves this computer.',
-  },
   dictation: {
     chipLabel: 'Dictation (not available)',
     chipNotApproved: 'Dictation (not approved)',
@@ -142,13 +139,11 @@ export const platform = {
     switchedImage: '{name} now renders the images.',
     activeImage: '{name} renders the images.',
     activeImageNone: 'No image model is installed yet. Download one below.',
-    imageTitle: 'Image model',
     engineGroup: {
       llamacpp: 'llama.cpp: chat and knowledge search',
       sdcpp: 'stable-diffusion.cpp: images',
       drawthings: 'Draw Things',
     },
-    engineGroupHint: 'One build per graphics card. Studio downloads the one marked “Recommended” with a model that needs it; the others are there in case it does not start.',
   },
   tools: {
     maskOnly: 'This image model changes only a marked area: paint over the part to change.',

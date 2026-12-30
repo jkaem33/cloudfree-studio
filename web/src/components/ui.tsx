@@ -574,7 +574,11 @@ export function useToastClearance(ref: React.RefObject<HTMLElement | null>, acti
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     window.addEventListener('resize', measure)
+    // with the first message it slides down from the centre: only at its end it is where it stays
+    let gone = false
+    void Promise.allSettled((el.getAnimations?.() ?? []).map((a) => a.finished)).then(() => { if (!gone) measure() })
     return () => {
+      gone = true
       ro.disconnect()
       window.removeEventListener('resize', measure)
       root.style.removeProperty('--composer-h')

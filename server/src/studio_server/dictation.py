@@ -18,6 +18,7 @@ from __future__ import annotations
 import array
 import base64
 import io
+import math
 import re
 import sys
 import wave
@@ -86,21 +87,28 @@ ONNX_TRANSCRIBE_TIMEOUT = 300.0
 SILENCE_PEAK = 330
 SPRACHEN = ("de", "en")
 
-# In silence Whisper likes to "hear" closing credits from its training data. If only such a
-# sentence comes out, it is not a dictation.
-_HALLUCINATIONS = (
+# In silence Whisper likes to "hear" the end of a programme from its training data. If only such a
+# sentence comes out, it is not a dictation. Written as `_words` gives them.
+_CREDITS = (  # a name or a year may follow
     "untertitel im auftrag des zdf",
-    "untertitel der amara.org-community",
+    "untertitel der amara org community",
     "untertitelung des zdf",
     "untertitel von stephanie geiges",
+    "copyright wdr",
+)
+_ENDINGS = {
     "vielen dank fürs zuschauen",
-    "vielen dank für's zuschauen",
     "danke fürs zuschauen",
     "thanks for watching",
     "thank you for watching",
-    "copyright wdr",
     "swr 2020",
-)
+}
+# People dictate these too: they go only when nobody was speaking (`without_ghosts`)
+_COMMON = {
+    "vielen dank", "danke", "danke schön", "dankeschön", "vielen dank für ihre aufmerksamkeit",
+    "vielen dank für die aufmerksamkeit", "bis zum nächsten mal", "tschüss",
+    "thank you", "thank you very much", "thank you so much", "thanks", "bye", "bye bye", "you",
+}
 
 
 class DiktatError(Exception):
@@ -148,15 +156,105 @@ def is_silent(pcm: bytes) -> bool:
     return peak(pcm) < SILENCE_PEAK
 
 
+def voiced(pcm: bytes) -> bytes:
+    """One byte for every 10 ms of the recording: 1 where a voice sounds, 0 for noise and silence.
+
+    A voice repeats itself with every cycle of the vocal cords (60 to 400 Hz) and stands out from the
+    quiet moments of the recording. Hiss, breath and rumble do not repeat, a hum is always the same, and
+    a click is over before it fills a twentieth of a second."""
+    import numpy as np
+
+    size, step = SAMPLE_RATE // 20, SAMPLE_RATE // 100
+    # The differences raise the high tones as much as a voice loses there
+    samples = np.diff(np.frombuffer(pcm, dtype="<i2", count=len(pcm) // 2).astype(np.float32))
+    if len(samples) < size:
+        return b""
+    frames = np.lib.stride_tricks.sliding_window_view(samples, size)[::step]
+    window = np.hanning(size)
+    lags = slice(SAMPLE_RATE // 400, SAMPLE_RATE // 60)
+    decay = np.correlate(window, window, "full")[size - 1:]
+    tones = np.fft.rfftfreq(2 * size, 1 / SAMPLE_RATE)
+    tones = (tones >= 200) & (tones <= 2500)
+    power, repeats = [], []
+    for part in np.array_split(frames, len(frames) // 1000 + 1):  # two minutes at once would take 300 MB
+        same = np.fft.irfft(np.abs(np.fft.rfft(part * window, 2 * size)) ** 2 * tones)
+        halves = np.square(part).reshape(len(part), 2, size // 2).sum(axis=2)
+        power.append(same[:, 0])
+        repeats.append(((same[:, lags] / decay[lags]).max(axis=1) * decay[0] > 0.5 * same[:, 0])
+                       & (halves.min(axis=1) > 0.1 * halves.sum(axis=1)))
+    level = np.concatenate(power)
+    return (np.concatenate(repeats) & (level > 3 * np.percentile(level, 10))).astype(np.uint8).tobytes()
+
+
+# A short "Danke" holds this much in one piece
+_VOICE = b"\1" * 3
+
+
+def _words(text: str) -> str:
+    """Small letters without marks: "Für's Zuschauen!" -> "fürs zuschauen"."""
+    return " ".join(re.findall(r"\w+", re.sub(r"['’‘`´]", "", text.lower())))
+
+
+def _is_ending(words: str) -> bool:
+    return words in _ENDINGS or any(words.startswith(c) and len(words) < len(c) + 25 for c in _CREDITS)
+
+
+def _may_be_ghost(text: str) -> bool:
+    """Only sentences Whisper likes to invent, also one of them again and again."""
+    sentences = [_words(s) for s in re.split(r"[.!?…]\s", text)]
+    return all(not s or s in _COMMON or _is_ending(s) for s in sentences)
+
+
+def _measures(part: dict[str, Any]) -> tuple[float, ...]:
+    """no_speech_prob, avg_logprob and compression_ratio. sherpa-onnx gives none: then nothing is in doubt."""
+    found = (part.get("no_speech_prob"), part.get("avg_logprob"), part.get("compression_ratio"))
+    return tuple(usual if value is None or math.isnan(value) else value
+                 for value, usual in zip(found, (0.0, 0.0, 1.0)))
+
+
+def without_ghosts(parts: list[dict[str, Any]], pcm: bytes) -> list[str]:
+    """The texts of Whisper's segments or windows, without what it wrote although nobody spoke.
+
+    `parts`: `text`, `start` and `end` in seconds, from mlx-whisper with its measures. What Whisper itself
+    takes for silence goes. A sentence it likes to invent goes when the measures are in doubt or no voice
+    sounds in its place, so somebody who really says "Vielen Dank." gets it. Any other text goes only when
+    both are true, for the whole recording: loud noise. A whisper has no voice either, so without a doubt
+    of Whisper the text stays."""
+    # One measurement counts for up to 30 s: next to other words it says nothing about this sentence
+    spoken = {_measures(part) for part in parts if not _may_be_ghost(part["text"])}
+    sound = None
+    texts = []
+    for i, part in enumerate(parts):
+        measures = no_speech, logprob, ratio = _measures(part)
+        if no_speech > 0.6 and logprob < -1.0:
+            continue
+        doubt = no_speech > 0.3 or logprob < -0.8 or ratio > 2.4
+        ghost = bool(part["text"].strip()) and _may_be_ghost(part["text"])
+        if doubt or ghost:
+            sound = voiced(pcm) if sound is None else sound
+        if doubt and _VOICE not in sound:
+            continue
+        if ghost:
+            if doubt and measures not in spoken:
+                continue
+            # Whisper's times are rough: up to the sentences before and after it, everything belongs to this one
+            start = min(part["start"], parts[i - 1]["end"]) if i else 0
+            end = max(part["end"], parts[i + 1]["start"]) if i + 1 < len(parts) else len(sound)
+            if _VOICE not in sound[int(start * 100):int(end * 100)]:
+                continue
+        texts.append(part["text"])
+    return texts
+
+
 def clean_transcript(text: str) -> str:
-    """Smooth whitespace; discard pure closing-credit hallucinations."""
+    """Smooth whitespace; discard a text that is nothing but the end of a programme."""
     t = re.sub(r"\s+", " ", text or "").strip()
-    folded = t.lower().strip(" .!…")
-    if not folded:
-        return ""
-    if any(folded == h or (folded.startswith(h) and len(folded) < len(h) + 25) for h in _HALLUCINATIONS):
-        return ""
-    return t
+    return "" if not t.strip(" .!…") or _is_ending(_words(t)) else t
+
+
+def windows_text(parts: list[dict[str, Any]], pcm: bytes) -> str:
+    """sherpa-onnx reads window by window: an invented closing line can stand in any of them."""
+    return " ".join(filter(None, map(clean_transcript, without_ghosts(parts, pcm))))
 
 
 def onnx_files(folder: Path) -> tuple[Path, Path, Path] | None:
@@ -215,6 +313,7 @@ class SubprocessWhisper(SubprocessHelper):
             raise HelperError(_with_detail("dictation.no_text", answer.get("error")))
         text = str(answer["text"])
         if isinstance(answer.get("parts"), list):
-            # sherpa-onnx reads window by window: an invented closing line can stand in any of them
-            text = " ".join(filter(None, (clean_transcript(str(part)) for part in answer["parts"])))
+            text = windows_text(answer["parts"], pcm)
+        elif isinstance(answer.get("segments"), list):
+            text = "".join(without_ghosts(answer["segments"], pcm))
         return {"text": text, "seconds": answer.get("seconds")}

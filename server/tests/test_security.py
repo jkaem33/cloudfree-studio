@@ -231,6 +231,13 @@ def test_refused_requests_share_a_row_of_the_security_log(client, monkeypatch):
     assert rows[1:] == [("access_denied", {"count": 50})]  # nothing is lost, only combined
 
 
+@pytest.mark.parametrize("path", ["/api/videos/file", "/api/videos/music", "/api/chat-import"])
+def test_large_uploads_say_how_large_they_are(client, path):
+    """Without a length the whole body would be collected in memory first."""
+    assert client.post(path, content=iter([b"x", b"x"])).status_code == 411
+    assert client.post(path, content=b"x").status_code != 411
+
+
 def test_only_a_model_file_may_be_huge():
     assert security.body_limit("/api/models/import/some-model/0") == 2**42
     for path in ("/api/models/import/license", "/api/models/import/download", "/api/models/import/a/0/x"):
@@ -543,6 +550,12 @@ def test_parse_and_classify_lsof():
         ("verbindung", "draw-things-cli", "17.253.144.10:443"),
         ("offen", "draw-things-cli", "*:5353"),
     ]
+
+
+def test_lsof_without_the_line_for_the_file():
+    """Newer versions print it only when asked: each socket still counts, not only the last one."""
+    sample = "".join(line + "\n" for line in LSOF_SAMPLE.splitlines() if not line.startswith("f"))
+    assert parse_lsof(sample) == parse_lsof(LSOF_SAMPLE)
 
 
 def test_loopback_detection():

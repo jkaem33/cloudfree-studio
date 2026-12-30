@@ -251,12 +251,22 @@ describe('what it shows', () => {
     expect(host.querySelector('.fake-pdf')).not.toBeNull()
   })
 
-  it('shows one answer as Word or Excel', async () => {
-    replies = { '/api/chats/c1/messages/a1/office/xlsx/tabellen?lang=en': () => json(SHEETS) }
+  it('shows one answer as Word, Excel or PowerPoint', async () => {
+    replies = {
+      '/api/chats/c1/messages/a1/office/xlsx/tabellen?lang=en': () => json(SHEETS),
+      '/api/chats/c1/messages/a1/office/pptx/slides?lang=en': () => json({ total: 2, slides: [1, 2].map((n) => ({ n, title: `Slide title ${n}`, blocks: [], pictures: 0, notes: '' })) }),
+    }
     await render({ type: 'made', chatId: 'c1', messageId: 'a1', name: 'Answer', format: 'xlsx', seq: ++seq, opener: null })
     expect(host.querySelector('.sheet')!.textContent).toContain('Total')
-    expect([...host.querySelectorAll('.dp-bar .seg__opt')].map((o) => o.textContent)).toEqual(['Word', 'Excel'])
+    expect([...host.querySelectorAll('.dp-bar .seg__opt')].map((o) => o.textContent)).toEqual(['Word', 'Excel', 'PowerPoint'])
     expect(button('Download as Excel')).toBeDefined()
+    act(() => [...host.querySelectorAll<HTMLElement>('.dp-bar .seg__opt')][2].click())
+    await settle()
+    expect([...host.querySelectorAll('.sv-title')].map((h) => h.textContent)).toEqual(['Slide title 1', 'Slide title 2'])
+    act(() => button('Next slide')!.click())
+    await settle()
+    expect(host.querySelector<HTMLInputElement>('.dp-bar input')!.value).toBe('2')
+    expect(button('Download as PowerPoint')).toBeDefined()
   })
 
   it('offers no copy and no new download where copying is off', async () => {

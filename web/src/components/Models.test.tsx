@@ -16,6 +16,7 @@ vi.mock('../state/studio', async (importOriginal) => ({
 const { LongChatNote } = await import('./ChatExtras')
 const { ModelPill } = await import('./ModelPill')
 const { LicenseDialog, ModelsPage } = await import('./Models')
+const { SETUP_EVENT, openModelsPage, takePurpose } = await import('../state/models')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -289,7 +290,8 @@ describe('the long catalog', () => {
   })
 
   it('names the whole group when nothing in it stands first, and needs no disclosure without a rest', async () => {
-    list.models = [image('one'), image('two'), model({ id: 'chat', recommended: true, install: 'complete', state: 'installed' })]
+    const large = { fit: { fit: 'too_large', reason: 'not_enough_memory' } } as Partial<Model>
+    list.models = [image('one', large), image('two', large), model({ id: 'chat', recommended: true, install: 'complete', state: 'installed' })]
     await show(page)
     expect(rest()!.querySelector('summary')!.textContent).toBe('Show all 2')
     expect(rest('chat')).toBeNull()
@@ -302,17 +304,37 @@ describe('the long catalog', () => {
     expect(shown('two')).toBe(true)
     await type('')
     expect(shown('two')).toBe(false)
-    await click((b) => b.textContent === 'Recommended')
+    await act(async () => [...document.querySelectorAll('label')].find((l) => l.textContent!.includes('Only recommended'))!.querySelector('input')!.click())
     expect(rest()).toBeNull()
   })
 
-  it('starts with the set for this computer as long as there is no chat model', async () => {
+  it('offers the whole set for this computer as long as there is no chat model', async () => {
     list.models = [image('one'), image('best', { recommended: true }), model({ id: 'chat', recommended: true })]
+    const asked = vi.fn()
+    window.addEventListener(SETUP_EVENT, asked)
     await show(page)
-    expect([...document.querySelectorAll('[data-model-id]')].map((e) => e.getAttribute('data-model-id')).sort()).toEqual(['best', 'chat'])
-    expect(document.body.textContent).toContain('Picked for this computer: 2 models')
-    await click((x) => x.textContent === 'All')
-    expect(row('one')).not.toBeNull()
+    expect(document.body.textContent).toContain('Studio picked 2 models for this computer')
+    await click((x) => x.textContent === 'See the selection')
+    expect(asked).toHaveBeenCalled()
+    window.removeEventListener(SETUP_EVENT, asked)
+    list.models = list.models.map((m) => (m.id === 'chat' ? { ...m, install: 'complete', state: 'installed' } : m))
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await show(page)
+    expect(document.body.textContent).not.toContain('Studio picked')
+  })
+
+  it('opens at the purpose another place asked for, also when it is open already', async () => {
+    await show(page)
+    await type('nothing like it')
+    act(() => openModelsPage('image'))
+    await act(async () => new Promise((done) => setTimeout(done, 60)))
+    expect(document.activeElement?.id).toBe('catalog-image')
+    expect(document.querySelector<HTMLInputElement>('.mm-filters input[type=search]')!.value).toBe('')
+    // a plain click handler passes its event: no purpose
+    expect(takePurpose()).toBeNull()
+    openModelsPage({ type: 'click' })
+    expect(takePurpose()).toBeNull()
   })
 
   it('keeps the filters behind one button that counts and resets them', async () => {
@@ -352,7 +374,7 @@ describe('the long catalog', () => {
 
 it('the Hub search keeps the focus and says what it found', async () => {
   await show(page)
-  await click((b) => b.textContent === 'Hugging Face')
+  await click((b) => b.textContent === 'Find more')
   let answer: object = { repos: ['demo/a', 'demo/b'], files: [] }
   vi.stubGlobal('fetch', async (url: string) => Response.json(url === '/api/models' ? list : answer))
   const input = host.querySelector<HTMLInputElement>('input[aria-label="Hugging Face"]')!
@@ -374,7 +396,7 @@ it('the Hub search keeps the focus and says what it found', async () => {
 
 it('a failed Hub search takes the older results away', async () => {
   await show(page)
-  await click((b) => b.textContent === 'Hugging Face')
+  await click((b) => b.textContent === 'Find more')
   let down = false
   vi.stubGlobal('fetch', async (url: string) => url === '/api/models' ? Response.json(list)
     : down ? Response.json({ detail: 'No connection' }, { status: 502 }) : Response.json({ repos: ['demo/a'], files: [] }))
@@ -412,14 +434,29 @@ it('says that an installed chat model has to be chosen', async () => {
 })
 
 it.each([
-  ['a model loaded while typing goes even with the idle rule off', { state: 'ready', idle_unload_minutes: 0, unload_at: new Date(Date.now() + 170_000).toISOString() }, 'Unloads automatically in ~3 min.'],
-  ['without such a time it stays', { state: 'ready', idle_unload_minutes: 0, unload_at: null }, 'Stays loaded until'],
-  ['after that no time is named, it can have been a shorter one', { state: 'unloaded', idle_unload_minutes: 15, last_unload_reason: 'leerlauf' }, 'Unloaded because it was not used.'],
+  ['a model loaded while typing goes even with the idle rule off', { state: 'ready', idle_unload_minutes: 0, unload_at: new Date(Date.now() + 170_000).toISOString() }, 'Frees the memory by itself in ~3 min.'],
+  ['without such a time it stays', { state: 'ready', idle_unload_minutes: 0, unload_at: null }, 'Stays in memory until'],
+  ['after that no time is named, it can have been a shorter one', { state: 'unloaded', idle_unload_minutes: 15, last_unload_reason: 'leerlauf' }, 'Takes a break and starts with your next message.'],
 ])('the model display: %s', async (_, llm, hint) => {
   studio.value = { connection: 'online', status: { llm, workbench: 'frei' } }
   await show(<ModelPill stream={null} />)
   await click((b) => b.className.includes('pill'))
   expect(host.querySelector('.mem-legend__hint')!.textContent).toContain(hint)
+})
+
+it.each([
+  ['a picture', false, ['Image at work', 'Image model at work', 'Chat waits for the image model'], 'Image model'],
+  ['a clip', true, ['Making a clip', 'Video model at work', 'Chat waits for the video model'], 'Video model'],
+  ['an older server says nothing', undefined, ['Image at work', 'Image model at work', 'Chat waits for the image model'], 'Image model'],
+])('the model display names what really runs: %s', async (_, workbench_clip, words, row) => {
+  studio.value = { connection: 'online', status: { llm: { state: 'unloaded' }, workbench: 'bild', workbench_clip } }
+  await show(<ModelPill stream={null} compact />)
+  expect(host.querySelector('.pill__sizer')!.textContent).toBe(words[0])
+  expect(host.querySelector('button.pill')!.getAttribute('aria-label')).toContain(words[1])
+  await click((b) => b.className.includes('pill'))
+  expect([...host.querySelectorAll('.mem-legend dt')].map((e) => e.textContent)).toContain(row)
+  await show(<ModelPill key="wide" stream={{ phase: 'waiting' } as never} />)
+  expect(host.querySelector('.pill__sizer')!.textContent).toBe(words[2])
 })
 
 it('the model display says when the chat runs on the processor, and what to do', async () => {

@@ -1,12 +1,15 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
-import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, ImagePlus, Table2 } from 'lucide-react'
+import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, ImagePlus, Play, Table2 } from 'lucide-react'
+import { HtmlRun } from './HtmlRun'
 import { Spinner, copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
-import { splitMarkdownBlocks } from '../lib/markdownBlocks'
+import { remarkLimits, splitMarkdownBlocks, tooMuchMarkdown } from '../lib/markdownBlocks'
+import { ChoiceBlock, ChoiceWait } from './ChoiceBlock'
 import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
+import { parseChoice, settleChoice } from '../lib/choice'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { mightHaveMath, normalizeMath } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
@@ -72,7 +75,7 @@ export function previewDocument(code: string): string {
  * Where copying is off, the frame is inert: the page's own script against copying does not run in there, and a
  * style of the answer could make its text selectable again. An inert frame cannot scroll, so the box around it does.
  */
-function HtmlPreview({ code }: { code: string }) {
+export function HtmlPreview({ code }: { code: string }) {
   const t = useT()
   const mayCopy = useCopyAllowed()
   const srcDoc = useMemo(() => previewDocument(code), [code])
@@ -117,6 +120,7 @@ function CodeBlock({
   const announce = useAnnounce()
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState(false)
+  const [running, setRunning] = useState(false)
   const bodyId = useId()
   const child = Array.isArray(children) ? children[0] : children
   const className =
@@ -127,6 +131,9 @@ function CodeBlock({
   const drawn = !!lang && DRAWN_LANGS.has(lang.toLowerCase())
   const drawing = useMemo(() => (live || !drawn ? null : readDrawing(lang.toLowerCase(), code)), [live, drawn, lang, code])
   const [view, setView] = useState<'picture' | 'table' | 'code'>('picture')
+  // a question with buttons; one that is not complete or not readable stays code
+  const asks = lang?.toLowerCase() === 'choice'
+  const choice = useMemo(() => (asks ? parseChoice(code) : null), [asks, code])
   // a fence without a language is how Qwen hands over prose, above all image prompts: wrap it
   const prose = !lang || lang === 'text' || lang === 'plaintext' || lang === 'prompt'
   const lines = useHighlight(code, lang, !live && !prose)
@@ -136,7 +143,15 @@ function CodeBlock({
   const scroll = useSideScroll<HTMLPreElement>(t('chat.md.code'), `${preview} ${!!lines}`)
   const canPreview =
     !live && !!lang && (PREVIEW_LANGS.has(lang.toLowerCase()) || (lang.toLowerCase() === 'xml' && /<svg[\s>]/i.test(code)))
+  // with its scripts only after a click, and not in Enterprise (where copying is off too)
+  const canRun = canPreview && mayCopy && /^x?html?$/i.test(lang ?? '')
+  // another block came in its place: a page after that needs a click of its own
+  if (running && !canRun) setRunning(false)
 
+  if (choice) return <ChoiceBlock choice={choice} />
+  if (asks && live) return <ChoiceWait />
+  // stopped in the middle of it: half a question helps nobody
+  if (asks && !code.trimEnd().endsWith('}')) return null
   if (drawn && (drawing || live) && view !== 'code') {
     const chart = drawing?.kind === 'chart' ? drawing.chart : null
     return (
@@ -173,7 +188,7 @@ function CodeBlock({
 
   return (
     <div
-      className={cx('md-code', prose && 'md-code--text', folded && !preview && 'is-folded')}
+      className={cx('md-code', prose && 'md-code--text', folded && !preview && !running && 'is-folded')}
       style={folded ? ({ '--fold-lines': COLLAPSED_LINES } as React.CSSProperties) : undefined}
     >
       <div className="md-code__bar">
@@ -197,10 +212,16 @@ function CodeBlock({
               className="md-code__btn"
               aria-pressed={preview}
               title={preview ? t('chat.md.previewOnTitle') : t('chat.md.previewOffTitle')}
-              onClick={() => setPreview((p) => !p)}
+              onClick={() => { setPreview((p) => !p); setRunning(false) }}
             >
               <Eye width={14} height={14} strokeWidth={1.75} aria-hidden />
               {t('chat.md.preview')}
+            </button>
+          )}
+          {canRun && (
+            <button type="button" className="md-code__btn" aria-pressed={running} title={t('agent.run.startTitle')} onClick={() => setRunning((r) => !r)}>
+              <Play width={14} height={14} strokeWidth={1.75} aria-hidden />
+              {t('agent.run.start')}
             </button>
           )}
           {mayCopy && (
@@ -222,7 +243,9 @@ function CodeBlock({
           )}
         </span>
       </div>
-      {preview && canPreview ? (
+      {running && canRun ? (
+        <HtmlRun code={code} onStop={() => setRunning(false)} />
+      ) : preview && canPreview ? (
         <HtmlPreview code={code} />
       ) : (
         <>
@@ -404,7 +427,7 @@ function useMath(needed: boolean): MathPlugins | null {
   return needed ? (plugins ?? mathLoaded) : null
 }
 
-const BASE_PLUGINS: Plugins = [remarkGfm]
+const BASE_PLUGINS: Plugins = [remarkGfm, remarkLimits]
 const NO_PLUGINS: Plugins = []
 
 /** One parsed piece of Markdown. Memoised on its text: finished blocks are not parsed again. */
@@ -433,17 +456,50 @@ const Block = memo(function Block({
  * Code gets colours (Shiki) and formulas KaTeX, both loaded only when an answer needs them.
  * With `onPage` (the chat has a PDF with `maxPage` pages), "(p. 3)" or "(S. 3)" opens that page.
  */
-export const Markdown = memo(function Markdown({
-  text,
-  onUsePrompt,
-  streaming = false,
-  onPage,
-  pageLabel,
-  maxPage = 0,
-  onSource,
-  sourceLabel,
-  maxSource = 0,
-}: {
+export const Markdown = memo(function Markdown({ text, answer = false, ...more }: MarkdownProps & {
+  /** The text is an answer in a chat: a question with buttons at its end may stand there as plain JSON (lib/choice.ts). */
+  answer?: boolean
+}) {
+  const shown = useMemo(() => (answer ? settleChoice(text, more.streaming) : text), [answer, text, more.streaming])
+  const tooMuch = useMemo(() => {
+    if (tooMuchMarkdown(shown)) return true
+    // formulas get lines of their own, and with them what stands in them
+    const read = normalizeMath(shown)
+    return read !== shown && tooMuchMarkdown(read)
+  }, [shown])
+  if (tooMuch) return <Unformatted text={text} />
+  return <OwnCrash text={text}><Formatted text={shown} {...more} /></OwnCrash>
+})
+
+/** As it was written. */
+function Unformatted({ text }: { text: string }) {
+  const t = useT()
+  return (
+    <div className="md">
+      <p className="md-img-alt">{t('chat.md.unformatted')}</p>
+      <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</p>
+    </div>
+  )
+}
+
+/** A text the parser or the page fails on takes only its own place, not the window with everything open in it. */
+class OwnCrash extends Component<{ text: string; children: ReactNode }, { failed: boolean; text: string }> {
+  state = { failed: false, text: this.props.text }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  static getDerivedStateFromProps({ text }: { text: string }, state: { text: string }) {
+    return text === state.text ? null : { failed: false, text }
+  }
+
+  render() {
+    return this.state.failed ? <Unformatted text={this.props.text} /> : this.props.children
+  }
+}
+
+interface MarkdownProps {
   text: string
   onUsePrompt?: (text: string) => void
   streaming?: boolean
@@ -455,7 +511,19 @@ export const Markdown = memo(function Markdown({
   onSource?: (n: number) => void
   sourceLabel?: (n: number) => string
   maxSource?: number
-}) {
+}
+
+function Formatted({
+  text,
+  onUsePrompt,
+  streaming = false,
+  onPage,
+  pageLabel,
+  maxPage = 0,
+  onSource,
+  sourceLabel,
+  maxSource = 0,
+}: MarkdownProps) {
   const pages = onPage && maxPage > 0 ? maxPage : 0
   const sources = onSource && maxSource > 0 ? maxSource : 0
   // the components carry translated fallback texts: rebuild them when the language changes
@@ -477,8 +545,9 @@ export const Markdown = memo(function Markdown({
   const remarkPlugins = useMemo<Plugins>(() => {
     if (!math && !pages && !sources) return BASE_PLUGINS
     return [
-      ...BASE_PLUGINS,
+      remarkGfm,
       ...(math ? math.remark : []),
+      remarkLimits, // behind the signs of the others
       ...(pages ? [[remarkPageLinks, { maxPage: pages }]] : []),
       ...(sources ? [[remarkSourceLinks, { max: sources }]] : []),
     ] as Plugins
@@ -493,4 +562,4 @@ export const Markdown = memo(function Markdown({
       ))}
     </div>
   )
-})
+}

@@ -136,10 +136,14 @@ describe('parseDone / parseStats', () => {
       stopped: false,
       id: 'm1',
       auftraege: null,
+      notes: null,
+      calls: null,
       zuViele: null,
       context: null,
       meter: null,
     })
+    const note = { id: 'n1', text: 'I am a vegetarian.', state: 'open' }
+    expect(parseDone({ message: { id: 'm1', note_suggestions: [note] } }).notes).toEqual([note])
   })
 
   it('reads the context and meter a 2.1 server sends with done', () => {

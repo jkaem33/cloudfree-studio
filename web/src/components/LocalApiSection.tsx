@@ -8,6 +8,8 @@ import { integer } from '../lib/format'
 import { formatRelativeTime, useT } from '../i18n'
 import { ConfirmDialog, ErrorNote, Spinner, copyText, useAnnounce, useToast } from './ui'
 import { RowState, Section, Switch } from './Settings'
+import { LocalApiPrograms } from './LocalApiPrograms'
+import './connections.css'
 
 /** The curl example with the real address; the token stays a placeholder unless it is shown. */
 export function curlExample(baseUrl: string, token: string | null): string {
@@ -236,6 +238,7 @@ export function LocalApiSection({ active, blocked }: {
                   <code>{curlExample(v.base_url, token)}</code>
                 </pre>
               </div>
+              <LocalApiPrograms view={v} token={token} copy={text => void copy(text, tr('connect.programs.copied'))} />
               <p className="set-row__hint">{tr('shell.settings.localApi.docs')}</p>
               {limits && (
                 <p className="set-row__hint">

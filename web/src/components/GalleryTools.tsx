@@ -4,13 +4,16 @@
  * the trash keeps everything, and the toast offers "Undo" like in the viewer.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleCheck, FolderInput, Grid2x2, ImageIcon, PencilLine, Star, StarOff, Trash2, X } from 'lucide-react'
+import { CircleCheck, Clapperboard, FolderInput, Grid2x2, ImageIcon, PencilLine, Star, StarOff, Trash2, WandSparkles, X } from 'lucide-react'
 import type { StudioImage } from '../api/types'
+import { imageUrl } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import { SIZES, basePrompt } from '../lib/format'
+import { useNameWithKeys } from './ShortcutKeys'
 import { IconButton, Kbd, Spinner, cx, modKey, undoHint, useToast } from './ui'
 import { useT } from '../i18n'
 import { ProjektPicker } from './Projects'
+import { newVideo } from '../state/videos'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 
@@ -20,6 +23,13 @@ export interface MenuTarget {
   y: number
   /** Focus goes back here when the menu closes without an action that moves it. */
   from: HTMLElement | null
+}
+
+/** One picture becomes the start of a video, several become a film, in the order they were picked. */
+export function videoFrom(ids: string[], images: StudioImage[]) {
+  const picked = ids.map((id) => images.find((i) => i.id === id)).filter((i) => i != null)
+  if (picked.length === 1) newVideo({ image: { id: picked[0].id, url: imageUrl(picked[0]), width: picked[0].width, height: picked[0].height } })
+  else if (picked.length) newVideo({ film: picked.map((i) => ({ id: i.id, url: imageUrl(i) })), way: 'film' })
 }
 
 /** Trash several images at once, with one "Undo" for all of them. */
@@ -60,6 +70,11 @@ export function useBulkActions() {
   }
   return { trash, favorite }
 }
+
+/** "Change this picture" from the gallery: the viewer opens with its panel (Viewer.tsx asks once). */
+let toChange: string | null = null
+export const askToChange = (id: string) => { toChange = id }
+export const takeChange = (id: string) => toChange === id && ((toChange = null), true)
 
 interface Entry {
   key: string
@@ -116,19 +131,12 @@ export function TileMenu({
   if (selection) {
     const favs = selection.filter((id) => gallery.images.find((i) => i.id === id)?.favorit).length
     entries.push(
+      { key: 'film', label: t('image.gallery.film'), icon: <Clapperboard {...ICON} />, run: () => videoFrom(selection, gallery.images) },
       {
         key: 'fav',
-        label: t('image.gallery.markFavorite'),
-        icon: <Star {...ICON} />,
-        disabled: favs === selection.length,
-        run: () => bulk.favorite(selection, true),
-      },
-      {
-        key: 'unfav',
-        label: t('image.gallery.unmarkFavorite'),
-        icon: <StarOff {...ICON} />,
-        disabled: favs === 0,
-        run: () => bulk.favorite(selection, false),
+        label: favs === selection.length ? t('image.gallery.unmarkFavorite') : t('image.gallery.markFavorite'),
+        icon: favs === selection.length ? <StarOff {...ICON} /> : <Star {...ICON} />,
+        run: () => bulk.favorite(selection, favs !== selection.length),
       },
       {
         key: 'clear',
@@ -154,7 +162,8 @@ export function TileMenu({
     )
   } else {
     entries.push({ key: 'open', label: t('image.gallery.open'), icon: <ImageIcon {...ICON} />, hint: <Kbd>↵</Kbd>, run: () => onOpen(img) })
-    // A picture from the image editor has no prompt
+    if (offered)
+      entries.push({ key: 'change', label: t('image.gallery.change'), icon: <WandSparkles {...ICON} />, run: () => { askToChange(img.id); onOpen(img) } })
     if (offered && !edited && basePrompt(img))
       entries.push({
         key: 'varianten',
@@ -169,11 +178,14 @@ export function TileMenu({
           }
         },
       })
+    entries.push({ key: 'video', label: t('image.gallery.video'), icon: <Clapperboard {...ICON} />, run: () => videoFrom([img.id], [img]) })
+    // A picture from the image editor has no description of its own
     if (basePrompt(img))
       entries.push({ key: 'prompt', label: t('image.gallery.usePrompt'), icon: <PencilLine {...ICON} />, run: () => onUsePrompt(img) })
     entries.push(
       {
         key: 'fav',
+        separated: true,
         label: img.favorit ? t('image.gallery.unmarkFavorite') : t('image.gallery.markFavorite'),
         icon: img.favorit ? <StarOff {...ICON} /> : <Star {...ICON} />,
         run: async () => {
@@ -202,7 +214,6 @@ export function TileMenu({
         label: t('image.gallery.toTrash'),
         icon: <Trash2 {...ICON} />,
         danger: true,
-        separated: true,
         run: async () => {
           const id = img.id
           const sheet = img.sheet ?? t('image.gallery.image')
@@ -317,7 +328,7 @@ export function TileMenu({
           disabled={it.disabled}
           onClick={() => {
             // the action decides where focus goes (viewer, composer); otherwise back to the tile
-            onClose(!['open', 'prompt', 'trash'].includes(it.key))
+            onClose(!['open', 'change', 'video', 'film', 'prompt', 'trash'].includes(it.key))
             void Promise.resolve(it.run()).catch((err) => toast(errorText(err), 'error'))
           }}
         >
@@ -346,15 +357,17 @@ export function SelectionBar({
   onTrashed: (ids: string[]) => void
 }) {
   const t = useT()
+  const named = useNameWithKeys()
   const { gallery } = useStudio()
   const bulk = useBulkActions()
-  const [busy, setBusy] = useState<'fav' | 'unfav' | 'trash' | null>(null)
+  const [busy, setBusy] = useState<'fav' | 'trash' | null>(null)
   const [moving, setMoving] = useState(false)
   const favs = ids.filter((id) => gallery.images.find((i) => i.id === id)?.favorit).length
   // the project the selection is in now (undefined: mixed)
   const projekte = new Set(ids.map((id) => gallery.images.find((i) => i.id === id)?.projekt_id ?? null))
   const current = projekte.size === 1 ? [...projekte][0] : undefined
-  const run = async (what: 'fav' | 'unfav' | 'trash') => {
+  const allFavs = favs === ids.length
+  const run = async (what: 'fav' | 'trash') => {
     setBusy(what)
     try {
       if (what === 'trash') {
@@ -363,7 +376,7 @@ export function SelectionBar({
           onClear()
           onTrashed(gone)
         }
-      } else await bulk.favorite(ids, what === 'fav')
+      } else await bulk.favorite(ids, !allFavs)
     } finally {
       setBusy(null)
     }
@@ -377,19 +390,19 @@ export function SelectionBar({
             type="button"
             className="link-btn select-bar__all"
             onClick={onSelectAll}
-            title={t('image.gallery.selectAllTitle', { keys: `${modKey()}A` })}
+            title={named('image.gallery.selectAllTitle', 'image.selectAll')}
           >
             {t('image.gallery.selectAll')}
           </button>
         )}
         <span className="select-bar__sep" aria-hidden />
-        <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy || favs === ids.length} onClick={() => run('fav')}>
-          {busy === 'fav' ? <Spinner size={14} /> : <Star {...ICON} />}
-          {t('image.gallery.favorite')}
+        <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => videoFrom(ids, gallery.images)}>
+          <Clapperboard {...ICON} />
+          {t(ids.length > 1 ? 'image.gallery.film' : 'image.gallery.video')}
         </button>
-        <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy || favs === 0} onClick={() => run('unfav')}>
-          {busy === 'unfav' ? <Spinner size={14} /> : <StarOff {...ICON} />}
-          {t('image.gallery.noFavorite')}
+        <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy} onClick={() => run('fav')}>
+          {busy === 'fav' ? <Spinner size={14} /> : allFavs ? <StarOff {...ICON} /> : <Star {...ICON} />}
+          {t(allFavs ? 'image.gallery.noFavorite' : 'image.gallery.favorite')}
         </button>
         <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy} onClick={() => setMoving(true)}>
           <FolderInput {...ICON} />

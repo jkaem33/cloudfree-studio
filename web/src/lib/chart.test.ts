@@ -28,6 +28,14 @@ describe('chart blocks', () => {
     for (const bad of ['', '{', '[]', 'null', chart({ type: 'radar' }), chart({ labels: [] }), chart({ series: [] }), chart({ series: [{ values: ['x', 'y'] }] }), chart({ series: [null] })]) expect(parseChart(bad), bad).toBeNull()
   })
 
+  it('leaves a chart with too many numbers as code', () => {
+    const wide = (labels: number, series: number) =>
+      parseChart(chart({ labels: Array(labels).fill('a'), series: Array(series).fill({ name: 'x', values: Array(labels).fill(1) }) }))
+    expect(wide(200, 25)!.labels).toHaveLength(200)
+    expect(wide(201, 1)).toBeNull()
+    expect(wide(200, 26)).toBeNull()
+  })
+
   it('shows a table where a picture would mislead', () => {
     const read = (more: object) => tableOnly(parseChart(chart(more))!)
     const one = { name: 'x', values: [1, 2] }

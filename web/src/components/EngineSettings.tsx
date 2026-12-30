@@ -3,6 +3,7 @@ import { Info } from 'lucide-react'
 import type { EngineEstimate, EngineStatus, Status } from '../api/types'
 import { useStudio } from '../state/studio'
 import { approx, engineName, engineProblem } from '../lib/format'
+import { openModelsPage } from '../state/models'
 import { ENGINE_SETTINGS_EVENT, cx, usePresence } from './ui'
 import { t, useT } from '../i18n'
 
@@ -50,16 +51,25 @@ function TimeRow({ name, est }: { name: string; est: EngineEstimate | null }) {
   )
 }
 
-/**
- * Sidebar footer: the image engine and its state. Opens upward from the footer into a
- * read-only status card (readiness, version, learned time for one image).
- */
 export function engineTone(status: Status | null | undefined, connection: string) {
   if (connection === 'offline') return 'err'
   return !status?.engine ? 'idle' : status.engine.ready ? 'ok' : 'warn'
 }
 
-export function EngineSettings() {
+/** True: nothing to make pictures with is installed yet. Then the card leads to the image models. */
+const notSetUp = (status: Status | null | undefined) => {
+  const reason = status?.features?.images?.reason
+  return reason === 'engine_missing' || reason === 'model_missing' || !!status?.engine?.models_missing.length
+}
+
+/**
+ * Sidebar footer: can Studio make pictures? In plain words; the name and the version of the engine
+ * and the learned time for one image stand in the card that opens upward from the footer.
+ */
+export function EngineSettings({ quiet }: {
+  /** Nobody makes pictures right now: the row waits behind "Status". */
+  quiet?: boolean
+}) {
   const { status, connection } = useStudio()
   const tr = useT()
   const [open, setOpen] = useState(false)
@@ -69,10 +79,19 @@ export function EngineSettings() {
   const popId = useId()
 
   const engine = status?.engine
-  const label = engineName(engine)
   const tone = engineTone(status, connection)
+  const setUp = tone === 'warn' && notSetUp(status)
   // the state in words, not only as the dot's colour
-  const stateText = tone === 'err' ? tr('shell.engine.unreachable') : tone === 'warn' ? tr('shell.engine.notReady') : ''
+  const label =
+    tone === 'ok'
+      ? tr('shell.engine.picturesReady')
+      : setUp
+        ? tr('shell.engine.picturesSetUp')
+        : tone === 'warn'
+          ? tr('shell.engine.picturesProblem')
+          : tone === 'err'
+            ? tr('shell.engine.unreachable')
+            : tr('shell.engine.pictures')
 
   // "Details" in the composer and the footer's warning open this popover
   useEffect(() => {
@@ -114,7 +133,7 @@ export function EngineSettings() {
   const missing = engine && !engine.ready ? engine.models_missing : []
 
   return (
-    <div className="engine" data-quiet={tone === 'ok' || tone === 'idle' || undefined} ref={wrap}>
+    <div className="engine" data-quiet={quiet || tone !== 'warn' || undefined} ref={wrap}>
       <button
         type="button"
         className={cx('engine-row', tone === 'err' && 'is-err')}
@@ -122,20 +141,10 @@ export function EngineSettings() {
         aria-controls={popId}
         aria-haspopup="dialog"
         onClick={() => setOpen((o) => !o)}
-        title={problem ?? tr('shell.engine.rowTitle')}
+        title={tr('shell.engine.rowTitle')}
       >
         <span className={cx('dot', `dot--${tone}`)} aria-hidden />
-        <span className="engine-row__label">
-          <span className="sr-only">{tr('shell.engine.srPrefix')}</span>
-          {label}
-          {tone === 'ok' && <span className="sr-only">{tr('shell.engine.srReady')}</span>}
-        </span>
-        {stateText && (
-          <span className="engine-row__state">
-            <span className="sr-only">, </span>
-            {stateText}
-          </span>
-        )}
+        <span className="engine-row__label">{label}</span>
         <Info className="engine-row__icon" width={16} height={16} strokeWidth={1.75} aria-hidden />
       </button>
 
@@ -145,11 +154,11 @@ export function EngineSettings() {
           id={popId}
           className="pop engine-pop"
           role="dialog"
-          aria-label={tr('shell.word.imageEngine')}
+          aria-label={tr('shell.engine.pictures')}
           tabIndex={-1}
           data-closing={closing || undefined}
         >
-          <p className="pop__title">{tr('shell.word.imageEngine')}</p>
+          <p className="pop__title">{tr('shell.engine.pictures')}</p>
 
           {!engine ? (
             <p className="engine-pop__note">
@@ -157,17 +166,19 @@ export function EngineSettings() {
             </p>
           ) : (
             <div className="engine-pop__body">
-              {/* the footer row already names the engine: here only its version (no third "Draw Things Engine") */}
-              {engine.version && (
-                <div className="engine-pop__id">
-                  <span className="engine-pop__label">{tr('shell.engine.version')}</span>
-                  <span className="engine-pop__version">{engine.version}</span>
-                </div>
-              )}
               <p className={cx('engine-pop__state', engine.ready ? 'is-ready' : 'is-problem')}>
                 <span className={cx('dot', engine.ready ? 'dot--ok' : 'dot--warn')} aria-hidden />
-                <span>{engine.ready ? tr('shell.engine.ready') : problem}</span>
+                <span>{engine.ready ? tr('shell.engine.ready') : setUp ? tr('shell.engine.setUpHint') : problem}</span>
               </p>
+              {setUp && (
+                <button type="button" className="btn btn--primary btn--sm engine-pop__go" onClick={() => { setOpen(false); openModelsPage('image') }}>
+                  {tr('shell.engine.setUp')}
+                </button>
+              )}
+              <div className="engine-pop__id">
+                <span className="engine-pop__label">{tr('shell.engine.program')}</span>
+                <span className="engine-pop__version">{[engineName(engine), engine.version].filter(Boolean).join(' ')}</span>
+              </div>
               {missing.length > 0 && (
                 <div className="engine-pop__missing">
                   <p>{tr('shell.engine.affected', { count: missing.length })}</p>
@@ -178,7 +189,7 @@ export function EngineSettings() {
                   </ul>
                 </div>
               )}
-              {time ? (
+              {!engine.ready ? null : time ? (
                 <dl className="engine-pop__times">
                   <TimeRow name={tr('shell.word.image')} est={time} />
                 </dl>
@@ -188,7 +199,7 @@ export function EngineSettings() {
             </div>
           )}
 
-          <p className="engine-pop__note">{tr('shell.engine.note')}</p>
+          {engine?.ready && <p className="engine-pop__note">{tr('shell.engine.note')}</p>}
         </div>
       )}
     </div>

@@ -92,6 +92,20 @@ def test_main_refuses_when_wildcard_listener_holds_port(monkeypatch, tmp_path, q
         wild.close()
 
 
+def test_main_names_the_address_that_is_taken(monkeypatch, tmp_path, quiet_main, capsys):
+    monkeypatch.setenv("STUDIO_HOME", str(tmp_path / "studio"))
+    monkeypatch.delenv("STUDIO_HOST", raising=False)
+    monkeypatch.setenv("STUDIO_PORT", str(_free_port()))
+
+    def taken(_host, _port):
+        raise OSError(98, "Address already in use", "::1")
+
+    monkeypatch.setattr(studio_server, "loopback_sockets", taken)
+    with pytest.raises(SystemExit) as exc:
+        studio_server.main()
+    assert exc.value.code == 1 and "on ::1 is not free (Address already in use)" in capsys.readouterr().err
+
+
 def test_main_refuses_second_instance_with_same_home(monkeypatch, tmp_path, quiet_main, capsys):
     home = tmp_path / "studio"
     held = studio_server.acquire_instance_lock(home / "daten" / "studio.lock")

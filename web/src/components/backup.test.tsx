@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BackupView } from '../api/backup'
 import type { Status } from '../api/types'
 import { setLang } from '../i18n'
-import { Automations } from './Automations'
+import { ScheduleCards, useSchedules } from './Automations'
 import { BackupSection } from './BackupSection'
 import { BetriebRow } from './Operations'
 import { PersistNotice } from './PersistNotice'
@@ -169,12 +169,8 @@ it('announces that the trash deadline deletes images, and keeps them on request'
 
 it('shows a damaged schedule with its content and offers only to remove it', async () => {
   answers['/api/workspace/schedules'] = [{ id: 'x', name: 'Odd', steps: [], text: '', minutes: 60, enabled: false, running: false, next: 0, history: [], damaged: { foo: 'bar' } }]
-  await show(<Automations nodes={[]} busy={false} spec={{ name: '', steps: [], text: '', profile: 'normal', knowledge: false }} />)
-  await act(async () => {
-    const details = host.querySelector('details')!
-    details.open = true
-    details.dispatchEvent(new Event('toggle'))
-  })
+  const Cards = () => <ScheduleCards schedules={useSchedules(true)} busy={false} />
+  await show(<Cards />)
   const article = host.querySelector('article')!
   expect(article.textContent).toContain('damaged and switched off')
   expect(article.textContent).toContain('"foo": "bar"')

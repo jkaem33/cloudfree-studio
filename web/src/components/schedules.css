@@ -1,0 +1,29 @@
+/* Schedules: the ones there are as cards, then the new one: when it runs on the left, what follows on the right */
+.schedule-list > * + *, .schedule-new > * + * { margin-top: 14px; }
+.schedule-list h4, .schedule-new h4 { font-size: var(--fs-md); font-weight: 600; }
+.schedule-list:not(:has(> *)) { display: none; }
+.schedule-list > h4:last-child { margin-top: 30px; }
+.schedule-new { padding-top: 22px; border-top: 1px solid var(--line); }
+.schedule-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 12px; align-items: start; }
+.schedule-cards > article { display: grid; overflow-wrap: anywhere; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.schedule-cards > article:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.schedule-cards > article > * { min-width: 0; margin: 0; }
+.schedule-cards h5 { margin: 0; font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
+.workspace .schedule-when-it-runs { margin-top: -6px; color: var(--ink-2); }
+.schedule-cards details { border-top: 1px solid var(--line); }
+.schedule-cards details > * + * { margin-top: 8px; }
+.schedule-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px 40px; align-items: start; max-width: 940px; }
+.schedule-form > .field-short { grid-column: 1/-1; }
+.schedule-form > div { display: grid; gap: 16px; min-width: 0; }
+.schedule-days { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8px; }
+.schedule-days .library-tools { gap: 6px 14px; }
+.workspace .schedule-days label { gap: 6px; }
+.schedule-days legend { padding: 0 0 4px; font-weight: 400; color: var(--ink-2); }
+.workspace .schedule-note { color: var(--ink-3); font-size: var(--fs-sm); max-width: 68ch; }
+.schedule-then .schedule-note { margin-top: 4px; }
+.schedule-folder { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.schedule-folder svg { flex: none; }
+.workspace .flow-draft { display: grid; gap: 8px; justify-items: start; }
+.workspace .flow-draft > * { margin: 0; }
+.workspace .flow-draft label { width: 100%; }
+.schedule-place { flex-basis: 100%; font-size: var(--fs-sm); color: var(--ink-2); }

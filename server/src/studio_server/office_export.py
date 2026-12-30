@@ -18,17 +18,29 @@ from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from . import i18n
+from .i18n import msg
 from .markdown_html import render
+
+i18n.register({
+    "office.full": {"en": "The rest does not fit into this file. The whole text is in the chat.",
+                    "de": "Der Rest passt nicht in diese Datei. Der ganze Text steht im Chat."},
+})
 
 XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 BASE = "http://schemas.openxmlformats.org/"
 REL = BASE + "officeDocument/2006/relationships"
 MIME = "application/vnd.openxmlformats-officedocument."
+# Windows and macOS have it, LibreOffice brings one of the same widths. Calibri comes only with Microsoft Office:
+# without it a Mac shows Times.
+FONT = "Arial"
 # Excel allows 32,767 UTF-16 units per cell; an emoji takes two
 CELL_CHARS = 16_000
 LIST_DEPTH = 9
 # characters that fit into a line of text on the sheet of one answer
 TEXT_WIDTH = 90
+# paragraphs in one file: each takes a few hundred times the memory of a letter
+MAX_BLOCKS = 200_000
 # lines in one row of merged cells: Excel makes a row at most 409 points high, a line takes 15
 ROW_LINES = 26
 
@@ -38,6 +50,10 @@ Run = tuple[str, frozenset[str]]  # text and its formats: "b", "i", "s", "code"
 def name_only(_image_id: str) -> tuple[bytes, str]:
     """Image loader for `chat_html`: the files name images and do not embed them."""
     return b"", ""
+
+
+class _Full(Exception):
+    """MAX_BLOCKS reached: the rest is left out, and the file says so."""
 
 
 class Blocks(HTMLParser):
@@ -58,9 +74,12 @@ class Blocks(HTMLParser):
         self._quotes = self._skip = 0
         self._annotation = self._pre = self._note = self._time = False
         self._href = ""
-        self.feed(page.partition("<main>")[2].partition("</main>")[0])
-        self.close()
-        self._end()
+        try:
+            self.feed(page.partition("<main>")[2].partition("</main>")[0])
+            self.close()
+            self._end()
+        except _Full:
+            self.blocks.append({"kind": "note", "runs": [(msg("office.full"), frozenset())]})
 
     def _start(self, kind: str, **more: Any) -> None:
         self._end()
@@ -69,6 +88,8 @@ class Blocks(HTMLParser):
     def _end(self) -> None:
         block, self._block = self._block, None
         if block and "".join(text for text, _ in block["runs"]).strip():
+            if len(self.blocks) >= MAX_BLOCKS:
+                raise _Full
             text, formats = block["runs"][-1]
             block["runs"][-1] = (text.rstrip(), formats)
             self.blocks.append(block)
@@ -220,7 +241,7 @@ def _word_styles() -> str:
                       for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
     return (
         XML + f'<w:styles xmlns:w="{BASE}wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>'
-        '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault>'
+        f'<w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="22"/></w:rPr></w:rPrDefault>'
         '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
         + _style("Title", "Title", '<w:spacing w:after="160"/>', '<w:b/><w:sz w:val="40"/>')
@@ -320,7 +341,7 @@ def _sheet_styles() -> str:
 
     return (XML + f'<styleSheet xmlns="{BASE}spreadsheetml/2006/main">'
             '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.0"/></numFmts>'
-            '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+            f'<fonts count="2"><font><sz val="11"/><name val="{FONT}"/></font><font><b/><sz val="11"/><name val="{FONT}"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
             '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
@@ -380,11 +401,14 @@ def _worksheet(widths: list[int], rows: list[str], merged: str = "") -> str:
 def answer_sheet(page: Blocks) -> str:
     """Everything starts in column A. A table has an empty row above and below, so Excel sorts and filters it as
     one range; text runs over merged cells and leaves the columns as wide as the tables need them."""
-    tables = [row for block in page.blocks if block["kind"] == "table" for row in block["rows"]]
-    widths = [min(50, max(10, *(len(plain(row[i])) + 2 for row in tables if i < len(row))))
-              for i in range(max(map(len, tables), default=0))]
+    widths: list[int] = []
+    for row in (row for block in page.blocks if block["kind"] == "table" for row in block["rows"]):
+        widths += [10] * (len(row) - len(widths))
+        for i, cell in enumerate(row):
+            widths[i] = min(50, max(widths[i], len(plain(cell)) + 2))
+    filler = 12 if widths else TEXT_WIDTH
     while sum(widths) < TEXT_WIDTH:
-        widths.append(12 if tables else TEXT_WIDTH)
+        widths.append(filler)
     span = next(n for n in range(1, len(widths) + 1) if sum(widths[:n]) >= TEXT_WIDTH)
     line_chars = sum(widths[:span])
     most = ROW_LINES * line_chars if span > 1 else CELL_CHARS

@@ -68,7 +68,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   return res
 }
 
-async function json<T>(path: string, init?: RequestInit): Promise<T> {
+export async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await request(path, init)
   if (res.status === 204) return undefined as T
   const text = await res.text()
@@ -119,9 +119,11 @@ export const api = {
   /** "Discard" for an edit that broke off. */
   discardEdit: (id: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ interrupted_edit: null }) }),
-  createChat: (personaId?: string | null, projektId?: string | null, temporary = false) =>
+  /** `quotedFrom`: chats the first message quotes. */
+  createChat: (personaId?: string | null, projektId?: string | null, temporary = false, manner?: string | null, quotedFrom: string[] = []) =>
     json<Chat>('/api/chats', body({
-      ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}), ...(temporary ? { temporary } : {}),
+      ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}), ...(temporary ? { temporary } : {}), ...(manner ? { manner } : {}),
+      ...(quotedFrom.length ? { quoted_from: quotedFrom } : {}),
     })),
   /** "Keep this chat": a temporary chat is saved from now on. */
   keepChat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}/behalten`, { method: 'POST' }),
@@ -153,9 +155,6 @@ export const api = {
     json<Persona>(`/api/personas/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(p) }),
   deletePersona: (id: string) => json<unknown>(`/api/personas/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   notes: async () => (await json<{ notizen: Note[] }>('/api/notizen')).notizen,
-  addNote: (text: string) => json<Note>('/api/notizen', body({ text })),
-  updateNote: (id: string, text: string) =>
-    json<Note>(`/api/notizen/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ text }) }),
   deleteNote: (id: string) => json<unknown>(`/api/notizen/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   chat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}`),
   renameChat: (id: string, title: string) =>
@@ -320,7 +319,6 @@ export const api = {
   createProjekt: (p: ProjektInput) => json<Projekt>('/api/projekte', body(p)),
   patchProjekt: (id: string, p: Partial<ProjektInput>) =>
     json<Projekt>(`/api/projekte/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(p) }),
-  deleteProjekt: (id: string) => json<unknown>(`/api/projekte/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Into a project (null: out of any project). */
   assignProjekt: (projektId: string | null, opts: { chat_ids?: string[]; image_ids?: string[] }) =>
     json<{ projekt_id: string | null; chats: string[]; images: string[] }>('/api/projekte/zuordnen', body({ projekt_id: projektId, ...opts })),
@@ -386,8 +384,8 @@ export function documentUrl(chatId: string | null, id: string): string {
   return `/api/${chatId ? `chats/${encodeURIComponent(chatId)}/` : ''}dokumente/${encodeURIComponent(id)}`
 }
 
-/** A chat, or one answer of it, as a Word or Excel file. */
-export function officeUrl(chatId: string, messageId: string | null, format: 'docx' | 'xlsx', lang: 'en' | 'de', part = ''): string {
+/** A chat, or one answer of it, as a Word, Excel or PowerPoint file. */
+export function officeUrl(chatId: string, messageId: string | null, format: 'docx' | 'xlsx' | 'pptx', lang: 'en' | 'de', part = ''): string {
   return `/api/chats/${encodeURIComponent(chatId)}${messageId ? `/messages/${encodeURIComponent(messageId)}` : ''}/office/${format}${part}?lang=${lang}`
 }
 

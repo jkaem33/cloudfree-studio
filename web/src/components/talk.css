@@ -1,0 +1,60 @@
+/* The spoken conversation in the chat: takes the place of the message field while it runs. */
+.talk {
+  display: grid;
+  gap: var(--s-3);
+  max-width: calc(var(--conv-w) - 64px);
+  margin-inline: auto;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-composer);
+}
+.talk:focus { outline: none; }
+.talk:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.talk__now { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
+.talk__sign {
+  --lvl: 0;
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--bg-muted);
+  color: var(--ink-2);
+}
+/* Listening: the ring is the level of the microphone, so it moves only with a voice */
+.talk--listen .talk__sign { background: var(--accent-soft); color: var(--accent-ink); box-shadow: 0 0 0 calc(2px + var(--lvl) * 10px) var(--accent-soft-2); transition: box-shadow 80ms linear; }
+.talk--speak .talk__sign { background: var(--accent-2-soft); color: var(--accent-2-ink); }
+.talk--think .talk__sign,
+.talk--understand .talk__sign { animation: talk-wait 1.6s var(--ease-in-out) infinite; }
+@keyframes talk-wait { 50% { opacity: 0.55; } }
+.talk__state { display: grid; gap: 2px; min-width: 0; }
+.talk__state strong { font-size: var(--fs-lg); font-weight: 600; letter-spacing: var(--track-lg); }
+.talk__state span { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45; }
+.talk__heard { padding-left: calc(52px + var(--s-4)); font-size: var(--fs-base); line-height: 1.5; overflow-wrap: anywhere; max-height: 7.5em; overflow-y: auto; }
+.talk__heard span { color: var(--ink-3); }
+.talk__options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: var(--s-3) var(--s-4); padding: var(--s-3); border-radius: var(--r-md); background: var(--bg-inset); font-size: var(--fs-sm); }
+.talk__options label { display: grid; gap: 6px; align-content: start; }
+.talk__options select, .talk__options input[type='range'] { width: 100%; }
+.talk__options .talk__check { grid-template-columns: auto 1fr; gap: var(--s-2); grid-column: 1 / -1; }
+.talk__check small { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--ink-3); }
+.talk__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.talk__stop { flex: 1 1 180px; }
+@media (max-width: 640px) {
+  .talk { padding: var(--s-3); }
+  .talk__heard { padding-left: 0; }
+  .talk__actions > * { flex: 1 1 140px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk--think .talk__sign, .talk--understand .talk__sign { animation: none; }
+  .talk--listen .talk__sign { transition: none; }
+}
+/* While a dictation runs, and beside the microphone of a narrow window, there is no room for a second
+   voice button: the "+" menu and the commands (/) have it too */
+.dictate.is-recording ~ .chip--talk { display: none; }
+@media (max-width: 420px) {
+  .dictate ~ .chip--talk { display: none; }
+}

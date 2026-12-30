@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest'
-import { passageAt, passageFrom, passageRequest } from './passage'
+import { describe, expect, it } from 'vitest'
+import { chatTools as de } from '../i18n/de/chatTools'
+import { chatTools as en } from '../i18n/en/chatTools'
+import { newNumbers, passageAt, passageFrom, passageRequest } from './passage'
 
 const text = '# Title\n\nThe first sentence. The second one.\n'
 
@@ -24,4 +26,68 @@ it('takes only the new passage from the answer', () => {
   expect(passageFrom('new words</passage>', 'old')).toBe('new words')
   expect(passageFrom('```markdown\nnew\n```', 'old')).toBe('new')
   expect(passageFrom('```js\nnew()\n```', '```js\nold()\n```')).toBe('```js\nnew()\n```')
+})
+
+describe('numbers that were not there', () => {
+  it('finds them, each once and as they are written', () => {
+    expect(newNumbers('Wir liefern am 14.03.2026 um 9:30 Uhr, spätestens am 14.03.2026.', 'Wir liefern am 14. März.')).toEqual(['14.03.2026', '9:30'])
+    expect(newNumbers('It costs 1,500 euros.', 'It costs 15 euros.')).toEqual(['1,500'])
+  })
+
+  it('takes the same number in another form for the same', () => {
+    const known = 'Am 3. Mai kommen drei Leute um 09:00 Uhr und zahlen 1.000 Euro. Elf bleiben, eine geht.'
+    expect(newNumbers('3 Leute, 11 bleiben, 1 geht. 9 Uhr, 3.5., 1000 Euro oder 1,000 Euro', known)).toEqual(['3.5']) // a month as a number is not known
+    expect(newNumbers('Two of the 12', 'twelve')).toEqual([])
+  })
+
+  it('does not take the numbers of a list for facts', () => {
+    expect(newNumbers('Schritte:\n1. Öffnen\n2. Lesen\n   3) Schließen\n7. Mai: Ende', 'Öffnen, lesen, schließen')).toEqual(['7'])
+  })
+
+  it('stays fast with a long text', () => {
+    const long = '1.'.repeat(200_000)
+    const start = performance.now()
+    newNumbers(long, '1 '.repeat(50_000))
+    newNumbers(' '.repeat(200_000), '9'.repeat(200_000))
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+})
+
+describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model is asked (%s)', (lang, editor) => {
+  const has = (text: string, ...words: [string, string][]) => words.forEach(([inEnglish, inGerman]) => expect(text).toContain(lang === 'en' ? inEnglish : inGerman))
+
+  it('keeps the facts, the language and the form, and gives only the text back', () => {
+    has(editor.prompt, ['{wish}', '{wish}'], ['Every name, number and date', 'Jeder Name, jede Zahl und jedes Datum'],
+      ['Add nothing the passage does not say', 'Füg nichts hinzu, was nicht in der Stelle steht'], ['should get longer', 'Soll sie länger werden'],
+      ['Keep the language, the paragraphs, the lists', 'Behalte die Sprache, die Absätze, die Listen'], ['greeting and the closing of a letter stay', 'Anrede und Gruß eines Briefs bleiben stehen'],
+      ['where there were none, add none', 'wo keine waren, kommt keine dazu'],
+      ['Answer with the new passage only', 'Antworte nur mit der neuen Stelle'])
+    // the wish comes before the rules, and a long wish still fits into one step (4,000 characters)
+    expect(editor.prompt.indexOf('{wish}')).toBeLessThan(editor.prompt.indexOf('\n- '))
+    expect(editor.prompt.length + 2000).toBeLessThan(4000)
+  })
+
+  it('says for each button what may change and what stays', () => {
+    has(editor.ask.simpler, ['at most about 15 words', 'höchstens etwa 15 Wörtern'], ['one thought per sentence', 'ein Gedanke je Satz'], ['Everyday words', 'Alltagswörter'],
+      ['Active voice', 'Aktiv'], ['or shorter', 'oder kürzer'])
+    has(editor.ask.formal, ['Change only the choice of words and the form of address', 'Ändere nur die Wortwahl und die Form der Anrede'], ['Add no sentence', 'Füg keinen Satz hinzu'])
+    has(editor.ask.shorter, ['with its names, numbers and dates', 'mit ihren Namen, Zahlen und Daten'])
+    has(editor.ask.correct, ['word for word', 'Wort für Wort'])
+  })
+
+  it('keeps the greeting and the closing of a letter in the wishes that cut or split sentences', () => {
+    // the rule in the general part alone lost "Sehr geehrte Damen und Herren" in most answers; the last words of the wish count most
+    for (const ask of [editor.ask.shorter, editor.ask.simpler]) {
+      has(ask, ['your version begins with this greeting as well', 'beginnt auch deine Fassung mit dieser Anrede'], ['yours ends with them too', 'endet auch deine damit'])
+      expect(ask).toMatch(lang === 'en' ? /yours ends with them too\.$/ : /endet auch deine damit\.$/)
+    }
+  })
+
+  it('marks an example as one, in a line of its own and without anything that looks like a fact', () => {
+    for (const ask of [editor.ask.simpler, editor.ask.formal]) {
+      const example = ask.split('\n').find((line) => /^(Example|Beispiel), /.test(line)) ?? ''
+      has(example, ['Example, only for the kind of change, nothing of it belongs in your answer:', 'Beispiel, nur für die Art der Änderung, nichts davon gehört in deine Antwort:'])
+      expect(example).not.toMatch(/\d|Januar|Montag|Freitag|January|Monday|Friday/)
+    }
+  })
 })

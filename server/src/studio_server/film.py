@@ -51,9 +51,16 @@ i18n.register({
 
 CLOCK = Fraction(1, 90000)
 MAX_SECONDS = 600
-CACHE_VERSION = "film-v3"  # frames saved by a build with another canvas or other colours do not fit
+CACHE_VERSION = "film-v5"  # frames saved by a build with another canvas or other colours do not fit
 MAX_PIXELS = 9_000_000
 MAX_RATE = 61  # 60 fps clips with uneven timestamps average slightly more
+LONGEST = MAX_SECONDS+1  # the sound of a film of exactly ten minutes ends a moment later than its picture
+SOUND_RATES = 4_000, 768_000
+# No other protocol than the file itself, and no reference to another file
+SAFE = {"protocol_whitelist": "file", "enable_drefs": "0", "use_absolute_path": "0"}
+# How sound files begin -> FFmpeg's reader for them
+SOUNDS = {b"fLaC": "flac", b"OggS": "ogg", b"caff": "caf", b"\x1aE\xdf\xa3": "matroska", b"\x30\x26\xb2\x75": "asf",
+          b"#!AM": "amr", b"ADIF": "aac", b".snd": "au", b"wvpk": "wv", b"MAC ": "ape"}
 # HDR transfer functions and the light level that becomes SDR white (ITU-R BT.2408)
 HLG, PQ, BT2020 = 18, 16, 9
 WIDE = (BT2020, 11, 12)  # BT.2020 and Display P3 without HDR
@@ -135,6 +142,52 @@ def media_type(path):
     raise MediaError(i18n.msg("film.container"))
 
 
+def sound_type(stream):
+    """FFmpeg's reader for a sound file, by its first bytes. What is none of these can only be an MP3: that
+    reader looks for the sound itself and refuses a file without any."""
+    head = stream.read(12)
+    for _ in range(9):  # titles and a cover can stand in front of every kind
+        if head[:3] != b"ID3" or len(head) < 10:
+            break
+        size = sum((byte & 127) << shift for byte, shift in zip(head[6:10], (21, 14, 7, 0), strict=True))
+        stream.seek(size-2+(10 if head[5] & 16 else 0), 1)
+        head = stream.read(12)
+    stream.seek(0)
+    if head[:4] in (b"RIFF", b"RF64", b"BW64") and head[8:] == b"WAVE":
+        return "wav"
+    if head[:4] == b"FORM" and head[8:] in (b"AIFF", b"AIFC"):
+        return "aiff"
+    if head[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide"):
+        return "mov"
+    if head[:1] == b"\xff" and head[1:2] and head[1] & 0xf6 == 0xf0:
+        return "aac"
+    return SOUNDS.get(head[:4], "mp3")
+
+
+def check_sound(frame):
+    """One frame with a rate of a few samples a second would become gigabytes when it is converted."""
+    low, high = SOUND_RATES
+    if not low <= frame.sample_rate <= high or frame.samples > 60*frame.sample_rate:
+        raise MediaError(i18n.msg("film.damaged"))
+
+
+@contextmanager
+def sound(path):
+    """A song or another sound file. The first bytes choose the reader: a list of files must not open others."""
+    import av
+    from av.error import FFmpegError
+    try:
+        with path.open("rb") as stream, av.open(stream, format=sound_type(stream), options=SAFE) as source:
+            if not source.streams.audio:
+                raise MediaError(i18n.msg("film.no_sound"))
+            rate = source.streams.audio[0].cctx.sample_rate
+            if rate and not SOUND_RATES[0] <= rate <= SOUND_RATES[1]:
+                raise MediaError(i18n.msg("film.damaged"))
+            yield source
+    except FFmpegError as exc:
+        raise MediaError(i18n.msg("film.damaged")) from exc
+
+
 def has_index(path):
     """Is the index (moov) of an MP4 there as a whole? A copy that broke off often ends before it."""
     size = path.stat().st_size
@@ -165,14 +218,13 @@ def opened(path):
     with ExitStack() as stack:
         stream = stack.enter_context(path.open("rb"))
         try:
-            source = stack.enter_context(av.open(stream, format=kind, options={
-                "protocol_whitelist": "file", "enable_drefs": "0", "use_absolute_path": "0"}))
+            source = stack.enter_context(av.open(stream, format=kind, options=SAFE))
         except InvalidDataError as exc:
             missing = kind == "mov" and not has_index(path)
             raise MediaError(i18n.msg("film.cut_off" if missing else "film.damaged")) from exc
         if not source.streams.video:
             raise MediaError(i18n.msg("film.no_picture"))
-        if (source.duration or 0) > MAX_SECONDS*av.time_base:
+        if (source.duration or 0) > LONGEST*av.time_base:
             raise MediaError(i18n.msg("film.length"))
         size = source.streams.video[0].cctx
         if size.width*size.height > MAX_PIXELS:
@@ -257,14 +309,15 @@ def standard_range(frame):
     return Image.fromarray((np.clip(pixels, 0, 1)*255+.5).astype(np.uint8))
 
 
-def picture(frame, aspect=None):
-    """Decoded frame -> upright sRGB picture with square pixels (`aspect`: shape of the stored ones)."""
+def picture(frame, aspect=None, engine=False):
+    """Decoded frame -> upright sRGB picture with square pixels (`aspect`: shape of the stored ones).
+    `engine`: Draw Things wrote it, in BT.709 at every size, and does not say so."""
     if int(frame.color_trc) in (HLG, PQ):
         image = standard_range(frame)
     else:
         # Untagged HD video is BT.709 by convention; the converter would assume BT.601
         tags = {}
-        if int(frame.colorspace) in (0, 2) and min(frame.width, frame.height) >= 720:
+        if int(frame.colorspace) in (0, 2) and (engine or min(frame.width, frame.height) >= 720):
             tags["src_colorspace"] = "ITU709"
         if int(frame.color_primaries) in WIDE:
             tags["dst_color_primaries"] = 1
@@ -284,13 +337,15 @@ def packets(container, source):
             if frame.pts is None:
                 raise ValueError
             timestamp = frame.pts * frame.time_base - start
-            if timestamp > MAX_SECONDS or timestamp < -1:
+            if timestamp > LONGEST or timestamp < -1:
                 raise ValueError
             if isinstance(frame, av.VideoFrame):
                 frames += 1
-                if frames > MAX_SECONDS*60 or frame.width*frame.height > MAX_PIXELS:
+                if frames > LONGEST*MAX_RATE or frame.width*frame.height > MAX_PIXELS:
                     raise ValueError
                 frame = picture(frame, source.sample_aspect_ratio)
+            else:
+                check_sound(frame)
             yield frame, max(0, timestamp)
     if not frames:
         raise ValueError

@@ -33,7 +33,7 @@ class Mismatch(ValueError):
 def _is(value: Any, name: str) -> bool:
     if name in ("number", "integer"):
         return (isinstance(value, (int, float)) and not isinstance(value, bool)
-                and (name == "number" or value == int(value)))
+                and (name == "number" or isinstance(value, int) or value.is_integer()))
     return isinstance(value, TYPES[name])
 
 

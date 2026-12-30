@@ -1040,6 +1040,7 @@ async def test_image_only_model_is_loaded_once(tmp_path, monkeypatch):
     folder = tmp_path / "hf-llava-test"
     folder.mkdir()
     (folder / "config.json").write_text('{"model_type": "llava", "vision_config": {}}')
+    (folder / "tokenizer.json").write_text("{}")
     monkeypatch.setattr(MlxBackend, "vision_available", lambda self: True)
     loads = []
 

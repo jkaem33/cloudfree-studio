@@ -217,3 +217,16 @@ def test_export_route_follows_the_same_origin_rules(client):
     chat = client.post("/api/chats").json()
     r = client.get(f"/api/chats/{chat['id']}/export.html", headers={"Sec-Fetch-Site": "cross-site"})
     assert r.status_code == 403
+
+
+def test_a_question_with_buttons_is_a_list_but_not_in_the_persons_own_words():
+    block = '```json\n{"question": "Tea?", "options": ["Yes", "No"]}\n```'
+    out = chat_html({"title": "T", "messages": [{"role": "user", "content": block}, {"role": "assistant", "content": block}]}, lang="en")
+    own, answer = out.split('<article class="model">')
+    assert "<pre>" in own and "<li>" not in own and "<li>Yes</li>" in answer and "<pre>" not in answer
+
+
+def test_the_tables_of_a_chat_share_one_limit():
+    wide = "a|" * 1_000 + "\n" + "-|" * 1_000 + "\n" + "|\n" * 99
+    out = chat_html({"title": "T", "messages": [{"role": "assistant", "content": wide}] * 10}, lang="en")
+    assert out.count("<table>") == 2 and out.count("<pre><code>a|a|") == 8

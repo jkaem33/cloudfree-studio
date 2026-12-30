@@ -8,18 +8,20 @@ import {anyUnsaved} from '../lib/unsaved'
 import {Composer} from './Composer'
 import {SongStudio} from './SongStudio'
 
+vi.mock('../state/studio',async original=>({...await original<object>(),useStudio:()=>({status:{},jobs:[]})}))
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
 let host:HTMLElement, root:Root, failed:string, sent:Record<string,unknown>[]
 const voice=(id:string,role:string)=>({id,name:id,role,license:{name:'License'}}) as unknown as Model
 const perform=async(task:(signal:AbortSignal)=>Promise<void>)=>{await task(new AbortController().signal).catch(e=>{failed=String(e)})}
-const show=()=>act(async()=>root.render(<><Composer source="" busy={false} selected="" perform={perform} singers={[voice('piper','tts'),voice('toki','singing')]}/>
-  <SongStudio model={voice('ace','music')} selected="" busy={false} perform={perform}/></>))
+const show=()=>act(async()=>root.render(<><Composer busy={false} selected="" perform={perform} singers={[voice('piper','tts'),voice('toki','singing')]}/>
+  <SongStudio model={voice('ace','music')} blocked={null} busy={false} perform={perform}/></>))
 const button=(name:string)=>[...host.querySelectorAll('button')].find(b=>b.textContent===name||b.getAttribute('aria-label')===name)!
 const press=(name:string)=>act(async()=>{button(name).click();await new Promise(ok=>setTimeout(ok,20))})
 const type=(field:HTMLTextAreaElement|HTMLSelectElement,value:string)=>act(async()=>{
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value')!.set!.call(field,value)
   field.dispatchEvent(new Event(field.tagName==='SELECT'?'change':'input',{bubbles:true}))
 })
+const written=()=>host.querySelector<HTMLTextAreaElement>('[aria-describedby=note-hint]')!
 const draft=()=>openDraft(localStorage.getItem(DRAFT_KEY)!)
 beforeEach(async()=>{
   failed='';sent=[];localStorage.clear()
@@ -33,7 +35,7 @@ beforeEach(async()=>{
 afterEach(()=>{act(()=>root.unmount());host.remove();vi.unstubAllGlobals();vi.restoreAllMocks()})
 
 it('keeps the composition over a new start and undoes one action at a time',async()=>{
-  const notes=host.querySelector('textarea')!
+  const notes=written()
   await type(notes,'[69,0,72]')
   await press('Insert after note 1')
   expect(draft().notes).toEqual([69,69,0,72])
@@ -41,16 +43,16 @@ it('keeps the composition over a new start and undoes one action at a time',asyn
   await press('Undo')
   expect(draft().notes).toEqual([69,69,0,72])
   act(()=>root.unmount());root=createRoot(host);await show()
-  expect(host.querySelector('textarea')!.value).toBe('[69,69,0,72]')
+  expect(written().value).toBe('[69,69,0,72]')
 })
 it('says why nothing can be sung, and keeps the vocals when the mix fails',async()=>{
-  await type(host.querySelector('textarea')!,'[69,0,72]')
+  await type(written(),'[69,0,72]')
   const reason=()=>host.querySelector('#song-missing')?.textContent
   const lyrics=[...host.querySelectorAll('textarea')].find(a=>a.value==='ra')!
   await type(lyrics,'a b c');expect(reason()).toContain('2 syllables')
   await type(lyrics,'la 7');expect(reason()).toContain('“7”')
   await type(lyrics,'la lu');expect(reason()).toContain('license')
-  await act(async()=>{[...host.querySelectorAll<HTMLInputElement>('fieldset fieldset input[type=checkbox], details details input[type=checkbox]')].at(-1)!.click()})
+  await act(async()=>{host.querySelector<HTMLInputElement>('.song-vocals input[type=checkbox]')!.click()})
   await press('Generate vocals')
   expect(sent[0]).toMatchObject({model:'piper',notes:[69,0,72],lyrics:'la lu'})
   expect(failed).toContain('The vocals are ready')
@@ -91,14 +93,16 @@ it('keeps asking while the timeline has not taken the song',async()=>{
 })
 
 it('takes an instrumental from a description and keeps lyrics and voice',async()=>{
-  await act(async()=>root.render(<Composer source="calm evening" busy={false} selected="" perform={perform} singers={[voice('piper','tts')]}/>))
+  await act(async()=>root.render(<Composer busy={false} selected="" perform={perform} singers={[voice('piper','tts')]}/>))
   await type([...host.querySelectorAll('textarea')].find(a=>a.value==='ra')!,'la')
+  expect(button('Compose the piece').disabled).toBe(true)
+  await type(host.querySelector('textarea')!,'calm evening')
   const before=draft()
   vi.stubGlobal('fetch',async()=>Response.json({text:JSON.stringify({notes:Array(32).fill(60),tempo:90,style:'house',instrument:0,bars:8,bass:true,drums:false})}))
-  await press('Create instrumental from description')
+  await press('Compose the piece')
   expect(failed).toBe('')
   expect(draft()).toMatchObject({notes:Array(32).fill(60),tempo:90,song:true,lyrics:'la',vibrato:before.vibrato,breath:before.breath})
-  expect(host.querySelector('textarea')).not.toBeNull()
+  expect(host.querySelector('textarea')!.value).toBe('calm evening')
 })
 it('keeps what was entered for a song over a new start, but not the consent',async()=>{
   const studio=()=>host.querySelector<HTMLElement>('.song-studio')!

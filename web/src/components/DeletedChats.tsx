@@ -160,7 +160,7 @@ export function DeletedChats({ open, onClose, onRestored }: {
           {reading?.messages?.map((m, i) => (
             <section key={m.id ?? i} className="dc-message">
               <h3 className="dc-message__who">{m.role === 'user' ? t('chat.view.you') : t('chat.answer.heading')}</h3>
-              {m.role === 'user' ? <p className="dc-message__own">{m.content}</p> : <Markdown text={m.content} />}
+              {m.role === 'user' ? <p className="dc-message__own">{m.content}</p> : <Markdown answer text={m.content} />}
             </section>
           ))}
           {!reading && list && (

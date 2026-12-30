@@ -173,3 +173,55 @@ def test_open_brackets_take_linear_time(text):
 def test_brackets_still_pair_like_before():
     out = render("[a [b] \\] c](http://x.test/(1)) [open [d](http://y.test) (e\n[f](z\n)")
     assert out.count("<a ") == 2 and 'href="http://x.test/(1)"' in out and 'href="http://y.test"' in out
+
+
+SPACES = " " * 300_000
+
+
+@pytest.mark.parametrize("text", [
+    "~" * 20_000 + "`", "~~~" + "a" * 300_000 + "`", f"# a{SPACES}b", "# a" + " #" * 300_000 + "b", f"a|b\n-{SPACES}x",
+    "a|b\n" + "|-" * 300_000 + "x", "**a " * 300_000, "~~a " * 300_000, "*a " * 300_000, "_a " * 300_000, "**a __b *c _d ~~e " * 60_000,
+    "\\[\n" * 60_000, "\\[ a\n" * 60_000, "a \\( " * 300_000, "`a " * 800_000, "www." + "." * 1_000_000,
+    "-" + "\n" * 60_000 + "  a\n\n" * 60_000,
+], ids=["tildes", "info", "heading", "heading marks", "delimiter", "delimiters", "strong", "del", "em", "em_", "mixed",
+        "formula lines", "formulas with text", "inline formulas", "backticks", "address", "list"])
+def test_a_line_that_never_ends_takes_linear_time(text):
+    # Python's `re` holds the interpreter: with one of these the whole server stood still, for minutes to hours
+    start = time.perf_counter()
+    assert render(text)
+    assert time.perf_counter() - start < 15
+
+
+def test_marks_still_pair_like_before():
+    assert render("**a *b* c** __d__ ~~e~~ _f_ x_y_z 2 * 3 * 4 **g **h** i") == (
+        "<p><strong>a <em>b</em> c</strong> <strong>d</strong> <del>e</del> <em>f</em> x_y_z 2 * 3 * 4 <strong>g **h</strong> i</p>")
+    assert render("## Costs ##\n# C#\n#\n### #") == "<h4>Costs</h4>\n<h3>C#</h3>\n<h3></h3>\n<h5></h5>"
+    assert render("`a` ``b`c`` `d``") == "<p><code>a</code> <code>b`c</code> `d``</p>"
+    assert render("\\[\na\n\n\\[\nx\n\\]").count("<math") == 1
+    assert render("~~~ py x\na\n~~~") == '<pre><code class="language-py">a</code></pre>'
+
+
+def test_a_link_holds_no_other_link():
+    assert render("[a http://x.test [b](http://y.test) **c**](http://z.test)") == (
+        '<p><a href="http://z.test" rel="noopener noreferrer">a http://x.test [b](http://y.test) <strong>c</strong></a></p>')
+
+
+def test_a_table_that_would_fill_the_memory_stays_text():
+    from studio_server.markdown_html import MAX_CELLS, Room
+
+    # 40 KB that would be 100 million cells
+    huge = "a|" * 5_000 + "\n" + "-|" * 5_000 + "\n" + "|\n" * 20_000
+    out = render(f"{huge}\nAfter")
+    assert "<td>" not in out and out.startswith("<pre><code>a|a|") and out.endswith("<p>After</p>") and len(out) < 2 * len(huge)
+    # many that fit one by one: together they have one limit
+    wide = "a|" * 1_000 + "\n" + "-|" * 1_000 + "\n" + "|\n" * 99 + "\n"
+    room = Room()
+    out = "".join(render(wide, room=room) for _ in range(5))
+    assert out.count("<table>") == 2 and out.count("<td>") < MAX_CELLS
+    # and a large one of a person is a table
+    assert render("a|b|c\n-|-|-\n" + "1|2|3\n" * 20_000).count("<td>") == 60_000
+
+
+def test_a_question_as_json_is_read_only_in_an_answer():
+    question = '{"question": "Tea?", "options": ["Yes", "No"]}'
+    assert "<li>Yes</li>" in render(question) and "<li>" not in render(question, answer=False)

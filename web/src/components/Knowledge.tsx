@@ -5,6 +5,7 @@ import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview,
 import { errorText, useStudio } from '../state/studio'
 import { chatDate, integer } from '../lib/format'
 import { passagePlace } from '../lib/knowledgeLinks'
+import { useFolded } from '../lib/chatView'
 import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
 import { openModelsPage } from '../state/models'
 import { t as translate, useT } from '../i18n'
@@ -69,7 +70,7 @@ export function MessageSources({
   onOpen: (p: KnowledgePassage) => void
 }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useFolded()
   const listId = useId()
   if (!passages.length) {
     return (
@@ -233,7 +234,17 @@ function knowledgeLine(s: KnowledgeStatus | undefined): string {
   }
 }
 
-/** "Knowledge": descriptions in idle time, shared folders, a probe search. */
+/** A part waits for a model: the way to it. */
+function FixLink({ purpose }: { purpose: 'knowledge' | 'chat' }) {
+  const t = useT()
+  return (
+    <p className="set-row__status">
+      <button type="button" className="btn btn--secondary btn--sm" onClick={() => openModelsPage(purpose)}>{t('chat.knowledge.getModel')}</button>
+    </p>
+  )
+}
+
+/** "Knowledge": shared folders first, then what Studio does with them in idle time, a probe search, image descriptions. */
 export function KnowledgeSection({
   settings,
   save,
@@ -289,70 +300,26 @@ export function KnowledgeSection({
   // Windows/Linux: say why a part is off (not on this system, or a download missing) instead of the Mac's lines
   const mac = isMacUI(status)
   const features = status?.features
-  const describeOff = !mac || features?.describe?.reason === 'not_approved' ? featureReason(features, 'describe') : null
-  const knowledgeDown = (!mac || features?.knowledge?.reason === 'not_approved') && (wissen?.state === 'fehlt' || features?.knowledge.available === false)
-  const knowledgeOff = knowledgeDown ? featureReason(features, 'knowledge') : null
+  const describeMissing = idle?.beschreiben.available === false
+  const describeFix = mac ? idle?.beschreiben.state === 'fehlt' && features?.describe?.reason !== 'not_approved' : fixableOnModelsPage(features?.describe)
+  const describeOff = describeFix ? t('chat.knowledge.describeMissing')
+    : !mac || features?.describe?.reason === 'not_approved' ? featureReason(features, 'describe') : null
+  const knowledgeMissing = wissen?.available === false
+  const knowledgeDown = wissen?.state === 'fehlt' || features?.knowledge.available === false
+  const knowledgeFix = knowledgeDown && (fixableOnModelsPage(features?.knowledge) || (mac && !features?.knowledge?.reason))
+  const knowledgeOff = !knowledgeDown ? null
+    : knowledgeFix ? t('chat.knowledge.indexMissing')
+    : !mac || features?.knowledge?.reason === 'not_approved' ? featureReason(features, 'knowledge') : null
   const closed = status?.protection?.mode === 'enterprise'
-  const knowledgeFix = knowledgeDown && fixableOnModelsPage(features?.knowledge)
 
   return (
     <Section title={t('chat.knowledge.title')}>
-      <div className="set-row">
-        <div className="set-row__text">
-          <span className="set-row__label" id={`${describeId}-l`}>
-            {t('chat.knowledge.describeLabel')}
-          </span>
-          <p className="set-row__hint" id={`${describeId}-h`}>
-            {t('chat.knowledge.describeHint')}
-          </p>
-          <p className={cx('set-row__status', idle?.beschreiben.state === 'arbeitet' && 'is-busy')}>{describeOff ?? describeLine(idle?.beschreiben)}</p>
-        </div>
-        <div className="set-row__control">
-          <RowState {...row('beschreiben')} />
-          <Switch
-            checked={settings.bilder_beschreiben}
-            onChange={(v) => void save('beschreiben', { bilder_beschreiben: v })}
-            labelledBy={`${describeId}-l`}
-            describedBy={`${describeId}-h`}
-            disabled={row('beschreiben').busy || idle?.beschreiben.available === false}
-          />
-        </div>
-        {row('beschreiben').error && <RowState error={row('beschreiben').error} />}
-      </div>
-
-      <div className="set-row">
-        <div className="set-row__text">
-          <span className="set-row__label" id={`${indexId}-l`}>
-            {t('chat.knowledge.indexLabel')}
-          </span>
-          <p className="set-row__hint" id={`${indexId}-h`}>
-            {mac ? t('chat.knowledge.indexHint') : t('platform.knowledge.indexHint')}
-          </p>
-          <p className={cx('set-row__status', wissen?.state === 'arbeitet' && 'is-busy')}>{knowledgeOff ?? knowledgeLine(wissen)}</p>
-          {knowledgeFix && (
-            <p className="set-row__status">
-              <button type="button" className="link-btn" onClick={openModelsPage}>
-                {t('platform.section.openModels')}
-              </button>
-            </p>
-          )}
-        </div>
-        <div className="set-row__control">
-          <RowState {...row('wissen')} />
-          <Switch
-            checked={settings.wissen_indizieren}
-            onChange={(v) => void save('wissen', { wissen_indizieren: v })}
-            labelledBy={`${indexId}-l`}
-            describedBy={`${indexId}-h`}
-            disabled={row('wissen').busy || wissen?.available === false}
-          />
-        </div>
-        {row('wissen').error && <RowState error={row('wissen').error} />}
-      </div>
-
       <div className="set-row set-row--stack">
         <div className="kn-head">
-          <span className="set-row__label">{t('chat.knowledge.folders')}</span>
+          <span className="kn-head__text">
+            <span className="set-row__label">{t('chat.knowledge.folders')}</span>
+            <span className="set-row__hint">{t('chat.knowledge.foldersHint')}</span>
+          </span>
           <span className="kn-head__actions">
             {folders.length > 0 && (
               <button
@@ -407,7 +374,7 @@ export function KnowledgeSection({
                       {!!f.andere && <> · {t('chatMore.folders.otherFormats', { count: f.andere })}</>}
                     </span>
                   )}
-                  {f.gesperrt && !f.fehlt && <span className="kn-folder__meta is-warn">{t('chatMore.folders.noAccess')}</span>}
+                  {f.gesperrt && !f.fehlt && <span className="kn-folder__meta is-warn">{t(f.ersetzt ? 'chatMore.folders.replaced' : 'chatMore.folders.noAccess')}</span>}
                 </span>
                 <IconButton
                   label={t('chat.knowledge.removeLabel', { name: f.name })}
@@ -442,7 +409,56 @@ export function KnowledgeSection({
         )}
       </div>
 
+      <div className="set-row">
+        <div className="set-row__text">
+          <span className="set-row__label" id={`${indexId}-l`}>
+            {t('chat.knowledge.indexLabel')}
+          </span>
+          <p className="set-row__hint" id={`${indexId}-h`}>
+            {t('chat.knowledge.indexHint')}
+          </p>
+          <p className={cx('set-row__status', wissen?.state === 'arbeitet' && 'is-busy')}>{knowledgeOff ?? knowledgeLine(wissen)}</p>
+          {knowledgeFix && <FixLink purpose="knowledge" />}
+        </div>
+        <div className="set-row__control">
+          <RowState {...row('wissen')} />
+          <Switch
+            checked={settings.wissen_indizieren && !knowledgeMissing}
+            onChange={(v) => void save('wissen', { wissen_indizieren: v })}
+            labelledBy={`${indexId}-l`}
+            describedBy={`${indexId}-h`}
+            disabled={row('wissen').busy || wissen?.available === false}
+          />
+        </div>
+        {row('wissen').error && <RowState error={row('wissen').error} />}
+      </div>
+
       {(wissen?.chunks ?? 0) > 0 && <ProbeRow folders={folders} key={folders.map(f => f.id).join()} />}
+
+      <div className="set-row">
+        <div className="set-row__text">
+          <span className="set-row__label" id={`${describeId}-l`}>
+            {t('chat.knowledge.describeLabel')}
+          </span>
+          <p className="set-row__hint" id={`${describeId}-h`}>
+            {t('chat.knowledge.describeHint')}
+          </p>
+          <p className={cx('set-row__status', idle?.beschreiben.state === 'arbeitet' && 'is-busy')}>{describeOff ?? describeLine(idle?.beschreiben)}</p>
+          {describeFix && <FixLink purpose="chat" />}
+        </div>
+        <div className="set-row__control">
+          <RowState {...row('beschreiben')} />
+          <Switch
+            checked={settings.bilder_beschreiben && !describeMissing}
+            onChange={(v) => void save('beschreiben', { bilder_beschreiben: v })}
+            labelledBy={`${describeId}-l`}
+            describedBy={`${describeId}-h`}
+            disabled={row('beschreiben').busy || idle?.beschreiben.available === false}
+          />
+        </div>
+        {row('beschreiben').error && <RowState error={row('beschreiben').error} />}
+      </div>
+
 
       <FolderPicker
         open={picker}
@@ -585,16 +601,19 @@ function ProbeRow({ folders }: { folders: KnowledgeFolder[] }) {
 }
 
 /** Pick a folder inside your home folder: the server lists subfolders (names only). */
-function FolderPicker({
+export function FolderPicker({
   open,
   onClose,
   onAdded,
   shortcuts,
+  choose,
 }: {
   open: boolean
   onClose: () => void
-  onAdded: (f: KnowledgeFolder) => void
+  onAdded?: (f: KnowledgeFolder) => void
   shortcuts: { name: string; pfad: string }[]
+  /** For another use than the knowledge: the folder is only chosen here, not shared. */
+  choose?: { title: string; hint: string; action: (name: string) => string; onChosen: (folder: FolderListing) => void }
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
@@ -637,10 +656,11 @@ function FolderPicker({
 
   const add = async () => {
     if (!listing || adding) return
+    if (choose) return choose.onChosen(listing)
     setAdding(true)
     setError(null)
     try {
-      onAdded(await api.addKnowledgeFolder(listing.pfad))
+      onAdded?.(await api.addKnowledgeFolder(listing.pfad))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -668,7 +688,7 @@ function FolderPicker({
       <div className="fp-dialog__box">
         <header className="ci-dialog__head">
           <h2 id={titleId} className="ci-dialog__title">
-            {t('chat.knowledge.pickerTitle')}
+            {choose?.title ?? t('chat.knowledge.pickerTitle')}
           </h2>
           <IconButton label={t('common.action.close')} onClick={onClose}>
             <X width={18} height={18} aria-hidden />
@@ -721,7 +741,7 @@ function FolderPicker({
             ? listing.eltern == null
               ? t('chat.knowledge.homeNotAllowed')
               : t('chat.knowledge.notAllowed')
-            : t('chat.knowledge.readsHint')}
+            : (choose?.hint ?? t('chat.knowledge.readsHint'))}
         </p>
         <div className="confirm__actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>
@@ -729,7 +749,7 @@ function FolderPicker({
           </button>
           <button type="button" className="btn btn--primary" onClick={() => void add()} disabled={!listing?.waehlbar || adding || loading}>
             {adding && <Spinner size={14} />}
-            {listing && listing.waehlbar ? t('chat.knowledge.shareNamed', { name: listing.name }) : t('chat.knowledge.shareThis')}
+            {choose ? choose.action(listing?.waehlbar ? listing.name : '') : listing && listing.waehlbar ? t('chat.knowledge.shareNamed', { name: listing.name }) : t('chat.knowledge.shareThis')}
           </button>
         </div>
       </div>

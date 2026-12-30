@@ -1,5 +1,6 @@
 import {geometry,wrapText,type Clip,type Cue} from './timeline'
 import {lookPainter} from './looks'
+import {wholeLength} from './mediaLength'
 
 export type Scene={clips:Clip[]; filter:string; edge:number; cues:Cue[]}
 
@@ -11,8 +12,10 @@ export type Scene={clips:Clip[]; filter:string; edge:number; cues:Cue[]}
 const AHEAD=.2
 /** Waiting pictures of one video at most: 60 a second for that time. */
 const WAITING=12
+/** Pixels of the waiting pictures of all videos together: 16 pictures in 4K, about 530 MB. */
+const WAITING_PIXELS=16*3840*2160
 type Picture={canvas:HTMLCanvasElement;time:number}
-type Item={url:string;video:HTMLVideoElement;waiting:Picture[];spare:HTMLCanvasElement[]}
+type Item={url:string;video:HTMLVideoElement;waiting:Picture[]}
 
 function loadVideo(url:string,signal?:AbortSignal) {
   return new Promise<HTMLVideoElement>((resolve,reject)=>{
@@ -28,7 +31,7 @@ function loadVideo(url:string,signal?:AbortSignal) {
 }
 export async function videoLength(url:string) {
   const video=await loadVideo(url)
-  const {duration}=video
+  const duration=await wholeLength(video)
   video.removeAttribute('src')
   video.load()
   return duration
@@ -40,7 +43,25 @@ export async function videoLength(url:string) {
  */
 export function openStage(surface:HTMLCanvasElement) {
   const videos=new Map<number,Item>()
-  const forget=(item:Item,count=item.waiting.length)=>{for(const p of item.waiting.splice(0,count))item.spare.push(p.canvas)}
+  // Used canvases, for the next picture of any video. `held`: the pixels of these and of all that wait
+  const spare:HTMLCanvasElement[]=[]
+  let held=0
+  const forget=(item:Item,count=item.waiting.length)=>{for(const p of item.waiting.splice(0,count))spare.push(p.canvas)}
+  const resize=(canvas:HTMLCanvasElement,width:number,height:number)=>{
+    held+=width*height-canvas.width*canvas.height
+    Object.assign(canvas,{width,height})
+  }
+  /** A canvas of this size, undefined when too much waits already. */
+  function canvasFor(width:number,height:number) {
+    let canvas=spare.pop()
+    if(canvas?.width===width && canvas.height===height)return canvas
+    if(canvas)resize(canvas,0,0)
+    while(spare.length && held+width*height>WAITING_PIXELS)resize(spare.pop()!,0,0)
+    if(held+width*height>WAITING_PIXELS)return
+    canvas??=Object.assign(document.createElement('canvas'),{width:0,height:0})
+    resize(canvas,width,height)
+    return canvas
+  }
   /** Keeps every picture together with its time in the film. `currentTime` does not say which one is shown. */
   function watch(id:number,video:HTMLVideoElement) {
     video.requestVideoFrameCallback?.((_,{mediaTime})=>{
@@ -50,17 +71,19 @@ export function openStage(surface:HTMLCanvasElement) {
       if(video.paused || video.seeking || item.waiting.length>=WAITING)return
       const last=item.waiting.at(-1)
       if(last && mediaTime<=last.time)return
-      const canvas=item.spare.pop()??document.createElement('canvas')
       // Never larger than the film
       const scale=Math.min(1,Math.max(surface.width/video.videoWidth,surface.height/video.videoHeight)*(zoomed?4:1))
       const width=Math.max(1,Math.round(video.videoWidth*scale)),height=Math.max(1,Math.round(video.videoHeight*scale))
-      if(canvas.width!==width || canvas.height!==height)Object.assign(canvas,{width,height})
+      const canvas=canvasFor(width,height)
+      if(!canvas)return
       canvas.getContext('2d',{alpha:true})!.drawImage(video,0,0,width,height)
       item.waiting.push({canvas,time:mediaTime})
     })
   }
   const painter=lookPainter()
-  const ctx=surface.getContext('2d')!
+  // Without `alpha`, Chrome describes the colours of a recorded film the same way from the first picture to the last.
+  // With it, only the first one is described right, and the film gets too much contrast (measured in Chrome 159).
+  const ctx=surface.getContext('2d',{alpha:false})!
   let scene:Scene={clips:[],filter:'none',edge:1280,cues:[]}
   // A clip that is enlarged needs the full detail of its video
   let zoomed=false
@@ -73,7 +96,7 @@ export function openStage(surface:HTMLCanvasElement) {
     video.removeAttribute('src')
     video.load()
     forget(item)
-    for(const canvas of item.spare)canvas.width=canvas.height=0
+    for(const canvas of spare.splice(0))resize(canvas,0,0)
   }
   return {
     async setup(next:Scene,signal?:AbortSignal) {
@@ -82,7 +105,7 @@ export function openStage(surface:HTMLCanvasElement) {
       for(const c of film){
         if(!videos.has(c.id)){
           const video=await loadVideo(c.url,signal)
-          videos.set(c.id,{url:c.url,video,waiting:[],spare:[]})
+          videos.set(c.id,{url:c.url,video,waiting:[]})
           watch(c.id,video)
         }
         signal?.throwIfAborted()

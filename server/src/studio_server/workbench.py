@@ -43,6 +43,8 @@ class Holder:
     # Background work (the check of a new model) that leaves as soon as anybody else wants the
     # workbench: it is called once, must stop the work right away and never releases afterwards.
     give_way: Callable[[], None] | None = None
+    # "bild" that makes a clip: the interface names it
+    clip: bool = False
 
     def remaining_seconds(self) -> float | None:
         if self.remaining is not None:
@@ -55,6 +57,9 @@ class Workbench:
         self.holder: Holder | None = None
         self._waiters: deque[tuple[asyncio.Future, Holder]] = deque()
         self._on_change = on_change
+        # A schedule that waited too long is next (schedules.py). Until all of its steps are done, ordered pictures
+        # and clips stay in their queue: otherwise the models would change places after every step.
+        self.turn = False
 
     @property
     def state(self) -> str:
@@ -105,6 +110,8 @@ class Workbench:
 
     def try_acquire(self, holder: Holder) -> bool:
         """Take the lock at once if it is free and nobody waits; else False (no waiting)."""
+        if self.turn and holder.kind == "bild":
+            return False
         self._clear_way()
         if self.holder is None and not any(not f.done() for f, _ in self._waiters):
             self.holder = holder

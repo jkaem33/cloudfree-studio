@@ -37,6 +37,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
 from . import OFFLINE_ENV, i18n, platform_support
 from .i18n import msg
+from .visible_text import after_thinking
 
 log = logging.getLogger("studio.helper")
 
@@ -505,9 +506,7 @@ def clean_title(raw: str) -> str | None:
 
     None if that is not a title of 2–6 words (then the title from the first message stays).
     """
-    text = raw or ""
-    if "</think>" in text:
-        text = text.split("</think>", 1)[1]
+    text = after_thinking(raw or "")
     line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     for prefix in ("Titel:", "titel:", "**Titel:**", "Title:"):
         if line.startswith(prefix):

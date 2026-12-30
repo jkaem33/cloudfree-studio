@@ -291,6 +291,7 @@ def test_server_binds_loopback_only_and_ignores_forwarded_headers(monkeypatch, t
     studio_server.main()
     assert captured["config"].proxy_headers is False
     assert captured["config"].forwarded_allow_ips == ""
+    assert captured["config"].timeout_keep_alive > 60  # an open page asks at least every 15 seconds
     hosts = {addr[0] for addr in captured["sockets"]}
     assert hosts and hosts <= {"127.0.0.1", "::1"}
     assert "127.0.0.1" in hosts

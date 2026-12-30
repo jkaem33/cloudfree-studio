@@ -49,7 +49,7 @@ describe('chat texts', () => {
     expect(meterText()).toBe('Context: 50,000 of 65,536 tokens (76%) Nearly full.')
     expect(text).toContain('49k of 64k')
     expect(text).toContain('The chat is long: 49k of 64k tokens.')
-    expect(text).toContain('Summarize and continue in a new chat')
+    expect(text).toContain('Go on in a new chat')
     expect(text).toContain('Continued in “Continuation”')
     expect(text).toContain('2 sources from your folders')
   })
@@ -71,12 +71,12 @@ describe('chat texts', () => {
     expect(text).toContain('Als Notiz merken?')
     expect(text).toContain('1 Fundstelle aus deinen Ordnern')
     // what the person wrote is never translated
-    expect((host.querySelector('input') as HTMLInputElement).value).toBe('Ich fahre Rad')
+    expect((host.querySelector('.note-suggest textarea') as HTMLTextAreaElement).value).toBe('Ich fahre Rad')
 
     act(() => setLang('en', { persist: false }))
     text = host.textContent ?? ''
     expect(text).toContain('Remember as a note?')
     expect(text).toContain('1 source from your folders')
-    expect(host.querySelector('input')?.getAttribute('aria-label')).toBe('Note text')
+    expect(host.querySelector('.note-suggest textarea')?.getAttribute('aria-label')).toBe('Note text')
   })
 })

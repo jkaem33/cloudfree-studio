@@ -24,12 +24,14 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from . import charts
+from . import charts, choices
 
 log = logging.getLogger("studio.markdown_html")
 
 # Nesting depth for block quotes and lists (deeper levels render as plain text)
 MAX_DEPTH = 12
+# Table cells in one file; a table that does not fit any more is shown as it was written
+MAX_CELLS = 200_000
 SAFE_SCHEMES = ("http://", "https://", "mailto:")
 
 
@@ -41,13 +43,28 @@ def esc(text: str) -> str:
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
+class Room:
+    """The cells that still fit into a file. A row of one character is as wide as the header of its table, so a short
+    text can make more cells than the memory holds."""
+
+    def __init__(self) -> None:
+        self.cells = MAX_CELLS
+
+    def take(self, cells: int) -> bool:
+        if cells > self.cells:
+            return False
+        self.cells -= cells
+        return True
+
+
 # ---- public ------------------------------------------------------------------------------
-def render(text: str) -> str:
-    """Markdown -> HTML fragment (block level)."""
-    text = _CONTROL.sub("", text or "")
+def render(text: str, *, answer: bool = True, room: Room | None = None) -> str:
+    """Markdown -> HTML fragment (block level). `answer`: written by the model, not by the person (`choices.plain`).
+    `room`: shared by all texts of one file."""
+    text = choices.plain(_CONTROL.sub("", text or ""), answer)
     try:
         lines = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
-        return _Blocks(lines, 0).render()
+        return _Blocks(lines, 0, room or Room()).render()
     except Exception:  # noqa: BLE001 - an export must never fail on odd Markdown
         log.exception("Markdown could not be rendered; exported as plain text")
         return "<p>" + esc(text).replace("\n", "<br>\n") + "</p>"
@@ -81,19 +98,27 @@ def link(url: str, label_html: str) -> str:
 
 
 # ---- blocks ------------------------------------------------------------------------------
-_FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})\s*([^`\s]*)[^`]*$")
-_ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ ]+(.*?))?(?:[ ]+#+)?[ ]*$")
-_HR = re.compile(r"^ {0,3}((?:\*[ ]*){3,}|(?:-[ ]*){3,}|(?:_[ ]*){3,})$")
+# A line can be millions of characters long. Neighbouring repeats that accept the same character are possessive (`*+`):
+# otherwise a line that does not match is tried in every way it could be split.
+FENCE = re.compile(r"^( {0,3})(`{3,}+|~{3,}+)\s*+([^`\s]*+)[^`]*+$")
+_ATX = re.compile(r"^ {0,3}(#{1,6})(?: (.*))?$")
+_HR = re.compile(r"^ {0,3}((?:\*[ ]*+){3,}+|(?:-[ ]*+){3,}+|(?:_[ ]*+){3,}+)$")
 _QUOTE = re.compile(r"^ {0,3}> ?")
 _BULLET = re.compile(r"^( {0,3})([-*+])( +|$)(.*)$")
 _ORDERED = re.compile(r"^( {0,3})(\d{1,9})([.)])( +|$)(.*)$")
-_TABLE_DELIM = re.compile(r"^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+_TABLE_DELIM = re.compile(r"^ {0,3}\|?+\s*+:?+-++:?+\s*+(?:\|\s*+:?+-++:?+\s*+)*+\|?+\s*+$")
 _TASK = re.compile(r"^\[([ xX])\][ ]+")
 
 
 def _shift_heading(level: int) -> int:
     # like the chat view: # -> h3, ## -> h4, ### -> h5, deeper -> h6
     return min(6, level + 2)
+
+
+def _heading_text(m: re.Match[str]) -> str:
+    text = (m[2] or "").strip()
+    bare = text.rstrip("#")  # "## Costs ##"
+    return bare.rstrip() if not bare or bare.endswith(" ") else text
 
 
 def _split_row(line: str) -> list[str]:
@@ -150,7 +175,7 @@ def _blank(line: str) -> bool:
 
 def _starts_block(line: str) -> bool:
     """Does this line interrupt a paragraph?"""
-    if _FENCE.match(line) or _ATX.match(line) or _HR.match(line) or _QUOTE.match(line):
+    if FENCE.match(line) or _ATX.match(line) or _HR.match(line) or _QUOTE.match(line):
         return True
     stripped = line.strip()
     if stripped.startswith("$$") or stripped.startswith("\\["):
@@ -166,7 +191,10 @@ def _starts_block(line: str) -> bool:
 class _Blocks:
     lines: list[str]
     depth: int
+    room: Room
     out: list[str] = field(default_factory=list)
+    # closing mark of a formula -> the line up to which none stands on its own
+    no_math: dict[str, int] = field(default_factory=dict)
 
     def render(self) -> str:
         lines = self.lines
@@ -181,7 +209,7 @@ class _Blocks:
                 # too deep: the rest as plain paragraphs
                 self.out.append("<p>" + esc("\n".join(lines[i:]).strip()) + "</p>")
                 break
-            m = _FENCE.match(line)
+            m = FENCE.match(line)
             if m:
                 i = self._fence(i, m)
                 continue
@@ -194,7 +222,7 @@ class _Blocks:
             m = _ATX.match(line)
             if m:
                 level = _shift_heading(len(m.group(1)))
-                self.out.append(f"<h{level}>{_inline((m.group(2) or '').strip())}</h{level}>")
+                self.out.append(f"<h{level}>{_inline(_heading_text(m))}</h{level}>")
                 i += 1
                 continue
             if _HR.match(line):
@@ -232,11 +260,11 @@ class _Blocks:
                 break
             body.append(line[indent:] if line[:indent].strip() == "" else line.lstrip())
             j += 1
-        table = charts.table_html("\n".join(body)) if _lang_name(lang).lower() == "chart" else None
-        if table:
-            self.out.append(table)
-            return j
         name = _lang_name(lang)
+        chart = charts.read("\n".join(body)) if name.lower() == "chart" else None
+        if chart and self.room.take(len(chart["labels"]) * len(chart["series"])):
+            self.out.append(charts.table_html(chart))
+            return j
         cls = f' class="language-{esc(name)}"' if name else ""
         self.out.append(f"<pre><code{cls}>{esc(chr(10).join(body))}</code></pre>")
         return j
@@ -251,6 +279,8 @@ class _Blocks:
                 return None  # "$$a$$ text": inline math inside a paragraph
             self.out.append(math_html(body.strip(), display=True))
             return i + 1
+        if self.no_math.get(closer, 0) > i:
+            return None
         body = [rest] if rest.strip() else []
         j = i + 1
         while j < len(self.lines):
@@ -258,15 +288,16 @@ class _Blocks:
             if closer in line:
                 before, after = line.split(closer, 1)
                 if after.strip():
-                    return None
+                    break
                 if before.strip():
                     body.append(before)
                 self.out.append(math_html("\n".join(body).strip(), display=True))
                 return j + 1
             if _blank(line):
-                return None  # no closing delimiter before the paragraph ends
+                break  # no closing delimiter before the paragraph ends
             body.append(line)
             j += 1
+        self.no_math[closer] = j
         return None
 
     def _quote(self, i: int) -> int:
@@ -282,7 +313,7 @@ class _Blocks:
             else:
                 break
             j += 1
-        self.out.append("<blockquote>\n" + _Blocks(inner, self.depth + 1).render() + "\n</blockquote>")
+        self.out.append("<blockquote>\n" + _Blocks(inner, self.depth + 1, self.room).render() + "\n</blockquote>")
         return j
 
     def _list(self, i: int, first: tuple[str, int, int, str, str | None]) -> int:
@@ -292,7 +323,7 @@ class _Blocks:
         j = i
         current: list[str] | None = None
         offset = 0
-        blank_seen = False
+        blank_seen = filled = False
         while j < len(self.lines):
             line = self.lines[j]
             marker = _list_marker(line)
@@ -302,7 +333,7 @@ class _Blocks:
                 current = [marker[3]]
                 items.append(current)
                 offset = marker[2]
-                blank_seen = False
+                blank_seen, filled = False, bool(marker[3].strip())
                 j += 1
                 continue
             if current is None:
@@ -314,15 +345,16 @@ class _Blocks:
                 continue
             indent = len(line) - len(line.lstrip(" "))
             if indent >= offset:
-                if blank_seen and any(x.strip() for x in current):
+                if blank_seen and filled:
                     # a blank line inside one item makes the list loose only between blocks
                     loose = loose or not _list_marker(line[offset:])
                 current.append(line[offset:])
-                blank_seen = False
+                blank_seen, filled = False, True
                 j += 1
                 continue
             if not blank_seen and not _starts_block(line):
                 current.append(line.strip())  # lazy continuation of the item's paragraph
+                filled = True
                 j += 1
                 continue
             break
@@ -343,7 +375,7 @@ class _Blocks:
                     checked = " checked" if t.group(1) in "xX" else ""
                     check = f'<input type="checkbox" disabled{checked}> '
                     body = [body[0][t.end():], *body[1:]]
-            inner = _Blocks(body, self.depth + 1).render()
+            inner = _Blocks(body, self.depth + 1, self.room).render()
             if not loose and inner.startswith("<p>"):
                 # tight list: first paragraph without <p>
                 end = inner.find("</p>")
@@ -360,6 +392,12 @@ class _Blocks:
             left, right = d.startswith(":"), d.endswith(":")
             aligns.append("center" if left and right else "right" if right else "left" if left else "")
         cols = len(header)
+        end = i + 2
+        while end < len(self.lines) and "|" in self.lines[end] and not _starts_block(self.lines[end]):
+            end += 1
+        if not self.room.take(cols * (end - i - 1)):
+            self.out.append(f"<pre><code>{esc(chr(10).join(self.lines[i:end]))}</code></pre>")
+            return end
 
         def cell(tag: str, text: str, k: int) -> str:
             style = f' style="text-align:{aligns[k]}"' if aligns[k] else ""
@@ -367,19 +405,13 @@ class _Blocks:
 
         rows = ["<thead><tr>" + "".join(cell("th", h, k) for k, h in enumerate(header)) + "</tr></thead>"]
         body: list[str] = []
-        j = i + 2
-        while j < len(self.lines):
-            line = self.lines[j]
-            if _blank(line) or ("|" not in line) or _starts_block(line):
-                break
-            cells = _split_row(line)
-            cells = (cells + [""] * cols)[:cols]
+        for line in self.lines[i + 2:end]:
+            cells = (_split_row(line) + [""] * cols)[:cols]
             body.append("<tr>" + "".join(cell("td", c, k) for k, c in enumerate(cells)) + "</tr>")
-            j += 1
         if body:
             rows.append("<tbody>" + "".join(body) + "</tbody>")
         self.out.append('<div class="table"><table>' + "".join(rows) + "</table></div>")
-        return j
+        return end
 
     def _paragraph(self, i: int) -> int:
         buf: list[str] = []
@@ -431,20 +463,26 @@ _ESCAPABLE = set("\\`*_{}[]()#+-.!|~<>$\"'")
 _AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^\s<>]+)>", re.IGNORECASE)
 _BARE_URL = re.compile(r"(?<![\w/@])((?:https?://|www\.)[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)", re.IGNORECASE)
 _TRAIL_PUNCT = ".,:;!?'\""
+_TICKS = re.compile("`+")
 
 
-def _inline(text: str) -> str:
-    return _Inline(text).run()
+def _inline(text: str, links: bool = True) -> str:
+    return _Inline(text, links).run()
 
 
 class _Inline:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, links: bool = True) -> None:
         self.s = text
+        self.links = links  # not inside the label of a link
         self.out: list[str] = []
         # finished HTML pieces, protected from the emphasis pass by placeholders
         self.tokens: list[str] = []
         self.brackets = _pairs(text, "[", "]")
         self.parens = _pairs(text, "(", ")", stop="\n")
+        self.gone: set[str] = set()  # marks that do not come again
+        self.ticks: dict[int, list[int]] = {}  # length of a run of backticks -> where such runs start, the last one first
+        for m in reversed(list(_TICKS.finditer(text))):
+            self.ticks.setdefault(len(m[0]), []).append(m.start())
 
     def _token(self, html_text: str) -> str:
         self.tokens.append(html_text)
@@ -452,6 +490,20 @@ class _Inline:
 
     def _untoken(self, text: str) -> str:
         return _TOKEN_RE.sub(lambda m: self.tokens[int(m.group(1))], text)
+
+    def _find(self, mark: str, start: int) -> int:
+        """Like `str.find`, but text without the mark is searched for it only once."""
+        at = -1 if mark in self.gone else self.s.find(mark, start)
+        if at < 0:
+            self.gone.add(mark)
+        return at
+
+    def _code_end(self, start: int, run: int) -> int:
+        """Where the next run of exactly `run` backticks starts."""
+        later = self.ticks.get(run, [])
+        while later and later[-1] < start:
+            later.pop()
+        return later[-1] if later else -1
 
     def run(self) -> str:
         s = self.s
@@ -476,14 +528,14 @@ class _Inline:
             if c == "\\" and i + 1 < n:
                 nxt = s[i + 1]
                 if nxt == "(":
-                    end = s.find("\\)", i + 2)
+                    end = self._find("\\)", i + 2)
                     if end != -1:
                         flush()
                         self.out.append(self._token(math_html(s[i + 2:end].strip(), display=False)))
                         i = end + 2
                         continue
                 if nxt == "[":
-                    end = s.find("\\]", i + 2)
+                    end = self._find("\\]", i + 2)
                     if end != -1:
                         flush()
                         self.out.append(self._token(math_html(s[i + 2:end].strip(), display=True)))
@@ -494,11 +546,8 @@ class _Inline:
                     i += 2
                     continue
             if c == "`":
-                run = len(s[i:]) - len(s[i:].lstrip("`"))
-                ticks = "`" * run
-                end = s.find(ticks, i + run)
-                while end != -1 and end + run < n and s[end + run] == "`":
-                    end = s.find(ticks, end + run + 1)
+                run = _TICKS.match(s, i).end() - i  # type: ignore[union-attr]
+                end = self._code_end(i + run, run)
                 if end != -1:
                     code = s[i + run:end].replace("\n", " ")
                     if code.startswith(" ") and code.endswith(" ") and code.strip():
@@ -507,7 +556,7 @@ class _Inline:
                     self.out.append(self._token(f"<code>{esc(code)}</code>"))
                     i = end + run
                     continue
-                buf.append(ticks)
+                buf.append(s[i:i + run])
                 i += run
                 continue
             if c == "$":
@@ -518,7 +567,7 @@ class _Inline:
                     self.out.append(self._token(math_html(body, display=display)))
                     i = end
                     continue
-            if c == "<":
+            if c == "<" and self.links:
                 m = _AUTOLINK.match(s, i)
                 if m:
                     flush()
@@ -535,20 +584,18 @@ class _Inline:
                     self.out.append(self._token(f'<span class="img-alt">[{esc(alt)}]</span>' if alt else ""))
                     i = end
                     continue
-            if c == "[":
+            if c == "[" and self.links:
                 parsed = self._link(i)
                 if parsed is not None:
                     end, label, url = parsed
                     flush()
-                    self.out.append(self._token(link(url, _inline(label))))
+                    self.out.append(self._token(link(url, _inline(label, links=False))))
                     i = end
                     continue
-            if c in "hHwW" and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "/@")):
+            if c in "hHwW" and self.links and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "/@")):
                 m = _BARE_URL.match(s, i)
                 if m:
-                    url = m.group(1)
-                    while url and url[-1] in _TRAIL_PUNCT:
-                        url = url[:-1]
+                    url = m.group(1).rstrip(_TRAIL_PUNCT)
                     if url:
                         flush()
                         href = url if not url.lower().startswith("www.") else "https://" + url
@@ -629,10 +676,24 @@ def _plain(markdown: str) -> str:
     return re.sub(r"[*_`~\[\]]", "", markdown).strip()
 
 
-_STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1", re.DOTALL)
-_DEL = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~", re.DOTALL)
-_EM_STAR = re.compile(r"(?<!\*)\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?!\*)", re.DOTALL)
-_EM_UNDER = re.compile(r"(?<![A-Za-z0-9_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![A-Za-z0-9_])", re.DOTALL)
+# What opens and what closes each mark, with something between them that does not start or end with a space
+_MARKS = [(re.compile(opening), re.compile(closing), tag) for opening, closing, tag in (
+    (r"\*\*(?=\S)", r"(?<=\S)\*\*", "strong"),
+    (r"__(?=\S)", r"(?<=\S)__", "strong"),
+    (r"~~(?=\S)", r"(?<=\S)~~", "del"),
+    (r"(?<!\*)\*(?=[^\s*])", r"(?<=[^\s*])\*(?!\*)", "em"),
+    (r"(?<![A-Za-z0-9_])_(?=[^\s_])", r"(?<=[^\s_])_(?![A-Za-z0-9_])", "em"),
+)]
+
+
+def _wrap(text: str, opening: re.Pattern[str], closing: re.Pattern[str], tag: str) -> str:
+    """Every mark with the next one that closes it. Where none follows, none follows a later mark either: one pass."""
+    out: list[str] = []
+    done = 0
+    while (first := opening.search(text, done)) and (last := closing.search(text, first.end() + 1)):
+        out += [text[done:first.start()], f"<{tag}>", text[first.end():last.start()], f"</{tag}>"]
+        done = last.end()
+    return "".join([*out, text[done:]])
 
 
 def _emphasis(text: str) -> str:
@@ -641,10 +702,8 @@ def _emphasis(text: str) -> str:
     # esc() leaves \x01n\x02 tokens and \x00BR\x00 untouched
     for _ in range(3):
         before = out
-        out = _STRONG.sub(lambda m: f"<strong>{m.group(2)}</strong>", out)
-        out = _DEL.sub(lambda m: f"<del>{m.group(1)}</del>", out)
-        out = _EM_STAR.sub(lambda m: f"<em>{m.group(1)}</em>", out)
-        out = _EM_UNDER.sub(lambda m: f"<em>{m.group(1)}</em>", out)
+        for mark in _MARKS:
+            out = _wrap(out, *mark)
         if out == before:
             break
     return out

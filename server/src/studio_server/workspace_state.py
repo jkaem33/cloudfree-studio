@@ -36,7 +36,7 @@ from . import i18n
 from .config import Settings
 from .i18n import msg
 from .security import PATH_BODY_LIMITS
-from .storage import load_or_set_aside, read_json, write_json
+from .storage import keep_copy, load_or_set_aside, read_json, write_json
 
 log = logging.getLogger("studio.workspace")
 
@@ -97,13 +97,27 @@ def fresh(values: dict[str, str | None] | None = None) -> dict[str, Any]:
     return {"version": 1, "id": uuid4().hex, "values": values or {}}
 
 
+def _within_limits(values: dict[str, str | None]) -> dict[str, str | None]:
+    """What `change` would have accepted. A restored file can hold more, and then nothing could be saved any more:
+    the largest values make room, whatever their names are (the page shows only those it knows)."""
+    sizes = {key: _size(value) for key, value in values.items() if value is not None}
+    total = sum(sizes.values())
+    dropped = set()
+    for key in sorted(sizes, key=lambda key: sizes[key], reverse=True):
+        if sizes[key] <= MAX_VALUE_BYTES and total <= MAX_TOTAL_BYTES and len(sizes) - len(dropped) <= MAX_KEYS:
+            break
+        dropped.add(key)
+        total -= sizes[key]
+    return {key: value for key, value in values.items() if key not in dropped}
+
+
 def drafted_ids(settings: Settings, kind: str) -> set[str]:
-    """Files (`documents` or `images`) of messages that are written but not sent yet (attachments.ts)."""
+    """Files (`documents` or `images`) of messages that are not sent yet (attachments.ts) or wait in their chat (queue.ts)."""
     data = read_json(settings.data_path("workspace"))
     values = data.get("values") if isinstance(data, dict) else None
     found: set[str] = set()
     for key, value in (values if isinstance(values, dict) else {}).items():
-        if key.startswith(f"studio.text.files.{kind}.") and isinstance(value, str):
+        if key.startswith((f"studio.text.files.{kind}.", f"studio.text.queue.{kind}.")) and isinstance(value, str):
             try:
                 files = json.loads(value)
             except (ValueError, RecursionError):
@@ -130,6 +144,12 @@ class WorkspaceState:
             log.error("The saved workspace content was damaged and moved to %s", aside.name)
         if data is None:
             data = fresh()
+            write_json(self.path, data, mode=0o600)
+        values = _within_limits(data["values"])
+        if len(values) < len(data["values"]):
+            aside = keep_copy(self.path, self.broken_dir)
+            log.error("The saved workspace content was too large. The largest values are only in %s now", aside.name)
+            data = {**data, "values": values}
             write_json(self.path, data, mode=0o600)
         return data
 

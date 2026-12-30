@@ -10,9 +10,22 @@
 
 .workspace canvas.timeline-view {display:block;height:auto;max-height:42dvh;margin-block:8px;border-radius:var(--r-sm)}
 .workspace canvas.timeline-view[hidden] {display:none}
+/* film: what it looks like and the way to the finished one on the left, the clips beside it */
+.timeline {display:grid;grid-template-columns:minmax(0,1fr);gap:24px 36px;align-items:start}
+.timeline > * {min-width:0}
+.timeline[data-empty] {max-width:780px}
+.timeline-side:not([hidden]) {display:grid;gap:14px}
+.timeline-side > * {margin:0}
+@container work (min-width:900px) {
+  .timeline:not([data-empty]) {grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}
+  .timeline-side {position:sticky;top:84px}
+}
+.media-track__name {flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.media-track__name strong {font-weight:600}
+.form-row--numbers {grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}
 .timeline-transport {display:flex;flex-wrap:wrap;align-items:end;gap:8px 16px}
 .timeline-transport label {flex:1 1 16rem;font-variant-numeric:tabular-nums}
-.timeline-captions h3 {margin:8px 0 4px;font-size:var(--fs-md)}
+.timeline-captions h4 {font-size:var(--fs-md);font-weight:600}
 .timeline-cue {display:grid;grid-template-columns:7rem 7rem minmax(10rem,1fr) auto;gap:8px;align-items:end;margin-block:8px}
 .timeline-cue textarea {min-height:3rem}
 @media (max-width:640px) {.timeline-cue {grid-template-columns:1fr 1fr} .timeline-cue textarea {grid-column:1/-1}}
@@ -26,9 +39,12 @@
 .lip-targets li label {flex:1 1 20rem}
 .lip-passages span {font-variant-numeric:tabular-nums;min-width:9rem}
 .lip-passages strong {font-weight:500}
+.lost {margin-bottom:28px;padding-bottom:24px;border-bottom:1px solid var(--line)}
+.lost h3 {font-size:var(--fs-md);font-weight:600}
+.lost > * + *, .lost li > * + * {margin-top:8px}
 .guided-warning {color:var(--wait-ink)}
 .workspace .lip-targets [aria-pressed=true] {background:var(--accent-soft);color:var(--accent-ink)}
 
 /* The status line stays in the page for screen readers, but takes no room while it is empty */
 .workspace p[role='status']:empty { margin: 0; }
-.lost-films { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; }
+.lost-films { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; overflow-wrap: anywhere; }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Check, ChevronDown, ChevronRight, ScrollText, Square } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, FoldVertical, ScrollText, Square } from 'lucide-react'
 import type { ChatContextInfo } from '../api/types'
 import { tokensShort } from '../lib/chatExport'
 import { meterLevel, type MeterLevel } from '../lib/meter'
@@ -21,22 +21,31 @@ export interface MenuEntry {
   /** Hairline above this item. */
   separated?: boolean
   hint?: ReactNode
+  /** Not an item: the name of the group that follows. */
+  heading?: boolean
+  /** Opens these in the same menu, with a way back; `onSelect` is then `NOTHING`. */
+  items?: MenuEntry[]
 }
+
+export const NOTHING = () => {}
+const BACK = '\u0000back'
 
 /**
  * A trigger with a menu that opens from it (down-right in the header, upward from the
  * composer). Arrow keys move, Escape closes and returns focus, a click outside closes.
+ * An item with `items` shows them in its place, with a way back (also ArrowRight, ArrowLeft and Escape).
  * `multi`: checkbox items toggle without closing the menu (several picks in one go).
  */
 export function MenuButton({
   label,
   className,
   children,
-  items,
+  items: all,
   placement = 'down',
   title,
   disabled,
   multi,
+  float,
 }: {
   label: string
   className: string
@@ -47,6 +56,8 @@ export function MenuButton({
   disabled?: boolean
   /** Checked items are independent switches (menuitemcheckbox), not one choice of many. */
   multi?: boolean
+  /** In the browser's top layer: for a trigger inside a list that scrolls and would cut the menu off. */
+  float?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const { mounted, closing } = usePresence(open, 120)
@@ -54,10 +65,26 @@ export function MenuButton({
   const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const menuId = useId()
+  /** Key of the item whose own items are shown. */
+  const [page, setPage] = useState<string | null>(null)
+  const group = all.find((i) => i.key === page && i.items)
+  const items: MenuEntry[] = group ? [{ key: BACK, onSelect: NOTHING, label: group.label, icon: <ChevronLeft width={15} height={15} strokeWidth={1.75} aria-hidden /> }, ...group.items!] : all
   const radio = items.some((i) => i.checked !== undefined)
+  const back = useRef<(() => void) | null>(null)
+  back.current = group ? () => goTo(null, group.key) : null
+  /** The side with room: the wanted one, unless the menu does not fit there and the other has more. */
+  const [side, setSide] = useState(placement)
+  const goTo = (next: string | null, focus?: string) => {
+    setPage(next)
+    requestAnimationFrame(() => {
+      const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
+      ;(focus ? list.find((b) => b.dataset.key === focus) : list[1] ?? list[0])?.focus()
+    })
+  }
 
   useEffect(() => {
     if (!open) return
+    setPage(null)
     requestAnimationFrame(() => {
       const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
       const checked = items.find((b) => b.getAttribute('aria-checked') === 'true')
@@ -71,8 +98,18 @@ export function MenuButton({
         // preventDefault too: inside a modal <dialog> (viewer) Esc would otherwise also close it
         e.preventDefault()
         e.stopPropagation()
+        if (back.current) return back.current()
         setOpen(false)
         trigger.current?.focus()
+        return
+      }
+      if (e.key === 'ArrowLeft' && back.current) {
+        e.preventDefault()
+        return back.current()
+      }
+      if (e.key === 'ArrowRight' && document.activeElement instanceof HTMLButtonElement && document.activeElement.getAttribute('aria-haspopup') === 'menu' && menu.current?.contains(document.activeElement)) {
+        e.preventDefault()
+        document.activeElement.click()
         return
       }
       if (e.key === 'Tab') {
@@ -111,31 +148,51 @@ export function MenuButton({
         list[next]?.focus()
       }
     }
+    // a floating menu does not move along with its trigger
+    const onScroll = (e: Event) => { if (e.target instanceof Node && e.target.contains(trigger.current)) setOpen(false) }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey, true)
+    if (float) document.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('scroll', onScroll, true)
     }
-  }, [open, multi])
+  }, [open, multi, float])
 
-  // keep the menu inside the window: shift it sideways, cap its height to the room on its side
+  // keep the menu inside the window: choose its side, shift it sideways, cap its height to the room there
   useLayoutEffect(() => {
     const el = menu.current
     const t = trigger.current
     if (!mounted || !el || !t) return
+    if (float && !el.matches(':popover-open')) el.showPopover?.()
     el.style.translate = ''
     el.style.maxHeight = ''
     const pad = 8
-    const r = el.getBoundingClientRect()
     const tr = t.getBoundingClientRect()
+    const above = tr.top - 6 - pad
+    const below = window.innerHeight - tr.bottom - 6 - pad
+    const wanted = placement === 'up' ? above : below
+    const other = placement === 'up' ? below : above
+    const fits = !el.scrollHeight || el.scrollHeight + 2 <= wanted || other <= wanted
+    const next = fits ? placement : placement === 'up' ? 'down' : 'up'
+    // a group opens where the menu stands: it never jumps to the other side
+    if (page === null && next !== side) {
+      setSide(next)
+      return
+    }
+    if (float) {
+      el.style.right = `${Math.max(pad, window.innerWidth - tr.right)}px`
+      el.style.top = side === 'up' ? '' : `${tr.bottom + 4}px`
+      el.style.bottom = side === 'up' ? `${window.innerHeight - tr.top + 4}px` : ''
+    }
+    const r = el.getBoundingClientRect()
     let dx = 0
     if (r.right > window.innerWidth - pad) dx = window.innerWidth - pad - r.right
     if (r.left + dx < pad) dx = pad - r.left
     if (dx) el.style.translate = `${Math.round(dx)}px 0`
-    const room = (placement === 'up' ? tr.top : window.innerHeight - tr.bottom) - 6 - pad
-    el.style.maxHeight = `${Math.max(120, Math.floor(room))}px`
-  }, [mounted, placement])
+    el.style.maxHeight = `${Math.max(120, Math.floor(side === 'up' ? above : below))}px`
+  }, [mounted, placement, side, page, float])
 
   return (
     <div className="menu-anchor" ref={wrap}>
@@ -165,21 +222,28 @@ export function MenuButton({
           id={menuId}
           role="menu"
           aria-label={label}
-          className={cx('pop menu menu--anchored', placement === 'up' ? 'menu--above' : 'menu--below', placement === 'up' && 'menu--up')}
+          popover={float ? 'manual' : undefined}
+          className={cx('pop menu', float ? cx('menu--float menu--roomy', side === 'up' && 'menu--up') : cx('menu--anchored', side === 'up' ? 'menu--above menu--up' : 'menu--below', placement === 'up' && 'menu--start'))}
           data-closing={closing || undefined}
         >
-          {items.map((it, i) => (
+          {items.map((it, i) => it.heading ? (
+            <div key={it.key} role="separator" aria-label={String(it.label)} className="menu__heading">{it.label}</div>
+          ) : (
             <button
               key={it.key}
               type="button"
               tabIndex={-1}
+              data-key={it.key}
+              aria-haspopup={it.items ? 'menu' : undefined}
               role={radio && it.checked !== undefined ? (multi ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem'}
               aria-checked={it.checked !== undefined ? it.checked : undefined}
               aria-labelledby={`${menuId}-${i}-l`}
               aria-describedby={it.hint ? `${menuId}-${i}-h` : undefined}
-              className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep')}
+              className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep', it.key === BACK && 'menu__item--back')}
               disabled={it.disabled}
               onClick={() => {
+                if (it.key === BACK) return back.current?.()
+                if (it.items) return goTo(it.key)
                 // independent switches: stay open for the next pick, focus stays on this item
                 if (multi && it.checked !== undefined) {
                   it.onSelect()
@@ -208,6 +272,7 @@ export function MenuButton({
                   </span>
                 )}
               </span>
+              {it.items && <ChevronRight width={14} height={14} strokeWidth={1.75} aria-hidden className="menu__into" />}
             </button>
           ))}
         </div>
@@ -237,8 +302,10 @@ export function ChipMenu({
   disabled?: boolean
   className?: string
 }) {
+  // the name holds the words on the chip, so that "click Answer style" works by voice
+  const name = label.toLowerCase().includes(text.toLowerCase()) ? label : `${label}: ${text}`
   return (
-    <MenuButton label={label} title={label} className={cx('chip chip--menu', on && 'is-on', className)} items={items} placement="up" disabled={disabled}>
+    <MenuButton label={name} title={label} className={cx('chip chip--menu', on && 'is-on', className)} items={items} placement="up" disabled={disabled}>
       {icon}
       <span className={cx('chip-label', tight && 'chip-label--roomy')}>{text}</span>
       {tight && <span className="chip-label chip-label--tight">{tight}</span>}
@@ -260,11 +327,14 @@ const LONG_FOR_SHORT_MEMORY = 24_000
 export function LongChatNote({
   ctx,
   onSummarize,
+  onCondense = null,
   disabled,
   memoryShort = false,
 }: {
   ctx: ChatContextInfo
   onSummarize: () => void
+  /** Makes room in this chat itself; null: not now. */
+  onCondense?: (() => void) | null
   disabled: boolean
   /** The computer is really out of memory (pressure critical): say so, but never block the chat. */
   memoryShort?: boolean
@@ -277,16 +347,26 @@ export function LongChatNote({
     // no live region: the text changes after every answer; ChatView announces level changes once
     <div className={cx('long-note', level === 'full' && 'is-full')}>
       <span className="long-note__text">
-        {level === 'full'
+        {ctx.condenses && !lowMemory
+          ? t(level === 'full' ? 'flow.condense.fullAuto' : 'flow.condense.longAuto', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })
+          : level === 'full'
           ? t('chat.context.longFull', { limit: tokensShort(ctx.limit) })
           : lowMemory
             ? t('chat.context.lowMemory', { used: tokensShort(ctx.tokens ?? 0) })
             : t('chat.context.longWarn', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })}
       </span>
-      <button type="button" className="btn btn--secondary btn--xs" onClick={onSummarize} disabled={disabled}>
-        <ScrollText width={13} height={13} aria-hidden />
-        {t('chat.menu.summarize')}
-      </button>
+      <span className="long-note__actions">
+        {onCondense && (
+          <button type="button" className="btn btn--secondary btn--xs" onClick={onCondense}>
+            <FoldVertical width={13} height={13} aria-hidden />
+            {t('flow.condense.menu')}
+          </button>
+        )}
+        <button type="button" className={cx('btn btn--xs', onCondense ? 'btn--ghost' : 'btn--secondary')} onClick={onSummarize} disabled={disabled}>
+          <ScrollText width={13} height={13} aria-hidden />
+          {onCondense ? t('flow.condense.newChat') : t('chat.menu.summarize')}
+        </button>
+      </span>
     </div>
   )
 }
@@ -393,19 +473,26 @@ export function NoteSuggest({
   onSave,
   onDismiss,
   focus = false,
+  title,
+  hint,
+  children,
 }: {
   initial: string
   onSave: (text: string) => Promise<void>
   onDismiss: () => void
   /** Opened by the user (bookmark): focus the field with the draft selected, ready to edit. */
   focus?: boolean
+  /** Instead of the usual words (Notes.tsx). */
+  title?: string
+  hint?: string
+  children?: ReactNode
 }) {
   const t = useT()
   const [text, setText] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setText(initial), [initial])
   useUnsaved(text !== initial)
   useEffect(() => {
@@ -442,18 +529,28 @@ export function NoteSuggest({
       }}
     >
       <p className="note-suggest__title" id={`${id}-t`}>
-        {t('chat.note.title')}
+        {title ?? t('chat.note.title')}
       </p>
-      <p className="note-suggest__hint">{t('chat.note.hint')}</p>
+      <p className="note-suggest__hint">{hint ?? t('chat.note.hint')}</p>
+      {children}
       <div className="note-suggest__row">
-        <input
-          ref={inputRef}
-          className="input"
-          aria-label={t('chat.note.field')}
-          value={text}
-          maxLength={500}
-          onChange={(e) => setText(e.target.value)}
-        />
+        {/* as high as its text: the click on Save confirms every word */}
+        <div className="note-suggest__text" data-text={text}>
+          <textarea
+            ref={inputRef}
+            className="input"
+            aria-label={t('chat.note.field')}
+            rows={1}
+            value={text}
+            maxLength={500}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }}
+          />
+        </div>
         <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
           {t('chat.note.dismiss')}
         </button>

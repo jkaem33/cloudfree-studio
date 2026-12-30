@@ -20,7 +20,8 @@ import zipfile
 from datetime import datetime
 from typing import Any, Iterator
 
-from . import i18n
+from . import choices, i18n
+from .chat_sources import export_line
 from .chats import ChatStore
 from .i18n import msg
 from .images import ImageStore
@@ -33,6 +34,8 @@ i18n.register({
     "export.document": {"en": "Document", "de": "Dokument"},
     "export.pages.one": {"en": "{name} ({count} page)", "de": "{name} ({count} Seite)"},
     "export.pages.other": {"en": "{name} ({count} pages)", "de": "{name} ({count} Seiten)"},
+    "export.slides.one": {"en": "{name} ({count} slide)", "de": "{name} ({count} Folie)"},
+    "export.slides.other": {"en": "{name} ({count} slides)", "de": "{name} ({count} Folien)"},
     "export.earlier_chat": {"en": "an earlier chat", "de": "einem früheren Chat"},
     "export.continues": {
         "en": "> Continues “{origin}”. Summary:",
@@ -94,8 +97,9 @@ def document_label(doc: dict[str, Any], lang: str | None = None) -> str:
     """"Lease.pdf (12 pages)" for the Markdown export and copies."""
     name = str(doc.get("name") or msg("export.document", lang))
     total = doc.get("pages_total")
-    if doc.get("kind") == "pdf" and isinstance(total, int):
-        return msg("export.pages.one" if total == 1 else "export.pages.other", lang, name=name, count=str(total))
+    unit = {"pdf": "pages", "pptx": "slides"}.get(str(doc.get("kind")))
+    if unit and isinstance(total, int):
+        return msg(f"export.{unit}.{'one' if total == 1 else 'other'}", lang, name=name, count=str(total))
     return name
 
 
@@ -134,12 +138,14 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
             names = ", ".join(str(i.get("name") or msg("export.image", lang)) for i in images)
             lines.append(msg("export.images.one" if len(images) == 1 else "export.images.other", lang, names=names))
             lines.append("")
+        if chats := export_line(m, lang):
+            lines.extend([f"_{chats}_", ""])
         found = [p for p in m.get("wissen") or [] if isinstance(p, dict)]
         if found:
             # Sources from your folders: so that [W1] in the answer stays readable
             lines.append(msg("export.sources", lang, sources="; ".join(source_label(p, lang) for p in found)))
             lines.append("")
-        lines.append((m.get("content") or "").rstrip())
+        lines.append(choices.plain(m.get("content") or "", role == "assistant").rstrip())
         if m.get("interrupted"):
             lines.append("")
             lines.append(msg("export.stopped", lang))

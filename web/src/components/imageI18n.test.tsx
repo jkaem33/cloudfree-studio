@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { DownloadMenu, MaskCanvas } from './ViewerTools'
-import { PhotoChip } from './ImageExtras'
 import { ProjektTag } from './Projects'
 import { setLang, t } from '../i18n'
 import type { Projekt, StudioImage } from '../api/types'
@@ -33,7 +32,6 @@ const projekt = { id: 'p1', name: 'Lea', kontext: '', stil: 'soft watercolor', c
 function view() {
   return (
     <>
-      <PhotoChip onFile={() => {}} />
       <ProjektTag projekt={projekt} />
       <DownloadMenu img={img} />
       <MaskCanvas width={8} height={8} brush={10} onChange={() => {}} />
@@ -47,11 +45,9 @@ describe('image texts', () => {
   it('render in English by default', () => {
     act(() => root.render(view()))
     const text = host.textContent ?? ''
-    expect(text).toContain('Photo')
     expect(text).toContain('Project: ')
     expect(text).toContain(', image style: soft watercolor')
     expect(text).toContain('Download')
-    expect(labels()).toContain('Use your own photo')
     expect(labels()).toContain('Mark an area: paint over it with the mouse button held down')
   })
 
@@ -59,16 +55,15 @@ describe('image texts', () => {
     setLang('de', { persist: false })
     act(() => root.render(view()))
     let text = host.textContent ?? ''
-    expect(text).toContain('Foto')
     expect(text).toContain('Projekt: ')
     expect(text).toContain(', Bildstil: soft watercolor')
     expect(text).toContain('Herunterladen')
-    expect(labels()).toContain('Eigenes Foto als Vorlage')
+    expect(labels()).toContain('Stelle markieren: mit gedrückter Maustaste übermalen')
 
     act(() => setLang('en', { persist: false }))
     text = host.textContent ?? ''
     expect(text).toContain('Download')
-    expect(labels()).toContain('Use your own photo')
+    expect(labels()).toContain('Mark an area: paint over it with the mouse button held down')
   })
 
   it('counts with plurals in both languages', () => {

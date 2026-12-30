@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, CircleAlert, Download, FileText, MoveHorizontal, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { ApiError, api, chatHtmlUrl, documentUrl, officeUrl } from '../api/client'
+import { shareApi, type Slides } from '../api/share'
 import type { ChatDocument, ChatDocumentFull, Sheets } from '../api/types'
 import { downloadLink } from '../lib/chatExport'
 import { nextZoom } from '../lib/pdfLayout'
@@ -10,10 +11,11 @@ import { docCut, docCutPages, docPages } from './ChatDocuments'
 import DocumentFrame from './DocumentFrame'
 import { Markdown } from './Markdown'
 import SheetView from './SheetView'
+import SlideView from './SlideView'
 import { ErrorNote, IconButton, PHONE_QUERY, Segmented, Spinner, cx, useCopyAllowed, useMediaQuery, usePresence, useToastHost } from './ui'
 import './document-panel.css'
 
-export type MadeFormat = 'docx' | 'xlsx' | 'html'
+export type MadeFormat = 'docx' | 'xlsx' | 'pptx' | 'html'
 
 /** What the panel shows. `seq` is new each time something is opened, `opener` gets the focus back. */
 export type PanelView = { seq: number; opener: HTMLElement | null } & (
@@ -214,7 +216,7 @@ export function DocumentPanel({ view, chatId, pane, focusAfter, onChoose, onClos
   )
 }
 
-const KINDS = { pdf: 'PDF', docx: 'Word', xlsx: 'Excel', html: 'HTML', md: 'Markdown' }
+const KINDS = { pdf: 'PDF', docx: 'Word', xlsx: 'Excel', pptx: 'PowerPoint', html: 'HTML', md: 'Markdown' }
 
 function Content({ view, chatId, titleId, onChoose, onClose }: {
   view: PanelView
@@ -254,12 +256,14 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
   /** Where the document is: in its chat, or still attached to the message. While it is being sent, both can be true. */
   const bases = doc ? [documentUrl(chatId, doc.id), documentUrl(null, doc.id)] : []
   const madeUrl = view.type !== 'made' ? '' : format === 'html' ? chatHtmlUrl(view.chatId, lang) : officeUrl(view.chatId, view.messageId, format, lang)
-  const file = useRef<() => Promise<ArrayBuffer | Sheets>>(async () => new ArrayBuffer(0))
+  const file = useRef<() => Promise<ArrayBuffer | Sheets | Slides>>(async () => new ArrayBuffer(0))
   file.current = () => {
-    if (view.type === 'made') return format === 'xlsx' ? api.sheets(officeUrl(view.chatId, view.messageId, format, lang, '/tabellen')) : api.fileBytes(madeUrl)
-    return firstFound<ArrayBuffer | Sheets>(bases, (base) => (kind === 'xlsx' ? api.sheets(`${base}/tabellen`) : api.fileBytes(`${base}/original`)))
+    if (view.type === 'made') return format === 'xlsx' ? api.sheets(officeUrl(view.chatId, view.messageId, format, lang, '/tabellen'))
+      : format === 'pptx' ? shareApi.slides(officeUrl(view.chatId, view.messageId, format, lang, '/slides')) : api.fileBytes(madeUrl)
+    return firstFound<ArrayBuffer | Sheets | Slides>(bases, (base) => (kind === 'xlsx' ? api.sheets(`${base}/tabellen`)
+      : kind === 'pptx' ? shareApi.slides(`${base}/slides`) : api.fileBytes(`${base}/original`)))
   }
-  const [data, setData] = useState<{ kind: string; value: ArrayBuffer | Sheets } | null>(null)
+  const [data, setData] = useState<{ kind: string; value: ArrayBuffer | Sheets | Slides } | null>(null)
   const fail = useCallback((why: string, status?: number) => {
     setFailed({ why, status })
     setScale(null)
@@ -271,6 +275,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
     setFailed(null)
     setData(null)
     setScale(null)
+    setPages(0)
     setLost(false)
     file.current()
       .then((value) => live && setData({ kind, value }))
@@ -291,7 +296,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
   const final = !!doc && [404, 409, 413].includes(failed?.status ?? 0)
   const showPage = tab === 'page' && !failed
   const zoomable = showPage && scale !== null
-  const madeFormats: MadeFormat[] = view.type === 'made' && !view.messageId ? ['docx', 'xlsx', 'html'] : ['docx', 'xlsx']
+  const madeFormats: MadeFormat[] = view.type === 'made' && !view.messageId ? ['docx', 'xlsx', 'pptx', 'html'] : ['docx', 'xlsx', 'pptx']
   const value = data?.kind === kind ? data.value : null
 
   return (
@@ -315,13 +320,13 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
         <div className="dp-bar">
           {doc ? (
             <Segmented name="document-view" size="sm" label={t('chat.docs.viewLabel')} value={tab}
-              onChange={(next) => { setTab(next); if (kind === 'pdf') jumpTo(page) }}
+              onChange={(next) => { setTab(next); if (kind === 'pdf' || kind === 'pptx') jumpTo(page) }}
               options={[{ value: 'page', label: t('chat.docs.document') }, { value: 'text', label: t('chat.docs.modelText') }]} />
           ) : (
             <Segmented name="document-format" size="sm" label={t('chat.docs.format')} value={format} onChange={setFormat}
               options={madeFormats.map((f) => ({ value: f, label: KINDS[f] }))} />
           )}
-          {showPage && pages > 0 && <PageNav page={page} pages={pages} onGo={jumpTo} />}
+          {showPage && pages > 0 && <PageNav page={page} pages={pages} onGo={jumpTo} slides={kind === 'pptx'} />}
           {zoomable && (
             <div className="dp-zoom" role="group" aria-label={t('chat.docs.zoom')}>
               <StepButton label={t('chat.docs.zoomOut')} end={nextZoom(scale, -1) === scale} onStep={() => setZoom(nextZoom(scale, -1))}>
@@ -365,6 +370,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
         {!showPage ? doc && <ModelText bases={bases} doc={doc} jump={jump} />
           : !value ? <Loading />
           : 'sheets' in value ? <SheetView data={value} />
+          : 'slides' in value ? <SlideView data={value} jump={jump} onPage={setPage} onPages={setPages} />
           : kind === 'pdf' ? (
             <Suspense fallback={<Loading />}>
               {pages === 0 && <Loading />}
@@ -401,7 +407,7 @@ function StepButton({ label, end, onStep, children }: { label: string; end: bool
   return <IconButton size="sm" label={label} aria-disabled={end || undefined} onClick={end ? undefined : onStep}>{children}</IconButton>
 }
 
-function PageNav({ page, pages, onGo }: { page: number; pages: number; onGo: (page: number) => void }) {
+function PageNav({ page, pages, onGo, slides }: { page: number; pages: number; onGo: (page: number) => void; slides?: boolean }) {
   const t = useT()
   const [typed, setTyped] = useState<string | null>(null)
   const commit = () => {
@@ -410,11 +416,11 @@ function PageNav({ page, pages, onGo }: { page: number; pages: number; onGo: (pa
     setTyped(null)
   }
   return (
-    <div className="dp-nav" role="group" aria-label={t('chat.docs.pageNav')}>
-      <StepButton label={t('chat.docs.previousPage')} end={page <= 1} onStep={() => onGo(page - 1)}>
+    <div className="dp-nav" role="group" aria-label={t(slides ? 'share.slides.nav' : 'chat.docs.pageNav')}>
+      <StepButton label={t(slides ? 'share.slides.previous' : 'chat.docs.previousPage')} end={page <= 1} onStep={() => onGo(page - 1)}>
         <ChevronLeft width={16} height={16} strokeWidth={1.75} aria-hidden />
       </StepButton>
-      <input className="dp-nav__page" inputMode="numeric" aria-label={t('chat.docs.pageOf', { count: pages })} value={typed ?? page}
+      <input className="dp-nav__page" inputMode="numeric" aria-label={t(slides ? 'share.slides.of' : 'chat.docs.pageOf', { count: pages })} value={typed ?? page}
         style={{ width: `${String(pages).length + 2}ch` }}
         onFocus={(e) => e.target.select()} onChange={(e) => setTyped(e.target.value)} onBlur={commit}
         onKeyDown={(e) => {
@@ -425,7 +431,7 @@ function PageNav({ page, pages, onGo }: { page: number; pages: number; onGo: (pa
           }
         }} />
       <span className="dp-nav__of">/ {pages}</span>
-      <StepButton label={t('chat.docs.nextPage')} end={page >= pages} onStep={() => onGo(page + 1)}>
+      <StepButton label={t(slides ? 'share.slides.next' : 'chat.docs.nextPage')} end={page >= pages} onStep={() => onGo(page + 1)}>
         <ChevronRight width={16} height={16} strokeWidth={1.75} aria-hidden />
       </StepButton>
     </div>
@@ -463,7 +469,7 @@ function TextFile({ bytes, markdown }: { bytes: ArrayBuffer; markdown: boolean }
   )
 }
 
-/** The text the chat model got from a document, page by page (PDF) or in one piece. */
+/** The text the chat model got from a document, page by page (PDF, presentation) or in one piece. */
 function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; jump: Jump }) {
   const t = useT()
   const box = useRef<HTMLDivElement>(null)
@@ -481,7 +487,9 @@ function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; j
     return () => { live = false }
   }, [doc.id, reload])
 
-  const pdf = doc.kind === 'pdf'
+  const slides = doc.kind === 'pptx'
+  const paged = slides || doc.kind === 'pdf'
+  const pageName = (n: number) => (slides ? t('share.slides.slide', { n: String(n) }) : t('chat.docs.page', { n: String(n) }))
   const { page, marked } = jump
   useEffect(() => {
     const el = box.current
@@ -490,7 +498,7 @@ function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; j
     el.scrollTop = target ? target.offsetTop - el.offsetTop - 8 : 0
   }, [full, jump, page])
 
-  const missing = pdf && marked && page && full && !full.pages.some((p) => p.n === page)
+  const missing = paged && marked && page && full && !full.pages.some((p) => p.n === page)
   const cut = docCut(doc)
   const part = docCutPages(doc)
   return (
@@ -500,8 +508,8 @@ function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; j
           <CircleAlert width={14} height={14} strokeWidth={1.75} aria-hidden />
           <span>
             {missing
-              ? part ? t('chat.docs.missingPagePages', { page: String(page), ...part }) : t('chat.docs.missingPageStart', { page: String(page) })
-              : part ? t('chat.docs.cutPages', part) : t('chat.docs.cutStart')}
+              ? part ? t(slides ? 'share.slides.missing' : 'chat.docs.missingPagePages', { page: String(page), ...part }) : t('chat.docs.missingPageStart', { page: String(page) })
+              : part ? t(slides ? 'share.slides.cutWhy' : 'chat.docs.cutPages', part) : t('chat.docs.cutStart')}
           </span>
         </p>
       )}
@@ -509,10 +517,10 @@ function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; j
         {!full && !error && <Loading />}
         {error && <ErrorNote onRetry={() => setReload((n) => n + 1)}>{t('chat.docs.loadFailed', { error })}</ErrorNote>}
         {full?.pages.map((p) => (
-          <section key={p.n} className={cx('dp-page', pdf && marked && page === p.n && 'is-target')} data-page={p.n}
-            aria-label={pdf ? t('chat.docs.page', { n: String(p.n) }) : undefined}>
-            {pdf && <h3 className="dp-page__label">{t('chat.docs.page', { n: String(p.n) })}</h3>}
-            <p className="dp-page__text">{p.text || <span className="dp-page__empty">{t('chat.docs.emptyPage')}</span>}</p>
+          <section key={p.n} className={cx('dp-page', paged && marked && page === p.n && 'is-target')} data-page={p.n}
+            aria-label={paged ? pageName(p.n) : undefined}>
+            {paged && <h3 className="dp-page__label">{pageName(p.n)}</h3>}
+            <p className="dp-page__text">{p.text || <span className="dp-page__empty">{t(slides ? 'share.slides.empty' : 'chat.docs.emptyPage')}</span>}</p>
           </section>
         ))}
       </div>

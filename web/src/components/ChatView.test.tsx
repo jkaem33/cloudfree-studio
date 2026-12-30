@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Chat, Status } from '../api/types'
+import { chatDraft } from '../lib/drafts'
 import { anyUnsaved } from '../lib/unsaved'
 import { useChats } from '../state/chats'
 import { CHAT_EVENT, RECOGNITION_EVENT } from '../state/studio'
@@ -68,9 +69,9 @@ async function open() {
   await settle()
 }
 const field = () => host.querySelector<HTMLTextAreaElement>('#composer-input')!
-function type(el: HTMLTextAreaElement, value: string) {
+function type(el: HTMLTextAreaElement | HTMLInputElement, value: string) {
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, value)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value)
     el.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
@@ -81,6 +82,17 @@ async function click(name: string) {
   if (!b) throw new Error(`no button ${name}: ${[...document.querySelectorAll('button')].map((x) => x.getAttribute('aria-label') ?? x.textContent)}`)
   act(() => b.click())
   await settle()
+}
+const line = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role^=menuitem]')].find((b) => b.querySelector('.menu__label')?.textContent === label)
+/** Opens a menu and goes through its lines by their labels. */
+async function choose(menu: string, ...labels: string[]) {
+  await click(menu)
+  for (const label of labels) {
+    const b = line(label)
+    if (!b) throw new Error(`no line ${label}: ${[...document.querySelectorAll('.menu__label')].map((x) => x.textContent)}`)
+    act(() => b.click())
+    await settle()
+  }
 }
 async function send(text: string) {
   type(field(), text)
@@ -183,6 +195,16 @@ describe('edit and regenerate', () => {
     expect(host.querySelector('p.sr-only[role=status]')?.textContent).not.toContain('Answer ready')
   })
 
+  it('answers again also when the id of a question does not fit into a selector', async () => {
+    vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/\W/g, '\\$&') })
+    chat = CHAT([Q('q1"]', 'First'), A('a1', 'One')])
+    on('POST', /regenerate$/, () => sse(['done', { message: A('a9', 'Another one') }]))
+    await open()
+    await click('Regenerate')
+    expect(sent(/regenerate$/)).toHaveLength(1)
+    expect(host.querySelector('.msg--user')?.textContent).toContain('First')
+  })
+
   it('previous answers are formatted and can be used again', async () => {
     chat = CHAT([Q('q1', 'First', { answer_versions: ['**Old** answer'] }), A('a1', 'New answer')])
     on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: ['New answer'] }), A('a9', '**Old** answer')])))
@@ -194,6 +216,18 @@ describe('edit and regenerate', () => {
     expect(document.body.textContent).toContain('The other one is now under')
   })
 
+  it.each([['First', 1], ['Another question', 0]])('sent again as “%s”: earlier answers only stay with their question', async (question, kept) => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One')])
+    on('POST', /edit$/, () => new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })) // still writing
+    await open()
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, question)
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+    expect(sent(/edit$/)).toHaveLength(1)
+    expect(host.querySelectorAll('.answer-history')).toHaveLength(kept)
+  })
+
   it('claims no other answer under “Previous answers” when there was none', async () => {
     chat = CHAT([Q('q1', 'First', { answer_versions: ['Old'] }), A('a1', '', { stopped: true })])
     on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: [] }), A('a9', 'Old')])))
@@ -201,6 +235,26 @@ describe('edit and regenerate', () => {
     await click('Use this answer')
     expect(document.body.textContent).toContain('This answer is back in the chat.')
     expect(document.body.textContent).not.toContain('The other one is now under')
+  })
+})
+
+describe('an answer without a text', () => {
+  const thought = { thinking: 'Hm, `', stats: { finish_reason: 'stop', tokens: 8 } }
+
+  it('says so and offers a new one', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', '', thought)])
+    on('POST', /regenerate$/, () => sse(['token', { text: 'Now' }], ['done', { message: A('a9', 'Now') }]))
+    await open()
+    expect(host.querySelector('.msg-cut')?.textContent).toContain('No answer received')
+    await click('Regenerate')
+    expect(sent(/regenerate$/)).toHaveLength(1)
+    expect(host.querySelector('.msg-cut')).toBeNull()
+  })
+
+  it('says nothing where there is something else to see', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', '', { ...thought, stopped: true }), Q('q2', 'Second'), A('a2', 'Two', thought)])
+    await open()
+    expect(host.querySelector('.msg-cut')).toBeNull()
   })
 })
 
@@ -558,6 +612,17 @@ describe('attachments and errors of a message', () => {
     expect(Object.keys(localStorage).filter((k) => k.includes('files.'))).toEqual([])
   })
 
+  it('that nobody can draw are left out', async () => {
+    const bad = { toString: 1 }
+    const put = (kind: string, list: unknown[]) => localStorage.setItem(`studio.text.files.${kind}.${chatDraft('c1')}`, JSON.stringify(list))
+    put('documents', [{ id: 'd1', name: bad, kind: 'txt' }, null, { id: 'd2', name: 'b.txt' }, { id: 'd3', name: 'c.txt', kind: 'txt', tokens: bad }, { id: 'd4', name: 'good.txt', kind: 'txt', page_count: null, tokens: 5 }])
+    put('images', [{ id: 'cb-1', name: [1] }, { id: 'cb-2', name: 'good.jpg', width: 4, height: 3 }])
+    put('chats', [{ id: 'k1', title: bad }, { id: 'k2', title: 'Also bad', updated_at: bad }, { id: 'k3', title: 'Good chat', updated_at: '2026-12-20T08:00:00Z' }])
+    await open()
+    expect(attached().sort()).toEqual(['Good chat', 'good.txt'])
+    expect(host.querySelectorAll('.composer img')).toHaveLength(1)
+  })
+
   it('so is the reason why no answer came', async () => {
     chat = CHAT([Q('q1', 'First', { answer_error: 'Not enough memory.' })])
     await open()
@@ -635,7 +700,7 @@ describe('attachments and errors of a message', () => {
     kind = '' // the browser knows no type for most of them
     await attach('a.sql', 'a.zip')
     expect(attached()).toEqual(['list.CSV', 'main.rs', 'a.sql', 'a.zip'])
-    expect(why()).toBe('Only PDF, Word (.docx), Excel (.xlsx), text, tables (CSV) and code.')
+    expect(why()).toBe('Only PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code.')
   })
 
   const SCAN = 'This PDF contains no readable text; it is probably a scan.'
@@ -792,22 +857,23 @@ describe('small things', () => {
   it('a double click branches once', async () => {
     on('POST', /branch/, () => new Promise((done) => setTimeout(() => done(json({ id: 'c2' }, 201)), 20)))
     await open()
-    const b = button('Branch from here')!
+    await click('More for this answer')
+    await click('Go on in a new chat')
+    const b = line('With everything up to here')!
     act(() => b.click())
     act(() => b.click())
     await settle()
     expect(sent(/branch/)).toHaveLength(1)
   })
 
-  it('two windows keep each other\'s prompts, and removing can be undone', async () => {
+  it('two windows keep each other\'s saved texts, and removing can be undone', async () => {
     localStorage.setItem('studio.prompts', JSON.stringify(['One', 'Two']))
     await open()
-    await click('Add')
-    await click('Prompt library')
+    await choose('Add', 'Templates and skills', 'Saved texts')
     const library = host.querySelector<HTMLElement>('#chat-prompts')!
-    expect(library.getAttribute('aria-label')).toBe('Prompt library')
+    expect(library.getAttribute('aria-label')).toBe('Saved texts')
     localStorage.setItem('studio.prompts', JSON.stringify(['Three', 'One', 'Two'])) // another window
-    await click('Remove prompt: One')
+    await click('Remove text: One')
     expect(JSON.parse(localStorage.getItem('studio.prompts')!)).toEqual(['Three', 'Two'])
     expect(library.contains(document.activeElement)).toBe(true)
     await click('Undo')
@@ -985,11 +1051,9 @@ describe('how long the model thinks', () => {
     on('PATCH', /c1$/, () => json(chat))
     await open()
     await pick('Short')
-    await click('Persona: Default')
-    await click('Codeturns thinking on')
+    await choose('Choose how answers are written: Answer style', 'Persona', 'Code')
     expect(text()[0]).toBe('Think: full')
-    await click('Persona: Code')
-    await click('Defaultrestores thinking and style')
+    await choose('Answer style: Code', 'Persona', 'Default')
     expect(text()[0]).toBe('Think: short')
   })
 
@@ -1055,7 +1119,7 @@ describe('an answer as a document', () => {
     HTMLDialogElement.prototype.close = function () { this.open = false }
     chat = CHAT([Q('q1', 'First'), A('a1', 'The quick fox. The slow snail.')])
     await open()
-    await click('Edit as a document')
+    await choose('More for this answer', 'Edit as a document')
   })
 
   it('has only the marked passage changed, and only after it was taken over', async () => {
@@ -1066,7 +1130,8 @@ describe('an answer as a document', () => {
     await chip('Shorter')
     const [step] = sent(/workspace\/step$/)
     expect(step.body!.text).toBe('The quick fox. The <passage>slow snail</passage>.')
-    expect(step.body!.instruction).toContain('Shorter')
+    expect(step.body!.instruction).toContain('Make it clearly shorter')
+    expect(step.body!.profile).toBe('praezise') // no penalty for words that come again: it makes the model invent some
     expect(host.querySelector('.answer-editor .diff')!.textContent).toContain('lazy')
     await chip('Discard')
     expect(area().value).toBe('The quick fox. The slow snail.')
@@ -1076,6 +1141,22 @@ describe('an answer as a document', () => {
     expect(area().value).toBe('The quick fox. The lazy snail.')
     await chip('Undo the change')
     expect(area().value).toBe('The quick fox. The slow snail.')
+  })
+
+  it('names the numbers of a suggestion that are neither in the text nor in the wish', async () => {
+    const note = () => host.querySelector('.answer-editor__check')
+    on('POST', /workspace\/step$/, () => json({ text: 'The quick fox came on May 3, 2026 at 5 pm.', truncated: false }))
+    await chip('More formal')
+    expect(note()!.textContent).toBe('Check the numbers. Not in your text: 3 · 2026 · 5')
+    const take = [...host.querySelectorAll('.answer-editor button')].find((b) => b.textContent === 'Use this change')!
+    expect(take.getAttribute('aria-describedby')).toBe(note()!.id)
+    await chip('Discard')
+    expect(note()).toBeNull()
+    type(host.querySelector<HTMLInputElement>('.answer-editor__row input')!, 'Say that it came on May 3, 2026 at five')
+    await chip('Change')
+    expect(host.querySelector('.answer-editor .diff')).not.toBeNull()
+    expect(note()).toBeNull()
+    expect(sent(/workspace\/step$/)[1].body!.instruction).toContain('Say that it came on May 3, 2026 at five')
   })
 
   it('changes nothing when the passage broke off, was empty or failed', async () => {
@@ -1126,7 +1207,7 @@ describe('a temporary chat', () => {
     await open()
     act(() => api().newChat())
     await settle()
-    await click('Temporary chat')
+    await click('Temporary')
     type(field(), 'Secret')
     expect(JSON.stringify({ ...localStorage })).not.toContain('Secret')
     await click('Send')

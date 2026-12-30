@@ -55,7 +55,6 @@ export const common: Shape<typeof en> = {
     minutes: '{n} min',
     hoursMinutes: '{h} h {m} min',
     minutesSeconds: '{m} min {s} s',
-    gigabytes: '{n} GB',
     percent: '{n} %',
     steps: { one: '{count} Schritt', other: '{count} Schritte' },
   },
@@ -84,7 +83,7 @@ export const common: Shape<typeof en> = {
   language: {
     title: 'Language / Sprache',
     label: 'Sprache der Oberfläche',
-    hint: 'Menüs, Knöpfe und Meldungen. Deine Chats und Prompts bleiben, wie du sie geschrieben hast.',
+    hint: 'Menüs, Knöpfe und Meldungen. Deine Chats und Texte bleiben, wie du sie geschrieben hast.',
     en: 'English',
     de: 'Deutsch',
     changed: 'Sprache auf Deutsch gestellt',

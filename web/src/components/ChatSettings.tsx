@@ -7,9 +7,12 @@ import { errorText } from '../state/studio'
 import { t as translate, useLang, useT, type MessageKey } from '../i18n'
 import { DeleteConfirm, useFocusAfterRender } from './settingsParts'
 import { SkillsPanel } from './Skills'
+import { MannersPanel } from './Manners'
+import { NoteSelect, NoteTag, projektIdOf, useNotePlaces } from './Notes'
+import { sourcesApi } from '../api/sources'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToastHost } from './ui'
 
-export type SettingsTab = 'personas' | 'notizen' | 'skills' | 'grundanweisung'
+export type SettingsTab = 'personas' | 'notizen' | 'skills' | 'manners' | 'grundanweisung'
 
 const PROFILE_KEYS: Record<SamplerProfile, MessageKey> = {
   praezise: 'chat.profile.praezise',
@@ -53,7 +56,7 @@ export function ChatSettings({
   const discardId = useId()
   const [dirty, setDirty] = useState<Record<SettingsTab, boolean>>(CLEAN)
   const [askDiscard, setAskDiscard] = useState(false)
-  const anyDirty = dirty.personas || dirty.notizen || dirty.skills || dirty.grundanweisung
+  const anyDirty = dirty.personas || dirty.notizen || dirty.skills || dirty.manners || dirty.grundanweisung
   useUnsaved(open && anyDirty)
 
   useEffect(() => {
@@ -74,6 +77,7 @@ export function ChatSettings({
   const onPersonasDirty = useCallback((v: boolean) => markDirty('personas', v), [markDirty])
   const onNotesDirty = useCallback((v: boolean) => markDirty('notizen', v), [markDirty])
   const onSkillsDirty = useCallback((v: boolean) => markDirty('skills', v), [markDirty])
+  const onMannersDirty = useCallback((v: boolean) => markDirty('manners', v), [markDirty])
   const onSystemDirty = useCallback((v: boolean) => markDirty('grundanweisung', v), [markDirty])
 
   // closing (X, a click outside, Esc): never silently drop unsaved changes
@@ -134,6 +138,7 @@ export function ChatSettings({
               { value: 'personas', label: t('chat.settings.tabPersonas') },
               { value: 'notizen', label: t('chat.settings.tabNotes') },
               { value: 'skills', label: t('chatTools.skills.tab') },
+              { value: 'manners', label: t('chatView.manners.tab') },
               { value: 'grundanweisung', label: t('chat.settings.tabBase') },
             ]}
             value={tab}
@@ -156,6 +161,9 @@ export function ChatSettings({
               <div hidden={tab !== 'skills'}>
                 <SkillsPanel onChanged={onSkillsChanged} onDirty={onSkillsDirty} />
               </div>
+              <div hidden={tab !== 'manners'}>
+                <MannersPanel onDirty={onMannersDirty} />
+              </div>
               <div hidden={tab !== 'grundanweisung'}>
                 <SystemPanel onDirty={onSystemDirty} />
               </div>
@@ -167,7 +175,7 @@ export function ChatSettings({
   )
 }
 
-const CLEAN: Record<SettingsTab, boolean> = { personas: false, notizen: false, skills: false, grundanweisung: false }
+const CLEAN: Record<SettingsTab, boolean> = { personas: false, notizen: false, skills: false, manners: false, grundanweisung: false }
 
 /* ---------- Personas ---------- */
 
@@ -466,13 +474,17 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const [list, setList] = useState<Note[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
-  const [editing, setEditing] = useState<{ id: string; text: string; origin: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: string; text: string; origin: string; place: string; from: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const { root, focusNext } = useFocusAfterRender()
+  const { projekte, filter, setFilter, nameOf, placeOf, shown } = useNotePlaces(list)
+  /** Where a new note counts; null: as the filter says. */
+  const [chosenPlace, setChosenPlace] = useState<string | null>(null)
+  const place = chosenPlace ?? (filter || 'general')
 
-  const dirty = !!text.trim() || (!!editing && editing.text !== editing.origin)
+  const dirty = !!text.trim() || (!!editing && (editing.text !== editing.origin || editing.place !== editing.from))
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
   const load = async () => {
@@ -508,8 +520,8 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   }
 
   const remove = async (id: string) => {
-    const idx = list?.findIndex((n) => n.id === id) ?? -1
-    const next = list ? (list[idx + 1] ?? list[idx - 1]) : undefined
+    const idx = shown?.findIndex((n) => n.id === id) ?? -1
+    const next = shown ? (shown[idx + 1] ?? shown[idx - 1]) : undefined
     if (await run(() => api.deleteNote(id))) {
       setConfirmDelete(null)
       focusNext(next ? `[data-nid="${next.id}"] [data-act="edit"]` : '[data-act="add-note"]')
@@ -526,16 +538,22 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
         </p>
       )}
       {list && list.length === 0 && <p className="cs-empty">{t('chat.notes.empty')}</p>}
-      {list && list.length > 0 && (
+      {!!list?.length && projekte.length > 0 && (
+        <p className="note-filter">
+          <NoteSelect value={filter} onChange={setFilter} projekte={projekte} label={t('sources.notes.filter')} all />
+        </p>
+      )}
+      {!!list?.length && shown?.length === 0 && <p className="cs-empty">{t('sources.notes.none')}</p>}
+      {shown && shown.length > 0 && (
         <ul className="cs-list">
-          {list.map((n) => (
+          {shown.map((n) => (
             <li key={n.id} className="cs-row cs-row--note" data-nid={n.id}>
               {editing?.id === n.id ? (
                 <form
                   className="cs-note-edit"
                   onSubmit={async (e) => {
                     e.preventDefault()
-                    if (await run(() => api.updateNote(n.id, editing.text))) stopEditing(n.id)
+                    if (await run(() => sourcesApi.updateNote(n.id, editing.text, projektIdOf(editing.place)))) stopEditing(n.id)
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
@@ -554,6 +572,9 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                     autoFocus
                     onChange={(e) => setEditing({ ...editing, text: e.target.value })}
                   />
+                  {projekte.length > 0 && (
+                    <NoteSelect value={editing.place} onChange={(place) => setEditing({ ...editing, place })} projekte={projekte} label={t('sources.notes.place')} />
+                  )}
                   <button type="button" className="btn btn--ghost btn--sm" onClick={() => stopEditing(n.id)}>
                     {t('common.action.cancel')}
                   </button>
@@ -563,7 +584,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                 </form>
               ) : (
                 <>
-                  <p className="cs-row__note">{n.text}</p>
+                  <p className="cs-row__note">{n.text}{nameOf(n) && <NoteTag name={nameOf(n)!} />}</p>
                   {confirmDelete === n.id ? (
                     <DeleteConfirm
                       label={t('chat.notes.deleteAsk')}
@@ -580,7 +601,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                         label={t('chat.notes.edit')}
                         size="sm"
                         data-act="edit"
-                        onClick={() => setEditing({ id: n.id, text: n.text, origin: n.text })}
+                        onClick={() => setEditing({ id: n.id, text: n.text, origin: n.text, place: placeOf(n), from: placeOf(n) })}
                       >
                         <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
                       </IconButton>
@@ -601,7 +622,10 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
           className="cs-note-add"
           onSubmit={async (e) => {
             e.preventDefault()
-            if (await run(() => api.addNote(text))) setText('')
+            if (!(await run(() => sourcesApi.addNote(text, projektIdOf(place))))) return
+            setText('')
+            setChosenPlace(null)
+            if (filter && filter !== place) setFilter('') // the new note must not be hidden
           }}
         >
           <input
@@ -613,6 +637,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
             maxLength={500}
             onChange={(e) => setText(e.target.value)}
           />
+          {projekte.length > 0 && <NoteSelect value={place} onChange={setChosenPlace} projekte={projekte} label={t('sources.notes.place')} />}
           <button type="submit" className="btn btn--secondary btn--sm" disabled={busy || !text.trim()}>
             <Plus width={15} height={15} aria-hidden />
             {t('common.action.add')}

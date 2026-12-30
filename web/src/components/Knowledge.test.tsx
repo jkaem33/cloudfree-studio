@@ -58,6 +58,12 @@ it('names skipped files, other formats and missing access per folder', async () 
   expect(host.textContent).toContain('No access to this folder')
 })
 
+it('says what to do about a folder that a link replaced', async () => {
+  await show(section, 'standard', { gesperrt: true, ersetzt: true })
+  expect(host.textContent).toContain('a link to another place stands where it was')
+  expect(host.textContent).not.toContain('No access to this folder')
+})
+
 it.each(['offline', 'enterprise'] as const)('keeps the local API section in %s with the reason', async (mode) => {
   await show(<LocalApiSection active blocked={mode} />, mode)
   expect(host.querySelector('h2, h3')?.textContent).toBe('Local API')

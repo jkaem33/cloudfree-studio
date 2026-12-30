@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Square, Volume2 } from 'lucide-react'
 import { getLang, useT } from '../i18n'
+import { speechText } from '../lib/talk'
 
 import type { UiMessage } from '../state/chats'
 
@@ -18,10 +19,9 @@ export function useLocalVoice() {
   return voice
 }
 
-export function AutoRead({ message, live }: { message?: UiMessage; live: boolean }) {
+/** Reads each new answer aloud once it is complete. Shows nothing: the switch stands in the menu for the answers. */
+export function AutoRead({ message, live, on: enabled }: { message?: UiMessage; live: boolean; on: boolean }) {
   const voice = useLocalVoice()
-  const t = useT()
-  const [enabled, setEnabled] = useState(false)
   const pending = useRef<string | null>(null)
   useEffect(() => {
     if (!enabled || !voice) return
@@ -38,17 +38,15 @@ export function AutoRead({ message, live }: { message?: UiMessage; live: boolean
     pending.current = null
     if (!message || key !== message.key || message.pending || message.stopped ||
         message.interrupted || message.error || !message.content || document.hidden) return
-    const utterance = new SpeechSynthesisUtterance(message.content)
+    const utterance = new SpeechSynthesisUtterance(speechText(message.content))
     utterance.voice = voice
     utterance.lang = voice.lang
     window.speechSynthesis.speak(utterance)
   }, [enabled, voice, live, message])
-  if (!voice) return null
-  return <button type="button" className={'chip chip--icon' + (enabled ? ' is-on' : '')}
-    aria-label={t('models.library.autoRead')} title={t('models.library.autoRead')}
-    aria-pressed={enabled} onClick={() => setEnabled(!enabled)}><Volume2 size={15} /></button>
+  return null
 }
 
+/** The button that reads a text of the model aloud. */
 export function Speech({ text }: { text: string }) {
   const t = useT()
   const [playing, setPlaying] = useState(false)
@@ -76,7 +74,7 @@ export function Speech({ text }: { text: string }) {
     mine.current = null
     setPlaying(!playing)
     if (playing) return
-    const utterance = new SpeechSynthesisUtterance(text)
+    const utterance = new SpeechSynthesisUtterance(speechText(text))
     utterance.voice = voice
     utterance.lang = voice.lang
     utterance.onend = utterance.onerror = () => {

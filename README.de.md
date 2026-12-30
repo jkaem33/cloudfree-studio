@@ -59,19 +59,25 @@ Was auf deinem Computer läuft, hängt von Arbeitsspeicher und Grafikkarte ab. D
 ## Bildschirmfotos
 
 <p align="center">
-  <img src="docs/assets/demo-de.webp" width="840" alt="Animation: Eine Frage im Chat bekommt vom lokalen Qwen-Modell eine Antwort in zwei Sätzen, danach macht der Bildmodus aus einer kurzen Beschreibung das Bild eines schwarzen Panthers in dunklem Wasser und öffnet es.">
+  <img src="docs/assets/demo-de.webp" width="840" alt="Animation: Auf der Startseite wird eine Frage in den Chat getippt und bekommt vom lokalen Qwen-Modell eine Antwort in zwei Sätzen, danach macht der Bildmodus aus einer kurzen Beschreibung das Bild eines schwarzen Panthers in dunklem Wasser und öffnet es.">
 </p>
 
-<p align="center"><sub>Die Oberfläche von Version 3.0. Antwort und Bild haben Qwen3.5 4B und Qwen Image 2.1 Turbo auf einem Mac erzeugt; hier werden sie abgespielt. Das Bild brauchte 69 Sekunden; die Aufnahme kürzt diese Zeit, den Prompt und die Größe.</sub></p>
+<p align="center"><sub>Die Oberfläche von Version 4.0. Antwort und Bild haben Qwen3.6 35B-A3B und Qwen Image 2.1 Turbo auf einem Mac mit 32 GB erzeugt; hier werden sie abgespielt. Die Wartezeiten sind herausgeschnitten; das Bild dauert etwa eine Minute.</sub></p>
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshot-chat-de.webp" alt="Chat-Ansicht: eine Frage zu lokaler KI und Privatsphäre, darunter die Antwort des lokalen Modells mit 43,4 Token pro Sekunde, im Kopf die Kontextanzeige („815 von 64k“) und der Modellstatus."></td>
-    <td width="50%"><img src="docs/assets/screenshot-image-de.webp" alt="Bildbetrachter: ein schwarzer Panther mit goldenen Augen in dunklem Wasser, daneben Prompt, Seed, Größe, Modell, Engine und die Schaltflächen Prompt übernehmen, Herunterladen und Ändern."></td>
+    <td width="50%"><img src="docs/assets/screenshot-chat-de.webp" alt="Chat-Ansicht: eine Frage zu lokaler KI und Privatsphäre, darunter die Antwort des lokalen Modells und drei Vorschläge für die nächste Frage, im Kopf der Name des Modells."></td>
+    <td width="50%"><img src="docs/assets/screenshot-image-de.webp" alt="Bildbetrachter: ein schwarzer Panther mit goldenen Augen in dunklem Wasser, daneben die Schaltfläche Bild ändern, eine Liste mit Ähnliche Bilder, Video daraus machen, Größer machen und Herunterladen, dann der Prompt und eine Beschreibung, die Studio geschrieben hat."></td>
   </tr>
   <tr>
-    <td>Chat mit einem lokalen Modell: Antworttempo, Kontext und Modellzustand auf einen Blick.</td>
-    <td>Bilder in Sekunden bis Minuten, danach ändern, retuschieren oder vergrößern.</td>
+    <td>Chat mit einem lokalen Modell, mit Vorschlägen für die nächste Frage.</td>
+    <td>Bilder in Sekunden bis Minuten, danach ändern, vergrößern oder in Bewegung bringen.</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/assets/screenshot-video-de.webp" alt="Video-Seite: drei fertige Videos, ein Segelboot am Morgen, ein Panther, der näher kommt, und Dampf über einer Tasse Kaffee, darunter das Feld für den nächsten Clip mit Format und Länge."></td>
+  </tr>
+  <tr>
+    <td colspan="2">Kurze Clips aus einem Satz oder einem Bild und Filme aus deinen eigenen Bildern. Die beiden Clips hat Wan 2.2 auf demselben Mac in 5 und 12 Minuten erzeugt.</td>
   </tr>
 </table>
 

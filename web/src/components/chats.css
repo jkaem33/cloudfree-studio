@@ -65,10 +65,6 @@
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
-.deleted-chats {
-  margin-top: var(--s-3);
-  color: var(--ink-3);
-}
 
 /* Skills */
 .skill-chosen,
@@ -93,15 +89,6 @@
 }
 .skill-when {
   min-height: 0;
-}
-.skill-examples {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-  margin-top: var(--s-4);
-  font-size: var(--fs-sm);
-  color: var(--ink-3);
 }
 
 /* An answer as a document */
@@ -138,6 +125,17 @@
   font-size: var(--fs-md);
   line-height: 1.6;
 }
+.answer-editor__check {
+  flex: none;
+  margin: 0 0 var(--s-3);
+  padding: 8px 12px;
+  border: 1px solid var(--wait-line);
+  border-radius: var(--r-md);
+  background: var(--wait-soft);
+  color: var(--wait-ink);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
 .answer-editor__error {
   padding: 0 var(--s-6) var(--s-3);
 }
@@ -173,4 +171,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
+}
+
+.conv-empty__normal {
+  margin-top: var(--s-3);
 }

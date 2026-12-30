@@ -11,7 +11,7 @@ const playwright = require('playwright')
 const axe = `${readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')};0`
 const [, , base, pictures, only = 'chromium,firefox,webkit'] = process.argv
 
-const PAGES = { welcome: 'chat', chat: 'chat', image: 'bild', settings: 'einstellungen', models: 'modelle' }
+const PAGES = { welcome: 'chat', chat: 'chat', image: 'bild', settings: 'einstellungen', models: 'modelle', video: 'video' }
 const LOOKS = {
   light: { viewport: { width: 1280, height: 820 }, colorScheme: 'light', lang: 'en' },
   dark: { viewport: { width: 1280, height: 820 }, colorScheme: 'dark', lang: 'de' },
@@ -35,8 +35,9 @@ async function open(browser, look, where) {
   page.on('pageerror', (e) => say(where, `error: ${String(e).slice(0, 300)}`))
   // no model is installed here: show the pages as with one
   await page.route('**/api/status', async (route) => {
-    const res = await route.fetch()
-    const j = await res.json()
+    const res = await route.fetch().catch(() => null)
+    const j = await res?.json().catch(() => null)
+    if (!j) return // the page is closed already
     Object.assign(j.models, { needs_setup: false, choose_chat: false })
     for (const f of ['chat', 'images']) j.features[f] = { ...j.features[f], available: true, reason: null }
     Object.assign(j.engine, { ready: true, detail: null, models_missing: [] })
@@ -97,6 +98,21 @@ async function rows(page, where) {
     if (found.height < 5000) say(where, `the gallery did not load more images (${found.height} px)`)
     if (found.drift > 2 || found.gaps.length) say(where, `gallery rows: ${JSON.stringify(found)}`)
     if (found.tiles > 200) say(where, `${found.tiles} tiles in the page at once`)
+}
+
+/** Nothing is cut off at the side of a small phone, however long the texts of the person are. */
+async function small(page, where) {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await page.waitForTimeout(300)
+  const found = await page.evaluate(() => {
+    const wide = [document.documentElement, ...document.querySelectorAll('body *')].filter((e) => {
+      if (e.scrollWidth <= e.clientWidth + 1) return false
+      // a row of tabs or a line of code may scroll sideways; a part that also holds the page may not
+      return e === document.documentElement || (e.clientHeight > innerHeight / 2 && /auto|scroll/.test(getComputedStyle(e).overflowX))
+    })
+    return wide.map((e) => `${e.className || e.tagName} ${e.scrollWidth} > ${e.clientWidth}`)
+  })
+  if (found.length) say(where, `wider than a window of 320 px: ${found.join(', ')}`)
 }
 
 const TESTS = {
@@ -161,6 +177,7 @@ for (const name of only.split(',')) {
         const found = await page.evaluate(async () =>
           (await window.axe.run()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 160)).join(' | ')}`))
         for (const v of found) say(where, `axe ${v}`)
+        if (look === 'phone') await small(page, where)
       } catch (e) {
         say(where, String(e).slice(0, 400))
       }

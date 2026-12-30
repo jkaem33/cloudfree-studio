@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { CircleAlert, FileText, X } from 'lucide-react'
 import { ApiError, api } from '../api/client'
 import { modelsApi } from '../api/models'
+import { sourcesApi, type SourceFile } from '../api/sources'
 import type { ChatDocument, ScanOffer } from '../api/types'
 import { RECOGNITION_EVENT, errorText } from '../state/studio'
 import { keptFiles, useKeepFiles } from '../lib/attachments'
@@ -12,15 +13,16 @@ import { IconButton, Spinner, cx } from './ui'
 
 /** Files read as plain text: the same as TEXT_EXTENSIONS and CHAT_TEXT_EXTENSIONS in documents.py (a test compares them). */
 const TEXT_FILES = 'txt text md markdown csv tsv json log xml yaml yml ini toml html htm css srt vtt py js ts tsx jsx java c h cpp cs go rs rb php swift kt sql sh ps1 bat r'
-const DOC_FILES = ['pdf', 'docx', 'xlsx', ...TEXT_FILES.split(' ')]
+const DOC_FILES = ['pdf', 'docx', 'xlsx', 'pptx', ...TEXT_FILES.split(' ')]
 /** What the file picker offers; the server checks the content again. */
 export const DOC_ACCEPT = [...DOC_FILES.map((ext) => `.${ext}`), 'application/pdf', 'text/plain', 'text/markdown'].join(',')
 export const DOC_MAX_BYTES = 25 * 1024 * 1024
 export const DOC_MAX_COUNT = 5
 const DOC_EXT = new RegExp(`\\.(${DOC_FILES.join('|')})$`, 'i')
 
-/** "12 pages", only for a PDF. */
+/** "12 pages" for a PDF, "12 slides" for a presentation. */
 export function docPages(d: ChatDocument): string | null {
+  if (d.kind === 'pptx' && d.pages_total) return translate('share.slides.count', { count: d.pages_total })
   return d.kind === 'pdf' && d.pages_total ? translate('chat.docs.pages', { count: d.pages_total }) : null
 }
 
@@ -29,9 +31,9 @@ export function docMeta(d: ChatDocument): string {
   return [docPages(d), translate('chat.docs.tokens', { n: tokensShort(d.tokens) })].filter(Boolean).join(' · ')
 }
 
-/** Which pages of a cut PDF the chat model got: 1..shown of total. null: not cut, or cut somewhere in the text. */
+/** Which pages of a cut PDF, or slides, the chat model got: 1..shown of total. null: not cut, or cut somewhere in the text. */
 export function docCutPages(d: ChatDocument): { shown: string; total: string } | null {
-  if (!d.truncated || d.kind !== 'pdf' || !d.page_count || !d.pages_total || (d.page_count === 1 && d.pages_total === 1)) return null
+  if (!d.truncated || (d.kind !== 'pdf' && d.kind !== 'pptx') || !d.page_count || !d.pages_total || (d.page_count === 1 && d.pages_total === 1)) return null
   return { shown: String(d.page_count), total: String(d.pages_total) }
 }
 
@@ -39,7 +41,7 @@ export function docCutPages(d: ChatDocument): { shown: string; total: string } |
 export function docCut(d: ChatDocument): string | null {
   if (!d.truncated) return null
   const part = docCutPages(d)
-  return part ? translate('chat.docs.onlyPages', part) : translate('chat.docs.onlyStart')
+  return part ? translate(d.kind === 'pptx' ? 'share.slides.only' : 'chat.docs.onlyPages', part) : translate('chat.docs.onlyStart')
 }
 
 /** Chip and card line: the cut (amber) with the tokens, else pages and tokens. */
@@ -59,8 +61,8 @@ export interface DocDraft {
   ctrl?: AbortController
   /** Sent with the message that is being answered: hidden, dropped once the send is through. */
   sending?: boolean
-  /** A PDF without text that can be read after a click, and its file, so that nobody has to choose it again. */
-  scan?: ScanOffer & { file: File }
+  /** A PDF without text that can be read after a click, and how, so that nobody has to choose it again. */
+  scan?: ScanOffer & { read: (id: string, signal: AbortSignal) => Promise<ChatDocument> }
   /** While that is done: whether the download waits for another one, how far it is (0 to 1), then the page, if the server says it. */
   step?: { queued?: boolean; loaded?: number; page?: number }
   /** The text was recognized here. */
@@ -96,10 +98,33 @@ export function useDocumentDrafts(chat: string) {
   draftsRef.current = drafts
 
   const patch = (key: string, fn: (d: DocDraft) => DocDraft) => setDrafts((all) => all.map((d) => (d.key === key ? fn(d) : d)))
+  const roomFor = (chat: string) => DOC_MAX_COUNT - draftsRef.current.filter((d) => d.chat === chat && (d.state !== 'error' || d.scan) && !d.sending).length
+  /** Shows what became of a file on its chip. `read`: how the text of a scan is recognized, should it be one. */
+  const settle = useCallback((key: string, ctrl: AbortController, loading: Promise<ChatDocument>, read: NonNullable<DocDraft['scan']>['read']) => {
+    loading
+      .then((doc) => patch(key, (d) => ({ ...d, state: 'ready', doc, ctrl: undefined })))
+      .catch((err) => {
+        if (ctrl.signal.aborted) return
+        const offer = err instanceof ApiError && err.code === 'scan' ? (err.data?.scan as ScanOffer | null) : null
+        patch(key, (d) => ({ ...d, state: 'error', error: errorText(err), ctrl: undefined, scan: offer ? { ...offer, read } : undefined }))
+      })
+  }, [])
+
+  /** A file of a shared folder (AtMenu.tsx): the server reads it there. */
+  const addFromFolder = useCallback((file: SourceFile) => {
+    const key = `d${++draftSeq}`
+    if (roomFor(chat) < 1) {
+      setDrafts((all) => [...all, { key, chat, name: file.name, state: 'error', error: translate('chat.docs.tooMany', { count: DOC_MAX_COUNT }) }])
+      return
+    }
+    const ctrl = new AbortController()
+    setDrafts((all) => [...all, { key, chat, name: file.name, state: 'uploading', ctrl }])
+    settle(key, ctrl, sourcesApi.readFile(file, ctrl.signal), (id, signal) => sourcesApi.readScan(file, id, signal))
+  }, [chat, settle])
 
   const add = useCallback((files: Iterable<File>) => {
     const list = [...files]
-    const room = DOC_MAX_COUNT - draftsRef.current.filter((d) => d.chat === chat && (d.state !== 'error' || d.scan) && !d.sending).length
+    const room = roomFor(chat)
     const next: DocDraft[] = []
     list.forEach((file, i) => {
       const key = `d${++draftSeq}`
@@ -117,24 +142,17 @@ export function useDocumentDrafts(chat: string) {
       }
       const ctrl = new AbortController()
       next.push({ key, chat, name: file.name, state: 'uploading', ctrl })
-      api
-        .uploadDocument(file, ctrl.signal)
-        .then((doc) => patch(key, (d) => ({ ...d, state: 'ready', doc, ctrl: undefined })))
-        .catch((err) => {
-          if (ctrl.signal.aborted) return
-          const offer = err instanceof ApiError && err.code === 'scan' ? (err.data?.scan as ScanOffer | null) : null
-          patch(key, (d) => ({ ...d, state: 'error', error: errorText(err), ctrl: undefined, scan: offer ? { ...offer, file } : undefined }))
-        })
+      settle(key, ctrl, api.uploadDocument(file, ctrl.signal), (id, signal) => api.readScan(file, id, signal))
     })
     setDrafts((all) => [...all, ...next])
-  }, [chat])
+  }, [chat, settle])
 
   /** Recognizes the text of a scan that is already here, or stops that again. */
   const readScan = useCallback(async (key: string) => {
     const draft = draftsRef.current.find((d) => d.key === key)
     if (!draft?.scan) return
     if (draft.ctrl) return draft.ctrl.abort()
-    const { file, model } = draft.scan
+    const { read, model } = draft.scan
     const ctrl = new AbortController()
     const id = crypto.randomUUID() // two files, also in two windows, can have the same name
     const tell = (step: DocDraft['step']) => patch(key, (d) => (d.ctrl === ctrl ? { ...d, step } : d))
@@ -149,7 +167,7 @@ export function useDocumentDrafts(chat: string) {
         patch(key, (d) => ({ ...d, step: {}, scan: d.scan && { ...d.scan, model: null } }))
       }
       window.addEventListener(RECOGNITION_EVENT, onPage)
-      const doc = await api.readScan(file, id, ctrl.signal)
+      const doc = await read(id, ctrl.signal)
       patch(key, (d) => ({ key, chat: d.chat, name: d.name, state: 'ready', doc, recognized: true }))
     } catch (err) {
       // stopped: as before. Refused (422): trying again would give the same answer
@@ -189,6 +207,7 @@ export function useDocumentDrafts(chat: string) {
   return {
     drafts: shown,
     add,
+    addFromFolder,
     readScan,
     remove,
     take,

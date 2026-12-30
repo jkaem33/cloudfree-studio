@@ -20,7 +20,8 @@ export interface ChartSpec {
 
 /** As many colors can be told apart next to each other. More series are shown as a table. */
 export const SERIES_MAX = 6
-const LABELS_MAX = 200
+/** More labels, or numbers in all, are no chart anybody reads (the exports have the same limits, charts.py). */
+const LABELS_MAX = 200, CELLS_MAX = 5_000
 
 const line = (value: unknown, max = 200) => (typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\s+/g, ' ').trim().slice(0, max) : '')
 
@@ -53,8 +54,9 @@ export function parseChart(code: string): ChartSpec | null {
   if (!data || typeof data !== 'object') return null
   const type = { bar: 'bar', column: 'bar', line: 'line', area: 'area', pie: 'pie', donut: 'pie', doughnut: 'pie' }[line(data.type).toLowerCase()] as ChartType | undefined
   if (!type || !Array.isArray(data.labels) || !Array.isArray(data.series)) return null
+  if (data.labels.length > LABELS_MAX || data.labels.length * data.series.length > CELLS_MAX) return null
   const labels = data.labels.map((v) => line(v, 80))
-  if (!labels.length || labels.length > LABELS_MAX) return null
+  if (!labels.length) return null
   const series = data.series.map((s: unknown) => {
     const { name, values } = (s ?? {}) as { name?: unknown; values?: unknown }
     return { name: line(name, 80), values: Array.isArray(values) ? labels.map((_, i) => chartNumber(values[i])) : [] }

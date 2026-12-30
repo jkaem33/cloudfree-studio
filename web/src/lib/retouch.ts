@@ -36,7 +36,7 @@ export async function subject(image:ImageBitmap,object:number,signal:AbortSignal
   return createImageBitmap(await res.blob())
 }
 /**
- * The mask a little larger and softer than the object, as the gallery does it: recognition stops
+ * The mask a little larger and softer than the object: recognition stops
  * right at the edge, and a thin line of the old object would stay around the new content.
  */
 export function widen(mask:ImageBitmap,width:number,height:number){

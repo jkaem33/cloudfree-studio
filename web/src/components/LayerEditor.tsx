@@ -22,6 +22,19 @@ import './creative.css'
 
 const clamp = (x: number) => Math.max(-SIDE, Math.min(SIDE, Math.round(x)))
 const megapixels = (pixels: number) => formatNumber(pixels / 1e6)
+/** The largest picture that is read at all: the photos of today's phones fit, and it takes 800 MB. */
+const PICTURE_PIXELS = 200_000_000
+
+/** How many pixels a picture says it has. The browser reads that without unpacking it: a few KB can hold gigabytes. */
+function statedPixels(file: Blob) {
+  const url = URL.createObjectURL(file)
+  const image = new Image()
+  return new Promise<number>((done) => {
+    image.onload = () => done(image.naturalWidth * image.naturalHeight)
+    image.onerror = () => done(0) // no picture: reading it says so
+    image.src = url
+  }).finally(() => URL.revokeObjectURL(url))
+}
 
 /** Bounds the undo history by unique bitmap bytes: a layer can have 72 MB. */
 function trimBitmaps(past: Project[]) {
@@ -43,12 +56,16 @@ function trimBitmaps(past: Project[]) {
 const drafts = new Map<string, { project: Project; saved: Project; first?: Project }>()
 
 /** `draft` names the picture whose layers are kept. Without it they end with the picture they lie on. */
-export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000, disabled, onDirty }: {
+export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000, disabled, onDirty, icon, place }: {
   url?: string; blob?: Blob; draft?: string; onApply?: (file: File) => void; applyLimit?: number
   /** While the picture below may be replaced: layers begun now would go with it. */
   disabled?: boolean
   /** Unsaved layers have come or gone: without `draft` they end with the picture they lie on. */
   onDirty?: (dirty: boolean) => void
+  /** In front of the name of its button. */
+  icon?: React.ReactNode
+  /** The editor has a place of its own: a picture can be chosen right there, before the window opens. */
+  place?: boolean
 }) {
   const t = useT()
   const { status } = useStudio()
@@ -241,6 +258,7 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
   /** Layers of 18 megapixels at most; a larger photo is reduced and the person is told. */
   async function decode(file: Blob, name: string) {
     let image: ImageBitmap
+    if (await statedPixels(file) > PICTURE_PIXELS) throw Error(t('creative.layers.tooLarge', { name, limit: megapixels(PICTURE_PIXELS) }))
     try { image = await createImageBitmap(file) }
     catch { throw Error(t('creative.readFailed')) }
     const { width, height } = fitLayer(image.width, image.height)
@@ -319,6 +337,15 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
     }
     await begin()
   }
+  function show() {
+    visible(true)
+    dialog.current?.showModal()
+    if (!layers.length) void start()
+  }
+  /** A picture chosen before the window was open: it joins the layers from before a quit once those are there. */
+  const [coming, bring] = useState<File>()
+  const arrive = useEffectEvent((file: File) => { bring(undefined); if (!error) void add(file) })
+  useEffect(() => { if (coming && !busy) arrive(coming) }, [coming, busy])
   /** The picture the editor was opened for: the beginning, not a step that Undo takes away. */
   async function begin() {
     if (first) { replace(() => first, true); setSaved(first); return }
@@ -405,11 +432,20 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
       y: clamp(selected.y + (event.key === 'ArrowDown' ? d : event.key === 'ArrowUp' ? -d : 0)) }, 'arrows')
   }
 
+  const slider = (key: 'x' | 'y' | 'scale' | 'opacity' | 'angle' | 'brightness' | 'contrast' | 'saturation') => {
+    if (!selected) return null
+    const offset = key === 'x' || key === 'y'
+    const max = offset ? 6144 : key === 'scale' ? 12 : key === 'opacity' ? 1 : key === 'angle' ? 180 : 200
+    return <label key={key}>{key === 'x' || key === 'y' ? key.toUpperCase() : key === 'angle' ? t('models.workspace.rotate') : t(`models.workspace.${key}`)} · {max <= 12 ? formatNumber(selected[key], { style: 'percent' }) : selected[key]}
+      <input type="range" min={offset || key === 'angle' ? -max : 0} max={max} step={max <= 12 ? 0.01 : 1}
+        value={selected[key]} onChange={e => adjust({[key]: +e.target.value}, key)} />
+    </label>
+  }
+
   return <>
-    <button type="button" className="btn btn--secondary btn--sm" disabled={disabled} onClick={() => {
-      visible(true); dialog.current?.showModal()
-      if (!layers.length) void start()
-    }}>{t('creative.layers.title')}{render ? ' · ' + t('creative.layers.working') : (dirty || waits) && ' · ' + t(waits || project === safe ? 'creative.layers.started' : 'creative.unsaved')}</button>
+    {place && <FileField label={t(layers.length || waits ? 'creative.layers.addOne' : 'creative.layers.pick')} files={[]} accept="image/png,image/jpeg,image/webp" disabled={disabled || layers.length >= LAYERS}
+      onFiles={([file]) => { show(); bring(file) }}/>}
+    <button type="button" className={place && (layers.length || waits) ? 'btn btn--primary' : 'btn btn--secondary btn--sm'} disabled={disabled} onClick={show}>{icon}{t(!place ? 'creative.layers.title' : layers.length || waits ? 'creative.layers.goOn' : 'creative.layers.empty')}{render ? ' · ' + t('creative.layers.working') : (dirty || waits) && ' · ' + t(waits || project === safe ? 'creative.layers.started' : 'creative.unsaved')}</button>
     {/* React hands 'close' and 'cancel' on to the viewer or the workspace around it, also those of a
         cancelled file panel: without stopPropagation they close as well and drop everything */}
     <dialog className="workspace layer-editor" aria-label={t('creative.layers.title')} ref={dialog} {...events}
@@ -497,18 +533,24 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
               </button>
             </div>
           </details>
-          <div className="layer-row">
-            <FileField className="btn btn--secondary" label={t('models.workspace.loadProject')} disabled={busy} accept=".cloudfree"
-              onFiles={([file]) => void open(file)}/>
-            <button className="btn btn--secondary" disabled={busy || !selected} onClick={() => {
-              try { downloadText('Studio.cloudfree', serialize(project), 'application/json'); setSaved(project) }
-              catch { setError(t('creative.layers.failed')) }
-            }}>{t('models.workspace.saveProject')}</button>
-            {onApply && <button className="btn btn--secondary" disabled={busy || !selected} onClick={() => void apply()}>{t('models.workspace.editAgain')}</button>}
+          <div className="layer-row layer-save">
+            <button className="btn btn--primary" disabled={busy || !selected} onClick={download}>{t('models.workspace.saveImage')}</button>
             <ToGallery disabled={busy || !selected} onSaved={() => setSaved(project)}
               picture={() => new Promise<Blob | null>(ok => canvas.current!.toBlob(ok))}/>
-            <button className="btn btn--primary" disabled={busy || !selected} onClick={download}>{t('models.workspace.saveImage')}</button>
+            {onApply && <button className="btn btn--secondary" disabled={busy || !selected} onClick={() => void apply()}>{t('models.workspace.editAgain')}</button>}
           </div>
+          <details>
+            <summary>{t('creative.layers.later')}</summary>
+            <p>{t('creative.layers.laterWhy')}</p>
+            <div className="layer-row">
+              <button className="btn btn--secondary btn--sm" disabled={busy || !selected} onClick={() => {
+                try { downloadText('Studio.cloudfree', serialize(project), 'application/json'); setSaved(project) }
+                catch { setError(t('creative.layers.failed')) }
+              }}>{t('models.workspace.saveProject')}</button>
+              <FileField className="btn btn--secondary btn--sm" label={t('models.workspace.loadProject')} disabled={busy} accept=".cloudfree"
+                onFiles={([file]) => void open(file)}/>
+            </div>
+          </details>
           {(url || blob) && dirty && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => {
             if (confirm(t('creative.layers.restartAsk'))) void begin()
           }}>{t('creative.layers.restart')}</button>}
@@ -526,38 +568,48 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
             </div>
             <p>{t('creative.layers.textFixed')}</p>
           </details>
-          <label>{t('models.workspace.spaceRGB')}
-            <select value={project.colorSpace??'srgb'} onChange={e=>change({colorSpace:e.target.value as PredefinedColorSpace})}>
-              <option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
-            </select>
-          </label>
           {selected && <>
-            <select value={index} aria-label={t('creative.layers.chosen')} onChange={e => { const to = Number(e.target.value); replace(now => ({...now, index: to})) }}>
-              {layers.map((layer, i) => <option key={i} value={i}>{i + 1} · {layer.name}</option>)}
-            </select>
+            <label>{t('creative.layers.chosen')}
+              <select value={index} onChange={e => { const to = Number(e.target.value); replace(now => ({...now, index: to})) }}>
+                {layers.map((layer, i) => <option key={i} value={i}>{i + 1} · {layer.name}</option>)}
+              </select>
+            </label>
             <div className="layer-row">
               <label><input type="checkbox" checked={selected.locked} onChange={() => adjust({locked: !selected.locked})}/> {t('models.workspace.lock')}</label>
               <label><input type="checkbox" checked={selected.visible} disabled={selected.locked} onChange={() => adjust({visible: !selected.visible})}/> {t('models.workspace.visible')}</label>
             </div>
             <fieldset disabled={selected.locked} className="layer-tools">
-              <input aria-label={t('models.workspace.rename')} maxLength={255} value={selected.name} onChange={e => adjust({name: e.target.value}, 'name')}/>
-              <div className="layer-row">
-                <button className="btn btn--secondary" disabled={index === 0} onClick={() => move(index-1)}>{t('models.workspace.lower')}</button>
-                <button className="btn btn--secondary" disabled={index === layers.length-1} onClick={() => move(index+1)}>{t('models.workspace.higher')}</button>
-                <button className="btn btn--secondary" disabled={layers.length >= LAYERS} onClick={() => append({...selected})}>{t('models.workspace.duplicate')}</button>
-                <button className="btn btn--secondary" onClick={() => adjust({flip: !selected.flip})}>{t('models.workspace.mirror')}</button>
-              </div>
-              <select aria-label={t('models.workspace.blend')} value={selected.blend} onChange={e => adjust({blend: e.target.value as Layer['blend']})}>
-                {(['normal','multiply','screen','overlay'] as const).map(mode => <option key={mode} value={mode}>{t(`models.workspace.${mode}`)}</option>)}
-              </select>
-              {(['x','y','scale','opacity','angle','brightness','contrast','saturation'] as const).map(key => {
-                const offset = key === 'x' || key === 'y'
-                const max = offset ? 6144 : key === 'scale' ? 12 : key === 'opacity' ? 1 : key === 'angle' ? 180 : 200
-                return <label key={key}>{key === 'x' || key === 'y' ? key.toUpperCase() : key === 'angle' ? t('models.workspace.rotate') : t(`models.workspace.${key}`)} · {selected[key]}
-                  <input type="range" min={offset || key === 'angle' ? -max : 0} max={max} step={max <= 12 ? 0.01 : 1}
-                    value={selected[key]} onChange={e => adjust({[key]: +e.target.value}, key)} />
+              {(['scale','opacity','angle'] as const).map(slider)}
+              <details>
+                <summary>{t('creative.layers.light')}</summary>
+                {(['brightness','contrast','saturation'] as const).map(slider)}
+                <label>{t('models.workspace.blend')} <select value={selected.blend} onChange={e => adjust({blend: e.target.value as Layer['blend']})}>
+                  {(['normal','multiply','screen','overlay'] as const).map(mode => <option key={mode} value={mode}>{t(`models.workspace.${mode}`)}</option>)}
+                </select></label>
+              </details>
+              <details>
+                <summary>{t('creative.layers.order')}</summary>
+                <label>{t('models.workspace.rename')} <input maxLength={255} value={selected.name} onChange={e => adjust({name: e.target.value}, 'name')}/></label>
+                <div className="layer-row">
+                  <button className="btn btn--secondary btn--sm" disabled={index === 0} onClick={() => move(index-1)}>{t('models.workspace.lower')}</button>
+                  <button className="btn btn--secondary btn--sm" disabled={index === layers.length-1} onClick={() => move(index+1)}>{t('models.workspace.higher')}</button>
+                  <button className="btn btn--secondary btn--sm" disabled={layers.length >= LAYERS} onClick={() => append({...selected})}>{t('models.workspace.duplicate')}</button>
+                  <button className="btn btn--secondary btn--sm" onClick={() => adjust({flip: !selected.flip})}>{t('models.workspace.mirror')}</button>
+                </div>
+                {(['x','y'] as const).map(slider)}
+              </details>
+              <details>
+                <summary>{t('creative.layers.subject')}</summary>
+                <label>{t('models.workspace.object')}
+                  <select value={object} onChange={e=>pick(+e.target.value)}>
+                    <option value={0}>{t('models.workspace.allObjects')}</option>
+                    {[1,2,3,4,5,6,7,8].map(n=><option key={n}>{n}</option>)}
+                  </select>
                 </label>
-              })}
+                {!isMacUI(status) && <p>{t('models.workspace.partsHint')}</p>}
+                <button className="btn btn--secondary btn--sm" onClick={()=>void retouch('keep')}>{t(object?'models.workspace.isolate':'models.workspace.cut')}</button>
+                <button className="btn btn--secondary btn--sm" onClick={()=>void retouch('erase')}>{t('models.workspace.removeSubject')}</button>
+              </details>
               <details onToggle={e=>showGrading(e.currentTarget.open)}>
                 <summary>{t('models.workspace.curves')}</summary>
                 <canvas width={256} height={96} ref={graph} aria-label={t('models.workspace.histogram')}/>
@@ -580,15 +632,6 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
                 </>}
                 <button className="btn btn--secondary" onClick={()=>adjust({grade:undefined})}>{t('models.workspace.normal')}</button>
               </details>
-              <label>{t('models.workspace.object')}
-                <select value={object} onChange={e=>pick(+e.target.value)}>
-                  <option value={0}>{t('models.workspace.allObjects')}</option>
-                  {[1,2,3,4,5,6,7,8].map(n=><option key={n}>{n}</option>)}
-                </select>
-              </label>
-              {!isMacUI(status) && <p>{t('models.workspace.partsHint')}</p>}
-              <button className="btn btn--secondary" onClick={()=>void retouch('keep')}>{t(object?'models.workspace.isolate':'models.workspace.cut')}</button>
-              <button className="btn btn--secondary" onClick={()=>void retouch('erase')}>{t('models.workspace.removeSubject')}</button>
               {(isMacUI(status) || engine) &&
                 <details>
                   <summary>{t('models.workspace.paintLayer')}</summary>
@@ -606,12 +649,20 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
                     {!restore && <button className="btn btn--secondary" disabled={layers.length>=LAYERS} onClick={()=>void retouch('fill')}>{t('models.workspace.removeFill')}</button>}
                   </>}
                 </details>}
-              <button className="btn btn--secondary" onClick={() => change({layers: layers.filter((_,i) => i !== index), index: Math.max(0,index-1)})}>{t('models.workspace.layerDelete')}</button>
+              <button className="btn btn--ghost btn--sm" onClick={() => change({layers: layers.filter((_,i) => i !== index), index: Math.max(0,index-1)})}>{t('models.workspace.layerDelete')}</button>
             </fieldset>
-            <label>{t('models.workspace.border')} · {border}px
-              <input type="range" min={0} max={512} value={border} onChange={e => change({border: +e.target.value}, 'border')} />
-            </label>
           </>}
+          <details>
+            <summary>{t('creative.layers.whole')}</summary>
+            <label>{t('models.workspace.spaceRGB')}
+              <select value={project.colorSpace??'srgb'} onChange={e=>change({colorSpace:e.target.value as PredefinedColorSpace})}>
+                <option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
+              </select>
+            </label>
+            {selected && <label>{t('models.workspace.border')} · {border}px
+                <input type="range" min={0} max={512} value={border} onChange={e => change({border: +e.target.value}, 'border')} />
+              </label>}
+          </details>
         </fieldset>
       </div>
     </dialog>

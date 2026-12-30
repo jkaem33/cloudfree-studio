@@ -6,6 +6,7 @@ import type { Status } from '../api/types'
 import { formatList, numberFormat, t, tDynamic } from '../i18n'
 import { models as enModels } from '../i18n/en/models'
 import { canUseForImages } from './platform'
+import { MODEL_PURPOSES, type ModelPurpose } from './modelPurpose'
 
 /**
  * Display name of the chat model that answers ("Qwen3.6 35B-A3B"); null while none is chosen:
@@ -14,6 +15,11 @@ import { canUseForImages } from './platform'
 export function chatModelName(status: Pick<Status, 'llm' | 'models'> | null | undefined): string | null {
   if (!status || (status.models && !status.models.active_chat)) return null
   return status.llm.model || null
+}
+
+/** Name of the model that loads or answers right now: another one was picked for one answer, else the chosen one. */
+export function loadedModelName(status: Pick<Status, 'llm' | 'models'> | null | undefined): string | null {
+  return status?.llm.guest || chatModelName(status)
 }
 
 /** Free space the server keeps on top of a download (model_download.DISK_MARGIN_BYTES). */
@@ -89,20 +95,25 @@ export function catalogMatches(models: Model[], input: string) {
 
 /* ---------- groups ---------- */
 
-export type GroupId = 'chat' | 'image' | 'video' | 'extras' | 'engines'
-export const GROUP_IDS: readonly GroupId[] = ['chat', 'image', 'video', 'extras', 'engines']
+/** What a person wants to do with a model, and the programs behind them. */
+export type GroupId = ModelPurpose | 'engines'
+export const GROUP_IDS: readonly GroupId[] = [...MODEL_PURPOSES, 'engines']
 
-export function groupOf(m: Pick<Model, 'role'>): GroupId {
-  if (m.role === 'chat') return 'chat'
-  if (m.role === 'image' || m.role === 'control') return 'image'
-  if (m.role === 'video') return 'video'
-  if (m.role === 'engine') return 'engines'
-  return 'extras'
+const PURPOSE: Record<ModelRole, GroupId> = {
+  chat: 'chat', helper: 'chat',
+  image: 'image', control: 'image', lora: 'image', upscale: 'image', vision: 'image',
+  video: 'video',
+  dictation: 'voice', tts: 'voice', asr: 'voice', diarization: 'voice', music: 'voice', singing: 'voice',
+  embedding: 'knowledge',
+  engine: 'engines',
 }
 
+export const groupOf = (m: Pick<Model, 'role'>): GroupId => PURPOSE[m.role] ?? 'image'
+
 /**
- * The catalog in five groups. Order inside a group stays put while models download (no rows
- * jumping under the pointer): recommended first, then by size, then by name.
+ * The catalog by purpose. Order inside a group stays put while models download (no rows
+ * jumping under the pointer): recommended first and among them the model that does the main thing
+ * (it answers, it makes the picture) before its small helpers, then by size, then by name.
  */
 export function groupModels(list: Model[]): { id: GroupId; models: Model[] }[] {
   const out = GROUP_IDS.map((id) => ({ id, models: [] as Model[] }))
@@ -110,10 +121,41 @@ export function groupModels(list: Model[]): { id: GroupId; models: Model[] }[] {
   for (const g of out) {
     g.models.sort(
       (a, b) =>
-        Number(b.recommended) - Number(a.recommended) || a.size_bytes - b.size_bytes || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+        Number(b.recommended) - Number(a.recommended) || (a.recommended ? Number(b.role === g.id) - Number(a.role === g.id) : 0) || a.size_bytes - b.size_bytes || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
     )
   }
   return out
+}
+
+const FIT_ORDER: FitLevel[] = ['good', 'tight', 'partial', 'cpu', 'unknown']
+const byFit = (a: Model, b: Model) => FIT_ORDER.indexOf(a.fit?.fit ?? 'unknown') - FIT_ORDER.indexOf(b.fit?.fit ?? 'unknown')
+
+/**
+ * The model to start with for images, videos and reading aloud where the catalog recommends none
+ * for this computer: the one that runs best here. For a clip one that can also move a picture;
+ * for reading aloud a voice in the language of the interface.
+ */
+export function suggestedModels(list: Model[], lang: string): string[] {
+  const usable = list.filter((m) => m.supported && !m.retired && !m.id.startsWith('hf-') && (!m.fit || FIT_ORDER.includes(m.fit.fit)))
+  const best = (all: Model[], better: (m: Model) => boolean) =>
+    all.some((m) => m.recommended) ? undefined
+      : [...all].sort((a, b) => byFit(a, b) || Number(better(b)) - Number(better(a)) || a.size_bytes - b.size_bytes)[0]
+  const speaks = { de: /deutsch/i, en: /english/i }[lang]
+  return [
+    best(usable.filter((m) => m.role === 'image'), (m) => m.active),
+    best(usable.filter((m) => m.role === 'video' && m.backend !== 'wav2lip'), (m) => /i2v/i.test(m.name)),
+    usable.find((m) => m.role === 'tts' && speaks?.test(`${m.name} ${m.variant}`)),
+  ].flatMap((m) => (m ? [m.id] : []))
+}
+
+/** Can this purpose be used right now? `engines` never asks. */
+export function purposeState(models: Model[], id: GroupId): { state: 'ready' | 'loading' | 'missing'; percent: number | null } {
+  // what makes the purpose work at all: a style or a small helper alone does not make a picture
+  const main = models.filter((m) => groupOf(m) === id && (id === 'chat' ? m.roles.includes('chat') : id === 'image' ? m.role === 'image' : id === 'video' ? m.backend !== 'wav2lip' : true))
+  if (main.some((m) => m.state === 'installed' && !m.retired)) return { state: 'ready', percent: null }
+  const loading = main.find(isBusy)
+  if (loading) return { state: 'loading', percent: jobFraction(loading.job) }
+  return { state: 'missing', percent: null }
 }
 
 /**
@@ -413,13 +455,43 @@ export function setProgress(list: Model[], ids: string[]): SetProgress {
 }
 
 /**
+ * A much smaller chat model that the set brings anyway (the helper): loaded first, so that the
+ * first message does not wait for the large one. null: the set has none, or the main one is small.
+ */
+export function quickChat(rec: Pick<Recommendations, 'presets'>, name: PresetName, list: Model[]): string | null {
+  const p = rec.presets[name]
+  const main = list.find((m) => m.id === p.chat)
+  if (!main || main.state === 'installed') return null
+  const small = p.extras.map((id) => list.find((m) => m.id === id)).find((m) => m?.roles?.includes('chat') && m.size_bytes * 3 < main.size_bytes)
+  return small?.id ?? null
+}
+
+/** What has to be here before the first message: the first chat model with the engine it needs. */
+export function firstChatBytes(rec: Pick<Recommendations, 'presets'>, name: PresetName, list: Model[]): number {
+  const id = quickChat(rec, name, list) ?? rec.presets[name].chat
+  const m = list.find((x) => x.id === id)
+  const parts = m ? [m, ...m.requires.map((q) => list.find((x) => x.id === q.id))] : []
+  return parts.reduce((n, x) => n + (x && x.state !== 'installed' ? x.missing_bytes : 0), 0)
+}
+
+/** An ordinary connection, for the estimate before anything has been measured. */
+export const TYPICAL_MBIT = 50
+/** "12 min", "2 hours": rough on purpose, nothing is measured yet. */
+export function roughTime(bytes: number, mbit = TYPICAL_MBIT): string {
+  const minutes = (bytes * 8) / (mbit * 1e6) / 60
+  if (minutes >= 90) return t('common.count.hours', { count: Math.round(minutes / 60) })
+  if (minutes > 55) return t('common.count.hours', { count: 1 })
+  return t('common.unit.minutes', { n: minutes <= 10 ? Math.max(1, Math.ceil(minutes)) : Math.ceil(minutes / 5) * 5 })
+}
+
+/**
  * Download order of a set: the chat model first (so chatting works early), then the image model
  * and the extras, each right after the engine it needs.
  */
 export function downloadOrder(rec: Recommendations, name: PresetName, list: Model[]): string[] {
   const p = rec.presets[name]
   const byId = new Map(list.map((m) => [m.id, m]))
-  const want = [p.chat, p.image, ...p.extras]
+  const want = [quickChat(rec, name, list), p.chat, p.image, ...p.extras]
     .filter((x): x is string => !!x)
     .flatMap((id) => [...(byId.get(id)?.requires.map((r) => r.id) ?? []), id])
   return [...new Set([...want, ...p.ids])].filter((id) => {

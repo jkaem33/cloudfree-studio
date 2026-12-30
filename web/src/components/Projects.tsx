@@ -7,6 +7,8 @@ import { PROJEKT_EVENT } from '../lib/project'
 import { integer } from '../lib/format'
 import { useUnsaved } from '../lib/unsaved'
 import { MenuButton, type MenuEntry } from './ChatExtras'
+import { sourcesApi } from '../api/sources'
+import { ProjectFolders, useProjectNotes } from './ProjectFolders'
 import { ErrorNote, IconButton, Spinner, cx, useToast, useToastHost } from './ui'
 import { t, useT } from '../i18n'
 
@@ -161,7 +163,9 @@ export function ProjektTag({ projekt }: { projekt: Projekt | null }) {
 
 /* ---------- create / edit ---------- */
 
-const EMPTY: ProjektInput = { name: '', kontext: '', stil: '' }
+const EMPTY: ProjektInput = { name: '', kontext: '', stil: '', folders: [], knowledge: false }
+const draftOf = (p: Projekt | null): ProjektInput =>
+  p ? { name: p.name, kontext: p.kontext, stil: p.stil, folders: p.folders ?? [], knowledge: !!p.knowledge } : EMPTY
 
 export function ProjektDialog({
   open,
@@ -194,9 +198,13 @@ export function ProjektDialog({
   const [askDelete, setAskDelete] = useState(false)
   const [askDiscard, setAskDiscard] = useState(false)
   const discardId = useId()
-  const initial = projekt ? { name: projekt.name, kontext: projekt.kontext, stil: projekt.stil } : EMPTY
-  const dirty = draft.name !== initial.name || draft.kontext !== initial.kontext || draft.stil !== initial.stil
+  const initial = draftOf(projekt)
+  const dirty = JSON.stringify({ ...initial, ...draft }) !== JSON.stringify(initial)
   useUnsaved(open && dirty)
+  const notes = useProjectNotes(open && projekt ? projekt.id : null)
+  const [withNotes, setWithNotes] = useState(false)
+  // picture style and folders: open where something is set, one click away otherwise
+  const [more, setMore] = useState(false)
   // Esc, click beside, X, Abbrechen: typed text is never dropped silently
   const requestClose = () => {
     if (dirty && !busy) setAskDiscard(true)
@@ -207,7 +215,9 @@ export function ProjektDialog({
     const d = ref.current
     if (!d) return
     if (open && !d.open) {
-      setDraft(projekt ? { name: projekt.name, kontext: projekt.kontext, stil: projekt.stil } : EMPTY)
+      setDraft(draftOf(projekt))
+      setWithNotes(false)
+      setMore(!!(projekt?.stil || projekt?.folders?.length || projekt?.knowledge))
       setError(null)
       setAskDelete(false)
       setAskDiscard(false)
@@ -236,7 +246,7 @@ export function ProjektDialog({
     setBusy(true)
     setError(null)
     try {
-      await api.deleteProjekt(projekt.id)
+      await sourcesApi.deleteProjekt(projekt.id, withNotes && notes > 0)
       onDeleted()
     } catch (err) {
       setError(errorText(err))
@@ -334,32 +344,46 @@ export function ProjektDialog({
             </span>
           </p>
         </div>
-        <div className="cs-field">
-          <label className="field__label" htmlFor={ids.stil}>
-            {t('image.projects.dialog.style')} <span className="field__opt">{t('image.projects.dialog.styleOptional')}</span>
-          </label>
-          <input
-            id={ids.stil}
-            className="input"
-            lang="en"
-            value={draft.stil}
-            maxLength={300}
-            aria-describedby={ids.stilHint}
-            placeholder={t('image.projects.dialog.stylePlaceholder')}
-            onChange={(e) => setDraft({ ...draft, stil: e.target.value })}
-          />
-          <p className="sb-hint" id={ids.stilHint}>
-            {t('image.projects.dialog.styleHint')}
-          </p>
-        </div>
+        <details className="pj-more" open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
+          <summary>{t('image.projects.dialog.more')}</summary>
+          <div className="cs-field">
+            <label className="field__label" htmlFor={ids.stil}>
+              {t('image.projects.dialog.style')} <span className="field__opt">{t('image.projects.dialog.styleOptional')}</span>
+            </label>
+            <input
+              id={ids.stil}
+              className="input"
+              lang="en"
+              value={draft.stil}
+              maxLength={300}
+              aria-describedby={ids.stilHint}
+              placeholder={t('image.projects.dialog.stylePlaceholder')}
+              onChange={(e) => setDraft({ ...draft, stil: e.target.value })}
+            />
+            <p className="sb-hint" id={ids.stilHint}>
+              {t('image.projects.dialog.styleHint')}
+            </p>
+          </div>
+          {open && (
+            <ProjectFolders folders={draft.folders ?? []} knowledge={!!draft.knowledge} onChange={(next) => setDraft({ ...draft, ...next })}
+              onLeave={dirty ? undefined : onClose} />
+          )}
+        </details>
         {error && <ErrorNote>{error}</ErrorNote>}
         {askDelete && projekt ? (
-          <div className="cs-discard" role="group" aria-label={t('image.projects.dialog.deleteGroup')}>
+          // the key: otherwise "No" would be the button "Cancel" again and not take the focus
+          <div key="delete" className="cs-discard" role="group" aria-label={t('image.projects.dialog.deleteGroup')}>
             <p className="cs-discard__text">
               {projekt.chats || projekt.bilder
                 ? t('image.projects.dialog.deleteWithItems', { name: projekt.name, counts: counts(projekt) })
                 : t('image.projects.dialog.deleteEmpty', { name: projekt.name })}
             </p>
+            {notes > 0 && (
+              <label className="project-notes">
+                <input type="checkbox" checked={withNotes} onChange={(e) => setWithNotes(e.target.checked)} />
+                <span>{t('sources.project.deleteNotes', { count: notes })}</span>
+              </label>
+            )}
             <button type="button" className="btn btn--ghost btn--sm" autoFocus onClick={() => setAskDelete(false)}>
               {t('image.projects.dialog.no')}
             </button>

@@ -12,13 +12,19 @@ an image style (English, appended to every image prompt of the project).
   The prompt helper gets context and style of the project you start it from.
 - **Style for images**: `with_style` appends the style to text, photo and refine jobs if it
   is not in the prompt yet. `prompt_raw` keeps the prompt as you typed it.
+- **Folders of the project** (`folders`: ids of shared folders): a question in one of its chats that
+  uses the knowledge searches only these (`search_folders`). `knowledge`: the message field starts
+  with Knowledge on. An id whose folder is not shared any more stays in the list.
+- **Notes** can belong to a project (`projekt_id` of the note, chat_context.py).
 - **Deleting** removes only the project (it moves to `projekte-papierkorb.json` in the data
-  folder). Chats and images stay and then belong to no project.
+  folder). Chats and images stay and then belong to no project; its notes become general ones, or
+  go with it if the person says so (`?notes=delete`).
 
 Storage: `projekte.json` in the data folder (0600).
 
-API: `GET /api/projekte` · `POST /api/projekte` {name, kontext?, stil?} · `GET/PATCH/DELETE
-/api/projekte/{id}` · `POST /api/projekte/zuordnen` {projekt_id|null, chat_ids?, image_ids?}.
+API: `GET /api/projekte` · `POST /api/projekte` {name, kontext?, stil?, folders?, knowledge?} ·
+`GET/PATCH/DELETE /api/projekte/{id}` · `POST /api/projekte/zuordnen` {projekt_id|null, chat_ids?,
+image_ids?}.
 """
 
 from __future__ import annotations
@@ -28,7 +34,7 @@ import logging
 import re
 import secrets
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse
@@ -36,7 +42,8 @@ from pydantic import BaseModel, Field
 
 from . import i18n
 from .i18n import msg
-from .storage import load_or_set_aside, now_iso, write_json
+from .knowledge import ID_RE as FOLDER_RE, MAX_FOLDERS
+from .storage import filled, fitting, load_or_set_aside, now_iso, write_json
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
@@ -115,6 +122,11 @@ def _block(text: Any, limit: int) -> str:
     return raw[:limit]
 
 
+def _folder_ids(value: Any) -> list[str]:
+    """Ids of shared folders without doubles; whatever else is in the list (a file changed by hand) stays out."""
+    return list(dict.fromkeys(f for f in value if isinstance(f, str) and FOLDER_RE.match(f))) if isinstance(value, list) else []
+
+
 def with_style(prompt: str, stil: str | None) -> str:
     """Append the project's image style if it is not in the prompt yet."""
     prompt = str(prompt or "").strip()
@@ -153,6 +165,9 @@ def helper_context(projekt: dict[str, Any] | None, lang: str | None = None) -> s
     return "\n".join(lines)
 
 
+_PROJECT = dict.fromkeys(("id", "name", "kontext", "stil", "created_at", "updated_at"), str)
+
+
 class ProjektStore:
     def __init__(self, path: Path, broken_dir: Path) -> None:
         self.path = path
@@ -174,7 +189,7 @@ class ProjektStore:
 
     def _items(self) -> list[dict[str, Any]]:
         """For a change: a file that cannot be read right now is an error, not an empty list to write back."""
-        items = [p for p in self._load(self.path) if isinstance(p, dict) and ID_RE.match(str(p.get("id") or ""))]
+        items = [filled(p, {"name": "?"}) for p in fitting(self._load(self.path), [_PROJECT]) if ID_RE.match(p.get("id") or "")]
         items.sort(key=lambda p: str(p.get("name") or "").casefold())
         return items
 
@@ -210,6 +225,10 @@ class ProjektStore:
             if len(stil) > STIL_MAX:
                 raise ProjektError(422, msg("projects.style_too_long", max=str(STIL_MAX)))
             out["stil"] = stil
+        if data.get("folders") is not None:
+            out["folders"] = _folder_ids(data["folders"])[:MAX_FOLDERS]
+        if data.get("knowledge") is not None:
+            out["knowledge"] = bool(data["knowledge"])
         return out
 
     def _name_taken(self, items: list[dict[str, Any]], name: str, skip: str | None = None) -> bool:
@@ -259,12 +278,17 @@ class ProjektIn(BaseModel):
     name: str = Field(min_length=1, max_length=NAME_MAX + 20)
     kontext: str = Field(default="", max_length=KONTEXT_MAX + 200)
     stil: str = Field(default="", max_length=STIL_MAX + 50)
+    # Shared folders a question in this project searches (none: as chosen in the chat), Knowledge on from the start
+    folders: list[str] = Field(default_factory=list, max_length=MAX_FOLDERS)
+    knowledge: bool = False
 
 
 class ProjektPatchIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX + 20)
     kontext: str | None = Field(default=None, max_length=KONTEXT_MAX + 200)
     stil: str | None = Field(default=None, max_length=STIL_MAX + 50)
+    folders: list[str] | None = Field(default=None, max_length=MAX_FOLDERS)
+    knowledge: bool | None = None
 
 
 class ZuordnenIn(BaseModel):
@@ -280,10 +304,17 @@ class Projekte:
         self.store = ProjektStore(studio.settings.data_path("projects"), studio.settings.broken_dir)
         # Qwen gets the context of a chat's project; image jobs get the style
         studio.context.project_for = self.for_chat
+        studio.context.project_ids = lambda: {p["id"] for p in self.store.list()}
         studio.jobs.project_style = self.store.style
 
     def for_chat(self, chat: dict[str, Any] | None) -> dict[str, Any] | None:
         return self.store.get((chat or {}).get("projekt_id"))
+
+    def search_folders(self, chat: dict[str, Any] | None, chosen: list[str] | None) -> list[str] | None:
+        """Where a question of `chat` searches: only in the folders of its project if that has any, there in
+        the ones the person chose. None: everywhere."""
+        own = _folder_ids((self.for_chat(chat) or {}).get("folders"))
+        return ([f for f in chosen or [] if f in own] or own) if own else chosen
 
     def check_id(self, projekt_id: str | None) -> str | None:
         """None stays None; an unknown id is an error (422)."""
@@ -305,7 +336,8 @@ class Projekte:
 
     def view(self, projekt: dict[str, Any], counts: dict[str, dict[str, int]] | None = None) -> dict[str, Any]:
         c = (counts if counts is not None else self.counts()).get(projekt["id"], {})
-        return {**projekt, "chats": int(c.get("chats") or 0), "bilder": int(c.get("bilder") or 0)}
+        return {**projekt, "folders": _folder_ids(projekt.get("folders")), "knowledge": projekt.get("knowledge") is True,
+                "chats": int(c.get("chats") or 0), "bilder": int(c.get("bilder") or 0)}
 
     async def assign(self, projekt_id: str | None, chat_ids: list[str], image_ids: list[str]) -> dict[str, Any]:
         """Assign chats and images to a project (None: take them out of the project).
@@ -392,8 +424,10 @@ def register(app: FastAPI, studio: "Studio") -> None:
         return projekte.view(projekt, counts)
 
     @app.delete("/api/projekte/{projekt_id}", status_code=204)
-    async def delete_projekt(projekt_id: str):
+    async def delete_projekt(projekt_id: str, notes: Literal["keep", "delete"] = "keep"):
+        """`notes`: its notes stay and are then for every chat, or go with the project."""
         get_or_404(projekt_id)
         projekte.store.delete(projekt_id)
+        studio.context.notes.leave_project(projekt_id, delete=notes == "delete")
         changed(projekt_id)
         return Response(status_code=204)

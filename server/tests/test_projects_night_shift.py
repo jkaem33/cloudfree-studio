@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +13,7 @@ from studio_server.app import create_app
 from studio_server.operations import KeepAwake
 from studio_server.night_shift import MIN_FINAL_SCORE, parse_rating, pick_finals
 from studio_server.projects import context_text, with_style
+from studio_server.workbench import Holder
 
 from conftest import quiet_betrieb, read_sse, wait_for, mode_is
 from test_knowledge import FakeVisionLLM
@@ -378,13 +381,13 @@ def test_rating_waits_for_memory_before_loading_qwen(night_app, settings, monkey
     from studio_server import night_shift
 
     monkeypatch.setattr(night_shift, "POLL_SECONDS", 0.1)
-    memory = {"available": 16 * GB, "total": 32 * GB, "pressure": "normal", "swap_used": 0}
+    memory = {"available": 12 * GB, "total": 32 * GB, "pressure": "normal", "swap_used": 0}
     betrieb = quiet_betrieb(settings.home, cooldown_seconds=0, memory_reader=lambda: dict(memory))
     app = night_app(betrieb=betrieb)
     app.llm.script = ['{"punkte": 8, "grund": "Gut."}']
     with open_client(app) as client:
         ns = nacht(client, prompts=[{"prompt": "A red fox", "anzahl": 1}], finals=1)
-        # drafts need 10 GB and run; Qwen in image mode (~23 GB) waits
+        # drafts need 10 GB and run; Qwen waits
         wait_for(lambda: client.get(f"/api/nachtschicht/{ns['id']}").json()["phase"] == "bewerten", timeout=20)
         wait_for(lambda: "Arbeitsspeicher" in (client.get(f"/api/nachtschicht/{ns['id']}").json()["hinweis"] or ""))
         assert "llm.load.vision" not in app.llm.log
@@ -412,3 +415,128 @@ def test_cancel_during_rating_picks_nothing(night_app):
         assert view["phase"] == "abgebrochen" and view["finals_auftraege"] == []
         jobs = client.get("/api/jobs").json()
         assert len([j for j in jobs if j.get("nachtschicht_id") == ns["id"]]) == 2 and not view["zahlen"]["auswahl"]
+
+
+def rating_app(night_app, settings, memory, **kw):
+    """A night shift whose rating depends on `memory`; `clock[0]` is the time it waits by."""
+    clock = [1000.0]
+    betrieb = quiet_betrieb(settings.home, cooldown_seconds=0, memory_reader=lambda: dict(memory), clock=lambda: clock[0], **kw)
+    return night_app(betrieb=betrieb), clock
+
+
+@pytest.mark.parametrize("free, starts", [(17, True), (9, False)])
+def test_the_rating_needs_what_the_chosen_chat_model_needs(night_app, settings, free, starts):
+    memory = {"available": free * GB, "total": 32 * GB, "pressure": "normal", "swap_used": 0}
+    app, _clock = rating_app(night_app, settings, memory)
+    with open_client(app):
+        studio = app.state.studio
+        gate = studio.nachtschicht._rate_gate
+        studio.models.active_chat = "qwen3.6-35b-a3b-mlx"  # a Mac with 32 GB never has 24 GB free
+        assert (gate() is None) is starts
+        # small models that go before the chat model loads count as free
+        studio.helper.backend = SimpleNamespace(memory_bytes=6 * GB, loaded=True, unload=lambda: None)
+        assert gate() is None
+        studio.helper.backend.loaded = False
+        # and a small chat model needs little
+        studio.models.active_chat = "qwen3.5-4b-gguf"
+        assert gate() is None
+
+
+def test_a_night_shift_ends_without_the_rating_when_the_memory_never_comes(night_app, settings, monkeypatch):
+    from studio_server import night_shift
+
+    monkeypatch.setattr(night_shift, "POLL_SECONDS", 0.05)
+    memory = {"available": 12 * GB, "total": 32 * GB, "pressure": "normal", "swap_used": 0}
+    app, clock = rating_app(night_app, settings, memory)
+    with open_client(app) as client:
+        ns = nacht(client, prompts=[{"prompt": "A red fox", "anzahl": 2}], finals=1)
+        wait_for(lambda: "Bewertung" in (client.get(f"/api/nachtschicht/{ns['id']}").json()["hinweis"] or ""), timeout=20)
+        clock[0] += 590
+        app.state.studio.nachtschicht.wake()
+        time.sleep(0.3)
+        assert phase(client, ns["id"]) == "bewerten"
+        clock[0] += 20
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        view = client.get(f"/api/nachtschicht/{ns['id']}").json()
+        assert "10 Minuten" in view["hinweis"] and "16 GB" in view["hinweis"] and view["bewertung"] == {"modus": "fehler"}
+        assert view["zahlen"]["fertig"] == 2 and not view["zahlen"]["auswahl"] and "llm.load.vision" not in app.llm.log
+
+
+def test_a_night_shift_keeps_the_ratings_it_has_when_the_memory_goes(night_app, settings, monkeypatch):
+    from studio_server import night_shift
+
+    monkeypatch.setattr(night_shift, "POLL_SECONDS", 0.05)
+    memory = {"available": 20 * GB, "total": 32 * GB, "pressure": "normal", "swap_used": 0}
+    app, clock = rating_app(night_app, settings, memory)
+    app.llm.script = ['{"punkte": 8, "grund": "Gut."}']
+    with open_client(app) as client:
+        shift = app.state.studio.nachtschicht
+        ask = shift._ask
+
+        async def once(*args):
+            answer = await ask(*args)
+            await app.state.studio.llm.unload()
+            memory["available"] = 5 * GB
+            return answer
+
+        shift._ask = once
+        ns = nacht(client, prompts=[{"prompt": "A red fox", "anzahl": 2}], finals=2)
+        wait_for(lambda: client.get(f"/api/nachtschicht/{ns['id']}").json()["zahlen"]["bewertet"] == 1, timeout=20)
+        wait_for(lambda: shift._no_memory_since is not None)
+        clock[0] += 601
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        view = client.get(f"/api/nachtschicht/{ns['id']}").json()
+        assert view["zahlen"]["auswahl"] == 1 and "bewertet: 1" in view["hinweis"]
+
+
+def test_a_clip_that_has_the_memory_does_not_end_the_wait_for_it(night_app, settings):
+    memory = {"available": 3 * GB, "total": 32 * GB, "pressure": "normal", "swap_used": 0}
+    app, clock = rating_app(night_app, settings, memory)
+    with open_client(app):
+        studio = app.state.studio
+        shift = studio.nachtschicht
+        assert "Arbeitsspeicher" in shift._rate_gate() and shift._no_memory_since == clock[0]
+        studio.workbench.holder = Holder("bild", "Wan")
+        assert "eigenen Aufträge" in shift._rate_gate() and shift._no_memory_since is None
+        studio.workbench.holder = None
+
+
+def test_the_note_about_waiting_goes_when_the_wait_is_over(night_app, settings, monkeypatch):
+    from studio_server import night_shift
+
+    monkeypatch.setattr(night_shift, "POLL_SECONDS", 0.05)
+    memory = {"available": 12 * GB, "total": 32 * GB, "pressure": "normal", "swap_used": 0}
+    app, _clock = rating_app(night_app, settings, memory)
+    app.llm.script = ['{"punkte": ', "9", ', "grund": "Schön."}']
+    with open_client(app) as client:
+        shift = app.state.studio.nachtschicht
+        ns = nacht(client, prompts=[{"prompt": "A red fox", "anzahl": 2}], finals=1)
+        note = lambda: client.get(f"/api/nachtschicht/{ns['id']}").json()["hinweis"]  # noqa: E731
+        wait_for(lambda: "Bewertung" in (note() or ""), timeout=20)
+        app.llm.token_delay = 0.4
+        memory["available"] = 30 * GB
+        wait_for(lambda: shift.rating.get(ns["id"]) is not None, timeout=20)
+        assert note() is None
+        app.llm.token_delay = 0
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        assert note() is None
+
+
+def test_a_picture_that_is_gone_is_written_down_after_another_one_was_rated(night_app):
+    app = night_app()
+    app.llm.script = ['{"punkte": 8, "grund": "Gut."}']
+    with open_client(app) as client:
+        studio = app.state.studio
+        shift = studio.nachtschicht
+        ask = shift._ask
+
+        async def and_lose_the_next(ns_id, messages):
+            second = shift.store.get(ns_id)["entwuerfe"][1]["image_id"]
+            studio.images.media_path(studio.images.get(second)["file"]).unlink()
+            return await ask(ns_id, messages)
+
+        shift._ask = and_lose_the_next
+        ns = nacht(client, prompts=[{"prompt": "A red fox", "anzahl": 2}], finals=1)
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        first, second = shift.store.get(ns["id"])["entwuerfe"]
+        assert first["punkte"] == 8 and "Galerie" in second["bewertung_fehler"]

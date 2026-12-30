@@ -32,6 +32,7 @@ from . import image_tools, i18n
 from .helper import HelperError, HelperService
 from .i18n import msg
 from .idle import POLL_SECONDS, IdleGate, Waker, watch
+from .visible_text import after_thinking
 
 log = logging.getLogger("studio.describe")
 
@@ -104,13 +105,30 @@ def describe_messages(meta: dict[str, Any], image_path: str, lang: str | None = 
     ]
 
 
-def _clean_tag(raw: Any) -> str | None:
+# What the prompt asks for. Small models sometimes answer with these names instead of what they stand for.
+LABELS = frozenset("""
+    motiv motive hauptmotiv gegenstand gegenstände objekt objekte ort orte schauplatz umgebung farbe farben stil stile kunststil
+    stimmung beleuchtung lichtstimmung hintergrund vordergrund beschreibung schlagwort schlagwörter stichwort stichwörter kategorie
+    kategorien
+    subject subjects object objects place places location locations setting color colors colour colours style styles mood lighting
+    background foreground description keyword keywords category categories tags
+""".split())
+# These can also be true of a picture ("tag" is German for day). They only go when the model repeated the whole list.
+KINDS = frozenset("person personen mensch menschen tier tiere licht text people persons animal animals light tag".split())
+# "Personen: keine": there is nothing of the kind in the picture
+NOTHING = frozenset("kein keine keiner keines nichts niemand none nothing nobody n/a".split())
+
+
+def _clean_tags(raw: Any) -> list[str]:
+    """The keywords in one entry: usually one, behind the name of a category a list ("Farben: rot, blau")."""
     if not isinstance(raw, str):
-        return None
-    t = " ".join(raw.replace("#", " ").split()).strip(" .,;:!?\"'„“”«»").lower()
-    if not t or len(t) > TAG_MAX_CHARS:
-        return None
-    return t
+        return []
+    entries = [raw]
+    name, colon, rest = raw.replace("#", " ").partition(":")
+    if colon and name.strip(" \"'„“”«»*").lower() in LABELS | KINDS:
+        entries = re.split(r"[,;]", rest) if rest.strip(" *") else [name]
+    cleaned = (" ".join(entry.replace("#", " ").split()).strip(" .,;:!?\"'„“”«»*").lower() for entry in entries)
+    return [t for t in cleaned if t and len(t) <= TAG_MAX_CHARS and t not in NOTHING]
 
 
 def _clean_description(raw: Any) -> str | None:
@@ -131,10 +149,7 @@ def parse_description(text: str) -> tuple[str, list[str]] | None:
 
     None if nothing usable is in it (then the image is tried again later).
     """
-    raw = (text or "").strip()
-    if "</think>" in raw:
-        raw = raw.split("</think>", 1)[1]
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", after_thinking(text or "").strip(), flags=re.IGNORECASE)
     desc: str | None = None
     tags_raw: Any = None
     start, end = raw.find("{"), raw.rfind("}")
@@ -157,14 +172,9 @@ def parse_description(text: str) -> tuple[str, list[str]] | None:
         return None
     if isinstance(tags_raw, str):
         tags_raw = re.split(r"[,;]", tags_raw)
-    tags: list[str] = []
-    for item in tags_raw if isinstance(tags_raw, list) else []:
-        tag = _clean_tag(item)
-        if tag and tag not in tags:
-            tags.append(tag)
-        if len(tags) >= TAGS_MAX:
-            break
-    return desc, tags
+    found = [tag for entry in (tags_raw if isinstance(tags_raw, list) else []) for tag in _clean_tags(entry)]
+    names = LABELS | KINDS if len(LABELS.intersection(found)) > 1 else LABELS
+    return desc, list(dict.fromkeys(tag for tag in found if tag not in names))[:TAGS_MAX]
 
 
 def clean_work_dir(work_dir: Path) -> int:

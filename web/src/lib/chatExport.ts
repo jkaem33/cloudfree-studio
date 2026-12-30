@@ -5,6 +5,7 @@
  * Thinking stays out; it is the model's scratch work, not part of the conversation.
  */
 
+import { plainChoices } from './choice'
 import { passagePlace } from './knowledgeLinks'
 import { dateFormat, formatNumber, t } from '../i18n'
 
@@ -17,12 +18,15 @@ export interface ExportMessage {
   documents?: { name: string; kind: string; pages_total: number | null }[]
   /** Only the names: the images themselves stay in data/chat-images (legacy: daten/chatbilder). */
   images?: { name: string }[]
+  /** Earlier chats chosen with @. */
+  chat_sources?: { title: string }[]
   /** Passages from your folders ([W1] … in the answer). */
   wissen?: { n: number; rel: string; seite?: number | null; zeile?: number | null }[]
 }
 
 /** "Lease.pdf (12 pages)" (German "Mietvertrag.pdf (12 Seiten)"), like the server's export. */
 function docLabel(d: { name: string; kind: string; pages_total: number | null }): string {
+  if (d.kind === 'pptx' && d.pages_total) return `${d.name} (${t('share.slides.count', { count: d.pages_total })})`
   return d.kind === 'pdf' && d.pages_total ? t('shell.export.pages', { name: d.name, count: d.pages_total }) : d.name
 }
 
@@ -50,13 +54,14 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
   }
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue
-    const text = (m.content ?? '').trimEnd()
+    const text = plainChoices((m.content ?? '').trimEnd(), m.role === 'assistant')
     if (!text) continue
     const when = stamp(m.created_at)
     lines.push(`## ${m.role === 'user' ? t('shell.export.you') : m.stats?.model || t('chat.answer.heading')}${when ? ` · ${when}` : ''}`, '')
     if (m.documents?.length) lines.push(`_${t('shell.export.attached', { list: m.documents.map(docLabel).join(', ') })}_`, '')
     if (m.images?.length)
       lines.push(`_${t('shell.export.images', { count: m.images.length, list: m.images.map((im) => im.name).join(', ') })}_`, '')
+    if (m.chat_sources?.length) lines.push(`_${t('sources.export.chats', { list: m.chat_sources.map((c) => c.title).join('; ') })}_`, '')
     if (m.wissen?.length)
       lines.push(
         `_${t('shell.export.sources', { list: m.wissen.map((p) => `W${p.n} ${p.rel}${passagePlace(p) ? `, ${passagePlace(p)}` : ''}`).join('; ') })}_`,
@@ -116,6 +121,13 @@ const REMEMBER_RE = /^\s*(?:bitte\s+|und\s+)?merk(?:e)?\s+dir(?:\s+bitte)?(?:\s*
 /** English: "Remember that I live in Hamburg", "Please remember: …", "Remember this: …". */
 const REMEMBER_EN_RE = /^\s*(?:please\s+|and\s+)?remember(?:\s+please)?(?:\s+(?:that|this)\b\s*(?:,|:|–|-)?|\s*(?:,|:|–|-))\s*/i
 
+/** Without the dots at its end. A pattern would try each run of dots in the text, and each part of it. */
+function withoutDots(text: string): string {
+  let end = text.length
+  while (end && '.!'.includes(text[end - 1])) end--
+  return text.slice(0, end)
+}
+
 /**
  * "Merk dir, dass ich in Hamburg wohne" → "Ich wohne in Hamburg"-ish draft for a note;
  * "Remember that I live in Hamburg" → "I live in Hamburg".
@@ -124,14 +136,14 @@ const REMEMBER_EN_RE = /^\s*(?:please\s+|and\s+)?remember(?:\s+please)?(?:\s+(?:
 export function rememberDraft(text: string): string | null {
   const en = REMEMBER_EN_RE.exec(text)
   if (en) {
-    const rest = text.slice(en[0].length).replace(/^(?:please\s+)/i, '').replace(/[.!]+$/, '').trim()
+    const rest = withoutDots(text.slice(en[0].length).replace(/^(?:please\s+)/i, '')).trim()
     return rest ? clip(rest.charAt(0).toUpperCase() + rest.slice(1)) : null
   }
   const m = REMEMBER_RE.exec(text)
   if (!m) return null
   const dass = /\bdass\s*(?:,|:|–|-)?\s*$/i.test(m[0])
   let rest = text.slice(m[0].length).trim()
-  rest = rest.replace(/^(?:bitte\s+)/i, '').replace(/[.!]+$/, '').trim()
+  rest = withoutDots(rest.replace(/^(?:bitte\s+)/i, '')).trim()
   if (!rest) return null
   if (dass) {
     // "…, dass ich in Hamburg wohne" → "Ich wohne in Hamburg": the verb moves from the end to the front.

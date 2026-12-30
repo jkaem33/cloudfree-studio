@@ -121,7 +121,7 @@ def test_skipped_files_and_other_formats_are_counted(tmp_path, home, monkeypatch
     monkeypatch.setattr(knowledge, "MAX_FILES_PER_FOLDER", 3)
     for i in range(4):
         (home / "Documents" / f"note{i}.txt").write_text(f"note {i}", encoding="utf-8")
-    (home / "Documents" / "slides.pptx").write_bytes(b"PK")
+    (home / "Documents" / "drawing.odg").write_bytes(b"PK")
     w = open_wissen(tmp_path, home)
     w.add_folder(str(home / "Documents"))
     run_all(w)

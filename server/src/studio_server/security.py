@@ -3,12 +3,15 @@
 Cloudfree Studio listens on the loopback interface only. There is no login:
 whoever sits at the computer may do everything. The danger therefore does not
 come from the network but from the browser: a foreign web page that is open can
-fire requests at http://localhost:<port>. What helps:
+fire requests at http://localhost:<port>. And from the other accounts of the
+computer, which reach the same address. What helps:
 
 - Check the Host header strictly: only localhost, 127.0.0.1 or [::1] with the
   right port. That prevents DNS rebinding (a foreign domain that suddenly
   points to 127.0.0.1).
 - The client address must be loopback (second line of defense besides binding).
+- The program at the other end must belong to the account Studio runs in
+  (`peer.py`). If this computer cannot say so at all, only `PROVEN_ONLY` is closed.
 - State-changing requests (POST/PUT/PATCH/DELETE): `Origin`, if present, must be
   exactly our own address; `Origin: null` is rejected.
 - `Sec-Fetch-Site: cross-site` or `same-site` (e.g. another service on
@@ -21,9 +24,10 @@ fire requests at http://localhost:<port>. What helps:
 
 Local API (`/v1`, opt-in, see local_api.py): for programs on this computer (curl, editors,
 scripts) with a Bearer token, never for browsers. On top of the loopback and Host checks,
-any `Origin` header, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` and every
-`OPTIONS` request are rejected with 403; no CORS headers are ever sent. Errors there have
-the OpenAI shape `{"error": {"message", "type", "code", "param"}}`.
+any `Origin` header, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` (except a
+lone `cors`, which only Node.js sends) and every `OPTIONS` request are rejected with 403; no
+CORS headers are ever sent. Errors there have the OpenAI shape
+`{"error": {"message", "type", "code", "param"}}`, under `/v1/messages` the Anthropic one.
 
 Network: Cloudfree Studio itself never connects anywhere, except for model
 downloads the person starts explicitly in the model manager (only to the catalog
@@ -39,7 +43,7 @@ import time
 from typing import Iterable
 from urllib.parse import urlsplit
 
-from . import enterprise, i18n
+from . import enterprise, i18n, peer
 from .i18n import msg
 
 i18n.register({
@@ -58,6 +62,18 @@ i18n.register({
     "security.local_only": {
         "en": "Cloudfree Studio can only be reached on this computer.",
         "de": "Cloudfree Studio ist nur auf diesem Computer erreichbar.",
+    },
+    "security.other_account": {
+        "en": "Another account of this computer is using Cloudfree Studio. Only programs of the account that started it get an answer.",
+        "de": "Ein anderes Konto dieses Computers benutzt Cloudfree Studio. Nur Programme des Kontos, das es gestartet hat, bekommen eine Antwort.",
+    },
+    "security.account_unknown": {
+        "en": "Studio could not see whether this comes from your account on this computer. This works with files of your account, so it refused.",
+        "de": "Studio konnte nicht erkennen, ob das aus deinem Konto auf diesem Computer kommt. Es geht hier um Dateien deines Kontos, deshalb hat es abgelehnt.",
+    },
+    "security.account_unclear": {
+        "en": "Studio could not check just now which account of this computer this comes from. Try again.",
+        "de": "Studio konnte gerade nicht prüfen, aus welchem Konto dieses Computers das kommt. Versuch es noch einmal.",
     },
     "security.wrong_host": {
         "en": "Cloudfree Studio can only be reached at http://localhost:{port}.",
@@ -78,7 +94,8 @@ i18n.register({
 
 # Local OpenAI-compatible API (local_api.py): own rules, OpenAI-shaped errors
 API_PREFIX = "/v1"
-API_BODY_LIMIT = 1024 * 1024
+# An agent sends its whole conversation, with everything it read, again at every step
+API_BODY_LIMIT = 4 * 1024 * 1024
 _API_ERROR_TYPES = {400: "invalid_request_error", 401: "authentication_error", 403: "permission_error",
                     404: "invalid_request_error", 405: "invalid_request_error", 413: "invalid_request_error",
                     421: "invalid_request_error", 422: "invalid_request_error", 429: "rate_limit_error"}
@@ -92,6 +109,16 @@ def api_error_payload(status: int, message: str, code: str | None = None, param:
     """{"error": {...}} as OpenAI clients expect it."""
     kind = _API_ERROR_TYPES.get(status, "server_error" if status >= 500 else "invalid_request_error")
     return {"error": {"message": message, "type": kind, "code": code, "param": param}}
+
+
+_ANTHROPIC_ERROR_TYPES = {401: "authentication_error", 403: "permission_error", 404: "not_found_error",
+                          413: "request_too_large", 429: "rate_limit_error", 503: "overloaded_error"}
+
+
+def anthropic_error_payload(status: int, message: str) -> dict:
+    """The same for `/v1/messages` (anthropic_api.py)."""
+    kind = _ANTHROPIC_ERROR_TYPES.get(status, "api_error" if status >= 500 else "invalid_request_error")
+    return {"type": "error", "error": {"type": kind, "message": message}}
 
 # Largest allowed request body in bytes. Applies before FastAPI parses it.
 BODY_LIMIT = 512 * 1024  # enough for a 100,000 character chat message
@@ -113,6 +140,23 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 # Allowed values for STUDIO_HOST: loopback only
 LOOPBACK_BIND = {"127.0.0.1", "::1", "localhost"}
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# What reads or changes files outside Studio's folder, hands out a secret or starts a program: refused also when this
+# computer cannot say whose program asks. Method ("" = every one) and start of the path. The routes that connect and
+# start programs have the same rule (`connections._own_account`), and a question to a chat that searches the shared
+# folders (app.py). `tests/test_peer.py` goes through all routes.
+PROVEN_ONLY = (
+    ("", "/api/agent/"),  # all but the list of the runs
+    ("", "/api/backup/"),  # all but the state
+    ("GET", "/api/connections"),  # commands and addresses can hold a key
+    ("POST", "/api/update/apply"),
+    ("GET", "/api/wissen/durchsuchen"),
+    ("POST", "/api/wissen/ordner"),
+    ("POST", "/api/wissen/suche"),
+    ("", "/api/sources/"),
+    ("POST", "/api/workspace/schedules"),
+    ("GET", "/api/local-api/token"),
+    ("POST", "/api/local-api/token"),
+)
 # Refused requests share one row of the security log per this many seconds
 DENIED_ROW_SECONDS = 60
 
@@ -202,9 +246,16 @@ def _with_security_headers(headers: Iterable[tuple[bytes, bytes]]) -> list[tuple
     return out
 
 
-async def _reject(send, status: int, detail: str, path: str, code: str | None = None) -> None:
+def proven_only(method: str, path: str) -> bool:
+    path = path.lower()
+    return any(method == (wanted or method) and path.startswith(start) for wanted, start in PROVEN_ONLY)
+
+
+async def _reject(send, status: int, detail: str, path: str, code: str | None = None, headers: Iterable[tuple[bytes, bytes]] = ()) -> None:
     if is_api_path(path):
-        data = json.dumps(api_error_payload(status, detail, code), ensure_ascii=False).encode("utf-8")
+        messages = path == API_PREFIX + "/messages" or path.startswith(API_PREFIX + "/messages/")
+        payload = anthropic_error_payload(status, detail) if messages else api_error_payload(status, detail, code)
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         ctype = b"application/json; charset=utf-8"
     elif path.startswith(("/api", "/media")):
         data = json.dumps({"detail": detail}, ensure_ascii=False).encode("utf-8")
@@ -221,6 +272,7 @@ async def _reject(send, status: int, detail: str, path: str, code: str | None = 
                     (b"content-type", ctype),
                     (b"content-length", str(len(data)).encode()),
                     (b"cache-control", b"no-store"),
+                    *headers,
                 ]
             ),
         }
@@ -277,6 +329,18 @@ class LocalOnlyMiddleware:
         if any(ord(c) < 32 or ord(c) == 127 for c in path):
             return await _reject(send, 400, msg("security.bad_request"), "/", "bad_path")
 
+        connection = peer.of(scope)
+        if connection is not None:
+            account = await connection.account()
+            if account not in (peer.OWN, peer.UNKNOWN):
+                self._log_denied()
+                why = "other_account" if account == peer.OTHER else "account_unclear"
+                # The next connection is a new question
+                return await _reject(send, 403, msg(f"security.{why}"), path, why, [(b"connection", b"close")])
+            if account == peer.UNKNOWN and proven_only(method, path):
+                self._log_denied()
+                return await _reject(send, 403, msg("security.account_unknown"), path, "account_unknown")
+
         if enterprise.enabled():
             if path == "/api/enterprise/proof" and method == "GET":
                 answer = enterprise.proof(headers.get("x-studio-nonce", ""))
@@ -290,11 +354,14 @@ class LocalOnlyMiddleware:
                 return await _reject(send, 403, msg(enterprise.denied()), path, "enterprise")
 
         site = headers.get("sec-fetch-site")
+        # Browsers send the Sec-Fetch headers together. The `fetch` of Node.js (many editors and agents) sends
+        # the mode alone: that is a program, and no page can leave the other headers out.
+        lone_mode = headers.get("sec-fetch-mode") == "cors" and site is None and "sec-fetch-dest" not in headers
         if is_api_path(path) and (
             method == "OPTIONS"
             or "origin" in headers
             or (site is not None and site != "none")
-            or "sec-fetch-mode" in headers
+            or "sec-fetch-mode" in headers and not lone_mode
         ):
             # browsers (any page, also our own UI) never reach the local API; no CORS, no preflight
             return await _reject(send, 403, msg("security.api_browser"), path, "browser_request")
@@ -323,7 +390,8 @@ class LocalOnlyMiddleware:
                 if declared > limit:
                     return await _reject(send, 413, msg("security.too_large"), path, "too_large")
             else:
-                if limit and path.startswith(("/api/workspace/adapter", "/api/workspace/transform", MODEL_IMPORT_PREFIX)):
+                if limit and (path.startswith(("/api/workspace/adapter", "/api/workspace/transform", MODEL_IMPORT_PREFIX))
+                              or path in ("/api/chat-import", "/api/videos/file", "/api/videos/music")):
                     return await _reject(send, 411, msg("security.bad_request"), path)
                 # without Content-Length (chunked): count along and buffer within the limit
                 body = await _read_limited(receive, limit)

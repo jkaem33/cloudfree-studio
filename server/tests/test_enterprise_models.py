@@ -345,7 +345,7 @@ def test_audio_reads_the_files_again_before_the_worker_starts(make_app, monkeypa
 
     async def execute(request, action, files, data, count=0):
         ran.append(action)
-        return b"RIFF1234WAVE" if action == "tts" else b"PK\x03\x04" if action == "music" else b'{"text": "x", "turns": []}'
+        return b"RIFF1234WAVE" if action == "tts" else b"PK\x03\x04" if action == "music" else b'{"text": "x", "parts": [{"text": "x", "start": 0, "end": 1}], "turns": []}'
 
     monkeypatch.setattr(audio_tools, "execute", execute)
     sound = io.BytesIO()

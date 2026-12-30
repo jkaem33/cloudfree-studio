@@ -2,8 +2,9 @@ import { LayerEditor } from './LayerEditor'
 import { clearView } from '../lib/underlap'
 import { revealTile } from '../lib/revealTile'
 import { keepPage } from '../lib/history'
+import { pressed, type ShortcutId } from '../lib/shortcuts'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, Grid2x2, ImageOff, Info, MessageSquare, PencilLine, ScanSearch, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clapperboard, Copy, Ellipsis, Grid2x2, ImageOff, Info, Layers, MessageSquare, PencilLine, ScanSearch, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { StudioImage } from '../api/types'
 import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
@@ -11,10 +12,14 @@ import { SIZES, artLabel, basePrompt, modelOf, strengthText, duration, engineLab
 import { promptLang } from '../lib/promptTools'
 import { StarRating, variantLabel } from './ImageExtras'
 import { ImageDescription } from './Knowledge'
+import { takeChange } from './GalleryTools'
+import { MenuButton, type MenuEntry } from './ChatExtras'
 import { DownloadMenu, EditPanel, MaskCanvas, UpscaleMenu, type MaskHandle } from './ViewerTools'
 import { IconButton, PHONE_QUERY, Spinner, copyText, cx, undoHint, useAnnounce, useMediaQuery, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
 import { editMode } from '../lib/platform'
+import { openModelsPage } from '../state/models'
+import { newVideo } from '../state/videos'
 
 interface Props {
   list: StudioImage[]
@@ -32,8 +37,13 @@ interface Props {
   onDiscuss?: (img: StudioImage, kritik: boolean) => Promise<void> | void
 }
 
+const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)'
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const VIEWER_KEYS = [
+  ['viewer.favorite', 'fav'], ['viewer.prompt', 'prompt'], ['viewer.actualSize', 'zoom'],
+  ['viewer.zoomIn', 'zoomIn'], ['viewer.zoomOut', 'zoomOut'], ['viewer.fit', 'fit'],
+] as const satisfies readonly (readonly [ShortcutId, string])[]
 
 /** Transform that maps the box `to` onto the box `from` (both in viewport coordinates). */
 function invert(from: DOMRect, to: DOMRect) {
@@ -120,6 +130,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   /** The image file is gone (moved away, never written): say so instead of spinning forever. */
   const [failed, setFailed] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
+  /** The fold with all the figures stays as it was left while leafing through. */
+  const [factsOpen, setFactsOpen] = useState(false)
   const [closing, setClosing] = useState<'fly' | 'fade' | null>(null)
   /** The last step came from a swipe: the new picture slides in from this side. */
   const enterFrom = useRef<number>(0)
@@ -200,12 +212,14 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   useEffect(() => {
     setFailed(false)
     setPromptOpen(false)
-    setEditOpen(false)
+    // "Change this picture" in the gallery opens the panel right away
+    setEditOpen(!!img && takeChange(img.id))
     setMasking(false)
     setPainted(false)
     zoomRef.current = null
     setZoomState(null)
     setZoomNote('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [img?.id])
 
   // a new window size changes the fitted size: start fitted again
@@ -284,7 +298,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      const modified = e.metaKey || e.ctrlKey || e.altKey
+      if (e.defaultPrevented || (modified && !VIEWER_KEYS.some(([id]) => pressed(e, id)))) return
       if ((e.target as HTMLElement | null)?.closest?.('textarea, input, select, [role="slider"], [role="menu"]')) return
       if (document.querySelector('dialog[open].confirm')) return
       // The image editor lies above the viewer: its keys must not trash or leave the picture below.
@@ -300,18 +315,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
         }
         return
       }
-      const key = e.key.toLowerCase()
-      const simple: Partial<Record<string, keyof KeyActions>> = {
-        f: 'fav',
-        p: 'prompt',
-        z: 'zoom',
-        '+': 'zoomIn',
-        '=': 'zoomIn',
-        '-': 'zoomOut',
-        '0': 'fit',
-      }
-      const act = simple[key]
-      if (act && act !== 'pan') {
+      const act = VIEWER_KEYS.find(([id]) => pressed(e, id))?.[1]
+      if (act) {
         e.preventDefault()
         keyActions.current[act]()
         return
@@ -656,6 +661,15 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       setVariantsBusy(false)
     }
   }
+  /** Everything that is used less often, or that starts something elsewhere. */
+  const more: MenuEntry[] = [
+    // A picture from the image editor has no description of its own
+    ...(img.prompt ? [{ key: 'prompt', label: t('image.viewer.usePrompt'), icon: <PencilLine {...ICON} />, onSelect: () => onUsePrompt(img) }] : []),
+    ...(onDiscuss && status?.llm.vision ? [
+      { key: 'chat', label: t('image.viewer.discuss'), icon: <MessageSquare {...ICON} />, disabled: discussing != null, onSelect: () => void discuss(false) },
+      { key: 'kritik', label: t('image.viewer.critique'), icon: <ScanSearch {...ICON} />, disabled: discussing != null, onSelect: () => void discuss(true) },
+    ] : []),
+  ]
   const canZoom = !failed && !editOpen && !masking
   canZoomRef.current = canZoom
   keyActions.current = {
@@ -830,6 +844,12 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               </button>
             </div>
           )}
+          {mobile && !infoOpen && !zoom && !masking && (
+            <button type="button" className="viewer__open" onClick={() => setInfoOpen(true)}>
+              {t('image.viewer.openActions')}
+              <ChevronUp width={15} height={15} strokeWidth={1.75} aria-hidden />
+            </button>
+          )}
           <p className="sr-only" role="status">
             {zoomNote}
           </p>
@@ -860,7 +880,6 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                 <Star width={18} height={18} strokeWidth={1.75} aria-hidden />
               </IconButton>
             </div>
-            <LayerEditor key={img.id} draft={img.id} url={imageUrl(img)} />
             {img.source && !oldRefined && (
               <p className="viewer__pair">
                 {img.art === 'hochskalieren' ? t('image.viewer.upscaledFrom') : t('image.viewer.changedFrom')}
@@ -868,6 +887,74 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   {img.source.sheet ?? t('image.viewer.original')}
                 </button>
               </p>
+            )}
+
+            {editOpen && editMode(status?.features) !== 'none' ? (
+              <EditPanel
+                img={img}
+                masking={masking}
+                onMasking={(on) => {
+                  setMasking(on)
+                  if (!on) setPainted(false)
+                }}
+                painted={painted}
+                brush={brush}
+                onBrush={setBrush}
+                mask={maskRef}
+                onClose={closeEdit}
+              />
+            ) : (
+              <div className="viewer__actions">
+                {canEdit && !editOpen && (
+                  <button ref={editButton} type="button" className="btn btn--primary btn--block" onClick={() => setEditOpen(true)}>
+                    <WandSparkles {...ICON} />
+                    {t('image.viewer.change')}
+                  </button>
+                )}
+                {canEdit && editOpen && (
+                  <div className="viewer__missing" role="status">
+                    <p>{t('image.viewer.changeMissing')}</p>
+                    <button type="button" className="btn btn--primary btn--block" autoFocus onClick={() => openModelsPage('image')}>
+                      {t('image.viewer.changeModels')}
+                    </button>
+                  </div>
+                )}
+                <div className="viewer__actions-row">
+                  {canEdit && !edited && basePrompt(img) && (
+                    <button type="button" className="btn btn--secondary" disabled={variantsBusy} onClick={variants} title={t('image.viewer.variantsTitle')}>
+                      {variantsBusy ? <Spinner size={14} /> : <Grid2x2 {...ICON} />}
+                      <span className="btn__text">{t('image.viewer.variants')}</span>
+                    </button>
+                  )}
+                  {!failed && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary"
+                      title={t('image.viewer.videoTitle')}
+                      onClick={() => newVideo({ image: { id: img.id, url: imageUrl(img), width: img.width, height: img.height } })}
+                    >
+                      <Clapperboard {...ICON} />
+                      <span className="btn__text">{t('image.viewer.video')}</span>
+                    </button>
+                  )}
+                  {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
+                  <DownloadMenu img={img} />
+                  {!failed && <LayerEditor key={img.id} draft={img.id} url={imageUrl(img)} icon={<Layers {...ICON} />} />}
+                  {more.length === 1 && (
+                    <button type="button" className="btn btn--secondary" disabled={more[0].disabled} onClick={more[0].onSelect}>
+                      {more[0].icon}
+                      <span className="btn__text">{more[0].label}</span>
+                    </button>
+                  )}
+                  {more.length > 1 && (
+                    <MenuButton label={t('image.viewer.moreLabel')} className="btn btn--secondary" items={more}>
+                      {discussing ? <Spinner size={14} /> : <Ellipsis {...ICON} />}
+                      <span className="btn__text">{t('image.viewer.more')}</span>
+                      <ChevronDown width={14} height={14} aria-hidden className="btn__chev" />
+                    </MenuButton>
+                  )}
+                </div>
+              </div>
             )}
 
             {img.prompt && <div className="viewer__block">
@@ -912,152 +999,85 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
 
             <ImageDescription img={img} />
 
-            <dl className="specs">
-              {/* A picture from the image editor has no seed and no model */}
-              {img.seed != null && <div>
-                <dt>{t('image.viewer.seed')}</dt>
-                <dd>
-                  <button
-                    type="button"
-                    className="specs__copy"
-                    onClick={() => doCopy('seed', String(img.seed))}
-                    title={t('image.viewer.copySeed')}
-                    aria-label={t('image.viewer.copySeedValue', { seed: String(img.seed) })}
-                  >
-                    {img.seed}
-                    {copied === 'seed' ? <Check width={12} height={12} aria-hidden /> : <Copy width={12} height={12} aria-hidden />}
-                  </button>
-                </dd>
-              </div>}
-              <div>
-                <dt>{t('image.viewer.size')}</dt>
-                <dd>
-                  {img.width} × {img.height}
-                </dd>
-              </div>
-              {img.steps != null && <div>
-                <dt>{t('image.viewer.steps')}</dt>
-                <dd>
-                  {img.steps_sampled && img.steps_sampled !== img.steps
-                    ? t('image.viewer.stepsOf', { sampled: img.steps_sampled, steps: img.steps })
-                    : img.steps}
-                </dd>
-              </div>}
-              <div>
-                <dt>{t('image.viewer.duration')}</dt>
-                <dd>{duration(secs)}</dd>
-              </div>
-              {(img.model_name || img.art !== 'werkzeug') && <div className="specs__wide">
-                <dt>{t('image.viewer.model')}</dt>
-                <dd>{modelOf(img)}</dd>
-              </div>}
-              {engine && (
-                <div className="specs__wide">
-                  <dt>{t('image.viewer.engine')}</dt>
-                  <dd>{engine}</dd>
-                </div>
-              )}
-              {img.strength != null && img.art !== 'hochskalieren' && !oldRefined && (
-                <div>
-                  <dt>{t('image.viewer.strength')}</dt>
-                  <dd>
-                    {strengthText(img.strength)} <span className="specs__sub">{t('image.viewer.strengthHint')}</span>
-                  </dd>
-                </div>
-              )}
-              {img.figuren && img.figuren.length > 0 && (
-                <div>
-                  <dt>{t('image.viewer.characters')}</dt>
-                  <dd>{img.figuren.map((f) => `@${f}`).join(', ')}</dd>
-                </div>
-              )}
-              <div className="specs__wide">
-                <dt>{t('image.viewer.created')}</dt>
-                <dd>{fullDate(img.created_at)}</dd>
-              </div>
-              <div className="specs__wide">
-                <dt>{t('image.viewer.rating')}</dt>
-                <dd>
-                  <StarRating img={img} />
-                </dd>
-              </div>
-            </dl>
+            <div className="viewer__rating">
+              <span className="viewer__label">{t('image.viewer.rating')}</span>
+              <StarRating img={img} />
+            </div>
 
-            {editOpen ? (
-              <EditPanel
-                img={img}
-                masking={masking}
-                onMasking={(on) => {
-                  setMasking(on)
-                  if (!on) setPainted(false)
-                }}
-                painted={painted}
-                brush={brush}
-                onBrush={setBrush}
-                mask={maskRef}
-                onClose={closeEdit}
-              />
-            ) : (
-              <div className="viewer__actions">
-                <div className="viewer__actions-row">
-                  {/* A picture from the image editor has no prompt */}
-                  {img.prompt && (
-                    <button type="button" className="btn btn--secondary" onClick={() => onUsePrompt(img)}>
-                      <PencilLine width={15} height={15} strokeWidth={1.75} aria-hidden />
-                      {t('image.viewer.usePrompt')}
-                    </button>
-                  )}
-                  <DownloadMenu img={img} />
-                  {canEdit && editMode(status?.features) !== 'none' && (
-                    <button ref={editButton} type="button" className="btn btn--secondary" onClick={() => setEditOpen(true)}>
-                      <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />
-                      {t('image.viewer.change')}
-                    </button>
-                  )}
-                  {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
-                  {onDiscuss && status?.llm.vision && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn--secondary"
-                        disabled={discussing != null}
-                        onClick={() => void discuss(false)}
-                        aria-label={t('image.viewer.discussLabel')}
-                        title={t('image.viewer.discussTitle')}
-                      >
-                        {discussing === 'chat' ? <Spinner size={14} /> : <MessageSquare width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                        {t('image.viewer.discuss')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--secondary"
-                        disabled={discussing != null}
-                        onClick={() => void discuss(true)}
-                        title={t('image.viewer.critiqueTitle')}
-                      >
-                        {discussing === 'kritik' ? <Spinner size={14} /> : <ScanSearch width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                        {t('image.viewer.critique')}
-                      </button>
-                    </>
-                  )}
-                  {canEdit && !edited && basePrompt(img) && (
+            <details className="mm-more viewer__facts" open={factsOpen} onToggle={(e) => setFactsOpen(e.currentTarget.open)}>
+              <summary>{t('image.viewer.facts')}</summary>
+              <p className="viewer__facts-note">{t('image.viewer.factsNote')}</p>
+              <dl className="specs">
+                {/* A picture from the image editor has no seed and no model */}
+                {img.seed != null && <div>
+                  <dt>{t('image.viewer.seed')}</dt>
+                  <dd>
                     <button
                       type="button"
-                      className="btn btn--secondary"
-                      disabled={variantsBusy}
-                      onClick={variants}
-                      title={t('image.viewer.variantsTitle')}
+                      className="specs__copy"
+                      onClick={() => doCopy('seed', String(img.seed))}
+                      title={t('image.viewer.copySeed')}
+                      aria-label={t('image.viewer.copySeedValue', { seed: String(img.seed) })}
                     >
-                      {variantsBusy ? <Spinner size={14} /> : <Grid2x2 width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                      {t('image.viewer.variants')}
+                      {img.seed}
+                      {copied === 'seed' ? <Check width={12} height={12} aria-hidden /> : <Copy width={12} height={12} aria-hidden />}
                     </button>
-                  )}
+                  </dd>
+                </div>}
+                <div>
+                  <dt>{t('image.viewer.size')}</dt>
+                  <dd>
+                    {img.width} × {img.height}
+                  </dd>
                 </div>
-                <button type="button" className="btn btn--ghost-danger btn--block" disabled={deleting} onClick={trash}>
-                  {deleting ? <Spinner size={14} /> : <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />}
-                  {t('image.viewer.toTrash')}
-                </button>
-              </div>
+                {img.steps != null && <div>
+                  <dt>{t('image.viewer.steps')}</dt>
+                  <dd>
+                    {img.steps_sampled && img.steps_sampled !== img.steps
+                      ? t('image.viewer.stepsOf', { sampled: img.steps_sampled, steps: img.steps })
+                      : img.steps}
+                  </dd>
+                </div>}
+                <div>
+                  <dt>{t('image.viewer.duration')}</dt>
+                  <dd>{duration(secs)}</dd>
+                </div>
+                {(img.model_name || img.art !== 'werkzeug') && <div className="specs__wide">
+                  <dt>{t('image.viewer.model')}</dt>
+                  <dd>{modelOf(img)}</dd>
+                </div>}
+                {engine && (
+                  <div className="specs__wide">
+                    <dt>{t('image.viewer.engine')}</dt>
+                    <dd>{engine}</dd>
+                  </div>
+                )}
+                {img.strength != null && img.art !== 'hochskalieren' && !oldRefined && (
+                  <div>
+                    <dt>{t('image.viewer.strength')}</dt>
+                    <dd>
+                      {strengthText(img.strength)} <span className="specs__sub">{t('image.viewer.strengthHint')}</span>
+                    </dd>
+                  </div>
+                )}
+                {img.figuren && img.figuren.length > 0 && (
+                  <div>
+                    <dt>{t('image.viewer.characters')}</dt>
+                    <dd>{img.figuren.map((f) => `@${f}`).join(', ')}</dd>
+                  </div>
+                )}
+                <div className="specs__wide">
+                  <dt>{t('image.viewer.created')}</dt>
+                  <dd>{fullDate(img.created_at)}</dd>
+                </div>
+              </dl>
+            </details>
+
+            {!editOpen && (
+              <button type="button" className="btn btn--ghost-danger btn--block" disabled={deleting} onClick={trash}>
+                {deleting ? <Spinner size={14} /> : <Trash2 {...ICON} />}
+                {t('image.viewer.toTrash')}
+              </button>
             )}
           </section>
         )}

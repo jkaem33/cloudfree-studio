@@ -371,6 +371,7 @@ def test_no_mark_when_the_earlier_state_is_not_certain(backend, tiny, tmp_path):
     assert not backend._can_mark(backend.session)
 
     search = TinyBackend(tmp_path / "hf-tiny", tiny)
+    search._template_process = lambda mode: Letters()  # it turns the prompt into tokens for a model from the search
     search.load()
     prompt = Letters().apply_chat_template([user("Eins")])
     list(search.stream(prompt, 5, cache=CacheUse("c1", "k0", "Eins")))
@@ -387,6 +388,50 @@ def test_another_chat_and_forgetting_leave_nothing(backend):
     other = [{"role": "system", "content": "Kurz."}, user("Eins")]
     list(backend.stream(backend.render_prompt(other, False), 5, cache=CacheUse("c2", "k0", "Eins")))
     assert backend.session.chat_id == "c2" and backend.session.mark.position < 100
+    backend.unload()
+    assert backend.session is None
+
+
+def test_the_local_api_reuses_the_same_start_beside_the_chat(backend, tiny, tmp_path):
+    """prefix_cache.py with a real cache: what is held is what was sent, and the chat keeps its own.
+
+    Answers are compared only where both runs read the same parts: numbers differ a little otherwise."""
+    import mlx.core as mx
+
+    _, _, chat = ask(backend, [user("Eins")], "k0", commit="k1")
+
+    def answer(b, messages, stop=None):
+        mx.random.seed(7)
+        prompt = b.render_prompt([{"role": "system", "content": SYSTEM}, *messages], False)
+        chunks = list(b.stream(prompt, 12, sampling=sampling_for("normal", False), cache=CacheUse("", prefix=True), stop=stop))
+        text = "".join(c.text for c in chunks)
+        if chunks:
+            sent = Letters().encode(prompt)
+            assert b.shared.session.tokens[:len(sent)] == sent and len(sent) < len(b.shared.session.tokens) <= len(sent) + 12
+        return text, chunks[-1].prompt_tokens if chunks else 0
+
+    def cold(messages):
+        other = TinyBackend(tmp_path / "other", tiny)
+        other.load()
+        return answer(other, messages)
+
+    history = [user("Lies die Datei.")]
+    first = answer(backend, history)
+    assert first == cold(history) and first[1] > 2048
+    history += [{"role": "assistant", "content": first[0]}, user("Ergebnis: 42")]
+    second = answer(backend, history)
+    assert second[1] < 200
+    # Stop while reading a long result, then the same request again
+    history += [{"role": "assistant", "content": "anders"}, user("Zeile. " * 700)]
+    assert answer(backend, history, stop=StopAfter(1)) == ("", 0)
+    assert answer(backend, history)[1] < 3500  # the first part of the result was not read twice
+    # another task keeps the system message
+    other_task = [user("Ganz etwas anderes")]
+    again = answer(backend, other_task)
+    assert again[0] == cold(other_task)[0] and again[1] < 200
+    assert backend.session.key == "k1" and same(held(backend), chat)
+    backend.drop_prefix()
+    assert backend.shared.session is None and backend.session is not None
     backend.unload()
     assert backend.session is None
 

@@ -107,7 +107,8 @@ def test_document_errors_in_both_languages(english):
         extract("setup.exe", b"MZ")
     assert err.value.status == 415 and err.value.key == "docs.unsupported"
     assert err.value.detail == (
-        "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), text, tables (CSV) and code. Other formats do not work."
+        "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code. "
+        "Other formats do not work."
     )
     with i18n.use_lang("de"), pytest.raises(DocumentError, match="Andere Formate gehen nicht"):
         extract("setup.exe", b"MZ")
@@ -161,7 +162,7 @@ def test_knowledge_texts_and_stored_reasons(english, tmp_path):
         assert folders.display(home / "Documents") == "~/Dokumente"
         assert [s["name"] for s in folders.shortcuts()] == ["Dokumente"]
     # reasons stored in German (older index) are shown in English, unknown text stays
-    assert reason_text("nur in iCloud, nicht geladen") == "only in iCloud, not downloaded"
+    assert reason_text("nur in iCloud, nicht geladen") == "only in the cloud, not downloaded"  # as it was called before
     assert reason_text("zu groß (über 25 MB)") == "too large (over 25 MB)"
     assert reason_text("zu groß (über 5 MB)") == "too large (over 5 MB)"
     assert reason_text("Das PDF ließ sich nicht lesen. Ist es beschädigt?") == "The PDF could not be read. Is it damaged?"

@@ -1,0 +1,104 @@
+/* The tour (Tour.tsx): a ring around the real control and a card beside it. Neither takes clicks from the page. */
+.tour-ring {
+  position: fixed;
+  z-index: 98;
+  border: 2px solid var(--focus);
+  border-radius: var(--r-md);
+  pointer-events: none;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 22%, transparent);
+  transition: left 200ms var(--ease-out), top 200ms var(--ease-out), width 200ms var(--ease-out), height 200ms var(--ease-out);
+}
+.tour-ring[data-done] {
+  border-color: var(--ok-ink);
+}
+.tour-card {
+  position: fixed;
+  z-index: 99;
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+  transition: left 200ms var(--ease-out), top 200ms var(--ease-out);
+}
+.tour-card header,
+.tour-card footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.tour-card h2 {
+  margin: 0 0 var(--s-1);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+.tour-card h2:focus {
+  outline: none; /* focused only so that a screen reader starts here */
+}
+.tour-card p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.tour-card p + p {
+  margin-top: var(--s-1);
+}
+.tour-card p > svg {
+  vertical-align: -2px;
+  color: var(--ok-ink);
+}
+.tour-card footer {
+  margin-top: var(--s-4);
+}
+.tour-card__count {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.tour-card__steps {
+  display: flex;
+  gap: var(--s-2);
+  margin-left: auto;
+}
+.tour-card--offer {
+  top: 72px;
+  right: 12px;
+}
+/* on a phone it would lie on the open side menu */
+body:has(.scrim):has(.sidebar-slot:not([inert])) .tour-card--offer {
+  display: none;
+}
+/* a phone has no free corner at the top: at the foot, above the tabs, the message field stays free */
+@media (max-width: 743px) {
+  .tour-card--offer {
+    top: auto;
+    right: 12px;
+    bottom: calc(57px + env(safe-area-inset-bottom, 0px) + 12px);
+    left: 12px;
+    width: auto;
+  }
+  .kb-open .tour-card--offer {
+    display: none;
+  }
+}
+.tour-card--offer footer {
+  justify-content: flex-end;
+}
+/* these buttons otherwise show only under the pointer */
+[data-tour-step='note'] .msg--user .msg__copy {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring,
+  .tour-card {
+    transition: none;
+  }
+}

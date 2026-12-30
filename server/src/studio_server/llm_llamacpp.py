@@ -9,9 +9,10 @@ How it works (one process per loaded model, like the image engine):
   Without `-ngl`, llama.cpp puts as many layers on the graphics card as its free memory holds and
   the rest on the processor (`--fit`, on by default). It adjusts only what is not set, so the
   context stays as given and any `-ngl` would switch it off (see `gpu_layers_setting`).
-  Loading ends when `GET /health` answers 200 and `GET /props` names our model file
-  (so a foreign server that grabbed the port is never used). If the port was taken in
-  the meantime, it retries on another port.
+  Loading ends when `GET /health` answers 200, the listening socket belongs to the child
+  (`listener.py`) and `GET /props` names our model file, so a foreign server that grabbed the
+  port is never used. Before that nothing goes there, not even the key. If the port was taken
+  in the meantime, it retries on another port.
 - `render_prompt()` asks the running server to apply the chat template:
   `POST /apply-template` with `chat_template_kwargs.enable_thinking`. Studio keeps the
   rendered text, exactly as with MLX, so `ThinkParser`, "Continue" (prefix) and tools
@@ -42,7 +43,9 @@ fake server (`tests/fake_llama_server.py`).
 
 from __future__ import annotations
 
+import array
 import base64
+import http.client
 import json
 import logging
 import os
@@ -61,7 +64,7 @@ from typing import Any, Callable, Iterable, Iterator, Sequence
 
 import httpx
 
-from . import i18n, platform_support
+from . import i18n, listener, platform_support
 from .i18n import msg
 from .llm import (
     CONTEXT_LIMIT,
@@ -72,10 +75,12 @@ from .llm import (
     TOOL_CALL,
     CacheUse,
     Chunk,
+    ContextFull,
     ThinkParser,
     sampling_for,
     unplanned_tools,
 )
+from .visible_text import Changed, Marks
 
 log = logging.getLogger("studio.llamacpp")
 
@@ -111,10 +116,6 @@ i18n.register({
     "llm.llama.error": {
         "en": "llama-server reported an error: {detail}",
         "de": "llama-server meldet einen Fehler: {detail}",
-    },
-    "llm.llama.context_full": {
-        "en": "The chat is longer than the model's context. Summarize it and continue in a new chat.",
-        "de": "Der Chat ist länger als der Kontext des Modells. Fass ihn zusammen und mach in einem neuen Chat weiter.",
     },
 })
 
@@ -269,11 +270,72 @@ def find_gguf(model_path: Path) -> tuple[Path | None, Path | None]:
     return (models[0] if models else None), (mmproj[0] if mmproj else None)
 
 
+HEADER_BYTES = 64 * 1024**2  # up to the kinds of the tokens; usual files have them within the first 10 MB
+
+
+def control_tokens(model: Path) -> list[str]:
+    """The tokens llama-server reads as control tokens in a prompt, from the header of the GGUF file."""
+    sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    tokens: list[bytes] = []
+    kinds: array.array = array.array("i")
+    with open(model, "rb") as f:
+
+        def number(n: int) -> int:
+            data = f.read(n)
+            if len(data) != n:
+                raise ValueError("the header ends too early")
+            if f.tell() > HEADER_BYTES:
+                raise ValueError("the header is too large")
+            return int.from_bytes(data, "little")
+
+        def size(largest: int = 1 << 24) -> int:
+            n = number(8)
+            if n > largest:
+                raise ValueError("a size in the header is too large")
+            return n
+
+        if f.read(4) != b"GGUF" or number(4) not in (2, 3):
+            raise ValueError("not a GGUF file")
+        number(8)
+        for _ in range(size()):
+            key, kind = f.read(size(1 << 16)), number(4)
+            of, count = (number(4), size()) if kind == 9 else (kind, 1)
+            if key == b"tokenizer.ggml.tokens" and of == 8:
+                tokens = [f.read(size(1 << 16)) for _ in range(count)]
+            elif key == b"tokenizer.ggml.token_type" and of in (4, 5):
+                kinds.frombytes(f.read(4 * count))
+                if sys.byteorder == "big":
+                    kinds.byteswap()
+            elif of == 8:
+                for _ in range(count):
+                    f.seek(size(), 1)
+            elif of in sizes:
+                f.seek(sizes[of] * count, 1)
+            else:
+                raise ValueError("unknown type")
+            if tokens and kinds:
+                break
+    # 2 = unknown, 3 = control
+    return [t.decode("utf-8", errors="ignore") for t, k in zip(tokens, kinds, strict=False) if k in (2, 3)]
+
+
 def free_port(host: str = HOST) -> int:
     """A port that is free right now (the OS picks it). Another process may still grab it."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind((host, 0))
         return int(s.getsockname()[1])
+
+
+def answers(port: int) -> bool:
+    """`GET /health` says 200. Without the key and on a connection of its own: whose port this is, is still open."""
+    connection = http.client.HTTPConnection(HOST, port, timeout=2)
+    try:
+        connection.request("GET", "/health")
+        return connection.getresponse().status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
 
 
 # CUDA runtime libraries of the cudart-* archives (the Linux ones unpack into a folder next to the build)
@@ -518,6 +580,7 @@ class LlamaCppBackend:
         self._closing = False
         # Filled from /props after loading (for the UI and diagnostics)
         self.props: dict[str, Any] = {}
+        self._marks: Marks | None = None
         # Why the last start uses no graphics card although the build is made for one (cpu_reason())
         self.cpu_reason: str | None = None
 
@@ -641,13 +704,7 @@ class LlamaCppBackend:
         self._record_pid(self.proc.pid)
         self._reader = threading.Thread(target=self._read_output, args=(self.proc,), name="llama-server-log", daemon=True)
         self._reader.start()
-        self._client = httpx.Client(
-            base_url=self.base_url,
-            headers={"Authorization": f"Bearer {self._api_key}"},
-            timeout=httpx.Timeout(connect=5.0, read=None, write=60.0, pool=5.0),
-            trust_env=False,  # never through a proxy: it is our own child on loopback
-        )
-        self._wait_ready(model)
+        self._wait_ready(model, port)
 
     def _read_output(self, proc: subprocess.Popen) -> None:
         stream = proc.stdout
@@ -663,8 +720,8 @@ class LlamaCppBackend:
         except OSError:
             pass
 
-    def _wait_ready(self, model: Path) -> None:
-        assert self.proc is not None and self._client is not None
+    def _wait_ready(self, model: Path, port: int) -> None:
+        assert self.proc is not None
         deadline = time.monotonic() + self.start_timeout
         delay = 0.05
         while True:
@@ -679,14 +736,19 @@ class LlamaCppBackend:
                     log.warning("llama-server found too little free graphics memory: %s", full)
                     raise RuntimeError(msg("llm.llama.no_graphics_memory"))
                 raise RuntimeError(msg("llm.llama.start_failed", code=code, detail=detail[-600:]).strip())
-            try:
-                r = self._client.get("/health", timeout=2.0)
-                if r.status_code == 200:
-                    if self._is_ours(model):
-                        return
-                    raise _PortTaken("another server answers on this port")
-            except httpx.TransportError:
-                pass
+            if answers(port):
+                whose = listener.of_child(self.proc.pid, HOST, port)
+                if whose == listener.OTHER:
+                    raise _PortTaken("a program of another account listens on this port")
+                self._client = httpx.Client(
+                    base_url=self.base_url,
+                    headers={"Authorization": f"Bearer {self._api_key}"},
+                    timeout=httpx.Timeout(connect=5.0, read=None, write=60.0, pool=5.0),
+                    trust_env=False,  # never through a proxy: it is our own child on loopback
+                )
+                if self._is_ours(model, whose == listener.OWN):
+                    return
+                raise _PortTaken("another server answers on this port")
             if time.monotonic() > deadline:
                 detail = " ".join(self.tail(6))
                 log.warning("llama-server not ready after %.0f s; last output: %s", self.start_timeout, detail or "(none)")
@@ -696,8 +758,11 @@ class LlamaCppBackend:
             time.sleep(delay)
             delay = min(delay * 1.5, 0.5)
 
-    def _is_ours(self, model: Path) -> bool:
-        """Our key works and /props names our model (not a foreign server on the port)."""
+    def _is_ours(self, model: Path, child: bool) -> bool:
+        """Our key works and /props names our model (not a foreign server on the port).
+
+        `child`: the port is known to be our child's. Only then a server too old to say this is taken as well.
+        """
         assert self._client is not None and self.proc is not None
         try:
             r = self._client.get("/props", timeout=5.0)
@@ -706,8 +771,7 @@ class LlamaCppBackend:
         if r.status_code in (401, 403):
             return False
         if r.status_code != 200:
-            # Very old servers without /props: rely on our process being alive
-            return self.proc.poll() is None
+            return child and self.proc.poll() is None
         try:
             props = r.json()
         except ValueError:
@@ -721,7 +785,7 @@ class LlamaCppBackend:
                 same = str(reported) == str(model)
             if not same:
                 return False
-        return self.proc.poll() is None
+        return (child or bool(reported)) and self.proc.poll() is None
 
     def unload(self) -> None:
         with self._lock:
@@ -853,17 +917,37 @@ class LlamaCppBackend:
             raise RuntimeError(msg("llm.llama.crashed") if client is not None else msg("llm.not_loaded"))
         return client
 
+    def _own_marks(self) -> Marks:
+        if self._marks is None:
+            special: list[str] = []
+            try:
+                model = self.model_file()
+                special = control_tokens(model) if model else []
+            except (OSError, ValueError) as exc:
+                log.warning("The control tokens of the model are not readable, only the usual ones are known: %s", exc)
+            self._marks = Marks(special)
+        return self._marks
+
+    def as_text(self, text: str) -> str:
+        return self._own_marks().text(text)
+
+    @property
+    def changed(self) -> Changed:
+        return self._own_marks().changed
+
     def render_prompt(
         self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None
     ) -> str:
         client = self._require()
+        marks = self._own_marks()
+        marker = MEDIA_MARKER if self._loaded_mmproj else None
         body: dict[str, Any] = {
-            "messages": [_template_message(m, MEDIA_MARKER if self._loaded_mmproj else None) for m in messages],
+            "messages": [_template_message(m, marker) for m in marks.messages(messages, tools)],
             "add_generation_prompt": True,
             "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
         }
         if tools:
-            body["tools"] = tools
+            body["tools"] = marks.within(tools)
         try:
             r = client.post("/apply-template", json=body, timeout=60.0)
         except httpx.TransportError as exc:
@@ -908,7 +992,9 @@ class LlamaCppBackend:
                 yield chunk
         if end is None or (stop is not None and stop.is_set()):
             return
-        closing = "" if ThinkParser.CLOSE in text else THINKING_CLOSING
+        thought = ThinkParser(thinking=True)
+        thought.feed(text)
+        closing = THINKING_CLOSING if thought.thinking else ""
         left = max_tokens - end.tokens - (THINKING_CLOSING_TOKENS if closing else 0)
         if left <= 0 or (end.context_tokens or 0) + THINKING_CLOSING_TOKENS >= self.ctx_size:
             yield end
@@ -985,7 +1071,7 @@ class LlamaCppBackend:
                 finished = False
                 for data in _sse_events(resp.iter_bytes()):
                     if "error" in data and not data.get("content"):
-                        raise RuntimeError(_error_text(data["error"]))
+                        raise _error(data["error"])
                     text = str(data.get("content") or "")
                     final = bool(data.get("stop"))
                     if ids is not None:
@@ -1078,6 +1164,8 @@ def _template_message(m: dict[str, Any], marker: str | None) -> dict[str, Any]:
         out["tool_calls"] = calls
     if m.get("role") == "tool" and m.get("tool_call_id"):
         out["tool_call_id"] = m["tool_call_id"]
+    if m.get("role") == "assistant" and m.get("reasoning_content"):
+        out["reasoning_content"] = m["reasoning_content"]
     return out
 
 
@@ -1124,14 +1212,13 @@ def _sse_events(blocks: Iterable[bytes]) -> Iterator[dict[str, Any]]:
             yield data
 
 
-def _error_text(err: Any) -> str:
-    if isinstance(err, dict):
-        inner = err.get("error", err)
-        if isinstance(inner, dict):
-            if inner.get("type") == "exceed_context_size_error":
-                return msg("llm.llama.context_full")
-            return msg("llm.llama.error", detail=str(inner.get("message") or inner)[:400])
-    return msg("llm.llama.error", detail=str(err)[:400])
+def _error(err: Any) -> RuntimeError:
+    inner = err.get("error", err) if isinstance(err, dict) else err
+    if isinstance(inner, dict):
+        if inner.get("type") == "exceed_context_size_error":
+            return ContextFull(int(inner.get("n_prompt_tokens") or 0), int(inner.get("n_ctx") or CONTEXT_LIMIT))
+        inner = inner.get("message") or inner
+    return RuntimeError(msg("llm.llama.error", detail=str(inner)[:400]))
 
 
 def _raise_for(r: httpx.Response) -> None:
@@ -1141,4 +1228,4 @@ def _raise_for(r: httpx.Response) -> None:
         data = r.json()
     except ValueError:
         data = {"message": r.text[:400] or f"HTTP {r.status_code}"}
-    raise RuntimeError(_error_text(data if isinstance(data, dict) and "error" in data else {"error": data}))
+    raise _error(data if isinstance(data, dict) and "error" in data else {"error": data})
