@@ -238,6 +238,26 @@ describe('edit and regenerate', () => {
   })
 })
 
+describe('an answer without a text', () => {
+  const thought = { thinking: 'Hm, `', stats: { finish_reason: 'stop', tokens: 8 } }
+
+  it('says so and offers a new one', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', '', thought)])
+    on('POST', /regenerate$/, () => sse(['token', { text: 'Now' }], ['done', { message: A('a9', 'Now') }]))
+    await open()
+    expect(host.querySelector('.msg-cut')?.textContent).toContain('No answer received')
+    await click('Regenerate')
+    expect(sent(/regenerate$/)).toHaveLength(1)
+    expect(host.querySelector('.msg-cut')).toBeNull()
+  })
+
+  it('says nothing where there is something else to see', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', '', { ...thought, stopped: true }), Q('q2', 'Second'), A('a2', 'Two', thought)])
+    await open()
+    expect(host.querySelector('.msg-cut')).toBeNull()
+  })
+})
+
 describe('an edit that broke off', () => {
   const kept = { message_id: 'q1', content: 'First, but longer', answer: 'Half an **ans' }
   const card = () => host.querySelector('[data-interrupted-edit]')

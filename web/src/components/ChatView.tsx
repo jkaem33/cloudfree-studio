@@ -2108,6 +2108,8 @@ function AssistantMessage({
   ].filter(Boolean).join(' · ')
   const state = [cut && !onContinue && t('chat.answer.cut'), m.stopped && t('chat.answer.stopped'), m.edited_at && t('chat.user.edited')].filter(Boolean).join(' · ')
   const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted || cut || !!m.auftraege?.length)
+  /** The model can end its turn while it still thinks: then there is nothing below the question. */
+  const empty = !live && !m.pending && !done && !!stats && !m.error && !m.calls?.length
 
   return (
     <div
@@ -2176,6 +2178,16 @@ function AssistantMessage({
         )}
         {m.error && !m.interrupted && <ErrorNote>{m.error} <NoModelHelp /></ErrorNote>}
         {m.error && !m.interrupted && !done && onRegenerate && <div className="msg-again"><OtherModel again={again} disabled={!canRegenerate} /></div>}
+        {empty && onRegenerate && (
+          <div className="msg-cut">
+            <span className="msg-cut__label">{t('chat.lost.text')}</span>
+            <button type="button" className="btn btn--secondary btn--xs" onClick={onRegenerate} disabled={!canRegenerate} title={t('chat.answer.regenerateTitle')}>
+              <RotateCw width={13} height={13} aria-hidden />
+              {t('chat.answer.regenerate')}
+            </button>
+            <OtherModel again={again} disabled={!canRegenerate} />
+          </div>
+        )}
         {live && <div className="msg__foot is-pending" aria-hidden />}
         {done && m.interrupted && (
           <div className="msg-cut" title={m.error ?? undefined}>

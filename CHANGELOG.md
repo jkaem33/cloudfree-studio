@@ -54,6 +54,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **Signs such as `<think>` or `<tool_call>` in code and texts** come back unchanged, and an answer that explains them no longer loses a part of its text. If the model thinks about such a sign, its thoughts no longer end up in the answer.
 - Very large presentations, comparisons, tables and pasted texts no longer freeze the window. Above a limit, Studio shows them as plain text and says so.
 - **Stop** also works while a model prepares your message.
+- If the model stops thinking without writing an answer, the chat says so and offers **Regenerate**.
 
 ### Security
 - **Other accounts on the same computer no longer get an answer from Studio:** no pages, chats, files or local API. Before Studio sends a key, a token or a question to another program on this computer, it checks whose program is at the other end. If the computer cannot say whose program asks, backups, the search in your folders, the list of connections and updates stay closed. On Windows, the new folders for chats and pictures outside your user folder are closed to other accounts if you installed Studio from source. Studio does not start while another program holds its port on the address `::1`, and names that address.
