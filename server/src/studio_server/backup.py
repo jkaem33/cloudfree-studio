@@ -49,8 +49,9 @@ log = logging.getLogger("studio.backup")
 # What version 1 (Studio 3.0 builds) saved; only these parts are touched when one is restored
 PARTS_V1 = ("chats", "documents", "chat_images", "templates", "characters", "storyboards", "projects",
             "system_prompt", "personas", "notes", "settings", "timing", "schedules")
-PARTS = (*PARTS_V1, "skills", "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state", "manners")
-IMAGES = "images"  # the one part in the media folder
+PARTS = (*PARTS_V1, "skills", "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state", "manners", "videos")
+IMAGES = "images"
+IN_MEDIA = (IMAGES, "videos")  # the parts in the media folder
 EXCLUDED = {
     "chats_trash": "trash", "projects_trash": "trash",
     "local_api": "secret token",
@@ -197,7 +198,7 @@ def fmt_bytes(n: int) -> str:
 
 # ---- What belongs to a backup ---------------------------------------------------------------
 def part_path(settings: Settings, part: str) -> Path:
-    return settings.images_dir if part == IMAGES else settings.data_path(part)
+    return settings.media_path(part) if part in IN_MEDIA else settings.data_path(part)
 
 
 def part_name(settings: Settings, part: str) -> str:

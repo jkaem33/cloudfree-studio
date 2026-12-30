@@ -401,6 +401,15 @@ async def monitor(request, event):
         await asyncio.sleep(.5)
 
 
+class Later(HTTPException):
+    """Not now, for a reason that passes: a window shows it, the queue of the video area tries again.
+    `soon`: only another job is in front of it."""
+
+    def __init__(self, detail, soon=False):
+        super().__init__(409, detail)
+        self.soon = soon
+
+
 class Progress:
     """How far a workspace job is. /api/status shows it as `media_job`, a streamed answer sends it."""
 
@@ -769,7 +778,7 @@ def register(app, studio):
             raise HTTPException(422, i18n.msg("creative.invalid"))
         await studio.assistant.preload_ended()
         if not studio.workbench.try_acquire(Holder("bild", item.name)):
-            raise HTTPException(409, i18n.msg("creative.busy"))
+            raise Later(i18n.msg("creative.busy"), soon=True)
         try:
             status = await asyncio.to_thread(backend.check)
             problem = status.problems.get("_engine")
@@ -790,10 +799,10 @@ def register(app, studio):
                     root = studio.models.dirs.install_dir(entry)
                 # Avoid cloning and hashing several GB for a paused or blocked render.
                 if studio.jobs.user_paused or studio.update_locked() or cancel.is_set():
-                    raise HTTPException(409, i18n.msg("creative.busy"))
+                    raise Later(i18n.msg("creative.busy"))
                 gate = studio.betrieb.queue_gate()
                 if gate:
-                    raise HTTPException(409, gate[1])
+                    raise Later(gate[1])
                 if sdcpp:
                     shot = await asyncio.to_thread(sdcpp_shot, backend, item, body, Path(work), entry, styles)
                     output = shot.output
@@ -801,10 +810,10 @@ def register(app, studio):
                     argv, output = await asyncio.to_thread(command, backend, item, body, Path(work), entry, root, styles, cancel)
                 ops = studio.betrieb
                 if studio.jobs.user_paused or studio.update_locked() or cancel.is_set():
-                    raise HTTPException(409, i18n.msg("creative.busy"))
+                    raise Later(i18n.msg("creative.busy"))
                 gate = await asyncio.to_thread(ops.disk_check_now) or ops.queue_gate()
                 if gate:
-                    raise HTTPException(409, gate[1])
+                    raise Later(gate[1])
                 await studio.llm.unload(reason="bild")
                 await studio._free_small_models()
                 if sdcpp:
@@ -813,7 +822,7 @@ def register(app, studio):
                     needed = (getattr(entry, "memory_bytes", None) or 16 * 1024**3) if item.kind in ("video", "image") else None
                 gate = await asyncio.to_thread(ops.memory_gate, engine.DEFAULT_PRESET, needed, False)
                 if gate:
-                    raise HTTPException(409, gate[1])
+                    raise Later(gate[1])
                 dims = {"video": VIDEO_SIZES[body.video_size], "image": (body.width, body.height)}.get(item.kind, (1024, 1024))
                 steps = {"video": 30 if getattr(item, "text_only", False) or item.name == "wan-2.1-t2v-1.3b" else 26,
                          "image": getattr(item, "steps", None)}.get(item.kind)
@@ -889,3 +898,6 @@ def register(app, studio):
             raise HTTPException(409, str(exc) or i18n.msg("creative.failed")) from exc
         finally:
             studio.workbench.release()
+
+    # The video area makes its clips through the same door (videos.py)
+    studio.render_options, studio.render_media = options, produce

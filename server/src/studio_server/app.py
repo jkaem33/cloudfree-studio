@@ -811,7 +811,7 @@ class Studio:
         """Something runs that an update must not cut off (answer, image job, download, API)."""
         if self.llm.busy or self.workbench.holder is not None or self.media_job or self.backups.running:
             return True
-        if self.jobs.queue_status().get("running"):
+        if self.jobs.queue_status().get("running") or hasattr(self, "videos") and self.videos.working():
             return True
         models = getattr(self, "models", None)
         if models is not None and any(j.state in ("queued", "running") for j in models.jobs.values()):
@@ -1708,6 +1708,9 @@ class Studio:
             self._spawn_supervised("studio-wissen", self.wissen.run)
             self.nachtschicht.recover()
             self._spawn_supervised("studio-nachtschicht", self.nachtschicht.run)
+            if hasattr(self, "videos"):
+                self._spawn_supervised("studio-videos", self.videos.run_clips)
+                self._spawn_supervised("studio-films", self.videos.run_films)
             if getattr(self, "models", None) is not None:
                 await asyncio.to_thread(audio_tools.clean_old_voices, self.models)
                 self._spawn_supervised("studio-models", self.models.run)
@@ -2002,8 +2005,9 @@ def create_app(
     studio.workspace = workspace_state.register(app, settings)
     # ---- Backup and restore (backup_api.py): /api/backup ... --------------------------
     backup_api.register(app, studio)
-    from . import films, guided
+    from . import films, guided, videos
     creative.register(app, studio)
+    studio.videos = videos.register(app, studio)
     guided.register(app, studio)
     films.register(app, studio)
     layers.register(app, settings)

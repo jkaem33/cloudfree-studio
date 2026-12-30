@@ -1,0 +1,314 @@
+"""The video area: orders that wait for their turn, clips in parts, films from pictures, the list and its trash."""
+import asyncio
+import io
+import json
+import wave
+from datetime import timedelta
+from fractions import Fraction
+from pathlib import Path
+
+import av
+import numpy as np
+import pytest
+from conftest import wait_for
+from fastapi import Response
+from PIL import Image
+
+from studio_server import backup, creative, enterprise, picture_film, videos
+
+pytestmark = pytest.mark.usefixtures("on_mac")
+
+
+def clip(path, frames, shade=0, size=(832, 512), fps=24):
+    with av.open(str(path), mode="w", format="mp4") as target:
+        track = target.add_stream("libx264", rate=fps)
+        track.cctx.width, track.cctx.height = size
+        track.cctx.pix_fmt = "yuv420p"
+        for i in range(frames):
+            frame = av.VideoFrame.from_image(Image.new("RGB", size, (shade + i, 80, 120)))
+            frame.pts = i
+            target.mux(track.encode(frame))
+        target.mux(track.encode())
+
+
+@pytest.fixture
+def area(client, monkeypatch, tmp_path):
+    """The client with an installed video model whose clips are made here, one shade per part."""
+    studio = client.app.state.studio
+    manager = studio.models
+    monkeypatch.setattr(creative.platform_support, "IS_MACOS", True)
+    monkeypatch.setattr(manager, "entry_verified", lambda e: e.role == "video")
+    monkeypatch.setattr(manager.state, "license_accepted", lambda e: e.role == "video")
+    monkeypatch.setattr(videos, "RETRY", (.05, .05, .05))
+    asked = []
+
+    async def render(body, cancel, report):
+        asked.append(body)
+        for step in range(3):
+            report(step, 3)
+            await asyncio.sleep(.01)
+            if cancel.is_set():
+                raise creative.HTTPException(499)
+        path = tmp_path / f"made-{len(asked)}.mp4"
+        clip(path, body.frames, 40 * len(asked))
+        return Response(path.read_bytes(), media_type="video/mp4", headers={"X-Render-Seconds": "2"})
+
+    monkeypatch.setattr(studio, "render_media", render)
+    client.asked = asked
+    return client
+
+
+def listed(client):
+    return client.get(videos.ENDPOINT).json()
+
+
+def one(client, video_id, *states):
+    found = {}
+
+    def there():
+        found.update(next((v for v in listed(client)["videos"] if v["id"] == video_id), {}))
+        return found.get("state") in states
+    assert wait_for(there, 20), found
+    return found
+
+
+def picture(color=(200, 30, 30), size=(900, 600)):
+    data = io.BytesIO()
+    Image.new("RGB", size, color).save(data, "PNG")
+    return data.getvalue()
+
+
+def upload(client, data, what="picture"):
+    answer = client.post(f"{videos.ENDPOINT}/{what}", content=data)
+    assert answer.status_code == 201, answer.text
+    return answer.json()[what]
+
+
+def order(client, **more):
+    answer = client.post(videos.ENDPOINT, json={"prompt": "A lake at dawn, slow push in.", **more})
+    assert answer.status_code == 201, answer.text
+    return answer.json()
+
+
+def test_without_a_model_the_area_still_answers(client):
+    assert listed(client) == {"videos": [], "models": [], "blocked": None, "trash": 0}
+    answer = client.post(videos.ENDPOINT, json={"prompt": "A lake"})
+    assert answer.status_code == 409 and "Videomodell" in answer.json()["detail"]
+
+
+def test_a_long_clip_goes_on_from_its_last_frame(area):
+    models = listed(area)["models"]
+    assert [m["text_only"] for m in models] == [False, True]
+    assert models[0]["lengths"] == [1, 2, 4, 6, 10]
+    ordered = order(area, length=4, size="832x512", seed=7)
+    assert ordered["state"] == "waiting" and ordered["title"] == "A lake at dawn, slow push in"
+    done = one(area, ordered["id"], "done", "failed")
+    assert done["state"] == "done", done
+    # two parts of 49 frames; the frame both have is there once
+    assert done["duration"] == round(97 / 24, 2) and (done["width"], done["height"]) == (832, 512)
+    first, second = area.asked
+    assert (first.seed, second.seed, first.frames) == (7, 8, 49)
+    assert first.image is None and second.image
+    red = np.asarray(Image.open(io.BytesIO(__import__("base64").b64decode(second.image))).convert("RGB"))[..., 0].mean()
+    assert abs(red - 88) < 8  # the last frame of the first part (40 + 48)
+    file = area.get(done["url"])
+    assert file.headers["content-type"] == "video/mp4" and file.content[4:8] == b"ftyp"
+    part = area.get(done["url"], headers={"Range": "bytes=0-99"})
+    assert part.status_code == 206 and len(part.content) == 100  # a player asks for pieces
+    assert "attachment" in area.get(done["url"] + "?download=1").headers["content-disposition"]
+    assert Image.open(io.BytesIO(area.get(done["poster"]).content)).size == (640, 394)
+    # what this one took says how long the next one of twice the length takes
+    row = area.app.state.studio.videos.rows[done["id"]]
+    row["seconds"] = 100
+    assert area.app.state.studio.videos.expected({**row, "state": "waiting", "parts": 4}) == 200
+
+
+def test_a_clip_can_begin_with_a_picture_and_with_a_video(area):
+    first = order(area, length=1, picture=upload(area, picture()))
+    assert one(area, first["id"], "done")["start"] is True
+    assert area.asked[0].image and area.asked[0].frames == 33
+    more = order(area, length=1, from_video=first["id"])
+    one(area, more["id"], "done")
+    assert area.asked[1].image != area.asked[0].image
+    text_only = listed(area)["models"][1]["id"]
+    refused = area.post(videos.ENDPOINT, json={"prompt": "x", "length": 1, "model": text_only, "from_video": first["id"]})
+    assert refused.status_code == 422
+    assert area.post(videos.ENDPOINT, json={"prompt": "x", "length": 10, "model": text_only}).status_code == 422
+    assert area.post(videos.ENDPOINT, json={"prompt": "x", "image_id": "nope"}).status_code == 404
+    assert area.post(videos.ENDPOINT + "/picture", content=b"no picture").status_code == 422
+    assert not list(area.app.state.studio.videos.root.glob("*.upload"))[1:]
+
+
+def test_an_order_waits_with_its_reason_and_then_starts(area, monkeypatch):
+    studio = area.app.state.studio
+    render, gates = studio.render_media, ["Zu wenig Akku"]
+
+    async def gated(body, cancel, report):
+        if gates:
+            raise creative.Later(gates[0])
+        return await render(body, cancel, report)
+    monkeypatch.setattr(studio, "render_media", gated)
+    first = order(area, length=1)
+    assert wait_for(lambda: listed(area)["videos"][0]["hold"] == "Zu wenig Akku", 5)
+    assert listed(area)["videos"][0]["state"] == "waiting"
+    gates.clear()
+    assert one(area, first["id"], "done")["hold"] is None
+    # an answer in front of it
+    studio.workbench.holder = creative.Holder("text", "Qwen")
+    second = order(area, length=1)
+    assert wait_for(lambda: "laufende" in (listed(area)["videos"][0]["hold"] or ""), 5)
+    stopped = area.post(f"{videos.ENDPOINT}/{second['id']}/stop").json()
+    assert stopped["state"] == "stopped" and stopped["hold"] is None
+    studio.workbench.holder = None
+
+
+def test_stop_and_again(area, monkeypatch):
+    studio = area.app.state.studio
+    render, hold = studio.render_media, [True]
+
+    async def slow(body, cancel, report):
+        report(1, 4)
+        while hold and not cancel.is_set():
+            await asyncio.sleep(.01)
+        return await render(body, cancel, report)
+    monkeypatch.setattr(studio, "render_media", slow)
+    ordered = order(area, length=2, seed=5)
+    assert wait_for(lambda: listed(area)["videos"][0]["percent"] == 25, 5)
+    assert area.delete(f"{videos.ENDPOINT}/{ordered['id']}").status_code == 409
+    area.post(f"{videos.ENDPOINT}/{ordered['id']}/stop")
+    one(area, ordered["id"], "stopped")
+    hold.clear()
+    again = area.post(f"{videos.ENDPOINT}/{ordered['id']}/again").json()
+    assert one(area, again["id"], "done")["seed"] == 5  # nothing came of it: the same once more
+    assert [v["id"] for v in listed(area)["videos"]] == [again["id"]]
+    other = area.post(f"{videos.ENDPOINT}/{again['id']}/again").json()
+    assert one(area, other["id"], "done")["seed"] != 5
+    assert len(listed(area)["videos"]) == 2
+
+
+def test_finished_parts_survive_a_failure(area, monkeypatch):
+    studio = area.app.state.studio
+    render = studio.render_media
+
+    async def breaks(body, cancel, report):
+        if len(area.asked) == 2:
+            raise creative.HTTPException(409, "Zu wenig Speicher")
+        return await render(body, cancel, report)
+    monkeypatch.setattr(studio, "render_media", breaks)
+    done = one(area, order(area, length=6)["id"], "done", "failed")
+    assert done["state"] == "done" and "2 von 3" in done["note"] and "Zu wenig Speicher" in done["note"]
+    assert done["duration"] == round(97 / 24, 2)
+    area.asked.clear()
+    monkeypatch.setattr(studio, "render_media", lambda *a: (_ for _ in ()).throw(creative.HTTPException(409, "Kaputt")))
+    assert one(area, order(area, length=1)["id"], "failed")["error"] == "Kaputt"
+
+
+def test_trash_and_way_back(area, tmp_path, monkeypatch):
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "trash"))
+    root = area.app.state.studio.videos.root
+    ordered = order(area, length=1)
+    one(area, ordered["id"], "done")
+    where = f"{videos.ENDPOINT}/{ordered['id']}"
+    assert area.patch(where, json={"title": "Mein See: Morgen", "favorite": True}).json()["favorite"]
+    assert area.delete(where).status_code == 200
+    assert listed(area)["videos"] == [] and listed(area)["trash"] == 1
+    assert not list(root.glob("*.mp4")) and len(list((root / "trash").glob("*.mp4"))) == 1
+    trashed = area.get(videos.ENDPOINT + "?trash=1").json()["videos"][0]
+    assert area.get(trashed["url"]).status_code == 200  # it can still be looked at
+    assert area.post(where + "/restore").json()["deleted_at"] is None
+    assert listed(area)["videos"][0]["title"] == "Mein See: Morgen"
+    area.delete(where)
+    assert area.delete(where + "?forever=1").status_code == 200
+    assert not list(root.rglob("*.mp4")) and area.get(where + "/file").status_code == 404
+    gone = list((tmp_path / "trash").rglob("*.mp4"))
+    assert len(gone) == 1 and gone[0].parent.name.startswith("Mein See Morgen")
+
+
+def test_a_restart_goes_on_but_not_forever(area):
+    studio = area.app.state.studio
+    root = studio.videos.root
+    root.mkdir(parents=True, exist_ok=True)
+    base = dict(kind="clip", title="x", prompt="x", size="832x512", parts=1, frames=33, length=1, model="m", created_at=videos.now_iso())
+    old = (videos.datetime.now().astimezone() - timedelta(days=3)).isoformat()
+    for name, more in {"a": dict(state="waiting"), "b": dict(state="running", tried=1), "c": dict(state="running", tried=2),
+                       "d": dict(state="waiting", created_at=old), "e": dict(state="done", suffix=".mp4")}.items():
+        (root / f"{name * 16}.json").write_text(json.dumps({**base, **more}))
+    (root / "broken.json").write_text("{")
+    rows = videos.Videos(studio).rows
+    assert {k[0]: v["state"] for k, v in rows.items()} == {"a": "waiting", "b": "waiting", "c": "stopped", "d": "stopped", "e": "failed"}
+
+
+def song(seconds=2):
+    data = io.BytesIO()
+    with wave.open(data, "wb") as file:
+        file.setparams((1, 2, 16000, 0, "NONE", ""))
+        file.writeframes((np.sin(np.arange(16000 * seconds) / 8) * 12000).astype("<i2").tobytes())
+    return data.getvalue()
+
+
+def test_film_from_pictures_needs_no_model(client, monkeypatch):
+    monkeypatch.setitem(picture_film.SIZES, "1920x1080", (320, 180))
+    shots = ["upload:" + upload(client, picture((200, 0, 0))), "upload:" + upload(client, picture((0, 0, 200), (400, 900)))]
+    music = client.post(videos.ENDPOINT + "/music", content=song()).json()
+    assert music["seconds"] == 2
+    assert client.post(videos.ENDPOINT + "/music", content=b"noise" * 99).status_code == 422
+    answer = client.post(videos.ENDPOINT + "/film", json={"images": shots, "seconds": 2, "music": music["music"], "title": "Urlaub"})
+    assert answer.status_code == 201, answer.text
+    done = one(client, answer.json()["id"], "done", "failed")
+    assert done["state"] == "done", done
+    assert done["title"] == "Urlaub" and done["pictures"] == 2 and done["duration"] == pytest.approx(3.2, abs=.1)
+    path = client.app.state.studio.videos.film({**client.app.state.studio.videos.rows[done["id"]]})
+    shown = [np.asarray(frame.to_image()) for frame in picture_film.frames(path)]
+    assert len(shown) == 96
+    middle = [frame[80:100, 150:170].mean(axis=(0, 1)) for frame in shown]
+    assert middle[5][0] > 150 > 60 > middle[5][2] and middle[-5][2] > 150 > 60 > middle[-5][0]
+    assert 40 < middle[48][0] < 160 and 40 < middle[48][2] < 160  # in between both are there
+    with av.open(str(path)) as source:
+        sound = np.concatenate([f.to_ndarray() for f in source.decode(source.streams.audio[0])], axis=1)
+    assert np.abs(sound[:, 24000:48000]).max() > .2  # the song is repeated ...
+    assert np.abs(sound[:, -3000:]).max() < .1  # ... and ends quietly
+    # again needs nothing from outside
+    again = client.post(f"{videos.ENDPOINT}/{done['id']}/again").json()
+    assert one(client, again["id"], "done", "failed")["state"] == "done"
+    assert client.post(videos.ENDPOINT + "/film", json={"images": ["gone"]}).status_code == 404
+    assert client.post(videos.ENDPOINT + "/film", json={"images": shots * 30, "seconds": 30}).status_code == 422
+
+
+def test_a_cut_film_joins_the_list(client, tmp_path):
+    path = tmp_path / "cut.mp4"
+    clip(path, 48, size=(320, 180))
+    kept = client.post(videos.ENDPOINT + "/file?title=Schnitt", content=path.read_bytes())
+    assert kept.status_code == 201 and kept.json()["duration"] == 2 and kept.json()["poster"]
+    assert client.post(videos.ENDPOINT + "/file", content=b"0" * 5000).status_code == 422
+    assert [v["title"] for v in listed(client)["videos"]] == ["Schnitt"]
+    assert client.post(f"{videos.ENDPOINT}/{kept.json()['id']}/again").status_code == 409
+
+
+def test_idea_becomes_a_description(client, fake_llm):
+    fake_llm.script = ["Prompt: ", "A quiet lake. The camera moves in slowly."]
+    answer = client.post(videos.ENDPOINT + "/idea", json={"text": "See am Morgen"})
+    assert answer.json() == {"prompt": "A quiet lake. The camera moves in slowly."}
+    assert client.post(videos.ENDPOINT + "/idea", json={"text": " "}).status_code == 422
+
+
+def test_policy_and_backup(area, monkeypatch, tmp_path):
+    done = one(area, order(area, length=1)["id"], "done")
+    trashed = one(area, order(area, length=1)["id"], "done")
+    area.delete(f"{videos.ENDPOINT}/{trashed['id']}")
+    names = backup.content(area.app.state.studio.settings)
+    assert any(name.endswith(done["id"] + ".mp4") for name in names)
+    assert not any(trashed["id"] in name for name in names)  # like the pictures in the trash
+    monkeypatch.setattr(enterprise, "tool_allowed", lambda name: False)
+    assert listed(area)["blocked"] and listed(area)["models"] == []
+    assert area.post(videos.ENDPOINT, json={"prompt": "x"}).status_code == 403
+    assert area.post(videos.ENDPOINT + "/film", json={"images": ["a"]}).status_code == 403
+
+
+def test_join_keeps_every_frame_once(tmp_path):
+    parts = []
+    for n in range(3):
+        parts.append(tmp_path / f"{n}.mp4")
+        clip(parts[-1], 9, 60 * n, (64, 48), Fraction(16))
+    picture_film.join(parts, tmp_path / "all.mp4")
+    facts = picture_film.facts(Path(tmp_path / "all.mp4"))
+    assert facts == {"width": 64, "height": 48, "duration": round(25 / 16, 2)}

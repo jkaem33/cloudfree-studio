@@ -25,7 +25,7 @@ def fill(settings, word="old"):
     settings.images_dir.mkdir(parents=True, exist_ok=True)
     (settings.images_dir / f"{word}.png").write_bytes(word.encode() * 100)
     for part in backup.PARTS:
-        path = settings.data_path(part)
+        path = backup.part_path(settings, part)
         path.parent.mkdir(parents=True, exist_ok=True)
         if "." not in path.name:
             path.mkdir(exist_ok=True)
@@ -45,7 +45,7 @@ def tree(folder):
 
 
 def test_every_kind_of_data_is_either_saved_or_named_as_left_out():
-    assert set(DATA_NAMES) == set(backup.PARTS) | set(backup.EXCLUDED)
+    assert set(DATA_NAMES) == (set(backup.PARTS) - set(backup.IN_MEDIA)) | set(backup.EXCLUDED)
     assert not set(backup.PARTS) & set(backup.EXCLUDED)
 
 

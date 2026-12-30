@@ -129,6 +129,8 @@ MEDIA_NAMES: dict[str, tuple[str, str]] = {
     "previews": ("vorschau", "previews"),
     "trash": ("papierkorb", "trash"),
     "work": (".arbeit", ".work"),
+    # Clips and films of the video area with their notes (videos.py)
+    "videos": ("videos", "videos"),
 }
 
 

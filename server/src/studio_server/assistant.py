@@ -1430,11 +1430,11 @@ class Assistant:
             del self.storyboard_runs[sb_id]
         return True
 
-    def start_prompt_helper(self, idea: str, context: str = "") -> Run:
+    def start_prompt_helper(self, idea: str, context: str = "", system: str = PROMPT_HELPER_SYSTEM) -> Run:
         """`context`: context and style of a project (projekte.helper_context), else empty."""
         run = Run(kind="prompt")
         messages = [
-            {"role": "system", "content": PROMPT_HELPER_SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": msg("assistant.prompt_helper_idea", context=context, idea=idea) if context else idea},
         ]
 
