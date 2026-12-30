@@ -26,7 +26,7 @@ from . import i18n
 from .chat_sources import export_line
 from .export import answer_model, document_label, source_label
 from .i18n import msg
-from .markdown_html import esc, render
+from .markdown_html import Room, esc, render
 
 log = logging.getLogger("studio.chat_html")
 
@@ -153,7 +153,7 @@ def chat_html(
     in the caller's thread (the route calls this in a worker thread).
     """
     lang = i18n.normalize(lang) or i18n.current_lang()
-    budget = _Budget(image_budget)
+    budget, room = _Budget(image_budget), Room()
     title = str(chat.get("title") or "Chat")
     now = now or datetime.now()
     parts: list[str] = []
@@ -176,7 +176,7 @@ def chat_html(
         origin = (chat.get("summary_of") or {}).get("title") or msg("chathtml.earlier_chat", lang)
         parts.append(
             f'<section class="summary"><p class="note">{esc(msg("chathtml.continues", lang, origin=str(origin)))}</p>'
-            f'<div class="body">{render(summary.strip())}</div></section>'
+            f'<div class="body">{render(summary.strip(), room=room)}</div></section>'
         )
 
     for m in chat.get("messages") or []:
@@ -185,7 +185,7 @@ def chat_html(
         role = m.get("role")
         if role not in ("user", "assistant") or m.get("partial"):
             continue
-        parts.append(_message(m, lang, chat_image, gallery_image, budget))
+        parts.append(_message(m, lang, chat_image, gallery_image, budget, room))
 
     parts.append(f"<footer><p>{esc(msg('chathtml.version_line', lang, version=version or ''))}</p></footer>")
     head = (
@@ -207,6 +207,7 @@ def _message(
     chat_image: ChatImageLoader | None,
     gallery_image: ChatImageLoader | None,
     budget: _Budget,
+    room: Room,
 ) -> str:
     you = m.get("role") == "user"
     who = msg("chathtml.you", lang) if you else answer_model(m) or msg("export.answer", lang)
@@ -232,7 +233,7 @@ def _message(
 
     content = str(m.get("content") or "")
     if content.strip():
-        out.append(f'<div class="body">{render(content)}</div>')
+        out.append(f'<div class="body">{render(content, answer=not you, room=room)}</div>')
 
     for a in [a for a in m.get("auftraege") or [] if isinstance(a, dict)] if not you else []:
         prompt = str(a.get("prompt") or "")

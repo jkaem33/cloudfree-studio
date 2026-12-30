@@ -19,7 +19,6 @@ API: `POST /api/chats/{id}/note-suggestions/{suggestion_id}` `{action: "save"|"r
 
 from __future__ import annotations
 
-import re
 import secrets
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -31,6 +30,7 @@ from .chat_context import NOTE_MAX, _clean_line
 from .chat_search import _stems
 from .chats import has_foreign_text
 from .i18n import msg
+from .visible_text import visible
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
@@ -90,7 +90,7 @@ def _calls(raw: str) -> list[dict[str, Any]]:
 def suggested(raw: str) -> str | None:
     """The text of the first call in the held-back part of an answer."""
     text = next((str(c["arguments"].get("text") or "") for c in _calls(raw)), "")
-    return _clean_line(text, NOTE_MAX + 1) or None
+    return _clean_line(visible(text), NOTE_MAX + 1) or None  # the card must show all that is saved
 
 
 def only(raw: str) -> bool:
@@ -99,11 +99,8 @@ def only(raw: str) -> bool:
     return bool(calls) and all(c.get("name") == TOOL_NAME for c in calls) and not _without_calls(raw)
 
 
-_BLOCK_RE = re.compile(re.escape(chat_tool.OPEN_TAG) + r".*?" + re.escape(chat_tool.CLOSE_TAG), re.S)
-
-
 def _without_calls(raw: str) -> str:
-    return _BLOCK_RE.sub("", raw or "").strip()
+    return chat_tool.split_calls(raw or "")[1].strip()
 
 
 def text_after(raw: str) -> str:

@@ -12,7 +12,7 @@ from typing import Any, Callable, Iterator
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
-from . import film, image_tools, platform_support
+from . import film, i18n, image_tools, platform_support
 
 FPS = 30
 FADE = 0.8  # seconds two pictures overlap
@@ -70,11 +70,10 @@ def _music(path: Path, seconds: float) -> np.ndarray:
     import av
     wanted = round(seconds * RATE)
     parts, have = [], 0
-    with av.open(str(path)) as source:
-        if not source.streams.audio:
-            raise ValueError("no sound in this file")
+    with film.sound(path) as source:
         resample = av.AudioResampler(format="fltp", layout="stereo", rate=RATE)
         for frame in source.decode(source.streams.audio[0]):
+            film.check_sound(frame)
             for part in resample.resample(frame):
                 parts.append(part.to_ndarray())
                 have += parts[-1].shape[1]
@@ -154,15 +153,23 @@ def _hear(target: Any, audio: Any, sound: np.ndarray, start: int, stop: int) -> 
 
 
 def frames(path: Path) -> Iterator[Any]:
-    import av
-    with av.open(str(path)) as source:
-        yield from source.decode(source.streams.video[0])
+    from av.error import FFmpegError
+    try:
+        with film.opened(path) as source:
+            for at, frame in enumerate(source.decode(source.streams.video[0])):
+                if frame.width * frame.height > film.MAX_PIXELS:
+                    raise film.MediaError(i18n.msg("film.pixels"))
+                if at >= film.LONGEST * film.MAX_RATE:  # the header can say less than the file holds
+                    raise film.MediaError(i18n.msg("film.length"))
+                yield frame
+    except FFmpegError as exc:
+        raise film.MediaError(i18n.msg("film.damaged")) from exc
 
 
 def join(clips: list[Path], output: Path) -> None:
     """Clips that each go on from the last frame of the one before, as one. That frame is there only once."""
     import av
-    with av.open(str(clips[0])) as first:
+    with film.opened(clips[0]) as first:
         source = first.streams.video[0]
         size, fps = (source.cctx.width, source.cctx.height), source.average_rate or Fraction(24)
         colours = {name: int(getattr(source.cctx, name)) for name in ("color_primaries", "color_trc", "colorspace", "color_range")}

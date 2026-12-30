@@ -24,6 +24,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from studio_server import guard_windows as guard
+from studio_server import peer
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -199,6 +200,7 @@ class FakeHost:
         self.elevated, self.busy, self.volumes, self.open, self.client = [0], set(), {}, set(), BOX
         self.named_edition, self.start_child, self.state_after = "Professional", None, None
         self.dialog, self.now = None, (0, 1)
+        self.own, self.looked = True, []  # whose program connects to the port of the window
         (folder / "Local").mkdir()
         (folder / "ProgramData").mkdir()
         self.lists[folder / "ProgramData"] = m.Security(m.SYSTEM, [
@@ -329,6 +331,7 @@ def windows(monkeypatch, tmp_path, io):
     monkeypatch.setattr(m, "programs", lambda: [tmp_path / "Studio"])
     monkeypatch.setattr(m, "GRACE", 0.1)
     monkeypatch.setattr(guard, "_proved", False)
+    monkeypatch.setattr(guard, "own_client", lambda api, *who: api.looked.append(who) or api.own)
     (tmp_path / "Studio").mkdir()
     return fake
 
@@ -442,6 +445,75 @@ def test_connections_are_read_from_the_tables():
     found = api.connections()
     assert [s.pid for s in found] == [7, 8, 9, 10, 11, 12, 13, 14]
     assert [s.pid for s in found if guard.leaves(s)] == [7, 9, 11, 13]
+
+
+def port_field(number):
+    """As in the tables: network order in the first two bytes, and Windows promises nothing about the other two."""
+    return int.from_bytes(number.to_bytes(2, "big") + b"\xaa\xbb", "little")
+
+
+REAL_OWN_CLIENT = guard.own_client  # the fixture `windows` replaces it
+
+
+@pytest.mark.parametrize("row,answer", [
+    ((5, V4["loop"], 50000, V4["loop"], 8790, 77), True),
+    ((7, V4["loop"], 50000, V4["loop"], 8790, 77), True),  # it has said that it is done and waits for the answer
+    ((5, V4["loop"], 50000, V4["loop"], 8790, 78), False),
+    ((11, V4["loop"], 50000, V4["loop"], 8790, 0), False),  # it has left
+    ((5, V4["loop"], 50001, V4["loop"], 8790, 77), False),
+    ((5, V4["loop"], 50000, V4["loop"], 443, 77), False),
+    ((5, V4["lan"], 50000, V4["loop"], 8790, 77), False),
+])
+def test_whose_program_connects(row, answer):
+    state, local, port, remote, remote_port, pid = row
+    me = (2, V4["loop"], port_field(8790), V4["any"], 0, os.getpid())
+    tables = {2: table(guard.TCP4_ROW, me, (state, local, port_field(port), remote, port_field(remote_port), pid)), 23: table(guard.TCP6_ROW)}
+
+    def read(buffer, _size, _order, family, _kind, _reserved):
+        buffer[:len(tables[family])] = tables[family]
+        return 0
+
+    api, _ = layer(guard.Win32, {"GetExtendedTcpTable": read})
+    api.own_account = lambda pid: pid == 77
+    client = (guard.address(V4["loop"]), 50000)
+    assert REAL_OWN_CLIENT(api, *client, 8790) is answer
+    # The list does not show our own port: it says nothing about the client either
+    assert REAL_OWN_CLIENT(api, *client, 8791) is None
+    # The same over ::1
+    tables[2] = table(guard.TCP4_ROW)
+    tables[23] = table(guard.TCP6_ROW, (V6["loop"], 0, port_field(8790), V6["any"], 0, 0, 2, os.getpid()),
+                       (V6["loop"], 0, port_field(port), V6["loop"], 0, port_field(remote_port), state, pid))
+    assert REAL_OWN_CLIENT(api, guard.address(V6["loop"]), 50000, 8790) is (answer or local == V4["lan"])
+
+
+def test_a_process_that_can_be_opened_is_not_ours_yet():
+    """The owner of a process decides who may open it. Only the account in its token counts."""
+    accounts, texts = {-1: USER, 7: USER, 8: OTHER, 9: None}, []
+
+    def open_token(process, access, out):
+        assert access == guard.TOKEN_QUERY
+        out._obj.value = 1000 + ctypes.c_int64(process or 0).value
+        return accounts[out._obj.value - 1000] is not None
+
+    def information(token, kind, buffer, _size, needed):
+        assert kind == guard.TOKEN_USER
+        needed._obj.value = 16
+        if buffer is None:
+            return 0
+        guard.PTR.from_buffer(buffer).value = token.value
+        return 1
+
+    def text(sid, out):
+        texts.append(ctypes.create_unicode_buffer(accounts[sid - 1000]))
+        out._obj.value = ctypes.addressof(texts[-1])
+        return 1
+
+    api, _ = layer(guard.Win32, {
+        "GetCurrentProcess": -1, "OpenProcess": lambda access, _inherit, pid: pid if pid in accounts and access == 0x1000 else 0,
+        "OpenProcessToken": open_token, "GetTokenInformation": information, "ConvertSidToStringSidW": text}, error=5)
+    assert api.user_sid() == USER
+    assert [pid for pid in (0, 7, 8, 9, 10) if api.own_account(pid)] == [7]
+    assert api.log.count("CloseHandle") == 1 + 3 + 3 + 1  # every process and every token that was opened
 
 
 def test_a_cut_table_or_an_error_is_not_an_empty_list():
@@ -1401,6 +1473,34 @@ def test_relay_passes_on_a_broken_connection(relay):
     assert relay.outside.active.drain(5)
 
 
+@pytest.mark.parametrize("answer", [False, None])
+def test_relay_turns_another_account_away(relay, windows, answer):
+    """The server in the container sees only this relay, so nobody else can notice it."""
+    windows.own = answer
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        relay.target[0] = server.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", relay.port), timeout=10) as client:
+            mine = client.getsockname()
+            with pytest.raises(OSError):
+                client.sendall(b"GET / HTTP/1.1\r\n\r\n")
+                while client.recv(100):
+                    pass
+                raise OSError("closed")
+        server.settimeout(0.3)
+        with pytest.raises(TimeoutError):
+            server.accept()
+    assert windows.looked == [(guard.address(V4["loop"]), mine[1], relay.port)]
+    windows.own = True
+    assert relay.outside.active.drain(5) and not relay.outside.failed
+
+
+def test_relay_without_the_list_lets_nobody_in(relay, monkeypatch):
+    monkeypatch.setattr(guard, "own_client", lambda *_: (_ for _ in ()).throw(win_error(5)))
+    with pytest.raises((OSError, http.client.HTTPException)):
+        post(relay.port, b"x")
+    assert relay.outside.active.drain(5) and not relay.outside.failed
+
+
 def test_relay_before_the_server_listens(relay):
     relay.target[0] = 0
     with pytest.raises(OSError):
@@ -1588,6 +1688,7 @@ def box(windows, monkeypatch, tmp_path):
         monkeypatch.setattr(studio_server, name, getattr(studio_server, name))
     monkeypatch.setattr(guard, "check_sandbox", lambda: None)
     monkeypatch.setattr(guard, "null_device", lambda: None)
+    monkeypatch.setattr(peer, "checked_outside", False)
     modes = []
     monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(
         SEM_FAILCRITICALERRORS=1, SEM_NOGPFAULTERRORBOX=2, SetErrorMode=modes.append))
@@ -1607,6 +1708,8 @@ def test_inside_becomes_the_server(box):
             assert port != 8820 and box.started[0][1]() == port
         fixed = box.pipes._winapi
         assert fixed.CreateNamedPipe(r"\\.\pipe\python-pipe-1", 0) == r"\\.\pipe\LOCAL\python-pipe-1"
+        # it can only see the relay, which has looked for it; nobody else gets a yes that way
+        assert peer.account("127.0.0.1", 50000, 8820) == peer.OWN and peer.account("192.168.1.5", 50000, 8820) == peer.OTHER
         assert fixed.CreateFile(r"\\.\pipe\LOCAL\a") == r"\\.\pipe\LOCAL\a" and fixed.CreateFile("NUL") == "NUL" and fixed.X == 7
         raise SystemExit(76)
 

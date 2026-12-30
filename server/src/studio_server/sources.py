@@ -6,7 +6,7 @@
 - `POST /api/sources/files` `{folder, path, scan?, id?}`: the server reads the file itself and stages it
   like an upload (`POST /api/dokumente`). `path` is relative to the shared folder; every part is checked
   with the rules of the index (`Folders.allowed`, `Folders.opens`, `left_out`), links are not followed
-  and a file that is only in iCloud is not downloaded. `scan`: read the text in the pictures of a
+  and a file that is only in the cloud is not downloaded. `scan`: read the text in the pictures of a
   scanned PDF (`workflows.read_scan`).
 
 The chosen chats go along with the question (`MessageIn.chat_sources`, chat_sources.py). Enterprise shares
@@ -31,7 +31,7 @@ from . import documents, enterprise, i18n, platform_support, workflows
 from .chat_search import fold_plain
 from .chat_sources import find_chats
 from .i18n import msg
-from .knowledge import SF_DATALESS, Folders, _fold, _shown_path, _within, left_out
+from .knowledge import Folders, OnlyOnline, _fold, _shown_path, _within, has_text_name, left_out, read_shared
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
@@ -46,8 +46,9 @@ i18n.register({
         "de": "Dieser Ordner lässt sich gerade nicht lesen. Sieh unter Einstellungen › Wissen nach.",
     },
     "sources.only_cloud": {
-        "en": "“{name}” is only in iCloud. Open it once in Finder, then it is on this Mac and can be read.",
-        "de": "„{name}“ liegt nur in iCloud. Öffne die Datei einmal im Finder, dann ist sie auf diesem Mac und lässt sich lesen.",
+        "en": "“{name}” is only in the cloud, such as iCloud or OneDrive. Open it once, then it is on this computer and can be read.",
+        "de": "„{name}“ liegt nur in der Cloud, etwa in iCloud oder OneDrive. Öffne die Datei einmal, dann ist sie auf diesem Computer "
+              "und lässt sich lesen.",
     },
     "sources.no_access": {
         "en": "Cloudfree Studio has no permission to read “{name}”.",
@@ -102,7 +103,7 @@ def _walk(folders: Folders, items: list[dict[str, Any]], out: list[File]) -> Non
             dirnames[:] = [n for n in dirnames if folders.opens(d / n)]
             for name in filenames:
                 path = d / name
-                if not _chat_reads(name) or left_out(path):
+                if not _chat_reads(name) or left_out(path) or not has_text_name(path):
                     continue
                 try:
                     st = path.lstat()
@@ -112,7 +113,7 @@ def _walk(folders: Folders, items: list[dict[str, Any]], out: list[File]) -> Non
                     continue
                 rel = _shown_path(str(item.get("name") or base.name), path, base)
                 out.append(File(item["id"], path.relative_to(base).as_posix(), name, rel, st.st_size, st.st_mtime,
-                                bool(getattr(st, "st_flags", 0) & SF_DATALESS), fold_plain(rel)))
+                                platform_support.only_online(st), fold_plain(rel)))
             if len(out) >= FILES_MAX or time.monotonic() > until:
                 return
 
@@ -171,8 +172,8 @@ def find_files(files: list[File], query: str, limit: int = FILES_SHOWN) -> tuple
     return hits[:limit], len(hits)
 
 
-def locate(folders: Folders, folder_id: str, rel: str) -> Path:
-    """The file behind `rel` in a shared folder, or an HTTPException. The rules are those of the index."""
+def locate(folders: Folders, folder_id: str, rel: str) -> tuple[Path, Path]:
+    """The file behind `rel` in a shared folder and that folder, or an HTTPException. The rules are those of the index."""
     item = folders.get(folder_id)
     if item is None:
         raise HTTPException(404, msg("wissen_api.folder_gone"))
@@ -196,22 +197,18 @@ def locate(folders: Folders, folder_id: str, rel: str) -> Path:
     # a link anywhere on the way leads to another path
     if not regular or _fold(real) != _fold(path) or not _within(real, base) or not _chat_reads(path.name):
         raise gone
-    return path
+    return path, base
 
 
-def read_file(path: Path) -> bytes:
-    """The bytes of a file found by `locate`. Checked again on the open file: it may have been swapped."""
-    st = path.lstat()
-    if getattr(st, "st_flags", 0) & SF_DATALESS:
-        raise HTTPException(409, msg("sources.only_cloud", name=path.name))
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat_mod.S_ISREG(st.st_mode):
-            raise FileNotFoundError(path)
-        if st.st_size > documents.MAX_UPLOAD_BYTES:
-            raise HTTPException(413, msg("docs.too_big", mb=documents.MAX_UPLOAD_BYTES // (1024 * 1024)))
-        return f.read(documents.MAX_UPLOAD_BYTES + 1)
+def read_file(path: Path, base: Path) -> bytes:
+    """The bytes of a file found by `locate`. It may have been swapped since: `read_shared` looks again."""
+    try:
+        data = read_shared(path, base, documents.MAX_UPLOAD_BYTES)
+    except OnlyOnline:
+        raise HTTPException(409, msg("sources.only_cloud", name=path.name)) from None
+    if len(data) > documents.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, msg("docs.too_big", mb=documents.MAX_UPLOAD_BYTES // (1024 * 1024)))
+    return data
 
 
 # ---- Routes -----------------------------------------------------------------------------------
@@ -240,9 +237,9 @@ def register(app: FastAPI, studio: "Studio") -> None:
 
     @app.post("/api/sources/files", status_code=201)
     async def attach_file(body: FileIn, request: Request):
-        path = await asyncio.to_thread(locate, studio.wissen.folders, body.folder, body.path)
+        path, base = await asyncio.to_thread(locate, studio.wissen.folders, body.folder, body.path)
         try:
-            data = await asyncio.to_thread(read_file, path)
+            data = await asyncio.to_thread(read_file, path, base)
         except FileNotFoundError:
             raise HTTPException(404, msg("sources.file_gone", name=path.name)) from None
         except OSError:

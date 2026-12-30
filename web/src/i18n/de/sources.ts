@@ -15,7 +15,7 @@ export const sources: Shape<typeof en> = {
     more: { one: '{count} weiterer, tipp mehr Buchstaben', other: '{count} weitere, tipp mehr Buchstaben' },
     nothing: 'Keine Datei und kein Chat mit diesem Namen.',
     reading: 'Deine Ordner werden noch durchgesehen …',
-    cloud: 'nur in iCloud, nicht auf diesem Computer',
+    cloud: 'nur in der Cloud, nicht auf diesem Computer',
     share: 'Dateien erscheinen hier, sobald du unter Einstellungen › Wissen einen Ordner freigibst.',
     openSettings: 'Einstellungen öffnen',
     menu: 'Datei oder früheren Chat einbeziehen',

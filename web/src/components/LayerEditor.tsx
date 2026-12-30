@@ -22,6 +22,19 @@ import './creative.css'
 
 const clamp = (x: number) => Math.max(-SIDE, Math.min(SIDE, Math.round(x)))
 const megapixels = (pixels: number) => formatNumber(pixels / 1e6)
+/** The largest picture that is read at all: the photos of today's phones fit, and it takes 800 MB. */
+const PICTURE_PIXELS = 200_000_000
+
+/** How many pixels a picture says it has. The browser reads that without unpacking it: a few KB can hold gigabytes. */
+function statedPixels(file: Blob) {
+  const url = URL.createObjectURL(file)
+  const image = new Image()
+  return new Promise<number>((done) => {
+    image.onload = () => done(image.naturalWidth * image.naturalHeight)
+    image.onerror = () => done(0) // no picture: reading it says so
+    image.src = url
+  }).finally(() => URL.revokeObjectURL(url))
+}
 
 /** Bounds the undo history by unique bitmap bytes: a layer can have 72 MB. */
 function trimBitmaps(past: Project[]) {
@@ -245,6 +258,7 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
   /** Layers of 18 megapixels at most; a larger photo is reduced and the person is told. */
   async function decode(file: Blob, name: string) {
     let image: ImageBitmap
+    if (await statedPixels(file) > PICTURE_PIXELS) throw Error(t('creative.layers.tooLarge', { name, limit: megapixels(PICTURE_PIXELS) }))
     try { image = await createImageBitmap(file) }
     catch { throw Error(t('creative.readFailed')) }
     const { width, height } = fitLayer(image.width, image.height)

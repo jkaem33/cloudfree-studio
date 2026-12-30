@@ -5,13 +5,16 @@ from __future__ import annotations
 import io
 import json
 import threading
+import time
 import zipfile
+from urllib.parse import quote
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from studio_server import local_api
+from studio_server.embedding_llamacpp import TextTooLong
 from studio_server.llm import MAX_TOKENS, sampling_for
 from studio_server.logs import redact
 
@@ -425,7 +428,24 @@ def test_switching_off_stops_running_answers(on, app, fake_llm):
     u.patch("/api/local-api", json={"enabled": False})
     t.join(10)
     assert fake_llm.yielded < 200 and out["chunks"][-1] == "[DONE]"
+    # a program must see that something is missing
+    assert out["chunks"][-2]["error"]["code"] == "stopped"
+    assert not any(c["choices"][0]["finish_reason"] for c in out["chunks"][:-2])
     assert p.get("/v1/models", headers=auth).status_code == 404
+
+
+@pytest.mark.parametrize(("path", "stream", "extra"), [
+    ("/v1/chat/completions", False, {}), ("/v1/chat/completions", False, {"response_format": {"type": "json_object"}}),
+    ("/v1/messages", False, {}), ("/v1/messages", True, {})])
+def test_an_answer_studio_stopped_is_an_error_everywhere(on, fake_llm, path, stream, extra):
+    _, p, auth = on
+    fake_llm.script, fake_llm.finish_reason = ['{"a": 1}'], "stopped"
+    r = p.post(path, headers=auth, json=chat_body(stream=stream, max_tokens=100, **extra))
+    if stream:
+        assert "event: error" in r.text and "message_stop" not in r.text and "Studio stopped" in r.text
+    else:
+        assert r.status_code == 503 and "Studio stopped" in r.json()["error"]["message"]
+    assert len(fake_llm.calls) == 1
 
 
 @pytest.mark.anyio
@@ -488,9 +508,11 @@ class FakeEmbedder:
     def load(self):
         self._loaded = True
 
-    def embed(self, texts, query=False):
+    def embed(self, texts, query=False, whole=False):
         self.load()
         self.calls.append((list(texts), query))
+        if whole and any("too long" in t for t in texts):
+            raise TextTooLong(next(i for i, t in enumerate(texts) if "too long" in t))
         return np.stack([np.full(4, float(len(t)), np.float32) for t in texts])
 
     def unload(self):
@@ -506,8 +528,11 @@ def test_embeddings_when_a_model_exists(make_app, settings):
         u.patch("/api/local-api", json={"enabled": True})
         auth = {"Authorization": "Bearer " + u.get("/api/local-api/token").json()["token"]}
         assert u.get("/api/local-api").json()["embeddings"] is True
-        models = [m["id"] for m in p.get("/v1/models", headers=auth).json()["data"]]
+        models = p.get("/v1/models", headers=auth).json()["data"]
         assert len(models) == 2
+        for entry in models:  # each one can also be asked for by its name
+            assert p.get("/v1/models/" + quote(entry["id"]), headers=auth).json() == entry
+        assert p.get("/v1/models/none", headers=auth).status_code == 404
         body = p.post("/v1/embeddings", headers=auth, json={"model": "x", "input": ["ab", "abcd"]}).json()
         assert [d["embedding"] for d in body["data"]] == [[2.0] * 4, [4.0] * 4]
         assert body["object"] == "list" and body["data"][1]["index"] == 1 and body["usage"]["total_tokens"] >= 1
@@ -516,6 +541,10 @@ def test_embeddings_when_a_model_exists(make_app, settings):
         for bad in ({"input": []}, {"input": [""]}, {"input": [1]}, {"input": ["x"] * 65}, {}):
             r = p.post("/v1/embeddings", headers=auth, json=bad)
             assert r.status_code == 400 and r.json()["error"]["param"] == "input"
+        for long in ("too long", "x" * 8001):  # never the vector of a part as if it were the whole
+            r = p.post("/v1/embeddings", headers=auth, json={"input": ["ok", long]})
+            error = r.json()["error"]
+            assert r.status_code == 400 and error["code"] == "context_length_exceeded" and "Text 2" in error["message"] and "1000 tokens" in error["message"]
 
 
 def test_embeddings_without_a_model(on):
@@ -555,6 +584,11 @@ def test_unknown_v1_paths_and_the_interface_fallback(on, settings):
     assert r.status_code == 404 and "UI" not in r.text and r.json()["error"]["code"] == "not_found"
     # the UI itself still works
     assert "UI" in u.get("/").text
+    # below /v1/messages every error has the other shape
+    for method, path in (("GET", "/v1/messages"), ("POST", "/v1/messages/batches"), ("GET", "/v1/messages/count_tokens")):
+        r = p.request(method, path, headers=auth)
+        assert r.status_code == 404 and r.json()["type"] == "error" and r.json()["error"]["type"] == "not_found_error"
+        assert p.request(method, path).json()["error"]["type"] == "authentication_error"
     # wrong method on a known route: OpenAI-shaped
     r = p.get("/v1/chat/completions", headers=auth)
     assert r.status_code in (404, 405) and "error" in r.json()
@@ -577,6 +611,24 @@ def test_loaded_model_cannot_be_unloaded_while_an_api_answer_runs(on, fake_llm):
     wait_for(lambda: fake_llm.yielded > 5)
     assert u.post("/api/llm/unload").status_code == 409
     t.join(10)
+
+
+@pytest.mark.parametrize("answer", ["```json\n{\"a\": 1}\n```", "```\n{\"a\": 1}```", " ```json \t\n\n {\"a\": 1} \n  ```\n", '{"a": 1}'])
+def test_a_fence_around_json(answer):
+    assert local_api.parse_json_answer(answer, "json_object", None) == '{"a": 1}'
+
+
+@pytest.mark.parametrize("answer", ["```", "``````", "```json {}```", "```a b\n{}\n```", "```\n{}"])
+def test_what_is_no_fence(answer):
+    with pytest.raises(ValueError):
+        local_api.parse_json_answer(answer, "json_object", None)
+
+
+def test_a_long_run_of_spaces_in_a_fence_costs_no_time():
+    start = time.monotonic()
+    with pytest.raises(ValueError):
+        local_api.parse_json_answer("```\n" + " " * 1_000_000 + "x", "json_object", None)
+    assert time.monotonic() - start < 5
 
 
 def test_json_object_output(on, fake_llm):

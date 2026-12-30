@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from .diagnostics import Metrics
     from .templates import FigurenStore, VorlagenStore
 from .llm import LLMService
-from .storage import now_iso, replace, write_json
+from .storage import now_iso, parse_json, replace, write_json
 from .timing import Timing, Waerme
 from .workbench import Holder, Workbench
 
@@ -440,11 +440,12 @@ class JobManager:
             raw = json.loads(data.decode("utf-8"))
             if not isinstance(raw, dict) or not isinstance(raw.get("jobs", []), list):
                 raise ValueError("not a list of jobs")
+            safe = parse_json(data)  # without what no answer could send, in a field nobody checks
         except (ValueError, RecursionError) as exc:
             self._keep_copy(type(exc).__name__)
             return {}
         rows = raw.get("jobs", [])
-        raw["jobs"] = [row for row in rows if _usable(row)]
+        raw = {**safe, "jobs": [good for good, row in zip(safe.get("jobs", []), rows, strict=True) if _usable(row)]}
         if len(raw["jobs"]) < len(rows):
             self._keep_copy(f"{len(rows) - len(raw['jobs'])} unusable jobs")
         return raw

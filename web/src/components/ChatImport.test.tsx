@@ -125,3 +125,12 @@ it('forgets the file when it is closed before anything was taken over', async ()
   expect(calls.at(-1)).toBe('DELETE /api/chat-import/j1')
   expect(calls.some((c) => c.startsWith('POST /api/chat-import/j1'))).toBe(false)
 })
+
+it('says where the earlier state of a chat is', async () => {
+  const result = { imported: 0, updated: 3, replaced: 1, left: 0, failed: 0, first: 'c9' }
+  answer['POST /api/chat-import?name=export.zip'] = () => Response.json(READY)
+  answer['POST /api/chat-import/j1'] = () => Response.json({ ...READY, state: 'done', chats: undefined, result })
+  await pick()
+  await click('Bring in 1 chat')
+  expect(host.querySelector('.ci-done')!.textContent).toContain('3 chats got their new messages.The earlier state of 1 of them is under “Deleted chats”')
+})

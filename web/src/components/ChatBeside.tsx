@@ -281,7 +281,7 @@ function Message({ m }: { m: UiMessage }) {
     <div className="msg msg--ai is-last">
       <div className="msg__body">
         <h3 className="sr-only">{t('chat.answer.heading')}</h3>
-        {m.content && <Markdown text={m.content} streaming={!!m.pending} />}
+        {m.content && <Markdown answer text={m.content} streaming={!!m.pending} />}
         {m.pending && <p className="msg-status"><Spinner size={15} /> <span>{t('chatView.beside.answering')}</span></p>}
         {m.error && <ErrorNote>{m.error}</ErrorNote>}
         {m.content && !m.pending && mayCopy && (

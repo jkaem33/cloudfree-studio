@@ -318,6 +318,7 @@ export const work: Shape<typeof en> = {
     rowAdded: 'Hinzugefügt',
     rowRemoved: 'Entfernt',
     rowChanged: 'Geändert',
+    hides: 'Der neue Text hat Zeichen, die niemand sieht oder die die Schreibrichtung umdrehen. Hier sind sie ausgeschrieben, zum Beispiel als \\u200b.',
     tooLarge: 'Ein Text ist zu groß. Möglich sind bis zu 2 MB je Text.',
     fileTooLarge: 'Diese Datei ist zu groß. Möglich sind bis zu {mb} MB.',
     kinds: 'Diese Datei lässt sich nicht vergleichen. Möglich sind Textdateien, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDFs und Bilder.',

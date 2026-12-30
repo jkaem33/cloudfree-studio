@@ -2,6 +2,12 @@
  "about": "Cases for text_edits.py and web/src/lib/editBlocks.ts: both have to give the same result.",
  "blocks": [
   {
+   "name": "more separator lines than a block may have",
+   "text": "a\n",
+   "answer": "<<<<<<< SEARCH\na\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\n=======\nb\n>>>>>>> REPLACE",
+   "error": "more than 50"
+  },
+  {
    "name": "one line",
    "text": "a\nb\nc\n",
    "answer": "<<<<<<< SEARCH\nb\n=======\nB\n>>>>>>> REPLACE",
@@ -256,6 +262,37 @@
     ]
    ],
    "result": null
+  },
+  {
+   "before": "a\nb\u2028c\fd\ne\n",
+   "after": "A\rA\nb\u2028c\fd\nE\n",
+   "places": [
+    [
+     2,
+     3,
+     2,
+     3
+    ]
+   ],
+   "result": "A\rA\nb\u2028c\fd\ne\n"
+  }
+ ],
+ "lines": [
+  {
+   "text": "a\rb\r\nc\u2028d\u2029e\u0085f\u000bg\fh\u001ci\n",
+   "count": 3
+  },
+  {
+   "text": "a\r\n\r\nb",
+   "count": 3
+  },
+  {
+   "text": "a\rb",
+   "count": 1
+  },
+  {
+   "text": "",
+   "count": 0
   }
  ]
 }

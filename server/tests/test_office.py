@@ -458,3 +458,23 @@ def test_office_download_is_named_like_the_other_exports(client):
     r = client.get(f"/api/chats/{chat}/office/docx")
     assert r.status_code == 200
     assert "B%C3%BCro%20Umzug%20" in r.headers["content-disposition"] and r.headers["content-disposition"].endswith(".docx")
+
+
+def test_a_file_with_too_many_paragraphs_says_so(monkeypatch):
+    from studio_server import i18n, office_export
+
+    monkeypatch.setattr(office_export, "MAX_BLOCKS", 100)
+    with i18n.use_lang("en"):
+        for fmt in ("docx", "xlsx"):
+            text = extract(f"a.{fmt}", office_export.answer("1. word\n\nnext\n\n" * 5_000, "T", fmt)[1])["pages"][0]["text"]
+            assert text.count("word") == 50 and "The rest does not fit into this file." in text
+        assert "does not fit" not in extract("a.docx", office_export.answer("a\n\n" * 100, "T", "docx")[1])["pages"][0]["text"]
+
+
+def test_a_wide_table_above_a_long_one_takes_no_time_in_excel():
+    import time
+
+    start = time.perf_counter()
+    name, rows, _ = answer_rows("a|" * 45_000 + "\n" + "-|" * 45_000 + "\n\nb|c\n-|-\n" + "1|2\n" * 50_000)
+    assert len(rows[0]) == 45_000 and len(rows) == 50_003
+    assert time.perf_counter() - start < 30  # each column looked at each row: 2 billion steps

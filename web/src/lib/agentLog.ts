@@ -1,12 +1,13 @@
 import type { AgentRun, AgentStep } from '../api/agent'
 import { formatDate, formatNumber, t } from '../i18n'
+import { plain } from './plainText'
 
 const TOOLS = ['list', 'search', 'read', 'edit', 'create', 'rename', 'delete', 'tasks', 'plan', 'finish', 'unclear', 'check'] as const
 
 /** "Read src/app.py": what a step does, in words. */
 export function toolText(tool: string | null | undefined, target = ''): string {
   if (!(TOOLS as readonly string[]).includes(tool ?? '')) return tool ?? ''
-  return t(`agent.folder.tool.${tool as (typeof TOOLS)[number]}`, { target: target && target !== '.' ? target : t('agent.folder.here') })
+  return t(`agent.folder.tool.${tool as (typeof TOOLS)[number]}`, { target: target && target !== '.' ? plain(target) : t('agent.folder.here') })
 }
 export const secondsText = (seconds: number) => t('agent.folder.seconds', { n: formatNumber(seconds, { maximumFractionDigits: seconds < 10 ? 1 : 0 }) })
 export const stepMeta = (step: AgentStep) => [secondsText(step.seconds), step.tokens ? t('agent.folder.tokens', { count: step.tokens }) : ''].filter(Boolean).join(' · ')
@@ -28,11 +29,11 @@ export function runMarkdown(run: AgentRun): string {
   if (run.check) out.push(`## ${t('agent.folder.md.check')}`, [verdict(run), run.check.reason].filter(Boolean).join('. '))
   if (run.reason) out.push(run.reason)
   if (run.changes.length) out.push(`## ${t('agent.folder.changes')}`, run.changes.map(c =>
-    `- ${t(`agent.folder.kind.${c.kind}`)}: ${[c.source, c.target].filter((p, i, all) => p && all.indexOf(p) === i).join(' → ')} (+${c.added} −${c.removed}, ${t(`agent.folder.state.${c.partial ? 'partly' : c.state}`)})`).join('\n'))
-  if (run.skipped.length) out.push(`## ${t('agent.folder.skipped', { count: run.skipped.length })}`, run.skipped.map(s => `- ${s.path}: ${t(`agent.folder.why.${s.why}`)}`).join('\n'))
+    `- ${t(`agent.folder.kind.${c.kind}`)}: ${plain([c.source, c.target].filter((p, i, all) => p && all.indexOf(p) === i).join(' → '))} (+${c.added} −${c.removed}, ${t(`agent.folder.state.${c.partial ? 'partly' : c.state}`)})`).join('\n'))
+  if (run.skipped.length) out.push(`## ${t('agent.folder.skipped', { count: run.skipped.length })}`, run.skipped.map(s => `- ${plain(s.path)}: ${t(`agent.folder.why.${s.why}`)}`).join('\n'))
   out.push(`## ${t('agent.folder.md.steps')}`)
   for (const step of run.steps) {
-    out.push(`${step.n}. ${toolText(step.tool, step.target)} (${stepMeta(step)})${step.note ? `: ${step.note}` : ''}`)
+    out.push(`${step.n}. ${toolText(step.tool, step.target)} (${stepMeta(step)})${step.note ? `: ${plain(step.note)}` : ''}`)
     if (step.result) { const f = fence(step.result); out.push(`${f}\n${step.result}\n${f}`) }
   }
   return out.join('\n\n') + '\n'

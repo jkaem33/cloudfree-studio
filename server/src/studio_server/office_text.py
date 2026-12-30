@@ -35,6 +35,8 @@ MAX_DEPTH = 1_000
 MAX_SHOWN_BYTES = 120 * 1024 * 1024
 MAX_SHOWN_TAGS = 1_000_000
 MAX_CELL_CHARS = 32_767  # Excel's own limit
+MAX_FORMATS = 65_536  # Excel's own limit for cell formats, fonts, fills and borders
+MAX_TABLE_COLUMNS = 1_000  # of a Word table; Word itself makes 63
 # built-in Excel number formats that show a date or a time, and the one for a duration ([h]:mm:ss)
 DATE_FORMATS = {*range(14, 23), *range(27, 37), 45, 47, *range(50, 59)}
 DURATION_FORMAT = 46
@@ -121,7 +123,7 @@ class Archive:
         out: dict[str, tuple[str, str]] = {}
 
         def start(tag: str, attrs: dict[str, str]) -> None:
-            if tag == "Relationship" and attrs.get("TargetMode") != "External":
+            if tag == "Relationship" and attrs.get("TargetMode") != "External" and len(out) < MAX_FORMATS:
                 target = posixpath.normpath(posixpath.join("/" + folder, attrs.get("Target", ""))).lstrip("/")
                 out[attrs.get("Id", "")] = (attrs.get("Type", "").rpartition("/")[2], target)
 
@@ -227,7 +229,7 @@ def docx_text(data: bytes) -> str:
             tables += 1
         elif tag == "tr" and tables == 1:
             row.clear()
-        elif tag == "tc" and tables == 1:
+        elif tag == "tc" and tables == 1 and len(row) < MAX_TABLE_COLUMNS:  # the text of further cells goes into the last one
             row.append([])
         elif tag == "p":
             paragraphs.append({"text": [], "prefix": ""})
@@ -332,11 +334,11 @@ def _time_styles(archive: Archive, part: str) -> dict[str, str]:
 
     def start(tag: str, attrs: dict[str, str]) -> None:
         nonlocal in_cells, index
-        if tag == "numFmt":
+        if tag == "numFmt" and len(custom) < MAX_FORMATS:
             custom[attrs.get("numFmtId", "")] = _time_kind(attrs.get("formatCode", ""))
         elif tag == "cellXfs":
             in_cells = True
-        elif tag == "xf" and in_cells:
+        elif tag == "xf" and in_cells and index < MAX_FORMATS:
             fmt = attrs.get("numFmtId", "0")
             kinds[str(index)] = custom.get(fmt, builtin.get(fmt, ""))
             index += 1

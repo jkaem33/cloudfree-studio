@@ -75,6 +75,7 @@ class SharedPrefix:
         """The session for this request, the tokens still to read, and how many were read here already."""
         backend = self.backend
         ids = backend._encode(prompt)
+        backend.room(len(ids))
         session = self.session
         if session is not None and not self._go_back(session, ids):
             session = self.session = None  # freed before the new one grows

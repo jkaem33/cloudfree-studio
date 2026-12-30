@@ -60,9 +60,10 @@ export const chatMore = {
     goneShort: { one: '1 folder missing', other: '{count} folders missing' },
     goneItem: 'Folder no longer shared',
     enterprise: 'Folders cannot be shared in the Enterprise mode: Cloudfree Studio reads nothing outside the encrypted drive there.',
-    skipped: { one: '1 more file is not searched (limit per folder)', other: '{count} more files are not searched (limit per folder)' },
+    skipped: { one: '1 more file is not searched (limit reached)', other: '{count} more files are not searched (limit reached)' },
     otherFormats: { one: '1 file in another format', other: '{count} files in other formats' },
     noAccess: 'No access to this folder or a part of it. What was read before stays searchable. Check the folder permissions.',
+    replaced: 'Nothing in here is read any more: the folder is hidden now, or a link to another place stands where it was. Remove it here and share the right one again.',
   },
   localApi: {
     offline: 'Off in the Offline mode: programs cannot reach it. In the Standard mode it works again as set before.',

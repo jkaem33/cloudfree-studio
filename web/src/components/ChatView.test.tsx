@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Chat, Status } from '../api/types'
+import { chatDraft } from '../lib/drafts'
 import { anyUnsaved } from '../lib/unsaved'
 import { useChats } from '../state/chats'
 import { CHAT_EVENT, RECOGNITION_EVENT } from '../state/studio'
@@ -194,6 +195,16 @@ describe('edit and regenerate', () => {
     expect(host.querySelector('p.sr-only[role=status]')?.textContent).not.toContain('Answer ready')
   })
 
+  it('answers again also when the id of a question does not fit into a selector', async () => {
+    vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/\W/g, '\\$&') })
+    chat = CHAT([Q('q1"]', 'First'), A('a1', 'One')])
+    on('POST', /regenerate$/, () => sse(['done', { message: A('a9', 'Another one') }]))
+    await open()
+    await click('Regenerate')
+    expect(sent(/regenerate$/)).toHaveLength(1)
+    expect(host.querySelector('.msg--user')?.textContent).toContain('First')
+  })
+
   it('previous answers are formatted and can be used again', async () => {
     chat = CHAT([Q('q1', 'First', { answer_versions: ['**Old** answer'] }), A('a1', 'New answer')])
     on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: ['New answer'] }), A('a9', '**Old** answer')])))
@@ -203,6 +214,18 @@ describe('edit and regenerate', () => {
     expect(sent(/messages\/q1\/versions\/0\/use$/)).toHaveLength(1)
     expect(host.querySelector('.msg--ai strong')?.textContent).toBe('Old')
     expect(document.body.textContent).toContain('The other one is now under')
+  })
+
+  it.each([['First', 1], ['Another question', 0]])('sent again as “%s”: earlier answers only stay with their question', async (question, kept) => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One')])
+    on('POST', /edit$/, () => new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })) // still writing
+    await open()
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, question)
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+    expect(sent(/edit$/)).toHaveLength(1)
+    expect(host.querySelectorAll('.answer-history')).toHaveLength(kept)
   })
 
   it('claims no other answer under “Previous answers” when there was none', async () => {
@@ -567,6 +590,17 @@ describe('attachments and errors of a message', () => {
     await reload()
     expect(attached()).toEqual([])
     expect(Object.keys(localStorage).filter((k) => k.includes('files.'))).toEqual([])
+  })
+
+  it('that nobody can draw are left out', async () => {
+    const bad = { toString: 1 }
+    const put = (kind: string, list: unknown[]) => localStorage.setItem(`studio.text.files.${kind}.${chatDraft('c1')}`, JSON.stringify(list))
+    put('documents', [{ id: 'd1', name: bad, kind: 'txt' }, null, { id: 'd2', name: 'b.txt' }, { id: 'd3', name: 'c.txt', kind: 'txt', tokens: bad }, { id: 'd4', name: 'good.txt', kind: 'txt', page_count: null, tokens: 5 }])
+    put('images', [{ id: 'cb-1', name: [1] }, { id: 'cb-2', name: 'good.jpg', width: 4, height: 3 }])
+    put('chats', [{ id: 'k1', title: bad }, { id: 'k2', title: 'Also bad', updated_at: bad }, { id: 'k3', title: 'Good chat', updated_at: '2026-12-20T08:00:00Z' }])
+    await open()
+    expect(attached().sort()).toEqual(['Good chat', 'good.txt'])
+    expect(host.querySelectorAll('.composer img')).toHaveLength(1)
   })
 
   it('so is the reason why no answer came', async () => {

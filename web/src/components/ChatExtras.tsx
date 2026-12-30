@@ -492,7 +492,7 @@ export function NoteSuggest({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setText(initial), [initial])
   useUnsaved(text !== initial)
   useEffect(() => {
@@ -534,14 +534,23 @@ export function NoteSuggest({
       <p className="note-suggest__hint">{hint ?? t('chat.note.hint')}</p>
       {children}
       <div className="note-suggest__row">
-        <input
-          ref={inputRef}
-          className="input"
-          aria-label={t('chat.note.field')}
-          value={text}
-          maxLength={500}
-          onChange={(e) => setText(e.target.value)}
-        />
+        {/* as high as its text: the click on Save confirms every word */}
+        <div className="note-suggest__text" data-text={text}>
+          <textarea
+            ref={inputRef}
+            className="input"
+            aria-label={t('chat.note.field')}
+            rows={1}
+            value={text}
+            maxLength={500}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }}
+          />
+        </div>
         <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
           {t('chat.note.dismiss')}
         </button>

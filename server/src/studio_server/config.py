@@ -81,6 +81,8 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "night_shift": ("nachtschicht", "night-shift"),
     "projects": ("projekte.json", "projects.json"),
     "system_prompt": ("grundanweisung.md", "system-prompt.md"),
+    # Which base instructions came from a file (chat_context.py)
+    "system_prompt_origin": ("system-prompt-origin.json", "system-prompt-origin.json"),
     "personas": ("personas.json", "personas.json"),
     "notes": ("notizen.json", "notes.json"),
     "skills": ("skills.json", "skills.json"),
@@ -118,6 +120,8 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "backup_auto": ("sicherung.json", "backup-auto.json"),
     # Own manners of answering (answer_manners.py)
     "manners": ("answer-manners.json", "answer-manners.json"),
+    # Secret of this installation: its backups carry a proof made with it (backup.py)
+    "backup_key": ("backup-key.json", "backup-key.json"),
     # Chats with an answer nobody has looked at yet (chat_shelf.py)
     "unseen": ("unseen.json", "unseen.json"),
     # Runs of the folder agent, and copies of the files it changed (folder_agent.py, agent_states.py)

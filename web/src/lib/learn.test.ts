@@ -30,6 +30,19 @@ it('reads flash cards', () => {
   expect(readCards('{"cards": [{"front": "Deposit", "back": 3}, {"front": "", "back": "x"}, {"front": "Deposit", "back": "again"}]}')).toEqual([{ front: 'Deposit', back: '3' }])
 })
 
+it('gives the page only what it can draw of a set', () => {
+  const bad = { toString: 1 }, question = { question: 'x', options: ['a', 'b'], right: 1 }
+  localStorage.setItem(LEARN_KEY, JSON.stringify([
+    { id: '1', name: 'Quiz', kind: 'quiz', date: bad, questions: [{ ...question, why: bad }], summary: bad },
+    { id: '2', name: 'Summary', kind: 'summary', date: 'x', summary: 'Text', questions: 'none', cards: 3 },
+    { id: '3', name: 'Quiz', kind: 'quiz', date: 'x', questions: [{ ...question, right: 'length' }] },
+  ]))
+  expect(savedSets()).toEqual([
+    { id: '1', name: 'Quiz', kind: 'quiz', date: '', questions: [{ ...question, why: '' }] },
+    { id: '2', name: 'Summary', kind: 'summary', date: 'x', summary: 'Text' },
+  ])
+})
+
 it('keeps sets and skips damaged ones', () => {
   const good: LearnSet = { id: '1', name: 'Lease', kind: 'cards', date: 'x', cards: [{ front: 'a', back: 'b' }] }
   storeSets([good])

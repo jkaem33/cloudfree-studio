@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import i18n, platform_support
+from . import i18n, listener, platform_support
 from .i18n import msg
 
 log = logging.getLogger("studio.connections")
@@ -48,6 +49,7 @@ ENV_KEPT = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CT
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _HALF = re.compile(r"\\u[dD][89a-fA-F]")
 _LINE_END = re.compile(rb"\r\n|\n|\r(?!\Z)")
+_KEY_IN_PATH = re.compile(r"/(?=[^/]*\d)[^/]{16,}")
 
 i18n.register({
     "mcp.not_found": {
@@ -67,6 +69,14 @@ i18n.register({
     "mcp.unreachable": {
         "en": "Nothing answers at {url}. Is the program running?",
         "de": "Unter {url} antwortet nichts. Läuft das Programm?",
+    },
+    "mcp.other_account": {
+        "en": "At {url} a program of another account of this computer answers. Studio sent it nothing. Start the server in your account.",
+        "de": "Unter {url} antwortet ein Programm eines anderen Kontos dieses Computers. Studio hat ihm nichts geschickt. Starte den Server in deinem Konto.",
+    },
+    "mcp.unknown_account": {
+        "en": "Studio cannot see which account of this computer the program at {url} belongs to. This connection holds a key, so Studio sent nothing.",
+        "de": "Studio sieht nicht, zu welchem Konto dieses Computers das Programm unter {url} gehört. In dieser Verbindung steckt ein Schlüssel, deshalb hat Studio nichts geschickt.",
     },
     "mcp.http": {"en": "The server answered with an error (HTTP {code}).", "de": "Der Server hat mit einem Fehler geantwortet (HTTP {code})."},
     "mcp.no_mcp": {
@@ -95,6 +105,11 @@ def loopback(url: str) -> bool:
         return host == "localhost" or ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _addresses(host: str, port: int) -> list[str]:
+    found = (str(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+    return [one for one in dict.fromkeys(found) if ipaddress.ip_address(one).is_loopback]
 
 
 def _messages(raw: bytes) -> list[dict[str, Any]]:
@@ -212,7 +227,11 @@ class Stdio:
 
 
 class Http:
-    """A server that runs already. Each request is a POST; the answer is JSON or a short event stream."""
+    """A server that runs already. Each request is a POST; the answer is JSON or a short event stream.
+
+    Another account of this computer can listen where the server is not running, or on the other address of `localhost`.
+    So Studio settles on one address and looks at each new connection, before it sends anything, who is at the other end.
+    """
 
     output: deque[str] = deque(maxlen=0)
 
@@ -220,12 +239,57 @@ class Http:
         self.url, self.headers = url, headers
         self.client: httpx.AsyncClient | None = None
         self.session_id: str | None = None
+        self.target = httpx.URL()  # `url` with the numeric address, once `open` has settled on one
+        self.shown = ""  # for messages, without what may be a key
+        self.holds_key = True
 
     async def open(self, session: "Session") -> None:
         if not loopback(self.url):
             raise McpError(msg("connections.url"))
+        parts = urlsplit(self.url)
+        self.shown = f"{parts.scheme}://{parts.netloc}"
+        self.holds_key = bool(self.headers or parts.query or _KEY_IN_PATH.search(parts.path))
         # No proxy from the environment and no redirect: nothing may lead away from this computer
         self.client = httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=httpx.Timeout(None, connect=5))
+        self.target = await self._one_address()
+
+    async def _one_address(self) -> httpx.URL:
+        """`localhost` can be 127.0.0.1 and ::1: the address where a program of this account listens."""
+        url = httpx.URL(self.url)
+        if url.host != "localhost":
+            return url
+        port = self._port(url)
+        with contextlib.suppress(OSError):
+            found = {}
+            for address in await asyncio.to_thread(_addresses, url.host, port):
+                with contextlib.suppress(OSError, TimeoutError):
+                    _, writer = await asyncio.wait_for(asyncio.open_connection(address, port), 5)
+                    found.setdefault(await asyncio.to_thread(listener.owner, address, port), address)
+                    writer.close()
+            for whose in (listener.OWN, listener.UNKNOWN, listener.OTHER):
+                if whose in found:
+                    return url.copy_with(host=found[whose])
+        raise McpError(msg("mcp.unreachable", url=self.shown))
+
+    @staticmethod
+    def _port(url: httpx.URL) -> int:
+        return url.port or (443 if url.scheme == "https" else 80)
+
+    async def _look(self, event: str, info: dict[str, Any]) -> None:
+        """Called by the HTTP library. The connection stands, and nothing went through it yet."""
+        if event != "connection.connect_tcp.complete":
+            return
+        whose = await asyncio.to_thread(listener.owner, self.target.host, self._port(self.target))
+        if whose == listener.OWN or whose == listener.UNKNOWN and not self.holds_key:
+            return
+        await info["return_value"].aclose()
+        raise McpError(msg("mcp.other_account" if whose == listener.OTHER else "mcp.unknown_account", url=self.shown))
+
+    def _request(self, headers: dict[str, str]) -> dict[str, Any]:
+        """The server still reads the name the person gave, also in its certificate."""
+        url = httpx.URL(self.url)
+        return {"url": self.target, "headers": {**headers, "Host": url.netloc.decode("ascii")},
+                "extensions": {"trace": self._look, "sni_hostname": url.host}}
 
     async def send(self, message: dict[str, Any], session: "Session") -> None:
         if self.client is None:
@@ -236,7 +300,7 @@ class Http:
         if session.protocol:
             headers["MCP-Protocol-Version"] = session.protocol
         try:
-            async with self.client.stream("POST", self.url, headers=headers, content=json.dumps(message, ensure_ascii=False).encode()) as res:
+            async with self.client.stream("POST", **self._request(headers), content=json.dumps(message, ensure_ascii=False).encode()) as res:
                 if res.status_code == 404 and self.session_id:
                     session.broke(msg("mcp.stopped"))
                 if res.status_code >= 300:
@@ -249,7 +313,7 @@ class Http:
                 else:
                     await self._take(await self._body(res), session)
         except httpx.HTTPError as exc:
-            raise McpError(msg("mcp.unreachable", url=self.url[:200])) from exc
+            raise McpError(msg("mcp.unreachable", url=self.shown)) from exc
 
     @staticmethod
     async def _body(res: httpx.Response) -> bytes:
@@ -299,8 +363,8 @@ class Http:
         if client is None:
             return
         if self.session_id:
-            with contextlib.suppress(httpx.HTTPError):
-                await client.delete(self.url, headers={**self.headers, "Mcp-Session-Id": self.session_id}, timeout=2)
+            with contextlib.suppress(httpx.HTTPError, McpError):
+                await client.delete(**self._request({**self.headers, "Mcp-Session-Id": self.session_id}), timeout=2)
         await client.aclose()
 
 

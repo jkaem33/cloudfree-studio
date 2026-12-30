@@ -120,6 +120,31 @@ def test_a_long_line_does_not_hold_up_studio(text):
     assert time.perf_counter() - start < 2
 
 
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_only_the_usual_compression_is_unpacked(method):
+    """Some versions of Python unpack the others without a limit."""
+    out = io.BytesIO(packed({"a/SKILL.md": MINUTES}))
+    with zipfile.ZipFile(out, "a", method) as z:
+        z.writestr("b/SKILL.md", MINUTES)
+    found = read("all.zip", out.getvalue())
+    assert len(found["skills"]) == 1 and found["left_out"] == ["b/SKILL.md"]
+
+
+def test_a_small_zip_does_not_unpack_to_much():
+    data = packed({f"{i}/SKILL.md": b"a" * skill_files.FILE_BYTES for i in range(20)})
+    assert len(data) < 100_000
+    with pytest.raises(SkillFileError) as err:
+        read("a.zip", data)
+    assert err.value.key == "skillfiles.too_big"
+
+
+@pytest.mark.parametrize("hidden", ["\U000e0041\U000e0042", "\u202e", "\u200b", "\ufe01", "\u3164", "\x1b"])
+def test_a_draft_holds_only_what_can_be_seen(hidden):
+    escaped = "".join(f"\\U{ord(c):08x}" for c in hidden)
+    found = read("a.md", f'---\nname: "An{hidden}gebot"\ndescription: "Bei Ange{escaped}boten"\n---\nSchreib{hidden} es. 👩‍💻\n'.encode())["skills"][0]
+    assert (found["name"], found["when"], found["text"], found["problems"]) == ("Angebot", "Bei Angeboten", "Schreib es. 👩‍💻", [])
+
+
 def test_a_zip_with_too_many_entries(monkeypatch):
     monkeypatch.setattr(skill_files, "ZIP_ENTRIES", 2)
     with pytest.raises(SkillFileError):

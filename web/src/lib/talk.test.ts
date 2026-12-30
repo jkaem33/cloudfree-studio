@@ -54,6 +54,17 @@ describe('what is read aloud', () => {
     expect(plainSpeech('- one\n- two')).toBe('one two')
     expect(plainSpeech('snake_case_name stays')).toBe('snake_case_name stays')
   })
+  it('reads a link with brackets in its address', () => {
+    expect(plainSpeech('See [the bank](https://a.example/Bank_(river)) and ![a photo](data:image/png;base64,AAAA) here')).toBe('See the bank and here')
+  })
+  it('gets through endless marks, short forms and brackets in no time', () => {
+    const begin = Date.now()
+    expect(nextSpeech('.'.repeat(1_000_000), 0, false, notes)).toBeNull()
+    expect(nextSpeech('a. '.repeat(400_000), 0, false, notes)).toBeNull()
+    expect(nextSpeech('.'.repeat(1_000_000) + ' Next', 0, false, notes)?.to).toBe(1_000_000)
+    for (const part of ['[', '![', '[a](']) plainSpeech(part.repeat(400_000))
+    expect(Date.now() - begin).toBeLessThan(8000)
+  })
   it('only mentions code and tables, and waits until they are complete', () => {
     const text = 'Try this:\n```py\nprint(1)\n```\nDone.\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThat is all.'
     expect(all(text)).toEqual(['Try this:', notes.code, 'Done.', notes.table, 'That is all.'])

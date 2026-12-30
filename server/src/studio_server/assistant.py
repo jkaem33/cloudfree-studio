@@ -266,6 +266,9 @@ class Run:
     noted_first: bool = False
     # calls of connected programs with their results (connections.py)
     calls: list[dict[str, Any]] = field(default_factory=list)
+    # text that came from a file (`imported`): in the system message, and in the sentences of the offered skills
+    imported: bool = False
+    offers_imported: bool = False
     # was it asked for from the own account? (connections.py; None: not known)
     own: asyncio.Future[bool] | None = field(default=None, repr=False)
     # "Regenerate" and "Edit": token of the messages this answer replaces (ChatStore.put_back)
@@ -648,6 +651,15 @@ class Assistant:
             out.extend(self.connections.specs(chat))
         return out
 
+    def _imported(self, chat: dict[str, Any]) -> bool:
+        """Does the system message of this chat hold text from a file (`ChatContext.imported`)?"""
+        return self.context is not None and self.context.imported(chat)
+
+    def _offers_imported(self, tools: list[dict[str, Any]]) -> bool:
+        """Do `tools` hold the name and the sentence of a skill from a file?"""
+        return (self.context is not None and any(t["function"]["name"] == skills.TOOL_NAME for t in tools)
+                and any(s.get("imported") is True for s in self.context.skills.enabled()))
+
     def _tool(self) -> dict[str, Any] | None:
         """Tool "bild_erzeugen" if images in the chat are on (else None)."""
         from . import enterprise
@@ -968,6 +980,7 @@ class Assistant:
         if not any(m["role"] == "assistant" for m in history):
             raise AssistantError(409, msg("assistant.nothing_to_summarize"))
         system, system_key = self._system(chat)
+        imported = self._imported(chat)
         instruction = summary = summary_instruction()
         fallback: list[dict[str, Any]] | None = None
         if tools:
@@ -1008,11 +1021,11 @@ class Assistant:
                 summary_of={"id": chat_id, "title": old_title},
                 # the summary may repeat text from a document: remember that for the image tool
                 foreign=has_foreign_text(chat),
+                # likewise for connected programs; the summary was written under the same system message
+                skilled=has_skill_text(chat) or imported,
                 temporary=bool(chat.get("temporary")),
                 manner=chat.get("manner"),
             )
-            if has_skill_text(chat):
-                self.chats.patch(new["id"], {"skilled": True})
             self.chats.patch(chat_id, {"continued_in": {"id": new["id"], "title": new["title"]}})
             return {"chat": {"id": new["id"], "title": new["title"], "updated_at": new["updated_at"]}}
 
@@ -1102,6 +1115,8 @@ class Assistant:
         images = flat_images(messages) if vision else []
         run = run or Run(kind="chat", chat_id=chat_id)
         run.own = self.connections.whose(chat) if self.connections is not None else None
+        # looked up after the prompt was put together: an import in between only makes Studio ask once more
+        run.imported, run.offers_imported = self._imported(chat), self._offers_imported(tools)
         self.chat_runs[chat_id] = run
         partial_id: str | None = cont.get("id") if cont else None
         old_answer = (cont.get("content") or "") if cont else ""
@@ -1124,6 +1139,8 @@ class Assistant:
             heard = {"calls": run.calls} if any(c["state"] in ("done", "failed") for c in run.calls) else {}
             if used := [s for s in run.skills if s["id"]]:
                 heard["skills"] = used
+            if run.imported:
+                heard["imported"] = True
             if not answer.strip() and not thought.strip() and "calls" not in heard:
                 return
             answer, thought = joined(answer, thought)
@@ -1248,6 +1265,8 @@ class Assistant:
                 fields["skills"] = [s for s in run.skills if s["id"]]
             if run.calls:
                 fields["calls"] = run.calls
+            if run.imported:
+                fields["imported"] = True
             if run.noted and not run.calls and not fields["stopped"]:
                 now = self.chats.get(chat_id) or chat
                 projekt = self.context.project_for(now) if self.context is not None and self.context.project_for is not None else None
@@ -1857,7 +1876,7 @@ class Assistant:
                 load_started = time.monotonic()
                 run.phase = "loading"
                 # image mode: Qwen is (re)loaded through mlx-vlm, a text Qwen is unloaded first
-                run.emit("loading", {"model": self.llm.model_name or MODEL_NAME, **({"vision": True} if vision else {})})
+                run.emit("loading", {"model": self.llm.live_name or MODEL_NAME, **({"vision": True} if vision else {})})
                 loader = asyncio.ensure_future(self.llm.ensure_loaded(vision=vision, text=to_text))
                 stopper = asyncio.ensure_future(run.stop_async.wait())
                 try:
@@ -2026,7 +2045,8 @@ class Assistant:
         if self.connections is None or chat is None:
             return []
         free = min(CONTEXT_LIMIT, self.llm.context_limit) - (stats.get("context_tokens") or 0) - connections.ROOM_TOKENS
-        others = has_foreign_text(chat) or has_skill_text(chat) or any(s["id"] for s in run.skills)
+        others = (has_foreign_text(chat) or has_skill_text(chat) or any(s["id"] for s in run.skills)
+                  or run.imported or run.offers_imported)
         messages = await self.connections.calls(run, chat, tools, free, others)
         if run.stop_async.is_set():
             stats["finish_reason"] = "stopped"

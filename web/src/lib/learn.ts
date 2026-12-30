@@ -87,15 +87,23 @@ export function readCards(answer: string): Card[] {
   return out
 }
 
+/** The set as the page can use it, only with the content of its kind; null: it is damaged. */
+function usable(saved: LearnSet): LearnSet | null {
+  if (typeof saved?.id !== 'string' || typeof saved.name !== 'string') return null
+  const { questions, cards, summary, ...rest } = saved
+  const set = { ...rest, date: text(saved.date) }
+  if (set.kind === 'summary') return typeof summary === 'string' ? { ...set, summary } : null
+  if (set.kind === 'cards')
+    return Array.isArray(cards) && cards.length && cards.every((c) => typeof c?.front === 'string' && typeof c.back === 'string') ? { ...set, cards } : null
+  return set.kind === 'quiz' && Array.isArray(questions) && questions.length &&
+    questions.every((q) => typeof q?.question === 'string' && Array.isArray(q.options) && q.options.every((o) => typeof o === 'string') && typeof q.right === 'number' && q.right in q.options)
+    ? { ...set, questions: questions.map((q) => ({ ...q, why: text(q.why) })) } : null
+}
+
 export function savedSets(): LearnSet[] {
   try {
     const list = JSON.parse(localStorage.getItem(LEARN_KEY) || '[]') as LearnSet[]
-    return list.filter(
-      (s) => s && typeof s.id === 'string' && typeof s.name === 'string' &&
-        (s.kind === 'summary' ? typeof s.summary === 'string'
-          : s.kind === 'quiz' ? Array.isArray(s.questions) && s.questions.length > 0 && s.questions.every((q) => q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.every((o) => typeof o === 'string') && q.right in q.options)
-          : s.kind === 'cards' && Array.isArray(s.cards) && s.cards.length > 0 && s.cards.every((c) => c && typeof c.front === 'string' && typeof c.back === 'string')),
-    )
+    return list.map(usable).filter((s) => s !== null)
   } catch {
     return []
   }

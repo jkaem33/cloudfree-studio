@@ -12,10 +12,12 @@ import errno
 import os
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -644,6 +646,117 @@ def test_trash_windows_recycle_bin_and_fallbacks(tmp_path, monkeypatch, win):
         assert moved is not None and moved.parent == folder / ".trash" and (moved / "a").read_text() == "a"
 
 
+@POSIX_ONLY
+def test_a_new_trash_is_only_for_this_account(tmp_path, monkeypatch):
+    monkeypatch.delenv("STUDIO_TRASH_DIR", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    item = tmp_path / "letter.txt"
+    item.write_text("x")
+    before = os.umask(0o022)
+    try:
+        with ps.simulate_os("linux"):
+            target = ps.move_to_trash(item)
+    finally:
+        os.umask(before)
+    trash = tmp_path / "share" / "Trash"
+    assert target == trash / "files" / "letter.txt"
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (trash, trash / "files", trash / "info")] == [0o700] * 3
+    assert stat.S_IMODE((trash / "info" / "letter.txt.trashinfo").stat().st_mode) == 0o600
+
+
+def _other_drive(monkeypatch, trash: Path) -> None:
+    """Every move into `trash` fails as it does between two drives."""
+    real = os.replace
+
+    def replace(src, dst, **more):
+        if Path(dst).is_relative_to(trash):
+            raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+        return real(src, dst, **more)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+@pytest.mark.parametrize("system", ["linux", "macos", "windows"])
+def test_a_trash_folder_that_is_a_link_is_not_followed(tmp_path, monkeypatch, win, system):
+    monkeypatch.delenv("STUDIO_TRASH_DIR", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    if system != "windows":
+        monkeypatch.setattr(ps, "trash_dir_for", lambda path: tmp_path / "share" / "Trash")
+    _other_drive(monkeypatch, tmp_path / "share")
+    win.drive = 2  # Windows: a drive without a Recycle Bin
+    folder, elsewhere = tmp_path / "folder", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.mkdir()
+    item = folder / "run.sh"
+    item.write_text("x")
+    try:
+        os.symlink(elsewhere, folder / ".trash", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not make links")
+    with ps.simulate_os(system):
+        with pytest.raises(OSError, match="is a link"):
+            ps.move_to_trash(item)
+        assert item.read_text() == "x" and not any(elsewhere.iterdir())
+        assert not [p for p in (tmp_path / "share").rglob("*") if p.is_file()]  # no note about a file that is not there
+        os.unlink(folder / ".trash")
+        assert ps.move_to_trash(item) == folder / ".trash" / "run.sh"
+    assert (folder / ".trash" / "run.sh").read_text() == "x" and not item.exists()
+
+
+# ---- A new version of a file -----------------------------------------------------------------
+class Replacing(FakeWinApi):
+    def __init__(self, errors: list[int], streams: bool = False):
+        super().__init__()
+        self.errors, self.streams = errors, streams
+
+    def replace_file(self, path, new):
+        if self.errors:
+            return self.errors.pop(0)
+        os.replace(new, path)
+        return 0
+
+    def has_streams(self, path):
+        return self.streams
+
+
+@pytest.mark.parametrize("errors, streams, replaced", [
+    ([], True, True),
+    ([32, 32], True, True),  # open in another program for a moment
+    ([50] * 9, False, True),  # a drive that cannot do it: nothing to lose
+    ([50] * 9, True, False),  # the mark of a download would be lost without a word
+])
+def test_a_new_version_on_windows(tmp_path, monkeypatch, errors, streams, replaced):
+    monkeypatch.setattr(ps, "_winapi", lambda: Replacing(errors, streams))
+    path, new = tmp_path / "a.txt", tmp_path / "new"
+    path.write_text("old")
+    new.write_text("new")
+    if replaced:
+        ps.replace_text(path, new)
+        assert path.read_text() == "new" and not new.exists()
+    else:
+        with pytest.raises(PermissionError):
+            ps.replace_text(path, new)
+        assert path.read_text() == "old" and new.read_text() == "new"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real calls of Windows")
+def test_a_new_version_on_real_windows(tmp_path):
+    path, new = tmp_path / "a.txt", tmp_path / "new"
+    path.write_text("old")
+    assert not ps._winapi().has_streams(str(path))
+    with open(f"{path}:Zone.Identifier", "w") as f:
+        f.write("[ZoneTransfer]\nZoneId=3\n")
+    assert ps._winapi().has_streams(str(path))
+    os.utime(path, (1_000_000_000, 1_000_000_000))
+    created = path.stat().st_birthtime
+    new.write_text("new")
+    ps.replace_text(path, new)
+    assert path.read_text() == "new" and not new.exists()
+    with open(f"{path}:Zone.Identifier") as f:
+        assert "ZoneId=3" in f.read()
+    assert path.stat().st_birthtime == created and path.stat().st_mtime > 1_500_000_000
+
+
 # ---- Lock, socket, shutdown, console ------------------------------------------------------
 @POSIX_ONLY
 def test_lock_instance_posix(tmp_path):
@@ -736,7 +849,7 @@ def test_loopback_sockets_without_ipv6(monkeypatch):
 
     def no_ipv6(family=socket.AF_INET, *args, **kwargs):
         if family == socket.AF_INET6:
-            raise OSError(97, "Address family not supported by protocol")
+            raise OSError(errno.EAFNOSUPPORT, "Address family not supported by protocol")
         return real(family, *args, **kwargs)
 
     monkeypatch.setattr(studio_server.socket, "socket", no_ipv6)
@@ -748,6 +861,131 @@ def test_loopback_sockets_without_ipv6(monkeypatch):
             s.close()
     with pytest.raises(OSError):
         studio_server.loopback_sockets("::1", 0)
+
+
+class SecondAddress:
+    """`::1` as a test needs it, next to the real 127.0.0.1: `bind` raises these errors, one after the other."""
+
+    def __init__(self, monkeypatch, *codes):
+        import studio_server
+
+        self.codes, self.closed, self.first, real = list(codes), 0, [], socket.socket
+
+        def make(family=socket.AF_INET, *args, **kwargs):
+            if family == socket.AF_INET6:
+                return self
+            self.first.append(real(family, *args, **kwargs))
+            return self.first[-1]
+
+        monkeypatch.setattr(studio_server.socket, "socket", make)
+
+    def bind(self, address):
+        assert address[0] == "::1"
+        code = self.codes.pop(0)
+        if code:
+            raise OSError(code, os.strerror(code))
+
+    def close(self):
+        self.closed += 1
+
+    def getsockname(self):
+        return ("::1", 1)
+
+    def setsockopt(self, *_):
+        pass
+
+    listen = setblocking = setsockopt
+
+
+@pytest.mark.parametrize("code", [errno.EADDRINUSE, errno.EACCES])
+def test_no_start_while_somebody_else_holds_the_second_address(monkeypatch, code):
+    """A browser tries ::1 first for http://localhost: whoever holds it would answer in Studio's name."""
+    import studio_server
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    second = SecondAddress(monkeypatch, code)
+    with pytest.raises(OSError) as failed:
+        studio_server.loopback_sockets("127.0.0.1", port)
+    assert failed.value.errno == code and failed.value.filename == "::1"
+    assert second.closed == 1 and [s.fileno() for s in second.first] == [-1]  # nothing stays open
+
+
+@pytest.mark.parametrize("code", [errno.EADDRNOTAVAIL, errno.EPERM])
+def test_a_computer_without_the_second_address_starts(monkeypatch, code):
+    import studio_server
+
+    second = SecondAddress(monkeypatch, code)
+    (only,) = studio_server.loopback_sockets("127.0.0.1", 0)
+    assert only.getsockname()[0] == "127.0.0.1" and second.closed == 1
+    only.close()
+
+
+def test_any_free_port_is_one_that_is_free_at_both_addresses(monkeypatch):
+    import studio_server
+
+    second = SecondAddress(monkeypatch, errno.EADDRINUSE, errno.EADDRINUSE, 0)
+    first, other = studio_server.loopback_sockets("127.0.0.1", 0)
+    assert other is second and first is second.first[2] and [s.fileno() for s in second.first[:2]] == [-1, -1]
+    first.close()
+
+
+def test_a_real_socket_on_the_second_address_is_found():
+    """Bound and silent: a try to connect finds nobody, so only the bind of Studio's own socket can notice it."""
+    import studio_server
+
+    try:
+        thief = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        thief.bind(("::1", 0))
+    except OSError:
+        pytest.skip("no IPv6 here")
+    with thief:
+        port = thief.getsockname()[1]
+        assert not studio_server.port_answers(port)
+        with pytest.raises(OSError) as failed:
+            studio_server.loopback_sockets("127.0.0.1", port)
+    assert failed.value.filename == "::1"
+
+
+def test_the_account_of_a_process():
+    """With the real system: our own child is ours, the first process of the system is not."""
+    child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    try:
+        assert ps.process_is_own_account(os.getpid()) and ps.process_is_own_account(child.pid)
+        if sys.platform == "win32":
+            assert not ps.process_is_own_account(4)  # the kernel
+        elif sys.platform == "darwin" and os.getuid():
+            assert not ps.process_is_own_account(1)
+    finally:
+        child.communicate(b"\n")
+    assert not ps.process_is_own_account(child.pid) and not ps.process_is_own_account(-1)
+
+
+def test_the_account_of_a_process_on_each_system(monkeypatch):
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
+    fields = {"uid": "501", "ruid": "501"}
+    monkeypatch.setattr(ps, "_ps_field", lambda pid, name: fields[name])
+    with ps.simulate_os("macos"):
+        assert ps.process_is_own_account(7)
+        fields["ruid"] = "502"  # somebody else started a program that runs with our rights
+        assert not ps.process_is_own_account(7)
+        fields.update(uid="", ruid="")
+        assert not ps.process_is_own_account(7)
+    lines = {"now": b""}
+    monkeypatch.setattr(ps.Path, "read_bytes", lambda path: lines["now"])
+    with ps.simulate_os("linux"):
+        # the first line is the name, which the program chooses
+        for name, uids, own in ((b"x", b"501\t501\t501\t501", True), (b"x", b"501\t0\t0\t0", False), (b"\x0cUid: 501 501 501", b"502\t502\t502\t502", False)):
+            lines["now"] = b"Name:\t" + name + b"\nUmask:\t0022\nUid:\t" + uids + b"\nGid:\t501\t501\t501\t501\n"
+            assert ps.process_is_own_account(7) is own
+    from studio_server import guard_windows
+
+    with ps.simulate_os("windows"):
+        monkeypatch.setattr(guard_windows, "win32", lambda: SimpleNamespace(own_account=lambda pid: pid == 7))
+        assert ps.process_is_own_account(7) and not ps.process_is_own_account(8)
+        monkeypatch.setattr(guard_windows, "win32", lambda: None)
+        assert not ps.process_is_own_account(7)
 
 
 def test_shutdown_token_and_handler(monkeypatch):
@@ -905,3 +1143,38 @@ def test_a_folder_that_is_being_scanned_is_renamed_a_moment_later(tmp_path, monk
         with pytest.raises(PermissionError):
             ps.rename(folder, tmp_path / "final")
         assert len(tries) == 1
+
+
+# ---- Windows: who may read the data folder -----------------------------------------------------
+@pytest.mark.parametrize("rights, everybody", [
+    # a folder in the user profile
+    ("D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-1-2-3-1001)", False),
+    # a new folder on another drive: the rights of its root
+    ("D:AI(A;ID;FA;;;BA)(A;OICIIOID;GA;;;BA)(A;ID;0x1301bf;;;AU)(A;OICIIOID;SDGXGWGR;;;AU)(A;OICIID;0x1200a9;;;BU)", True),
+    ("D:PAI(A;OICI;FA;;;SY)(A;OICI;FR;;;WD)", True),
+    ("D:(A;;GRGX;;;S-1-5-32-545)", True),
+    ("D:(D;;FA;;;BU)(A;;0x100002;;;BU)(A;;SDRC;;;WD)(A;;FA;;;SY)", False),  # refused, and rights that read nothing
+    ("D:NO_ACCESS_CONTROL", True),  # a drive without rights
+    ("D:P", False),
+])
+def test_open_to_all_accounts(monkeypatch, rights, everybody):
+    monkeypatch.setattr(ps, "_winapi", lambda: SimpleNamespace(access_list=lambda path: rights))
+    with ps.simulate_os("windows"):
+        assert ps.open_to_all_accounts(Path("x")) is everybody
+
+
+def test_open_to_all_accounts_when_nobody_can_say(monkeypatch):
+    def broken():
+        raise OSError("no")
+
+    monkeypatch.setattr(ps, "_winapi", broken)
+    with ps.simulate_os("windows"):
+        assert ps.open_to_all_accounts(Path("x")) is None
+    with ps.simulate_os("linux"):
+        assert ps.open_to_all_accounts(Path("x")) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows")
+def test_the_access_list_of_a_real_folder():
+    assert ps.open_to_all_accounts(Path(os.environ["SystemRoot"])) is True
+    assert ps.open_to_all_accounts(Path.home()) is not None

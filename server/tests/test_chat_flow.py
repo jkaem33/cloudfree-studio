@@ -239,6 +239,7 @@ def test_another_model_writes_one_answer(client, fake_llm, monkeypatch, make_app
     chat = talk(client, fake_llm, 1)
     other = FakeLLM()
     other.script = ["Von jemand anderem."]
+    other.display_name = "Other 4B"
 
     class Entry:
         id, name = "other", "Other 4B"
@@ -252,10 +253,14 @@ def test_another_model_writes_one_answer(client, fake_llm, monkeypatch, make_app
     message = events[-1][1]["message"]
     assert message["content"] == "Von jemand anderem." and message["stats"]["model"] == "Other 4B"
     assert other.calls and studio.models._uses["other"] == 0
+    assert [data["model"] for name, data in events if name == "loading"] == ["Other 4B"]
+    shown = client.get("/api/status").json()["llm"]
+    assert shown["guest"] == "Other 4B" != shown["model"]
     # the next question goes to the chosen model again
     fake_llm.script = ["Wieder ich."]
     assert ask(client, chat)[-1][1]["message"]["content"] == "Wieder ich."
     wait_for(lambda: not studio.llm.guest_id)
+    assert client.get("/api/status").json()["llm"]["guest"] is None
 
 
 def test_a_question_with_buttons_is_a_list_in_files():

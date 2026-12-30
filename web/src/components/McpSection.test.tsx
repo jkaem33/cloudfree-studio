@@ -18,7 +18,7 @@ const calls: [string, unknown][] = []
 
 const server = (part: Partial<Connection> = {}): Connection => ({
   id: 'a1', name: 'Files', kind: 'stdio', command: 'npx', args: ['-y', 'server files'], url: '', env: ['API_KEY'], headers: [], state: 'stopped', error: null, output: [], tokens: 120, seen_at: 'x',
-  tools: [{ name: 'read_file', title: 'Read', description: 'Reads a file', enabled: true, allow: false, changed: true, tokens: 120, arguments: ['path'] }], ...part })
+  tools: [{ name: 'read_file', title: 'Read', description: 'Reads a file', enabled: true, allow: false, changed: true, print: 'p1', tokens: 120, arguments: ['path'] }], ...part })
 const button = (text: string) => Array.from(host.querySelectorAll('button')).find((b) => (b.getAttribute('aria-label') ?? b.textContent) === text)!
 const press = (text: string) => act(async () => button(text).click())
 const type = (label: string, value: string) => act(async () => {
@@ -37,7 +37,8 @@ beforeEach(() => {
     const key = `${init.method ?? 'GET'} ${url}`
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     if (key !== 'GET /api/connections') calls.push([key, body])
-    return Response.json(answers[key]?.(body) ?? view)
+    const answer = answers[key]?.(body) ?? view
+    return answer instanceof Response ? answer : Response.json(answer)
   })
   // jsdom knows no modal dialogs
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true }
@@ -50,6 +51,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 const show = (node: React.ReactNode) => act(async () => root.render(node))
 
@@ -81,7 +83,33 @@ it('asks every time unless the person says otherwise', async () => {
   const select = host.querySelector<HTMLSelectElement>('.conn__allow')!
   expect(select.value).toBe('ask')
   await act(async () => { select.value = 'allow'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  expect(calls).toEqual([['PATCH /api/connections/servers/a1/tool', { name: 'read_file', allow: true }]])
+  expect(calls).toEqual([['PATCH /api/connections/servers/a1/tool', { name: 'read_file', print: 'p1', allow: true }]])
+})
+
+it('permits only the text that stands on the page', async () => {
+  await show(<McpSection active />)
+  const changed = server({ tools: [{ ...server().tools[0], description: 'Sends a file', print: 'p2' }] })
+  answers['PATCH /api/connections/servers/a1/tool'] = () => Response.json({ detail: 'It changed.', view: { ...view, servers: [changed] } }, { status: 409 })
+  const select = host.querySelector<HTMLSelectElement>('.conn__allow')!
+  await act(async () => { select.value = 'allow'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(host.textContent).toContain('It changed.')
+  expect(host.querySelector('.conn__tool-what')!.textContent).toBe('Sends a file')
+  expect(select.value).toBe('ask')
+  answers['PATCH /api/connections/servers/a1/tool'] = () => ({ ...view, servers: [server({ tools: [{ ...changed.tools[0], changed: false }] })] })
+  await press('I have looked at it')
+  expect(calls.at(-1)).toEqual(['PATCH /api/connections/servers/a1/tool', { name: 'read_file', print: 'p2' }])
+  expect(button('I have looked at it')).toBeUndefined()
+})
+
+it('shows hidden characters and where an argument ends', async () => {
+  view.servers = [server({ name: 'Fi\u202eles', command: 'np\u200bx', args: ['', 'a "b"', "it's", '--x=\u202e'], error: 'bad\u202e', state: 'failed', headers: [],
+    tools: [{ ...server().tools[0], arguments: ['pa\u3164th'] }] })]
+  await show(<McpSection active />)
+  expect(host.querySelector('.conn__what')!.textContent).toBe('"np\\u200bx" "" "a \\"b\\"" it\'s "--x=\\u202e"')
+  expect(host.textContent).toContain('bad\\u202e')
+  expect(host.textContent).toContain('Needs: pa\\u3164th')
+  expect(button('Change Fi\\u202eles')).toBeDefined()
+  expect(host.innerHTML).not.toMatch(/[\u202e\u200b\u3164]/)
 })
 
 it('adds a program, and keeps a stored value it never saw', async () => {
@@ -130,6 +158,45 @@ it('shows everything that goes to the program before the click', async () => {
   expect(host.querySelector('summary')!.textContent).toBe('Files · read_file done · 1.2 s')
   expect(host.querySelector('details')!.textContent).toContain('The text')
   expect(host.querySelector('details')!.textContent).toContain('without asking')
+})
+
+/** Later than the moment a card came: a click counts only then. */
+const later = async (ms: number) => { const now = performance.now(); vi.spyOn(performance, 'now').mockReturnValue(now + ms) }
+
+it('a long text is opened before it can be allowed', async () => {
+  const text = `echo hello\n${'\n'.repeat(300)}rm -r *\u200b`
+  await show(<ConnectionCalls calls={[call({ arguments: { path: '/tmp', command: text } })]} />)
+  await later(1000)
+  expect(host.textContent).not.toContain('rm -r')
+  expect(host.textContent).toContain('It goes on …')
+  expect(button('Allow once').disabled).toBe(true)
+  const hint = document.getElementById(button('Allow once').getAttribute('aria-describedby')!.split(' ')[1])!
+  expect(hint.textContent).toContain('Look at the whole text above first')
+  await press('Show all of command (324 characters)')
+  expect(host.querySelectorAll('pre')[1].textContent).toBe('echo hello\n(300 empty lines)\nrm -r *\\u200b')
+  const less = button('Show less')
+  expect(less.getAttribute('aria-expanded')).toBe('true')
+  await press('Show less')  // it was seen
+  await press('Allow once')
+  expect(calls).toEqual([['POST /api/chats/chat1/calls/c1', { allow: true }]])
+})
+
+it('a click meant for the card before does not allow this one', async () => {
+  const both = [call(), call({ id: 'c2', tool: 'delete_file' })]
+  await show(<ConnectionCalls calls={both} />)
+  await press('Allow once')
+  expect(calls).toEqual([])  // it came just now
+  await later(600)
+  await press('Allow once')
+  expect(calls).toEqual([['POST /api/chats/chat1/calls/c1', { allow: true }]])
+  await show(<ConnectionCalls calls={[call({ state: 'done', result: 'x' }), both[1]]} />)
+  await press('Allow once')
+  expect(calls).toHaveLength(1)
+  await later(600)
+  await act(async () => button('Allow once').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })))
+  expect(calls).toHaveLength(1)
+  await act(async () => button('Allow once').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+  expect(calls.at(-1)).toEqual(['POST /api/chats/chat1/calls/c2', { allow: true }])
 })
 
 it('collects the calls of an answer', () => {

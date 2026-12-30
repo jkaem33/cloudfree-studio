@@ -106,6 +106,84 @@ it('says why a decision was refused and shows the state of now', async () => {
   expect(posted('/api/agent/runs/r1/decide').at(-1)).toMatchObject({ changes: [{ rev: 3 }] })
 })
 
+it('accepts nothing whose text did not come, but rejects it', async () => {
+  run = { ...base, active: false, stream: null, status: 'done', changes: [change] }
+  const text = answers['GET /api/agent/runs/r1/changes/1']
+  answers['GET /api/agent/runs/r1/changes/1'] = () => Response.json({ detail: 'Studio is busy.' }, { status: 503 })
+  await show()
+  expect(host.querySelector('[role=alert]')!.textContent).toContain('Studio is busy.')
+  expect(button('Accept').disabled).toBe(true)
+  expect(button('Reject').disabled).toBe(false)
+  answers['GET /api/agent/runs/r1/changes/1'] = text
+  await click('Try again')
+  expect(host.querySelector('.agent-change [role=alert]')).toBeNull()
+  expect(button('Accept this file').disabled).toBe(false)
+})
+
+it('a file without a text to show can still be accepted', async () => {
+  run = { ...base, active: false, stream: null, status: 'done', changes: [{ ...change, kind: 'delete', binary: true, target: null }] }
+  answers['GET /api/agent/runs/r1/changes/1'] = () => Response.json({ detail: 'Gone.' }, { status: 503 })
+  await show()
+  expect(button('Accept').disabled).toBe(false)
+})
+
+it('says when the agent changed a proposal the person already saw', async () => {
+  run = { ...base, changes: [change] }
+  await show()
+  expect(host.querySelector('.agent-change__again')).toBeNull()
+  let send = () => {}
+  answers['GET /api/agent/runs/r1/changes/1'] = () => new Response(new ReadableStream({ start(c) {
+    send = () => { c.enqueue(new TextEncoder().encode(JSON.stringify({ id: 1, rev: 3, before: 'one\ntwo\n', after: 'one\nother\n' }))); c.close() }
+  } }), { headers: { 'Content-Type': 'application/json' } })
+  const { steps, stream, seq, ...head } = run
+  void steps; void stream; void seq
+  await tell(4, 'state', { ...head, changes: [{ ...change, rev: 3 }] })
+  // the new text is on its way: there is nothing to accept
+  expect(button('Accept this file')).toBeUndefined()
+  expect(button('Accept').disabled).toBe(true)
+  await act(async () => { send(); await new Promise(r => setTimeout(r, 20)) })
+  expect(host.querySelector('.agent-change__again')!.textContent).toContain('changed this proposal')
+  expect(host.querySelector('.agent-change .diff')!.textContent).toContain('other')
+  answers['POST /api/agent/runs/r1/decide'] = () => Response.json(run)
+  await click('Accept this file')
+  expect(posted('/api/agent/runs/r1/decide')).toEqual([{ accept: true, changes: [{ id: 1, rev: 3 }] }])
+})
+
+it('"Accept all" leaves out what the agent changed after the person looked at it', async () => {
+  const three = [change, { ...change, id: 2, source: 'b.txt', target: 'b.txt' }, { ...change, id: 3, source: 'c.txt', target: 'c.txt' }]
+  run = { ...base, changes: three }
+  await show()
+  expect(button('Accept all 3').disabled).toBe(false)
+  const first = host.querySelector<HTMLDetailsElement>('.agent-change')!
+  const toggle = (open: boolean) => act(async () => { first.open = open; first.dispatchEvent(new Event('toggle')); await new Promise(r => setTimeout(r, 20)) })
+  await toggle(false)
+  const { steps, stream, seq, ...head } = run
+  void steps; void stream; void seq
+  run = { ...run, changes: [{ ...change, rev: 3 }, ...three.slice(1)] }
+  await tell(4, 'state', { ...head, changes: run.changes })
+  expect(first.querySelector('summary')!.textContent).toContain('Changed again')
+  expect(host.textContent).toContain('The agent changed 1 proposal after you looked at it.')
+  answers['POST /api/agent/runs/r1/decide'] = () => Response.json(run)
+  await click('Accept all 2')
+  expect(posted('/api/agent/runs/r1/decide')).toEqual([{ accept: true, changes: [{ id: 2, rev: 2 }, { id: 3, rev: 2 }] }])
+  // looked at again: it belongs to the others
+  await toggle(true)
+  expect(first.querySelector('.agent-change__again')).not.toBeNull()
+  await click('Accept all 3')
+  expect(posted('/api/agent/runs/r1/decide').at(-1)).toMatchObject({ changes: [{ id: 1, rev: 3 }, { id: 2 }, { id: 3 }] })
+})
+
+it('shows names with every sign they have', async () => {
+  const name = 'photo\u202egnp.command'
+  run = { ...base, active: false, stream: null, status: 'done', changes: [{ ...change, kind: 'rename', target: name }],
+    skipped: [{ path: name, why: 'link' }], steps: [step(1, { target: name, note: name, result: name })] }
+  await show()
+  expect(host.querySelector('.agent-change__name')!.textContent).toBe('a.txt → photo\\u202egnp.command')
+  expect(host.querySelector('.agent-change__body')!.textContent).toContain('New name: photo\\u202egnp.command')
+  expect(host.innerHTML).not.toContain('\u202e')
+  expect(runMarkdown({ ...run, steps: [step(1, { target: name, note: name, result: '' })] })).not.toContain('\u202e')
+})
+
 it('starts with the plan the person changed', async () => {
   run = { ...base, active: false, stream: null, status: 'plan', tasks: [] }
   answers['POST /api/agent/runs/r1/plan'] = () => Response.json(run = { ...run, status: 'done' })

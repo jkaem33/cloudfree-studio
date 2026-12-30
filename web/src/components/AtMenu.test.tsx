@@ -126,7 +126,7 @@ describe('the @ list', () => {
     expect(host.querySelector('[aria-selected=true]')!.getAttribute('aria-disabled')).toBe('true')
     expect(press('Enter')).toBe(true)
     expect(onFile).not.toHaveBeenCalled()
-    expect(host.textContent).toContain('only in iCloud')
+    expect(host.textContent).toContain('only in the cloud')
   })
 
   it('does not offer a chat twice, and Escape goes on as text until the next @', async () => {

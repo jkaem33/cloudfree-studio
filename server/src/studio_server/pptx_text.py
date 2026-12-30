@@ -15,20 +15,20 @@ a slide in the order PowerPoint keeps it. Date, footer and slide number are left
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
 import sys
 from typing import Any
 
-from . import documents, i18n, platform_support
+from . import documents, i18n
 from .i18n import msg
 from .office_text import MAX_CHARS, Archive, OfficeError
 
 log = logging.getLogger("studio.documents")
 
 MAX_SLIDES = 2_000
+CELL = 8  # characters an empty cell or row of a table counts: it costs the page more than a letter
 VIEW_TIMEOUT = 60.0
 SKIPPED = {"sldNum", "dt", "ftr", "hdr"}  # placeholders that repeat on every slide
 TITLES = {"title", "ctrTitle"}
@@ -102,8 +102,10 @@ class _Reader:
             elif tag == "tbl":
                 table = []
             elif tag == "tr" and table is not None:
+                self.room(CELL)
                 table.append([])
             elif tag == "tc" and table:
+                self.room(CELL)
                 table[-1].append("")
                 in_cell = True
             elif tag == "chart" and related.get(attrs.get("id", ""), ("",))[0] == "chart":
@@ -277,43 +279,17 @@ async def slides_isolated(data: bytes, timeout: float = VIEW_TIMEOUT) -> dict[st
     """Like `slides`, in a separate process that is killed after `timeout` (see documents.extract_isolated)."""
     if len(data) > documents.MAX_UPLOAD_BYTES:
         raise documents._error(413, "docs.too_big", mb=documents._MB)
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-IB", "-X", "utf8", "-m", "studio_server.pptx_text", str(int(timeout) + 5),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,  # can quote the document
-        **platform_support.no_window_kwargs(),
-    )
-    try:
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(data), timeout)
-        except asyncio.TimeoutError:
-            raise documents._error(422, "docs.timeout") from None
-    finally:
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
+    out, code = await documents.read_apart("pptx_text", [], data, timeout)
     try:
         return json.loads(out)["view"]
     except (ValueError, KeyError, TypeError):
-        log.warning("PowerPoint view ended without a result (code %s)", proc.returncode)
+        log.warning("PowerPoint view ended without a result (code %s)", code)
         raise documents._error(422, "docs.broken_office") from None
 
 
 def _child_main(argv: list[str]) -> int:
     """Child process: the file on stdin, JSON on stdout. argv: [prog, cpu_limit]."""
-    try:
-        import resource
-
-        limit = int(argv[1])
-        resource.setrlimit(resource.RLIMIT_CPU, (limit, limit + 5))
-        if platform_support.IS_LINUX:  # macOS does not keep to this limit
-            resource.setrlimit(resource.RLIMIT_AS, (documents.EXTRACT_MEMORY, documents.EXTRACT_MEMORY))
-    except (ImportError, ValueError, OSError):
-        pass
+    documents.limit_reader(argv)
     try:
         payload = {"view": slides(sys.stdin.buffer.read())}
     except Exception:  # noqa: BLE001 - whatever a damaged file causes

@@ -500,7 +500,7 @@ export function Workspace() {
         }
       }}>
       <div className="workspace-bar">
-        <header>
+        <div className="workspace-bar__head">
           <h2>{t('models.workspace.title')}</h2>
           <nav className="library-tools studio-tabs" aria-label={t('models.workspace.title')}>
             <AreaTabs tabs={TABS} value={tab} name={key => t(`models.workspace.${key}`)} disabled={busy} onChoose={next => show(next)} />
@@ -512,7 +512,7 @@ export function Workspace() {
             <IconButton label={withKeys('work.shell.help', 'workspace.guide')} aria-pressed={guide} onClick={() => setGuide(!guide)}><CircleHelp size={18} strokeWidth={1.75} aria-hidden /></IconButton>
             <IconButton label={t('models.workspace.close')} disabled={busy} onClick={() => dialog.current?.close()}><X size={18} strokeWidth={1.75} aria-hidden /></IconButton>
           </div>
-        </header>
+        </div>
         <div className="workspace-state">
           <p role="status" className={progress ? 'workspace-progress' : undefined}>{message}</p>
           {busy && <button ref={stop} type="button" className="btn btn--secondary btn--sm" onClick={() => controller?.abort()}>{t('models.workspace.cancel')}</button>}

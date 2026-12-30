@@ -26,7 +26,7 @@ import time
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import modes_linux as modes  # noqa: E402
-from studio_server import guard_linux as guard  # noqa: E402
+from studio_server import guard_linux as guard, peer  # noqa: E402
 
 RESULTS = []
 
@@ -143,6 +143,10 @@ def inside(facts):
         with socket.create_server(("0.0.0.0", 0)):
             report["audit_open"] = guard.sockets(os.getpid())[1]
         report["loopback"] = connect(socket.AF_INET, socket.SOCK_STREAM, *server.getsockname())
+    with socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname(), 5):
+        connection, client = server.accept()
+        with connection:
+            report["account"] = peer.account(*client, server.getsockname()[1])
     print(json.dumps(report))
 
 
@@ -202,6 +206,7 @@ def network():
     check("start files and the supervisor's folder are read-only", set(report["protected"].values()) == {errno.EROFS},
           report["protected"])
     check("loopback works in the lock", report["loopback"] == 0, number(report["loopback"]))
+    check("the server sees that a program of this account connects", report["account"] == peer.OWN, report["account"])
     check("only the loopback interface is up", report["interfaces"] == ["lo"], report["interfaces"])
     caps = {k: v for k, v in report["status"].items() if k != "NoNewPrivs"}
     check("no capabilities", len(caps) == 5 and all(int(v, 16) == 0 for v in caps.values()), caps)

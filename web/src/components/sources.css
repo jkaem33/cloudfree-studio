@@ -223,7 +223,7 @@
   .note-suggest__row {
     flex-wrap: wrap;
   }
-  .note-suggest__row .input {
+  .note-suggest__text {
     flex-basis: 100%;
   }
 }

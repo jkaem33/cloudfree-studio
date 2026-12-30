@@ -529,7 +529,7 @@ export const chat = {
     away: 'Not available right now (e.g. an external drive). What was read stays searchable.',
     unreadableCount: '{count} unreadable',
     removeLabel: 'Stop sharing {name}',
-    errorsToggle: { one: '{count} file unreadable', other: '{count} files unreadable' },
+    errorsToggle: { one: '{count} file not read', other: '{count} files not read' },
     added: '{name} shared. Cloudfree Studio reads the folder when the computer is not busy with anything else.',
     removeTitle: 'Remove {name} from knowledge?',
     removeConfirm: 'Stop sharing',
@@ -580,6 +580,7 @@ export const chat = {
     code: 'Code, scrolls sideways',
     image: '[Image: {alt}]',
     imageNoAlt: '[Image: no description]',
+    unformatted: 'This text cannot be shown with formatting. Here it is as it was written.',
   },
   /** The model pill in the header and its memory popover. */
   pill: {

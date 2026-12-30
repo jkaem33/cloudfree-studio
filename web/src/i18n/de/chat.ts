@@ -505,7 +505,7 @@ export const chat: Shape<typeof en> = {
     away: 'Gerade nicht da (z. B. externe Platte). Was eingelesen ist, bleibt durchsuchbar.',
     unreadableCount: '{count} nicht lesbar',
     removeLabel: 'Freigabe für {name} entfernen',
-    errorsToggle: { one: '{count} Datei nicht lesbar', other: '{count} Dateien nicht lesbar' },
+    errorsToggle: { one: '{count} Datei nicht gelesen', other: '{count} Dateien nicht gelesen' },
     added: '{name} freigegeben. Cloudfree Studio liest den Ordner, wenn der Computer nichts anderes rechnet.',
     removeTitle: '{name} aus dem Wissen nehmen?',
     removeConfirm: 'Freigabe entfernen',
@@ -555,6 +555,7 @@ export const chat: Shape<typeof en> = {
     code: 'Code, seitlich verschiebbar',
     image: '[Bild: {alt}]',
     imageNoAlt: '[Bild: ohne Beschreibung]',
+    unformatted: 'Dieser Text lässt sich nicht mit Formatierung zeigen. Hier steht er so, wie er geschrieben wurde.',
   },
   pill: {
     offline: 'Server nicht erreichbar',

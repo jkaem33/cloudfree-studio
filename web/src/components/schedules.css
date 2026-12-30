@@ -5,7 +5,7 @@
 .schedule-list > h4:last-child { margin-top: 30px; }
 .schedule-new { padding-top: 22px; border-top: 1px solid var(--line); }
 .schedule-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 12px; align-items: start; }
-.schedule-cards > article { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.schedule-cards > article { display: grid; overflow-wrap: anywhere; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); }
 .schedule-cards > article:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 .schedule-cards > article > * { min-width: 0; margin: 0; }
 .schedule-cards h5 { margin: 0; font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }

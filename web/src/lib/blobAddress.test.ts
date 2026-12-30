@@ -17,7 +17,7 @@ it('gives the address of a file', () => {
 })
 
 it('shows nothing that is not such an address', () => {
-  for (const url of ['javascript:alert(1)', 'data:text/html,x', 'blob:"><img src=x>']) {
+  for (const url of ['javascript:alert(1)', 'data:text/html,x', 'blob:"><img src=x>', 'blob:x&#34;']) {
     const revoke = answer(url)
     expect(blobAddress(new Blob(['x']))).toBe('')
     expect(revoke).toHaveBeenCalledWith(url)

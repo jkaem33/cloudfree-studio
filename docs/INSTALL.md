@@ -166,6 +166,8 @@ Windows (then open a new PowerShell window):
 
 On Windows, keep the path short: many programs stop at 260 characters per path. `setup.ps1` warns above 100 characters.
 
+A folder outside your user folder, such as `D:\CloudfreeStudio`, can usually be read by every account of this PC, with your chats in it. If other people use the PC: right-click the folder › Properties › Security › Advanced, disable the inheritance and convert the rights, add your own account with full control, and then remove Users, Authenticated Users and Everyone. **Check Studio** in the app says whether this is the case.
+
 An app that you open from the Finder does not see variables from `~/.zprofile`. With another `STUDIO_HOME` on a Mac, start Studio with `./start.sh` or start the app from Terminal as shown under [Mac app](#mac-app).
 
 **Only the models on another drive:** set `STUDIO_MODELS_DIR` to the full path of an existing folder. If the drive is missing at the start, Studio says so and continues when it is back.

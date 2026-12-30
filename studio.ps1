@@ -16,9 +16,21 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 $OutputEncoding = $utf8
 try { [Console]::OutputEncoding = $utf8 } catch { }
 $env:STUDIO_ASK_NAME = '.\studio.ps1'
-if ($MyInvocation.ExpectingInput) {
-    $input | & $python -IB -m studio_server.ask @args
-} else {
-    & $python -IB -m studio_server.ask @args
+# Windows PowerShell takes a text apart that has a double quote in it or a backslash at its end, and a part of
+# the question could become an option. Such words go to the program in its environment instead.
+$words = $args
+if (@($args | Where-Object { "$_" -match '"|\\$' }).Count -gt 0) {
+    $between = [string][char]31
+    $env:STUDIO_ASK_ARGS = @($args | ForEach-Object { "$_".Replace($between, '') }) -join $between
+    $words = @()
+}
+try {
+    if ($MyInvocation.ExpectingInput) {
+        $input | & $python -IB -m studio_server.ask @words
+    } else {
+        & $python -IB -m studio_server.ask @words
+    }
+} finally {
+    Remove-Item Env:STUDIO_ASK_ARGS -ErrorAction SilentlyContinue
 }
 exit $LASTEXITCODE

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from . import i18n, platform_support
+from . import i18n
 from .agent_files import Folder, Refused, decode, digest
 from .knowledge import _fold
 from .storage import now_iso, read_json, replace, write_json
@@ -124,7 +124,7 @@ class States:
     @staticmethod
     def _check(folder: Folder, write: Write) -> None:
         """The files are still as the person saw them."""
-        now = folder.sha(write.path)
+        now = folder.sha(write.path) if write.source is None or folder.taken(write.path, write.source) else None
         if now != write.expect:
             raise Refused("agent.state.changed" if write.expect or now is None else "agent.file.exists", path=write.path)
         if write.source is not None and folder.sha(write.source) != write.expect_source:
@@ -149,10 +149,10 @@ class States:
         target = self.copies_dir / sha
         if self._data(sha) is not None:
             return sha
-        path = folder.path(rel)[1]
-        if path.stat().st_size > COPY_MAX_BYTES:
+        with folder.open(folder.path(rel)[0]) as f:
+            data = f.read(COPY_MAX_BYTES + 1)
+        if len(data) > COPY_MAX_BYTES:
             return sha
-        data = path.read_bytes()
         if digest(data) != sha:
             raise Refused("agent.state.changed", path=rel)
         self.copies_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -177,22 +177,18 @@ class States:
 
     def _write(self, folder: Folder, write: Write) -> None:
         if write.source is not None:
-            source, target = folder.path(write.source)[1], folder.path(write.path, new=True)[1]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if os.path.lexists(target):
-                raise Refused("agent.file.exists", path=write.path)
-            platform_support.rename(source, target)
+            folder.rename(write.source, write.path)
             if write.data is not None and digest(write.data) != write.expect_source:
                 try:
                     folder.write(write.path, write.data)
                 except BaseException:
-                    platform_support.rename(target, source)  # all or nothing
+                    folder.rename(write.path, write.source)  # all or nothing
                     raise
         elif write.data is None:
-            platform_support.move_to_trash(folder.path(write.path)[1])
+            folder.trash(write.path)
         else:
             if write.expect is not None and self._data(write.expect) is None:  # too large for a copy: the Trash keeps it
-                platform_support.move_to_trash(folder.path(write.path)[1])
+                folder.trash(write.path)
             folder.write(write.path, write.data)
 
     # ---- Points -----------------------------------------------------------------------------
@@ -238,7 +234,9 @@ class States:
         rows = []
         for path, target in first.items():
             try:
-                now = folder.sha(path)
+                # after a new spelling only (readme.md → README.md), a disk that ignores case finds the file under both names
+                shown = folder.path(path, new=True)[0]
+                now = None if shown != path and shown in first else folder.sha(path)
             except Refused:  # a folder or a link has this name now
                 now = "?"
             if now != target:
@@ -246,15 +244,18 @@ class States:
         return rows
 
     @staticmethod
-    def _names_back(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
-        """{earlier name: name now} of renamed files. They move back, without a copy and an entry in the Trash."""
+    def _names_back(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """{earlier name: the row of the name now} of renamed files. They move back, without an entry in the Trash.
+        The content says what belongs together; for a new spelling only, the name does."""
         rows = list(rows)
-        spare: dict[str, list[str]] = {}
+        gone = [row for row in rows if row["now"] is None and row["target"] is not None]
+        spelled = {_fold(row["path"]): row for row in rows if row["target"] is None and row["now"] != "?"}
+        back = {row["path"]: spelled[_fold(row["path"])] for row in gone if _fold(row["path"]) in spelled}
+        spare: dict[str, list[dict[str, Any]]] = {}
         for row in rows:
-            if row["target"] is None:
-                spare.setdefault(row["now"], []).append(row["path"])
-        return {row["path"]: spare[row["target"]].pop() for row in rows
-                if row["now"] is None and row["target"] is not None and spare.get(row["target"])}
+            if row["target"] is None and not any(row is used for used in back.values()):
+                spare.setdefault(row["now"], []).append(row)
+        return back | {row["path"]: spare[row["target"]].pop() for row in gone if row["path"] not in back and spare.get(row["target"])}
 
     def _content(self, folder: Folder, rows: Iterable[dict[str, Any]], sha: str) -> bytes | None:
         """The kept copy of an earlier content. A file that was only renamed has none, so then from the file that has it now."""
@@ -263,8 +264,8 @@ class States:
         if holder is None:
             return data
         try:
-            path = folder.path(holder)[1]
-            data = path.read_bytes() if path.stat().st_size <= COPY_MAX_BYTES else b""
+            with folder.open(folder.path(holder)[0]) as f:
+                data = f.read(COPY_MAX_BYTES + 1)
         except (OSError, Refused):
             return None
         return data if digest(data) == sha else None
@@ -279,27 +280,31 @@ class States:
         rows = self._targets(folder, pid)
         files = []
         back = self._names_back(rows)
+        used = {row["path"] for row in back.values()}
         for row in rows:
-            if row["path"] in back.values():
+            if row["path"] in used:
                 continue  # shown with the name it gets back
             old = new = data = None
-            source = back.get(row["path"])
+            now = back.get(row["path"])
+            source = now["path"] if now else None
+            same = now is not None and now["now"] == row["target"]
             try:
                 old = folder.load(source or row["path"])[1].text if row["now"] or source else ""
             except Refused:
                 pass  # no text any more: the page says so
             if row["target"] is None:
                 new = ""
-            elif source:
+            elif same:
                 new = old
             elif (data := self._content(folder, rows, row["target"])) is not None:
                 try:
                     new = decode(data, row["path"]).text
                 except Refused:
                     pass
-            files.append({"path": row["path"], "before": old, "after": new, "changed": row["changed"], **({"from": source} if source else {}),
+            files.append({"path": row["path"], "before": old, "after": new, "changed": row["changed"] or now is not None and now["changed"],
+                          **({"from": source} if source else {}),
                           "kind": "rename" if source else "create" if row["now"] is None else "remove" if row["target"] is None else "edit",
-                          "lost": not source and row["target"] is not None and data is None})
+                          "lost": not same and row["target"] is not None and data is None})
         return {"id": pid, "mark": self._mark(rows), "files": files}
 
     def restore(self, folder: Folder, pid: str, mark: str, also: Sequence[str] = ()) -> tuple[str | None, dict[str, Refused]]:
@@ -309,16 +314,19 @@ class States:
             raise Refused("agent.state.moved_on")
         problems: dict[str, Refused] = {}
         writes: dict[str, Write] = {}
-        every, rows = rows, [row for row in rows if not row["changed"] or row["path"] in also]
         back = self._names_back(rows)
+        used = {row["path"] for row in back.values()}
         for row in rows:
-            data = None if row["target"] is None or row["path"] in back else self._content(folder, every, row["target"])
-            if row["path"] in back:
-                writes[row["path"]] = Write(row["path"], None, None, back[row["path"]], row["target"])
-            elif row["target"] is not None and data is None:
-                problems[row["path"]] = Refused("agent.state.copy_lost", path=row["path"])
-            elif row["path"] not in back.values():
-                writes[row["path"]] = Write(row["path"], data, row["now"])
+            now = back.get(row["path"])
+            if row["path"] in used or (row["changed"] or now is not None and now["changed"]) and row["path"] not in also:
+                continue
+            data = None
+            if row["target"] is not None and not (now is not None and now["now"] == row["target"]):
+                data = self._content(folder, rows, row["target"])
+                if data is None:
+                    problems[row["path"]] = Refused("agent.state.copy_lost", path=row["path"])
+                    continue
+            writes[row["path"]] = Write(row["path"], data, None, now["path"], now["now"]) if now else Write(row["path"], data, row["now"])
         at = (self._point(pid) or {}).get("at")
         done, failed = self.write_all(folder, list(writes.values()), {"kind": "back", "to": at}) if writes else (None, {})
         return done, {**problems, **failed}

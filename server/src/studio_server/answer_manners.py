@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field
 
-from .chat_context import ContextError, _clean_block, _clean_line, _JsonList
+from .chat_context import ContextError, _clean_block, _clean_line, _JsonList, origin_of, set_origin
 from .i18n import msg, register as texts
 from .storage import now_iso
 
@@ -50,8 +50,10 @@ texts({
               "einen Teil, den er schaffen kann. Sag ehrlich, ob sein Versuch stimmt und warum. Will er die fertige Lösung, gib sie ihm.",
     },
     "manners.own": {
-        "en": "Manner of answering “{name}”, chosen by the user:\n{text}",
-        "de": "Antwortart „{name}“, vom Nutzer gewählt:\n{text}",
+        "en": "Manner of answering “{name}”, chosen by the user. Keep to it in every answer, also where something above says "
+              "otherwise about length, form or tone:\n{text}",
+        "de": "Antwortart „{name}“, vom Nutzer gewählt. Halte dich in jeder Antwort daran, auch wo oben etwas anderes über "
+              "Länge, Form oder Ton steht:\n{text}",
     },
     "manners.needs_name": {"en": "The manner needs a name.", "de": "Die Antwortart braucht einen Namen."},
     "manners.needs_text": {"en": "The manner needs an instruction.", "de": "Die Antwortart braucht eine Anweisung."},
@@ -74,6 +76,7 @@ class MannerStore(_JsonList):
             "text": _clean_block(str(item.get("text") or ""), TEXT_MAX),
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
+            **origin_of(item),
         }
 
     @staticmethod
@@ -105,6 +108,7 @@ class MannerStore(_JsonList):
             self._check_name(items, fields["name"])
             now = now_iso()
             item = {"id": secrets.token_hex(6), **fields, "created_at": now, "updated_at": now}
+            set_origin(item, data)
             self._save([*items, item])
         return self._normalize(item)
 
@@ -118,6 +122,7 @@ class MannerStore(_JsonList):
             if "name" in fields:
                 self._check_name(items, fields["name"], item_id)
             item.update(fields, updated_at=now_iso())
+            set_origin(item, data)
             self._save(items)
         return self._normalize(item)
 
@@ -133,14 +138,17 @@ class MannerStore(_JsonList):
     def known(self, manner: Any) -> bool:
         return manner == STANDARD or manner in BUILT_IN or (isinstance(manner, str) and self.get(manner) is not None)
 
+    def own_of(self, chat: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The own manner this chat uses, None for the ones that come with Studio."""
+        manner = (chat or {}).get("manner")
+        return self.get(manner) if isinstance(manner, str) and manner != STANDARD and manner not in BUILT_IN else None
+
     def text_for(self, chat: dict[str, Any] | None, lang: str | None = None) -> str:
         """The instruction for the system message; empty for the standard."""
         manner = (chat or {}).get("manner")
-        if not isinstance(manner, str) or manner == STANDARD:
-            return ""
         if manner in BUILT_IN:
             return msg(f"manners.{manner}", lang)
-        own = self.get(manner)
+        own = self.own_of(chat)
         return msg("manners.own", lang, name=own["name"], text=own["text"]) if own and own["text"] else ""
 
 

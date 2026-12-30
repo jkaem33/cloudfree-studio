@@ -7,8 +7,9 @@ The window stays outside. The server and every program it starts run in an AppCo
     container) -> 127.0.0.1:<another port> -> the server in the same process
 
 Windows drops a TCP connection between the container and the rest of the computer, so a named pipe joins the two. Its
-access list names only this user and the container. The relay carries bytes and changes nothing in them; the server
-keeps the port of the window for its Host and Origin checks and only listens somewhere else.
+access list names only this user and the container. The relay turns away programs of other accounts, carries bytes and
+changes nothing in them; the server keeps the port of the window for its Host and Origin checks and only listens
+somewhere else.
 
 The Enterprise data lie in a VHDX with BitLocker below %ProgramData%, in a folder only administrators can change
 (`enterprise-setup.ps1`). Two reasons: SYSTEM attaches this file, so a normal user must not be able to put another one
@@ -293,16 +294,6 @@ class Host(guard.Win32):
 
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
             return winreg.QueryValueEx(key, "EditionID")[0]
-
-    def user_sid(self):
-        handle = HANDLE()
-        self.check("OpenProcessToken", self.advapi32.OpenProcessToken(
-            self.kernel32.GetCurrentProcess(), guard.TOKEN_QUERY, ctypes.byref(handle)))
-        try:
-            buffer = self._token_information(handle, guard.TOKEN_USER)
-            return self.sid_text(PTR.from_buffer(buffer).value)
-        finally:
-            self.kernel32.CloseHandle(handle)
 
     def container_sid(self, name):
         """Create the container profile of this user, or read the SID of the one that exists. No administrator needed."""
@@ -1540,7 +1531,8 @@ class Counter:
 
 
 class Outside:
-    """The window's port. Each TCP connection gets a pipe that a waiting thread inside has already opened."""
+    """The window's port. Each TCP connection of the person's account gets a pipe that a waiting thread inside has
+    already opened."""
 
     def __init__(self, sock, listener):
         self.sock, self.listener, self.idle = sock, listener, queue.Queue(16)
@@ -1568,8 +1560,19 @@ class Outside:
                 raise
             threading.Thread(target=self._serve, args=(sock,), daemon=True).start()
 
+    def _own(self, sock):
+        """The program at the other end runs in the account of the person. The server in the container cannot see that.
+        No answer is a no: without this list the server ends as well, see `answer`."""
+        try:
+            address, port = sock.getpeername()
+            return guard.own_client(host(), guard.ipaddress.ip_address(address), port, self.sock.getsockname()[1])
+        except Exception:  # noqa: BLE001
+            return False
+
     def _serve(self, sock):
         try:
+            if not self._own(sock):
+                return reset(sock)
             with self.active:
                 while True:
                     pipe = self.idle.get(timeout=30)
@@ -1799,19 +1802,21 @@ def inside():
         msvcrt.SetErrorMode(msvcrt.SEM_FAILCRITICALERRORS | msvcrt.SEM_NOGPFAULTERRORBOX)
         pipes._winapi = LocalPipes(pipes._winapi)
         import studio_server
+        from studio_server import peer
     except Exception as exc:  # noqa: BLE001 - whatever failed, the server must not run
         print(f"Studio did not start in its locked mode. {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return REFUSED
 
-    ports, original = [], studio_server.loopback_sockets
+    ports = []
 
     def elsewhere(address, port):
-        found = original("127.0.0.1", 0)
-        ports.append(found[0].getsockname()[1])
-        return found
+        found = loopback_listener(0)
+        ports.append(found.getsockname()[1])
+        return [found]
 
     # The port of the window belongs to `serve`. The server goes on using its number in the Host and Origin checks.
     studio_server.loopback_sockets, studio_server.port_answers = elsewhere, lambda *_, **__: False
+    peer.checked_outside = True  # it only sees this relay, and `Outside._own` has looked at the other end
     relay = Inside(settings["pipe"], lambda: ports[0] if ports else 0)
     try:
         return studio_server.main()

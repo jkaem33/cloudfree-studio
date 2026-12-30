@@ -8,13 +8,17 @@ rights and may use the network, whatever Studio does. The rules, all of them kep
 - Every call shows the program, the tool and all arguments, and waits for "Allow once" or "Deny".
   "Without asking" is a switch of the person per tool. It counts only while no text the person did not write is in
   the chat (`has_foreign_text`), and an answer of a tool is such text: after the first result Studio asks again. The
-  instructions of a skill count too, because they may come from a file. And only if the answer was asked for from
-  the account Studio runs under: everybody on this computer can write into a chat.
+  instructions of a skill count too, because they may come from a file, and so does a persona or anything else in the
+  system message that did (`ChatContext.imported`). And only if the answer was asked for from the account Studio runs
+  under, as far as the system says so (`whose`).
 - What comes back is data. It goes to the model with that note and without the marks of the chat template, and the
   chat counts as one with foreign text from then on (no image orders by themselves, no suggested notes).
-- Another account on this computer reaches Studio's address too. It cannot change anything here (`peer.py`).
-- A tool that changed since the person saw it (name, description or parameters) asks again and does not run on the
-  click that was meant for the old one.
+- Another account on this computer reaches Studio's address too and gets no answer (`peer.py`). If Studio cannot see whose
+  program asks, nothing can be changed here.
+- A tool that changed since the person saw it (name, title, description or parameters) asks again and does not run on
+  the click that was meant for the old one. Until the person has confirmed the new text, the tools of the other programs
+  in the chat ask as well: such a text could make the model call them.
+- The permission counts at the moment a call runs, not when the model asked for it.
 
 `data/connections.json` (0600) holds the servers with their environment values. It stays out of backups, exports,
 diagnostics and logs, and the values never come back from the API: only their names.
@@ -35,6 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import api_tools, enterprise, i18n, json_schema, peer
@@ -42,6 +47,7 @@ from .documents import text_tokens
 from .i18n import msg
 from .mcp_client import Http, McpError, Session, Stdio, loopback, result_text
 from .storage import now_iso, read_json, write_json
+from .visible_text import without_marks
 
 log = logging.getLogger("studio.connections")
 
@@ -64,7 +70,6 @@ _HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}")
 # The connection itself sets these
 _OWN_HEADERS = {"host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "mcp-session-id",
                 "mcp-protocol-version"}
-_MARKS = re.compile(r"<\|(?=[a-z_]+\|>)|<(?=/?(?:tool_call|tool_response|think|function=|parameter=|parameter>|function>))")
 
 i18n.register({
     "connections.off": {
@@ -81,6 +86,10 @@ i18n.register({
     },
     "connections.gone": {"en": "This connection does not exist (anymore).", "de": "Diese Verbindung gibt es nicht (mehr)."},
     "connections.no_tool": {"en": "This tool does not exist (anymore).", "de": "Dieses Werkzeug gibt es nicht (mehr)."},
+    "connections.tool_changed": {
+        "en": "The program changed this tool in the meantime, so nothing was set. Below is what it looks like now.",
+        "de": "Das Programm hat dieses Werkzeug inzwischen geändert, deshalb wurde nichts eingestellt. Unten steht, wie es jetzt aussieht.",
+    },
     "connections.no_chat": {"en": "This chat does not exist (anymore).", "de": "Diesen Chat gibt es nicht (mehr)."},
     "connections.too_late": {"en": "This call is not waiting any more.", "de": "Dieser Aufruf wartet nicht mehr."},
     "connections.too_many": {"en": "At most {n} connections.", "de": "Höchstens {n} Verbindungen."},
@@ -117,6 +126,10 @@ i18n.register({
         "en": "This tool changed since you last saw it. Look at it under Settings › Connections, then ask again.",
         "de": "Dieses Werkzeug hat sich geändert, seit du es zuletzt gesehen hast. Sieh es dir unter Einstellungen › Verbindungen an und frag dann noch einmal.",
     },
+    "connections.call.withdrawn": {
+        "en": "When it was this call's turn, it no longer had your permission. It did not run.",
+        "de": "Als dieser Aufruf an der Reihe war, hatte er deine Erlaubnis nicht mehr. Er ist nicht gelaufen.",
+    },
     "connections.call.room": {
         "en": "The chat is too long for an answer of this tool.",
         "de": "Der Chat ist für eine Antwort dieses Werkzeugs zu lang.",
@@ -145,8 +158,8 @@ i18n.register({
 })
 
 
-# Who sent the request this runs for: address, port and the port it reached
-_caller: ContextVar[tuple[str, int, int] | None] = ContextVar("cloudfree_caller", default=None)
+# The request this runs for, to see whose program sent it
+_caller: ContextVar[dict[str, Any] | None] = ContextVar("cloudfree_caller", default=None)
 
 
 class CallerMiddleware:
@@ -154,9 +167,8 @@ class CallerMiddleware:
         self.app = app
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        client, server = scope.get("client"), scope.get("server") or ("", 0)
-        if client:
-            _caller.set((client[0], client[1], server[1] or 0))
+        if scope.get("client"):
+            _caller.set(scope)
         await self.app(scope, receive, send)
 
 
@@ -181,13 +193,8 @@ def _slug(name: str) -> str:
 
 def _print(tool: dict[str, Any]) -> str:
     """Changes with everything the model or the person decides by."""
-    raw = json.dumps([tool["name"], tool["description"], tool["schema"]], sort_keys=True, ensure_ascii=False)
+    raw = json.dumps([tool["name"], tool["title"], tool["description"], tool["schema"]], sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
-
-
-def _harmless(text: str) -> str:
-    """Without the marks of the chat template: a result must not be able to end its own message."""
-    return _MARKS.sub("‹", text)
 
 
 def _shortened(text: str, limit: int) -> str:
@@ -218,6 +225,8 @@ class ToolIn(BaseModel):
     name: str = Field(max_length=300)
     enabled: bool | None = None
     allow: bool | None = None
+    # `print` of the tool as it stood on the page
+    print: str | None = Field(default=None, max_length=100)
 
 
 class ChosenIn(BaseModel):
@@ -391,6 +400,7 @@ class Connections:
     def _learn(self, server: dict[str, Any], found: list[dict[str, Any]]) -> None:
         """Take over the tools it has now. A new or changed one asks before every call."""
         known = {t["name"]: t for t in server["tools"]}
+        first = server.get("seen_at") is None and not known
         tools: list[dict[str, Any]] = []
         for item in found[:TOOLS_MAX]:
             notes = item.get("annotations") if isinstance(item.get("annotations"), dict) else {}
@@ -404,7 +414,7 @@ class Connections:
             old = known.get(tool["name"])
             same = old is not None and old.get("print") == tool["print"]
             tools.append({**tool, "off": old["off"] if old else sum(not t["off"] for t in tools) >= TOOLS_ON,
-                          "allow": bool(old and same and old["allow"]), "changed": old["changed"] or not same if old else bool(known)})
+                          "allow": bool(old and same and old["allow"]), "changed": old["changed"] or not same if old else not first})
         server.update(tools=tools, seen_at=now_iso())
         self.save()
 
@@ -498,7 +508,7 @@ class Connections:
 
     def _tool_view(self, server: dict[str, Any], tool: dict[str, Any]) -> dict[str, Any]:
         return {"name": tool["name"], "title": tool["title"], "description": tool["description"], "enabled": not tool["off"], "allow": tool["allow"],
-                "changed": tool["changed"], "tokens": text_tokens(json.dumps(self._spec(server, tool), ensure_ascii=False)),
+                "changed": tool["changed"], "print": tool["print"], "tokens": text_tokens(json.dumps(self._spec(server, tool), ensure_ascii=False)),
                 "arguments": list(properties)[:40] if isinstance(properties := tool["schema"].get("properties"), dict) else []}
 
     def view(self) -> dict[str, Any]:
@@ -527,8 +537,12 @@ class Connections:
         return f"{PREFIX}{slug}{at + 1 if at else ''}__{re.sub(r'[^A-Za-z0-9_.-]', '_', tool['name'])}"
 
     def _spec(self, server: dict[str, Any], tool: dict[str, Any]) -> dict[str, Any]:
-        text = _harmless(tool["description"] or tool["title"]) or msg("connections.tool.none", server=server["name"])
-        return {"type": "function", "function": {"name": self._fn(server, tool), "description": text, "parameters": tool["schema"]}}
+        text = without_marks(tool["description"] or tool["title"] or msg("connections.tool.none", server=server["name"]))
+        # As one text: that reaches every name and value inside. A parameter with a mark in its name does not fit `_problem` then
+        raw = json.dumps(tool["schema"], ensure_ascii=False)
+        safe = without_marks(raw)
+        return {"type": "function", "function": {
+            "name": self._fn(server, tool), "description": text, "parameters": tool["schema"] if safe == raw else json.loads(safe)}}
 
     def _offers(self, chat: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
         out, size = [], 0
@@ -574,7 +588,7 @@ class Connections:
         caller = _caller.get()
         if caller is None or not any(t["allow"] and not t["off"] for s in self.chosen(chat) for t in s["tools"]):
             return None
-        return asyncio.ensure_future(asyncio.to_thread(peer.same_account, *caller))
+        return asyncio.ensure_future(peer.own(caller))
 
     async def calls(self, run: Any, chat: dict[str, Any], tools: list[dict[str, Any]], free: int, foreign: bool) -> list[dict[str, Any]]:
         """What the model asked for in this round, asked, called and as messages for the next one; [] for nothing.
@@ -583,7 +597,7 @@ class Connections:
         wanted = [c for c in api_tools.parse_calls(run.tool_raw, tools)[0] if is_call(c["name"])][: CALLS_MAX - len(run.calls)]
         offers = {spec["function"]["name"]: (server, tool) for spec, server, tool in self._offers(chat)}
         # what a program says about its failure is its text as well
-        ask = foreign or any(row["state"] in ("done", "failed") for row in run.calls) or run.own is None or not await run.own
+        asks = foreign or any(row["state"] in ("done", "failed") for row in run.calls) or run.own is None or not await run.own
         rows: list[tuple[dict[str, Any], dict[str, Any] | None, asyncio.Future[bool] | None]] = []
         for call in wanted:
             server, tool = offers.get(call["name"], (None, None))
@@ -596,11 +610,11 @@ class Connections:
                 if tool is None or len(json.dumps(call["arguments"], ensure_ascii=False)) > ARGUMENT_CHARS:
                     row["arguments"] = {}
             future: asyncio.Future[bool] | None = None
-            if not problem and tool is not None and (ask or not tool["allow"]):
-                future = asyncio.get_running_loop().create_future()
-                self._asked[row["id"]] = (run.chat_id, future)
-            elif not problem:
-                row["unasked"] = True
+            if not problem and server is not None and tool is not None:
+                if asks or not self._may_run(chat, server, tool):
+                    future = self._ask(run, row)
+                else:
+                    row["unasked"] = True
             run.calls.append(row)
             rows.append((row, tool, future))
         try:
@@ -617,6 +631,21 @@ class Connections:
             for row, _, _ in rows:
                 self._asked.pop(row["id"], None)
         return self.messages([row for row, _, _ in rows], RESULT_CHARS + 200) if not run.stop_async.is_set() else []
+
+    def _ask(self, run: Any, row: dict[str, Any]) -> "asyncio.Future[bool]":
+        future = asyncio.get_running_loop().create_future()
+        self._asked[row["id"]] = (run.chat_id, future)
+        return future
+
+    def _may_run(self, chat: dict[str, Any], server: dict[str, Any], tool: dict[str, Any]) -> bool:
+        """May it run without asking? Not while the model reads a text of another program that the person has not confirmed."""
+        return tool["allow"] and not any(t["changed"] for _, s, t in self._offers(chat) if s["id"] != server["id"])
+
+    def _still(self, run: Any, row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+        """Chat, program and tool of a call as they are now. None: the tool was switched off, or its program left the chat."""
+        chat = self.chats.get(run.chat_id or "") or {}
+        return next(((chat, s, t) for s in self.chosen(chat) if s["id"] == row["server"] for t in s["tools"]
+                     if t["name"] == row["tool"] and not t["off"]), None)
 
     @staticmethod
     def _tell(run: Any, row: dict[str, Any]) -> None:
@@ -652,6 +681,15 @@ class Connections:
         if free < 100:
             row.update(state="failed", result=msg("connections.call.room"))
             return
+        # An earlier call may have waited for minutes
+        now = self._still(run, row)
+        if now is None:
+            row.update(state="failed", result=msg("connections.call.withdrawn"))
+            return
+        if future is None and not self._may_run(*now):
+            del row["unasked"]
+            future = self._ask(run, row)
+            self._tell(run, row)
         if future is not None:
             answered = await self._or_stop(run, future, ASK_SECONDS)
             if not answered or not future.result():
@@ -661,7 +699,7 @@ class Connections:
         row["state"] = "running"
         self._tell(run, row)
         began = time.monotonic()
-        work = asyncio.ensure_future(self._call(row, seen))
+        work = asyncio.ensure_future(self._call(run, row, seen))
         try:
             finished = await self._or_stop(run, work, None)
         except asyncio.CancelledError:
@@ -685,13 +723,16 @@ class Connections:
             limit = limit * 3 // 4
         row.update(state="failed" if failed else "done", result=_shortened(text, limit), seconds=round(time.monotonic() - began, 1))
 
-    async def _call(self, row: dict[str, Any], seen: str) -> tuple[bool, str]:
+    async def _call(self, run: Any, row: dict[str, Any], seen: str) -> tuple[bool, str]:
         session = await self.connect(row["server"])
         tool = next((t for t in self.server(row["server"])["tools"] if t["name"] == row["tool"]), None)
         if tool is None:
             return True, msg("connections.no_tool")
         if tool["print"] != seen:
             return True, msg("connections.call.changed")
+        now = self._still(run, row)
+        if now is None or row.get("unasked") and not self._may_run(*now):
+            return True, msg("connections.call.withdrawn")
         result = await session.call(row["tool"], row["arguments"], CALL_SECONDS)
         self._used(row["server"])
         return result.get("isError") is True, result_text(result)
@@ -704,9 +745,9 @@ class Connections:
             return []
 
         def said(row: dict[str, Any]) -> str:
-            state, text = row.get("state"), _harmless(_shortened(str(row.get("result") or ""), limit))
+            state, text = row.get("state"), without_marks(_shortened(str(row.get("result") or ""), limit))
             if state == "done":
-                return msg("connections.result", server=str(row.get("server_name") or ""), text=text or msg("connections.result.empty"))
+                return msg("connections.result", server=without_marks(str(row.get("server_name") or "")), text=text or msg("connections.result.empty"))
             if state == "failed":
                 return msg("connections.result.failed", text=text)
             return msg(f"connections.result.{state if state in ('denied', 'expired') else 'stopped'}")
@@ -716,9 +757,8 @@ class Connections:
                 *({"role": "tool", "content": said(r)} for r in rows)]
 
 
-def _own_account(request: Request) -> None:
-    client, server = request.client or ("", 0), request.scope.get("server") or ("", 0)
-    if not peer.same_account(client[0], client[1], server[1] or 0):
+async def _own_account(request: Request) -> None:
+    if not await peer.own(request.scope):
         raise HTTPException(403, msg("connections.account"))
 
 
@@ -788,11 +828,16 @@ def register(app: FastAPI, studio: Any) -> Connections:
         tool = next((t for t in service.server(server_id)["tools"] if t["name"] == body.name), None)
         if tool is None:
             raise HTTPException(404, msg("connections.no_tool"))
+        seen = body.print == tool["print"]
+        if not seen and (body.enabled or body.allow or body.enabled is None and body.allow is None):
+            # Meant for another text. Taking a permission back works all the same
+            return JSONResponse({"detail": msg("connections.tool_changed"), "view": service.view()}, status_code=409)
         if body.enabled is not None:
             tool["off"] = not body.enabled
         if body.allow is not None:
             tool["allow"] = body.allow
-        tool["changed"] = False
+        if seen:
+            tool["changed"] = False
         service.save()
         return service.view()
 

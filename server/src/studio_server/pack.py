@@ -9,11 +9,13 @@ Notes, facts, knowledge folders, chats, images, keys and schedules have no secti
 - Import: `POST /api/pack/read` checks the file and answers with a preview; it saves nothing. The
   checked content waits in memory for `POST /api/pack/apply`, which gets a choice for every entry.
   An entry that does not pass the check is named and left out, the rest can still be used.
-- Undo: `pack-undo.json` holds what the last import changed. Undo takes back only what is still as the
+- Each section changes in one step, and only after `pack-undo.json` holds what was there before: an import
+  that breaks off (full disk, power) can still be taken back. Undo takes back only what is still as the
   import left it; what the person has edited since stays.
 
 The texts are instructions for the model, written by somebody else. Skills therefore arrive switched
-off unless the person asks for more, and the interface shows every text before the import.
+off unless the person asks for more, and the interface shows every text before the import. Personas, skills,
+manners and the base instruction carry the mark `imported` from then on (chat_context.py).
 
 The lists that the page keeps (prompts, workflows, own tools, layouts, shortcuts) are changed in
 `workspace_state.py`; the page reloads afterwards and reads them from there.
@@ -27,7 +29,6 @@ import logging
 import re
 import secrets
 import threading
-import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Callable, Literal
 from urllib.parse import quote
@@ -52,6 +53,7 @@ from .i18n import msg, register as texts
 from .preferences import EinstellungenError
 from .security import PATH_BODY_LIMITS
 from .storage import now_iso, read_json, write_json
+from .visible_text import visible
 from .workspace_state import Refused
 
 log = logging.getLogger("studio.pack")
@@ -59,6 +61,7 @@ log = logging.getLogger("studio.pack")
 PREFIX = "/api/pack"
 FORMAT = "cloudfree-studio-pack"
 VERSION = 1
+NOTE_VERSION = 2  # of pack-undo.json; 1: written after the import, its entries carry no mark
 SUFFIX = ".cfspack"
 FILE_BYTES = 2 * 1024 * 1024
 NAME_MAX = 80
@@ -125,7 +128,7 @@ texts({
 # ---- What one entry may look like ---------------------------------------------------------------
 def _line(limit: int) -> Callable[[str], str]:
     def check(value: str) -> str:
-        clean = _clean_line(_visible(value), limit + 1)
+        clean = _clean_line(visible(value), limit + 1)
         if not clean or len(clean) > limit:
             raise ValueError("length")
         return clean
@@ -134,16 +137,11 @@ def _line(limit: int) -> Callable[[str], str]:
 
 def _block(limit: int, empty: bool = False) -> Callable[[str], str]:
     def check(value: str) -> str:
-        clean = _clean_block(_visible(value), limit + 1)
+        clean = _clean_block(visible(value), limit + 1)
         if len(clean) > limit or not (clean or empty):
             raise ValueError("length")
         return clean
     return check
-
-
-def _visible(text: str) -> str:
-    """Without characters nobody sees: in a text for the model they could hide an instruction from the reader."""
-    return "".join(c for c in text if c in "\n\t\u200d\ufe0f" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Cn"))
 
 
 class _Entry(BaseModel, strict=True):
@@ -247,7 +245,7 @@ class _Node(BaseModel, strict=True):
     position: _Position | None = None
     output: Literal["draft", "video", "speech", "export"] | None = None
     _instruction = field_validator("instruction")(_block(4000, empty=True))
-    _condition = field_validator("condition")(_visible)
+    _condition = field_validator("condition")(visible)
 
 
 class ToolEntry(_Entry):
@@ -323,7 +321,8 @@ class ShortcutsEntry(_Entry):
 
 # ---- Where the entries live ---------------------------------------------------------------------
 class Section:
-    """One kind of entry. `match` finds what an entry meets here; `write` returns the step for the undo."""
+    """One kind of entry. `match` finds what an entry meets here; `write` notes the change and returns the step for the
+    undo; `finish` saves the changes of all entries in one step."""
 
     id: str
     entry: type[_Entry]
@@ -344,11 +343,12 @@ class Section:
         raise NotImplementedError
 
     def undo(self, step: dict[str, Any]) -> bool:
-        """False: the entry was changed since and stays."""
+        """False: the entry was changed since and stays. True also if there is nothing to take back, because the import
+        broke off before it."""
         raise NotImplementedError
 
     def finish(self) -> None:
-        """All entries of this section are through."""
+        """All entries of this section are through: save them."""
 
 
 class _Store(Section):
@@ -356,9 +356,17 @@ class _Store(Section):
 
     store_name: str
 
+    def __init__(self, studio: Any) -> None:
+        super().__init__(studio)
+        self._staged: Any = None
+
+    @property
+    def _real(self) -> Any:
+        return getattr(self.studio.context, self.store_name)
+
     @property
     def store(self) -> Any:
-        return getattr(self.studio.context, self.store_name)
+        return self._staged or self._real
 
     def _entry(self, item: dict[str, Any]) -> _Entry | None:
         try:
@@ -377,27 +385,45 @@ class _Store(Section):
         return (self._entry(item) or _Unfinished(name=item["name"])) if item else None
 
     def write(self, entry: _Entry, replace: bool, skills_on: bool) -> dict[str, Any]:
-        data = entry.model_dump()
+        if self._staged is None:
+            self._staged = self._real.staged()
+        data = {**entry.model_dump(), "imported": True}
         if self.id == "skills":
             data["enabled"] = skills_on
         old = self._find(entry.title()) if replace else None
         if old is None:
             return {"do": "added", "id": self.store.create(data)["id"], "after": entry.model_dump()}
+        before = {**{k: old.get(k) for k in data}, "imported": old.get("imported") is True}
         self.store.update(old["id"], data)
-        return {"do": "replaced", "id": old["id"], "after": entry.model_dump(), "before": {k: old.get(k) for k in data}}
+        return {"do": "replaced", "id": old["id"], "after": entry.model_dump(), "before": before}
+
+    def finish(self) -> None:
+        if self._staged is not None:
+            staged, self._staged = self._staged, None
+            self._real.commit(staged)
 
     def undo(self, step: dict[str, Any]) -> bool:
         item = self.store.get(step["id"])
         if item is None:
             return True
         now = self._entry(item)
-        if now is None or now.model_dump() != step["after"]:
-            return False
+        as_left = now is not None and now.model_dump() == step["after"]
         if step["do"] == "added":
-            self.store.delete(step["id"])
-        else:
-            self.store.update(step["id"], step["before"])
+            if as_left:
+                self.store.delete(step["id"])
+            return as_left
+        # a note from before the marks says nothing about them: the entry was the person's own then
+        before = {**step["before"], "imported": step["before"].get("imported") is True}
+        if not as_left and any(item.get(k) != v for k, v in before.items() if k != "imported"):
+            return False
+        self.store.update(step["id"], before)
         return True
+
+    def mark(self, step: dict[str, Any]) -> None:
+        """An import from before the marks: its undo note still knows what it brought."""
+        item = self.store.get(step["id"])
+        if item is not None and not item.get("imported"):
+            self.store.update(step["id"], {"imported": True})
 
 
 class Personas(_Store):
@@ -419,6 +445,10 @@ class Manners(_Store):
 class Instruction(Section):
     id, entry, max, both = "instruction", InstructionEntry, 1, False
 
+    def __init__(self, studio: Any) -> None:
+        super().__init__(studio)
+        self._new: str | None = None
+
     @property
     def store(self) -> Any:
         return self.studio.context.system
@@ -432,18 +462,33 @@ class Instruction(Section):
 
     def write(self, entry: _Entry, replace: bool, skills_on: bool) -> dict[str, Any]:
         view = self.store.view()
-        self.store.write(entry.text_view())
-        return {"do": "replaced", "after": entry.text_view(), "before": "" if view["is_default"] else view["text"]}
+        self._new = entry.text_view()
+        return {"do": "replaced", "after": self._new, "before": "" if view["is_default"] else view["text"]}
+
+    def finish(self) -> None:
+        if self._new is not None:
+            self.store.write(self._new, imported=True)
 
     def undo(self, step: dict[str, Any]) -> bool:
-        if self.store.read() != step["after"]:
+        view = self.store.view()
+        if ("" if view["is_default"] else view["text"]) == step["before"]:
+            return True
+        if view["text"] != step["after"]:
             return False
         self.store.write(step["before"])
         return True
 
+    def mark(self, step: dict[str, Any]) -> None:
+        if self.store.read() == step["after"]:
+            self.store.mark_imported(step["after"])
+
 
 class Settings(Section):
     id, entry, max, both = "settings", SettingEntry, len(SETTINGS), False
+
+    def __init__(self, studio: Any) -> None:
+        super().__init__(studio)
+        self._new: dict[str, Any] = {}
 
     def own(self) -> list[_Entry]:
         from .preferences import DEFAULTS
@@ -454,20 +499,22 @@ class Settings(Section):
         return SettingEntry(key=entry.key, value=self.studio.einstellungen.get(entry.key))
 
     def write(self, entry: Any, replace: bool, skills_on: bool) -> dict[str, Any]:
-        before = self.studio.einstellungen.get(entry.key)
         try:
-            self.studio.einstellungen.update({entry.key: entry.value})
+            self.studio.einstellungen.check({entry.key: entry.value})
         except EinstellungenError as exc:
             raise ContextError(str(exc)) from exc
-        return {"do": "replaced", "key": entry.key, "after": entry.value, "before": before}
+        self._new[entry.key] = entry.value
+        return {"do": "replaced", "key": entry.key, "after": entry.value, "before": self.studio.einstellungen.get(entry.key)}
 
     def undo(self, step: dict[str, Any]) -> bool:
-        if self.studio.einstellungen.get(step["key"]) != step["after"]:
+        now = self.studio.einstellungen.get(step["key"])
+        if now not in (step["after"], step["before"]):
             return False
         self.studio.einstellungen.update({step["key"]: step["before"]})
         return True
 
     def finish(self) -> None:
+        self.studio.einstellungen.update(self._new)
         self.studio.apply_settings()
 
 
@@ -525,6 +572,8 @@ class _Page(Section):
 
     def undo(self, step: dict[str, Any]) -> bool:
         if step["after"] not in self.items:
+            if step["do"] == "replaced" and step["before"] in self.items:
+                return True
             name = step["after"].get("name") if isinstance(step["after"], dict) else None
             return not any(isinstance(i, dict) and i.get("name") == name for i in self.items)
         at = self.items.index(step["after"])
@@ -544,15 +593,28 @@ class _Page(Section):
 class Prompts(_Page):
     id, entry, max, key, newest_first, both = "prompts", PromptEntry, 200, "studio.prompts", True, False
 
+    def __init__(self, studio: Any) -> None:
+        super().__init__(studio)
+        # cleaned once: each one again for every entry of a package would take minutes
+        self._texts: set[str] | None = None
+
     def _entry(self, item: Any) -> _Entry | None:
         return super()._entry({"text": item})
 
     def _raw(self, entry: _Entry) -> Any:
         return entry.text_view()
 
-    def _at(self, entry: _Entry) -> int | None:
-        # kept with the space at its end that the person typed; the entry of a file has none
-        return next((n for n, i in enumerate(self.items) if (own := self._entry(i)) and own.text_view() == entry.text_view()), None)
+    def match(self, entry: _Entry) -> _Entry | None:
+        # one is kept with the space at its end that the person typed; the entry of a file has none
+        if self._texts is None:
+            self._texts = {own.text_view() for own in self.own()}
+        return entry if entry.text_view() in self._texts else None
+
+    def write(self, entry: _Entry, replace: bool, skills_on: bool) -> dict[str, Any]:
+        step = super().write(entry, False, skills_on)  # one that is there already is the same, so nothing is replaced
+        if self._texts is not None:
+            self._texts.add(entry.text_view())
+        return step
 
 
 class Workflows(_Page):
@@ -569,6 +631,10 @@ class Layouts(_Page):
 
 class Shortcuts(Section):
     id, entry, max, both, key = "shortcuts", ShortcutsEntry, 1, False, "studio.shortcuts.v1"
+
+    def __init__(self, studio: Any) -> None:
+        super().__init__(studio)
+        self._new: str | None = None
 
     def _raw(self) -> str | None:
         return self.studio.workspace.read()["values"].get(self.key)  # type: ignore[no-any-return]
@@ -587,11 +653,16 @@ class Shortcuts(Section):
         self.studio.workspace.change(self.studio.workspace.read()["id"], {self.key: raw})
 
     def write(self, entry: _Entry, replace: bool, skills_on: bool) -> dict[str, Any]:
-        before, after = self._raw(), json.dumps(entry.model_dump())
-        self._save(after)
-        return {"do": "replaced", "after": after, "before": before}
+        self._new = json.dumps(entry.model_dump())
+        return {"do": "replaced", "after": self._new, "before": self._raw()}
+
+    def finish(self) -> None:
+        if self._new is not None:
+            self._save(self._new)
 
     def undo(self, step: dict[str, Any]) -> bool:
+        if self._raw() == step["before"]:
+            return True
         if self._raw() != step["after"]:
             return False
         self._save(step["before"])
@@ -633,7 +704,7 @@ def read_pack(data: bytes) -> tuple[dict[str, Any], dict[str, list[_Entry]], lis
 
     def head(key: str, limit: int) -> str:
         value = pack.get(key)
-        return _clean_block(_visible(value), limit) if isinstance(value, str) else ""
+        return _clean_block(visible(value), limit) if isinstance(value, str) else ""
 
     known = {s.id: s for s in SECTIONS}
     content: dict[str, list[_Entry]] = {}
@@ -641,7 +712,7 @@ def read_pack(data: bytes) -> tuple[dict[str, Any], dict[str, list[_Entry]], lis
     for name, raw in pack["content"].items():
         kind = known.get(name)
         if kind is None:
-            left.append({"section": "", "name": _clean_line(_visible(name), 60), "reason": msg("pack.bad.unknown")})
+            left.append({"section": "", "name": _clean_line(visible(name), 60), "reason": msg("pack.bad.unknown")})
             continue
         label = msg(f"pack.section.{name}")
         if not isinstance(raw, list):
@@ -650,15 +721,19 @@ def read_pack(data: bytes) -> tuple[dict[str, Any], dict[str, list[_Entry]], lis
         if len(raw) > kind.max:
             left.append({"section": name, "name": label, "reason": msg("pack.bad.many", max=kind.max)})
         entries: list[_Entry] = []
+        seen: set[str] = set()
         for item in raw[:kind.max]:
             try:
                 entry = kind.entry.model_validate(item)
             except ValidationError:
                 title = item.get("name") if isinstance(item, dict) else None
-                left.append({"section": name, "name": _clean_line(_visible(title), 60) if isinstance(title, str) and title.strip() else label,
+                left.append({"section": name, "name": _clean_line(visible(title), 60) if isinstance(title, str) and title.strip() else label,
                              "reason": msg("pack.bad.entry")})
                 continue
-            if all(e.title().casefold() != entry.title().casefold() or name == "prompts" and e != entry for e in entries):
+            # saved texts have no name: two may begin alike
+            key = entry.text_view() if name == "prompts" else entry.title().casefold()
+            if key not in seen:
+                seen.add(key)
                 entries.append(entry)
         if entries:
             content[name] = entries
@@ -713,9 +788,9 @@ class Packs:
             content[section.id] = [e.model_dump(exclude_none=True) for k, e in found.items() if k in wanted]
         if not content:
             raise HTTPException(422, msg("pack.nothing_chosen"))
-        name = _clean_line(_visible(body.name), NAME_MAX)
+        name = _clean_line(visible(body.name), NAME_MAX)
         pack = {"format": FORMAT, "version": VERSION, "studio": self.studio.version, "created_at": now_iso(), "name": name,
-                "note": _clean_block(_visible(body.note), NOTE_MAX), "content": content}
+                "note": _clean_block(visible(body.note), NOTE_MAX), "content": content}
         data = json.dumps(pack, ensure_ascii=False, indent=1).encode()
         if len(data) > FILE_BYTES:
             raise HTTPException(413, msg("pack.too_big", limit=FILE_BYTES // 2**20))
@@ -748,12 +823,14 @@ class Packs:
             steps: list[dict[str, Any]] = []
             failed: list[dict[str, str]] = []
             counts = {"added": 0, "replaced": 0}
+            earlier = self._undo()
+            note: list[dict[str, Any]] | None = None  # what the undo note on the disk holds, if this import wrote it
+            if any(len(chosen) not in (0, len(content[name])) for name, chosen in body.choices.items() if name in content):
+                raise HTTPException(422, msg("pack.gone"))
             for section in self._sections():
                 entries, choices = content.get(section.id, []), body.choices.get(section.id, [])
                 if not choices or not entries:
                     continue
-                if len(choices) != len(entries):
-                    raise HTTPException(422, msg("pack.gone"))
                 mine: list[dict[str, Any]] = []
                 try:
                     for entry, choice in zip(entries, choices):
@@ -762,27 +839,44 @@ class Packs:
                         here = section.match(entry)
                         if here is not None and (choice == "add" or here.model_dump() == entry.model_dump()):
                             continue  # there meanwhile: nothing is replaced without the choice for it
-                        if here is not None and choice == "both":
-                            entry = self._renamed(section, entry)
                         try:
+                            if here is not None and choice == "both":
+                                entry = self._renamed(section, entry)
                             step = section.write(entry, choice == "replace", body.skills_on)
                         except ContextError as exc:
                             failed.append({"section": section.id, "name": entry.title(), "reason": str(exc)})
                             continue
                         mine.append({"section": section.id, "name": entry.title(), **step})
-                    section.finish()
-                except (OSError, Refused) as exc:
+                    if mine:
+                        self._save_note(head["name"], [*steps, *mine])  # before anything of the person is replaced
+                        note = [*steps, *mine]
+                        section.finish()
+                        steps += mine
+                except (OSError, Refused, ContextError) as exc:
                     log.warning("Import of a package: %s could not be saved: %s", section.id, type(exc).__name__)
                     failed.append({"section": section.id, "name": msg(f"pack.section.{section.id}"), "reason": getattr(exc, "strerror", None) or str(exc)})
-                    if isinstance(section, _Page):
-                        mine = []  # a list is saved as a whole
-                steps += mine
             for step in steps:
                 counts[step["do"]] += 1
             if steps:
                 self._read = None
-                write_json(self.undo_path, {"version": 1, "at": now_iso(), "name": head["name"], "steps": steps}, mode=0o600)
+            if note is not None and note != steps:
+                self._correct_note(head["name"], steps, earlier)
             return {**counts, "failed": failed, "undo": self.undo_view()}
+
+    def _save_note(self, name: str, steps: list[dict[str, Any]]) -> None:
+        write_json(self.undo_path, {"version": NOTE_VERSION, "at": now_iso(), "name": name, "steps": steps}, mode=0o600)
+
+    def _correct_note(self, name: str, steps: list[dict[str, Any]], earlier: dict[str, Any] | None) -> None:
+        """The last section was not saved: the note names only what was done, or is again the one of the import before."""
+        try:
+            if steps:
+                self._save_note(name, steps)
+            elif earlier is not None:
+                write_json(self.undo_path, earlier, mode=0o600)
+            else:
+                self.undo_path.unlink(missing_ok=True)
+        except OSError:  # it names too much then, and the undo passes over what was never changed
+            log.warning("The undo note of an import could not be corrected")
 
     @staticmethod
     def _renamed(section: Section, entry: _Entry) -> _Entry:
@@ -794,6 +888,21 @@ class Packs:
             if section.match(other) is None:
                 return other
         raise ContextError(msg("pack.bad.entry"))
+
+    def mark_earlier(self) -> None:
+        """Entries of an import from before the mark `imported`: the undo note is the only trace of where they came from."""
+        with self._lock:
+            note = self._undo()
+            if note is None or note.get("version") != 1:
+                return
+            sections = {s.id: s for s in self._sections() if isinstance(s, (_Store, Instruction))}
+            for step in note["steps"]:
+                section = sections.get(step.get("section")) if isinstance(step, dict) else None
+                if section is not None:
+                    try:
+                        section.mark(step)
+                    except (KeyError, TypeError, AttributeError, ContextError, OSError):
+                        log.warning("An entry of an earlier import could not be marked")
 
     # ---- Undo
     def _undo(self) -> dict[str, Any] | None:
@@ -829,6 +938,7 @@ class Packs:
 
 def register(app: Any, studio: Any) -> None:
     packs = Packs(studio)
+    packs.mark_earlier()
 
     @app.get(PREFIX)
     async def pack_contents():

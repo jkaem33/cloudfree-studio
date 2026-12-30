@@ -13,6 +13,7 @@ export const share = {
     only: 'Only slides 1–{shown} of {total}',
     missing: 'The chat model did not get slide {page}: the presentation was too long (only slides 1–{shown} of {total}).',
     cutWhy: 'Too long for one message. The chat model got only slides 1–{shown} of {total}.',
+    earlier: 'Show earlier slides',
     nav: 'Slides',
     previous: 'Previous slide',
     next: 'Next slide',
@@ -49,6 +50,7 @@ export const share = {
     both: 'Keep both, as “{name}”',
     leftOut: { one: '{count} other file in {name} is not used: {files}.', other: '{count} other files in {name} are not used, for example {files}.' },
     leftOutWhy: 'Studio takes only the written instruction. It never runs scripts from a skill.',
+    switchOn: 'Switch them on right away. Otherwise they wait in the list, switched off.',
     save: { zero: 'Save', one: 'Save {count} skill', other: 'Save {count} skills' },
     saved: { one: '{count} skill saved', other: '{count} skills saved' },
     // to a file
@@ -197,6 +199,10 @@ export const share = {
     done: {
       imported: { zero: 'No chat was taken over.', one: '{count} chat was taken over.', other: '{count} chats were taken over.' },
       updated: { one: '{count} chat got its new messages.', other: '{count} chats got their new messages.' },
+      replaced: {
+        one: 'The earlier state of {count} of them is under “Deleted chats”, because the file no longer has all its messages.',
+        other: 'The earlier states of {count} of them are under “Deleted chats”, because the file no longer has all their messages.',
+      },
       left: { one: '{count} chat stayed as it is, because it is being used here.', other: '{count} chats stayed as they are, because they are being used here.' },
       failed: { one: '{count} chat could not be saved. Is there free space on the drive?', other: '{count} chats could not be saved. Is there free space on the drive?' },
       where: 'They stand in the chat list under their old date, and the search finds them.',

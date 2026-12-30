@@ -34,6 +34,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -146,6 +147,16 @@ def stored_key(key: str, sep: str = os.sep) -> str:
     and Linux "\\" is a valid character in a file name and stays untouched.
     """
     return key.replace("\\", "/") if sep == "\\" else key
+
+
+# A cloud client lists the file but has not downloaded it: reading would fetch it
+SF_DATALESS = getattr(stat, "SF_DATALESS", 0x40000000)  # macOS
+_WIN_ONLINE = 0x1000 | 0x40000 | 0x400000  # FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN, _RECALL_ON_DATA_ACCESS
+
+
+def only_online(st: os.stat_result) -> bool:
+    """Is this file only in the cloud (iCloud, OneDrive …) and not on this computer? `st`: from lstat or fstat."""
+    return bool(getattr(st, "st_flags", 0) & SF_DATALESS or getattr(st, "st_file_attributes", 0) & _WIN_ONLINE)
 
 
 # ---- Home folder ---------------------------------------------------------------------
@@ -321,6 +332,24 @@ def process_identity(pid: int) -> dict[str, str]:
             log.debug("process_identity(%s) failed", pid, exc_info=True)
             return {"lstart": "", "comm": ""}
     return {"lstart": _ps_field(pid, "lstart"), "comm": _ps_field(pid, "comm")}
+
+
+def process_is_own_account(pid: int) -> bool:
+    """Does the process run in the account of this one? What the system does not say is a no."""
+    try:
+        if IS_WINDOWS:
+            from . import guard_windows
+            return guard_windows.win32().own_account(pid)
+        me = str(os.getuid())
+        if IS_LINUX:
+            # Only "\n" ends a line here: a program chooses its own name, which stands in the first one
+            lines = Path(f"/proc/{int(pid)}/status").read_bytes().split(b"\n")
+            owner = next(line for line in lines if line.startswith(b"Uid:"))
+            return set(owner.decode().split()[1:4]) == {me}  # real, effective, saved
+        return all(_ps_field(pid, name) == me for name in ("uid", "ruid"))
+    except Exception:  # noqa: BLE001
+        log.debug("process_is_own_account(%s) failed", pid, exc_info=True)
+        return False
 
 
 def _program_name(comm: str) -> str:
@@ -1053,11 +1082,28 @@ def _tree_size(path: Path, limit: int) -> int:
     return total
 
 
-def _rename_into(path: Path, folder: Path) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
+def _trash_beside(path: Path) -> Path:
+    """Into the folder ".trash" next to the item, never a copy. A link with that name could lead anywhere, so it is refused."""
+    folder = path.parent / ".trash"
+    folder.mkdir(exist_ok=True)
+    if folder.is_symlink() or folder.is_junction():
+        raise OSError(errno.ELOOP, "the folder .trash there is a link", str(folder))
     target = _unique(folder, path.name)
-    os.rename(path, target)
+    if os.rename in os.supports_dir_fd:
+        inside = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.rename(path, target.name, dst_dir_fd=inside)
+        finally:
+            os.close(inside)
+    else:
+        rename(path, target)
     return target
+
+
+def _private_folder(folder: Path) -> None:
+    """A Trash that Studio has to create is only for this account: what lies in it left the folder that protected it."""
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, exist_ok=True)
 
 
 def _windows_trash(path: Path) -> Path | None:
@@ -1088,7 +1134,7 @@ def _windows_trash(path: Path) -> Path | None:
         if ok and not absolute.exists():
             log.info("Moved to the Recycle Bin: %s", absolute)
             return None
-    target = _rename_into(absolute, absolute.parent / ".trash")
+    target = _trash_beside(absolute)
     log.info("Moved to the Trash: %s -> %s", absolute, target)
     return target
 
@@ -1126,29 +1172,98 @@ def move_to_trash(path: Path) -> Path | None:
     assert trash is not None
     freedesktop = not os.environ.get("STUDIO_TRASH_DIR") and IS_LINUX
     files_dir = trash / "files" if freedesktop else trash
-    files_dir.mkdir(parents=True, exist_ok=True)
+    _private_folder(trash)
+    _private_folder(files_dir)
     target = _unique(files_dir, path.name)
+    note = trash / "info" / f"{target.name}.trashinfo"
     if freedesktop:
-        info = trash / "info"
-        info.mkdir(parents=True, exist_ok=True)
-        (info / f"{target.name}.trashinfo").write_text(
-            "[Trash Info]\n"
-            f"Path={quote(str(path.resolve()))}\n"
-            f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n",
-            encoding="utf-8",
-        )
+        _private_folder(note.parent)
+        with open(note, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as f:
+            f.write("[Trash Info]\n"
+                    f"Path={quote(str(path.resolve()))}\n"
+                    f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
     try:
         rename(path, target)
     except OSError as exc:
+        if freedesktop:
+            note.unlink(missing_ok=True)
         if exc.errno != errno.EXDEV:
             raise
-        # Different drive and no Trash there: a .trash folder next to it, never a copy
-        fallback = path.parent / ".trash"
-        fallback.mkdir(exist_ok=True)
-        target = _unique(fallback, path.name)
-        rename(path, target)
+        target = _trash_beside(path)  # different drive and no Trash there
     log.info("Moved to the Trash: %s -> %s", path, target)
     return target
+
+
+# ---- A new version of a file ---------------------------------------------------------------
+def keep_traits(old: int, new: int) -> None:
+    """macOS and Linux: the new version of a file (`new`, open for writing) takes over what belongs to the old one besides
+    its text: rights, group, access list, extended attributes (tags of Finder, the mark of a download), and on a Mac
+    also "hidden" and the date of creation. The date of change is the new one."""
+    st = os.fstat(old)
+    if st.st_gid != os.fstat(new).st_gid:
+        with contextlib.suppress(OSError):  # not a member of that group
+            os.fchown(new, -1, st.st_gid)
+    os.fchmod(new, stat.S_IMODE(st.st_mode))
+    if IS_MACOS:
+        _mac_traits(old, new, st)
+    elif hasattr(os, "listxattr"):
+        names: list[str] = []
+        with contextlib.suppress(OSError):  # a drive without them
+            names = os.listxattr(old)
+        for name in names:
+            try:
+                os.setxattr(new, name, os.getxattr(old, name))
+            except OSError as exc:  # "security." and "trusted." belong to the system
+                if name.startswith("user."):
+                    log.warning("An extended attribute of a file could not be kept: %s", exc.strerror)
+
+
+def _mac_traits(old: int, new: int, st: os.stat_result) -> None:
+    import ctypes
+
+    class AttrList(ctypes.Structure):
+        _fields_ = [("bitmapcount", ctypes.c_uint16), ("reserved", ctypes.c_uint16)] + [
+            (name, ctypes.c_uint32) for name in ("commonattr", "volattr", "dirattr", "fileattr", "forkattr")]
+
+    class TimeSpec(ctypes.Structure):
+        _fields_ = [("tv_sec", ctypes.c_long), ("tv_nsec", ctypes.c_long)]
+
+    try:
+        lib = ctypes.CDLL(None, use_errno=True)
+        copy, set_attributes, set_flags = lib.fcopyfile, lib.fsetattrlist, lib.fchflags
+    except (AttributeError, TypeError):  # tests that only pretend to run on a Mac
+        return
+    copy.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    set_attributes.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+    set_flags.argtypes = [ctypes.c_int, ctypes.c_uint32]
+    access_list, attributes, date_of_creation, hidden = 1 << 0, 1 << 2, 0x200, 0x8000
+    seconds = int(st.st_birthtime)  # type: ignore[attr-defined]
+    created = TimeSpec(seconds, int((st.st_birthtime - seconds) * 1e9))  # type: ignore[attr-defined]
+    results = [
+        copy(old, new, None, access_list | attributes),
+        set_attributes(new, ctypes.byref(AttrList(5, 0, date_of_creation)), ctypes.byref(created), ctypes.sizeof(created), 0),
+        # no other flag: a locked file could not be moved into its place any more
+        set_flags(new, hidden) if st.st_flags & hidden else 0,  # type: ignore[attr-defined]
+    ]
+    if any(results):
+        log.warning("Not everything that belongs to a file could be kept: %s", results)
+
+
+def replace_text(path: Path, new: Path) -> None:
+    """Windows: the file `new` becomes the content of `path`, which keeps its date of creation, its rights and attributes and
+    its alternate streams (such as the mark of a download). On an error `path` stays as it was."""
+    api = _winapi()
+    for _ in range(5):
+        if not api.replace_file(str(path), str(new)):
+            return
+        time.sleep(0.05)  # a virus scanner or another program has it open
+    if path.exists():
+        # a drive that cannot do this (FAT, some network drives): there is nothing to lose but the date
+        if api.has_streams(str(path)):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        shutil.copystat(path, new)
+        os.utime(new)
+    os.replace(new, path)
 
 
 # ---- Single instance, sockets, shutdown, console ----------------------------------------
@@ -1288,6 +1403,24 @@ def process_private_bytes(pid: int) -> int | None:
         return None
 
 
+def limit_self(seconds: int, memory: int) -> bool:
+    """For a process that reads a file from outside: at most `seconds` of computing and `memory` bytes. What asks for
+    more gets a MemoryError. False: no limit for the memory. macOS has none a process can count on, so the parent has
+    to look (`memory_usage.held`)."""
+    try:
+        if IS_WINDOWS:
+            return bool(_winapi().limit_memory(memory))
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds + 5))
+        if IS_LINUX:
+            resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        return IS_LINUX
+    except Exception:  # noqa: BLE001
+        log.debug("Could not limit this process", exc_info=True)
+        return False
+
+
 # ---- Windows API (ctypes), the one seam for tests ------------------------------------------
 class _WinApi:
     """Thin ctypes layer. Created only on Windows; tests replace `_winapi` with a fake."""
@@ -1296,6 +1429,7 @@ class _WinApi:
     PROCESS_SET_QUOTA = 0x0100
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     ERROR_ACCESS_DENIED = 5
+    JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x0100
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
     FO_DELETE = 3
@@ -1327,6 +1461,7 @@ class _WinApi:
         k.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
         k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
         k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k.GetCurrentProcess.restype = wintypes.HANDLE
         k.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
         k.GetDriveTypeW.restype = wintypes.UINT
         self._job: Any = None
@@ -1389,45 +1524,54 @@ class _WinApi:
     def set_execution_state(self, flags: int) -> int:
         return int(self.k32.SetThreadExecutionState(flags))
 
+    def _new_job(self, flags: int, memory: int = 0) -> Any:
+        ctypes, wt = self.ctypes, self.wintypes
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wt.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wt.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", wt.DWORD), ("SchedulingClass", wt.DWORD),
+            ]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+        class EXTENDED(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", BASIC), ("IoInfo", IO),
+                ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        job = self.k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = EXTENDED()
+        info.BasicLimitInformation.LimitFlags = flags
+        info.ProcessMemoryLimit = memory
+        if not self.k32.SetInformationJobObject(
+            job, self.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            self.k32.CloseHandle(job)
+            return None
+        return job
+
     def _kill_job(self) -> Any:
         with self._job_lock:
-            if self._job:
-                return self._job
-            ctypes, wt = self.ctypes, self.wintypes
+            if not self._job:
+                # Never closed: the handle dies with the server, and with it every child in the job
+                self._job = self._new_job(self.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+            return self._job
 
-            class BASIC(ctypes.Structure):
-                _fields_ = [
-                    ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                    ("LimitFlags", wt.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wt.DWORD),
-                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wt.DWORD), ("SchedulingClass", wt.DWORD),
-                ]
-
-            class IO(ctypes.Structure):
-                _fields_ = [(n, ctypes.c_uint64) for n in (
-                    "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
-                    "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
-
-            class EXTENDED(ctypes.Structure):
-                _fields_ = [
-                    ("BasicLimitInformation", BASIC), ("IoInfo", IO),
-                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
-                ]
-
-            job = self.k32.CreateJobObjectW(None, None)
-            if not job:
-                return None
-            info = EXTENDED()
-            info.BasicLimitInformation.LimitFlags = self.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if not self.k32.SetInformationJobObject(
-                job, self.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
-            ):
-                self.k32.CloseHandle(job)
-                return None
-            # Never closed: the handle dies with the server, and with it every child in the job
-            self._job = job
-            return job
+    def limit_memory(self, most: int) -> bool:
+        """This process may take at most `most` bytes. It sets the limit itself: `python.exe` of a virtual environment
+        starts the real interpreter as a child, so the parent does not know the process to limit."""
+        job = self._new_job(self.JOB_OBJECT_LIMIT_PROCESS_MEMORY, most)
+        return bool(job) and bool(self.k32.AssignProcessToJobObject(job, self.k32.GetCurrentProcess()))
 
     def assign_to_kill_job(self, pid: int) -> bool:
         job = self._kill_job()
@@ -1518,6 +1662,60 @@ class _WinApi:
             return int(counters.PrivateUsage)
         finally:
             self.k32.CloseHandle(h)
+
+    # rights
+    def access_list(self, path: str) -> str:
+        """Who may do what with a file or folder, in the text form of Windows (SDDL)."""
+        ctypes, wt, PTR = self.ctypes, self.wintypes, self.ctypes.c_void_p
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+        advapi.GetNamedSecurityInfoW.restype = wt.DWORD
+        advapi.GetNamedSecurityInfoW.argtypes = [wt.LPCWSTR, ctypes.c_int, wt.DWORD] + [ctypes.POINTER(PTR)] * 5
+        to_text = advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW
+        to_text.restype = wt.BOOL
+        to_text.argtypes = [PTR, wt.DWORD, wt.DWORD, ctypes.POINTER(PTR), ctypes.POINTER(wt.DWORD)]
+        free = self.k32.LocalFree
+        free.restype, free.argtypes = PTR, [PTR]
+        file_object, dacl_only, revision = 1, 4, 1
+        dacl, rights, text = PTR(), PTR(), PTR()
+        code = advapi.GetNamedSecurityInfoW(path, file_object, dacl_only, None, None, ctypes.byref(dacl), None, ctypes.byref(rights))
+        if code:
+            raise OSError(f"GetNamedSecurityInfo: {code}")
+        try:
+            if not to_text(rights, revision, dacl_only, ctypes.byref(text), None):
+                raise OSError("ConvertSecurityDescriptorToStringSecurityDescriptor failed")
+            return ctypes.wstring_at(text.value)
+        finally:
+            free(text)
+            free(rights)
+
+    # a new version of a file
+    def replace_file(self, path: str, new: str) -> int:
+        """0, or the error code."""
+        call, wt = self.k32.ReplaceFileW, self.wintypes
+        call.restype = wt.BOOL
+        call.argtypes = [wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, wt.LPVOID, wt.LPVOID]
+        ignore_acl_errors = 0x4  # everything else that cannot be taken over is an error
+        return 0 if call(path, new, None, ignore_acl_errors, None, None) else self.ctypes.get_last_error() or 1
+
+    def has_streams(self, path: str) -> bool:
+        """Is there more in the file than its content? What Windows does not say counts as yes."""
+        ctypes, wt = self.ctypes, self.wintypes
+
+        class Found(ctypes.Structure):
+            _fields_ = [("StreamSize", ctypes.c_int64), ("cStreamName", wt.WCHAR * 296)]
+
+        first, following = self.k32.FindFirstStreamW, self.k32.FindNextStreamW
+        first.restype, first.argtypes = wt.HANDLE, [wt.LPCWSTR, ctypes.c_int, ctypes.c_void_p, wt.DWORD]
+        following.restype, following.argtypes = wt.BOOL, [wt.HANDLE, ctypes.c_void_p]
+        self.k32.FindClose.argtypes = [wt.HANDLE]
+        found = Found()
+        handle = first(path, 0, ctypes.byref(found), 0)
+        if handle in (None, ctypes.c_void_p(-1).value):
+            return ctypes.get_last_error() not in (38, 87)  # no stream at all, a drive without streams
+        try:
+            return bool(following(handle, ctypes.byref(found)))  # the first one is the content
+        finally:
+            self.k32.FindClose(handle)
 
     # trash
     def drive_type(self, path: str) -> int:
@@ -1623,14 +1821,14 @@ __all__ = [
     "OS", "IS_MACOS", "IS_LINUX", "IS_WINDOWS", "os_name", "simulate_os", "apple_silicon", "mlx_supported", "small_model_runtime", "exe",
     "LEGACY_HOME", "default_home",
     "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "no_window_kwargs", "popen_group_kwargs", "PipeReader", "pid_alive",
-    "process_identity", "same_process", "terminate_tree", "terminate_tree_async", "kill_group", "has_console", "kill_with_parent",
+    "process_identity", "process_is_own_account", "same_process", "terminate_tree", "terminate_tree_async", "kill_group", "has_console", "kill_with_parent",
     "AwakeHandle", "keep_awake_method", "keep_awake_for_pid", "keep_awake_hold",
     "read_power", "read_memory", "disk_free", "mount_point", "unmounted", "external_drives", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
     "windows_memory",
-    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES",
+    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "replace_text",
     "AlreadyRunning", "lock_instance", "configure_listen_socket",
     "SHUTDOWN_TOKEN_ENV", "take_shutdown_token", "set_shutdown_handler", "request_shutdown", "ensure_utf8_stdio",
-    "process_private_bytes",
+    "process_private_bytes", "limit_self", "only_online",
 ]
 
 
@@ -1656,6 +1854,38 @@ def encrypted_image(home):
     return any(image.get("image-encrypted") is True and image.get("owner-uid") == os.getuid()
                and any(item.get("mount-point") == str(home.resolve()) for item in image["system-entities"])
                for image in plistlib.loads(data)["images"])
+
+
+# Groups with every account of a computer: Everyone, Authenticated Users, Users, Interactive
+_ALL_ACCOUNTS = {"WD", "AU", "BU", "IU", "S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-4"}
+
+
+def _all_may_read(access_list: str) -> bool:
+    for entry in access_list.split("(")[1:]:
+        kind, _, rights, _, _, who, *_ = [*entry.partition(")")[0].split(";"), *[""] * 6]
+        if kind != "A" or who not in _ALL_ACCOUNTS:
+            continue
+        if rights.startswith("0x"):
+            if int(rights, 16) & 0x90000001:  # read data, generic read, generic all
+                return True
+        elif {rights[i:i + 2] for i in range(0, len(rights), 2)} & {"FA", "FR", "GA", "GR", "CC"}:
+            return True
+    return "NO_ACCESS_CONTROL" in access_list  # a drive without rights, such as exFAT
+
+
+def open_to_all_accounts(folder: Path) -> bool | None:
+    """Windows: does the access list let every account of this computer read the folder? None: not known, or no Windows.
+
+    A folder in the user profile names only the person, the system and the administrators. A new folder on another drive
+    takes over from the root of the drive that all users may read it.
+    """
+    if not IS_WINDOWS:
+        return None
+    try:
+        return _all_may_read(_winapi().access_list(str(folder)))
+    except Exception:  # noqa: BLE001
+        log.info("The access list of the data folder is not readable", exc_info=True)
+        return None
 
 
 def shared_folder(home):

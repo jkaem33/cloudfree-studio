@@ -59,6 +59,51 @@ describe('a page that runs with its scripts', () => {
     expect([window.rows, window.done, window.t.rows.length]).toEqual([2, 1, 3])
     expect(window.document.body.innerHTML).toMatch(/<\/table><i onclick="done = 1">x<\/i>1 &lt; 2 <b>c<\/b> guys<p>last<\/p>$/)
   })
+  it('checks the loops in handlers and in "javascript:" too, in every way to write them', async () => {
+    const guarded = (html: string) => own(runDocument(html).page)
+    expect(guarded('<body onload="while(1);">')).toBe('<body onload="while(__loop()&amp;&amp;(1));">')
+    expect(guarded("<a class=b ONCLICK='for(;;) go(\"x\")' id=c>")).toBe('<a class=b ONCLICK="for(;__loop();) go(&quot;x&quot;)" id=c>')
+    expect(guarded('<img src=x onerror=while(1);>')).toBe('<img src=x onerror="while(__loop()&amp;&amp;(1));">')
+    expect(guarded('<i onclick="for(var i=0;i&lt;3&amp;&amp;i&#60;9;i++)go()">')).toBe('<i onclick="for(var i=0;__loop()&amp;&amp;(i&lt;3&amp;&amp;i&lt;9);i++)go()">')
+    expect(guarded('<i onclick="&#119;hile(1);">')).toContain('__loop')
+    expect(guarded('<a href="javascript:while(1);">')).toContain('__loop')
+    for (const same of ['<i onclick="go(\'while (1)\')" title="while (1) {}">', '<i onclick="while (a&nosuch;b) c()">', '<p>while (1) onclick="while(1)"</p>',
+      '<!-- <body onload="while(1)"> --><p>', '<textarea><body onload="while(1)"></textarea>']) expect(guarded(same)).toBe(same)
+    // the still preview runs nothing and stays as written
+    const still = '<body onload="while(1);"><script>while(1);</script>'
+    expect(runDocument(still, [], false).page).toBe(still)
+    // and it does the same as before
+    const { window } = new JSDOM(runDocument(`<i id="i" onclick="for (var n = 0; n &lt; 3 &amp;&amp; this.id === 'i'; n++) this.title += &quot;x&quot;">`).page, { runScripts: 'dangerously' })
+    window.document.getElementById('i').click()
+    expect(window.document.getElementById('i').title).toBe('xxx')
+  })
+  it('keeps no rules for loading pages ahead', async () => {
+    const rules = '{"prefetch":[{"urls":["https://a.example/?q=secret"]}]}'
+    for (const type of ['speculationrules', ' SpeculationRules ', 'speculation&#114;ules'])
+      expect(own(runDocument(`<p>a</p><script type="${type}">${rules}</script><b>c</b>`).page)).toBe('<p>a</p><b>c</b>')
+    // what a script makes later: the element goes, and the text never reaches it where the browser asks the policy first
+    let asked: { createScript: (code: string, type: string, sink: string) => string } | undefined
+    const { window } = new JSDOM(runDocument(`<body><script>var s = document.createElement('script'); s.type = 'speculation' + 'rules'; s.text = '${rules}'; document.body.append(s)</script>`).page,
+      { runScripts: 'dangerously', beforeParse: (w: Record<string, unknown>) => { w.trustedTypes = { createPolicy: (_: string, policy: typeof asked) => { asked = policy } } } })
+    await new Promise(done => setTimeout(done, 20))
+    expect(window.document.querySelectorAll('script[type]')).toHaveLength(0)
+    expect(asked!.createScript(` ${rules}`, 'TrustedScript', 'HTMLScriptElement text')).toBe('')
+    for (const other of ['{"a":1}', '{ prefetch() }', 'go()']) expect(asked!.createScript(other, 'TrustedScript', 'HTMLScriptElement text')).toBe(other)
+  })
+  it('is worked out in one pass, also for a text that is made to take long', () => {
+    const size = 300_000, fill = (part: string) => part.repeat(size / part.length)
+    const from = performance.now()
+    for (const part of ['<script>', '<script ', '<style>', '<style ', '<link ', '<link rel="', '<img ', "<img alt='", '<!--', '<!--<script>', '</p ', '<p a=b ', '<a:', '<x onclick="&#1;"', '<script></script ', '<script type="'])
+      for (const running of [true, false]) runDocument(fill(part), [], running)
+    let n = 0
+    const many = runDocument(fill('<img src=12345>').replace(/12345/g, () => String(n++))).missing
+    expect(many).toHaveLength(20_000)
+    // one file, named thousands of times
+    const { page, missing } = runDocument(fill('<img src=a.svg>') + fill('<script src=a.js></script>'), [{ name: 'a.svg', text: ' '.repeat(size) }, { name: 'a.js', text: 'while(1);'.repeat(30_000) }])
+    expect(page.length).toBeLessThan(30_000_000)
+    expect(missing).toEqual(['a.svg', 'a.js'])
+    expect(performance.now() - from).toBeLessThan(8000)
+  }, 60_000)
   it('puts in the other open files', () => {
     const others = [{ name: 'style.css', text: 'p { color: red }' }, { name: 'app.js', text: 'console.log("</script>")' }, { name: 'late.js', text: 'late()' },
       { name: 'logo.svg', text: '<svg a="1"/>' }]
@@ -75,7 +120,7 @@ describe('a page that runs with its scripts', () => {
   it('only believes messages of its own form', () => {
     expect(readMessage({ preview: 'error', text: 'x'.repeat(900) })!.text).toHaveLength(500)
     for (const data of [null, 'ready', { preview: 'token' }, { type: 'ready' }, 3]) expect(readMessage(data)).toBeNull()
-    expect(readMessage({ preview: 'ready', text: { a: 1 } })).toEqual({ preview: 'ready', text: '' })
+    expect(readMessage({ preview: 'ready', text: { a: 1 } })).toEqual({ preview: 'ready', text: '', from: '' })
   })
 })
 
@@ -87,7 +132,11 @@ describe('loops', () => {
     ['for (;;) x()', 'for (;__loop();) x()'],
     ['for (let i = 0; i < 3; i++) x()', 'for (let i = 0;__loop()&&( i < 3); i++) x()'],
     ['for (const a of b) { c() }', 'for (const a of b) {__loop(); c() }'],
-    ['for (const a of b) c()', 'for (const a of b) c()'],
+    ['for (const a of b) c()', 'for (const a of b) if(!__loop());else  c()'],
+    ['for (x of y()); for (;;);', 'for (x of y()) if(!__loop());else ; for (;__loop(););'],
+    ['if (a) /"/.test(b); while (1);', 'if (a) /"/.test(b); while (__loop()&&(1));'],
+    ['x = f(a) / 2 + "/"; while (1);', 'x = f(a) / 2 + "/"; while (__loop()&&(1));'],
+    ['while (a<!b) c()', 'while (__loop()&&(a<!b)) c()'],
     ['for (let i = f(function(){ for(;;){} }); i; ) {}', 'for (let i = f(function(){ for(;__loop();){} });__loop()&&( i); ) {}'],
     ['x = "while (1) {}"; // for (;;)\n/* while (1) */', 'x = "while (1) {}"; // for (;;)\n/* while (1) */'],
     ['x = `a ${ (() => { while (1) {} })() } while (2)`', 'x = `a ${ (() => { while (__loop()&&(1)) {} })() } while (2)`'],
@@ -100,14 +149,23 @@ describe('loops', () => {
   ]
   for (const [code, guarded] of cases) it(code.slice(0, 50), () => expect(guardLoops(code)).toBe(guarded))
 
+  it('takes a script with thousands of loops in each other in one pass', () => {
+    const deep = 'while('.repeat(42_000) + '1' + ')'.repeat(42_000) + ';'
+    const from = performance.now()
+    expect(guardLoops(deep).match(/__loop/g)).toHaveLength(42_000)
+    expect(performance.now() - from).toBeLessThan(5000)
+  })
   it('still do the same', () => {
     const code = `let s = '', n = 0
       for (let i = 0, j = 9; i < j; i++, j--) { if (i % 2) continue; s += i + ':' + j + ' ' }
       do n++; while (n < 5)
       outer: while (n-- > 0) { for (const c of 'ab') { if (n === 2) break outer; s += c } }
+      if (n) for (const c of 'xy') if (c === 'x') s += c; else s += '!'
+      else s += 'no'
+      next: for (const a of 'pq') for (const b of 'rs') { if (b === 's') continue next; s += a + b }
       return s + n`
     const run = (text: string) => new Function('__loop', text)(() => true)
     expect(run(guardLoops(code))).toBe(run(code))
-    expect(guardLoops(code).match(/__loop\(\)/g)).toHaveLength(4)
+    expect(guardLoops(code).match(/__loop\(\)/g)).toHaveLength(7)
   })
 })

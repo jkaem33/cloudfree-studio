@@ -58,7 +58,7 @@ import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { plainChoices } from '../lib/choice'
 import { approx, decimal, loadingText } from '../lib/format'
-import { chatModelName } from '../lib/models'
+import { loadedModelName } from '../lib/models'
 import { askedFormat } from '../lib/madeFormat'
 import { ChatSettings, profileLabel, type SettingsTab } from './ChatSettings'
 import { ChipMenu, NOTHING, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
@@ -156,7 +156,7 @@ const MESSAGE_MAX = 100_000
 
 export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onImageMode, onNewChat, composerFocus, incoming }: Props) {
   const { connection, runPromptHelper, helper, chatHelper, status } = useStudio()
-  const modelName = chatModelName(status)
+  const modelName = loadedModelName(status)
   const toast = useToast()
   const t = useT()
   const named = useNameWithKeys()
@@ -182,7 +182,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   // a new one per chat, and after each move: what started before it follows the message, what starts later does not
   const [moves, moved] = useState(0)
   const late = useMemo(() => ({ ...draftWriter(here), moves }), [here, moves])
-  const redacted = useMemo(() => status?.protection?.mode === 'enterprise' ? redactDraft(text) : text, [text, status?.protection?.mode])
+  // a longer text cannot be sent anyway
+  const redacted = useMemo(() => status?.protection?.mode === 'enterprise' && text.length <= MESSAGE_MAX ? redactDraft(text) : text, [text, status?.protection?.mode])
   const [errors, setErrors] = useState<Record<string, string | null>>({})
   const [notes, setNotes] = useState<Record<string, string | null>>({})
   const sendError = errors[here]
@@ -450,7 +451,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const lastUser = [...messages].reverse().find((m) => m.role === 'user')
     const answer = messages[messages.length - 1]
     if (!el || !lastUser || !answer || answer.role !== 'assistant') return
-    const userEl = el.querySelector<HTMLElement>(`[data-turn="${lastUser.key}"]`)
+    const userEl = el.querySelector<HTMLElement>(`[data-turn="${CSS.escape(lastUser.key)}"]`)
     if (!userEl) return
     pinNext.current = false
     // attached images, documents and knowledge sources sit above the bubble in the same turn
@@ -1824,7 +1825,7 @@ function HelperCard({ onUse }: { onUse: (prompt: string) => void }) {
     ? helper.phase === 'writing'
       ? null
       : helper.phase === 'loading'
-        ? loadingText(Math.max(0, Math.round((now - (helper.loadingAt ?? now)) / 1000)), { name: chatModelName(studio) })
+        ? loadingText(Math.max(0, Math.round((now - (helper.loadingAt ?? now)) / 1000)), { name: loadedModelName(studio) })
         : helper.note || t('chat.helper.preparing')
     : null
   const result = helper.result ?? ''
@@ -2142,6 +2143,7 @@ function AssistantMessage({
         {m.content && (
           <ChoiceContext value={choice}>
           <Markdown
+            answer
             text={m.content}
             onUsePrompt={onUsePrompt}
             streaming={!!m.pending}

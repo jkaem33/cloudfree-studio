@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import os
 import re
+import shutil
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,12 +44,84 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+MAX_DEPTH = 100  # deeper content can be read, but a copy or an answer of it ends in a RecursionError
+_HALF_CHARACTER = re.compile(rb"\\u[dD][89a-fA-F]")
+
+
+def _finite(text: str) -> float | None:
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+_DECODER = json.JSONDecoder(parse_float=_finite, parse_constant=lambda _: None,
+                            parse_int=lambda text: int(text) if len(text) <= 20 else None)
+
+
+def parse_json(raw: bytes) -> Any:
+    """Content of a data file, which may come from somebody else's backup. ValueError: it is damaged.
+
+    What Python reads but no answer can send and no file can hold again does not stay: half a character becomes
+    "\ufffd", a number without end becomes null.
+    """
+    try:
+        data = _DECODER.decode(raw.decode("utf-8"))
+    except RecursionError:
+        raise ValueError("Nested too deep") from None
+    level = [[data]]
+    for _ in range(MAX_DEPTH):
+        level = [value for item in level for value in (item.values() if type(item) is dict else item) if type(value) in (dict, list)]
+        if not level:
+            break
+    else:
+        raise ValueError("Nested too deep")
+    if _HALF_CHARACTER.search(raw):  # also in front of every whole one that is written this way
+        text = json.dumps(data, ensure_ascii=False)
+        data = json.loads(text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace"))
+    return data
+
+
 def read_json(path: Path, default: Any = None) -> Any:
     try:
-        with path.open("r", encoding="utf-8") as f:
-            return json.load(f)
-    except (ValueError, RecursionError, OSError):  # not UTF-8, no JSON, nested without end, not there
+        return parse_json(path.read_bytes())
+    except (ValueError, OSError):  # damaged, or not there
         return default
+
+
+def fitting(value: Any, shape: Any) -> Any:
+    """`value` without the parts that are of another kind than `shape` says; None if it is itself.
+
+    A shape is a type (or several), `{name: shape}` for an object, where unknown names stay as they are, or `[shape]`
+    for a list, where entries of another kind are left out. One wrong field then costs that field and nothing else.
+    """
+    if isinstance(shape, dict):
+        if not isinstance(value, dict):
+            return None
+        kept = {}
+        for key, item in value.items():
+            if key in shape and item is not None and (item := fitting(item, shape[key])) is None:
+                continue
+            kept[key] = item
+        return kept
+    if isinstance(shape, list):
+        return [item for item in (fitting(item, shape[0]) for item in value) if item is not None] if isinstance(value, list) else None
+    if isinstance(value, bool) and shape is not bool:
+        return None  # for Python it is a number
+    return value if isinstance(value, shape) else None
+
+
+def filled(data: dict[str, Any], needed: dict[str, Any]) -> dict[str, Any]:
+    """`data` with what every reader relies on, where it is missing or null."""
+    return {**needed, **{key: value for key, value in data.items() if value is not None or key not in needed}}
+
+
+_named: set[Path] = set()
+
+
+def name_damaged(log: logging.Logger, path: Path) -> None:
+    """A file that is left out stands in the log once and not with every list."""
+    if path not in _named:
+        _named.add(path)
+        log.warning("%s is damaged and left out", path.name)
 
 
 def write_json(path: Path, data: Any, mode: int | None = None) -> None:
@@ -101,15 +176,26 @@ def load_or_set_aside(path: Path, valid: Callable[[Any], bool], broken_dir: Path
     except FileNotFoundError:
         return None, None
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+        data = parse_json(raw)
+    except ValueError:
         data = None
     if valid(data):
         return data, None
-    broken_dir.mkdir(parents=True, exist_ok=True)
-    aside = unique_target(broken_dir, f"{path.stem}.{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
+    aside = _aside_name(path, broken_dir)
     replace(path, aside)
     return None, aside
+
+
+def _aside_name(path: Path, broken_dir: Path) -> Path:
+    broken_dir.mkdir(parents=True, exist_ok=True)
+    return unique_target(broken_dir, f"{path.stem}.{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
+
+
+def keep_copy(path: Path, broken_dir: Path) -> Path:
+    """A copy next to the files `load_or_set_aside` moves away: the file stays in use, but not all of its content."""
+    aside = _aside_name(path, broken_dir)
+    shutil.copy(path, aside)
+    return aside
 
 
 SET_ASIDE_DAYS = 14

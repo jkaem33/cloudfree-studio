@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { countDiff, diffLines, type Row } from './diff'
+import { countDiff, diffLines, sameLineEnds, type Row } from './diff'
 
 const left = (rows: Row[]) => rows.flatMap(r => r.kind === 'added' ? [] : [r.kind === 'changed' ? r.before.map(p => p.text).join('') : r.text]).join('\n')
 const right = (rows: Row[]) => rows.flatMap(r => r.kind === 'removed' ? [] : [r.kind === 'changed' ? r.after.map(p => p.text).join('') : r.text]).join('\n')
@@ -43,10 +43,37 @@ it('finds the shortest way: one inserted line in a long text is one difference',
   expect(countDiff(diffLines(a.join('\n'), b.join('\n')))).toEqual({ added: 1, removed: 0, changed: 0 })
 })
 
+it('compares words only as long as that is quick, then whole lines', () => {
+  // as many differences in each line as the comparison takes, and just enough in common
+  const line = (own: string) => ('.'.repeat(5) + own.repeat(7)).repeat(208)
+  const a = Array.from({ length: 780 }, (_, i) => i + line('!')), b = Array.from({ length: 780 }, (_, i) => i + line('?'))
+  const start = performance.now()
+  const rows = diffLines(a.join('\n'), b.join('\n'))
+  expect(performance.now() - start).toBeLessThan(5000)
+  expect(left(rows)).toBe(a.join('\n'))
+  expect(right(rows)).toBe(b.join('\n'))
+  const count = countDiff(rows)
+  expect(count.changed).toBeGreaterThan(0)
+  expect(count.changed + count.removed).toBe(780)
+  expect(count.removed).toBeGreaterThan(500)
+  // a long document with a few words changed in each line still shows the words
+  const lines = (word: string) => Array.from({ length: 5000 }, (_, i) => `Clause ${i}: the ${word} pays within ${i % 30} days after the letter of the ${word} came.`).join('\n')
+  expect(countDiff(diffLines(lines('buyer'), lines('seller')))).toEqual({ added: 0, removed: 0, changed: 5000 })
+})
+
 it('stays quick with two large texts that share nothing', () => {
   const big = (word: string) => Array.from({ length: 20000 }, (_, i) => word + i).join('\n')
   const start = performance.now()
   const count = countDiff(diffLines(big('a'), big('b')))
   expect(count.removed + count.changed).toBe(20000)
   expect(performance.now() - start).toBeLessThan(5000)
+})
+
+it('keeps an emoji of several signs together', () => {
+  const rows = diffLines('Hello 👨‍👩‍👧 ❤️ 1️⃣ all', 'Hello 👨‍👩‍👦 ❤️ 1️⃣ all')
+  expect(rows).toMatchObject([{ kind: 'changed', after: [{ text: 'Hello ' }, { text: '👨‍👩‍👦', changed: true }, { text: ' ❤️ 1️⃣ all' }] }])
+})
+
+it('compares files with the line ends of an old Mac line by line when nothing has to be stored', () => {
+  expect(countDiff(diffLines(sameLineEnds('a\rb\rc'), sameLineEnds('a\r\nB\r\nc')))).toMatchObject({ added: 1, removed: 1 })
 })

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import socket
 
@@ -29,12 +30,30 @@ def enforce_offline_env() -> None:
 enforce_offline_env()
 
 
+# This computer has no IPv6 or no ::1. EPERM: a lock around Studio forbids it (the windows of the modes open 127.0.0.1).
+# Another account can cause none of these.
+NO_IPV6 = {errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, errno.EADDRNOTAVAIL, errno.EPERM}
+
+
 def loopback_sockets(host: str, port: int) -> list[socket.socket]:
     """Listening sockets on loopback only.
 
-    `127.0.0.1` (or `localhost`): IPv4 and, if possible, also `::1`, so that
-    http://localhost answers over IPv6 too. `::1`: IPv6 only.
+    `127.0.0.1` (or `localhost`): IPv4 and also `::1`, so that http://localhost answers over IPv6 too. `::1`: IPv6 only.
+    Only a computer without IPv6 goes without `::1`. If somebody else holds it, this raises (`filename` is the
+    address): browsers try it first for http://localhost, so another account could answer there in Studio's name.
     """
+    tries = 20
+    while True:
+        tries -= 1
+        try:
+            return _listen(host, port)
+        except OSError as exc:
+            # 0 asks for any free port, and one that is free at 127.0.0.1 may be taken at ::1
+            if port or not tries or exc.errno != errno.EADDRINUSE:
+                raise
+
+
+def _listen(host: str, port: int) -> list[socket.socket]:
     targets: list[tuple[int, str]] = []
     if host in ("127.0.0.1", "localhost"):
         targets.append((socket.AF_INET, "127.0.0.1"))
@@ -43,13 +62,9 @@ def loopback_sockets(host: str, port: int) -> list[socket.socket]:
         targets.append((socket.AF_INET6, "::1"))
     sockets: list[socket.socket] = []
     for i, (family, addr) in enumerate(targets):
+        s = None
         try:
             s = socket.socket(family, socket.SOCK_STREAM)
-        except OSError:
-            if i == 0:
-                raise
-            continue  # a kernel without IPv6 does not even give a socket
-        try:
             # POSIX: SO_REUSEADDR; Windows: SO_EXCLUSIVEADDRUSE (no second server on the same port)
             platform_support.configure_listen_socket(s)
             if family == socket.AF_INET6:
@@ -57,11 +72,15 @@ def loopback_sockets(host: str, port: int) -> list[socket.socket]:
             s.bind((addr, port))
             s.listen(2048)
             s.setblocking(False)
-        except OSError:
-            s.close()
-            if i == 0:
-                raise
-            continue  # ::1 is a bonus (e.g. IPv6 off)
+        except OSError as exc:
+            if s is not None:
+                s.close()
+            if i and exc.errno in NO_IPV6:
+                continue
+            for other in sockets:
+                other.close()
+            exc.filename = addr
+            raise
         sockets.append(s)
         if port == 0:
             port = s.getsockname()[1]
@@ -261,7 +280,7 @@ def main() -> None:
         raise SystemExit(1) from None
     import uvicorn
 
-    from . import backup
+    from . import backup, peer
     from .app import create_app
     from .config import ConfigError, load_settings, remember_models_drive
     from .preferences import read_language
@@ -308,7 +327,7 @@ def main() -> None:
     try:
         sockets = loopback_sockets(host, port)
     except OSError as exc:
-        print(msg("startup.port_busy", port=port, host=host, reason=exc.strerror), file=sys.stderr)
+        print(msg("startup.port_busy", port=port, host=exc.filename or host, reason=exc.strerror), file=sys.stderr)
         raise SystemExit(1) from None
     if port == 0:  # tests: the port actually assigned also applies to the host check
         import dataclasses
@@ -363,6 +382,10 @@ def main() -> None:
         port=port,
         log_level="warning",
         access_log=False,
+        # Asks once for each connection whose program it is. An open page asks for news every few seconds and should do
+        # that on the same connections (uvicorn closes them after 5 seconds). They do not delay the end.
+        http=peer.protocol(),
+        timeout_keep_alive=75,
         timeout_graceful_shutdown=3,
         # No reverse proxy in front: never trust X-Forwarded-*.
         proxy_headers=False,

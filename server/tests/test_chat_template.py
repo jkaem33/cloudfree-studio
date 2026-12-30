@@ -29,7 +29,12 @@ def render(messages, thinking, tools):
         pass
     print("noise of a library")
     return f"{text}|{thinking}|{tools}"
-chat_template.renderer = lambda folder, mode: render
+def encode(prompt, add_special_tokens):
+    while "slow expression" in prompt:
+        pass
+    if "panic" in prompt:
+        raise BaseException
+chat_template.renderer = lambda folder, mode: (render, encode)
 chat_template.main("folder", "text")
 """
 
@@ -55,7 +60,7 @@ def test_the_process_stays_for_the_next_message(process):
 
 
 @helper_pipes
-@pytest.mark.parametrize("text", ["bad", "long"])
+@pytest.mark.parametrize("text", ["bad", "long", "fine panic"])
 def test_a_broken_template_is_reported_and_the_next_message_works(process, text):
     with pytest.raises(RuntimeError, match="Chat-Vorlage"):
         process.render(ask(text), False)
@@ -74,13 +79,14 @@ def test_a_template_without_end_meets_the_deadline(process, monkeypatch):
 
 
 @helper_pipes
-def test_stop_ends_a_template_without_end(process):
+@pytest.mark.parametrize("text", ["loop", "fine slow expression"])
+def test_stop_ends_a_template_and_a_tokenizer_without_end(process, text):
     process.render(ask("Reply OK"), False)
     stop = threading.Event()
     threading.Timer(.3, stop.set).start()
     began = time.monotonic()
     with pytest.raises(Stopped):
-        process.render(ask("loop"), False, stop=stop)
+        process.render(ask(text), False, stop=stop)
     assert time.monotonic() - began < 2 and process.proc is None
 
 

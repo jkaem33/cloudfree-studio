@@ -24,6 +24,7 @@ export const creative: Shape<typeof en> = {
     count: 'Ein Projekt kann bis zu {count} Ebenen haben.',
     total: 'Alle Ebenen zusammen können bis zu {limit} Megapixel haben. Lösch eine Ebene oder nimm ein kleineres Bild.',
     reduced: '„{name}“ wurde von {from} auf {to} Pixel verkleinert. Eine Ebene kann bis zu {limit} Megapixel haben.',
+    tooLarge: '„{name}“ hat zu viele Pixel. Du kannst Bilder mit bis zu {limit} Megapixeln hinzufügen.',
     failed: 'Das hat nicht geklappt. Versuch es mit einem kleineren Bild.',
     project: 'Diese Datei ist kein Ebenenprojekt aus Studio oder sie ist beschädigt.',
     restart: 'Neu mit dem Original beginnen',

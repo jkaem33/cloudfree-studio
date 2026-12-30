@@ -32,8 +32,11 @@ func process(_ data: Data) throws -> Data {
         }
         return Data(pages.joined(separator: "\n\n").utf8)
     }
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw InputError.unreadable }
+    let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    let pixels = (facts?[kCGImagePropertyPixelWidth] as? Double ?? 0) * (facts?[kCGImagePropertyPixelHeight] as? Double ?? 0)
+    guard pixels <= 250_000_000 else { throw InputError.tooLarge }  // the largest camera of a phone has 200 million
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
               kCGImageSourceCreateThumbnailFromImageAlways: true,
               kCGImageSourceCreateThumbnailWithTransform: true,
               kCGImageSourceThumbnailMaxPixelSize: 4096

@@ -42,6 +42,7 @@ RESULT_LIMIT = 50
 HITS_PER_CHAT = 3
 SNIPPET_CHARS = 150
 SNIPPET_BEFORE = 48
+PIECE_CHARS = 4096
 TERMS_MAX = 8
 
 
@@ -121,7 +122,8 @@ def snippet(text: str, found: list[tuple[int, int]], size: int = SNIPPET_CHARS) 
         # start at the beginning of a word
         space = text.rfind(" ", max(0, start - 16), first_s)
         start = space + 1 if space >= 0 else start
-    end = min(len(text), max(start + size, first_e))
+    # the first hit as a whole; hits that touch are one, and that one can be as long as the text
+    end = min(len(text), max(start + size, min(first_e, start + 2 * size)))
     if end < len(text):
         space = text.find(" ", end, min(len(text), end + 16))
         end = space if space >= 0 else end
@@ -146,7 +148,9 @@ def snippet(text: str, found: list[tuple[int, int]], size: int = SNIPPET_CHARS) 
     body = "".join(out).rstrip()
     marks: list[list[int]] = []
     for s, e in found:
-        if e <= start or s >= end:
+        if s >= end:
+            break
+        if e <= start:
             continue
         s2 = pos_map.get(max(s, start), 0) + len(lead)
         e2 = pos_map.get(min(e, end), len(out)) + len(lead)
@@ -154,6 +158,21 @@ def snippet(text: str, found: list[tuple[int, int]], size: int = SNIPPET_CHARS) 
         if e2 > s2:
             marks.append([s2, e2])
     return lead + body + tail, marks
+
+
+def hit_snippet(text: str, folded: str, terms: list[str]) -> tuple[str, list[list[int]]]:
+    """`snippet` of a text whose folded form is known. Only what stands around the first hit is worked out: a long text
+    can hold millions of hits."""
+    first = min((at for t in terms if (at := folded.find(t)) >= 0), default=-1)
+    if first < 0:
+        return "", []
+    # folding goes character by character: the pieces of the text give the pieces of the folded text
+    at = done = 0
+    while (more := done + len(fold_plain(text[at:at + PIECE_CHARS]))) <= first:
+        at, done = at + PIECE_CHARS, more
+    begin = max(0, at - PIECE_CHARS)
+    near = spans(*fold(text[begin:at + 2 * PIECE_CHARS]), terms)
+    return snippet(text, [(s + begin, e + begin) for s, e in near] or [(at, at)])
 
 
 @dataclass
@@ -439,7 +458,7 @@ class ChatSearch:
     def _result(e: _Entry, matched: list[_Part], terms: list[str]) -> dict[str, Any]:
         hits = []
         for p in matched[:HITS_PER_CHAT]:
-            text, marks = snippet(p.text, spans(*fold(p.text), terms))
+            text, marks = hit_snippet(p.text, p.folded(), terms)
             hit: dict[str, Any] = {"message_id": p.message_id, "role": p.role, "snippet": text, "marks": marks}
             if p.document is not None:
                 hit["document"] = p.document

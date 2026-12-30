@@ -45,9 +45,9 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Collection
 
-from . import i18n, platform_support
+from . import i18n, memory_usage, platform_support
 from .i18n import msg
-from .office_text import fits_in_page
+from .office_text import MAX_CHARS, fits_in_page
 from .storage import now_iso, write_json
 
 log = logging.getLogger("studio.documents")
@@ -182,7 +182,7 @@ ORPHAN_AGE = 3600.0
 ORIGINAL = ".original"
 # extraction may take at most this long (broken or malicious PDFs)
 EXTRACT_TIMEOUT = 60.0
-# address space of the reader on Linux; a small file can unpack to many gigabytes of objects
+# memory of the reader; a small file can unpack to many gigabytes of objects
 EXTRACT_MEMORY = 2 * 1024**3
 NAME_MAX = 120
 ID_RE = re.compile(r"^[a-f0-9]{16}$")
@@ -321,7 +321,10 @@ def _pdf_pages(data: bytes) -> tuple[list[str], int]:
                 raise _error(422, "docs.password")
         total = len(reader.pages)
         pages: list[str] = []
+        size = 0
         for i in range(min(total, MAX_PDF_PAGES)):
+            if size > MAX_CHARS:  # as with Office files: nobody takes more of one file
+                break
             try:
                 pages.append(clean_text(reader.pages[i].extract_text() or ""))
             except DocumentError:
@@ -329,6 +332,7 @@ def _pdf_pages(data: bytes) -> tuple[list[str], int]:
             except Exception:  # noqa: BLE001 - one broken page must not cost the whole document
                 log.warning("PDF page %d could not be read", i + 1)
                 pages.append("")
+            size += len(pages[-1])
         return pages, total
     except DocumentError:
         raise
@@ -487,6 +491,36 @@ TIMEOUT_DETAIL = msg("docs.timeout", "de")
 BROKEN_DETAIL = msg("docs.broken_pdf", "de")
 
 
+async def read_apart(module: str, args: list[str], data: bytes, timeout: float) -> tuple[bytes, int | None]:
+    """What `python -m studio_server.<module>` makes of `data`, and its exit code. A process of its own, because a file can
+    be made to compute or to grow without end: it goes after `timeout` and above EXTRACT_MEMORY (see `limit_reader`)."""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-IB", "-X", "utf8", "-m", f"studio_server.{module}", str(int(timeout) + 5), *args,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,  # one line per defect, without an end; can quote the document
+        **platform_support.no_window_kwargs(),
+    )
+    try:
+        async with memory_usage.held(proc, EXTRACT_MEMORY):
+            out, _ = await asyncio.wait_for(proc.communicate(data), timeout)
+    except asyncio.TimeoutError:
+        raise _error(422, "docs.timeout") from None
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+    return out, proc.returncode
+
+
+def limit_reader(argv: list[str]) -> None:
+    """In the process of `read_apart`, before it reads anything. argv: [prog, seconds, …]"""
+    platform_support.limit_self(int(argv[1]), EXTRACT_MEMORY)
+
+
 async def extract_isolated(
     name: str, data: bytes, timeout: float = EXTRACT_TIMEOUT, max_chars: int | None = None
 ) -> dict[str, Any]:
@@ -508,38 +542,13 @@ async def extract_isolated(
             return await asyncio.wait_for(asyncio.to_thread(extract, name, data, max_chars), timeout)
         except asyncio.TimeoutError:
             raise _error(422, "docs.timeout") from None
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-IB",
-        "-X",
-        "utf8",
-        "-m",
-        "studio_server.documents",
-        str(int(timeout) + 5),
-        str(int(max_chars if max_chars is not None else MAX_DOC_CHARS)),
-        i18n.current_lang(),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,  # one line per defect, without an end; can quote the document
-        **platform_support.no_window_kwargs(),
-    )
-    try:
-        header = json.dumps({"name": name}).encode("utf-8") + b"\n"
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(header + data), timeout)
-        except asyncio.TimeoutError:
-            raise _error(422, "docs.timeout") from None
-    finally:
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
+    header = json.dumps({"name": name}).encode("utf-8") + b"\n"
+    limit = str(int(max_chars if max_chars is not None else MAX_DOC_CHARS))
+    out, code = await read_apart("documents", [limit, i18n.current_lang()], header + data, timeout)
     try:
         result = json.loads(out.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        log.warning("Document reader ended without a result (code %s)", proc.returncode)
+        log.warning("Document reader ended without a result (code %s)", code)
         raise _error(422, _broken_key(kind)) from None
     if isinstance(result, dict) and isinstance(result.get("error"), dict):
         e = result["error"]
@@ -560,22 +569,14 @@ def _child_main(argv: list[str]) -> int:
 
     argv: [prog, cpu_limit, max_chars, lang]. Messages use `lang` (the caller's language).
     """
-    try:
-        import resource
-
-        limit = int(argv[1]) if len(argv) > 1 else int(EXTRACT_TIMEOUT) + 5
-        resource.setrlimit(resource.RLIMIT_CPU, (limit, limit + 5))
-        if platform_support.IS_LINUX:  # macOS does not keep to this limit
-            resource.setrlimit(resource.RLIMIT_AS, (EXTRACT_MEMORY, EXTRACT_MEMORY))
-    except (ImportError, ValueError, OSError):
-        pass
+    limit_reader(argv)
     raw = sys.stdin.buffer.read()
     head, _, data = raw.partition(b"\n")
     name = ""
-    with i18n.use_lang(argv[3] if len(argv) > 3 else None):
+    with i18n.use_lang(argv[3]):
         try:
             name = str(json.loads(head.decode("utf-8")).get("name") or "")
-            max_chars = int(argv[2]) if len(argv) > 2 else MAX_DOC_CHARS
+            max_chars = int(argv[2])
             doc = extract(name, data, max(1, max_chars))
             payload: dict[str, Any] = {"doc": doc}
         except DocumentError as exc:

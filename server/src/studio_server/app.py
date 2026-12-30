@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Literal
+from typing import Annotated, Any, Awaitable, Callable, Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -47,7 +47,7 @@ from .dictation import (
     whisper_folder,
 )
 from .chat_context import PROFILES, ChatContext, ContextError
-from .chats import ChatStore, chat_file_ids, last_message_id, shown_files
+from .chats import ChatStore, chat_file_ids, has_foreign_text, has_skill_text, last_message_id, shown_files
 from .chat_search import QUERY_MAX, ChatSearch, asks_back
 from .documents import (
     EXTRACT_TIMEOUT,
@@ -223,6 +223,8 @@ class ChatCreateIn(BaseModel):
     temporary: bool = False
     # Manner of answering (answer_manners.py); omitted = the one from the settings
     manner: str | None = Field(default=None, max_length=40)
+    # Chats the first message quotes: what is foreign text there stays so here
+    quoted_from: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=1000)
 
 
 class SkillIn(BaseModel):
@@ -231,6 +233,8 @@ class SkillIn(BaseModel):
     when: str = Field(default="", max_length=2000)
     text: str = Field(default="", max_length=100_000)
     enabled: bool = True
+    # The text comes from a file. Nobody can take the mark off here
+    imported: Literal[True] | None = None
 
 
 class AnswerIn(BaseModel):
@@ -1328,6 +1332,8 @@ class Studio:
         # vision: can Qwen look at images in the chat; mode: "text" | "vision" (image mode) while loaded
         return {
             "model": self.llm.model_name or MODEL_NAME,
+            # another model that is in the memory for one answer
+            "guest": self.llm.live_name if self.llm.guest_id else None,
             **self.llm.status(),
             "vision": self.llm.vision,
             "mode": self.llm.mode,
@@ -2280,8 +2286,11 @@ def create_app(
     async def create_chat(body: ChatCreateIn | None = None):
         persona = check_persona(body.persona_id if body else None)
         projekt = studio.projekte.check_id(body.projekt_id if body else None)
+        # one that is gone meanwhile may have held anything
+        quoted = [studio.chats.get(i) for i in dict.fromkeys(body.quoted_from)] if body else []
         return chat_view(studio.chats.create(
             body.title if body else None, persona_id=persona, projekt_id=projekt, temporary=bool(body and body.temporary),
+            foreign=any(c is None or has_foreign_text(c) for c in quoted), skilled=any(c is None or has_skill_text(c) for c in quoted),
             manner=answer_manners.for_new_chat(studio, body.manner if body else None)))
 
     @app.get("/api/chats/suche")

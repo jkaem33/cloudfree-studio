@@ -73,7 +73,8 @@ export interface ChatImportJob {
   state: 'reading' | 'ready' | 'importing' | 'done' | 'failed'
   progress: number
   error: string | null
-  result: { imported: number; updated: number; left: number; failed: number; first: string | null } | null
+  /** `replaced`: how many of `updated` have their earlier state in the trash of the chats. */
+  result: { imported: number; updated: number; replaced?: number; left: number; failed: number; first: string | null } | null
   chats?: ImportChat[]
   skipped?: { reason: SkipReason; count: number; titles: string[] }[]
   others?: number

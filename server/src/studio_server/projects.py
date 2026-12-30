@@ -43,7 +43,7 @@ from pydantic import BaseModel, Field
 from . import i18n
 from .i18n import msg
 from .knowledge import ID_RE as FOLDER_RE, MAX_FOLDERS
-from .storage import load_or_set_aside, now_iso, write_json
+from .storage import filled, fitting, load_or_set_aside, now_iso, write_json
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
@@ -165,6 +165,9 @@ def helper_context(projekt: dict[str, Any] | None, lang: str | None = None) -> s
     return "\n".join(lines)
 
 
+_PROJECT = dict.fromkeys(("id", "name", "kontext", "stil", "created_at", "updated_at"), str)
+
+
 class ProjektStore:
     def __init__(self, path: Path, broken_dir: Path) -> None:
         self.path = path
@@ -186,7 +189,7 @@ class ProjektStore:
 
     def _items(self) -> list[dict[str, Any]]:
         """For a change: a file that cannot be read right now is an error, not an empty list to write back."""
-        items = [p for p in self._load(self.path) if isinstance(p, dict) and ID_RE.match(str(p.get("id") or ""))]
+        items = [filled(p, {"name": "?"}) for p in fitting(self._load(self.path), [_PROJECT]) if ID_RE.match(p.get("id") or "")]
         items.sort(key=lambda p: str(p.get("name") or "").casefold())
         return items
 

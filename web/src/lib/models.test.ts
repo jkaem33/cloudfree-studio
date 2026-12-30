@@ -8,6 +8,7 @@ import {
   applyEvent,
   canUseForChat,
   chatModelName,
+  loadedModelName,
   PRESET_NAMES,
   downloadOrder,
   etaText,
@@ -47,6 +48,9 @@ describe('chatModelName', () => {
     // the server reports its default model although none is installed
     expect(chatModelName({ llm, models: models(null) })).toBeNull()
     expect(chatModelName(null)).toBeNull()
+    // another model answers for once: that one is in the memory
+    expect(loadedModelName({ llm: { ...llm, guest: 'Other 4B' }, models: models('gemma') })).toBe('Other 4B')
+    expect(loadedModelName({ llm: { ...llm, guest: null }, models: models('gemma') })).toBe('Gemma 3 12B')
   })
   it('stands in the loading line, else “The chat model”', () => {
     expect(loadingText(5, { name: 'Gemma 3 12B' })).toBe('Gemma 3 12B is loading · 5 s (up to ~1 min the first time)')

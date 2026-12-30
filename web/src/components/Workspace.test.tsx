@@ -781,3 +781,11 @@ it('changes the width of the columns with the handle, also from the keyboard', a
   await area('Audio and music')
   expect(handle()).toBeUndefined()
 })
+
+it('has no second page header: screen readers list one for the whole window', async () => {
+  // a <header> outside of these is a landmark of the page (the image editor is a window of its own)
+  const landmarks = () => all('header').filter(e => !e.closest('article, aside, main, nav, section, .layer-editor'))
+  expect(landmarks()).toEqual([])
+  await tool('compose')
+  expect(landmarks()).toEqual([])
+})

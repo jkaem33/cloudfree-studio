@@ -15,7 +15,7 @@ const FIELDS: { field: SkillField; label: MessageKey; placeholder: MessageKey; m
 ]
 
 /** Name, when it applies, instruction. A text that is too long stays whole and says so: a field with a limit would cut it without a word. */
-export function SkillForm({ draft, setDraft, busy, error, onSave, onCancel, saveLabel }: {
+export function SkillForm({ draft, setDraft, busy, error, onSave, onCancel, saveLabel, noSwitch }: {
   draft: SkillFormDraft
   setDraft: (d: SkillFormDraft) => void
   busy: boolean
@@ -24,6 +24,8 @@ export function SkillForm({ draft, setDraft, busy, error, onSave, onCancel, save
   onCancel: () => void
   /** Default: "Save". */
   saveLabel?: string
+  /** Whether it is switched on is decided outside of the form. */
+  noSwitch?: boolean
 }) {
   const t = useT()
   const id = useId()
@@ -79,10 +81,12 @@ export function SkillForm({ draft, setDraft, busy, error, onSave, onCancel, save
           </div>
         )
       })}
-      <label className="bt-check">
-        <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
-        {t('chatTools.skills.automatic')}
-      </label>
+      {!noSwitch && (
+        <label className="bt-check">
+          <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
+          {t('chatTools.skills.automatic')}
+        </label>
+      )}
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="cs-form__actions">
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{t('common.action.cancel')}</button>

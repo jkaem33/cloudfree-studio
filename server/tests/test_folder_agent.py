@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ def finish(report="Fertig."):
 
 
 class Actor(FakeLLM):
-    """Answers one after the other, and what it was asked."""
+    """Answers one after the other, and what it was asked. An answer can be a function: it is called when its turn comes."""
 
     def __init__(self):
         super().__init__()
@@ -42,6 +43,7 @@ class Actor(FakeLLM):
         if self.gate is not None:
             self.gate.wait(5)
         answer = self.answers.pop(0) if self.answers else finish()
+        answer = answer() if callable(answer) else answer
         self.finish_reason = "stop"
         if isinstance(answer, tuple):  # cut off at the length limit
             answer, self.finish_reason = answer
@@ -142,6 +144,22 @@ def test_plan_then_work_then_check(client, work, fake_llm):
     seen = client.get(f"/api/agent/states/{states[0]['id']}").json()
     back = client.post(f"/api/agent/states/{states[0]['id']}/restore", json={"mark": seen["mark"]}).json()
     assert back["problems"] == {} and (work / "a.txt").read_text() == "eins\nzwei\ndrei\n" and not (work / "sub" / "notiz.txt").exists()
+
+
+def test_a_model_that_starts_before_there_is_a_plan(client, work, fake_llm):
+    """It hears at once that only a plan is possible, and what one looks like: not first that its contents are missing."""
+    early = '{"do":"create","path":"summary.md"}'
+    run = ended(client, start(client, work, fake_llm, [early] * 5 + ['{"do":"plan","tasks":["Zusammenfassen"]}'], plan_first=True))
+    assert run["status"] == "plan" and run["plan"] == "1. Zusammenfassen" and run["changes"] == []
+    said = fake_llm.messages[1][-1]["content"]
+    assert '"create" is not possible now' in said and '{"do":"plan","tasks":' in said and "CONTENT" not in said
+    assert "geht jetzt nicht" in run["steps"][0]["note"]
+
+
+def test_a_model_that_never_plans(client, work, fake_llm):
+    run = ended(client, start(client, work, fake_llm, [create("n.txt", "x")] * 20, plan_first=True))
+    assert run["status"] == "failed" and "keinen Plan" in run["reason"] and len(run["steps"]) == folder_agent.NOT_NOW_MAX
+    assert not (work / "n.txt").exists()
 
 
 def test_goes_on_until_the_goal_is_reached(client, work, fake_llm):
@@ -262,6 +280,41 @@ def test_accept_only_some_places(client, work, fake_llm):
     assert "only some places" in fake_llm.messages[-2][-1]["content"]
 
 
+def test_a_number_is_never_used_again(client, work, fake_llm):
+    """A withdrawn proposal and the next one: a click on the one that is still shown must not accept the other."""
+    run = ended(client, start(client, work, fake_llm, [
+        create("n.txt", "x"), '{"do":"delete","path":"n.txt"}', create("m.txt", "y"), finish(), OK]))
+    assert [(c["id"], c["rev"], c["target"]) for c in run["changes"]] == [(2, 1, "m.txt")] and "last_change" not in run
+    assert client.post(f"{RUNS}/{run['id']}/decide", json={"accept": True, "changes": [{"id": 1, "rev": 1}]}).status_code == 409
+
+
+def test_a_line_end_inside_a_proposed_line(client, work, fake_llm):
+    """The model writes \\r into its JSON: page and server have to count the same lines, or `leave_out` hits another place."""
+    answer = json.dumps({"do": "edit", "path": "a.txt", "edits": [{"old": "eins", "new": "X1\rX2\r\nX3"}, {"old": "drei", "new": "3"}]})
+    run = ended(client, start(client, work, fake_llm, [answer, create("n.txt", "a\rb"), finish(), OK]))
+    assert client.get(f"{RUNS}/{run['id']}/changes/1").json()["after"] == "X1\nX2\nX3\nzwei\n3\n"
+    assert client.get(f"{RUNS}/{run['id']}/changes/2").json()["after"] == "a\nb\n"
+    body = {"accept": True, "changes": [{"id": 1, "rev": 1, "leave_out": [[2, 3, 4, 5]]}]}
+    client.post(f"{RUNS}/{run['id']}/decide", json=body)
+    assert (work / "a.txt").read_text() == "X1\nX2\nX3\nzwei\ndrei\n"
+
+
+@pytest.mark.parametrize("rights", ["ask", "allow"])
+def test_only_the_spelling_of_a_name(client, work, fake_llm, ignores_case, rights):
+    run = ended(client, start(client, work, fake_llm, [
+        '{"do":"rename","path":"a.txt","to":"A.txt"}', '{"do":"list"}', edit("A.txt", "zwei", "2"), finish(), OK], rights=rights))
+    assert [s["ok"] for s in run["steps"]] == [True] * 5
+    assert {(c["kind"], c["source"], c["target"]) for c in run["changes"]} >= {("rename", "a.txt", "A.txt")}
+    if rights == "ask":
+        assert [(c["id"], c["rev"]) for c in run["changes"]] == [(1, 2)] and "A.txt (new, proposed by you)" in run["steps"][1]["result"]
+        client.post(f"{RUNS}/{run['id']}/decide", json={"accept": True, "changes": [{"id": 1, "rev": 2}]})
+    assert [p.name for p in work.iterdir() if p.suffix == ".txt"] == ["A.txt"] and (work / "A.txt").read_text() == "eins\n2\ndrei\n"
+    first = client.get("/api/agent/states").json()["states"][-1]["id"]
+    mark = client.get(f"/api/agent/states/{first}").json()["mark"]
+    assert client.post(f"/api/agent/states/{first}/restore", json={"mark": mark}).json()["problems"] == {}
+    assert [p.name for p in work.iterdir() if p.suffix == ".txt"] == ["a.txt"] and (work / "a.txt").read_text() == "eins\nzwei\ndrei\n"
+
+
 def test_a_file_changed_by_somebody_else_stays(client, work, fake_llm):
     run = ended(client, start(client, work, fake_llm, [edit("a.txt", "zwei", "2"), create("n.txt", "x"), finish(), OK]))
     (work / "a.txt").write_text("meins")
@@ -335,6 +388,23 @@ def test_a_folder_that_is_gone_for_now(client, work, fake_llm):
     assert answer.status_code == 409 and "Work" in answer.json()["detail"]
     work.with_name("Away").rename(work)
     assert client.post(f"{RUNS}/{run_id}/decide", json=body).json()["changes"][0]["state"] == "accepted"
+
+
+def test_a_folder_replaced_by_a_link_while_the_run_rested(client, work, fake_llm, tmp_path):
+    run_id = start(client, work, fake_llm, [finish(), OK])
+    ended(client, run_id)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a.txt").write_text("private")
+    work.rename(work.with_name("Away"))
+    try:
+        work.symlink_to(other, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links on this system")
+    fake_llm.answers = ['{"do":"read","path":"a.txt"}', '{"do":"list"}', '{"do":"search","text":"private"}', finish(), OK]
+    client.post(f"{RUNS}/{run_id}/continue", json={"text": "Lies weiter"})
+    run = ended(client, run_id)
+    assert run["status"] == "failed" and "Work" in run["reason"] and "private" not in json.dumps([run, fake_llm.messages])
 
 
 def test_other_kinds_of_files_can_be_moved(client, work, fake_llm):
@@ -433,6 +503,20 @@ def test_a_wish_while_it_works(client, work, fake_llm):
     run = ended(client, run_id)
     assert run["report"] == "Mit Wunsch" and tools(run) == ["finish", "finish", "check"] and "Auch die Notiz" in run["goal"]
     assert "Auch die Notiz" in fake_llm.messages[-1][1]["content"]
+
+
+@pytest.mark.parametrize("verdict", [OK, '{"reached": false, "reason": "Es fehlt etwas."}'])
+def test_a_wish_during_the_check(client, work, fake_llm, verdict):
+    """The status says "checking" then: the wish must not wait for ever."""
+    def check():
+        run = client.get("/api/agent").json()["runs"][0]
+        assert run["status"] == "checking"
+        assert client.post(f"{RUNS}/{run['id']}/continue", json={"text": "Auch die Notiz"}).status_code == 200
+        return verdict
+
+    run = ended(client, start(client, work, fake_llm, [finish("Ohne Wunsch"), check, finish("Mit Wunsch"), OK], rounds=1))
+    assert run["report"] == "Mit Wunsch" and run["waiting_wishes"] == 0 and run["check"]["reached"] and run["status"] == "done"
+    assert tools(run) == ["finish", "check", "finish", "check"] and "The person says: Auch die Notiz" in fake_llm.messages[2][-1]["content"]
 
 
 def test_no_to_the_plan(client, work, fake_llm):
@@ -551,6 +635,50 @@ def test_stops_as_soon_as_the_answer_is_complete():
     assert read_until(create("a", "x") + "\nNow the next") == create("a", "x")
     assert read_until(edit("a", "x", "y") + "\n\nNow I read:\n{") == edit("a", "x", "y") + "\n\nNow I read:\n"
     assert read_until(edit("a", "x", "y") + "\n" + edit("a", "z", "y").split("\n", 1)[1] + "\n") is None
+
+
+def test_an_answer_full_of_braces_takes_no_time():
+    """`feed` runs for every token between all other work of the server."""
+    began = time.monotonic()
+    for token in ("{a}", '{"a}', '{"a":{"b"}', "}", '{"a":1,,}'):
+        watch = Watch()
+        assert not any(watch.feed(token) for _ in range(16_000))
+        with pytest.raises(EditError):
+            parse(watch.text)
+        assert parse_verdict(watch.text) is None
+    watch = Watch()
+    assert not watch.feed('{"do":"create","path":"a"}') and not any(watch.feed(f"line {n}\n") for n in range(16_000))
+    assert watch.feed(">>>>>>> END")
+    watch = Watch()
+    assert not watch.feed('{"do":"edit","path":"a"}\n<<<<<<< SEARCH\n') and not any(watch.feed(f"line {n}\n") for n in range(16_000))
+    assert time.monotonic() - began < 20
+
+
+def test_finds_the_action_after_other_braces():
+    for before in ("{a} ", '{"a": 1} ', '{"a} ', '{"a": [1,], } ', "function() { return {} } ", '{"x": "\\\\"} '):
+        answer = before + '{"do":"read","path":"a{\\"}b",}'
+        assert parse(answer).args == {"path": 'a{"}b'}
+        watch = Watch()
+        assert [n for n, char in enumerate(answer) if watch.feed(char)][:1] == ([len(answer) - 1] if before != '{"a} ' else [])
+    # commas too many in what follows the object belong to the contents
+    assert parse('{"do":"create","path":"a",}\n<<<<<<< CONTENT\nx = [1,]\ny = {2,}\n>>>>>>> END').content == "x = [1,]\ny = {2,}\n"
+    assert parse("[" * 100_000 + '{"do":"list"}').do == "list"
+    with pytest.raises(EditError):
+        parse('{"a":' * 100_000)
+
+
+def test_the_check_of_a_large_file_takes_no_time(client, tmp_path):
+    lines = [str(n % 101) for n in range(600_000)]
+    after = [*lines]
+    after[5], after[-5] = "first", "second"
+    job = folder_agent.Job(tmp_path, {"changes": [{"id": 1, "kind": "edit", "state": "proposed", "source": "a.txt", "target": "a.txt"}]})
+    (tmp_path / "change-1.json").write_text(json.dumps({"before": "\n".join(lines), "after": "\n".join(after)}))
+    began = time.monotonic()
+    text = client.app.state.studio.folder_agent._changes_text(job)
+    assert "-5\n+first" in text and "+second" in text and len(text) < 400 and time.monotonic() - began < 15
+    (tmp_path / "change-1.json").write_text(json.dumps({"before": "\n".join(lines), "after": "\n".join(f"new {n}" for n in range(600_000))}))
+    assert "(600000 lines new, 600000 lines gone)" in client.app.state.studio.folder_agent._changes_text(job)
+    assert time.monotonic() - began < 30
 
 
 def test_verdict():

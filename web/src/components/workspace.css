@@ -31,7 +31,7 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 
 /* ---------- the bar ---------- */
 .workspace-bar { position: sticky; top: 0; z-index: 4; padding: 10px 20px; background: var(--bg-raised); border-bottom: 1px solid var(--line); }
-.workspace-bar > header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 24px; }
+.workspace-bar__head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 24px; }
 .workspace-bar h2 { font-size: var(--fs-lg); letter-spacing: var(--track-lg); }
 .workspace-bar .studio-tabs { justify-self: center; min-width: 0; margin: 0; }
 .workspace-bar__side { display: flex; align-items: center; gap: 2px; justify-self: end; }
@@ -48,7 +48,7 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 @media (prefers-reduced-motion: no-preference) { .workspace-state > :is(p:not(:empty), button) { animation: state-in var(--dur) var(--ease-out); } }
 @keyframes state-in { from { margin-top: -20px; opacity: 0; } }
 @media (max-width: 1180px) {
-  .workspace-bar > header { grid-template-columns: minmax(0, 1fr) auto; }
+  .workspace-bar__head { grid-template-columns: minmax(0, 1fr) auto; }
   .workspace-bar .studio-tabs { grid-row: 2; grid-column: 1/-1; justify-self: stretch; }
   dialog.workspace:has(> .workspace-bar) { scroll-padding-block-start: 128px; }
 }
@@ -419,7 +419,8 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .workspace :is(.render-pair, .render-result) :is(img, video) { display: block; width: 100%; margin-block: 10px; border-radius: var(--r-md); }
 .workspace .compare-viewport { max-height: 60vh; overflow: auto; margin-block: 12px; }
 .workspace .compare-viewport img { width: 100%; max-width: none; display: block; }
-.batch-results { display: grid; gap: 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+.batch-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+.batch-results summary { overflow-wrap: anywhere; }
 .batch-results details > * + * { margin-top: 10px; }
 
 .answer-history { font-size: var(--fs-sm); color: var(--ink-3); padding-block: 8px; }
@@ -549,7 +550,7 @@ body.studio-tool-page { margin: 0; display: block; background: var(--bg-raised);
 @media (max-width: 700px) {
   dialog.workspace:has(> .workspace-bar), dialog.workspace-wide:has(> .workspace-bar) { width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
   .workspace-bar { padding: 6px 10px 8px 14px; }
-  .workspace-bar > header { gap: 4px 12px; }
+  .workspace-bar__head { gap: 4px 12px; }
   .workspace-content { padding: 18px 14px 28px; }
   /* measured from the bar, so that it stays inside a narrow window */
   .studio-layouts { position: static; }

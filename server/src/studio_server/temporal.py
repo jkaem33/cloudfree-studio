@@ -15,8 +15,7 @@ WINDOW = 39
 
 def reference_audio(path):
     import av
-    with path.open("rb") as stream, av.open(stream, format=film.media_type(path),
-            options={"protocol_whitelist": "file", "enable_drefs": "0", "use_absolute_path": "0"}) as source:
+    with path.open("rb") as stream, av.open(stream, format=film.media_type(path), options=film.SAFE) as source:
         origin = Fraction(source.start_time or 0, av.time_base)
         samples = np.zeros((film.MAX_SECONDS+3)*16000, dtype="<i2")
         resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
@@ -24,6 +23,7 @@ def reference_audio(path):
             raise film.MediaError(film.i18n.msg("film.no_sound"))
         for packet in source.demux(source.streams.audio[0]):
             for raw in packet.decode():
+                film.check_sound(raw)
                 for frame in resampler.resample(raw):
                     if frame.pts is None:
                         raise ValueError

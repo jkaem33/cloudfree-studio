@@ -38,7 +38,8 @@ i18n.register({
         "en": (
             "Creates an image in Cloudfree Studio (Qwen Image 2.1 Turbo, about 45 s) from an English "
             "prompt; the image appears in the chat and in the gallery. Only call it when the user "
-            "explicitly wants an image, photo or illustration, not for questions about images. "
+            "explicitly wants an image, photo or illustration, not for questions about images. Never call "
+            "it for a question, a choice, buttons or a list: they belong in your answer as text. "
             "At most 4 calls per answer. Write nothing after the call: Cloudfree Studio reports the "
             "result itself."
         ),
@@ -46,7 +47,8 @@ i18n.register({
             "Erzeugt in Cloudfree Studio ein Bild (Qwen Image 2.1 Turbo, ca. 45 s) aus einem englischen "
             "Prompt; das Bild erscheint im Chat und in der Galerie. Nur aufrufen, wenn der Nutzer "
             "ausdrücklich ein Bild, Foto oder eine Illustration haben will, nicht bei "
-            "Fragen über Bilder. Höchstens 4 Aufrufe pro Antwort. Nach dem Aufruf nichts mehr schreiben: "
+            "Fragen über Bilder. Nie aufrufen für eine Frage, eine Auswahl, Auswahlknöpfe oder eine Liste: "
+            "Die gehören als Text in deine Antwort. Höchstens 4 Aufrufe pro Antwort. Nach dem Aufruf nichts mehr schreiben: "
             "Cloudfree Studio meldet das Ergebnis selbst."
         ),
     },
@@ -167,9 +169,29 @@ class ToolCallFilter:
         return "" if self.started else out
 
 
-_CALL_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.S)
-_FUNC_RE = re.compile(r"<function=([^>\s]+)>(.*?)</function>", re.S)
-_PARAM_RE = re.compile(r"<parameter=([^>\s]+)>\n?(.*?)\n?</parameter>", re.S)
+_FUNC_RE = re.compile(r"<function=([^>\s]{1,200})>")
+_PARAM_RE = re.compile(r"<parameter=([^>\s]{1,200})>")
+
+
+def split_calls(raw: str) -> tuple[list[str], str]:
+    """The inside of every complete call, and the text around them.
+
+    With `find` instead of a pattern: a model that writes only opening marks must not cost a scan to the end for each."""
+    blocks, around, at = [], [], 0
+    while (start := raw.find(OPEN_TAG, at)) >= 0 and (end := raw.find(CLOSE_TAG, start)) >= 0:
+        blocks.append(raw[start + len(OPEN_TAG):end])
+        around.append(raw[at:start])
+        at = end + len(CLOSE_TAG)
+    return blocks, "".join([*around, raw[at:]])
+
+
+def _arguments(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    at = 0
+    while (start := _PARAM_RE.search(text, at)) and (end := text.find("</parameter>", start.end())) >= 0:
+        out[start[1]] = text[start.end():end].strip()
+        at = end
+    return out
 
 
 def parse_calls(raw: str) -> list[dict[str, Any]]:
@@ -179,22 +201,22 @@ def parse_calls(raw: str) -> list[dict[str, Any]]:
     `{"name": …, "arguments": {…}}` inside the block is understood too.
     """
     calls: list[dict[str, Any]] = []
-    for block in _CALL_RE.findall(raw or ""):
+    for block in split_calls(raw or "")[0]:
         func = _FUNC_RE.search(block)
-        if func:
-            args = {k: v.strip() for k, v in _PARAM_RE.findall(func.group(2))}
-            calls.append({"name": func.group(1).strip(), "arguments": args})
+        end = block.find("</function>", func.end()) if func else -1
+        if func and end >= 0:
+            calls.append({"name": func[1], "arguments": _arguments(block[func.end():end])})
             continue
         try:
             data = json.loads(block.strip())
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(data, dict) and isinstance(data.get("name"), str):
             args = data.get("arguments")
             if isinstance(args, str):
                 try:
                     args = json.loads(args)
-                except ValueError:
+                except (ValueError, RecursionError):
                     args = {}
             calls.append({"name": data["name"], "arguments": args if isinstance(args, dict) else {}})
     return calls

@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
@@ -6,10 +6,10 @@ import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, Image
 import { HtmlRun } from './HtmlRun'
 import { Spinner, copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
-import { splitMarkdownBlocks } from '../lib/markdownBlocks'
+import { splitMarkdownBlocks, tooMuchMarkdown } from '../lib/markdownBlocks'
 import { ChoiceBlock, ChoiceWait } from './ChoiceBlock'
 import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
-import { parseChoice } from '../lib/choice'
+import { parseChoice, settleChoice } from '../lib/choice'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { mightHaveMath, normalizeMath } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
@@ -145,6 +145,8 @@ function CodeBlock({
     !live && !!lang && (PREVIEW_LANGS.has(lang.toLowerCase()) || (lang.toLowerCase() === 'xml' && /<svg[\s>]/i.test(code)))
   // with its scripts only after a click, and not in Enterprise (where copying is off too)
   const canRun = canPreview && mayCopy && /^x?html?$/i.test(lang ?? '')
+  // another block came in its place: a page after that needs a click of its own
+  if (running && !canRun) setRunning(false)
 
   if (choice) return <ChoiceBlock choice={choice} />
   if (asks && live) return <ChoiceWait />
@@ -454,17 +456,45 @@ const Block = memo(function Block({
  * Code gets colours (Shiki) and formulas KaTeX, both loaded only when an answer needs them.
  * With `onPage` (the chat has a PDF with `maxPage` pages), "(p. 3)" or "(S. 3)" opens that page.
  */
-export const Markdown = memo(function Markdown({
-  text,
-  onUsePrompt,
-  streaming = false,
-  onPage,
-  pageLabel,
-  maxPage = 0,
-  onSource,
-  sourceLabel,
-  maxSource = 0,
-}: {
+export const Markdown = memo(function Markdown({ text, answer = false, ...more }: MarkdownProps & {
+  /** The text is an answer in a chat: a question with buttons at its end may stand there as plain JSON (lib/choice.ts). */
+  answer?: boolean
+}) {
+  const shown = useMemo(() => (answer ? settleChoice(text, more.streaming) : text), [answer, text, more.streaming])
+  const tooMuch = useMemo(() => tooMuchMarkdown(shown), [shown])
+  if (tooMuch) return <Unformatted text={text} />
+  return <OwnCrash text={text}><Formatted text={shown} {...more} /></OwnCrash>
+})
+
+/** As it was written. */
+function Unformatted({ text }: { text: string }) {
+  const t = useT()
+  return (
+    <div className="md">
+      <p className="md-img-alt">{t('chat.md.unformatted')}</p>
+      <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</p>
+    </div>
+  )
+}
+
+/** A text the parser or the page fails on takes only its own place, not the window with everything open in it. */
+class OwnCrash extends Component<{ text: string; children: ReactNode }, { failed: boolean; text: string }> {
+  state = { failed: false, text: this.props.text }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  static getDerivedStateFromProps({ text }: { text: string }, state: { text: string }) {
+    return text === state.text ? null : { failed: false, text }
+  }
+
+  render() {
+    return this.state.failed ? <Unformatted text={this.props.text} /> : this.props.children
+  }
+}
+
+interface MarkdownProps {
   text: string
   onUsePrompt?: (text: string) => void
   streaming?: boolean
@@ -476,7 +506,19 @@ export const Markdown = memo(function Markdown({
   onSource?: (n: number) => void
   sourceLabel?: (n: number) => string
   maxSource?: number
-}) {
+}
+
+function Formatted({
+  text,
+  onUsePrompt,
+  streaming = false,
+  onPage,
+  pageLabel,
+  maxPage = 0,
+  onSource,
+  sourceLabel,
+  maxSource = 0,
+}: MarkdownProps) {
   const pages = onPage && maxPage > 0 ? maxPage : 0
   const sources = onSource && maxSource > 0 ? maxSource : 0
   // the components carry translated fallback texts: rebuild them when the language changes
@@ -514,4 +556,4 @@ export const Markdown = memo(function Markdown({
       ))}
     </div>
   )
-})
+}

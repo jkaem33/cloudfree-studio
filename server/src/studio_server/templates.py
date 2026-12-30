@@ -26,7 +26,7 @@ from typing import Any, Iterable
 
 from . import image_tools, i18n
 from .i18n import msg
-from .storage import now_iso, read_json, write_json
+from .storage import filled, fitting, now_iso, read_json, write_json
 
 i18n.register({
     "vorlagen.unknown_purpose": {
@@ -190,6 +190,9 @@ def public_vorlage(meta: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---- Characters -----------------------------------------------------------------
+_FIGUR = {**dict.fromkeys(("id", "name", "beschreibung", "vorlage_id", "created_at", "updated_at"), str), "fester_seed": bool}
+
+
 class FigurenStore:
     """characters file: [{id, name, beschreibung, vorlage_id, seed, fester_seed, created_at, updated_at}].
 
@@ -205,10 +208,7 @@ class FigurenStore:
         self.vorlagen = vorlagen
 
     def list(self) -> list[dict[str, Any]]:
-        raw = read_json(self.path, [])
-        if not isinstance(raw, list):
-            return []
-        items = [f for f in raw if isinstance(f, dict) and FIGUR_ID_RE.match(str(f.get("id") or ""))]
+        items = [filled(f, {"name": "?"}) for f in fitting(read_json(self.path), [_FIGUR]) or [] if FIGUR_ID_RE.match(f.get("id") or "")]
         missing = [f for f in items if not _valid_seed(f.get("seed"))]
         if missing:
             # characters from before the fixed seed: roll once and keep it

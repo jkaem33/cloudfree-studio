@@ -119,6 +119,8 @@
 }
 .learn__card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   align-content: center;
   min-height: 150px;
   margin: 8px 0 14px;

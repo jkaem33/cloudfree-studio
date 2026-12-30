@@ -1,5 +1,7 @@
 """The chat model suggests a note, only a click saves it (note_tool.py)."""
 
+import time
+
 import pytest
 
 from conftest import read_sse
@@ -55,6 +57,26 @@ def test_a_suggestion_costs_no_run_and_saves_nothing(client, fake_llm):
     assert notes(client) == ["Ich esse kein Fleisch und keinen Fisch."]
     saved = client.get(f"/api/chats/{cid}").json()["messages"][-1]
     assert saved["content"] == "Linsensuppe." and saved["note_suggestions"][0]["state"] == "saved"
+
+
+def test_marks_without_an_end_cost_no_time():
+    """The model can write the opening mark thousands of times; the answer is read several times after each round."""
+    start = time.monotonic()
+    marks = 300_000
+    for raw in ("<tool_call>" * marks, "<tool_call><function=a>" + "<parameter=x>" * marks + "</function></tool_call>",
+                "<tool_call>" + "<function=" * marks + "</tool_call>", "<tool_call>" + "<function=a>" * marks + "</tool_call>"):
+        assert not note_tool.only(raw) and note_tool.suggested(raw) is None and note_tool.text_after(raw) == ""
+    assert time.monotonic() - start < 10
+
+
+def test_calls_and_the_text_around_them():
+    raw = call("a </parameter> b") + " x " + '<tool_call>{"name": "n", "arguments": "{\\"b\\": 1}"}</tool_call>' + "<tool_call>" + "[" * 100_000 + "</tool_call> y <tool_call>z"
+    assert chat_tool.parse_calls(raw) == [{"name": note_tool.TOOL_NAME, "arguments": {"text": "a"}}, {"name": "n", "arguments": {"b": 1}}]
+    assert chat_tool.split_calls(raw)[1] == " x  y <tool_call>z"
+
+
+def test_a_suggestion_holds_only_what_can_be_seen():
+    assert note_tool.suggested(call("Ich esse\u202e kein\u200b Fleisch.\U000e0041\U000e0042")) == NOTE
 
 
 def test_a_refused_suggestion_does_not_come_again_in_this_chat(client, fake_llm):

@@ -8,6 +8,7 @@ line into `chats.jsonl` and one short line about it to its output:
 
     {"chat": {"key", "source", "title", "created_at", "updated_at", "messages", "attachments", "at", "size"}}
     {"skipped": {"reason", "title"}}       reason: empty, big, broken, unknown, double, many
+    {"error": "size"}                      or zip, disk, read, memory: nothing is taken over
     {"progress": 0.4}
     {"end": {"others": n, "names": […]}}   other files in the archive, never opened
 
@@ -35,14 +36,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
+from . import platform_support
+
 ID = re.compile(r"[a-f0-9]{16,32}")
 BLOCK = 1024 * 1024
 CHAT_CHARS = 64 * 1024 * 1024  # one chat in the export, with everything Studio leaves out
 TEXT_CHARS = 8 * 1024 * 1024  # what is left of it
+MESSAGES_MAX = 50_000  # in one chat: every message costs the server memory, however short it is
 CHATS_MAX = 50_000
+ALL_MESSAGES_MAX = 2_000_000
+ALL_BYTES = 4 * 1024**3  # of all chats together, as large as a file may be
 ENTRIES_MAX = 400_000
 NAMES_MAX = 5
-MEMORY = 3 * 1024**3
+MEMORY = 3 * 1024**3  # of this process
 FREE_BYTES = 500 * 1024**2  # must stay free on the drive
 LOOK_BYTES = 16 * 1024**2  # after so much written, look at the free space again: a small .zip can hold many gigabytes
 TITLE_MAX = 120
@@ -93,29 +99,40 @@ def key_of(source: str, name: Any) -> str:
     return hashlib.sha256(f"{source}:{name}".encode()).hexdigest()[:32]
 
 
+class TooMuch(Exception):
+    """The chats of this file are larger together than ALL_BYTES."""
+
+
 class Talk:
     """Collects the messages of one chat. Several in a row from the same side become one: between two parts of an
     answer stood the steps of a tool, and a chat model expects question and answer in turn."""
 
     def __init__(self) -> None:
-        self.messages: list[dict[str, Any]] = []
+        self.messages: list[dict[str, Any]] = []  # "content" is a list of texts until `chat`
         self.size = 0
         self.attached = 0
+
+    def room(self, size: int) -> None:
+        """Before a text is built that may be much longer than what stands in the file."""
+        if self.size + size > TEXT_CHARS:
+            raise Skip("big")
 
     def add(self, role: str, text: str, at: Any = None, model: Any = None, names: list[str] | None = None) -> None:
         text = text.replace("\r\n", "\n").replace("\x00", "").strip()
         names = [n for n in (line(n, 200) for n in names or []) if n]
         if not text and not names:
             return
-        self.size += len(text)
-        if self.size > TEXT_CHARS:
-            raise Skip("big")
+        self.size += len(text) + sum(map(len, names)) + 2 * (1 + len(names))
+        self.room(0)
         self.attached += len(names)
         last = self.messages[-1] if self.messages else None
         if last is None or last["role"] != role:
-            last = {"role": role, "content": "", "created_at": when(at), "attached": []}
+            if len(self.messages) >= MESSAGES_MAX:
+                raise Skip("big")
+            last = {"role": role, "content": [], "created_at": when(at), "attached": []}
             self.messages.append(last)
-        last["content"] = "\n\n".join(filter(None, (last["content"], text)))
+        if text:
+            last["content"].append(text)
         last["attached"] += names
         if role == "assistant" and line(model, 80):
             last["model"] = line(model, 80)
@@ -123,6 +140,8 @@ class Talk:
     def chat(self, source: str, key: str, title: Any, created: Any, updated: Any) -> Chat:
         if not self.messages:
             raise Skip("empty", line(title))
+        for m in self.messages:
+            m["content"] = "\n\n".join(m["content"])
         times = [m["created_at"] for m in self.messages if m["created_at"]]
         first = when(created) or (times[0] if times else None) or when(updated)
         last = when(updated) or (times[-1] if times else None) or first
@@ -134,7 +153,7 @@ class Talk:
 _MARK = re.compile("\ue200[^\ue201]*\ue201|[\ue000-\uf8ff]|【\\d+(?::\\d+)?†[^】\n]*】")
 
 
-def _links(text: str, meta: dict[str, Any]) -> str:
+def _links(text: str, meta: dict[str, Any], talk: Talk) -> str:
     """Marks of sources become links where the export names the address, and go away where it does not."""
     for ref in meta.get("content_references") or []:
         mark = ref.get("matched_text") if isinstance(ref, dict) else None
@@ -144,6 +163,7 @@ def _links(text: str, meta: dict[str, Any]) -> str:
         if not shown:
             items = [i for i in ref.get("items") or [ref] if isinstance(i, dict) and str(i.get("url") or "").startswith(("http://", "https://"))]
             shown = " ".join(f"([{line(i.get('title') or i.get('attribution') or i['url'], 80)}]({i['url']}))" for i in items[:3])
+        talk.room(len(text) + text.count(mark) * (len(shown) - len(mark)))
         text = text.replace(mark, shown)
     return re.sub(r"[ \t]+([.,;:!?])(?=\s|$)", r"\1", _MARK.sub("", text)) if _MARK.search(text) else text
 
@@ -213,7 +233,7 @@ def chatgpt(data: dict[str, Any]) -> Chat:
         if kind == "code" and text.strip():
             text = fenced(text, str(content.get("language") or "").replace("unknown", ""))
         names += ["image"] * max(0, pictures - len(names))
-        talk.add(role, _links(text, meta), m.get("create_time"), meta.get("model_slug") or data.get("default_model_slug"), names)
+        talk.add(role, _links(text, meta, talk), m.get("create_time"), meta.get("model_slug") or data.get("default_model_slug"), names)
     name = data.get("conversation_id") or data.get("id") or f"{data.get('create_time')}:{data.get('title')}"
     return talk.chat("chatgpt", key_of("chatgpt", name), data.get("title"), data.get("create_time"), data.get("update_time"))
 
@@ -243,6 +263,7 @@ def claude(data: dict[str, Any]) -> Chat:
         if role is None:
             continue
         texts: list[str] = []
+        size = 0
         parts = m.get("content") if isinstance(m.get("content"), list) else []
         for part in parts:
             if not isinstance(part, dict):
@@ -258,6 +279,8 @@ def claude(data: dict[str, Any]) -> Chat:
                 elif isinstance(call.get("old_str"), str) and isinstance(call.get("new_str"), str):
                     doc["content"] = doc["content"].replace(call["old_str"], call["new_str"], 1)
                 if doc["content"]:
+                    size += len(doc["content"])  # each change shows the whole document again
+                    talk.room(size)
                     texts.append(_artifact(doc.get("title"), doc.get("type"), doc.get("language"), doc["content"]))
         if not any(t.strip() for t in texts) and isinstance(m.get("text"), str):
             texts = [m["text"]]
@@ -507,6 +530,7 @@ class Work:
         self.total, self.say = max(total, 1), say
         self.read = self.said = 0
         self.keys: set[str] = set()
+        self.messages = 0
         self.others = 0
         self.names: list[str] = []
 
@@ -523,14 +547,17 @@ class Work:
             chat = make(data, fallback, **more)
             if chat["key"] in self.keys:
                 raise Skip("double", chat["title"])
-            if len(self.keys) >= CHATS_MAX:
+            if len(self.keys) >= CHATS_MAX or self.messages + len(chat["messages"]) > ALL_MESSAGES_MAX:
                 raise Skip("many", chat["title"])
         except Skip as skip:
             self.say({"skipped": {"reason": skip.reason, "title": skip.title}})
             return
         self.keys.add(chat["key"])
+        self.messages += len(chat["messages"])
         row = json.dumps(chat, ensure_ascii=False).encode("utf-8", "replace") + b"\n"
         at = self.out.tell()
+        if at + len(row) > ALL_BYTES:
+            raise TooMuch
         if at + len(row) - self.looked > LOOK_BYTES:
             self.looked = at
             if shutil.disk_usage(self.folder).free < FREE_BYTES + len(row):
@@ -597,15 +624,7 @@ def scan(path: Path, name: str, folder: Path, say: Callable[[dict[str, Any]], No
 
 
 def _main(argv: list[str]) -> int:
-    try:
-        import resource
-
-        limit = int(argv[4])
-        resource.setrlimit(resource.RLIMIT_CPU, (limit, limit + 5))
-        if sys.platform == "linux":  # macOS does not keep to this limit
-            resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
-    except (ImportError, ValueError, OSError):
-        pass
+    platform_support.limit_self(int(argv[4]), MEMORY)
     out = sys.stdout
 
     def say(row: dict[str, Any]) -> None:
@@ -619,6 +638,8 @@ def _main(argv: list[str]) -> int:
         say({"error": "zip"})
     except OSError as exc:
         say({"error": "disk" if exc.errno == errno.ENOSPC else "read"})
+    except TooMuch:
+        say({"error": "size"})
     except MemoryError:
         say({"error": "memory"})
     out.flush()

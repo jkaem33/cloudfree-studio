@@ -12,7 +12,7 @@ const KEY = 'studio.workflows'
 function savedWorkflows(): Workflow[] {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '[]')
-    return saved.filter((v: Workflow) => typeof v.name === 'string' && typeof v.steps === 'string')
+    return saved.filter((v: Workflow) => typeof v?.name === 'string' && typeof v.steps === 'string')
   } catch { return [] }
 }
 

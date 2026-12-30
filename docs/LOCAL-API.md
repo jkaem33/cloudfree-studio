@@ -23,7 +23,7 @@ curl -s http://127.0.0.1:8790/v1/models -H "Authorization: Bearer $CFS_TOKEN"
 | `POST /v1/chat/completions` | A chat answer, as one JSON response or streamed as server-sent events. |
 | `POST /v1/messages` | The same in the form of the Anthropic API, see [Anthropic form](#anthropic-form). |
 | `POST /v1/messages/count_tokens` | An estimate of how many tokens such a request has. |
-| `POST /v1/embeddings` | Vectors from the knowledge feature's embedding model, if one is installed; otherwise `404 model_not_found`. `input` is a string or a list of up to 64 strings of at most 8000 characters each. |
+| `POST /v1/embeddings` | Vectors from the knowledge feature's embedding model, if one is installed; otherwise `404 model_not_found`. `input` is a string or a list of up to 64 strings. The model reads at most 1000 tokens of a text (about 4000 characters of English, less in other languages); a longer one gives `400 context_length_exceeded` instead of the vector of its beginning, so split it first. |
 
 All requests need the token, as `Authorization: Bearer <token>` or as `x-api-key: <token>`.
 
@@ -77,7 +77,7 @@ curl -sN http://127.0.0.1:8790/v1/chat/completions \
        "stream_options": {"include_usage": true}}'
 ```
 
-Each event is a line `data: {...}` with an object `chat.completion.chunk`: first a delta with `role`, then `content` (and `reasoning_content` when thinking is on), then a chunk with `finish_reason`, the optional usage chunk and finally `data: [DONE]`. While Studio waits for an image job or loads the model, it sends a comment line `: ping` every 15 seconds so the connection stays open. Closing the connection stops the answer.
+Each event is a line `data: {...}` with an object `chat.completion.chunk`: first a delta with `role`, then `content` (and `reasoning_content` when thinking is on), then a chunk with `finish_reason`, the optional usage chunk and finally `data: [DONE]`. While Studio waits for an image job or loads the model, it sends a comment line `: ping` every 15 seconds so the connection stays open. Closing the connection stops the answer. If something goes wrong while the answer is written, or Studio stops it, for example because you switch the API off, the stream ends with an event `data: {"error": {...}}` before `[DONE]` and has no `finish_reason`.
 
 ### curl, embeddings
 
@@ -103,8 +103,8 @@ Get-Content notes.txt | .\studio.ps1 "Summarize this"
 ```
 
 - Options: `--think` (the thoughts go to stderr), `--json` (one checked JSON object), `--no-stream`, `--system TEXT`, `--max-tokens N`, `--port N`, `--lang en|de`, `--help`.
-- Exit codes: 0 answered, 1 an error Studio named, 2 a wrong call, 3 Studio does not run, 4 the local API is off, 5 the answer was cut off at the length limit, 130 stopped with Ctrl+C.
-- It works only in the account Studio runs in, because the token is readable only there. It never prints the token and never switches the API on.
+- Exit codes: 0 answered, 1 an error Studio named, 2 a wrong call, 3 Studio does not run or a program of another account answers on its port, 4 the local API is off, 5 the answer was cut off at the length limit, 130 stopped with Ctrl+C.
+- It works only in the account Studio runs in, because the token is readable only there. It never prints the token and never switches the API on. If a program of another account holds the port, it gets neither the token nor the question. In a terminal window, control characters in an answer are left out; a pipe or a file gets the answer unchanged.
 - To call it from everywhere, put a link into a folder of your `PATH`: `ln -s "$PWD/studio" ~/.local/bin/studio`.
 - **Packaged apps** have no such script, but the same command inside: on a Mac `"/Applications/Cloudfree.app/Contents/Resources/Studio/runtime/bin/python3.13" -IB -m studio_server.ask "What is a haiku?"`. Settings › Local API shows the line for your computer. This path is taken from the build scripts and was not tried with a packaged app.
 
@@ -182,13 +182,13 @@ curl -s http://127.0.0.1:8790/v1/chat/completions \
          "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}]}'
 ```
 
-- The answer has `finish_reason: "tool_calls"` and `message.tool_calls`, each with an `id`, a name and `arguments` as JSON text. One answer can hold several calls; `parallel_tool_calls: false` keeps only the first. With `stream: true` each call arrives as one delta with the complete arguments.
+- The answer has `finish_reason: "tool_calls"` and `message.tool_calls`, each with an `id`, a name and `arguments` as JSON text. One answer can hold several calls; `parallel_tool_calls: false` keeps only the first. With `stream: true` each call arrives in two deltas, as from OpenAI: first `id` and name, then the complete arguments.
 - Send the calls back as an assistant message with the same `tool_calls`, and each result as a message with `role: "tool"` and `tool_call_id`.
 - `tool_choice`: `auto` (default), `none`, `required`, or one tool by name. With `required` or a name, Studio begins the call for the model, so an answer without a call is very unlikely but not impossible.
 - Arguments are read by the types in `parameters` (number, boolean, list, object, text). Studio does not check more: a missing or wrong argument is passed on, and the program should answer with an error the model can read.
 - At most 128 tools, with 200,000 characters of descriptions together.
 - Tools work with models whose chat template knows them. All chat models of Studio's catalog do (Qwen3.5 and Qwen3.6). With another model you get `400 tools_unsupported` instead of an answer that only looks like a call.
-- A call the model wrote only halfway gives `422 invalid_model_output`, or `finish_reason: "length"` if the limit was reached.
+- A call the model wrote only halfway gives `422 invalid_model_output`, or `finish_reason: "length"` if the limit was reached. An answer that only writes about `<tool_call>` stays text.
 
 **Long conversations.** An agent sends the whole conversation with every step. Studio does not read again what is the same as in the request before, counted from the start: llama.cpp does this by itself, and with MLX Studio keeps the last long conversation (from about 1,000 tokens) in memory for up to ten minutes. `usage.prompt_tokens_details.cached_tokens` says how much that was. A change of the model or little free memory ends it, and with llama.cpp also a chat in the app in between.
 
@@ -269,7 +269,7 @@ With `stream: true` or together with `tools`, every `response_format` other than
 | Answer length | 8192 tokens (`max_tokens` is capped) |
 | Messages per request | 2000 |
 | Tools per request | 128, with 200,000 characters of descriptions together |
-| Embedding inputs | 64 texts of at most 8000 characters |
+| Embedding inputs | 64 texts of at most 1000 tokens and 8000 characters |
 | Wrong tokens | more than 10 per minute block the API for 60 seconds (`429`) |
 
 The context window is the one of the active chat model in Studio; a request whose messages plus `max_tokens` do not fit gets `400 context_length_exceeded`. Answers wait while an image job runs, because only one large model fits in memory at a time; Studio's own chats and images go first.
@@ -281,11 +281,11 @@ The context window is the one of the active chat model in Studio; a request whos
 - **Browsers are blocked.** Any request with an `Origin` header, a `Sec-Fetch-Site` header other than `none`, or a `Sec-Fetch-Mode` header gets `403`, and so does every `OPTIONS` request. One exception: `Sec-Fetch-Mode: cors` alone, without the other `Sec-Fetch` headers, is what programs with Node.js send; browsers always send them together. Studio sends no CORS headers. A web page you visit therefore cannot use the API, even if it guessed the token.
 - The `Host` header must name the local address (`127.0.0.1`, `localhost` or `[::1]` with Studio's port), as for the app itself (`421` otherwise).
 - The log records only method, path, status and duration, never the content of a request. A long conversation stays in memory for up to ten minutes, never on the disk.
-- Every program you give the token to can use your chat model as long as the API is on. Programs running as your user could also read the token file. While Studio runs, every program on this computer, also in another user account, can ask it for the token like the settings page does (`GET /api/local-api/token`), because Studio has no login; see [SECURITY.md](../SECURITY.md) for what Studio does and does not protect against.
+- Every program you give the token to can use your chat model as long as the API is on. Programs running as your user can also read the token file, or ask Studio for the token like the settings page does (`GET /api/local-api/token`), because Studio has no login. Programs of another account of this computer get `403` for everything, also with the token; see [SECURITY.md](../SECURITY.md) for what Studio does and does not protect against.
 
 ## Errors
 
-Under `/v1/messages`, errors have the [Anthropic shape](#anthropic-form), everywhere else the OpenAI shape `{"error": {"message": "...", "type": "...", "code": "...", "param": null}}`. The message is in the language set in Studio.
+Under `/v1/messages` and all paths below it, errors have the [Anthropic shape](#anthropic-form), everywhere else the OpenAI shape `{"error": {"message": "...", "type": "...", "code": "...", "param": null}}`. The message is in the language set in Studio.
 
 | Status | `code` | Meaning |
 |---|---|---|
@@ -293,11 +293,11 @@ Under `/v1/messages`, errors have the [Anthropic shape](#anthropic-form), everyw
 | 400 | `unsupported_content` | Images or other non-text content in `messages`. |
 | 400 | `n_unsupported` | `n` greater than 1. |
 | 400 | `tools_unsupported` | The active chat model cannot call tools, or writes calls in a form Studio does not know. |
-| 400 | `context_length_exceeded` | Messages plus `max_tokens` do not fit into the model's context. |
+| 400 | `context_length_exceeded` | Messages plus `max_tokens` do not fit into the model's context, or a text is too long for the embedding model. |
 | 401 | `invalid_api_key` | Missing or wrong token (with `WWW-Authenticate: Bearer`). |
 | 403 | `browser_request` | The request came from a browser (Origin or Sec-Fetch headers, or `OPTIONS`). |
 | 404 | `not_enabled` | The API is off in Settings › Local API. |
-| 404 | `model_not_found` | `/v1/embeddings` without an embedding model. |
+| 404 | `model_not_found` | `/v1/embeddings` without an embedding model, or a name that `GET /v1/models` does not list. |
 | 404 | `not_found` | An unknown path under `/v1`. |
 | 413 | `too_large` | The request is larger than 4 MiB. |
 | 422 | `invalid_model_output` | The answer is not the requested JSON, also not after a second try, or a tool call is not readable. |
@@ -305,5 +305,6 @@ Under `/v1/messages`, errors have the [Anthropic shape](#anthropic-form), everyw
 | 429 | `rate_limited` | Too many requests, too many waiting, or too many wrong tokens. See `Retry-After`. |
 | 500 | `internal` | Something else went wrong; the Studio log has details. |
 | 503 | `no_model` | No chat model is installed yet. |
+| 503 | `stopped` | Studio stopped the answer before it was complete, for example because the API was switched off. |
 | 503 | `update_pending` | An update is running or waits for a restart. See `Retry-After`. |
 | 503 | `model_blocked` | The chat model cannot be loaded now (for example not enough free memory). |

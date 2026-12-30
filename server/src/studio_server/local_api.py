@@ -61,6 +61,7 @@ from pydantic import BaseModel, StrictBool
 from . import api_tools, enterprise, i18n, json_schema, platform_support, prefix_cache
 from .config import MODEL_NAME, SERVER_DIR
 from .documents import estimate_tokens
+from .embedding_llamacpp import WHOLE_TOKENS, TextTooLong
 from .i18n import msg
 from .llm import MAX_TOKENS, CacheUse
 from .security import API_BODY_LIMIT, api_error_payload
@@ -170,6 +171,10 @@ i18n.register({
         "en": "The messages and the answer do not fit into the model's context ({limit} tokens).",
         "de": "Nachrichten und Antwort passen nicht in den Kontext des Modells ({limit} Token).",
     },
+    "localapi.stopped": {
+        "en": "Studio stopped this answer before it was complete, for example because the local API was switched off.",
+        "de": "Studio hat diese Antwort gestoppt, bevor sie fertig war, zum Beispiel weil die lokale API ausgeschaltet wurde.",
+    },
     "localapi.failed": {"en": "The answer failed: {detail}", "de": "Die Antwort ist fehlgeschlagen: {detail}"},
     "localapi.not_found": {"en": "Unknown path in the local API.", "de": "Unbekannter Pfad in der lokalen API."},
     "localapi.no_embeddings": {
@@ -190,6 +195,10 @@ i18n.register({
     "localapi.field.input": {
         "en": "“input” must be a text or a list of at most {n} texts.",
         "de": "„input“ muss ein Text oder eine Liste mit höchstens {n} Texten sein.",
+    },
+    "localapi.embed_too_long": {
+        "en": "Text {place} of “input” is too long: the embedding model reads at most {limit} tokens of a text. Split it into shorter parts.",
+        "de": "Text {place} in „input“ ist zu lang: Das Embedding-Modell liest höchstens {limit} Token eines Texts. Teil ihn in kürzere Stücke.",
     },
 })
 
@@ -501,8 +510,11 @@ def check_no_unmet(body: dict[str, Any]) -> None:
 
 def parse_json_answer(answer: str, kind: str, schema: Any) -> str:
     """The answer as plain JSON text, without one code fence around it. ValueError says what is wrong."""
-    fenced = re.fullmatch(r"```[\w-]*[ \t]*\n(.*?)\n?[ \t]*```", answer.strip(), re.DOTALL)
-    text = fenced[1].strip() if fenced else answer.strip()
+    text = answer.strip()
+    if text.startswith("```") and text.endswith("```"):  # no pattern over all of it: a long run of spaces would hold up Studio
+        head, line, body = text[3:-3].partition("\n")
+        if line and re.fullmatch(r"[\w-]*[ \t]*", head):
+            text = body.strip()
 
     def constant(name: str) -> None:
         raise ValueError(f"{name} is not JSON")
@@ -759,9 +771,15 @@ def _finish_reason(stats: dict[str, Any]) -> str:
     return "length" if stats.get("finish_reason") == "length" else "stop"
 
 
+def check_complete(stats: dict[str, Any]) -> None:
+    """An answer Studio stopped must not look like one the model finished."""
+    if stats.get("finish_reason") == "stopped":
+        raise ApiError(503, "stopped", msg("localapi.stopped"))
+
+
 def finished_calls(plan: api_tools.ToolPlan, stats: dict[str, Any], prefix: str = "call_") -> list[dict[str, Any]]:
     """The tool calls of a finished answer. Error 422 if it tried one and nothing of it can be used."""
-    if not plan.filter.raw or stats.get("finish_reason") == "stopped":
+    if not plan.filter.raw:
         return []
     calls, whole = plan.calls(prefix)
     if not calls and not whole and stats.get("finish_reason") != "length":
@@ -830,10 +848,7 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
         except ApiError as exc:
             logged(request, exc.status, started)
             return exc.response()
-        data = [model_entry(api)]
-        if api.embeddings_available():
-            data.append({"id": studio.wissen.embed_model_name, "object": "model", "created": 0,
-                         "owned_by": "cloudfree-studio"})
+        data = model_entries(api)
         logged(request, 200, started)
         # `has_more` and the ids are for Anthropic clients
         return JSONResponse({"object": "list", "data": data, "has_more": False, "first_id": data[0]["id"],
@@ -868,6 +883,7 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
             if result is not None and req["format"] != "text":
                 result = await _structured(api, request, req, result, job.start)
             if result is not None:
+                check_complete(result[2])
                 calls = finished_calls(job.plan, result[2])
         except ApiError as exc:
             logged(request, exc.status, started)
@@ -914,8 +930,11 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
             if isinstance(texts, str):
                 texts = [texts]
             if (not isinstance(texts, list) or not texts or len(texts) > MAX_EMBED_INPUTS
-                    or not all(isinstance(t, str) and t.strip() and len(t) <= MAX_EMBED_CHARS for t in texts)):
+                    or not all(isinstance(t, str) and t.strip() for t in texts)):
                 raise _invalid(msg("localapi.field.input", n=MAX_EMBED_INPUTS), "input")
+            long = next((i for i, t in enumerate(texts) if len(t) > MAX_EMBED_CHARS), None)
+            if long is not None:
+                raise embed_too_long(long)
             api.slot()
             api.active += 1
             try:
@@ -941,28 +960,38 @@ def register(app: FastAPI, studio: Any) -> LocalApi:
             api.authorize(request)
         except ApiError as exc:
             return exc.response()
-        if name != api.model_name():
+        entry = next((m for m in model_entries(api) if m["id"] == name), None)
+        if entry is None:
             return ApiError(404, "model_not_found", msg("localapi.not_found"), param="model").response()
-        return JSONResponse(model_entry(api), headers={"Cache-Control": "no-store"})
+        return JSONResponse(entry, headers={"Cache-Control": "no-store"})
 
     @app.api_route("/v1/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
                    include_in_schema=False)
     async def v1_unknown(request: Request, rest: str):
         try:
             api.authorize(request)
+            raise ApiError(404, "not_found", msg("localapi.not_found"))
         except ApiError as exc:
-            return exc.response()
-        return ApiError(404, "not_found", msg("localapi.not_found")).response()
+            return anthropic_api.error_response(exc) if rest.split("/")[0] == "messages" else exc.response()
 
     return api
 
 
-def model_entry(api: LocalApi) -> dict[str, Any]:
-    """The active chat model with the names OpenAI, vLLM and Anthropic clients look for."""
-    name, limit = api.model_name(), api.studio.llm.context_limit
-    return {"id": name, "object": "model", "created": 0, "owned_by": "cloudfree-studio",
-            "context_length": limit, "max_model_len": limit, "max_output_tokens": MAX_NEW_TOKENS,
-            "type": "model", "display_name": name, "created_at": "1970-01-01T00:00:00Z"}
+def model_entries(api: LocalApi) -> list[dict[str, Any]]:
+    """The active chat model with the names OpenAI, vLLM and Anthropic clients look for, and the embedding model."""
+    def entry(name: str | None, **more: Any) -> dict[str, Any]:
+        return {"id": name, "object": "model", "created": 0, "owned_by": "cloudfree-studio", **more,
+                "type": "model", "display_name": name, "created_at": "1970-01-01T00:00:00Z"}
+
+    limit = api.studio.llm.context_limit
+    entries = [entry(api.model_name(), context_length=limit, max_model_len=limit, max_output_tokens=MAX_NEW_TOKENS)]
+    if api.embeddings_available():
+        entries.append(entry(api.studio.wissen.embed_model_name, context_length=WHOLE_TOKENS, max_model_len=WHOLE_TOKENS))
+    return entries
+
+
+def embed_too_long(at: int) -> ApiError:
+    return ApiError(400, "context_length_exceeded", msg("localapi.embed_too_long", place=at + 1, limit=WHOLE_TOKENS), param="input")
 
 
 async def _embed(studio: Any, texts: list[str]) -> list[Any]:
@@ -980,7 +1009,9 @@ async def _embed(studio: Any, texts: list[str]) -> list[Any]:
     if blocked:
         raise ApiError(503, "model_blocked", msg("localapi.model_blocked", reason=blocked))
     try:
-        result = await service.call("embed", texts, False)
+        result = await service.call("embed", texts, False, True)
+    except TextTooLong as exc:
+        raise embed_too_long(exc.at) from exc
     except HelperError as exc:
         log.warning("Local API embedding failed: %s", type(exc).__name__)
         raise ApiError(500, "internal", msg("localapi.failed", detail=str(exc))) from exc
@@ -1033,6 +1064,7 @@ async def _structured(api: LocalApi, request: Request, req: dict[str, Any], resu
     """The answer as checked JSON; a wrong one goes back to the model once. None if the client went away."""
     answer, thought, stats = result
     for last in (False, True):
+        check_complete(stats)
         try:
             return parse_json_answer(answer, req["format"], req["schema"]), thought, stats
         except ValueError as exc:
@@ -1111,6 +1143,7 @@ async def _stream(
                 stats = data.get("stats") or {}
             elif event == "error":
                 raise _run_error(data)
+        check_complete(stats)
         calls = finished_calls(plan, stats) if plan is not None else []
         for i, call in enumerate(calls):
             whole = _openai_call(call)

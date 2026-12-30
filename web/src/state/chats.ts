@@ -5,7 +5,7 @@ import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, Cha
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
-import { forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, TEMPORARY_DRAFT } from '../lib/drafts'
+import { chatDraft, draftOf, forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, quotedIn, setQuoted, TEMPORARY_DRAFT } from '../lib/drafts'
 import { forgetQuestions } from '../lib/inputHistory'
 import { storedProjekt } from '../lib/project'
 import { forgetQueues, leaveQueue } from './queue'
@@ -667,9 +667,12 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         setStream(null)
       }
       if (!id) {
+        const draft = draftTemporary ? TEMPORARY_DRAFT : chatDraft(null)
+        const quotes = quotedIn(draft)
+        if (!draftOf(draft).trim()) setQuoted(draft, [])
         try {
           // a new chat belongs to the active project (its context goes to Qwen)
-          const chat = await api.createChat(draftPersona, storedProjekt(), draftTemporary, draftManner)
+          const chat = await api.createChat(draftPersona, storedProjekt(), draftTemporary, draftManner, quotes)
           id = chat.id
           if (chat.temporary) keepOnPage(chat.id, true)
           // the server titles the chat from the first message; mirror that right away
@@ -685,6 +688,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           if (mode.kind === 'message') mode.created?.(chat.id)
           rememberActive(chat.id)
         } catch (err) {
+          setQuoted(draft, quotes) // the message goes back into the field
           endStream()
           throw new Error(errorText(err), { cause: err })
         }
@@ -743,7 +747,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           const edited: UiMessage = {
             ...c.messages[at],
             content,
-            answer_versions: withVersions(c.messages, at),
+            // another question: the answers to the old one are no versions of the new one (like the server)
+            answer_versions: content === c.messages[at].content ? withVersions(c.messages, at) : undefined,
             edited_at: content !== c.messages[at].content ? new Date().toISOString() : c.messages[at].edited_at,
           }
           return { ...c, messages: [...c.messages.slice(0, at), edited, assistant], meta: { ...c.meta, interrupted_edit: null } }

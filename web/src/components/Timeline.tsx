@@ -7,6 +7,7 @@ import {encodeWav,recordClock,toMono16k} from '../lib/dictation'
 import {transcribe} from '../lib/audioTools'
 import {looks,MAX_CLIPS,MAX_CUES,MAX_FILE,MAX_SECONDS,readCut,saveCut} from '../lib/cutProject'
 import {plain,interpolate,type Motion,mix,stereo,sampleRate,span,splitClip,subtitles,subRip,readSubtitles,followCues,shownCues,speechParts,type Clip,type Cue} from '../lib/timeline'
+import {refuseLong} from '../lib/mediaLength'
 import {openStage,videoLength,type Scene,type Stage} from '../lib/timelineStage'
 import {keepPage,undoKeys,useHistory,useUndoAnywhere} from '../lib/history'
 import {ask,useUnsaved} from '../lib/unsaved'
@@ -171,19 +172,21 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
   async function decode(file:File):Promise<Clip> {
     const {name}=file
     if(file.size>MAX_FILE) throw Error(t('creative.timeline.size',{name,limit:formatNumber(MAX_FILE/1e6)}))
+    const unreadable=t('creative.timeline.unreadable',{name}), long=t('creative.timeline.length',{name,minutes:MAX_SECONDS/60})
     const url=URL.createObjectURL(file)
     try{
       const video=file.type.startsWith('video/')
       const seconds=video?await videoLength(url):undefined
+      if(!video) await refuseLong(file,MAX_SECONDS,long,unreadable)
       const context=new OfflineAudioContext(2,1,sampleRate)
       const audio=(seconds??0)<=MAX_SECONDS ? await context.decodeAudioData(await file.arrayBuffer()).catch(()=>undefined) : undefined
       const length=seconds ?? audio?.duration
-      if(!length || !Number.isFinite(length)) throw Error(t('creative.timeline.unreadable',{name}))
-      if(length>MAX_SECONDS) throw Error(t('creative.timeline.length',{name,minutes:MAX_SECONDS/60}))
+      if(!length || !Number.isFinite(length)) throw Error(unreadable)
+      if(length>MAX_SECONDS) throw Error(long)
       return {id:0,file,url,video,audio,duration:length,start:0,end:length,at:0,gain:1,fade:0,pan:0}
     } catch(error) {
       URL.revokeObjectURL(url)
-      throw error instanceof Error && error.message!=='Video' ? error : Error(t('creative.timeline.unreadable',{name}))
+      throw error instanceof Error && error.message!=='Video' ? error : Error(unreadable)
     }
   }
   /** Several files are taken in order: videos join the end, each sound begins at the playhead. */

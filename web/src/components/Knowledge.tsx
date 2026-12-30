@@ -374,7 +374,7 @@ export function KnowledgeSection({
                       {!!f.andere && <> · {t('chatMore.folders.otherFormats', { count: f.andere })}</>}
                     </span>
                   )}
-                  {f.gesperrt && !f.fehlt && <span className="kn-folder__meta is-warn">{t('chatMore.folders.noAccess')}</span>}
+                  {f.gesperrt && !f.fehlt && <span className="kn-folder__meta is-warn">{t(f.ersetzt ? 'chatMore.folders.replaced' : 'chatMore.folders.noAccess')}</span>}
                 </span>
                 <IconButton
                   label={t('chat.knowledge.removeLabel', { name: f.name })}

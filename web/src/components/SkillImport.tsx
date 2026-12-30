@@ -45,13 +45,18 @@ export function SkillImport({ list, onSaved, onOpen }: {
   const [found, setFound] = useState<Found[]>([])
   const [left, setLeft] = useState<Left[]>([])
   const [errors, setErrors] = useState<string[]>([])
+  // foreign instructions wait for the person
+  const [skillsOn, setSkillsOn] = useState(false)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<{ key: number; draft: SkillFormDraft } | null>(null)
 
   const show = (next: Found[]) => {
     setFound(next)
     onOpen(next.length > 0)
-    if (!next.length) setLeft([])
+    if (!next.length) {
+      setLeft([])
+      setSkillsOn(false)
+    }
   }
   const focus = (selector: string) => requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(selector)?.focus())
   const patch = (key: number, change: Partial<Found>) => setFound((all) => all.map((f) => (f.key === key ? { ...f, ...change } : f)))
@@ -90,12 +95,12 @@ export function SkillImport({ list, onSaved, onOpen }: {
     let count = 0
     for (const f of ready) {
       const { mine } = known(f)
-      const text = { when: f.when, text: f.text }
+      const text = { when: f.when, text: f.text, enabled: skillsOn, imported: true } as const
       try {
         if (mine && f.how === 'replace') await api.updateSkill(mine.id, text)
         else {
           const name = freeName(f.name, taken)
-          await api.createSkill({ ...text, name, enabled: true })
+          await api.createSkill({ ...text, name })
           taken.push(name)
         }
         count += 1
@@ -130,7 +135,7 @@ export function SkillImport({ list, onSaved, onOpen }: {
               const name = f.name.trim() || t('share.skills.noName')
               if (editing?.key === f.key) return (
                 <li key={f.key} className="cs-row cs-row--edit">
-                  <SkillForm draft={editing.draft} setDraft={(draft) => setEditing({ key: f.key, draft })} busy={false} error={null} saveLabel={t('share.skills.take')}
+                  <SkillForm draft={editing.draft} setDraft={(draft) => setEditing({ key: f.key, draft })} busy={false} error={null} saveLabel={t('share.skills.take')} noSwitch
                     onCancel={() => { setEditing(null); focus(`[data-found="${f.key}"] [data-act="fix"]`) }}
                     onSave={() => {
                       const { name, when, text } = editing.draft
@@ -194,6 +199,10 @@ export function SkillImport({ list, onSaved, onOpen }: {
               {t('share.skills.leftOut', { count: l.count, name: l.name, files: l.files.join(', ') })} {t('share.skills.leftOutWhy')}
             </p>
           ))}
+          <label className="bt-check si-on">
+            <input type="checkbox" checked={skillsOn} disabled={busy} onChange={(e) => setSkillsOn(e.target.checked)} />
+            {t('share.skills.switchOn')}
+          </label>
           <div className="cs-form__actions">
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { show([]); setErrors([]); focus('.file-field button') }}>{t('common.action.cancel')}</button>
             <button type="button" className="btn btn--primary btn--sm" disabled={busy || !ready.length || !!editing} onClick={() => void save()}>

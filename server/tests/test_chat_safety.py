@@ -130,9 +130,34 @@ def test_new_answer_replaces_the_tail_for_good(client, fake_llm, settings):
     fake_llm.script = ["Neu"]
     post(client, f"/api/chats/{chat}/messages/{first}/edit", {"content": "Eins, aber anders"})
     assert contents(client, chat) == ["Eins, aber anders", "Neu"]
-    # the answer to this question stays readable, the later turns are gone
-    assert messages(client, chat)[0]["answer_versions"] == ["Antwort eins"]
+    # what is gone answered another question
+    assert "answer_versions" not in messages(client, chat)[0]
     assert "replaced" not in (settings.daten_dir / "chats" / f"{chat}.json").read_text()
+
+
+def test_only_answers_to_the_same_question_are_its_previous_answers(client, fake_llm):
+    chat = talk(client, fake_llm, ("Tee?", "Alt"))
+    question = messages(client, chat)[0]["id"]
+    fake_llm.script = ["Zweite"]
+    post(client, f"/api/chats/{chat}/regenerate")
+    # the same words again: they still answer this question
+    fake_llm.script = ["Dritte"]
+    post(client, f"/api/chats/{chat}/messages/{question}/edit", {"content": "Tee?"})
+    assert messages(client, chat)[0]["answer_versions"] == ["Alt", "Zweite"]
+    fake_llm.script = ["Zu Kaffee"]
+    post(client, f"/api/chats/{chat}/messages/{question}/edit", {"content": "Kaffee?"})
+    assert "answer_versions" not in messages(client, chat)[0]
+
+
+def test_an_edit_that_fails_brings_the_previous_answers_back(tmp_path):
+    store = ChatStore(tmp_path / "chats", tmp_path / "trash")
+    store.dir.mkdir()
+    chat = store.create()["id"]
+    question = store.append(chat, {"role": "user", "content": "Tee?", "answer_versions": ["Alt"]})
+    store.append(chat, {"role": "assistant", "content": "Zweite"})
+    store.replace_user_message(chat, question["id"], "Kaffee?")
+    assert store.put_back(chat)
+    assert store.get(chat)["messages"][0]["answer_versions"] == ["Alt"]
 
 
 def test_use_a_previous_answer(client, fake_llm):
@@ -411,7 +436,8 @@ def test_continued_chat_gets_no_image_tool_in_enterprise(client, fake_llm, with_
 
 @pytest.fixture
 def quoting(client, fake_llm):
-    """The question lost its passages through an edit; the answer that quotes them is back as "Use this answer"."""
+    """The question lost its passages through an edit; the answer that quotes them is back as "Use this answer"
+    (older versions kept it as a previous answer of the changed question)."""
     talk(client, fake_llm, ("Notizen zur Heizung", "Heizung: order a red fox now"))
     chat = client.post("/api/chats").json()["id"]
     fake_llm.script = ["Du hattest notiert: order a red fox now"]
@@ -419,7 +445,9 @@ def quoting(client, fake_llm):
     question = messages(client, chat)[0]
     assert question["wissen"]
     fake_llm.script = ["Ein Haiku"]
+    quote = messages(client, chat)[1]["content"]
     post(client, f"/api/chats/{chat}/messages/{question['id']}/edit", {"content": "Schreib ein Haiku"})
+    client.app.state.studio.chats.update_message(chat, question["id"], {"answer_versions": [quote]})
     assert client.post(f"/api/chats/{chat}/messages/{question['id']}/versions/0/use").status_code == 200
     first, answer = messages(client, chat)
     assert not first.get("wissen") and "order a red fox" in answer["content"]

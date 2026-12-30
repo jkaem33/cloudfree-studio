@@ -21,6 +21,7 @@ export const creative = {
     count: 'A project can have up to {count} layers.',
     total: 'All layers together can have up to {limit} megapixels. Delete a layer or use a smaller picture.',
     reduced: '“{name}” was reduced from {from} to {to} pixels. A layer can have up to {limit} megapixels.',
+    tooLarge: '“{name}” has too many pixels. You can add pictures of up to {limit} megapixels.',
     failed: 'This did not work. Try a smaller picture.',
     project: 'This file is not a layer project from Studio, or it is damaged.',
     restart: 'Start again with the original',

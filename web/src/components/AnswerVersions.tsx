@@ -21,7 +21,7 @@ export function AnswerVersions({ versions, swaps, onUse, disabled }: {
       <summary>{t('chatMore.versions.count', { count: versions.length })}</summary>
       {versions.map((answer, n) => (
         <section key={n} className="answer-history__item" aria-label={t('chatMore.versions.nth', { n: n + 1 })}>
-          <Markdown text={answer} />
+          <Markdown answer text={answer} />
           <div className="answer-history__bar">
             {onUse && (
               <button
@@ -80,7 +80,7 @@ export function InterruptedEdit({ edit, onUse, onDiscard, disabled }: {
         {edit.answer && (
           <>
             <h3>{t('chatMore.interruptedEdit.answer')}</h3>
-            <Markdown text={edit.answer} />
+            <Markdown answer text={edit.answer} />
           </>
         )}
         <div className="answer-history__bar">

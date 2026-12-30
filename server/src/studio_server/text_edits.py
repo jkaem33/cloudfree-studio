@@ -8,13 +8,16 @@
 
 The search text has to fit exactly one place. Whitespace may differ only if there is still exactly one
 place. `web/src/lib/editBlocks.ts` does the same for the code area; both run the cases in
-`server/tests/edit_blocks.json`. Texts here have "\\n" as the line end (`agent_files.py` keeps the real ones).
+`server/tests/edit_blocks.json`. Texts here have "\\n" as the line end (`agent_files.py` keeps the real ones), and only
+"\\n" ends a line on both sides: the numbers of a changed place are counted in the page and used here.
 Error texts are for the model, so they are English.
 """
 
 from __future__ import annotations
 
+import difflib
 import re
+from array import array
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
@@ -23,7 +26,9 @@ _MIDDLE = re.compile(r"\s*={5,9}\s*")
 _END = re.compile(r"\s*>{5,9} ?REPLACE\s*", re.IGNORECASE)
 _NEW_START = re.compile(r"\s*<{5,9} ?CONTENT\s*", re.IGNORECASE)
 _NEW_END = re.compile(r"\s*>{5,9} ?END\s*", re.IGNORECASE)
-_FENCE = re.compile(r"\s*(`{3,}|~{3,})[^\n]*\n(.*?)\n?[ \t]*\1\s*", re.DOTALL)
+_FENCE = re.compile(r"(`{3,}|~{3,})[^\n]*\n")
+MARKS_MAX = 50  # "=======" lines in one block: each is one more way to read it
+WORK_MAX = 4_000_000  # steps of one comparison, about a second
 
 
 class EditError(ValueError):
@@ -42,6 +47,73 @@ def lines_of(text: str) -> list[str]:
     return text.split("\n") if text else []
 
 
+def newlines(text: str) -> str:
+    """The text with "\\n" as its only line end."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+class LineDiff(difflib.SequenceMatcher):
+    """The differences of two lists of lines, as in difflib, but with a limit for the work (Myers): it grows with the
+    differences and not with the length. Above the limit (`rough`) everything between the first and the last difference
+    counts as replaced."""
+
+    def __init__(self, old: list[str], new: list[str]) -> None:
+        super().__init__(None, "", "", False)
+        self.a, self.b = old, new
+        short = min(len(old), len(new))
+        start = next((i for i in range(short) if old[i] != new[i]), short)
+        end = next((i for i in range(short - start) if old[-1 - i] != new[-1 - i]), short - start)
+        middle = _common(old[start:len(old) - end], new[start:len(new) - end])
+        self.rough = middle is None
+        self._same = [difflib.Match(a, b, size) for a, b, size in (
+            (0, 0, start), *((start + a, start + b, size) for a, b, size in middle or ()), (len(old) - end, len(new) - end, end)) if size]
+        self._same.append(difflib.Match(len(old), len(new), 0))
+
+    def get_matching_blocks(self) -> list[difflib.Match]:
+        return self._same
+
+
+def _common(old: list[str], new: list[str]) -> list[tuple[int, int, int]] | None:
+    """The runs of equal lines on the shortest way from `old` to `new`; None: that takes too long."""
+    n, m, work = len(old), len(new), 0
+    if not n or not m:
+        return []
+    most = min(n + m, int((2 * WORK_MAX) ** 0.5))
+    # ends[k]: how far down `old` each diagonal k gets with d differences; before[d]: the same one difference earlier
+    ends, middle = array("i", bytes(4 * (2 * most + 3))), most + 1
+    before: list[array[int]] = []
+    for d in range(most + 1):
+        before.append(ends[middle - d - 1:middle + d + 2])
+        for k in range(-d, d + 1, 2):
+            at = middle + k
+            x = ends[at + 1] if k == -d or k != d and ends[at - 1] < ends[at + 1] else ends[at - 1] + 1
+            began = x
+            while x < n and x - k < m and old[x] == new[x - k]:
+                x += 1
+            ends[at] = x
+            work += x - began + 1
+            if x >= n and x - k >= m:
+                return _way_back(before, n, m)
+            if work > WORK_MAX:
+                return None
+    return None
+
+
+def _way_back(before: list[array[int]], x: int, y: int) -> list[tuple[int, int, int]]:
+    runs = []
+    for d in range(len(before) - 1, 0, -1):
+        ends, k = before[d], x - y
+        down = k == -d or k != d and ends[k + d] < ends[k + d + 2]
+        came = ends[k + d + 2] if down else ends[k + d]
+        start = came if down else came + 1
+        if x > start:
+            runs.append((start, start - k, x - start))
+        x, y = came, came - k - 1 if down else came - k + 1
+    if x:
+        runs.append((0, 0, x))
+    return runs[::-1]
+
+
 def parse_blocks(answer: str) -> list[Block]:
     """The blocks in an answer; [] if there are none. EditError for a block that is not complete."""
     blocks: list[Block] = []
@@ -57,6 +129,8 @@ def parse_blocks(answer: str) -> list[Block]:
             marks = [i for i, text in enumerate(inside) if _MIDDLE.fullmatch(text)]
             if not marks:
                 raise EditError("A block has no '=======' line between the old and the new lines.")
+            if len(marks) > MARKS_MAX:
+                raise EditError(f"A block has more than {MARKS_MAX} '=======' lines. Write several smaller blocks.")
             blocks.append(Block([(inside[:i], inside[i + 1:]) for i in reversed(marks)]))
             inside = None
         else:
@@ -77,8 +151,15 @@ def parse_content(answer: str) -> str | None:
             raise EditError("The contents have no '>>>>>>> END' line at their end.")
         text = "\n".join(lines[start + 1:end])
         return text + "\n" if text else ""
-    fence = _FENCE.fullmatch(answer)
-    return fence[2] + "\n" if fence else None
+    text = answer.strip()
+    fence = _FENCE.match(text)
+    if fence is None:
+        return None
+    # the last characters close it, with as many signs as opened it
+    closing = min(len(fence[1]), len(text) - len(text.rstrip(fence[1][0])))
+    if closing < 3 or len(text) - closing < fence.end():
+        return None
+    return text[fence.end():len(text) - closing].rstrip(" \t").removesuffix("\n") + "\n"
 
 
 def _places(lines: Sequence[str], search: Sequence[str], key: Callable[[str], str]) -> list[int]:

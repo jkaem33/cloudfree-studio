@@ -12,6 +12,12 @@ type Kept<T> = { chat: string; value: T }
 /** `files.documents.chat.new`; the name of the message comes last, `forgetChatDrafts` looks for it. */
 const nameOf = (kind: Kind, chat: string) => `files.${kind}.${chat}`
 
+/** What names a file on its chip. The other fields are plain values too; what is stored can come from a restored backup. */
+const NAMED: Record<Kind, string[]> = { documents: ['id', 'name', 'kind'], images: ['id', 'name'], chats: ['id', 'title'] }
+const usable = (kind: Kind, value: unknown) =>
+  !!value && NAMED[kind].every((field) => typeof (value as Record<string, unknown>)[field] === 'string') &&
+  Object.values(value).every((v) => v === null || typeof v !== 'object')
+
 export function keptFiles<T extends { id: string }>(kind: Kind): Kept<T>[] {
   const found: Kept<T>[] = []
   try {
@@ -20,7 +26,7 @@ export function keptFiles<T extends { id: string }>(kind: Kind): Kept<T>[] {
       if (!key.startsWith(start)) continue
       const chat = key.slice(start.length)
       const values: unknown = JSON.parse(draftOf(nameOf(kind, chat)))
-      if (Array.isArray(values)) found.push(...(values as T[]).filter((v) => typeof v?.id === 'string').map((value) => ({ chat, value })))
+      if (Array.isArray(values)) found.push(...(values as T[]).filter((v) => usable(kind, v)).map((value) => ({ chat, value })))
     }
   } catch {
     /* a blocked store or a broken entry: the message starts without files */

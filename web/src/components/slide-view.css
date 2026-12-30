@@ -103,3 +103,10 @@
   color: var(--ink-2);
   font-size: var(--fs-sm);
 }
+.sv-foot:first-child {
+  margin-bottom: var(--s-4);
+}
+/* the next slides are drawn before this comes into sight */
+.sv-end {
+  height: 1px;
+}

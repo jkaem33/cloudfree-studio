@@ -19,7 +19,7 @@ from .knowledge import WissenError
 from .schedule_files import SETTLE_SECONDS, Inbox, SaveTo, Watch
 from .schedule_files import save as save_file
 from .schedule_times import missed, moment, upcoming
-from .storage import load_or_set_aside, write_json
+from .storage import fitting, load_or_set_aside, write_json
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,11 @@ CONTINUE_ROUNDS = 4
 KEPT_RUNS = 5
 KEPT_FILES = 20  # a watched folder has one run for each file, and they may come together
 KEPT_CHARS = 40000
+# What a row holds only while it runs, is due by hand or will be tried again
+RUN_KEYS = ("manual", "by_hand", "started", "file", "tries", "hand_tries")
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_LAST_MOMENT = 253_402_300_799  # the year 9999: no clock and no page knows a later one
+_RUN = {**dict.fromkeys(("text", "model", "error", "file", "saved", "save_error"), str), "sources": [str]}
 
 
 NodeId = Annotated[int, Field(strict=True, ge=1, le=9007199254740991)]
@@ -216,37 +221,53 @@ async def execute_graph(spec, source, infer, run, result):
     return "\n".join(text for key, text in values.items() if key not in consumed and text is not None)
 
 
+def is_moment(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= _LAST_MOMENT
+
+
 def sound(row):
     try:
-        Spec.model_validate(row)
-        return bool(isinstance(row["id"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", row["id"])
-                    and isinstance(row["enabled"], bool) and isinstance(row["next"], (int, float))
-                    and isinstance(row.get("manual", 0), (int, float)) and isinstance(row.get("file", ""), str)
-                    and all(isinstance(run["at"], (int, float)) for run in row["history"]))
+        Spec.model_validate(row, strict=True)
+        return bool(isinstance(row["id"], str) and _ID.fullmatch(row["id"])
+                    and isinstance(row["enabled"], bool) and is_moment(row["next"])
+                    and is_moment(row.get("manual", 0)) and isinstance(row.get("file", ""), str)
+                    and (row.get("started") is None or is_moment(row["started"])) and isinstance(row["history"], list)
+                    and all(fitting(run, _RUN) == run and is_moment(run["at"]) and is_moment(run.get("late", 0))
+                            for run in row["history"]))
     except (ValueError, TypeError, KeyError):
         return False
+
+
+def at_rest(row):
+    """Off, and nothing left of a run: this row starts only after the person switched it on."""
+    return {**{key: value for key, value in row.items() if key not in RUN_KEYS}, "enabled": False}
 
 
 def checked(row):
     """The row as it is, or a switched-off stand-in that keeps the damaged entry for the person."""
     if sound(row):
         return row
-    if isinstance(row, dict) and "damaged" in row and row.get("enabled") is False and isinstance(row.get("id"), str):
-        # Already a stand-in. An older Studio makes one of an entry it does not know (a time of day, a folder)
-        return dict(row["damaged"], enabled=False) if sound(row["damaged"]) else row
+    kept, uid = row, None
     name = row.get("name") if isinstance(row, dict) else None
-    # The same entry gets the same id on every read, so its Remove button works
-    uid = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()[:32]
-    log.warning("Scheduled workflow %s is damaged and stays off", uid)
+    if isinstance(row, dict) and "damaged" in row and row.get("enabled") is False:
+        # Already a stand-in. An older Studio makes one of an entry it does not know (a time of day, a folder)
+        kept = row["damaged"]
+        if sound(kept):
+            return at_rest(kept)
+        uid = row["id"] if isinstance(row.get("id"), str) and _ID.fullmatch(row["id"]) else None
+    if uid is None:
+        # The same entry gets the same id on every read, so its Remove button works
+        uid = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()[:32]
+        log.warning("Scheduled workflow %s is damaged and stays off", uid)
     return {"id": uid, "name": name[:100] if isinstance(name, str) and name else "?", "steps": [], "text": "",
             "minutes": 60, "profile": "normal", "knowledge": False, "enabled": False, "next": 0, "history": [],
-            "damaged": row}
+            "damaged": kept}
 
 
 class Run:
     def __init__(self, foreign=False):
         self.stopped = False
-        self.foreign = foreign  # the text comes from a file somebody put in a folder
+        self.foreign = foreign  # text of files goes along: from a watched folder or from the knowledge
 
     async def is_disconnected(self):
         return self.stopped
@@ -338,7 +359,7 @@ class Schedules:
         else:
             hand = row.pop("by_hand", False)
             started = row.pop("started", None) is not None
-            for key in ("tries", "hand_tries", "manual", "file"):
+            for key in RUN_KEYS:
                 row.pop(key, None)
             if action == "stop":
                 if row.get("once") and started and not hand:
@@ -493,7 +514,7 @@ class Schedules:
             result["file"] = row["file"]
         row["started"] = now
         self.save(rows)
-        run = self.active[uid] = Run(foreign=bool(spec.watch))
+        run = self.active[uid] = Run(foreign=bool(spec.watch or spec.knowledge))
         retry = False
         infer = partial(complete, self.infer)
         try:

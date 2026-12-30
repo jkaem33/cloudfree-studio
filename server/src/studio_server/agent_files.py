@@ -11,23 +11,24 @@ order mark and its line ends, line by line if they are mixed.
 from __future__ import annotations
 
 import codecs
-import difflib
+import contextlib
+import errno
 import hashlib
 import os
 import re
-import shutil
+import secrets
 import stat as stat_mod
-import tempfile
 import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, BinaryIO, Iterator, Mapping
 
 from . import i18n, platform_support
 from .config import SERVER_DIR
-from .knowledge import SF_DATALESS, SKIP_DIRS, Folders, WissenError, _fold, _hidden, _win_hidden, _within
+from .knowledge import SKIP_DIRS, Folders, WissenError, _fold, _hidden, _win_hidden, _within
 from .storage import replace
+from .text_edits import LineDiff
 
 FILE_MAX_BYTES = 2_000_000
 LIST_MAX = 250
@@ -51,6 +52,11 @@ _BINARY = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tif", ".tiff", "
            ".pptx", ".odt", ".ods", ".odp", ".pages", ".numbers", ".zip", ".gz", ".tgz", ".7z", ".rar", ".dmg", ".iso", ".mp3",
            ".m4a", ".wav", ".flac", ".mp4", ".mov", ".mkv", ".avi", ".webm", ".exe", ".dll", ".so", ".dylib", ".o", ".a", ".class",
            ".jar", ".pyc", ".whl", ".woff", ".woff2", ".ttf", ".otf", ".sqlite", ".db", ".gguf", ".safetensors", ".bin", ".psd"}
+# Windows cannot open a file relative to a folder that is already open
+_BY_FOLDER = os.open in os.supports_dir_fd
+_FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+_NO_LINK = getattr(os, "O_NOFOLLOW", 0)
+_BYTES = getattr(os, "O_BINARY", 0)
 _UMASK = os.umask(0)
 os.umask(_UMASK)
 _WINDOWS_NAMES = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)
@@ -82,7 +88,7 @@ i18n.register({
         "en": "{path} is too large (over {mb} MB).", "de": "{path} ist zu groß (über {mb} MB)."},
     "agent.file.binary": {"en": "{path} is not a text file.", "de": "{path} ist keine Textdatei."},
     "agent.file.cloud": {
-        "en": "{path} is only in iCloud and not on this computer.", "de": "{path} liegt nur in iCloud und nicht auf diesem Computer."},
+        "en": "{path} is only in the cloud and not on this computer.", "de": "{path} liegt nur in der Cloud und nicht auf diesem Computer."},
     "agent.file.encoding": {
         "en": "{path} is stored as {encoding}, which has no “{char}”. Use other characters.",
         "de": "{path} ist als {encoding} gespeichert, darin gibt es kein „{char}“. Nimm andere Zeichen."},
@@ -107,7 +113,7 @@ def digest(data: bytes) -> str:
 
 
 def secret_name(name: str) -> bool:
-    return bool(_SECRET.fullmatch(name))
+    return bool(_SECRET.fullmatch(unicodedata.normalize("NFC", name)))  # a Mac can keep an umlaut in two parts
 
 
 def printable(name: str) -> str:
@@ -147,22 +153,12 @@ def with_line_ends(raw: str, text: str) -> str:
     usual = max(sorted(kinds), key=found.count)
     if len(kinds) == 1:
         return text.replace("\n", usual)
-    old, new = _ENDS.split(raw), text.split("\n")
+    new = text.split("\n")
     ends = [usual] * len(new)
-    start = 0
-    while start < min(len(old), len(new)) and old[start] == new[start]:
-        start += 1
-    end = 0
-    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
-        end += 1
-    pairs = [(i, i) for i in range(start)]
-    pairs += [(len(old) - 1 - i, len(new) - 1 - i) for i in range(end)]
-    for _, a, a2, b, b2 in difflib.SequenceMatcher(None, old[start:len(old) - end], new[start:len(new) - end], False).get_opcodes():
+    for _, a, a2, b, b2 in LineDiff(_ENDS.split(raw), new).get_opcodes():
         if a2 - a == b2 - b:  # the same lines, or as many others in their place
-            pairs += [(start + a + i, start + b + i) for i in range(a2 - a)]
-    for a, b in pairs:
-        if a < len(found):
-            ends[b] = found[a]
+            kept = found[a:a2]  # the last line has no end
+            ends[b:b + len(kept)] = kept
     return "".join(line + end for line, end in zip(new[:-1], ends, strict=False)) + new[-1]
 
 
@@ -270,26 +266,139 @@ class Folder:
             raise Refused("agent.file.name", path=part)
         return part, False
 
+    def target(self, raw: Any, source: str | None) -> str:
+        """The new path of `source`. A disk that ignores upper and lower case finds "readme.md" under "README.md":
+        that is the same file, and it gets the new spelling."""
+        rel, path = self.path(raw, new=True)
+        if rel and rel == source:
+            name = self.clean(raw)[-1]
+            if unicodedata.normalize("NFC", name) != unicodedata.normalize("NFC", path.name):
+                return "/".join([*rel.split("/")[:-1], name])
+        return rel
+
+    def taken(self, rel: str, by: str | None = None) -> bool:
+        """Is something at `rel`? Not `by` itself, which such a disk also finds under its new spelling."""
+        path = self.root / rel
+        if by is not None and rel != by and _fold(rel) == _fold(by):
+            return path.name in os.listdir(path.parent)
+        return os.path.lexists(path)
+
+    # ---- Opening ----------------------------------------------------------------------------
+    # `path` looks at names. Somebody else who may write in the folder could put a link in place of a folder right after
+    # that. So everything is opened from the chosen folder down, part by part, and a link on the way is an error.
+    @contextlib.contextmanager
+    def _inside(self, rel: str, create: bool = False) -> Iterator[int | None]:
+        """The open folder `rel`. None on Windows: there it only has to lie where its path says."""
+        parts = rel.split("/") if rel else []
+        if not _BY_FOLDER:
+            folder = self.root / rel
+            for _ in range(2):  # before a new folder is made, and after it
+                if _fold(os.path.realpath(folder)) != _fold(folder):
+                    raise Refused("agent.file.link", path=rel or self.root.name)
+                if create:
+                    folder.mkdir(parents=True, exist_ok=True)
+            yield None
+            return
+        at = self._open_root()
+        try:
+            for n, part in enumerate(parts, 1):
+                try:
+                    try:
+                        below = os.open(part, _FOLDER | _NO_LINK, dir_fd=at)
+                    except FileNotFoundError:
+                        if not create:
+                            raise
+                        with contextlib.suppress(FileExistsError):
+                            os.mkdir(part, dir_fd=at)
+                        below = os.open(part, _FOLDER | _NO_LINK, dir_fd=at)
+                except OSError as exc:
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise Refused("agent.file.link", path="/".join(parts[:n])) from None
+                    raise
+                above, at = at, below
+                os.close(above)
+            yield at
+        finally:
+            os.close(at)
+
+    def _open_root(self) -> int:
+        """The chosen folder. A link in its place, or in place of a folder above it, leads somewhere else."""
+        try:
+            if whole := getattr(os, "O_NOFOLLOW_ANY", 0):  # macOS looks at the whole path
+                return os.open(self.root, _FOLDER | whole)
+            through = getattr(os, "O_PATH", 0)  # a folder above may let us pass and still not be readable
+            at = os.open(self.root.anchor, _FOLDER | through)
+            parts = self.root.parts[1:]
+            for n, part in enumerate(parts, 1):
+                try:
+                    below = os.open(part, _FOLDER | _NO_LINK | (through if n < len(parts) else 0), dir_fd=at)
+                finally:
+                    os.close(at)
+                at = below
+            return at
+        except OSError:
+            raise Refused("agent.file.folder_gone", path=self.root.name) from None
+
+    @contextlib.contextmanager
+    def open(self, rel: str) -> Iterator[BinaryIO]:
+        """The file `rel`, spelled as `path` or `walk` gave it."""
+        above, _, name = rel.rpartition("/")
+        with self._inside(above) as folder:
+            file = self.root / rel if folder is None else name
+            kind = os.stat(file, dir_fd=folder, follow_symlinks=False).st_mode
+            if not stat_mod.S_ISREG(kind):
+                raise Refused("agent.file.link" if stat_mod.S_ISLNK(kind) else "agent.file.not_a_file", path=rel)
+            fd = os.open(file, os.O_RDONLY | _BYTES | _NO_LINK | getattr(os, "O_NONBLOCK", 0), dir_fd=folder)
+        try:
+            if not stat_mod.S_ISREG(os.fstat(fd).st_mode):
+                raise Refused("agent.file.not_a_file", path=rel)
+            if folder is None:
+                self._really_there(rel, fd)
+        except BaseException:
+            os.close(fd)
+            raise
+        with os.fdopen(fd, "rb") as f:
+            yield f
+
+    def _really_there(self, rel: str, fd: int) -> None:
+        """Windows: is this open file the one that lies at `rel`, without any link on the way?"""
+        real = os.path.realpath(self.root / rel)
+        if _fold(real) == _fold(self.root / rel):
+            with open(real, "rb") as there:
+                if os.path.sameopenfile(fd, there.fileno()):
+                    return
+        raise Refused("agent.file.link", path=rel)
+
     # ---- Reading ----------------------------------------------------------------------------
     def load(self, raw: Any) -> tuple[str, TextFile]:
-        rel, path = self.path(raw)
-        return rel, self.read(rel, path)
+        rel, _ = self.path(raw)
+        return rel, self.read(rel)
 
-    def read(self, rel: str, path: Path) -> TextFile:
-        if secret_name(path.name):
+    def read(self, rel: str) -> TextFile:
+        if secret_name(rel.rsplit("/", 1)[-1]):
             raise Refused("agent.file.secret", path=rel)
         try:
-            st = path.lstat()
-            if not stat_mod.S_ISREG(st.st_mode):
-                raise Refused("agent.file.not_a_file", path=rel)
-            if getattr(st, "st_flags", 0) & SF_DATALESS:
+            if platform_support.only_online((self.root / rel).lstat()):  # before it is opened: that could fetch it
                 raise Refused("agent.file.cloud", path=rel)
-            if st.st_size > FILE_MAX_BYTES:
-                raise Refused("agent.file.too_big", path=rel, mb=FILE_MAX_BYTES // 1_000_000)
-            data = path.read_bytes()
+            with self.open(rel) as f:
+                data = f.read(FILE_MAX_BYTES + 1)
         except OSError as exc:
             raise Refused("agent.file.denied", path=rel, reason=exc.strerror or type(exc).__name__) from None
+        if len(data) > FILE_MAX_BYTES:
+            raise Refused("agent.file.too_big", path=rel, mb=FILE_MAX_BYTES // 1_000_000)
         return decode(data, rel)
+
+    def _entries(self, rel: str) -> list[tuple[str, bool, bool, int]]:
+        """(name, is a link, is a folder, size) of what is in a folder."""
+        rows = []
+        with self._inside(rel) as folder, os.scandir(self.root / rel if folder is None else folder) as entries:
+            for entry in entries:
+                try:
+                    link, is_dir = entry.is_symlink(), entry.is_dir(follow_symlinks=False)
+                    rows.append((entry.name, link, is_dir, 0 if is_dir or link else entry.stat(follow_symlinks=False).st_size))
+                except OSError:
+                    continue
+        return sorted(rows, key=lambda row: _fold(row[0]))
 
     def walk(self, start: str = "", depth: int = 99, note: Any = None) -> Iterator[tuple[str, Path, bool, int]]:
         """(path, real path, is a folder, size) below `start`. `note(path, reason key)` hears what is left out."""
@@ -300,29 +409,24 @@ class Folder:
         while waiting:
             rel, folder, left = waiting.pop(0)
             try:
-                entries = sorted(os.scandir(folder), key=lambda e: _fold(e.name))
-            except OSError:
+                entries = self._entries(rel)
+            except (OSError, Refused) as exc:
                 if note:
-                    note(rel or ".", "agent.file.denied")
+                    note(rel or ".", exc.key if isinstance(exc, Refused) else "agent.file.denied")
                 continue
-            for entry in entries:
-                name = f"{rel}/{entry.name}" if rel else entry.name
-                path = folder / entry.name
-                try:
-                    link, is_dir = entry.is_symlink(), entry.is_dir(follow_symlinks=False)
-                    size = 0 if is_dir or link else entry.stat(follow_symlinks=False).st_size
-                except OSError:
-                    continue
+            for own_name, link, is_dir, size in entries:
+                name = f"{rel}/{own_name}" if rel else own_name
+                path = folder / own_name
                 why = None
-                if _hidden(entry.name) or _win_hidden(path):
+                if _hidden(own_name) or _win_hidden(path):
                     why = "agent.file.hidden"
                 elif link:
                     why = "agent.file.link"
-                elif is_dir and entry.name in SKIP_DIRS:
+                elif is_dir and own_name in SKIP_DIRS:
                     why = "agent.file.skipped_dir"
                 elif self._own(path):
                     why = "agent.file.studio"
-                elif not is_dir and secret_name(entry.name):
+                elif not is_dir and secret_name(own_name):
                     why = "agent.file.secret"
                 elif printable(name) != name:
                     why = "agent.file.name"
@@ -361,7 +465,7 @@ class Folder:
             if rel not in overlay:
                 raise
         if single is None or single.is_file():
-            look(rel, overlay.pop(rel) or "" if rel in overlay else self.read(rel, single).text)
+            look(rel, overlay.pop(rel) or "" if rel in overlay else self.read(rel).text)
             return hits, len(files), len(hits) >= SEARCH_HITS
         for name, path, is_dir, size in self.walk(start, note=note):
             if len(hits) >= SEARCH_HITS or seen >= SEARCH_FILES or time.monotonic() > until:
@@ -373,7 +477,7 @@ class Folder:
                 look(name, overlay.pop(name) or "")
             elif path.suffix.lower() not in _BINARY and size <= FILE_MAX_BYTES:
                 try:
-                    look(name, self.read(name, path).text)
+                    look(name, self.read(name).text)
                 except Refused as exc:
                     if note and exc.key == "agent.file.secret":
                         note(name, exc.key)
@@ -384,35 +488,75 @@ class Folder:
 
     # ---- Writing (only agent_states.write_all calls these, after it kept a copy) -------------------
     def write(self, rel: str, data: bytes) -> None:
-        """Replace or create a file in one step; the rights of the old one stay."""
+        """Replace or create a file in one step. A new version keeps what belongs to the old one besides its text."""
         rel, path = self.path(rel, new=True)
         if secret_name(path.name):
             raise Refused("agent.file.secret", path=rel)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".studio-", suffix=".tmp", dir=path.parent)
+        above = rel.rpartition("/")[0]
+        part = path.with_name(f".studio-{secrets.token_hex(8)}.tmp")
+        with self._inside(above, create=True) as folder:
+            here = part if folder is None else part.name
+            fd = os.open(here, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BYTES | _NO_LINK, 0o600, dir_fd=folder)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    if folder is None:
+                        self._really_there(f"{above}/{part.name}" if above else part.name, fd)
+                    f.write(data)
+                    f.flush()
+                    if folder is not None:
+                        self._take_over(path.name, folder, fd)
+                    os.fsync(fd)
+                if folder is not None:
+                    os.replace(part.name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
+                elif path.exists():
+                    platform_support.replace_text(path, part)
+                else:
+                    replace(part, path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(here, dir_fd=folder)
+                raise
+
+    @staticmethod
+    def _take_over(name: str, folder: int, new: int) -> None:
         try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            if path.exists():
-                shutil.copymode(path, tmp)
-            elif not platform_support.IS_WINDOWS:
-                os.chmod(tmp, 0o666 & ~_UMASK)  # mkstemp makes a private file
-            replace(tmp, path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+            old = os.open(name, os.O_RDONLY | _NO_LINK | os.O_NONBLOCK, dir_fd=folder)
+        except FileNotFoundError:
+            os.fchmod(new, 0o666 & ~_UMASK)  # until now it was a private file
+            return
+        try:
+            platform_support.keep_traits(old, new)
+        finally:
+            os.close(old)
+
+    def rename(self, source: str, target: str) -> None:
+        """Another name or another place in the folder. Nothing is overwritten."""
+        source = self.path(source)[0]
+        target = self.target(target, source)
+        if self.taken(target, source):
+            raise Refused("agent.file.exists", path=target)
+        (above, _, name), (new_above, _, new_name) = source.rpartition("/"), target.rpartition("/")
+        with self._inside(above) as folder, self._inside(new_above, create=True) as new_folder:
+            if folder is None:
+                platform_support.rename(self.root / source, self.root / target)
+            else:
+                os.rename(name, new_name, src_dir_fd=folder, dst_dir_fd=new_folder)
+
+    def trash(self, rel: str) -> None:
+        rel, path = self.path(rel)
+        with self._inside(rel.rpartition("/")[0]):
+            platform_support.move_to_trash(path)
 
     def sha(self, rel: str) -> str | None:
         """The digest of what is there now, None: nothing. Whatever it is, also what `read` refuses."""
         rel, path = self.path(rel, new=True)
         if not os.path.lexists(path):
             return None
-        if not path.is_file():
-            raise Refused("agent.file.not_a_file", path=rel)
-        with path.open("rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
+        try:
+            with self.open(rel) as f:
+                return hashlib.file_digest(f, "sha256").hexdigest()
+        except OSError as exc:
+            raise Refused("agent.file.denied", path=rel, reason=exc.strerror or type(exc).__name__) from None
 
 
 def _resolved(path: Path) -> Path:

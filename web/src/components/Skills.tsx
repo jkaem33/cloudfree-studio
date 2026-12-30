@@ -3,9 +3,10 @@ import { ChevronDown, Download, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import { shareApi, skillExportUrl, type SkillUsage, type SkillUse } from '../api/share'
 import type { Skill } from '../api/types'
-import { errorText } from '../state/studio'
+import { errorText, useStatus } from '../state/studio'
 import { formatDate, useT } from '../i18n'
 import { downloadLink } from '../lib/chatExport'
+import { importOffered } from '../lib/chatImport'
 import { SKILL_ORDERS, idleFor, sortSkills, type SkillOrder } from '../lib/skillFiles'
 import { DeleteConfirm, useFocusAfterRender } from './settingsParts'
 import { SkillForm, type SkillFormDraft as Draft } from './SkillForm'
@@ -45,6 +46,8 @@ export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; on
   const [reading, setReading] = useState(false)
   const [resetting, setResetting] = useState(false)
   const { root, focusNext } = useFocusAfterRender()
+  // the strict profile of Enterprise passes no skills on and takes none in (the server refuses it)
+  const asFiles = importOffered(useStatus())
 
   const dirty = reading || (!!draft && JSON.stringify(draft) !== JSON.stringify(origin))
   useEffect(() => onDirty(dirty), [dirty, onDirty])
@@ -171,9 +174,11 @@ export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; on
                   />
                 ) : (
                   <div className="cs-row__actions">
-                    <IconButton label={t('share.skills.export', { name: s.name })} size="sm" onClick={() => downloadLink(skillExportUrl(s.id))}>
-                      <Download width={15} height={15} strokeWidth={1.75} aria-hidden />
-                    </IconButton>
+                    {asFiles && (
+                      <IconButton label={t('share.skills.export', { name: s.name })} size="sm" onClick={() => downloadLink(skillExportUrl(s.id))}>
+                        <Download width={15} height={15} strokeWidth={1.75} aria-hidden />
+                      </IconButton>
+                    )}
                     <IconButton label={t('chat.personas.edit', { name: s.name })} size="sm" data-act="edit" onClick={() => openDraft({ id: s.id, name: s.name, when: s.when, text: s.text, enabled: s.enabled })}>
                       <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
                     </IconButton>
@@ -194,7 +199,7 @@ export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; on
             <Plus width={15} height={15} aria-hidden />
             {t('chatTools.skills.add')}
           </button>
-          {list.length > 0 && (
+          {asFiles && list.length > 0 && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => downloadLink(skillExportUrl())}>
               <Download width={15} height={15} strokeWidth={1.75} aria-hidden />
               {t('share.skills.exportAll')}
@@ -206,7 +211,7 @@ export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; on
         // stays mounted while a skill is edited: skills read from a file wait there
         <div className="cs-sec" hidden={!!draft}>
           <SkillTemplates list={list} open={list.length === 0} onAdded={async () => { await load(); onChanged?.() }} />
-          <SkillImport list={list} onOpen={setReading} onSaved={async () => { await load(); onChanged?.() }} />
+          {asFiles && <SkillImport list={list} onOpen={setReading} onSaved={async () => { await load(); onChanged?.() }} />}
           {usage && list.length > 0 && (
             <p className="sk-foot">
               {usage.tokens > 0 && <>{t('share.skills.tokens', { n: usage.tokens })} </>}

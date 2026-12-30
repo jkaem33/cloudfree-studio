@@ -460,6 +460,44 @@ def _stored_language(monkeypatch):
     i18n.set_fallback(None)
 
 
+@pytest.fixture
+def ignores_case(tmp_path, monkeypatch):
+    """A disk that finds "readme.md" under "README.md", as on macOS and Windows. On Linux only as far as os.* goes."""
+    probe = tmp_path / "case-probe"
+    probe.touch()
+    found = probe.with_name("CASE-PROBE").exists()
+    probe.unlink()
+    if found:
+        return
+
+    def on_disk(path, dir_fd=None):
+        if not isinstance(path, (str, os.PathLike)):
+            return path
+        above, name = os.path.split(os.fspath(path))
+        try:
+            names = os.listdir(above or "." if dir_fd is None else dir_fd)
+        except OSError:
+            return path
+        same = [n for n in names if n.casefold() == name.casefold()]
+        return os.path.join(above, same[0]) if same and name not in names else path
+
+    def one(real):
+        return lambda path, *args, **kwargs: real(on_disk(path, kwargs.get("dir_fd")), *args, **kwargs)
+
+    def two(real):
+        def moved(source, target, *, src_dir_fd=None, dst_dir_fd=None):
+            source, there = on_disk(source, src_dir_fd), on_disk(target, dst_dir_fd)
+            new_name = os.path.basename(there) == os.path.basename(source)
+            return real(source, target if new_name else there, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+        return moved
+
+    # `in os.supports_dir_fd` is asked when agent_files is loaded, so before this
+    for name in ("open", "stat", "lstat", "unlink"):
+        monkeypatch.setattr(os, name, one(getattr(os, name)))
+    for name in ("rename", "replace"):
+        monkeypatch.setattr(os, name, two(getattr(os, name)))
+
+
 def read_sse(response) -> list[tuple[str, Any]]:
     events: list[tuple[str, Any]] = []
     event, data = None, []

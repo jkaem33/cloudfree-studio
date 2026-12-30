@@ -15,6 +15,8 @@ from .i18n import current_lang
 
 # Longer text is no number; larger numbers cannot be drawn
 NUMBER_CHARS, LARGEST = 60, 1e100
+# More series or numbers than this are no chart anybody reads (the page has the same limits)
+LABELS_MAX, CELLS_MAX = 200, 5_000
 TYPES = ("bar", "column", "line", "area", "pie", "donut", "doughnut")
 _NUMBER = re.compile(r"[^\d+\-−.,]*([+\-−]?[\d.,'’\s]*\d)[^\d]*")
 
@@ -56,29 +58,35 @@ def _line(value: Any, limit: int = 200) -> str:
     return " ".join(str(value).split())[:limit] if isinstance(value, (str, int, float)) else ""
 
 
-def table_html(code: str) -> str | None:
-    """The chart as an HTML table; None if it is not one."""
+def read(code: str) -> dict[str, Any] | None:
+    """The chart: "type" as written, "title", "unit", "labels" and "series" as (name, values); None if it is not one."""
     try:
         data = json.loads(code)
         labels, series = data["labels"], data["series"]
-        if data["type"].lower() not in TYPES or not isinstance(labels, list) or not 0 < len(labels) <= 200:
+        if data["type"].lower() not in TYPES or not isinstance(labels, list) or not 0 < len(labels) <= LABELS_MAX:
             return None
-        rows = [[number(v) for v in (s["values"] + [None] * len(labels))[: len(labels)]] for s in series]
-        names = [_line(s.get("name"), 80) for s in series]
+        if not isinstance(series, list) or not 0 < len(series) * len(labels) <= CELLS_MAX:
+            return None
+        rows = [(_line(s.get("name"), 80), [number(v) for v in (s["values"] + [None] * len(labels))[: len(labels)]]) for s in series]
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return None
-    if not rows or any(all(v is None for v in r) for r in rows):
+    if any(all(v is None for v in values) for _, values in rows):
         return None
-    unit = _line(data.get("unit"), 20)
-    title = _line(data.get("title"))
-    head = "".join(f"<th>{escape(n)}</th>" for n in names)
+    return {"type": data["type"].lower(), "title": _line(data.get("title")), "unit": _line(data.get("unit"), 20),
+            "labels": [_line(label, 80) for label in labels], "series": rows}
+
+
+def table_html(chart: dict[str, Any]) -> str:
+    """The numbers of a chart as an HTML table."""
+    series, unit = chart["series"], chart["unit"]
+    head = "".join(f"<th>{escape(name)}</th>" for name, _ in series)
     body = "".join(
-        f"<tr><td>{escape(_line(label, 80))}</td>" + "".join(f"<td>{escape(_shown(r[i], unit))}</td>" for r in rows) + "</tr>"
-        for i, label in enumerate(labels)
+        f"<tr><td>{escape(label)}</td>" + "".join(f"<td>{escape(_shown(values[i], unit))}</td>" for _, values in series) + "</tr>"
+        for i, label in enumerate(chart["labels"])
     )
     return (
-        (f"<p><strong>{escape(title)}</strong></p>\n" if title else "")
+        (f"<p><strong>{escape(chart['title'])}</strong></p>\n" if chart["title"] else "")
         + '<div class="table"><table>'
-        + (f"<thead><tr><th></th>{head}</tr></thead>" if any(names) else "")
+        + (f"<thead><tr><th></th>{head}</tr></thead>" if any(name for name, _ in series) else "")
         + f"<tbody>{body}</tbody></table></div>"
     )

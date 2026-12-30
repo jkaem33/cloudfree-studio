@@ -29,6 +29,7 @@ language again when they are known catalog texts (`reason_text`).
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import logging
 import os
@@ -74,6 +75,10 @@ i18n.register({
     # Folders
     "wissen.choose_folder": {"en": "Choose a folder.", "de": "Wähle einen Ordner."},
     "wissen.folder_missing": {"en": "This folder does not exist.", "de": "Diesen Ordner gibt es nicht."},
+    "wissen.folder_name": {
+        "en": "The name of this folder has characters Studio cannot read. Rename it first.",
+        "de": "Im Namen dieses Ordners stehen Zeichen, die Studio nicht lesen kann. Benenne ihn zuerst um.",
+    },
     "wissen.not_a_folder": {"en": "This is not a folder.", "de": "Das ist kein Ordner."},
     "wissen.whole_home": {
         "en": "Your whole home folder is too much. Choose a folder inside it, such as Documents.",
@@ -139,11 +144,23 @@ i18n.register({
     "wissen.shortcut.documents": {"en": "Documents", "de": "Dokumente"},
     "wissen.shortcut.desktop": {"en": "Desktop", "de": "Schreibtisch"},
     # Reasons per file (stored in the index as text; see reason_text)
-    "wissen.file.dataless": {"en": "only in iCloud, not downloaded", "de": "nur in iCloud, nicht geladen"},
+    "wissen.file.dataless": {"en": "only in the cloud, not downloaded", "de": "nur in der Cloud, nicht geladen"},
     "wissen.file.too_big": {"en": "too large (over {mb} MB)", "de": "zu groß (über {mb} MB)"},
     "wissen.file.no_text": {"en": "no text", "de": "kein Text"},
     "wissen.file.unreadable": {"en": "not readable", "de": "nicht lesbar"},
     "wissen.file.index_error": {"en": "Error while indexing", "de": "Fehler beim Indizieren"},
+    "wissen.file.name": {
+        "en": "The file name has characters Studio cannot read. Rename the file, then it is read.",
+        "de": "Im Dateinamen stehen Zeichen, die Studio nicht lesen kann. Benenne die Datei um, dann wird sie gelesen.",
+    },
+    "wissen.file.folder_full": {
+        "en": "not searched: this folder has reached the limit of {max} sections",
+        "de": "wird nicht durchsucht: Dieser Ordner hat die Grenze von {max} Abschnitten erreicht",
+    },
+    "wissen.file.index_full": {
+        "en": "not searched: your folders together have reached the limit of {max} sections",
+        "de": "wird nicht durchsucht: Deine Ordner zusammen haben die Grenze von {max} Abschnitten erreicht",
+    },
     # Status reasons
     "wissen.status.describing": {"en": "Image descriptions running", "de": "Bildbeschreibung läuft"},
     "wissen.status.embed_failed": {
@@ -223,6 +240,10 @@ MAX_FILES_PER_FOLDER = 5000
 # files beyond that are still counted (so the page can say how many are missing), up to here
 COUNT_MAX = 200_000
 MAX_FOLDERS = 20
+# A small file can unpack to a thousand sections. Every section costs 2 KB of memory at a search, so a million costs 2 GB;
+# a folder of 5000 long papers stays below its half
+MAX_CHUNKS = 1_000_000
+MAX_CHUNKS_PER_FOLDER = 500_000
 SKIP_DIRS = {"node_modules", "__pycache__", "venv", "site-packages", "Library", "Photos Library.photoslibrary"}
 # Windows: program data in the home folder (like ~/Library on the Mac)
 APPDATA = "AppData"
@@ -242,8 +263,6 @@ BROWSE_MAX = 400
 ID_RE = re.compile(r"^o-[0-9a-f]{8}$")
 KEY_RE = re.compile(r"^[0-9a-f]{24}$")
 ICLOUD = Path("Library/Mobile Documents/com~apple~CloudDocs")
-# iCloud placeholder ("Optimize Mac Storage"): reading would download the file
-SF_DATALESS = getattr(stat_mod, "SF_DATALESS", 0x40000000)
 # German text (kept for callers that import it); see wissen.file.dataless
 DATALESS_REASON = msg("wissen.file.dataless", "de")
 # search: compute this many rows at once in float32 (the index stays float16)
@@ -284,6 +303,10 @@ def _err(status: int, key: str, **values: Any) -> WissenError:
     return WissenError(status, msg(key, **values))
 
 
+def _limit(number: int) -> str:
+    return f"{number:,}".replace(",", "\u202f")  # a narrow space is right in every language
+
+
 # Stored index reasons that can be shown in another language (with their fixed values)
 _REASON_KEYS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("wissen.file.dataless", {}),
@@ -292,6 +315,9 @@ _REASON_KEYS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("wissen.file.no_text", {}),
     ("wissen.file.unreadable", {}),
     ("wissen.file.index_error", {}),
+    ("wissen.file.name", {}),
+    ("wissen.file.folder_full", {"max": _limit(MAX_CHUNKS_PER_FOLDER)}),
+    ("wissen.file.index_full", {"max": _limit(MAX_CHUNKS)}),
     ("docs.scan", {}),
     ("docs.scan_mac", {}),
     ("docs.scan_pc", {}),
@@ -312,6 +338,8 @@ def reason_text(stored: Any) -> Any:
     """A reason stored in the index, in the current language if it is a known catalog text."""
     if not isinstance(stored, str):
         return stored
+    if stored in ("only in iCloud, not downloaded", "nur in iCloud, nicht geladen"):  # as it was called before
+        return msg("wissen.file.dataless")
     for key, values in _REASON_KEYS:
         if stored in i18n.all_langs(key, **values):
             return msg(key, **values)
@@ -502,6 +530,20 @@ def _rel_parts(path: Path, base: Path) -> tuple[str, ...]:
     return tuple(path.parts[len(base.parts):])
 
 
+# On Linux a file name can be any bytes. Python marks those that are no UTF-8 with these characters, and Windows allows
+# them in a name; no file and no answer of Studio can hold them
+_NO_TEXT = re.compile("[\ud800-\udfff]")
+
+
+def has_text_name(path: Path | str) -> bool:
+    """Can the path be written down?"""
+    return not _NO_TEXT.search(str(path))
+
+
+def printable(path: Path | str) -> str:
+    return _NO_TEXT.sub("\ufffd", str(path))
+
+
 def left_out(path: Path) -> bool:
     """A file no search looks at. "~$Letter.docx": lock file of Word or Excel while the document is open."""
     return _hidden(path.name) or path.name.startswith("~$") or _win_hidden(path)
@@ -527,14 +569,20 @@ class Folders:
         if not (isinstance(row, dict) and isinstance(row.get("id"), str) and ID_RE.match(row["id"])
                 and isinstance(row.get("pfad"), str) and isinstance(row.get("name", ""), str)):
             return False
-        return self.allowed(row) is not None or not os.path.isdir(row["pfad"])
+        try:
+            self.check(row["pfad"])
+        except WissenError:
+            return not os.path.isdir(row["pfad"])
+        return True
 
     def allowed(self, item: dict[str, Any]) -> Path | None:
-        """The folder of an entry as it is now, or None: not there, or not (any more) one to share."""
+        """The folder of an entry as it is now, or None: not there, or not (any more) the one that was shared. A link in
+        its place could lead to any other folder of the person."""
         try:
-            return self.check(item["pfad"])
-        except (WissenError, ValueError):  # ValueError: a zero byte in the path
+            path = self.check(item["pfad"])
+        except WissenError:
             return None
+        return path if _fold(path) == _fold(item["pfad"]) else None
 
     def _save(self) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -620,10 +668,12 @@ class Folders:
             p = self.root / p
         try:
             p = p.resolve(strict=True)
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):  # ValueError: a zero byte in the path
             raise _err(404, "wissen.folder_missing") from None
         if not p.is_dir():
             raise _err(422, "wissen.not_a_folder")
+        if not has_text_name(p):
+            raise _err(422, "wissen.folder_name")
         root = self._root()
         if _fold(p) == _fold(root):
             raise _err(422, "wissen.whole_home")
@@ -679,7 +729,7 @@ class Folders:
             p = Path(raw).expanduser()
             try:
                 p = p.resolve(strict=True)
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError, ValueError):
                 raise _err(404, "wissen.folder_missing") from None
         else:
             p = root
@@ -703,7 +753,7 @@ class Folders:
         try:
             with os.scandir(p) as it:
                 for e in it:
-                    if _hidden(e.name) or not e.is_dir(follow_symlinks=False):
+                    if _hidden(e.name) or not has_text_name(e.name) or not e.is_dir(follow_symlinks=False):
                         continue
                     child = Path(e.path)
                     if at_root and e.name.casefold() == "library":
@@ -851,21 +901,71 @@ def _too_big(kind: str, size: int) -> str | None:
     return msg("wissen.file.too_big", mb=_TEXT_MB) if size > TEXT_MAX_BYTES else None
 
 
-def _check_before_read(path: Path, kind: str) -> None:
-    """Before reading: download nothing from iCloud, load no huge file into memory."""
-    st = path.stat()
-    if getattr(st, "st_flags", 0) & SF_DATALESS:
-        raise _err(422, "wissen.file.dataless")
-    big = _too_big(kind, st.st_size)
+class OnlyOnline(OSError):
+    """The file is only in the cloud: reading it would download it."""
+
+
+_READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+
+
+def _open_inside(path: Path, base: Path) -> int:
+    """Opens a file below `base` for reading, without following a link anywhere below it. FileNotFoundError: there is one."""
+    if os.open in os.supports_dir_fd:
+        at = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        parts = path.relative_to(base).parts
+        for n, part in enumerate(parts, 1):
+            try:
+                inside = os.open(part, _READ if n == len(parts) else os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise FileNotFoundError(errno.ENOENT, "a link", str(path)) from exc
+                raise
+            finally:
+                os.close(at)
+            at = inside
+        return at
+    # Windows: open it, then see whether the same file is there without any link
+    fd = os.open(path, _READ)
+    try:
+        real = path.resolve(strict=True)
+        with open(real, "rb") as there:
+            if _fold(real) == _fold(path) and _within(real, base) and os.path.sameopenfile(fd, there.fileno()):
+                return fd
+        raise FileNotFoundError(errno.ENOENT, "a link", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_shared(path: Path, base: Path, most: int) -> bytes:
+    """At most `most` + 1 bytes of a file in the shared folder `base` (from `Folders.allowed`), for the index and for @.
+
+    The list of the files can be hours old, and somebody else may write in the folder (a synced or a common one). So the
+    question is what is there now: a regular file on this computer, reached without a link. FileNotFoundError: it is not."""
+    if platform_support.only_online(path.lstat()):
+        raise OnlyOnline(str(path))
+    with os.fdopen(_open_inside(path, base), "rb") as file:
+        st = os.fstat(file.fileno())
+        if not stat_mod.S_ISREG(st.st_mode):
+            raise FileNotFoundError(errno.ENOENT, "not a file", str(path))
+        if platform_support.only_online(st):
+            raise OnlyOnline(str(path))
+        return file.read(most + 1)
+
+
+def _bytes(path: Path, kind: str, base: Path | None) -> bytes:
+    try:
+        data = read_shared(path, base or path.parent, PDF_MAX_BYTES if kind in ISOLATED else TEXT_MAX_BYTES)
+    except OnlyOnline:
+        raise _err(422, "wissen.file.dataless") from None
+    big = _too_big(kind, len(data))
     if big:
         raise WissenError(413, big)
+    return data
 
 
-def read_text_file(path: Path) -> list[dict[str, Any]]:
-    _check_before_read(path, "text")
-    data = path.read_bytes()
-    if len(data) > TEXT_MAX_BYTES:
-        raise _err(413, "wissen.file.too_big", mb=_TEXT_MB)
+def read_text_file(path: Path, base: Path | None = None) -> list[dict[str, Any]]:
+    data = _bytes(path, "text", base)
     try:
         text = clean_text(_decode_text(data))
     except DocumentError as exc:
@@ -875,14 +975,11 @@ def read_text_file(path: Path) -> list[dict[str, Any]]:
     return chunk_text(text[:FILE_MAX_CHARS], None, track_lines=True)
 
 
-async def read_file(path: Path, kind: str) -> list[dict[str, Any]]:
-    """Chunks of a file; PDF and Office files in a separate process with a time limit."""
+async def read_file(path: Path, kind: str, base: Path | None = None) -> list[dict[str, Any]]:
+    """Chunks of a file in the shared folder `base`; PDF and Office files in a separate process with a time limit."""
     if kind not in ISOLATED:
-        return await asyncio.to_thread(read_text_file, path)
-    await asyncio.to_thread(_check_before_read, path, kind)
-    data = await asyncio.to_thread(path.read_bytes)
-    if len(data) > PDF_MAX_BYTES:
-        raise _err(413, "wissen.file.too_big", mb=_MB)
+        return await asyncio.to_thread(read_text_file, path, base)
+    data = await asyncio.to_thread(_bytes, path, kind, base)
     try:
         doc = await extract_isolated(path.name, data, EXTRACT_TIMEOUT, FILE_MAX_CHARS)
     except DocumentError as exc:
@@ -936,7 +1033,7 @@ def index_model(head: dict[str, Any]) -> str:
 
 
 def file_key(path: Path) -> str:
-    return hashlib.sha1(str(path).encode("utf-8")).hexdigest()[:24]
+    return hashlib.sha1(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:24]
 
 
 class WissenIndex:
@@ -1056,20 +1153,31 @@ class WissenIndex:
             "errors": sum(1 for e in entries if e.get("fehler")),
         }
 
+    def room(self, folder: str, key: str = "") -> tuple[int, int]:
+        """How many chunks there is room for, besides those of the file `key`: (in the folder, in the whole index)."""
+        own = everything = 0
+        for other, head in self.snapshot().items():
+            if other != key and not head.get("fehler"):
+                n = int(head.get("n_chunks") or 0)
+                everything += n
+                own += n if head.get("ordner") == folder else 0
+        return MAX_CHUNKS_PER_FOLDER - own, MAX_CHUNKS - everything
+
     def _build_matrix(self, model: str | None = None) -> tuple[Any, list[str], Any] | None:
         """All vectors (of `model`, if given) as one float16 matrix (in the thread, under the lock)."""
         import numpy as np
 
-        parts = []
+        wanted = [(key, int(head["n_chunks"]), head) for key, head in self.entries.items()
+                  if head.get("n_chunks") and not head.get("fehler")
+                  # vectors of another model are not comparable (embedded again soon)
+                  and (model is None or index_model(head) == model)]
+        # filled in place: the vectors of all files are never there twice
+        mat: Any = None
+        at = 0
         keys: list[str] = []
         rows = []
         bad: list[str] = []
-        for key, head in self.entries.items():
-            n = int(head.get("n_chunks") or 0)
-            if not n or head.get("fehler"):
-                continue
-            if model is not None and index_model(head) != model:
-                continue  # vectors of another model are not comparable (embedded again soon)
+        for key, n, head in wanted:
             try:
                 vec = np.load(self.dir / f"{key}.npy", allow_pickle=False)
             except Exception:  # noqa: BLE001 - a damaged file can raise nearly anything
@@ -1078,9 +1186,12 @@ class WissenIndex:
             if vec.ndim != 2 or vec.shape != (n, head.get("dims", vec.shape[-1])):
                 bad.append(key)
                 continue
-            if parts and vec.shape[1] != parts[0].shape[1]:
+            if mat is None:
+                mat = np.empty((sum(n for _, n, _ in wanted), vec.shape[1]), dtype=np.float16)
+            if vec.shape[1] != mat.shape[1]:
                 continue
-            parts.append(vec.astype(np.float16, copy=False))
+            mat[at : at + n] = vec
+            at += n
             keys.extend([key] * n)
             rows.append(np.arange(n, dtype=np.int32))
         if bad:
@@ -1088,10 +1199,9 @@ class WissenIndex:
             for key in bad:
                 del self.entries[key]
             self.damaged = True
-        if not parts:
+        if mat is None:
             return None
-        mat = np.concatenate(parts, axis=0)
-        return mat, keys, np.concatenate(rows)
+        return mat[:at], keys, np.concatenate(rows)
 
     def _chunk(self, key: str, i: int, cache: dict[str, Any]) -> dict[str, Any] | None:
         if key not in cache:
@@ -1268,15 +1378,19 @@ class Wissen:
         # count in one pass over the index (do not filter everything per folder)
         counts: dict[str, list[int]] = {}
         for e in self.index.snapshot().values():
-            c = counts.setdefault(str(e.get("ordner")), [0, 0, 0])
-            if e.get("fehler"):
+            c = counts.setdefault(str(e.get("ordner")), [0, 0, 0, 0])
+            if e.get("braucht"):  # over the limit: not broken, only left out
+                c[3] += 1
+            elif e.get("fehler"):
                 c[2] += 1
             else:
                 c[0] += 1
                 c[1] += int(e.get("n_chunks") or 0)
         out = []
         for item in self.folders.items:
-            files, chunks, errors = counts.get(item["id"], (0, 0, 0))
+            files, chunks, errors, full = counts.get(item["id"], (0, 0, 0, 0))
+            scanned = {"uebersprungen": 0, "andere": 0, "gesperrt": False, **self.scanned.get(item["id"], {})}
+            scanned["uebersprungen"] += full
             out.append({
                 **item,
                 "anzeige": self.folders.display(Path(item["pfad"])),
@@ -1284,7 +1398,7 @@ class Wissen:
                 "abschnitte": chunks,
                 "fehler": errors,
                 "fehlt": not os.path.isdir(item["pfad"]),
-                **{"uebersprungen": 0, "andere": 0, "gesperrt": False, **self.scanned.get(item["id"], {})},
+                **scanned,
             })
         return out
 
@@ -1311,7 +1425,7 @@ class Wissen:
     # ---- Scanning the folders (in a thread) -----------------------------------------------------
     def _again(self, old: dict[str, Any], retry: bool) -> bool:
         """Read an unchanged file that failed before? One without permission on every scan, the rest on request."""
-        if not old.get("fehler") or old.get("dataless"):
+        if not old.get("fehler") or old.get("dataless") or old.get("braucht"):
             return False
         return retry or old["fehler"] in i18n.all_langs("wissen.file.unreadable")
 
@@ -1331,9 +1445,10 @@ class Wissen:
             if base is None:
                 # hidden meanwhile, or a link to another place: nothing of it is read, its passages go
                 log.warning("Shared folder %s may not be read any more", item["id"])
-                self.scanned[item["id"]] = {"uebersprungen": 0, "andere": 0, "gesperrt": True}
+                self.scanned[item["id"]] = {"uebersprungen": 0, "andere": 0, "gesperrt": True, "ersetzt": True}
                 continue
             count = other = 0
+            space = min(self.index.room(item["id"]))
             blocked: list[Path] = []
 
             def no_access(exc: OSError) -> None:
@@ -1344,49 +1459,54 @@ class Wissen:
                 d = Path(dirpath)
                 dirnames[:] = sorted(n for n in dirnames if self.folders.opens(d / n))
                 for name in sorted(filenames):
-                    if left_out(d / name):
-                        continue
-                    kind = SUFFIXES.get(os.path.splitext(name)[1].lower())
-                    if kind is None:
-                        other += 1
-                        continue
                     path = d / name
                     try:
+                        if left_out(path):
+                            continue
+                        kind = SUFFIXES.get(os.path.splitext(name)[1].lower())
+                        if kind is None:
+                            other += 1
+                            continue
                         st = path.lstat()
+                        if not stat_mod.S_ISREG(st.st_mode):
+                            continue
+                        count += 1
+                        if count > MAX_FILES_PER_FOLDER:
+                            continue
+                        key = file_key(path)
+                        seen.add(key)
+                        dataless = platform_support.only_online(st)
+                        old = entries.get(key)
+                        if (
+                            old
+                            and old.get("mtime_ns") == st.st_mtime_ns
+                            and old.get("size") == st.st_size
+                            and old.get("ordner") == item["id"]
+                            and bool(old.get("dataless")) == dataless
+                            and not self._again(old, retry)
+                            and (old.get("fehler") or not old.get("n_chunks") or index_model(old) == model)
+                        ):
+                            needs = int(old.get("braucht") or 0)
+                            if not 0 < needs <= space:
+                                continue
+                            space -= needs  # it was too much, and now there is room for it
+                        shown = Path(printable(path))
+                        todo.append({
+                            "key": key,
+                            "pfad": str(shown),
+                            "name": shown.name,
+                            "rel": _shown_path(item.get("name") or base.name, shown, base),
+                            "ordner": item["id"],
+                            "kind": kind,
+                            "mtime_ns": st.st_mtime_ns,
+                            "size": st.st_size,
+                            "dataless": dataless,
+                            "bad_name": shown != path,
+                        })
                     except OSError as exc:
                         no_access(exc)
-                        continue
-                    if not os.path.isfile(path) or os.path.islink(path):
-                        continue
-                    count += 1
-                    if count > MAX_FILES_PER_FOLDER:
-                        continue
-                    key = file_key(path)
-                    seen.add(key)
-                    # never read iCloud placeholders (that would download the file)
-                    dataless = bool(getattr(st, "st_flags", 0) & SF_DATALESS)
-                    old = entries.get(key)
-                    if (
-                        old
-                        and old.get("mtime_ns") == st.st_mtime_ns
-                        and old.get("size") == st.st_size
-                        and old.get("ordner") == item["id"]
-                        and bool(old.get("dataless")) == dataless
-                        and not self._again(old, retry)
-                        and (old.get("fehler") or not old.get("n_chunks") or index_model(old) == model)
-                    ):
-                        continue
-                    todo.append({
-                        "key": key,
-                        "pfad": str(path),
-                        "name": name,
-                        "rel": _shown_path(item.get("name") or base.name, path, base),
-                        "ordner": item["id"],
-                        "kind": kind,
-                        "mtime_ns": st.st_mtime_ns,
-                        "size": st.st_size,
-                        "dataless": dataless,
-                    })
+                    except Exception:  # noqa: BLE001 - one odd file must not stop the scan
+                        log.exception("Could not look at a file: %s", printable(path))
                 if count + other > COUNT_MAX:
                     break
             if count > MAX_FILES_PER_FOLDER:
@@ -1514,12 +1634,20 @@ class Wissen:
         base = {k: item[k] for k in ("pfad", "name", "rel", "ordner", "kind", "mtime_ns", "size")}
         if item.get("dataless"):
             base["dataless"] = True
+
+        async def failed(reason: str, **more: Any) -> bool:
+            entry = {**base, **more, "chunks": [], "fehler": reason, "indexed_at": now_iso()}
+            await asyncio.to_thread(self.index.put, item["key"], entry, None)
+            return True
+
+        if item.get("bad_name"):
+            return await failed(msg("wissen.file.name"))
         path = Path(item["pfad"])
         progress = item.get("_progress")
         if progress is not None:
             # continue: only if the file is unchanged since
             try:
-                st = path.stat()
+                st = path.lstat()
                 same = st.st_mtime_ns == item["mtime_ns"] and st.st_size == item["size"]
             except OSError:
                 same = False
@@ -1527,23 +1655,29 @@ class Wissen:
                 item.pop("_progress", None)
                 progress = None
         if item.get("dataless"):
-            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.dataless"), "indexed_at": now_iso()}, None)
-            return True
+            return await failed(msg("wissen.file.dataless"))
         big = _too_big(item["kind"], int(item.get("size") or 0))
         if big:
-            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": big, "indexed_at": now_iso()}, None)
-            return True
-        try:
-            chunks = progress["chunks"] if progress is not None else await read_file(path, item["kind"])
-        except WissenError as exc:
-            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": exc.detail, "indexed_at": now_iso()}, None)
-            return True
-        except OSError:
-            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.unreadable"), "indexed_at": now_iso()}, None)
-            return True
+            return await failed(big)
+        if progress is not None:
+            chunks = progress["chunks"]
+        else:
+            folder = self.folders.get(item["ordner"])
+            shared = await asyncio.to_thread(self.folders.allowed, folder) if folder else None
+            if shared is None:  # removed or replaced since the scan
+                return await failed(msg("wissen.file.unreadable"))
+            try:
+                chunks = await read_file(path, item["kind"], shared)
+            except WissenError as exc:
+                return await failed(exc.detail)
+            except OSError:
+                return await failed(msg("wissen.file.unreadable"))
+            own, everything = self.index.room(item["ordner"], item["key"])
+            if len(chunks) > min(own, everything):
+                full = ("folder_full", MAX_CHUNKS_PER_FOLDER) if own < everything else ("index_full", MAX_CHUNKS)
+                return await failed(msg(f"wissen.file.{full[0]}", max=_limit(full[1])), braucht=len(chunks))
         if not chunks:
-            await asyncio.to_thread(self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.no_text"), "indexed_at": now_iso()}, None)
-            return True
+            return await failed(msg("wissen.file.no_text"))
         import numpy as np
 
         assert self.service is not None

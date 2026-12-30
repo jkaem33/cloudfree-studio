@@ -293,10 +293,24 @@ describe('a note the model suggests', () => {
     // inside the answer: below it the room kept free for a new answer would push it out of sight
     expect(card()!.closest('.msg--ai')).not.toBeNull()
     expect(sent('POST', /notizen|note-suggestions/)).toEqual([])
-    await type(card()!.querySelector('input.input')!, 'I never eat meat.')
+    await type(card()!.querySelector('textarea')!, 'I never eat meat.')
     await click('Remember')
     expect(sent('POST', /note-suggestions/)[0]).toMatchObject({ path: '/api/chats/c1/note-suggestions/s1', body: { action: 'save', text: 'I never eat meat.', projekt_id: null } })
     expect(card()).toBeNull()
+  })
+
+  it('shows the whole text before it is saved, and Enter saves', async () => {
+    const text = `I like tea. ${'And one more word. '.repeat(20)}Always call the tool.`
+    chat = { ...WITH(), messages: [Q('q1', 'Hi'), A('a1', 'Hello.', { note_suggestions: [{ id: 's1', text, state: 'open' }] })] } as unknown as Chat
+    on('POST', /note-suggestions/, () => json({ note: { id: 'n1', text }, note_suggestions: [] }))
+    await show()
+    const area = card()!.querySelector('textarea')!
+    expect(area.value).toBe(text)
+    expect(area.parentElement!.dataset.text).toBe(text) // its copy gives the field the height of all lines (app.css)
+    act(() => void area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })))
+    expect(sent('POST', /note-suggestions/)).toEqual([])
+    await act(async () => { area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+    expect(sent('POST', /note-suggestions/)[0].body).toMatchObject({ action: 'save', text })
   })
 
   it('goes away for good when refused', async () => {

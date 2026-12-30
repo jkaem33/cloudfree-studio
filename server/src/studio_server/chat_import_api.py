@@ -9,8 +9,9 @@
 4. `DELETE /api/chat-import/{id}` stops and throws the file away; so does an hour without a choice.
 
 An imported chat keeps its dates and its title and remembers where it is from (`imported`). It has a fixed id, so the same
-export twice does not double anything. A chat the person wrote on in Studio is never overwritten. All text of an import
-counts as foreign (`foreign`): it can hold what somebody else wrote, and nothing in it may start a tool by itself.
+export twice does not double anything. A chat the person wrote on in Studio is never overwritten, and an earlier
+state with messages the newer one has not goes to the trash of the chats first. All text of an import counts as foreign
+(`foreign`): it can hold what somebody else wrote, and nothing in it may start a tool by itself.
 """
 
 from __future__ import annotations
@@ -28,12 +29,12 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from . import i18n, platform_support
-from .chat_import import CHATS_MAX, FREE_BYTES, line
+from . import i18n, memory_usage, platform_support
+from .chat_import import ALL_BYTES, CHATS_MAX, FREE_BYTES, MEMORY, line
 from .chats import ChatStore, _row, auto_title
 from .i18n import msg
 from .security import PATH_BODY_LIMITS
-from .storage import now_iso
+from .storage import now_iso, unique_target, write_json
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -70,6 +71,10 @@ i18n.register({
     "import.full": {
         "en": "The free space on the drive was not enough to read this file. Free some space and try again.",
         "de": "Der freie Platz auf dem Laufwerk reichte nicht, um diese Datei zu lesen. Schaff etwas Platz und versuch es noch einmal.",
+    },
+    "import.size": {
+        "en": "The chats in this file are too much for one import (over {gb} GB of text). Split the file and take them over in parts.",
+        "de": "Die Chats in dieser Datei sind zu viel für einen Import (über {gb} GB Text). Teile die Datei auf und übernimm sie in Teilen.",
     },
     "import.read": {"en": "The file could not be read.", "de": "Die Datei ließ sich nicht lesen."},
     "import.none": {
@@ -138,15 +143,34 @@ def studio_chat(chat: dict[str, Any], lang: str) -> dict[str, Any]:
             "messages": messages, "foreign": True, "imported": {"from": chat["source"], "at": now, "updated_at": updated}}
 
 
+def goes_on(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Does `new` hold every message of `old`? The last answer may have grown: several parts in a row are one message."""
+    before, after = old.get("messages") or [], new["messages"]
+    if (old["imported"].get("from") != new["imported"]["from"]
+            or [m.get("role") for m in before] != [m["role"] for m in after[:len(before)]]):
+        return False
+    texts = [(m["content"], str(b.get("content") or "")) for m, b in zip(after, before)]
+    return all(m == b for m, b in texts[:-1]) and all(m.startswith(b) for m, b in texts[-1:])
+
+
 def store_chat(store: ChatStore, chat: dict[str, Any]) -> str:
-    """Writes one chat: "imported", "updated" (a newer state of one nobody wrote on), or "left" as it is."""
+    """Writes one chat: "imported", "updated" (a newer state of one nobody wrote on), "replaced" (the same, but the
+    earlier state had something the newer one has not: it is in the trash now), or "left" as it is."""
     state = state_of(store, chat["id"], chat["updated_at"])
     if state in ("here", "changed"):
         return "left"
     path = store._path(chat["id"])
     assert path is not None
+    how = "imported"
     if state == "newer":
-        old = store._read(path, chat["id"]) or {}
+        old = store._read(path, chat["id"])
+        if old is None:
+            return "left"
+        how = "updated"
+        if not goes_on(old, chat):
+            how = "replaced"
+            store.trash.mkdir(parents=True, exist_ok=True)
+            write_json(unique_target(store.trash, path.name), {**old, "deleted_at": now_iso()})
         before = old.get("messages") or []
         # A message that is still the same stays the one it was: its bookmark and the summaries go by its id
         chat = {**old, **chat, "messages": [
@@ -155,7 +179,7 @@ def store_chat(store: ChatStore, chat: dict[str, Any]) -> str:
     store._write(chat)
     st = path.stat()
     store._rows[path.name] = ((st.st_ino, st.st_size, st.st_mtime_ns), _row(chat))  # or the next list reads every new file again
-    return "updated" if state == "newer" else "imported"
+    return how
 
 
 class ChatImports:
@@ -255,7 +279,10 @@ class ChatImports:
             log.exception("Reading the chats of an export failed")
             job.state, job.error = "failed", msg("import.read")
         finally:
-            (job.folder / "file").unlink(missing_ok=True)
+            if job.state == "failed":  # the page forgets such a job: nothing of it stays on the drive
+                shutil.rmtree(job.folder, ignore_errors=True)
+            else:
+                (job.folder / "file").unlink(missing_ok=True)
 
     async def _scan(self, job: Job) -> None:
         proc = await asyncio.create_subprocess_exec(
@@ -267,22 +294,24 @@ class ChatImports:
         ended = False
         try:
             assert proc.stdout is not None
-            async for raw in proc.stdout:
-                row = json.loads(raw)
-                if "chat" in row and len(job.rows) < CHATS_MAX:
-                    job.rows.append(row["chat"])
-                elif "skipped" in row:
-                    found = job.skipped.setdefault(row["skipped"]["reason"], {"count": 0, "titles": []})
-                    found["count"] += 1
-                    if row["skipped"]["title"] and len(found["titles"]) < TITLES_MAX:
-                        found["titles"].append(row["skipped"]["title"])
-                elif "progress" in row:
-                    job.progress = row["progress"]
-                elif "end" in row:
-                    ended, job.others, job.other_names = True, row["end"]["others"], row["end"]["names"]
-                elif "error" in row:
-                    job.state, job.error = "failed", msg({"zip": "import.zip", "disk": "import.full"}.get(row["error"], "import.read"))
-                    return
+            async with memory_usage.held(proc, MEMORY):
+                async for raw in proc.stdout:
+                    row = json.loads(raw)
+                    if "chat" in row and len(job.rows) < CHATS_MAX:
+                        job.rows.append(row["chat"])
+                    elif "skipped" in row:
+                        found = job.skipped.setdefault(row["skipped"]["reason"], {"count": 0, "titles": []})
+                        found["count"] += 1
+                        if row["skipped"]["title"] and len(found["titles"]) < TITLES_MAX:
+                            found["titles"].append(row["skipped"]["title"])
+                    elif "progress" in row:
+                        job.progress = row["progress"]
+                    elif "end" in row:
+                        ended, job.others, job.other_names = True, row["end"]["others"], row["end"]["names"]
+                    elif "error" in row:
+                        reason = {"zip": "import.zip", "disk": "import.full", "size": "import.size"}.get(row["error"], "import.read")
+                        job.state, job.error = "failed", msg(reason, gb=ALL_BYTES // 1024**3)
+                        return
             await proc.wait()
         finally:
             if proc.returncode is None:
@@ -304,7 +333,8 @@ class ChatImports:
 
     async def _store(self, job: Job, rows: list[dict[str, Any]], lang: str) -> None:
         store = self.studio.chats
-        done = {"imported": 0, "updated": 0, "left": 0, "failed": 0, "first": None}
+        # "replaced": how many of "updated" have their earlier state in the trash
+        done = {"imported": 0, "updated": 0, "replaced": 0, "left": 0, "failed": 0, "first": None}
 
         def one(file: Any, row: dict[str, Any]) -> None:
             try:
@@ -312,6 +342,7 @@ class ChatImports:
                 chat = studio_chat(json.loads(file.read(row["size"])), lang)
                 how = "left" if self.studio.assistant.is_generating(chat["id"]) else store_chat(store, chat)
                 done[how] += 1
+                done["updated"] += how == "replaced"
                 if how != "left":
                     row["status"], done["first"] = "here", done["first"] or chat["id"]
             except OSError as exc:

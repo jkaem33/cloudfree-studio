@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import threading
@@ -23,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictBool
 
-from .chats import ID_RE, ChatStore, display_title, preview
+from .chats import ID_RE, ChatStore, display_title, preview, readable_chat
 from .i18n import msg, register as texts
 from .projects import ASSIGN_CHUNK
 from .storage import now_iso, read_json, write_json
@@ -120,11 +119,8 @@ class Bookmarks:
         raw = path.read_bytes()
         if _MARK not in raw:  # most chats have none: no need to parse them
             return []
-        try:
-            chat = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            return []  # ChatStore reports damaged files
-        return self._of(chat) if isinstance(chat, dict) and chat.get("id") == path.stem else []
+        chat = readable_chat(raw, path.stem)
+        return self._of(chat) if chat else []  # ChatStore reports damaged files
 
     def list(self) -> list[dict[str, Any]]:
         """Newest bookmark first; an answer that is also in a branch once, in the older chat."""

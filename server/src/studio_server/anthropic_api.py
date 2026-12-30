@@ -185,7 +185,7 @@ def count_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) ->
 
 
 # ---- answer ---------------------------------------------------------------------------------
-def _error(exc: ApiError) -> JSONResponse:
+def error_response(exc: ApiError) -> JSONResponse:
     message = exc.message
     if exc.tokens:
         message = msg("anthropic.too_long", need=exc.tokens[0], limit=exc.tokens[1])
@@ -254,6 +254,7 @@ async def _stream(job: Answer, tokens: int) -> AsyncIterator[bytes]:
         for part in close():
             yield part
         kind = ""
+        local_api.check_complete(stats)
         calls = local_api.finished_calls(job.plan, stats, "toolu_")
         for call in calls:
             index += 1
@@ -290,7 +291,7 @@ def register(app: FastAPI, api: LocalApi) -> None:
             api.slot()
         except ApiError as exc:
             logged(request, exc.status, started)
-            return _error(exc)
+            return error_response(exc)
         job = Answer(api, req)
         if req["stream"]:
             logged(request, 200, started)
@@ -304,10 +305,11 @@ def register(app: FastAPI, api: LocalApi) -> None:
                 logged(request, 499, started)
                 return JSONResponse({}, status_code=499)
             answer, thought, stats = result
+            local_api.check_complete(stats)
             calls = local_api.finished_calls(job.plan, stats, "toolu_")
         except ApiError as exc:
             logged(request, exc.status, started)
-            return _error(exc)
+            return error_response(exc)
         finally:
             job.release()
         content: list[dict[str, Any]] = []
@@ -329,5 +331,5 @@ def register(app: FastAPI, api: LocalApi) -> None:
                 raise _invalid(msg("localapi.field.json"))
             tokens = count_tokens(parse_messages(body.get("system"), body.get("messages")), parse_tools(body)[0])
         except ApiError as exc:
-            return _error(exc)
+            return error_response(exc)
         return JSONResponse({"input_tokens": tokens}, headers={"Cache-Control": "no-store"})

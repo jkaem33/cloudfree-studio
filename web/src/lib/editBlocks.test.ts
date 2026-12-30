@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import cases from '../../../server/tests/edit_blocks.json'
-import { applyBlocks, leaveOut, parseBlocks, type Place } from './editBlocks'
+import { applyBlocks, leaveOut, linesOf, parseBlocks, type Place } from './editBlocks'
 import { diffLines, placesOf } from './diff'
 
 interface Case { name: string; text: string; answer: string; result?: string | null; error?: string }
@@ -17,6 +17,20 @@ describe('search/replace blocks, the same cases as on the server', () => {
     it(`leaves out ${JSON.stringify(one.places)}`, () => {
       if (one.result === null) expect(() => leaveOut(one.before, one.after, one.places)).toThrow()
       else expect(leaveOut(one.before, one.after, one.places)).toBe(one.result)
+    })
+  }
+})
+
+describe('only a line feed ends a line, in the difference as on the server', () => {
+  for (const { text, count } of cases.lines) {
+    it(JSON.stringify(text), () => {
+      expect(linesOf(text)).toHaveLength(count)
+      expect(diffLines(text, text)).toHaveLength(count)
+      // a change below it keeps its number, so leaving it out takes exactly this one back
+      const before = `${text}\nsame\nold\nsame\nold`, after = `new\n${text}\nsame\nNEW\nsame\nNEW`
+      const places = placesOf(diffLines(before, after))
+      expect(places.map(([from]) => from)).toEqual(text ? [0, count + 1, count + 3] : [0, 2, 4])
+      expect(leaveOut(before, after, [places[1]])).toBe(`new\n${text}\nsame\nold\nsame\nNEW`)
     })
   }
 })

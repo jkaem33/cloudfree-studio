@@ -21,8 +21,8 @@ export const TEMPORARY_DRAFT = 'chat.temporary'
 const pageOnly = new Set([TEMPORARY_DRAFT])
 /** What belongs to a message besides its text (attachments.ts): files, and earlier chats as sources. */
 const ATTACHED = ['files.documents.', 'files.images.', 'files.chats.']
-/** `queue.`: files of messages that wait in the chat (state/queue.ts). */
-const ofMessage = (name: string) => name.replace(/^(files|queue)\.(documents|images|chats)\./, '')
+/** `queue.`: files of messages that wait in the chat (state/queue.ts); `from.`: see `quotedIn`. */
+const ofMessage = (name: string) => name.replace(/^((files|queue)\.(documents|images|chats)|from)\./, '')
 /** Is anything written or attached there? */
 export const hasDraft = (message: string) => ['', ...ATTACHED].some((kind) => !!draftOf(kind + message))
 /** A message of a temporary chat: nothing about it is stored. */
@@ -112,10 +112,23 @@ export function leaveDraft(id: string): () => void {
   return () => names.forEach((name, i) => were[i] && setDraft(name, were[i]))
 }
 
+/**
+ * Chats the unsent message of a new chat quotes. They go to the server with it: text from a document or a
+ * program that stands in one of them stays foreign text in the new chat.
+ */
+export const quotedIn = (message: string) => draftOf(`from.${message}`).split(' ').filter(Boolean)
+export const setQuoted = (message: string, chats: string[]) => setDraft(`from.${message}`, [...new Set(chats)].join(' '))
+
 /** Another chat goes on with the message, for example the one that was just created for it. */
 export function moveDraft(from: string, to: string) {
   const text = draftOf(from)
   if (!text) return
+  const quotes = quotedIn(from)
+  if (quotes.length) {
+    setQuoted(from, [])
+    // a chat that exists already has them
+    if (to === chatDraft(null) || to === TEMPORARY_DRAFT) setQuoted(to, [...quotedIn(to), ...quotes])
+  }
   setDraft(from, '')
   setDraft(to, (now) => (now ? `${text}\n${now}` : text))
 }

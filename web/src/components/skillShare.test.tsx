@@ -120,16 +120,19 @@ it('shows skills of a file first and saves them with a click, both or in place o
   expect(host.textContent).toContain('1 other file in team.zip is not used: run.py.')
 
   await click('Save 1 skill')
-  expect(saved().map(([, body]) => body)).toEqual([{ name: 'Report (2)', when: 'New.', text: 'Other text.', enabled: true }])
+  expect(saved().map(([, body]) => body)).toEqual([{ name: 'Report (2)', when: 'New.', text: 'Other text.', enabled: false, imported: true }])
   // what is too long stays until the person shortens it
   expect(found()).toHaveLength(1)
   await click('Edit “Long” before saving')
   const form = host.querySelector<HTMLFormElement>('.si form')!
+  expect(form.querySelector('input[type=checkbox]')).toBeNull()
   type(form.querySelectorAll('textarea')[1], 'Short.')
   act(() => form.requestSubmit())
   await settle()
+  const on = [...host.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Switch them on right away.'))!
+  act(() => on.click())
   await click('Save 1 skill')
-  expect(saved().at(-1)![1]).toMatchObject({ name: 'Long', text: 'Short.' })
+  expect(saved().at(-1)![1]).toMatchObject({ name: 'Long', text: 'Short.', enabled: true, imported: true })
   expect(dirty).toHaveBeenLastCalledWith(false)
 })
 
@@ -141,7 +144,7 @@ it('replaces an own skill only when asked to', async () => {
   await click('Save 1 skill')
   expect(saved()).toHaveLength(1)
   expect(saved()[0][0]).toMatch(/\/api\/skills\/a$/)
-  expect(saved()[0][1]).toEqual({ when: 'New.', text: 'Other text.' })
+  expect(saved()[0][1]).toEqual({ when: 'New.', text: 'Other text.', enabled: false, imported: true })
 })
 
 it('names the file it could not read', async () => {

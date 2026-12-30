@@ -27,6 +27,43 @@ function startsFreshBlock(line: string): boolean {
   return true
 }
 
+/**
+ * The parser's time grows with the square of the marks in one paragraph and of the lines outside of code, and it calls
+ * itself once for each level. Beyond these numbers the window would stand still, or run out of stack.
+ */
+const CHARS_MAX = 300_000, MARKS_MAX = 2_000, LINES_MAX = 20_000, CELLS_MAX = 50_000
+/** 100 levels: marks in one line, or a list item that far to the right. */
+const DEEP = /^(?:\s*(?:>|[-*+]\s|\d{1,9}[.)]\s)){100}|^(?: {2}|\t){100}\s*(?:[-*+]|\d{1,9}[.)])\s/
+const MARK = /[*_~]+|[[\]]/g
+const ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s/
+const DELIMITER = /^[\s|:-]+$/
+const columnsOf = (row: string) => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).length
+
+/** Is this too much to be shown with formatting? No answer of a model comes near it, but a text somebody made can. */
+export function tooMuchMarkdown(text: string): boolean {
+  if (text.length > CHARS_MAX) return true
+  let fence = '', before = '', marks = 0, lines = 0, columns = 0, cells = 0
+  for (const line of text.split('\n')) {
+    const mark = FENCE.exec(line)?.[1] ?? ''
+    if (fence) {
+      if (mark.startsWith(fence) && line.trim() === mark) fence = ''
+      continue
+    }
+    fence = mark
+    const blank = isBlank(line)
+    if (blank) columns = 0
+    else if (!columns && line.includes('|') && line.includes('-') && DELIMITER.test(line) && columnsOf(line) === columnsOf(before)) columns = columnsOf(line)
+    if (columns) cells += columns
+    else lines++
+    // a paragraph goes on over its lines; an item of a list and a row of a table stand alone
+    if (blank || columns || ITEM.test(line)) marks = 0
+    marks += line.match(MARK)?.length ?? 0
+    if (marks > MARKS_MAX || lines > LINES_MAX || cells > CELLS_MAX || DEEP.test(line)) return true
+    before = line
+  }
+  return false
+}
+
 export function splitMarkdownBlocks(text: string): string[] {
   if (!text) return []
   // [x]: url and [^1]: … resolve across blocks: parse such an answer in one piece

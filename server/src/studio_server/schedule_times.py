@@ -22,7 +22,10 @@ def _at(day: datetime, clock: str) -> float:
 
 def moment(text: str) -> float:
     """The moment of a local date and time ("2026-12-31T07:30"). ValueError: no such date."""
-    return datetime.strptime(text, MOMENT).timestamp()
+    try:
+        return datetime.strptime(text, MOMENT).timestamp()
+    except (OverflowError, OSError):  # too long ago for this system
+        raise ValueError(text) from None
 
 
 def upcoming(row: dict[str, Any], now: float) -> float | None:

@@ -215,6 +215,9 @@ export function useStudio(): StudioValue {
   return v
 }
 
+/** Only the status, for a part that also works alone: null outside the provider and before the first answer. */
+export const useStatus = () => useContext(StudioContext)?.status ?? null
+
 function errorText(err: unknown): string {
   if (err instanceof ApiError || err instanceof OfflineError) return err.message
   // The browser words these itself, in English and for developers
@@ -249,9 +252,14 @@ function loadDraft(): Draft {
     if (!raw) return fallback
     // `preset` is the quality an earlier version stored: there is only one way to render now
     const { preset: _quality, ...d } = JSON.parse(raw)
+    const side = (value: unknown, otherwise: number) => (Number.isFinite(value) && Number(value) > 0 ? Number(value) : otherwise)
     return {
       ...fallback,
       ...d,
+      // It can come from a restored backup, and the image page draws it at every start
+      prompt: typeof d.prompt === 'string' ? d.prompt : '',
+      width: side(d.width, fallback.width),
+      height: side(d.height, fallback.height),
       negative: '',
       // Earlier builds could store 'undefined' here, and nothing could be generated any more
       seed: typeof d.seed === 'string' && /^\d+$/.test(d.seed) ? d.seed : '',

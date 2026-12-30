@@ -106,7 +106,8 @@ export function readSubtitles(file:string):Cue[] {
   return file.replace(/\r\n?/g,'\n').split(/\n{2,}/).flatMap(block=>{
     const lines=block.split('\n')
     const at=lines.findIndex(line=>line.includes('-->'))
-    const times=lines[at]?.match(/((?:\d+:)?\d+:\d+[.,]\d+)\s*-->\s*((?:\d+:)?\d+:\d+[.,]\d+)/)
+    // The times stand at the beginning of their line. Without a limit a line of endless digits takes hours
+    const times=lines[at]?.slice(0,200).match(/((?:\d{1,9}:)?\d{1,9}:\d{1,9}[.,]\d{1,9})\s*-->\s*((?:\d{1,9}:)?\d{1,9}:\d{1,9}[.,]\d{1,9})/)
     const text=lines.slice(at+1).join('\n').replace(MARKUP,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim()
     return times && text && seconds(times[2])>seconds(times[1]) ? [{from:seconds(times[1]),to:seconds(times[2]),text:text.slice(0,4000)}] : []
   })

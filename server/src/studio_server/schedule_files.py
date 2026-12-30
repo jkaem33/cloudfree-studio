@@ -20,8 +20,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from . import choices, documents, i18n, knowledge, office_export
-from .knowledge import SF_DATALESS, WissenError
+from . import choices, documents, i18n, knowledge, office_export, platform_support
+from .knowledge import WissenError
 from .storage import read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -119,7 +119,7 @@ def _writable(name: str) -> bool:
 def _present(folder: Path, types: list[str]) -> dict[str, str] | None:
     """Name and "size:date" of the files of these types right in the folder. None: too many.
 
-    A file that iCloud has not downloaded, an empty one and one that is a link are not there yet (or never).
+    A file that is only in the cloud (iCloud, OneDrive), an empty one and one that is a link are not there yet (or never).
     One whose name is no text (from an old .zip or stick, on Linux) is left out: it cannot be written down."""
     endings = tuple(end for kind in types for end in EXTENSIONS[kind])
     found: dict[str, str] = {}
@@ -129,7 +129,7 @@ def _present(folder: Path, types: list[str]) -> dict[str, str] | None:
                     knowledge.left_out(Path(entry.path)) or not _writable(entry.name):
                 continue
             st = entry.stat(follow_symlinks=False)
-            if st.st_size and not getattr(st, "st_flags", 0) & SF_DATALESS:
+            if st.st_size and not platform_support.only_online(st):
                 found[entry.name] = f"{st.st_size}:{st.st_mtime_ns}"
                 if len(found) > MAX_FILES:
                     return None
@@ -237,16 +237,10 @@ class Inbox:
         if folder is None:
             raise WissenError(404, i18n.msg("schedule.watch.gone", folder=self.folders.display(Path(watch["folder"]))))
         path = folder / Path(name).name
-
-        def read() -> bytes:
-            if path.is_symlink():
-                raise FileNotFoundError
-            if path.stat().st_size > documents.MAX_UPLOAD_BYTES:
-                raise WissenError(413, i18n.msg("docs.too_big", mb=documents.MAX_UPLOAD_BYTES // 1024**2))
-            return path.read_bytes()
+        from .sources import read_file  # that module needs this one
 
         try:
-            data = await asyncio.to_thread(read)
+            data = await asyncio.to_thread(read_file, path, folder)
         except OSError:
             raise WissenError(404, i18n.msg("schedule.watch.vanished")) from None
         doc = await documents.extract_isolated(name, data, max_chars=FILE_CHARS)

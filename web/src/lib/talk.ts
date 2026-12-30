@@ -72,11 +72,14 @@ const SHORT_FORMS = /(?:^|[\s(„“"])(?:\p{L}|\d+|Dr|Prof|Hr|Fr|Mr|Mrs|Ms|St|N
 
 /** End of the first sentence (or line) in `text`, -1 while it is not complete. */
 function sentenceEnd(text: string, final: boolean): number {
-  const marks = /[.!?…:]+["'”“’»)\]*_]*(?=\s)|\n/gu
+  // Every row of marks is looked at once, and only what stands right before it: this runs again and again
+  // while the answer grows, and an answer can be one long row of dots
+  const marks = /[.!?…:]+["'”“’»)\]*_]*|\n/gu
   for (let m; (m = marks.exec(text)); ) {
     const end = m.index + m[0].length
     if (m[0] === '\n') return end
-    if (m[0].startsWith('.') && SHORT_FORMS.test(text.slice(0, m.index))) continue
+    if (!/\s/.test(text.charAt(end))) continue
+    if (m[0].startsWith('.') && SHORT_FORMS.test(text.slice(Math.max(0, m.index - 40), m.index))) continue
     return end
   }
   return final && text ? text.length : -1
@@ -85,8 +88,8 @@ function sentenceEnd(text: string, final: boolean): number {
 /** Text without the marks of markdown; what makes no sense aloud goes. */
 export function plainSpeech(text: string): string {
   return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/!\[[^[\]]*\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ')
+    .replace(/\[([^[\]]+)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
     .replace(/\[W?\d+(?:\s*,\s*W?\d+)*\]/g, '')
     .replace(/<?https?:\/\/[^\s>]+>?/g, (url) => url.replace(/^<?https?:\/\/(?:www\.)?|[/?#].*$|>$/g, ''))
     .replace(/`([^`]*)`/g, '$1')

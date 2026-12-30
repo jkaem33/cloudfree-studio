@@ -6,11 +6,11 @@ import type { Tool } from '../lib/workspaceTools'
 /** Every tool of the workspace begins the same way: what it is called and, in a sentence, how to begin. */
 export function ToolHead({ tool, children }: { tool: Exclude<Tool, 'clip' | 'folder' | 'diff' | 'code' | 'learn'>; children?: ReactNode }) {
   const t = useT()
-  return <header className="tool-head">
+  return <div className="tool-head">
     <h3>{t(`work.tool.${tool}.name`)}</h3>
     <p>{t(`work.tool.${tool}.how`)}</p>
     {children}
-  </header>
+  </div>
 }
 
 /** What only some people need. `state`: what is set in there, so that nothing folded works in secret. */

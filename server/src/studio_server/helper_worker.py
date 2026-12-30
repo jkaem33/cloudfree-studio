@@ -30,6 +30,7 @@ from typing import Any
 
 import studio_server  # noqa: F401  - sets the offline variables before any HF import
 from studio_server.platform_support import PipeReader
+from studio_server.visible_text import Marks
 
 
 # protocol channel: the real stdout. Everything libraries print goes to stderr (main).
@@ -85,7 +86,7 @@ def _vision_stream(model: Any, processor: Any, messages: list[dict[str, Any]], l
 
     from .llm import flat_images, vision_messages
 
-    prompt_messages, total = vision_messages(messages)
+    prompt_messages, total = vision_messages(Marks.of(getattr(processor, "tokenizer", processor)).messages(messages))
     prompt = apply_chat_template(processor, model.config, prompt_messages, num_images=total, enable_thinking=False)
     images = flat_images(messages)
     return vlm_stream_generate(
@@ -98,7 +99,7 @@ def _text_stream(model: Any, tokenizer: Any, messages: list[dict[str, Any]], lim
     from mlx_lm.sample_utils import make_sampler
 
     prompt = tokenizer.apply_chat_template(
-        [{"role": m.get("role"), "content": m.get("content")} for m in messages],
+        [{"role": m.get("role"), "content": m.get("content")} for m in Marks.of(tokenizer).messages(messages)],
         add_generation_prompt=True,
         tokenize=False,
         enable_thinking=False,

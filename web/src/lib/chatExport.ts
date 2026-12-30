@@ -54,7 +54,7 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
   }
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue
-    const text = plainChoices((m.content ?? '').trimEnd())
+    const text = plainChoices((m.content ?? '').trimEnd(), m.role === 'assistant')
     if (!text) continue
     const when = stamp(m.created_at)
     lines.push(`## ${m.role === 'user' ? t('shell.export.you') : m.stats?.model || t('chat.answer.heading')}${when ? ` · ${when}` : ''}`, '')
@@ -121,6 +121,13 @@ const REMEMBER_RE = /^\s*(?:bitte\s+|und\s+)?merk(?:e)?\s+dir(?:\s+bitte)?(?:\s*
 /** English: "Remember that I live in Hamburg", "Please remember: …", "Remember this: …". */
 const REMEMBER_EN_RE = /^\s*(?:please\s+|and\s+)?remember(?:\s+please)?(?:\s+(?:that|this)\b\s*(?:,|:|–|-)?|\s*(?:,|:|–|-))\s*/i
 
+/** Without the dots at its end. A pattern would try each run of dots in the text, and each part of it. */
+function withoutDots(text: string): string {
+  let end = text.length
+  while (end && '.!'.includes(text[end - 1])) end--
+  return text.slice(0, end)
+}
+
 /**
  * "Merk dir, dass ich in Hamburg wohne" → "Ich wohne in Hamburg"-ish draft for a note;
  * "Remember that I live in Hamburg" → "I live in Hamburg".
@@ -129,14 +136,14 @@ const REMEMBER_EN_RE = /^\s*(?:please\s+|and\s+)?remember(?:\s+please)?(?:\s+(?:
 export function rememberDraft(text: string): string | null {
   const en = REMEMBER_EN_RE.exec(text)
   if (en) {
-    const rest = text.slice(en[0].length).replace(/^(?:please\s+)/i, '').replace(/[.!]+$/, '').trim()
+    const rest = withoutDots(text.slice(en[0].length).replace(/^(?:please\s+)/i, '')).trim()
     return rest ? clip(rest.charAt(0).toUpperCase() + rest.slice(1)) : null
   }
   const m = REMEMBER_RE.exec(text)
   if (!m) return null
   const dass = /\bdass\s*(?:,|:|–|-)?\s*$/i.test(m[0])
   let rest = text.slice(m[0].length).trim()
-  rest = rest.replace(/^(?:bitte\s+)/i, '').replace(/[.!]+$/, '').trim()
+  rest = withoutDots(rest.replace(/^(?:bitte\s+)/i, '')).trim()
   if (!rest) return null
   if (dass) {
     // "…, dass ich in Hamburg wohne" → "Ich wohne in Hamburg": the verb moves from the end to the front.

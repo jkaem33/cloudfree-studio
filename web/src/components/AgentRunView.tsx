@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Check, CheckCircle2, Circle, CircleDot, CircleSlash, Download, Eye, FilePen, FilePlus, FileX, FolderPen, HelpCircle, MessageCircleQuestion, Square } from 'lucide-react'
 import { agentApi, type AgentChange, type AgentLive, type AgentRun, type Rights } from '../api/agent'
 import { useT } from '../i18n'
@@ -6,6 +6,7 @@ import { runMarkdown, stepMeta, toolText, verdict } from '../lib/agentLog'
 import { downloadText } from '../lib/chatExport'
 import type { LineComment } from '../lib/codeFiles'
 import type { Place } from '../lib/editBlocks'
+import { plain } from '../lib/plainText'
 import { DiffView } from './DiffView'
 import { Markdown } from './Markdown'
 import { ProposalReview } from './ProposalReview'
@@ -29,31 +30,40 @@ export function RightsBadge({ rights }: { rights: Rights }) {
   return <span className="agent-badge"><Icon {...ICON} /> {t(`agent.folder.right.${rights}`)}</span>
 }
 
-type Texts = { rev: number; before: string | null; after: string | null }
+type Texts = { rev: number; before: string | null; after: string | null; /** Another version stood here before. */ again?: boolean }
 
-function Change({ run, change, first, busy, act, comment }: {
+function Change({ run, change, open, choose, unread, busy, onSeen, act, comment }: {
   run: AgentRun
   change: AgentChange
-  /** The first one that waits: it is open. */
-  first: boolean
+  open: boolean
+  choose: (open: boolean) => void
+  /** The agent changed it after the person looked at it. */
+  unread: boolean
   busy: boolean
+  /** This version stands on the screen. */
+  onSeen: (id: number, rev: number) => void
   act: (accept: boolean, change: AgentChange, left?: Place[]) => void
   comment: (change: AgentChange, comments: LineComment[], left: Place[]) => void
 }) {
   const t = useT()
-  const [chosen, choose] = useState<boolean>()
-  const open = chosen ?? first
   const [texts, setTexts] = useState<Texts>()
   const [error, setError] = useState('')
+  const [tries, setTries] = useState(0)
   const waits = change.state === 'proposed'
   const shown = texts?.rev === change.rev ? texts : undefined
   useEffect(() => {
     if (!open || shown) return
     let live = true
-    agentApi.change(run.id, change.id).then(found => { if (live) { setTexts(found); setError('') } }, e => { if (live) setError(e instanceof Error ? e.message : String(e)) })
+    agentApi.change(run.id, change.id).then(found => {
+      if (!live) return
+      setTexts(old => ({ ...found, again: !!old && (old.again || old.rev !== found.rev) }))
+      setError('')
+    }, e => { if (live) setError(e instanceof Error ? e.message : String(e)) })
     return () => { live = false }
-  }, [open, shown, run.id, change.id, change.rev])
-  const name = change.kind === 'rename' ? `${change.source ?? ''} → ${change.target ?? ''}` : change.source ?? change.target ?? ''
+  }, [open, shown, run.id, change.id, change.rev, tries])
+  const seen = open && shown?.rev
+  useEffect(() => { if (seen) onSeen(change.id, seen) }, [seen, change.id, onSeen])
+  const name = plain(change.kind === 'rename' ? `${change.source ?? ''} → ${change.target ?? ''}` : change.source ?? change.target ?? '')
   const Icon = KIND_ICONS[change.kind]
   const text = shown && !change.binary && shown.before !== null && shown.after !== null ? { before: shown.before, after: shown.after } : null
   const label = `${t(`agent.folder.kind.${change.kind}`)}: ${name}`
@@ -67,12 +77,16 @@ function Change({ run, change, first, busy, act, comment }: {
       {(change.added > 0 || change.removed > 0) && <span className="agent-change__lines" aria-label={t('agent.folder.lines', { added: change.added, removed: change.removed })}>
         <span className="is-in">+{change.added}</span> <span className="is-out">−{change.removed}</span></span>}
       <span className="agent-badge" data-tone={waits ? 'wait' : change.state === 'stale' ? 'err' : change.state === 'rejected' ? undefined : 'ok'}>
-        {t(`agent.folder.state.${change.partial ? 'partly' : change.state}`)}</span>
+        {t(unread ? 'agent.folder.unread' : `agent.folder.state.${change.partial ? 'partly' : change.state}`)}</span>
     </summary>
     {open && <div className="agent-change__body">
-      {change.error && <ErrorNote>{change.error}</ErrorNote>}
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {change.kind === 'rename' && <p>{t('agent.folder.moveTo', { name: change.target ?? '' })}</p>}
+      {change.error && <ErrorNote>{plain(change.error)}</ErrorNote>}
+      {error && !shown && <>
+        <ErrorNote>{error}</ErrorNote>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setError(''); setTries(tries + 1) }}>{t('common.action.retry')}</button>
+      </>}
+      {waits && shown?.again && <p className="agent-change__again" role="status">{t('agent.folder.again')}</p>}
+      {change.kind === 'rename' && <p>{t('agent.folder.moveTo', { name: plain(change.target ?? '') })}</p>}
       {change.kind === 'delete' && <p>{t('agent.folder.toTrash')}</p>}
       {!shown && !error && <Spinner />}
       {shown && !text && change.kind !== 'rename' && <p>{t('agent.folder.noText')}</p>}
@@ -82,7 +96,7 @@ function Change({ run, change, first, busy, act, comment }: {
         : <>
           {text && text.before !== text.after && <DiffView before={text.before} after={text.after} label={label} />}
           {(waits || change.state === 'stale') && <div className="library-tools">
-            {waits && <button type="button" className="btn btn--primary" disabled={busy} onClick={() => act(true, change)}>{t('agent.folder.accept')}</button>}
+            {waits && <button type="button" className="btn btn--primary" disabled={busy || !shown && !change.binary} onClick={() => act(true, change)}>{t('agent.folder.accept')}</button>}
             <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => act(false, change)}>
               {t(waits ? 'agent.folder.reject' : 'agent.folder.dismiss')}</button>
           </div>}
@@ -110,6 +124,16 @@ export function AgentRunView({ run, live, onRun, onNew }: {
   const { status, active, changes } = run
   const planText = plan?.of === run.plan ? plan.text : run.plan
   const waiting = changes.filter(c => c.state === 'proposed')
+  /** The version of each proposal that stood on the screen last. */
+  const [seen, setSeen] = useState<Readonly<Record<number, number>>>({})
+  const onSeen = useCallback((change: number, rev: number) => setSeen(old => old[change] === rev ? old : { ...old, [change]: rev }), [])
+  const unread = waiting.filter(c => c.id in seen && seen[c.id] !== c.rev)
+  const ready = waiting.filter(c => !unread.includes(c))
+  const [chosen, choose] = useState<Readonly<Record<number, boolean>>>({})
+  // the first one that waits is open
+  const isOpen = (c: AgentChange) => chosen[c.id] ?? c === waiting[0]
+  // an open one shows its new version in a moment
+  const closed = unread.filter(c => !isOpen(c)).length
   useEffect(() => { if (!active) setStopping(false) }, [active])
 
   async function send(task: () => Promise<AgentRun>, then?: () => void) {
@@ -155,7 +179,7 @@ export function AgentRunView({ run, live, onRun, onNew }: {
     <header className="agent-run__head">
       <h4 id={id + 'goal'} tabIndex={-1}>{run.goal}</h4>
       <div className="library-tools">
-        <span className="agent-badge">{run.folder_shown}</span>
+        <span className="agent-badge">{plain(run.folder_shown)}</span>
         <RightsBadge rights={run.rights} />
         <button type="button" className="btn btn--ghost btn--sm" disabled={active} onClick={onNew}>{t('agent.folder.another')}</button>
       </div>
@@ -204,11 +228,15 @@ export function AgentRunView({ run, live, onRun, onNew }: {
       </>}
       {changes.length > 0 && <>
         <h5>{t('agent.folder.changes')}</h5>
-        {waiting.length > 1 && <div className="library-tools">
-          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => decide(true, waiting)}>{t('agent.folder.all', { count: waiting.length })}</button>
-          <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => decide(false, waiting)}>{t('agent.folder.none')}</button>
-        </div>}
-        <div className="agent-changes">{changes.map(change => <Change key={change.id} run={run} change={change} first={change === waiting[0]} busy={busy}
+        {waiting.length > 1 && <>
+          {closed > 0 && <p>{t('agent.folder.leftOut', { count: closed })}</p>}
+          <div className="library-tools">
+            <button type="button" className="btn btn--primary" disabled={busy || !ready.length} onClick={() => decide(true, ready)}>{t('agent.folder.all', { count: ready.length })}</button>
+            <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => decide(false, waiting)}>{t('agent.folder.none')}</button>
+          </div>
+        </>}
+        <div className="agent-changes">{changes.map(change => <Change key={change.id} run={run} change={change} open={isOpen(change)} choose={open => choose(old => ({ ...old, [change.id]: open }))}
+          unread={unread.includes(change)} busy={busy} onSeen={onSeen}
           act={(accept, one, left) => decide(accept, [one], left)} comment={comment} />)}</div>
       </>}
       <div className="agent-wish">
@@ -222,7 +250,7 @@ export function AgentRunView({ run, live, onRun, onNew }: {
     </>}
     {run.skipped.length > 0 && <details>
       <summary>{t('agent.folder.skipped', { count: run.skipped.length })}</summary>
-      <ul className="agent-skipped">{run.skipped.map(s => <li key={s.path}>{s.path}: {t(`agent.folder.why.${s.why}`)}</li>)}</ul>
+      <ul className="agent-skipped">{run.skipped.map(s => <li key={s.path}>{plain(s.path)}: {t(`agent.folder.why.${s.why}`)}</li>)}</ul>
     </details>}
     {run.steps.length > 0 && <details className="agent-log">
       <summary>{t('agent.folder.log', { count: run.steps.length })}</summary>
@@ -231,8 +259,8 @@ export function AgentRunView({ run, live, onRun, onNew }: {
       <ol>{run.steps.map(step => <li key={step.n} data-ok={step.ok}>
         <span className="agent-log__what">{toolText(step.tool, step.target)}</span>
         <span className="agent-log__meta">{stepMeta(step)}</span>
-        {step.note && <span className="agent-log__note">{step.note}</span>}
-        {step.result && <details><summary>{t('agent.folder.result')}</summary><pre>{step.result}</pre></details>}
+        {step.note && <span className="agent-log__note">{plain(step.note)}</span>}
+        {step.result && <details><summary>{t('agent.folder.result')}</summary><pre>{plain(step.result)}</pre></details>}
       </li>)}</ol>
     </details>}
   </section>

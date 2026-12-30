@@ -44,7 +44,7 @@ from .engine import SIZES
 from .i18n import msg
 from .jobs import ACTIVE_STATES, DONE, TERMINAL_STATES, WAITING, JobError
 from .llm import TEXT_MEMORY_BYTES, VISION_MEMORY_NEEDED_BYTES
-from .storage import now_iso, read_json, unique_target, write_json
+from .storage import filled, fitting, name_damaged, now_iso, read_json, unique_target, write_json
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
@@ -79,6 +79,17 @@ FINALS = "finals"
 FINISHED = "fertig"
 CANCELLED = "abgebrochen"
 ACTIVE_PHASES = (PLANNED, DRAFTING, RATING, FINALS)
+
+# What a stored night shift may hold (a restored backup can bring any other kind), and what every reader relies on
+_DRAFT = {**dict.fromkeys(("job_id", "sheet", "state", "image_id", "source_image_id", "error", "grund", "bewertung_fehler"), str),
+          **dict.fromkeys(("nummer", "prompt_index", "seed", "punkte"), int)}
+_SHIFT = {**dict.fromkeys(("titel", "format", "start", "projekt_id", "phase", "hinweis", "created_at", "updated_at", "started_at",
+                           "rated_at", "finished_at"), str),
+          **dict.fromkeys(("finals", "width", "height"), int), "bewertung": {"modus": str},
+          "prompts": [{"prompt": str, "anzahl": int}], "entwuerfe": [_DRAFT], "final_auftraege": [_DRAFT]}
+_SHIFT_NEEDS = {"titel": "", "format": "quer", "start": "nacht", "phase": FINISHED, "created_at": "", "finals": 0,
+                "width": SIZES["quer"][0], "height": SIZES["quer"][1], "bewertung": {}, "prompts": [], "final_auftraege": []}
+_DRAFT_NEEDS = {"nummer": 0, "prompt_index": 0}
 
 i18n.register({
     # Prompt for rating drafts: the reason ("grund"/"reason") is shown in the UI, so it
@@ -293,16 +304,27 @@ class NachtschichtStore:
         path = self._path(ns_id)
         if path is None:
             return None
-        data = read_json(path)
-        if not isinstance(data, dict) or data.get("id") != ns_id or not isinstance(data.get("entwuerfe"), list):
+        data = fitting(read_json(path), _SHIFT)
+        if data is None or data.get("id") != ns_id or data.get("entwuerfe") is None:
             return None
+        data = filled(data, _SHIFT_NEEDS)
+        data["bewertung"] = filled(data["bewertung"], {"modus": "keine"})
+        data["prompts"] = [filled(p, {"prompt": "", "anzahl": 0}) for p in data["prompts"]]
+        for key in ("entwuerfe", "final_auftraege"):
+            data[key] = [{"job_id": None, **filled(d, _DRAFT_NEEDS)} for d in data[key]]
         return data
 
     def list(self) -> list[dict[str, Any]]:
         if not self.root.is_dir():
             return []
-        out = [ns for ns in (self.get(p.stem) for p in self.root.glob("ns-*.json")) if ns is not None]
-        out.sort(key=lambda n: n.get("created_at") or "", reverse=True)
+        out = []
+        for path in self.root.glob("ns-*.json"):
+            ns = self.get(path.stem)
+            if ns is not None:
+                out.append(ns)
+            else:
+                name_damaged(log, path)
+        out.sort(key=lambda n: n["created_at"], reverse=True)
         return out
 
     def save(self, ns: dict[str, Any]) -> dict[str, Any]:
@@ -624,7 +646,8 @@ class Nachtschicht:
                 continue
             if ns.get("hinweis"):
                 ns["hinweis"] = None
-            prompt = ns["prompts"][int(d.get("prompt_index") or 0)]["prompt"]
+            index = d["prompt_index"]
+            prompt = ns["prompts"][index]["prompt"] if 0 <= index < len(ns["prompts"]) else ""
             answer = await self._ask(ns_id, rate_messages(prompt, str(path)))
             if ns_id in self._cancelled:
                 return False

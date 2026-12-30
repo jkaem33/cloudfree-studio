@@ -119,9 +119,11 @@ export const api = {
   /** "Discard" for an edit that broke off. */
   discardEdit: (id: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ interrupted_edit: null }) }),
-  createChat: (personaId?: string | null, projektId?: string | null, temporary = false, manner?: string | null) =>
+  /** `quotedFrom`: chats the first message quotes. */
+  createChat: (personaId?: string | null, projektId?: string | null, temporary = false, manner?: string | null, quotedFrom: string[] = []) =>
     json<Chat>('/api/chats', body({
       ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}), ...(temporary ? { temporary } : {}), ...(manner ? { manner } : {}),
+      ...(quotedFrom.length ? { quoted_from: quotedFrom } : {}),
     })),
   /** "Keep this chat": a temporary chat is saved from now on. */
   keepChat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}/behalten`, { method: 'POST' }),

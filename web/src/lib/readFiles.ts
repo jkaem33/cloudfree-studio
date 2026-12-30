@@ -63,8 +63,7 @@ export async function writeDown(file: File, { recognizer, speakers, signal, prog
   if (file.size > 100_000_000) throw Error(t('models.workspace.audioLimit'))
   const context = new AudioContext()
   try {
-    const decoded = await decodeAudio(context, file)
-    if (decoded.duration > 1800) throw Error(t('models.workspace.audioLimit'))
+    const decoded = await decodeAudio(context, file, 1800, t('models.workspace.audioLimit'))
     const samples = await toMono16k(decoded, 1800)
     const parts = !speakers ? [{ start: 0, end: samples.length, speaker: 0 }]
       : speakers.model ? await turns(samples, speakers.count, signal) : estimateTurns(samples)

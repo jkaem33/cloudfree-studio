@@ -6,6 +6,7 @@ import {formatDate, formatNumber, useT} from '../i18n'
 import { blobAddress } from '../lib/blobAddress'
 import {toMono16k} from '../lib/dictation'
 import {bestEdge, canvasSize, edges, exactSize, largerEdge, stillSize, type Size} from '../lib/guidedSize'
+import {refuseLong} from '../lib/mediaLength'
 import {formatBytes} from '../lib/models'
 import {pace, receiveRender, type RenderProgress, type RenderResult} from '../lib/renderStream'
 import {ask, useUnsaved} from '../lib/unsaved'
@@ -160,6 +161,7 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
     if(!voice)return new ArrayBuffer(0)
     const long=t('creative.guided.voice')
     if(voice.size>100000000)throw Error(long)
+    await refuseLong(voice,600,long,t('creative.guided.voiceRead'))
     const buffer=await new OfflineAudioContext(1,1,16000).decodeAudioData(await voice.arrayBuffer())
       .catch(()=>{throw Error(t('creative.guided.voiceRead'))})
     if(buffer.duration>600)throw Error(long)

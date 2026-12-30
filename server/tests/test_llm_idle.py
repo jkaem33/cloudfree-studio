@@ -343,6 +343,7 @@ def test_api_manual_unload(client, fake_llm):
     assert r.status_code == 200
     assert r.json() == {
         "model": "Qwen3.6 35B-A3B",
+        "guest": None,
         "state": "unloaded",
         "idle_unload_minutes": 15,
         "unload_at": None,

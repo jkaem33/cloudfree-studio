@@ -1,5 +1,6 @@
 /* Deciding about a proposal inside the difference: DiffView with `review` */
 .diff__how {margin:8px 0 0;color:var(--ink-3);font-size:13px}
+.diff__hides {margin:8px 0 0;padding:8px 12px;border:1px solid var(--wait-line);border-radius:var(--r-md);background:var(--wait-soft);color:var(--wait-ink);font-size:13px}
 .diff tr[data-row] {position:relative}
 /* number and sign stand beside the text, so that a long line wraps under its own beginning */
 .diff tr[data-row] > td {position:relative;height:calc(1.55em + 2px);padding-inline-start:5.8em}

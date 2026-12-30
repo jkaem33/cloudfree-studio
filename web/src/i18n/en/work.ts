@@ -324,6 +324,7 @@ export const work = {
     rowAdded: 'Added',
     rowRemoved: 'Removed',
     rowChanged: 'Changed',
+    hides: 'The new text has signs that nobody sees or that turn the direction of the text. Here they are written out, for example as \\u200b.',
     tooLarge: 'One text is too large. Up to 2 MB per text are possible.',
     fileTooLarge: 'This file is too large. Up to {mb} MB are possible.',
     kinds: 'This file cannot be compared. Possible are text files, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDFs and images.',

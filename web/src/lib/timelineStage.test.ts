@@ -69,3 +69,38 @@ it('shows the picture that belongs to the sound, not the one that came last',asy
   expect(shown.at(-1)).toBe(.16)
   vi.restoreAllMocks()
 })
+
+it('keeps the waiting pictures of all videos together within one limit',async()=>{
+  const arrive=new Map<number,VideoFrameRequestCallback>(), canvases:HTMLCanvasElement[]=[]
+  let count=0
+  const make=document.createElement.bind(document)
+  vi.spyOn(document,'createElement').mockImplementation(((tag:string)=>{
+    if(tag==='canvas'){const canvas=make('canvas');canvases.push(canvas);return canvas}
+    if(tag!=='video')return make(tag)
+    const video=Object.assign(make('video'),{load:()=>{},pause:()=>{},play:async()=>{}}), id=++count
+    for(const [key,value] of Object.entries({paused:false,ended:false,seeking:false,videoWidth:3840,videoHeight:2160}))
+      Object.defineProperty(video,key,{get:()=>value})
+    Object.defineProperty(video,'src',{set:()=>queueMicrotask(()=>video.onloadeddata!(new Event('loadeddata')))})
+    video.requestVideoFrameCallback=callback=>{arrive.set(id,callback);return 1}
+    return video
+  }) as never)
+  const context=new Proxy({} as Record<string,unknown>,{get:()=>()=>{},set:()=>true})
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as never)
+  const surface=make('canvas') as HTMLCanvasElement, stage=openStage(surface)
+  const clips=Array.from({length:12},(_,i)=>({id:i+1,url:'blob:a',video:true,start:0,end:4,at:0,duration:9,gain:1,fade:0,pan:0}) as Clip)
+  await stage.setup({clips,filter:'none',edge:3840,cues:[]})
+  canvases.length=0 // that of the painter for the looks
+  const held=()=>canvases.reduce((n,c)=>n+c.width*c.height,0)/(3840*2160)
+  const play=(id:number)=>{for(let i=0;i<20;i++)arrive.get(id)!(0,{mediaTime:i/60} as VideoFrameCallbackMetadata)}
+  play(1)
+  expect(held()).toBe(12) // one video in 4K with 60 pictures a second has all it needs
+  for(let id=2;id<=12;id++)play(id)
+  expect(held()).toBe(16)
+  // What was shown makes room for the next video
+  stage.pause()
+  play(5);play(6)
+  expect(held()).toBe(16)
+  stage.close()
+  expect(held()).toBe(0)
+  vi.restoreAllMocks()
+})

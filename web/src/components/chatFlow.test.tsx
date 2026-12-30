@@ -342,12 +342,46 @@ describe('a side question', () => {
   })
 })
 
-describe('marked text', () => {
-  const mark = async (el: Element) => {
-    getSelection()!.selectAllChildren(el)
-    act(() => void document.dispatchEvent(new Event('selectionchange')))
-    await act(async () => { await new Promise((r) => setTimeout(r, 200)) })
+const mark = async (el: Element) => {
+  getSelection()!.selectAllChildren(el)
+  act(() => void document.dispatchEvent(new Event('selectionchange')))
+  await act(async () => { await new Promise((r) => setTimeout(r, 200)) })
+}
+
+describe('a new chat with a quote', () => {
+  const made = () => sent(/^\/api\/chats$/).map((c) => c.body)
+  const start = async () => {
+    await open()
+    await mark([...host.querySelectorAll('.msg--ai .md')].at(-1)!)
+    await click('Own chat')
+    expect(field().value).toBe('> Two\n\n')
   }
+  it('says where the quote is from, also on the second try: text of others stays marked', async () => {
+    stream(/c9\/messages$/)
+    await start()
+    on('POST', /^\/api\/chats$/, () => json({ detail: 'No.' }, 500))
+    await key(field(), 'Enter')
+    expect(field().value).toBe('> Two')
+    on('POST', /^\/api\/chats$/, () => json({ ...CHAT([]), id: 'c9' }))
+    await key(field(), 'Enter')
+    expect(made()).toEqual([{ quoted_from: ['c1'] }, { quoted_from: ['c1'] }])
+    // and the next new chat starts without it
+    act(() => current.newChat())
+    await settle()
+    expect(localStorage.getItem('studio.text.from.chat.new')).toBeNull()
+  })
+  it('is only the person’s own once the quote is deleted', async () => {
+    stream(/c9\/messages$/)
+    on('POST', /^\/api\/chats$/, () => json({ ...CHAT([]), id: 'c9' }))
+    await start()
+    type(field(), '')
+    await settle()
+    await write('My own words')
+    expect(made()).toEqual([{}])
+  })
+})
+
+describe('marked text', () => {
   it('can be quoted, asked about, and taken to a chat of its own', async () => {
     await open()
     const answer = [...host.querySelectorAll('.msg--ai .md')].at(-1)!
@@ -439,8 +473,13 @@ describe('condensing', () => {
 
 describe('a question with buttons', () => {
   const block = '```choice\n{"question": "How do you get there?", "options": ["By train", "By car"]}\n```'
-  it('one click answers, and the choice stays visible', async () => {
-    chat = CHAT([Q('q1', 'First'), A('a1', `It depends.\n\n${block}`)])
+  const bare = block.split('\n')[1]
+  it.each([
+    ['as asked for', block],
+    ['in a json block', block.replace('choice', 'json')],
+    ['as bare JSON', bare],
+  ])('one click answers, and the choice stays visible (%s)', async (_how, asked) => {
+    chat = CHAT([Q('q1', 'First'), A('a1', `It depends.\n\n${asked}`)])
     const answers = stream(/c1\/messages$/)
     await open()
     type(field(), 'my draft')
@@ -450,6 +489,12 @@ describe('a question with buttons', () => {
     expect(named('By car')!.disabled).toBe(true)
     expect(named('By train')!.getAttribute('aria-pressed')).toBe('true')
     await answers[0].end()
+  })
+  it('JSON in your own message gets no buttons', async () => {
+    chat = CHAT([Q('q1', bare), A('a1', 'What is that?')])
+    await open()
+    expect(named('By train')).toBeFalsy()
+    expect(host.textContent).toContain('"options"')
   })
   it('half a question is not shown', async () => {
     chat = CHAT([Q('q1', 'First'), A('a1', 'It depends.\n\n```choice\n{"que', { stopped: true })])

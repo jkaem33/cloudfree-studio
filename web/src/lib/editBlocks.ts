@@ -8,6 +8,9 @@ const START = /^\s*<{5,9} ?SEARCH\s*$/i
 const MIDDLE = /^\s*={5,9}\s*$/
 const END = /^\s*>{5,9} ?REPLACE\s*$/i
 
+/** "=======" lines in one block: each one is a possible border, and trying many of them takes time and memory. */
+const MARKS_MAX = 50
+
 /** Why a change does not fit. The model reads it and tries again. */
 export class EditError extends Error {}
 
@@ -31,6 +34,7 @@ export function parseBlocks(answer: string): Block[] {
     else if (END.test(line)) {
       const part = inside, marks = part.flatMap((text, i) => (MIDDLE.test(text) ? [i] : []))
       if (!marks.length) throw new EditError("A block has no '=======' line between the old and the new lines.")
+      if (marks.length > MARKS_MAX) throw new EditError(`A block has more than ${MARKS_MAX} '=======' lines. Write several smaller blocks.`)
       blocks.push(marks.reverse().map(i => ({ search: part.slice(0, i), replace: part.slice(i + 1) })))
       inside = null
     } else inside.push(line)

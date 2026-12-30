@@ -71,7 +71,10 @@ class Finding:
 
 
 def parse_lsof(text: str) -> list[Socket]:
-    """Read the output of `lsof -F pcPnT` (one line per field, prefix = field name)."""
+    """Read the output of `lsof -F pcPnT` (one line per field, prefix = field name).
+
+    A new socket begins with its protocol. macOS puts the number of the file (`f`) before it, newer versions do not.
+    """
     sockets: list[Socket] = []
     pid, command = 0, ""
     proto: str | None = None
@@ -100,6 +103,7 @@ def parse_lsof(text: str) -> list[Socket]:
         elif tag == "f":
             flush()
         elif tag == "P":
+            flush()
             proto = value
         elif tag == "n":
             name = value

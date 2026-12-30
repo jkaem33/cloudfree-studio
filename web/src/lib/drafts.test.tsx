@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { chatDraft, draftOf, forgetChatDrafts, moveDraft, setDraft, useDraft } from './drafts'
+import { TEMPORARY_DRAFT, chatDraft, draftOf, forgetChatDrafts, moveDraft, quotedIn, setDraft, setQuoted, useDraft } from './drafts'
 import { mirrored } from './persist'
 import { anyUnsaved } from './unsaved'
 
@@ -77,6 +77,22 @@ it('moves a message to the chat that goes on with it, before what is there', () 
   setDraft(chatDraft('a'), 'two')
   moveDraft(chatDraft(null), chatDraft('a'))
   expect([draftOf(chatDraft(null)), draftOf(chatDraft('a'))]).toEqual(['', 'one\ntwo'])
+})
+
+it('takes the chats a message quotes along, and writes none for a temporary chat', () => {
+  setDraft(chatDraft(null), '> a')
+  setQuoted(chatDraft(null), ['c1', 'c2', 'c1'])
+  expect(keys()).toEqual(['studio.text.chat.new', 'studio.text.from.chat.new'])
+  forgetChatDrafts(() => false)
+  expect(quotedIn(chatDraft(null))).toEqual(['c1', 'c2'])
+  moveDraft(chatDraft(null), TEMPORARY_DRAFT)
+  expect(quotedIn(TEMPORARY_DRAFT)).toEqual(['c1', 'c2'])
+  expect(quotedIn(chatDraft(null))).toEqual([])
+  expect(keys()).toEqual([])
+  // the chat that was made for the message has them already
+  moveDraft(TEMPORARY_DRAFT, chatDraft('c3'))
+  expect(quotedIn(chatDraft('c3'))).toEqual([])
+  expect(quotedIn(TEMPORARY_DRAFT)).toEqual([])
 })
 
 it('drops the messages of chats that are gone, nothing else', () => {

@@ -19,6 +19,7 @@ const DATA: Slides = {
 
 let host: HTMLElement
 let root: Root
+let seen: (() => void)[]
 const onPage = vi.fn()
 const onPages = vi.fn()
 const draw = (data: Slides, page: number | null = null) =>
@@ -27,6 +28,12 @@ const draw = (data: Slides, page: number | null = null) =>
 beforeEach(() => {
   onPage.mockClear()
   onPages.mockClear()
+  seen = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly tell: (e: { isIntersecting: boolean }[]) => void) {}
+    observe() { seen.push(() => this.tell([{ isIntersecting: true }])) }
+    disconnect() {}
+  })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -34,6 +41,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.unstubAllGlobals()
 })
 
 it('shows title, points, tables and notes of each slide', () => {
@@ -61,4 +69,53 @@ it('goes to a slide and marks it, also when the list does not scroll', () => {
 it('says that only the first slides of a long file are there', () => {
   draw({ ...DATA, total: 900 })
   expect(host.querySelector('.sv-foot')!.textContent).toBe('Only the first 3 of 900 slides are shown here.')
+})
+
+const cells = () => host.querySelectorAll('td, th').length
+const pages = () => [...host.querySelectorAll('[data-page]')].map((s) => Number(s.getAttribute('data-page')))
+const slide = (n: number, rows: number, columns: number) => ({ n, title: `Slide ${n}`, blocks: rows ? [{ rows: Array.from({ length: rows }, (_, i) => Array.from({ length: columns }, () => i ? '' : 'x')) }] : [], pictures: 0, notes: '' })
+
+it('draws a huge table in steps while somebody scrolls, and never more columns than a chart can have', () => {
+  draw({ total: 2, slides: [slide(1, 60_000, 9), slide(2, 0, 0)] })
+  expect(cells()).toBeGreaterThan(3000)
+  expect(cells()).toBeLessThan(5000)
+  expect(host.querySelector('.sv-foot')).toBeNull()
+  const before = cells()
+  act(() => seen.at(-1)!())
+  expect(cells()).toBeGreaterThan(before)
+  expect(cells()).toBeLessThan(10_000)
+  draw({ total: 1, slides: [slide(1, 2, 1_000_000)] })
+  expect(cells()).toBe(2 * 301)
+  expect(host.querySelector('tr')!.lastElementChild!.textContent).toBe('…')
+})
+
+it('ends the steps with the last slide', () => {
+  draw({ total: 3, slides: [slide(1, 500, 9), slide(2, 400, 9), slide(3, 0, 0)] })
+  expect(pages()).toEqual([1])
+  while (host.querySelector('.sv-end')) act(() => seen.at(-1)!())
+  expect(pages()).toEqual([1, 2, 3])
+  expect(cells()).toBe(900 * 9)
+  expect(host.querySelector('.sv-foot')).not.toBeNull()
+})
+
+it('jumps to a slide that is not drawn yet, and offers the way back when much lies before it', () => {
+  const near = { total: 50, slides: Array.from({ length: 50 }, (_, i) => slide(i + 1, 30, 9)) }
+  draw(near, 40)
+  expect(onPage).toHaveBeenLastCalledWith(40)
+  expect(pages()[0]).toBe(1)
+  expect(pages()).toContain(41)
+  // the next step of the list does not jump again
+  onPage.mockClear()
+  act(() => seen.at(-1)!())
+  expect(onPage).not.toHaveBeenCalled()
+
+  draw({ total: 4, slides: [slide(1, 5, 9), slide(2, 30_000, 9), slide(3, 5, 9), slide(4, 5, 9)] }, 4)
+  expect(onPage).toHaveBeenLastCalledWith(4)
+  expect(pages()).toEqual([3, 4])
+  const back = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show earlier slides')!
+  act(() => back.click())
+  expect(onPage).toHaveBeenLastCalledWith(2)
+  expect(pages()).toEqual([1, 2])
+  expect(cells()).toBeLessThan(10_000)
+  expect(document.activeElement).toBe(host.querySelector('.sv'))
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { splitMarkdownBlocks } from './markdownBlocks'
+import { splitMarkdownBlocks, tooMuchMarkdown } from './markdownBlocks'
 import { Markdown } from '../components/Markdown'
 
 const ANSWER = `# Überschrift
@@ -74,6 +74,36 @@ describe('splitMarkdownBlocks', () => {
   it('does not make empty blocks from leading blank lines', () => {
     expect(splitMarkdownBlocks('\n\nHallo\n\nWelt')).toEqual(['\n\nHallo\n\n', 'Welt'])
     expect(splitMarkdownBlocks('')).toEqual([])
+  })
+})
+
+describe('tooMuchMarkdown', () => {
+  const x = (part: string, n: number) => part.repeat(n)
+  it.each([
+    ['quotes in quotes', x('>', 5_000)],
+    ['lists in one line', x('- ', 5_000) + 'x'],
+    ['lists further and further to the right', Array.from({ length: 300 }, (_, i) => x('  ', i) + '- a').join('\n')],
+    ['the same with tabs', Array.from({ length: 300 }, (_, i) => x('\t', i) + '1. a').join('\n')],
+    ['brackets', x('[', 50_000)],
+    ['stars that never close', x('*a **b ', 20_000)],
+    ['stars over many lines', x('*a **b\n', 5_000)],
+    ['a table of many cells', '|a'.repeat(300) + '|\n' + '|-'.repeat(300) + '|\n' + ('|1'.repeat(300) + '|\n').repeat(500)],
+    ['very many lines', x('a\n', 30_000)],
+    ['a very long text', x('word ', 100_000)],
+  ])('is true for %s', (_name, text) => {
+    expect(tooMuchMarkdown(text)).toBe(true)
+  })
+
+  it.each([
+    ['an ordinary answer', ANSWER],
+    ['a long report', x('## Part\n\nSome **bold** words, a [link](https://example.org) and `code`.\n\n- one\n- **two**\n\n', 2_000)],
+    ['a long list', x('- a **strong** point with *two* marks\n', 5_000)],
+    ['a long table', '| a | b | c |\n|---|---|---|\n' + x('| **1** | 2 | 3 |\n', 5_000)],
+    ['a program', '```c\n' + x('int *a[3] = **b;\n', 12_000) + '```'],
+    ['ten levels of a list', Array.from({ length: 10 }, (_, i) => x('    ', i) + '- a').join('\n')],
+    ['far indented code', '```\n' + x(' ', 300) + '- a\n```\n\n' + x(' ', 300) + 'word'],
+  ])('is false for %s', (_name, text) => {
+    expect(tooMuchMarkdown(text)).toBe(false)
   })
 })
 

@@ -12,7 +12,6 @@ slide (a long question, sources, names of attachments) stands in the notes.
 from __future__ import annotations
 
 import io
-import json
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -22,8 +21,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from . import choices, charts, i18n
 from .export import document_label, source_label
 from .i18n import msg
-from .markdown_html import render
+from .markdown_html import FENCE, Room, render
 from .office_export import BASE, REL, XML, Blocks, Run, clean, plain
+from .pptx_text import MAX_SLIDES
 
 i18n.register({
     "pptx.untitled": {"en": "Presentation", "de": "Präsentation"},
@@ -36,6 +36,8 @@ i18n.register({
     "pptx.stopped": {"en": "The answer was stopped.", "de": "Die Antwort wurde abgebrochen."},
     "pptx.truncated": {"en": "The answer was cut short.", "de": "Die Antwort wurde gekürzt."},
     "pptx.summary": {"en": "Summary of the earlier chat", "de": "Zusammenfassung des früheren Chats"},
+    "pptx.full": {"en": "The rest does not fit: a presentation holds {count} slides. The whole text is in the chat.",
+                  "de": "Der Rest passt nicht hinein: Eine Präsentation fasst {count} Folien. Der ganze Text steht im Chat."},
 })
 
 A = BASE + "drawingml/2006/main"
@@ -59,9 +61,9 @@ INTRO_CHARS = 400
 TABLE_COLUMNS = 9
 BREAK = "\ue0f0break\ue0f1"
 CHART = "\ue0f0chart{}\ue0f1"
+_OWN_MARKS = dict.fromkeys(map(ord, "\ue0f0\ue0f1"))  # what a text itself holds of them is taken out
 NATIVE_SERIES = 6
 
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$")
 _HR = re.compile(r"^ {0,3}([-*_])[ \t]*(?:\1[ \t]*){2,}$")
 _SLIDE = re.compile(r"^(?:slide|folie|seite)\s*\d+\s*(?:[:.)–—-]\s*|$)", re.I)
 _NAMED = re.compile(r"^(?:title|titel|überschrift|heading)\s*:\s*", re.I)
@@ -73,52 +75,50 @@ _NOTES = re.compile(r"^(?:speaker'?s? notes?|presenter'?s? notes?|notes|sprecher
 # ---- Reading the Markdown ----------------------------------------------------------------------
 def chart_spec(code: str) -> dict[str, Any] | None:
     """The numbers of a ```chart block, when PowerPoint can draw it; what the page shows as a table stays one."""
-    if charts.table_html(code) is None:
+    chart = charts.read(code)
+    if chart is None:
         return None
-    data = json.loads(code)
-    kind = {"column": "bar", "donut": "pie", "doughnut": "pie"}.get(data["type"].lower(), data["type"].lower())
-    labels = [charts._line(v, 80) for v in data["labels"]]
-    series = [(charts._line(s.get("name"), 80), [charts.number(v) for v in (s["values"] + [None] * len(labels))[: len(labels)]])
-              for s in data["series"]]
+    kind = {"column": "bar", "donut": "pie", "doughnut": "pie"}.get(chart["type"], chart["type"])
     if kind == "pie":
-        values = [v for v in series[0][1] if v is not None]
-        if len(series) > 1 or any(v < 0 for v in values) or not any(values):
+        values = [v for v in chart["series"][0][1] if v is not None]
+        if len(chart["series"]) > 1 or any(v < 0 for v in values) or not any(values):
             return None
-    elif len(series) > NATIVE_SERIES:
+    elif len(chart["series"]) > NATIVE_SERIES:
         return None
-    return {"type": kind, "title": charts._line(data.get("title")), "unit": charts._line(data.get("unit"), 20),
-            "labels": labels, "series": series}
+    return {**chart, "type": kind}
 
 
-def blocks(markdown: str) -> list[dict[str, Any]]:
+def blocks(markdown: str, room: Room | None = None) -> list[dict[str, Any]]:
     """The flat list of `office_export.Blocks` with two more kinds: "chart" and "break" (a line between two parts)."""
+    room = room or Room()
     lines: list[str] = []
-    found: list[dict[str, Any]] = []
+    found: dict[int, dict[str, Any]] = {}
     fence, language, start = "", "", 0
-    markdown = choices.plain(markdown)
+    markdown = choices.plain(markdown).translate(_OWN_MARKS)
     for line in markdown.replace("\r\n", "\n").split("\n"):
         if fence:
             lines.append(line)
             end = line.strip()
             if end.startswith(fence) and set(end) == {fence[0]}:
-                if language == "chart" and (spec := chart_spec("\n".join(lines[start + 1:-1]))):
+                if language == "chart" and (spec := chart_spec("\n".join(lines[start + 1:-1]))) \
+                        and room.take(len(spec["labels"]) * len(spec["series"])):
                     lines[start:] = ["", CHART.format(len(found)), ""]
-                    found.append(spec)
+                    found[len(found)] = spec
                 fence = ""
             continue
-        opened = _FENCE.match(line)
+        opened = FENCE.match(line)
         if opened:
-            fence, language, start = opened[1], opened[2].lower(), len(lines)
+            fence, language, start = opened[2], opened[3].lower(), len(lines)
         named = re.fullmatch(r"\s*\*\*(.+?)\*\*\s*", line)
         # "**Slide 2: Costs**" directly above its text is a paragraph of its own
         lines.extend(("", BREAK, "") if _HR.match(line) else ("", line, "") if named and _SLIDE.match(named[1]) else (line,))
     out = []
-    for block in Blocks(f"<main>{render(chr(10).join(lines))}</main>").blocks:
+    for block in Blocks(f"<main>{render(chr(10).join(lines), room=room)}</main>").blocks:
         text = plain(block["runs"]) if "runs" in block else ""
         if text == BREAK:
             out.append({"kind": "break"})
-        elif (m := re.fullmatch(CHART.format(r"(\d+)"), text)) and int(m[1]) < len(found):
-            out.append({"kind": "chart", "spec": found[int(m[1])]})
+        elif (m := re.fullmatch(CHART.format(r"(\d+)"), text)) and found.get(int(m[1])):
+            out.append({"kind": "chart", "spec": found.pop(int(m[1]))})
         else:
             if block["kind"] == "heading":
                 block["level"] -= 2  # `render` starts at 3
@@ -268,10 +268,21 @@ class Layout:
     def __init__(self, title: str, subtitle: str = "") -> None:
         self.slides: list[dict[str, Any]] = [
             {"kind": "title", "title": title, "sub": [[(subtitle, frozenset())]] if subtitle else [], "boxes": [], "notes": []}]
+        self.room = Room()
+        self.full = False
+
+    def _add(self, kind: str, title: str, boxes: list[dict[str, Any]], notes: list[str]) -> None:
+        if len(self.slides) >= MAX_SLIDES:
+            self.full = True
+            kind, title, boxes, notes = "section", msg("pptx.full", count=str(MAX_SLIDES)), [], []
+            self.slides.pop()
+        self.slides.append({"kind": kind, "title": title, "sub": [], "boxes": boxes, "notes": notes})
 
     def text(self, markdown: str, first: str | None = None, notes: list[str] | None = None) -> None:
         """Adds a text. `first`: title for what stands before the first heading (the question of a chat)."""
-        parts = outline(blocks(markdown))
+        if self.full:
+            return
+        parts = outline(blocks(markdown, self.room))
         if first is not None:
             parts[0]["title"] = [(first, frozenset())]
             parts[0]["notes"] = [*(notes or []), *parts[0]["notes"]]
@@ -282,7 +293,7 @@ class Layout:
     def _parts(self, parts: list[dict[str, Any]], chat: bool = False) -> None:
         merge = 4 if chat else 3  # a heading of this level or deeper may share the slide of the one above
         i = 0
-        while i < len(parts):
+        while i < len(parts) and not self.full:
             part = parts[i]
             under = i + 1
             while under < len(parts) and parts[under]["level"] > part["level"]:
@@ -298,8 +309,7 @@ class Layout:
                     i = under
                     continue
             if not part["body"] and below:
-                self.slides.append({"kind": "section", "title": plain(part["title"] or []), "sub": [], "boxes": [],
-                                    "notes": part["notes"]})
+                self._add("section", plain(part["title"] or []), [], part["notes"])
             else:
                 self._content(part["title"], part["body"], part["notes"])
             i += 1
@@ -310,12 +320,13 @@ class Layout:
             body = [{"kind": "sub", "runs": [(name, frozenset("b"))]}, *body]
             name = shortened(name, TITLE_CHARS)
         if not body:
-            self.slides.append({"kind": "section", "title": name, "sub": [], "boxes": [], "notes": notes})
+            self._add("section", name, [], notes)
             return
         pages = self._flow(body)
         for n, boxes in enumerate(pages, 1):
-            self.slides.append({"kind": "content", "title": name if n == 1 else f"{name} ({n})", "sub": [], "boxes": boxes,
-                                "notes": notes if n == 1 else []})
+            if self.full:
+                return
+            self._add("content", name if n == 1 else f"{name} ({n})", boxes, notes if n == 1 else [])
 
     def _flow(self, body: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         groups: list[tuple[str, Any]] = []
@@ -331,6 +342,7 @@ class Layout:
                     for page, scale in _spread(groups[0][1])]
         pages: list[list[dict[str, Any]]] = []
         y = HIGH
+        most = MAX_SLIDES - len(self.slides)  # one page more shows that something does not fit
 
         def add(box: dict[str, Any]) -> None:
             nonlocal y
@@ -342,6 +354,8 @@ class Layout:
             y += box["h"] + GAP
 
         for i, (kind, item) in enumerate(groups):
+            if len(pages) > most:
+                break
             if kind == "text":
                 following = groups[i + 1] if i + 1 < len(groups) else None
                 need = 0.0 if following is None else CHART_MIN if following[0] == "chart" else _table_height(following[1], 4)
@@ -359,7 +373,7 @@ class Layout:
                 add({"kind": "chart", "spec": item["spec"], "h": left - below if left - below >= CHART_MIN else left})
             else:
                 rows = item["rows"]
-                while rows is not None:
+                while rows is not None and len(pages) <= most:
                     if y < HIGH and _table_height({**item, "rows": rows}, 4) > HIGH - y:
                         y = HIGH
                     now, rows = _table_rows({**item, "rows": rows}, HIGH - y if y < HIGH else HIGH)
@@ -384,7 +398,7 @@ def _pack(paragraphs: list[dict[str, Any]], most: float, first: float = 0) -> li
         high = _height(paragraph, FULL)
         if high > room and (pages[-1] or first):
             carry: list[dict[str, Any]] = []
-            while len(pages[-1]) > 1 and (pages[-1][-1]["kind"] == "sub" or plain(pages[-1][-1]["runs"]).endswith(":")):
+            while len(carry) < 3 and len(pages[-1]) > 1 and (pages[-1][-1]["kind"] == "sub" or plain(pages[-1][-1]["runs"]).endswith(":")):
                 carry.insert(0, pages[-1].pop())  # a line that announces what follows goes with it
             if pages[-1]:
                 pages.append(carry)

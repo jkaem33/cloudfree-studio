@@ -23,6 +23,8 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[2]
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 CHATS, IMAGES = 450, 900
+# Half a pasted sentence as the name of a chat, with a word no line breaks by itself: on a phone nothing may get wider with it
+LONG = "A name that goes on and on because somebody pasted half a letter into the field, with a " + "very" * 40 + "longword"
 
 
 def seed(home: Path) -> None:
@@ -36,7 +38,7 @@ def seed(home: Path) -> None:
         messages = [{"id": f"{rng.getrandbits(64):016x}", "role": role, "content": text, "created_at": at} for role, text in
                     (("user", "Can you explain this table?"), ("assistant", "**Yes.**\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n`x = 1`"))]
         (chats / f"{cid}.json").write_text(json.dumps({
-            "id": cid, "title": f"Example chat with a rather long name, number {i}", "auto_title": False,
+            "id": cid, "title": f"Example chat with a rather long name, number {i}" if i else LONG, "auto_title": False,
             "created_at": at, "updated_at": at, "messages": messages}), encoding="utf-8")
     sizes = [(1024, 1024), (1280, 768), (768, 1280)]
     for k, (w, h) in enumerate(sizes):

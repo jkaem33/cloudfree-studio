@@ -1,6 +1,8 @@
 /* The start page of a new chat, below the message field (StartPage.tsx) */
 .start {
   display: grid;
+  /* not wider than the page, however long the title of a chat is */
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   width: 100%;
   max-width: calc(var(--conv-w) - 64px);

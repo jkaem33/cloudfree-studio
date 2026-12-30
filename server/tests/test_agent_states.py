@@ -215,3 +215,42 @@ def test_a_damaged_note_or_copy_does_no_harm(states, folder):
     for bad in ("../x", "1", "9999999999999"):
         with pytest.raises(Refused):
             states.preview(folder, bad)
+
+
+# ---- Only the spelling changes ---------------------------------------------------------------------------
+def names(folder):
+    return sorted(p.name for p in folder.root.iterdir())
+
+
+def spell(states, folder, source, target, data=None):
+    point, problems = states.write_all(folder, [Write(target, data, None, source, folder.sha(source))], {})
+    assert problems == {}
+    return point
+
+
+def test_a_new_spelling_and_back(states, folder, trash, ignores_case):
+    (folder.root / "readme.md").write_text("text")
+    point = spell(states, folder, "readme.md", "README.md")
+    assert names(folder) == ["README.md"]
+    assert states.preview(folder, point)["files"] == [
+        {"path": "readme.md", "before": "text", "after": "text", "changed": False, "from": "README.md", "kind": "rename", "lost": False}]
+    again = go_back(states, folder, point)
+    assert names(folder) == ["readme.md"] and content(folder) == {"readme.md": "text"}
+    go_back(states, folder, again)
+    assert names(folder) == ["README.md"] and not list(trash.iterdir())
+
+
+def test_a_new_spelling_then_other_changes(states, folder, trash, ignores_case):
+    (folder.root / "readme.md").write_text("one")
+    point = spell(states, folder, "readme.md", "README.md", b"two")
+    write(states, folder, "README.md", "three")
+    seen = states.preview(folder, point)["files"]
+    assert [(f["path"], f["from"], f["before"], f["after"], f["lost"]) for f in seen] == [("readme.md", "README.md", "three", "one", False)]
+    # somebody else changed it since: it only goes back if the person says so
+    (folder.root / "README.md").write_text("mine")
+    assert [f["changed"] for f in states.preview(folder, point)["files"]] == [True]
+    assert go_back(states, folder, point) is None and content(folder) == {"README.md": "mine"}
+    after = go_back(states, folder, point, also=["readme.md"])
+    assert content(folder) == {"readme.md": "one"} and not list(trash.iterdir())
+    go_back(states, folder, after)
+    assert content(folder) == {"README.md": "mine"}

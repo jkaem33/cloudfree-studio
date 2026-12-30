@@ -14,7 +14,7 @@ export const sources = {
     more: { one: '{count} more, type more letters', other: '{count} more, type more letters' },
     nothing: 'No file and no chat with that name.',
     reading: 'Still looking through your folders …',
-    cloud: 'only in iCloud, not on this computer',
+    cloud: 'only in the cloud, not on this computer',
     share: 'Files appear here once you share a folder under Settings › Knowledge.',
     openSettings: 'Open settings',
     menu: 'Add a file or an earlier chat',

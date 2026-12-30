@@ -172,6 +172,16 @@ def test_query_prefix_char_limit_and_token_limit(fake):
     assert last["n_tokens"] == [MAX_LENGTH] and last["eos_last"] == [True]
 
 
+def test_a_text_that_must_not_be_cut(fake):
+    make, _, log_path = fake
+    e = make()
+    e.embed(["w " * el.WHOLE_TOKENS, "kurz"], whole=True)
+    assert requests(log_path, "/v1/embeddings")[-1]["n_tokens"] == [el.WHOLE_TOKENS + 1, 2]  # all of it, and the end token
+    with pytest.raises(el.TextTooLong) as found:
+        e.embed([*["w"] * 20, "w " * (el.WHOLE_TOKENS + 1)], whole=True)
+    assert found.value.at == 20
+
+
 def test_end_token_rules(tmp_path, fake):
     make, exe, log_path = fake
     # the GGUF adds no EOS: Studio appends the server's eos_token once (pooling "last")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -63,6 +64,34 @@ def test_typed(rule, text, value):
     assert typed(text, rule, rule) == value and type(typed(text, rule, rule)) is type(value)
 
 
+def test_a_schema_that_leads_back_to_itself_costs_no_time():
+    """Followed branch by branch, it would take 300^8 steps, on the event loop."""
+    again = {"$ref": "#/properties/x"}
+    schema = {"type": "object", "properties": {"x": {"anyOf": [*(dict(again) for _ in range(300)), {"type": "integer"}]},
+                                               "wide": {"enum": list(range(150_000))}}}
+    tools = [{"type": "function", "function": {"name": "a", "parameters": schema}}]
+    start = time.monotonic()
+    calls, _ = parse_calls(call_text("a", x="5"), tools)
+    assert calls[0]["arguments"] == {"x": 5}
+    many = "<tool_call>\n<function=a>\n" + "".join(f"<parameter=wide>\n{i}\n</parameter>\n" for i in range(2000)) + "</function>\n</tool_call>"
+    assert parse_calls(many, tools)[1] is True
+    assert time.monotonic() - start < 5
+
+
+def test_parameters_without_an_end_cost_no_time():
+    start = time.monotonic()
+    raw = "<tool_call>\n<function=write>\n" + "<parameter=text>" * 100_000 + "\n</function>\n</tool_call>"
+    assert parse_calls(raw, TOOLS) == ([{"name": "write", "arguments": {}}], True)
+    assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("value", ["NaN", "1e999", '"\\ud83d"', "[" * 5000])
+def test_a_value_nobody_can_save_or_send_is_no_value(value):
+    assert parse_calls(f'<tool_call>{{"name": "write", "arguments": {{"options": {value}}}}}</tool_call>', TOOLS) == ([], False)
+    calls, _ = parse_calls(call_text("write", options=f'{{"a": {value}}}') + call_text("read_file", line=value), TOOLS)
+    assert [list(c["arguments"].values()) for c in calls] == [[f'{{"a": {value}}}'], [value]]  # as the text it was
+
+
 def test_several_calls_quoted_tags_and_the_older_json_form():
     code = "a = '</parameter>'\nif x:\n    pass"
     calls, whole = parse_calls(call_text("write", text=code) + "\n" + call_text("read_file", path="b"), TOOLS)
@@ -92,7 +121,39 @@ def test_the_filter_works_across_chunks_and_without_the_opening_tag():
     assert f.feed("a <b> <function=x> \n") + f.feed("<tool") + f.flush() == "a <b> <function=x> \n<tool"
 
 
+@pytest.mark.parametrize("text", [
+    "Qwen starts a call with `<tool_call>` and ends it with `</tool_call>`.\n\n  It is a tag.", "The tag is <tool_call>", "The tag is <tool_call>\n",
+    "It looks like this:\n\n<tool_call>\n{\"name\": …, \"arguments\": …}\n</tool_call>\nNothing more.", "Like <tool_call>{name}</tool_call>.",
+    "`<function=read_file>` names the tool.", "<tool_call>" + " " * 3000 + "x", "a < b <tool", "<function=read"])
+def test_a_tag_that_is_only_mentioned_is_text(text):
+    for size in (1, 7, 10_000):
+        f = ToolFilter(["read_file"])
+        assert "".join(f.feed(text[i:i + size]) for i in range(0, len(text), size)) + f.flush() == text
+        assert not f.started and f.raw == ""
+
+
+def test_a_call_after_a_mention_and_a_broken_one():
+    call = call_text("read_file", path="a")
+    f = ToolFilter(["read_file"])
+    assert f.feed("I use `<tool_call>` now.\n" + call) + f.flush() == "I use `<tool_call>` now." and f.raw == call
+    for broken in ('<tool_call>\n{"name": "read_file", "argu', "<tool_call>\n<function=read_file>\n<parameter=path>\na", "<function=read_file>\n<parameter"):
+        f = ToolFilter(["read_file"])  # it tried to call one of the tools: never text
+        assert f.feed(broken) + f.flush() == "" and f.raw == broken
+
+
 # ---- requests -----------------------------------------------------------------------------------
+def test_an_answer_about_the_tag(on, qwen):  # noqa: F811
+    _, client, auth = on
+    qwen.script = ["A call begins with `<tool", "_call>` and ", "the name."]
+    choice = client.post(PATH, headers=auth, json=chat_body(tools=TOOLS)).json()["choices"][0]
+    assert choice["finish_reason"] == "stop" and choice["message"] == {"role": "assistant", "content": "A call begins with `<tool_call>` and the name."}
+    qwen.script = ["Like this:\n", "<tool_call>\n{\"name\": …}\n</tool_call>"]
+    with client.stream("POST", PATH, headers=auth, json=chat_body(tools=TOOLS, stream=True)) as r:
+        chunks = sse_data(r)
+    assert "".join(c["choices"][0]["delta"].get("content", "") for c in chunks[:-1]) == "".join(qwen.script)
+    assert chunks[-2]["choices"][0]["finish_reason"] == "stop"
+
+
 def test_a_call_and_its_result(on, qwen):  # noqa: F811
     _, client, auth = on
     qwen.script = ["I look", ".\n", "\n<tool", "_call>\n<function=read_", "file>\n<parameter=path>\n/a b\n</parameter>\n<parameter=line>\n3\n",
@@ -277,6 +338,9 @@ class FakeCache:
 
     def _encode(self, text):
         return [ord(c) for c in text.replace("<|im_start|>", "#")]
+
+    def room(self, tokens):
+        return 1
 
     def new_session(self):
         from types import SimpleNamespace

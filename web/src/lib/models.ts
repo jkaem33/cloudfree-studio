@@ -17,6 +17,11 @@ export function chatModelName(status: Pick<Status, 'llm' | 'models'> | null | un
   return status.llm.model || null
 }
 
+/** Name of the model that loads or answers right now: another one was picked for one answer, else the chosen one. */
+export function loadedModelName(status: Pick<Status, 'llm' | 'models'> | null | undefined): string | null {
+  return status?.llm.guest || chatModelName(status)
+}
+
 /** Free space the server keeps on top of a download (model_download.DISK_MARGIN_BYTES). */
 export const DISK_MARGIN_BYTES = 512 * 1024 * 1024
 /** Below this much free space the page warns (a large model is about 20–25 GB). */

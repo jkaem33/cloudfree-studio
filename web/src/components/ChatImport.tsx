@@ -308,11 +308,12 @@ function LeftOut({ job }: { job: ChatImportJob }) {
 
 function Done({ job }: { job: ChatImportJob }) {
   const t = useT()
-  const { imported, updated, left, failed } = job.result!
+  const { imported, updated, replaced = 0, left, failed } = job.result!
   return (
     <div className="ci-done" tabIndex={-1} role="status">
       {(imported > 0 || !updated) && <p><strong>{t('share.import.done.imported', { count: imported })}</strong></p>}
       {updated > 0 && <p>{t('share.import.done.updated', { count: updated })}</p>}
+      {replaced > 0 && <p>{t('share.import.done.replaced', { count: replaced })}</p>}
       {left > 0 && <p>{t('share.import.done.left', { count: left })}</p>}
       {failed > 0 && <ErrorNote>{t('share.import.done.failed', { count: failed })}</ErrorNote>}
       {imported > 0 && <p>{t('share.import.done.where')}</p>}

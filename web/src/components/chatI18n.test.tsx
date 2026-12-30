@@ -71,12 +71,12 @@ describe('chat texts', () => {
     expect(text).toContain('Als Notiz merken?')
     expect(text).toContain('1 Fundstelle aus deinen Ordnern')
     // what the person wrote is never translated
-    expect((host.querySelector('input') as HTMLInputElement).value).toBe('Ich fahre Rad')
+    expect((host.querySelector('.note-suggest textarea') as HTMLTextAreaElement).value).toBe('Ich fahre Rad')
 
     act(() => setLang('en', { persist: false }))
     text = host.textContent ?? ''
     expect(text).toContain('Remember as a note?')
     expect(text).toContain('1 source from your folders')
-    expect(host.querySelector('input')?.getAttribute('aria-label')).toBe('Note text')
+    expect(host.querySelector('.note-suggest textarea')?.getAttribute('aria-label')).toBe('Note text')
   })
 })

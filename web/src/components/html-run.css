@@ -1,6 +1,9 @@
 /* A page of the model with its scripts (HtmlRun.tsx) */
 .html-run {display:flex;flex-direction:column;height:min(70vh,560px);min-height:240px;resize:vertical;overflow:hidden;border:2px solid var(--accent-2-ink);border-radius:var(--r-md);background:var(--bg)}
 .md-code .html-run {border-width:2px 0 0;border-radius:0}
+/* Studio took the frame away: only the bar that says why is left */
+.html-run[data-ended] {height:auto;min-height:0;resize:none}
+.html-run[data-ended] .html-run__bar {border-top:0}
 /* pages without colours of their own expect a white window */
 .html-run__frame {flex:1;display:block;width:100%;min-height:0;border:0;background:#fff;color-scheme:light}
 .html-run__bar {flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--line);background:var(--bg-side);font-size:13px;color:var(--ink-2)}

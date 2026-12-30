@@ -120,6 +120,19 @@ i18n.register({
     },
     "check.readable.fix": {"en": "Make them private", "de": "Wieder privat machen"},
 
+    "check.open_folder": {
+        "en": "Other accounts on this computer can read Studio's folder",
+        "de": "Andere Konten dieses Computers können Studios Ordner lesen",
+    },
+    "check.open_folder.detail": {
+        "en": "Windows lets every account read “{folder}”, with your chats, settings and stored keys. That is usual for a folder outside your user folder.",
+        "de": "Windows lässt jedes Konto „{folder}“ lesen, mit deinen Chats, Einstellungen und gespeicherten Schlüsseln. Bei Ordnern außerhalb deines Benutzerordners ist das üblich.",
+    },
+    "check.open_folder.steps": {
+        "en": "If nobody else has an account here, you need not do anything. Otherwise open the properties of Studio's folder in Explorer, then Security and Advanced. Disable inheritance and convert the entries, add your own account with full control, and only then remove “Users”, “Authenticated Users” and “Everyone”.",
+        "de": "Wenn hier niemand sonst ein Konto hat, musst du nichts tun. Sonst öffne im Explorer die Eigenschaften von Studios Ordner, dann Sicherheit und Erweitert. Deaktiviere die Vererbung und wandle die Einträge um, füg dein eigenes Konto mit Vollzugriff hinzu und entferne erst danach „Benutzer“, „Authentifizierte Benutzer“ und „Jeder“.",
+    },
+
     "check.broken_chats.one": {
         "en": "One chat file is damaged",
         "de": "Eine Chat-Datei ist beschädigt",
@@ -295,6 +308,10 @@ i18n.register({
     "check.optional": {"en": "Studio works without it.", "de": "Studio funktioniert auch ohne."},
 
     "check.backup_late": {"en": "The automatic backup is overdue", "de": "Die automatische Sicherung ist überfällig"},
+    "check.backup_late.detail": {
+        "en": "The last one failed. The reason stands with the backups.",
+        "de": "Die letzte ist fehlgeschlagen. Der Grund steht bei den Sicherungen.",
+    },
     "check.backup_none": {"en": "There is no backup of your content", "de": "Es gibt keine Sicherung deiner Inhalte"},
     "check.backup_none.detail": {
         "en": "If this computer breaks, chats, images and settings are gone. An automatic backup to another drive takes one minute to set up.",
@@ -334,6 +351,21 @@ class Finding:
                 "steps": self.steps, "fixes": [f.view() for f in self.fixes]}
 
 
+def _name(settings: Any, folder: Path) -> str:
+    """A folder of Studio; of one elsewhere only the last part."""
+    shown = settings.display_path(folder)
+    return folder.name if Path(shown).is_absolute() else shown
+
+
+def _only_names(studio: Any, text: str | None) -> str | None:
+    """The engine names files with their whole path. The person copies this page for others."""
+    settings = studio.settings
+    for path in (getattr(studio.engine, "binary", None), settings.models_dir, settings.home):
+        if text and path and Path(path).name:
+            text = text.replace(str(path), Path(path).name)
+    return text
+
+
 def _count(key: str, count: int) -> str:
     return msg(key + ".one" if count == 1 else key, count=count)
 
@@ -367,11 +399,16 @@ def _folders(studio: Any, slow: dict[str, Any]) -> list[Finding]:
 
 
 def _private(studio: Any, slow: dict[str, Any]) -> list[Finding]:
+    out = []
     files = slow["readable"]
-    if not files:
-        return []
-    return [Finding("private", PROBLEM, _count("check.readable", len(files)), msg("check.readable.detail"),
-                    fixes=[Fix("private", msg("check.readable.fix"), harmless=True, run=lambda: make_private(files))])]
+    if files:
+        out.append(Finding("private", PROBLEM, _count("check.readable", len(files)), msg("check.readable.detail"),
+                           fixes=[Fix("private", msg("check.readable.fix"), harmless=True, run=lambda: make_private(files))]))
+    if slow["open"]:
+        folder = studio.settings.display_path(studio.settings.data_dir)
+        out.append(Finding("open_folder", HINT, msg("check.open_folder"), msg("check.open_folder.detail", folder=folder),
+                           msg("check.open_folder.steps")))
+    return out
 
 
 def _damaged(studio: Any, slow: dict[str, Any]) -> list[Finding]:
@@ -473,7 +510,7 @@ def _engines(studio: Any, slow: dict[str, Any]) -> list[Finding]:
     features = slow["features"]
     images = features.get("images") or {}
     if images.get("supported") and not images.get("available") and images.get("reason") in ("engine_missing", "not_ready"):
-        out.append(Finding("image_engine", HINT, msg("check.image_engine"), images.get("detail"),
+        out.append(Finding("image_engine", HINT, msg("check.image_engine"), _only_names(studio, images.get("detail")),
                            fixes=[_open("models", "check.open_models")]))
     return out
 
@@ -573,7 +610,9 @@ def _backup(studio: Any, slow: dict[str, Any]) -> list[Finding]:
     auto = studio.backups.auto
     open_backup = [_open("backup", "check.open_backup")]
     if auto.overdue():
-        return [Finding("backup_late", PROBLEM, msg("check.backup_late"), auto.error, fixes=open_backup)]
+        # The reason names the folder of the backup, and the person copies this page for others
+        return [Finding("backup_late", PROBLEM, msg("check.backup_late"),
+                        msg("check.backup_late.detail") if auto.error else None, fixes=open_backup)]
     if auto.every == "off" and not auto.last and len(studio.chats.list()) >= 5:
         return [Finding("backup_none", HINT, msg("check.backup_none"), msg("check.backup_none.detail"), fixes=open_backup)]
     return []
@@ -600,7 +639,7 @@ def _writable(folder: Path) -> bool:
 
 
 def readable_by_others(folder: Path) -> list[Path]:
-    """Files with content of the person that other accounts can read. Windows has no such modes."""
+    """Files with content of the person that other accounts can read. Windows has no such modes: `open_to_all_accounts`."""
     if platform_support.IS_WINDOWS:
         return []
     found: list[Path] = []
@@ -642,8 +681,9 @@ def _slow(studio: Any) -> dict[str, Any]:
         studio.manifest.quick_check()
     roots = {kind: settings.engine_root / name for kind, name in ENGINE_NAMES.items()}
     return {
-        "locked": [settings.display_path(f) for f in folders if not _writable(f)],
+        "locked": [_name(settings, f) for f in folders if not _writable(f)],
         "readable": readable_by_others(settings.data_dir),
+        "open": not enterprise.managed() and platform_support.open_to_all_accounts(settings.data_dir),
         "models": manager.list_view() if manager is not None else {},
         "builds": {kind: current_build(root, ENGINE_BINARIES[kind]) for kind, root in roots.items()},
         "shared": studio.wissen.folders_view(),

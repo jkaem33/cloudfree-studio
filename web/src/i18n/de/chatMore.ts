@@ -62,9 +62,10 @@ export const chatMore: Shape<typeof en> = {
     goneShort: { one: '1 Ordner fehlt', other: '{count} Ordner fehlen' },
     goneItem: 'Ordner nicht mehr freigegeben',
     enterprise: 'Im Enterprise-Modus lassen sich keine Ordner freigeben: Cloudfree Studio liest dort nichts außerhalb des verschlüsselten Laufwerks.',
-    skipped: { one: '1 weitere Datei wird nicht durchsucht (Grenze pro Ordner)', other: '{count} weitere Dateien werden nicht durchsucht (Grenze pro Ordner)' },
+    skipped: { one: '1 weitere Datei wird nicht durchsucht (Grenze erreicht)', other: '{count} weitere Dateien werden nicht durchsucht (Grenze erreicht)' },
     otherFormats: { one: '1 Datei in einem anderen Format', other: '{count} Dateien in anderen Formaten' },
     noAccess: 'Kein Zugriff auf diesen Ordner oder einen Teil davon. Was schon gelesen ist, bleibt auffindbar. Prüfe die Zugriffsrechte des Ordners.',
+    replaced: 'Hier wird nichts mehr gelesen: Der Ordner ist jetzt versteckt, oder an seiner Stelle steht eine Verknüpfung zu einem anderen Ort. Entferne ihn hier und gib den richtigen wieder frei.',
   },
   localApi: {
     offline: 'Im Offline-Modus aus: Programme erreichen sie nicht. Im Standard-Modus funktioniert sie wieder wie zuvor eingestellt.',

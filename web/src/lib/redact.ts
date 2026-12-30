@@ -43,6 +43,7 @@ function maskIban(found: string): string {
 
 const SECRET = '(?:pass(?:word|wort|phrase|code)|kennwort|geheimnis|secret|(?:api|access|private|secret)[ _-]?key|(?:api|zugangs)[ _-]?schlüssel|token|pin|tan)'
 
+/** Runs at every change of the message: no pattern may look through the same part of a long text again and again. */
 export function redactDraft(text: string): string {
   return text
     .replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}.-]{1,190}\.\p{L}{2,24}(?![\p{L}\p{N}])/gu, MASK)
@@ -50,7 +51,7 @@ export function redactDraft(text: string): string {
     .replace(/(?<![\p{L}\p{N}])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?![\p{L}\p{N}])/giu, maskIban)
     .replace(/(?<![\p{L}\p{N}.,])\d(?:[ -]?\d){12,18}(?![\p{L}\p{N}])/gu, (found) => (validCard(found) ? MASK : found))
     .replace(/(?<![\p{L}\p{N}])(?:sk-|sk_live_|rk_live_|gh[opsur]_|github_pat_|glpat-|xox[abprs]-|hf_|AKIA|ASIA|AIza)[\w-]{12,}/gu, MASK)
-    .replace(/(?<![\p{L}\p{N}])eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/gu, MASK)
+    .replace(/(?<![\p{L}\p{N}])eyJ(?:(?![-_]eyJ)[\w-]){8,}\.[\w-]{8,}\.[\w-]*/gu, MASK)
     .replace(/\b(Bearer\s+)(?!\[•••\])[^\s,;]+/gi, `$1${MASK}`)
-    .replace(new RegExp(`(?<![\\p{L}\\p{N}])(${SECRET}["']?\\s*(?:[:=]|(?:ist|lautet|is)(?=\\s+[^\\s,;]*[^\\p{L}\\s,;.!?]))\\s*)(?!\\[•••\\])(?:"[^"\\n]+"|'[^'\\n]+'|„[^“\\n]+“|[^\\s,;]+)`, 'giu'), `$1${MASK}`)
+    .replace(new RegExp(`(?<![\\p{L}\\p{N}])(${SECRET}["']?\\s*(?:[:=]|(?:ist|lautet|is)(?=\\s+[^\\s,;]*[^\\p{L}\\s,;.!?]))\\s*)(?!\\[•••\\])(?:"[^"\\n]+"|'[^'\\n]+'|„[^“\\n]{1,1000}“|[^\\s,;]+)`, 'giu'), `$1${MASK}`)
 }

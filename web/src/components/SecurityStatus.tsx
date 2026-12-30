@@ -4,6 +4,7 @@ import { api, ApiError } from '../api/client'
 import type { NetCheck, SecurityStatus as Security, Status } from '../api/types'
 import { useStudio } from '../state/studio'
 import { hourStyle, parseDate } from '../lib/format'
+import { plain } from '../lib/plainText'
 import { ConfirmDialog, cx, usePresence, useToast } from './ui'
 import { dateFormat, t, useT } from '../i18n'
 
@@ -234,7 +235,7 @@ export function SecurityStatus() {
                     </p>
                   )}
                   {downloading && <p className="sec-check__detail">{tr('shell.security.downloadActive')}</p>}
-                  {!!status?.connections?.running.length && <p className="sec-check__detail">{tr('connect.mcp.watch', { names: status.connections.running.join(', ') })}</p>}
+                  {!!status?.connections?.running.length && <p className="sec-check__detail">{tr('connect.mcp.watch', { names: status.connections.running.map(plain).join(', ') })}</p>}
                   {net.state === 'verkehr' && (
                     <ul className="sec-check__files" aria-label={tr('shell.security.findings')}>
                       {[...(net.render?.findings ?? []), ...(net.chat?.findings ?? [])].map((f, i) => (

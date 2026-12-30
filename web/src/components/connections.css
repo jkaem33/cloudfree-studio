@@ -61,6 +61,12 @@
 .call__args dt { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 .call__args dd { margin: 0; min-width: 0; }
 .call__args pre, .call__result { margin: 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--bg-muted); color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; }
+.call__args--whole pre { max-height: none; }
+.call__args--whole dd .btn { margin: 4px 0 6px; white-space: normal; text-align: left; height: auto; min-height: 32px; }
+.call__gap { font-family: var(--font-sans, inherit); font-style: italic; color: var(--ink-2); }
+.conn__seen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+.conn__seen > * { margin: 0; }
+.conn__seen > p { flex: 1 1 260px; }
 @media (max-width: 743px) {
   .conn__pair { grid-template-columns: minmax(0, 1fr) auto; }
   .conn__pair > :nth-child(2) { grid-column: 1; grid-row: 2; }

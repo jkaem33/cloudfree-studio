@@ -5,6 +5,9 @@ Python, but it can compute forever, and nothing can end a thread of the server. 
 the person presses Stop, and at a deadline. It stays ready between two messages, so its libraries are
 imported once, while the weights load.
 
+The tokenizer has expressions of the same author. So the process also encodes the prompt it made: what takes
+too long there never reaches the server (tokenizer_check.py says what the file itself may contain).
+
     python -IB -m studio_server.chat_template FOLDER text|vision
 
 One JSON line {"messages", "thinking", "tools"} in, one line {"prompt"} or {"error"} out; {"ready"} comes first.
@@ -24,12 +27,12 @@ PROMPT_CHARS = 8_000_000  # far more than any context holds
 
 i18n.register({
     "chat_template.late": {
-        "en": "The chat template of this model did not finish in time. Choose another chat model under Models.",
-        "de": "Die Chat-Vorlage dieses Modells wurde nicht rechtzeitig fertig. Wähl unter Modelle ein anderes Modell für den Chat.",
+        "en": "The chat template or the tokenizer of this model did not finish in time. Choose another chat model under Models.",
+        "de": "Die Chat-Vorlage oder der Tokenizer dieses Modells wurde nicht rechtzeitig fertig. Wähl unter Modelle ein anderes Modell für den Chat.",
     },
     "chat_template.failed": {
-        "en": "The chat template of this model does not work ({error}). Choose another chat model under Models.",
-        "de": "Die Chat-Vorlage dieses Modells funktioniert nicht ({error}). Wähl unter Modelle ein anderes Modell für den Chat.",
+        "en": "The chat template or the tokenizer of this model does not work ({error}). Choose another chat model under Models.",
+        "de": "Die Chat-Vorlage oder der Tokenizer dieses Modells funktioniert nicht ({error}). Wähl unter Modelle ein anderes Modell für den Chat.",
     },
 })
 
@@ -88,7 +91,7 @@ class TemplateProcess(SubprocessHelper):
 
 
 def renderer(folder, mode):
-    """The same calls as in llm.MlxBackend.render_prompt."""
+    """The same calls as in llm.MlxBackend.render_prompt, and its encoding: (render, encode)."""
     from .llm import _template_message, vision_messages
 
     if mode == "vision":
@@ -100,7 +103,7 @@ def renderer(folder, mode):
         def render(messages, thinking, tools):
             prompt, total = vision_messages(messages)
             return apply_chat_template(processor, config, prompt, num_images=total, enable_thinking=thinking)
-        return render
+        return render, getattr(processor, "tokenizer", processor).encode
     from mlx_lm.utils import load_tokenizer
 
     tokenizer = load_tokenizer(folder)
@@ -108,7 +111,7 @@ def renderer(folder, mode):
     def render(messages, thinking, tools):
         return tokenizer.apply_chat_template([_template_message(m) for m in messages], add_generation_prompt=True,
                                              tokenize=False, enable_thinking=thinking, **({"tools": tools} if tools else {}))
-    return render
+    return render, tokenizer.encode
 
 
 def main(folder, mode):
@@ -125,7 +128,7 @@ def main(folder, mode):
         channel.flush()
 
     try:
-        render = renderer(Path(folder), mode)
+        render, encode = renderer(Path(folder), mode)
     except Exception as exc:  # noqa: BLE001
         send({"error": type(exc).__name__})
         return
@@ -136,8 +139,11 @@ def main(folder, mode):
             prompt = render(request["messages"], request["thinking"], request["tools"])
             if not isinstance(prompt, str) or len(prompt) > PROMPT_CHARS:
                 raise ValueError
+            encode(prompt, add_special_tokens=False)
             send({"prompt": prompt})
-        except Exception as exc:  # noqa: BLE001
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as exc:  # noqa: BLE001 - a tokenizer written in Rust can fail with a PanicException
             send({"error": type(exc).__name__})
 
 

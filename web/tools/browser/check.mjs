@@ -100,6 +100,21 @@ async function rows(page, where) {
     if (found.tiles > 200) say(where, `${found.tiles} tiles in the page at once`)
 }
 
+/** Nothing is cut off at the side of a small phone, however long the texts of the person are. */
+async function small(page, where) {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await page.waitForTimeout(300)
+  const found = await page.evaluate(() => {
+    const wide = [document.documentElement, ...document.querySelectorAll('body *')].filter((e) => {
+      if (e.scrollWidth <= e.clientWidth + 1) return false
+      // a row of tabs or a line of code may scroll sideways; a part that also holds the page may not
+      return e === document.documentElement || (e.clientHeight > innerHeight / 2 && /auto|scroll/.test(getComputedStyle(e).overflowX))
+    })
+    return wide.map((e) => `${e.className || e.tagName} ${e.scrollWidth} > ${e.clientWidth}`)
+  })
+  if (found.length) say(where, `wider than a window of 320 px: ${found.join(', ')}`)
+}
+
 const TESTS = {
   async image(page, where) {
     const { width, height } = page.viewportSize()
@@ -162,6 +177,7 @@ for (const name of only.split(',')) {
         const found = await page.evaluate(async () =>
           (await window.axe.run()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 160)).join(' | ')}`))
         for (const v of found) say(where, `axe ${v}`)
+        if (look === 'phone') await small(page, where)
       } catch (e) {
         say(where, String(e).slice(0, 400))
       }

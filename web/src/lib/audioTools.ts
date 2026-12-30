@@ -1,20 +1,26 @@
 import { api, request } from '../api/client'
 import { encodeWav } from './dictation'
+import { refuseLong } from './mediaLength'
 import { t } from '../i18n'
 
 const root = '/api/workspace/audio/'
 
-/** The browser's own message ("EncodingError", "Decoding failed") says nothing to a person. */
-export async function decodeAudio(context: BaseAudioContext, file: Blob) {
-  try { return await context.decodeAudioData(await file.arrayBuffer()) }
+/** Sound of at most `seconds`; `long` is the text for more. The browser's own message for a file it cannot
+ *  read ("EncodingError", "Decoding failed") says nothing to a person. */
+export async function decodeAudio(context: BaseAudioContext, file: Blob, seconds: number, long: string) {
+  await refuseLong(file, seconds, long, t('work.error.audioFile'))
+  let decoded: AudioBuffer
+  try { decoded = await context.decodeAudioData(await file.arrayBuffer()) }
   catch { throw Error(t('work.error.audioFile')) }
+  if (decoded.duration > seconds) throw Error(long)
+  return decoded
 }
 
 export async function separateMusic(file: File, signal: AbortSignal, model = 'spleeter-2stems') {
   if (file.size > 100_000_000) throw Error(t('work.error.musicLimit'))
   const context = new OfflineAudioContext(2, 1, 44100)
-  const decoded = await decodeAudio(context, file)
-  if (decoded.duration < 1 || decoded.duration > 300) throw Error(t('work.error.musicLimit'))
+  const decoded = await decodeAudio(context, file, 300, t('work.error.musicLimit'))
+  if (decoded.duration < 1) throw Error(t('work.error.musicLimit'))
   signal.throwIfAborted()
   const pcm = new Int16Array(decoded.length * 2)
   for (let channel = 0; channel < 2; channel++) {

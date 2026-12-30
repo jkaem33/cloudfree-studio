@@ -3,7 +3,8 @@
 `./studio` (macOS, Linux) and `studio.ps1` (Windows) in the repository call this. What comes through a pipe is added
 to the question: `cat notes.txt | ./studio "Summarize this"`. It uses the local API of the Studio that is running, with
 its rules and limits. It finds the token and the port in the data folder, which only the same account can read, never
-prints the token and never switches the API on. Only the standard library, and only 127.0.0.1.
+prints the token and never switches the API on. Only the standard library, and only 127.0.0.1. The token and the
+question go to no program of another account that has taken the port (`listener.py`).
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import config, i18n, platform_support
+from . import config, i18n, listener, platform_support
 from .i18n import msg
 
 i18n.register({
@@ -43,6 +44,10 @@ i18n.register({
                               "Wenn es einen anderen Port benutzt, gib --port an."},
     "ask.other_program": {"en": "At 127.0.0.1:{port} another program answers, not Studio. Add --port with the right number.",
                           "de": "An 127.0.0.1:{port} antwortet ein anderes Programm, nicht Studio. Gib mit --port die richtige Nummer an."},
+    "ask.other_account": {"en": "At 127.0.0.1:{port} a program of another account of this computer answers. "
+                                "It got neither your question nor the token. Start Studio in your account, then try again.",
+                          "de": "An 127.0.0.1:{port} antwortet ein Programm eines anderen Kontos dieses Computers. "
+                                "Es hat weder deine Frage noch das Token bekommen. Starte Studio in deinem Konto und versuch es dann noch einmal."},
     "ask.lost": {"en": "The connection to Studio broke off.", "de": "Die Verbindung zu Studio ist abgerissen."},
     "ask.cut": {"en": "The answer stops here because it reached the length limit.",
                 "de": "Die Antwort hört hier auf, weil die Höchstlänge erreicht ist."},
@@ -51,6 +56,10 @@ i18n.register({
 OK, FAILED, USAGE, NOT_RUNNING, API_OFF, CUT = 0, 1, 2, 3, 4, 5
 HOST = "127.0.0.1"
 WAIT_SECONDS = 1800  # an image job can come first; while Studio waits, it sends a sign of life every 15 seconds
+# studio.ps1 hands over here what Windows PowerShell would take apart, with this character between the words
+WORDS_ENV, WORDS_BETWEEN = "STUDIO_ASK_ARGS", "\x1f"
+# A text could make a terminal hide what stands there, or fill the clipboard
+CONTROL = {code: None for code in (*range(32), *range(127, 160)) if chr(code) not in "\n\t"}
 
 
 class Problem(Exception):
@@ -120,7 +129,7 @@ def _port(given: int | None, saved: Any) -> int:
 
 
 def _is_studio(port: int) -> None:
-    """The token goes only to a Studio."""
+    """The token goes only to a Studio. Whose Studio, `_ask` looks at."""
     connection = http.client.HTTPConnection(HOST, port, timeout=10)
     try:
         connection.request("GET", "/api/status")
@@ -142,7 +151,7 @@ class ReadEnough(Exception):
 def _write(text: str, stream: Any = None) -> None:
     stream = stream or sys.stdout
     try:
-        stream.write(text)
+        stream.write(text.translate(CONTROL) if stream.isatty() else text)
         stream.flush()
     except BrokenPipeError:
         raise ReadEnough from None
@@ -191,6 +200,9 @@ def _ask(args: argparse.Namespace, port: int, token: str, content: str) -> int:
         body["response_format"] = {"type": "json_object"}
     connection = http.client.HTTPConnection(HOST, port, timeout=WAIT_SECONDS)
     try:
+        connection.connect()  # first, so that nobody can take the port between the look and the question
+        if listener.owner(HOST, port) == listener.OTHER:
+            raise Problem(NOT_RUNNING, msg("ask.other_account", port=port))
         connection.request("POST", "/v1/chat/completions", json.dumps(body).encode("utf-8"), {
             "Authorization": f"Bearer {token}", "Content-Type": "application/json", "X-Cloudfree-Lang": i18n.current_lang()})
         response = connection.getresponse()
@@ -218,8 +230,13 @@ def _ask(args: argparse.Namespace, port: int, token: str, content: str) -> int:
     return OK
 
 
+def _words() -> list[str]:
+    handed = os.environ.pop(WORDS_ENV, None)
+    return sys.argv[1:] or (handed.split(WORDS_BETWEEN) if handed else [])
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    argv = _words() if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")  # a pipe on Windows has the old code page

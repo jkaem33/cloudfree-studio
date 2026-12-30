@@ -145,7 +145,7 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
             # Sources from your folders: so that [W1] in the answer stays readable
             lines.append(msg("export.sources", lang, sources="; ".join(source_label(p, lang) for p in found)))
             lines.append("")
-        lines.append(choices.plain(m.get("content") or "").rstrip())
+        lines.append(choices.plain(m.get("content") or "", role == "assistant").rstrip())
         if m.get("interrupted"):
             lines.append("")
             lines.append(msg("export.stopped", lang))

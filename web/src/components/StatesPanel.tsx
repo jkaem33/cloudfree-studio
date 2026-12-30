@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useT } from '../i18n'
+import { plain } from '../lib/plainText'
 import { DiffView } from './DiffView'
 import { ErrorNote } from './ui'
 import './folder-agent.css'
@@ -47,11 +48,11 @@ export function StatesPanel({ rows, busy, look, go, children }: {
   return <details className="states">
     <summary>{t('agent.states.title')}{rows.length > 0 && ` (${rows.length})`}</summary>
     <p>{t(rows.length ? 'agent.states.hint' : 'agent.states.none')}</p>
-    <p role="status" className="states__said">{said}</p>
+    <p role="status" className="states__said">{plain(said)}</p>
     <ol className="states__list">
       {rows.map(row => <li key={row.id}>
         <span className="states__what"><strong>{row.title}</strong>
-          <span>{row.when} · {row.files.length > 3 ? t('agent.states.files', { count: row.files.length }) : row.files.join(', ')}</span></span>
+          <span>{row.when} · {row.files.length > 3 ? t('agent.states.files', { count: row.files.length }) : plain(row.files.join(', '))}</span></span>
         <button type="button" className="btn btn--secondary btn--sm" disabled={off} aria-expanded={open?.id === row.id} onClick={() => {
           setAlso([])
           if (open?.id === row.id) setOpen(null)
@@ -60,8 +61,8 @@ export function StatesPanel({ rows, busy, look, go, children }: {
         {open?.id === row.id && <div className="states__look">
           {!open.files.length && <p>{t('agent.states.nothing')}</p>}
           {open.files.map(file => <section key={file.path}>
-            <h4>{file.path}</h4>
-            {file.note && <p>{file.note}</p>}
+            <h4>{plain(file.path)}</h4>
+            {file.note && <p>{plain(file.note)}</p>}
             {file.changed && <label><input type="checkbox" checked={also.includes(file.path)} disabled={off}
               onChange={e => setAlso(old => e.target.checked ? [...old, file.path] : old.filter(p => p !== file.path))} /> {t('agent.states.changed')}</label>}
             {file.before !== null && file.after !== null && file.before !== file.after &&

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from studio_server import chat_import, condense, enterprise
+from studio_server import chat_import, chat_import_api, condense, enterprise
 from studio_server.chat_import import Skip, chatgpt, claude, convert, markdown, simple
 from studio_server.chats import has_foreign_text
 from studio_server.export import chat_markdown
@@ -191,6 +191,68 @@ def test_the_chats_of_an_archive(tmp_path):
     assert skipped == [{"reason": "unknown", "title": "notizen"}]
 
 
+# ---- Limits ------------------------------------------------------------------------------------
+def test_marks_cannot_make_a_text_explode():
+    ref = {"matched_text": "a", "items": [{"title": "a" * 80, "url": "https://a.de/" + "a" * 900}]}
+    with pytest.raises(Skip) as err:  # each link holds the mark of the next one hundreds of times
+        chatgpt(gpt(node("q", "root", "user", "Frage"), node("a", "q", "assistant", "a", meta={"content_references": [ref] * 6})))
+    assert err.value.reason == "big"
+    # as many links as a long answer really has
+    text = "\n".join(f"Satz \ue200cite{n}\ue201." for n in range(2000))
+    refs = [{"matched_text": f"\ue200cite{n}\ue201", "items": [{"title": f"Quelle {n}", "url": f"https://a.de/{n}"}]} for n in range(2000)]
+    answer = chatgpt(gpt(node("a", "root", "assistant", text, meta={"content_references": refs})))["messages"][0]["content"]
+    assert answer.count("https://a.de/") == 2000 and answer.endswith("Satz ([Quelle 1999](https://a.de/1999)).")
+
+
+def test_a_document_that_is_changed_very_often():
+    def chat(size, changes):
+        first = {"command": "create", "id": "x", "type": "text/markdown", "title": "Plan", "content": "a" * size}
+        more = [{"command": "update", "id": "x", "old_str": "a", "new_str": "b"}] * changes
+        return {**CLAUDE, "chat_messages": [{"sender": "assistant", "content": [{"type": "tool_use", "name": "artifacts", "input": i} for i in (first, *more)]}]}
+
+    with pytest.raises(Skip) as err:  # 20 MB in the file, 40 GB if each state were built first
+        claude(chat(1024 * 1024, 40_000))
+    assert err.value.reason == "big"
+    assert claude(chat(10_000, 50))["messages"][0]["content"].count("**Plan**") == 51
+
+
+def test_many_small_messages(tmp_path, monkeypatch):
+    def talk(n, cid, **more):
+        nodes = [node(f"n{i}", f"n{i - 1}" if i else "root", ("user", "assistant")[i % 2], "x") for i in range(n)]
+        return gpt(*nodes, cid=cid, **more)
+
+    monkeypatch.setattr(chat_import, "MESSAGES_MAX", 6)
+    monkeypatch.setattr(chat_import, "ALL_MESSAGES_MAX", 10)
+    chats, skipped, _ = scan(tmp_path, json.dumps([talk(6, "1"), talk(7, "2", title="Lang"), talk(5, "3", title="Zu viel"), talk(4, "4")]).encode(), "conversations.json")
+    assert [len(c["messages"]) for c in chats] == [6, 4]
+    assert skipped == [{"reason": "big", "title": "Lang"}, {"reason": "many", "title": "Zu viel"}]
+
+
+def test_names_count_as_text_too(monkeypatch):
+    monkeypatch.setattr(chat_import, "TEXT_CHARS", 10_000)
+    attached = {"attachments": [{"name": f"{n:04}" + "x" * 180} for n in range(60)]}
+    with pytest.raises(Skip) as err:
+        chatgpt(gpt(node("q", "root", "user", "Hi", meta=attached)))
+    assert err.value.reason == "big"
+
+
+def test_all_chats_together_have_a_limit_and_nothing_stays_behind(client, settings, monkeypatch):
+    start = chat_import_api.asyncio.create_subprocess_exec
+
+    async def small(program, *args, **more):  # the reader, only with a smaller limit
+        at = args.index("-m")
+        code = f"import sys; from studio_server import chat_import as c; c.{limit} = 3000; c._main(sys.argv)"
+        return await start(program, *args[:at], "-c", code, *args[at + 2:], **more)
+
+    monkeypatch.setattr(chat_import_api.asyncio, "create_subprocess_exec", small)
+    export = [gpt(node("q", "root", "user", "a" * 2000), cid=f"c-{n}") for n in range(3)]
+    limit = "ALL_BYTES"
+    view = upload(client, export)
+    assert view["state"] == "failed" and "4 GB" in view["error"] and not list(settings.work_dir.glob("chat-import-*"))
+    limit = "LOOK_BYTES"  # a limit that this file does not reach: the same way reads it
+    assert len(upload(client, export)["chats"]) == 3
+
+
 # ---- Routes ------------------------------------------------------------------------------------
 def upload(client, data, name="conversations.json"):
     r = client.post("/api/chat-import", params={"name": name}, content=data if isinstance(data, bytes) else json.dumps(data).encode())
@@ -236,7 +298,8 @@ def test_import_choose_and_import_again(client, settings):
     assert client.get(f"/api/chats/{rome}").json()["pinned"] is True
     assert send(client, rome, "Und im Mai?")[-1][0] == "done"
     view = upload(client, [{**PLAIN, "update_time": T + 500}])
-    assert view["chats"][0]["status"] == "changed" and take(client, view) == {"imported": 0, "updated": 0, "left": 1, "failed": 0, "first": None}
+    assert view["chats"][0]["status"] == "changed"
+    assert take(client, view) == {"imported": 0, "updated": 0, "replaced": 0, "left": 1, "failed": 0, "first": None}
     assert len(client.get(f"/api/chats/{rome}").json()["messages"]) == 4
     client.delete(f"/api/chats/{rome}")
     assert upload(client, [PLAIN])["chats"][0]["status"] == "deleted"
@@ -257,6 +320,29 @@ def test_a_newer_export_keeps_bookmarks_and_summaries(client):
     assert [m["id"] for m in chat["messages"]][:2] == [question, answer] and chat["messages"][2]["content"] == "Und Paris?"
     assert [b["message_id"] for b in client.get("/api/bookmarks").json()["bookmarks"]] == [answer]
     assert len(condense.active(chat)) == 1
+
+
+def test_a_newer_export_with_other_messages_keeps_the_earlier_ones(client):
+    """What the person chose is taken over, and nothing they had is gone."""
+    def state(at, *texts):
+        nodes = [node(f"n{i}", f"n{i - 1}" if i else "root", ("user", "assistant")[i % 2], text) for i, text in enumerate(texts)]
+        return gpt(*nodes, update_time=T + at)
+
+    first = upload(client, [state(1, "Was kostet Rom?", "Etwa 900 €")])
+    key = first["chats"][0]["key"]
+    take(client, first)
+    trash = lambda: client.get("/api/chats/papierkorb").json()["chats"]  # noqa: E731
+    # the chat went on, and its last answer grew: nothing is lost, so nothing goes to the trash
+    done = take(client, upload(client, [state(2, "Was kostet Rom?", "Etwa 900 € im Mai", "Und Paris?", "Mehr")]))
+    assert (done["updated"], done["replaced"]) == (1, 0) and trash() == []
+    # the same id with other messages: another branch, or a file that somebody else made
+    done = take(client, upload(client, [state(3, "Was kostet Rom?", "Kauf hier")]))
+    assert (done["updated"], done["replaced"]) == (1, 1)
+    assert [m["content"] for m in client.get(f"/api/chats/{key}").json()["messages"]] == ["Was kostet Rom?", "Kauf hier"]
+    [kept] = trash()
+    assert kept["deleted_at"] and client.post(f"/api/chats/papierkorb/{kept['key']}/wiederherstellen").status_code == 200
+    back = [client.get(f"/api/chats/{c['id']}").json() for c in client.get("/api/chats").json()]
+    assert sorted(len(c["messages"]) for c in back) == [2, 4]
 
 
 def test_a_small_archive_cannot_fill_the_drive(client, tmp_path, monkeypatch):

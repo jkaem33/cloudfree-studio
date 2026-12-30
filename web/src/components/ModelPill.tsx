@@ -9,7 +9,7 @@ import { bytes } from './Operations'
 import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
 import { formatList, t, useT } from '../i18n'
 import { openModelsPage, useModelList } from '../state/models'
-import { chatModelName, formatPercent, jobFraction } from '../lib/models'
+import { formatPercent, jobFraction, loadedModelName } from '../lib/models'
 import { cpuReasonText, isMacUI } from '../lib/platform'
 import { useFolded } from '../lib/chatView'
 import '../styles/models.css'
@@ -36,7 +36,7 @@ function derive(
   if (connection === 'offline') return { holder: 'unknown', tone: 'err', label: t('chat.pill.offline'), short: t('chat.pill.offlineShort') }
   if (!status) return { holder: 'unknown', tone: 'idle', label: t('chat.pill.connecting'), short: t('chat.pill.connectingShort') }
   // the active chat model; where there is little room its family name ("Qwen3.6", "Gemma")
-  const name = chatModelName(status) || t('chat.memory.chatModel')
+  const name = loadedModelName(status) || t('chat.memory.chatModel')
   const family = name.split(' ')[0]
   if (status.workbench === 'bild') {
     const chatWaits = stream?.phase === 'waiting' || stream?.phase === 'sending'
@@ -407,7 +407,7 @@ function MemoryPanel({
   const t = useT()
   const [usesOpen, setUsesOpen] = useFolded()
   const llmState = status?.llm.state ?? 'unloaded'
-  const chatName = chatModelName(status)
+  const chatName = loadedModelName(status)
   const qwenLoaded = llmState === 'ready' || llmState === 'generating' || llmState === 'loading'
   const helperThere = !!status?.helper && status.helper.state !== 'fehlt'
   const studioBytes = mem?.studio.bytes ?? null

@@ -94,6 +94,20 @@ it('asks for every face, sends the targets and shows skipped passages in words',
   expect(sent.at(-1)!.kind).toBe('video')
   expect(host.textContent).toContain('Lips changed in 2 frames, unchanged in 3 frames')
 })
+it('does not decode a voice file that is hours long',async()=>{
+  const decode=vi.fn()
+  vi.stubGlobal('OfflineAudioContext',class{decodeAudioData=decode})
+  vi.stubGlobal('Audio',class{
+    duration=3*3600
+    set src(_:string){queueMicrotask(()=>(this as {onloadedmetadata?:()=>void}).onloadedmetadata?.())}
+    removeAttribute(){}
+    load(){}
+  })
+  await file('a.mp4','video/mp4');await file('voice.flac','audio/flac');await check('License');await check('I have permission')
+  await press('Transform full video')
+  expect(decode).not.toHaveBeenCalled()
+  expect(sent).toHaveLength(0)
+})
 it('keeps a finished film when the next run fails, and asks before it is replaced',async()=>{
   const question=vi.spyOn(window,'confirm').mockReturnValue(false)
   await file('a.mp4','video/mp4');await check('License');await check('I have permission')

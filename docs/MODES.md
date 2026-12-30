@@ -140,7 +140,7 @@ Models from the online search never run in Enterprise. Studio checks each model,
 | Save one chat or one image as a file | yes | yes | yes |
 | Export everything as one archive | yes | yes | no |
 | Bring in chats from other AI apps | yes | yes | no |
-| Pass on or import packages with personas, skills and settings | yes | yes | no |
+| Pass on or import packages with personas, skills and settings, or skills as files | yes | yes | no |
 | Backup under Settings | no | no | no |
 | Online search, updates, local API, connections (MCP) | no | no | no |
 
@@ -212,6 +212,7 @@ Studio starts no weaker mode by itself: if a lock cannot be made or checked, not
 
 - **At every start, on both:** the server tries to leave the lock and refuses to run if it can. On Windows it checks that its AppContainer has no right to use a network and that Windows refuses TCP connections over IPv4 and IPv6. It cannot check UDP this way, because Windows drops UDP without an error. On Linux it also checks that Studio's folder with the saved mode is read-only.
 - **While Studio runs, on both:** the check every two seconds looks for connections to outside, as on a Mac. On Windows the starting program does this from outside the AppContainer, because Windows shows the list of connections to no program inside one.
+- **Other accounts of the computer:** on Linux they cannot reach the loopback of the lock at all. On Windows the starting program looks whose program connects before it passes a connection into the AppContainer, and closes those of another account. On a Mac the server looks itself, as in Standard ([SECURITY.md](../SECURITY.md)).
 - **For every change to Studio:** GitHub Actions tries the locks on Windows Server and Ubuntu, with UDP, name resolution, `curl` and PowerShell, and creates, unlocks and closes an encrypted workspace. These are virtual machines without a graphics card. Nobody has tried the modes on a normal PC yet, with the dialogs of Windows or a desktop session of Linux.
 
 ### What is different, and what is not covered

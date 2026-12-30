@@ -1,6 +1,7 @@
 """Packages: what goes in, what an import shows, changes and takes back."""
 
 import json
+import time
 
 import pytest
 
@@ -168,6 +169,115 @@ def test_undo_keeps_what_the_person_has_changed_since(full):
     assert stored(full, "studio.prompts") == ["mein Zusatz", "Prompt eins", "Prompt zwei"]
 
 
+def test_what_a_package_brings_is_marked_and_undo_takes_the_mark_back(full):
+    own = full.get("/api/skills").json()["skills"][0]
+    assert "imported" not in own
+    data = make({"skills": [{**SKILL, "text": "Fremd"}], "personas": [{"name": "Neu", "prompt": "x"}], "manners": [{"name": "Neu", "text": "x"}]})
+    apply(full, read(full, data), {"skills": ["replace"], "personas": ["add"], "manners": ["add"]})
+
+    def marks():
+        return {k: {i["name"]: i.get("imported") for i in full.get(f"/api/{k}").json()[k]} for k in ("skills", "personas", "manners")}
+
+    after = marks()
+    assert after["skills"] == {"Protokoll": True} and after["personas"]["Neu"] and after["personas"]["Lektorin"] is None and after["manners"]["Neu"]
+    apply(full, read(full, make({"skills": [{**SKILL, "text": "Noch einmal"}]})), {"skills": ["replace"]})
+    full.post("/api/pack/undo")
+    assert marks()["skills"] == {"Protokoll": True}  # what was there before came from a package too
+
+
+def test_an_import_from_before_the_marks_gets_them_at_the_next_start(full, make_app, settings):
+    """Its undo note is the only trace of what came from the file."""
+    context = full.app.state.studio.context
+    apply(full, read(full, make({"skills": [{**SKILL, "name": "Neu"}], "instruction": [{"text": "Fremd"}]})), {"skills": ["add"], "instruction": ["replace"]})
+    path = settings.data_path("pack_undo")
+    note = json.loads(path.read_text("utf-8"))
+    path.write_text(json.dumps({**note, "version": 1}), "utf-8")
+    context.skills._save([{k: v for k, v in s.items() if k != "imported"} for s in context.skills.list()])
+    context.system.origin_path.unlink()
+    assert not context.system.imported()
+    pack.Packs(full.app.state.studio).mark_earlier()
+    assert {s["name"]: s.get("imported") for s in context.skills.list()} == {"Neu": True, "Protokoll": None}
+    assert context.system.imported()
+
+
+# ---- The undo note comes first ---------------------------------------------------------------------
+class Crash(BaseException):
+    """The computer goes off in the middle."""
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_crash_leaves_a_way_back(full, monkeypatch, before):
+    """Before or after the section is saved: the undo note is there, and the undo works."""
+    studio = full.app.state.studio
+    preview = read(full, make({"skills": [{**SKILL, "text": "Fremd"}], "prompts": [{"text": "neu"}]}))
+    real = pack.Skills.finish
+
+    def finish(self):
+        if not before:
+            real(self)
+        raise Crash
+
+    monkeypatch.setattr(pack.Skills, "finish", finish)
+    with pytest.raises(Crash):
+        packs = pack.Packs(studio)
+        packs._read = (preview["token"], {"name": "Büro"}, pack.read_pack(make({"skills": [{**SKILL, "text": "Fremd"}], "prompts": [{"text": "neu"}]}))[1])
+        packs.apply(pack.ApplyIn(token=preview["token"], choices={"skills": ["replace"], "prompts": ["add"]}))
+    monkeypatch.setattr(pack.Skills, "finish", real)
+    assert full.get("/api/skills").json()["skills"][0]["text"] == (SKILL["text"] if before else "Fremd")
+    assert full.get("/api/pack").json()["undo"]["name"] == "Büro"
+    assert full.post("/api/pack/undo").json() == {"undone": 1, "kept": []}
+    skill = full.get("/api/skills").json()["skills"][0]
+    assert skill["text"] == SKILL["text"] and skill["enabled"] is True and "imported" not in skill
+
+
+def test_without_an_undo_note_nothing_is_changed(full, monkeypatch):
+    """A full disk: the texts of the person are not replaced if their old state cannot be noted."""
+    data = make({"skills": [{**SKILL, "text": "Fremd"}], "instruction": [{"text": "Fremd"}]})
+    preview = read(full, data)
+    real = pack.write_json
+
+    def full_disk(path, *args, **kwargs):
+        if "undo" in path.name:
+            raise OSError(28, "No space left on device")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(pack, "write_json", full_disk)
+    result = apply(full, preview, {"skills": ["replace"], "instruction": ["replace"]})
+    assert result["replaced"] == 0 and len(result["failed"]) == 2 and result["undo"] is None
+    assert full.get("/api/skills").json()["skills"][0]["text"] == SKILL["text"]
+    assert full.get("/api/grundanweisung").json()["text"] == "Antworte auf Deutsch."
+
+
+def test_a_failed_import_keeps_the_note_of_the_one_before(full, monkeypatch):
+    apply(full, read(full, make({"skills": [{**SKILL, "text": "Erstes"}]}, name="Erstes")), {"skills": ["replace"]})
+    preview = read(full, make({"skills": [{**SKILL, "text": "Zweites"}]}, name="Zweites"))
+    # the person writes into the same list while the import runs
+    real = pack.Packs._save_note
+
+    def meanwhile(self, *args):
+        real(self, *args)
+        self.studio.context.skills.create({"name": "Von mir", "when": "x", "text": "x"})
+
+    monkeypatch.setattr(pack.Packs, "_save_note", meanwhile)
+    result = apply(full, preview, {"skills": ["replace"]})
+    monkeypatch.setattr(pack.Packs, "_save_note", real)
+    assert result["replaced"] == 0 and len(result["failed"]) == 1 and result["undo"]["name"] == "Erstes"
+    assert {s["name"]: s["text"] for s in full.get("/api/skills").json()["skills"]} == {"Protokoll": "Erstes", "Von mir": "x"}
+    full.post("/api/pack/undo")
+    assert {s["name"]: s["text"] for s in full.get("/api/skills").json()["skills"]} == {"Protokoll": SKILL["text"], "Von mir": "x"}
+
+
+def test_long_saved_texts_do_not_hold_up_studio(client):
+    """Two hundred here and two hundred in the file, each of them cleaned once."""
+    long = "wort " * 960
+    page(client, **{"studio.prompts": [f"{n} {long}" for n in range(200)]})
+    data = make({"prompts": [{"text": f"neu {n} {long}"} for n in range(200)]})
+    start = time.perf_counter()
+    preview = read(client, data)
+    assert states(preview) == {"prompts": ["new"] * 200}
+    assert time.perf_counter() - start < 10
+
+
 def test_damaged_entries_are_named_and_the_rest_can_be_used(client):
     deep = {"id": 1}
     data = make({
@@ -189,10 +299,10 @@ def test_damaged_entries_are_named_and_the_rest_can_be_used(client):
 
 
 def test_characters_nobody_sees_are_taken_out(client):
-    hidden = "Sei nett.\u202e\u2066 \U000e0041\U000e0042\x00\x1b[2J"
+    hidden = "Sei nett.\u202e\u2066 \U000e0041\U000e0042\x00\x1b[2J\ufe01\U000e0101\u3164\u115f"
     preview = read(client, make({"skills": [{**SKILL, "text": hidden}]}, name="A\u202eB"))
     text = preview["sections"][0]["items"][0]["text"]
-    assert not set(text) & set("\u202e\u2066\U000e0041\U000e0042\x00\x1b") and preview["name"] == "AB"
+    assert not set(text) & set("\u202e\u2066\U000e0041\U000e0042\x00\x1b\ufe01\U000e0101\u3164\u115f") and preview["name"] == "AB"
 
 
 @pytest.mark.parametrize("data", [b"", b"PK\x03\x04", b"[]", b"{}", b'{"format": "x", "version": 1, "content": {}}', b'{"format": NaN}', b"[" * 200_000,

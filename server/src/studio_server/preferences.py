@@ -140,17 +140,21 @@ class Einstellungen:
             raise EinstellungenError(msg("settings.allowed", key=key, choices=", ".join(str(v) for v in allowed)))
         return value
 
-    def update(self, changes: dict[str, Any]) -> dict[str, Any]:
-        """Check and store changed values. Returns {key: new value} of the changes."""
+    def check(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """The values as they would be stored. Raises EinstellungenError and stores nothing."""
         checked: dict[str, Any] = {}
         for key, value in changes.items():
             if key not in DEFAULTS:
                 raise EinstellungenError(msg("settings.unknown_key", key=key))
             checked[key] = self._check(key, value)
-        changed = {k: v for k, v in checked.items() if self.values.get(k) != v}
+        return checked
+
+    def update(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """Check and store changed values. Returns {key: new value} of the changes."""
+        changed = {k: v for k, v in self.check(changes).items() if self.values.get(k) != v}
         if changed:
+            write_json(self.path, {**self.values, **changed}, mode=0o600)
             self.values.update(changed)
-            write_json(self.path, self.values, mode=0o600)
         return changed
 
     def get(self, key: str) -> Any:

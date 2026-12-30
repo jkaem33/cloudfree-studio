@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ClipboardPaste, Pencil, Play, Plus, Square, Trash2, Zap } from 'lucide-react'
+import { Check, ClipboardPaste, Pencil, Play, Plus, Square, Trash2, Zap } from 'lucide-react'
 import { useT, type MessageKey } from '../i18n'
-import { connectionsApi, plain, type Connection, type ConnectionInput, type ConnectionTool, type ConnectionsView } from '../lib/connections'
+import { ApiError } from '../api/client'
+import { commandLine, connectionsApi, plain, type Connection, type ConnectionInput, type ConnectionTool, type ConnectionsView } from '../lib/connections'
 import { decimal, integer } from '../lib/format'
 import { errorText } from '../state/studio'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, useAnnounce, useToast } from './ui'
@@ -49,6 +50,8 @@ export function McpSection({ active, blocked }: { active: boolean; blocked?: 'of
       return next
     } catch (err) {
       setError(errorText(err))
+      // The program changed the tool while the old text stood here: show the new one
+      if (err instanceof ApiError && err.data?.view) setView(err.data.view as ConnectionsView)
     } finally {
       setBusy(undefined)
     }
@@ -60,11 +63,12 @@ export function McpSection({ active, blocked }: { active: boolean; blocked?: 'of
     announce(t(on ? 'connect.mcp.isOn' : 'connect.mcp.isOff'))
   }
   const run = async (server: Connection, action: 'start' | 'stop' | 'test') => {
-    announce(t(action === 'stop' ? 'connect.mcp.stopping' : 'connect.mcp.starting', { name: server.name }))
+    const name = plain(server.name)
+    announce(t(action === 'stop' ? 'connect.mcp.stopping' : 'connect.mcp.starting', { name }))
     const next = await change(server.id + action, () => connectionsApi.run(server.id, action))
     const now = next?.servers.find((s) => s.id === server.id)
-    if (next?.tested) toast(t('connect.mcp.tested', { name: server.name, seconds: decimal(next.tested.seconds), count: next.tested.tools }))
-    else if (now) announce(now.error ?? t(`connect.mcp.state.${now.state}`))
+    if (next?.tested) toast(t('connect.mcp.tested', { name, seconds: decimal(next.tested.seconds), count: next.tested.tools }))
+    else if (now) announce(now.error ? plain(now.error) : t(`connect.mcp.state.${now.state}`))
   }
   const close = () => {
     setForm(undefined)
@@ -93,7 +97,12 @@ export function McpSection({ active, blocked }: { active: boolean; blocked?: 'of
               onSave={async (body) => { if (await change('save', () => connectionsApi.change(server.id, body))) close() }} />
           : <Server key={server.id} server={server} busy={busy} limits={view.limits} run={(action) => void run(server, action)}
               onEdit={() => { setError(undefined); setForm({ server }) }} onRemove={() => { setError(undefined); remove(server) }}
-              onTool={(tool, part) => void change(server.id + tool.name, () => connectionsApi.tool(server.id, tool.name, part))} />)}
+              onTool={(tool, part) => void change(server.id + tool.name, () => connectionsApi.tool(server.id, tool, part))}
+              onSeen={(tools) => change(server.id, async () => {
+                let next = view
+                for (const tool of tools) next = await connectionsApi.tool(server.id, tool)
+                return next
+              })} />)}
         {form === 'paste' && <PasteForm busy={busy === 'save'} error={error} onCancel={close} onSave={async (text) => {
           let refused: { name: string; why: string }[] = []
           let added = 0
@@ -105,7 +114,7 @@ export function McpSection({ active, blocked }: { active: boolean; blocked?: 'of
           })
           if (!done) return
           if (added) toast(t('connect.mcp.pasted', { count: added }))
-          if (refused.length) setError(refused.map((r) => `${r.name}: ${r.why}`).join('\n'))
+          if (refused.length) setError(refused.map((r) => plain(`${r.name}: ${r.why}`)).join('\n'))
           if (added || !refused.length) close()
         }} />}
         {form && form !== 'paste' && !form.server && <ServerForm busy={busy === 'save'} error={error} onCancel={close}
@@ -128,7 +137,7 @@ export function McpSection({ active, blocked }: { active: boolean; blocked?: 'of
       <p>{t('connect.mcp.warning')}</p>
       <p className="conn__rules">{t('connect.mcp.askRules')}</p>
     </ConfirmDialog>
-    <ConfirmDialog open={!!removing} danger title={t('connect.mcp.removeTitle', { name: removing?.name ?? '' })} confirmLabel={t('connect.mcp.remove')} cancelLabel={t('common.action.cancel')}
+    <ConfirmDialog open={!!removing} danger title={t('connect.mcp.removeTitle', { name: plain(removing?.name ?? '') })} confirmLabel={t('connect.mcp.remove')} cancelLabel={t('common.action.cancel')}
       busy={busy === 'remove'} error={error} onCancel={() => remove(undefined)}
       onConfirm={async () => { if (removing && await change('remove', () => connectionsApi.remove(removing.id))) { remove(undefined); requestAnimationFrame(() => addButton.current?.focus()) } }}>
       <p>{t('connect.mcp.removeText')}</p>
@@ -136,28 +145,35 @@ export function McpSection({ active, blocked }: { active: boolean; blocked?: 'of
   </Section>
 }
 
-function Server({ server, busy, limits, run, onEdit, onRemove, onTool }: {
+function Server({ server, busy, limits, run, onEdit, onRemove, onTool, onSeen }: {
   server: Connection; busy?: string; limits: ConnectionsView['limits']
   run: (action: 'start' | 'stop' | 'test') => void
   onEdit: () => void; onRemove: () => void
   onTool: (tool: ConnectionTool, change: { enabled?: boolean; allow?: boolean }) => void
+  onSeen: (tools: ConnectionTool[]) => Promise<unknown>
 }) {
   const t = useT()
   const id = useId()
+  const name = plain(server.name)
+  const summary = useRef<HTMLElement>(null)
   const running = server.state === 'running'
   const works = (action: string) => busy === server.id + action
   const state = works('stop') ? 'stopping' : works('start') || works('test') || server.state === 'starting' ? 'starting' : server.state
   const on = server.tools.filter((tool) => tool.enabled).length
-  const changed = server.tools.filter((tool) => tool.changed).length
+  const changed = server.tools.filter((tool) => tool.changed)
   const secrets = [...server.env, ...server.headers]
+  const seen = async () => {
+    await onSeen(changed)
+    requestAnimationFrame(() => summary.current?.focus())  // the button is gone
+  }
   return <section className="conn" aria-labelledby={id}>
     <div className="conn__head">
-      <h3 className="conn__name" id={id}>{server.name}</h3>
+      <h3 className="conn__name" id={id}>{name}</h3>
       <span className="conn__state" data-state={state}>{state === 'starting' || state === 'stopping' ? <Spinner size={12} /> : <span className="dot" aria-hidden />}{t(`connect.mcp.state.${state}`)}</span>
     </div>
-    <code className="conn__what" translate="no">{server.kind === 'http' ? server.url : [server.command, ...server.args].map((part) => (/\s/.test(part) ? `"${part}"` : part)).join(' ')}</code>
-    {!!secrets.length && <p className="set-row__hint">{t('connect.mcp.values', { names: secrets.join(', ') })}</p>}
-    {server.error && <ErrorNote>{server.error}</ErrorNote>}
+    <code className="conn__what" translate="no">{server.kind === 'http' ? plain(server.url) : commandLine([server.command, ...server.args])}</code>
+    {!!secrets.length && <p className="set-row__hint">{t('connect.mcp.values', { names: plain(secrets.join(', ')) })}</p>}
+    {server.error && <ErrorNote>{plain(server.error)}</ErrorNote>}
     {!!server.output.length && <details className="conn__more" open={server.state === 'failed' || undefined}>
       <summary>{t('connect.mcp.output')}</summary>
       <pre className="call__result" tabIndex={0} translate="no">{server.output.map(plain).join('\n')}</pre>
@@ -166,15 +182,19 @@ function Server({ server, busy, limits, run, onEdit, onRemove, onTool }: {
       {running ? <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => run('stop')}><Square {...icon} />{t('connect.mcp.stop')}</button>
         : <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => run('start')}><Play {...icon} />{t('connect.mcp.start')}</button>}
       <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy} onClick={() => run('test')}><Zap {...icon} />{t('connect.mcp.test')}</button>
-      <IconButton label={t('connect.mcp.editNamed', { name: server.name })} onClick={onEdit} disabled={!!busy}><Pencil {...icon} /></IconButton>
-      <IconButton label={t('connect.mcp.removeNamed', { name: server.name })} onClick={onRemove} disabled={!!busy}><Trash2 {...icon} /></IconButton>
+      <IconButton label={t('connect.mcp.editNamed', { name })} onClick={onEdit} disabled={!!busy}><Pencil {...icon} /></IconButton>
+      <IconButton label={t('connect.mcp.removeNamed', { name })} onClick={onRemove} disabled={!!busy}><Trash2 {...icon} /></IconButton>
     </div>
     {running && <p className="set-row__hint">{t('connect.mcp.idle', { minutes: Math.round(limits.idle_seconds / 60) })}</p>}
     {!server.tools.length ? <p className="set-row__hint">{t(server.seen_at ? 'connect.mcp.noTools' : 'connect.mcp.unseen')}</p>
       : <details className="conn__more">
-        <summary>{t('connect.mcp.tools', { on, count: server.tools.length })} · {t('connect.mcp.tokens', { n: integer(server.tokens) })}
-          {changed > 0 && <span className="cs-badge">{t('connect.mcp.changed', { count: changed })}</span>}</summary>
+        <summary ref={summary}>{t('connect.mcp.tools', { on, count: server.tools.length })} · {t('connect.mcp.tokens', { n: integer(server.tokens) })}
+          {changed.length > 0 && <span className="cs-badge">{t('connect.mcp.changed', { count: changed.length })}</span>}</summary>
         <p className="set-row__hint">{t('connect.mcp.toolsHint')}</p>
+        {changed.length > 0 && <div className="conn__seen">
+          <p className="set-row__hint">{t('connect.mcp.changedHint')}</p>
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => void seen()}><Check {...icon} />{t('connect.mcp.seen', { count: changed.length })}</button>
+        </div>}
         <ul className="conn__tools">{server.tools.map((tool) => <Tool key={tool.name} tool={tool} disabled={!!busy} change={(part) => onTool(tool, part)} />)}</ul>
       </details>}
   </section>
@@ -188,11 +208,11 @@ function Tool({ tool, disabled, change }: { tool: ConnectionTool; disabled: bool
       <span className="conn__tool-name" id={id} translate="no">{plain(tool.name)}{tool.changed && <span className="cs-badge">{t('connect.mcp.changedOne')}</span>}</span>
       {tool.title && tool.title !== tool.name && <span>{plain(tool.title)}</span>}
       {tool.description && <p className="conn__tool-what" tabIndex={0} aria-labelledby={id}>{plain(tool.description)}</p>}
-      {!!tool.arguments.length && <p className="conn__tool-args">{t('connect.mcp.arguments', { names: tool.arguments.join(', ') })}</p>}
+      {!!tool.arguments.length && <p className="conn__tool-args">{t('connect.mcp.arguments', { names: plain(tool.arguments.join(', ')) })}</p>}
     </div>
     <div className="conn__tool-set">
       <Switch checked={tool.enabled} onChange={(enabled) => change({ enabled })} labelledBy={id} disabled={disabled} />
-      <select className="input conn__allow" aria-label={t('connect.mcp.permission', { tool: tool.name })} disabled={disabled || !tool.enabled}
+      <select className="input conn__allow" aria-label={t('connect.mcp.permission', { tool: plain(tool.name) })} disabled={disabled || !tool.enabled}
         value={tool.allow ? 'allow' : 'ask'} onChange={(e) => change({ allow: e.target.value === 'allow' })}>
         <option value="ask">{t('connect.mcp.ask')}</option>
         <option value="allow">{t('connect.mcp.allow')}</option>
@@ -230,7 +250,7 @@ function ServerForm({ server, busy, error, onSave, onCancel }: {
     {control({ id: `${id}-${key}`, 'aria-describedby': hint ? `${id}-${key}-h` : undefined })}
     {hint && <p className="set-row__hint" id={`${id}-${key}-h`}>{t(hint)}</p>}
   </div>
-  return <form className="conn conn--form" onSubmit={save} aria-label={server ? t('connect.mcp.editNamed', { name: server.name }) : t('connect.mcp.add')}>
+  return <form className="conn conn--form" onSubmit={save} aria-label={server ? t('connect.mcp.editNamed', { name: plain(server.name) }) : t('connect.mcp.add')}>
     {field('name', 'connect.mcp.name', null, (p) => <input {...p} ref={first} className="input" value={name} maxLength={60} required onChange={(e) => setName(e.target.value)} />)}
     <fieldset className="conn__kind"><legend>{t('connect.mcp.kind')}</legend>
       {(['stdio', 'http'] as const).map((value) => <label key={value}><input type="radio" name={`${id}-kind`} checked={kind === value} onChange={() => setKind(value)} /> {t(`connect.mcp.kinds.${value}`)}</label>)}

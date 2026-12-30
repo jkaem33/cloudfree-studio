@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Ban, Check, ChevronDown, CircleAlert, Clock, Plug, Square } from 'lucide-react'
 import { useT } from '../i18n'
 import { callOpen, connectionsApi, plain, setDraftConnections, draftConnections, type ChatConnection, type ConnectionCall } from '../lib/connections'
 import { useFolded } from '../lib/chatView'
-import { decimal } from '../lib/format'
+import { decimal, integer } from '../lib/format'
 import { notifyChat, studioInBackground } from '../lib/notify'
 import { errorText, useStudio } from '../state/studio'
 import { MenuButton } from './ChatExtras'
@@ -16,8 +16,18 @@ const ICONS = { done: Check, failed: CircleAlert, denied: Ban, expired: Clock, s
 /** The calls of connected programs in an answer: those that wait or run stand out, the others are one line to open. */
 export function ConnectionCalls({ calls }: { calls?: ConnectionCall[] }) {
   if (!calls?.length) return null
-  return <div className="calls">{calls.map((call) => callOpen(call) ? <OpenCall key={call.id} call={call} /> : <PastCall key={call.id} call={call} />)}</div>
+  // Each of these changes can move the cards below it
+  const layout = calls.map((call) => `${call.id}${call.state}${call.unasked}`).join()
+  return <div className="calls">{calls.map((call) => callOpen(call) ? <OpenCall key={call.id} call={call} layout={layout} /> : <PastCall key={call.id} call={call} />)}</div>
 }
+
+/** So long a click on "Allow once" does nothing after a card came or moved: it was meant for what stood there before. */
+const SETTLE_MS = 500
+/** A value up to this size stands on the card as a whole. A longer one is opened before it can be allowed. */
+const SHORT = { lines: 30, characters: 1500 }
+const isLong = (text: string) => text.length > SHORT.characters || text.split('\n').length > SHORT.lines
+
+const shownValue = (value: unknown) => plain(typeof value === 'string' ? value : JSON.stringify(value, null, 2))
 
 const toolName = (call: ConnectionCall) => plain(call.title && call.title !== call.tool ? `${call.title} (${call.tool})` : call.tool)
 
@@ -28,22 +38,61 @@ function Arguments({ call }: { call: ConnectionCall }) {
   return <dl className="call__args">
     {rows.map(([name, value]) => <div key={name}>
       <dt translate="no">{plain(name)}</dt>
-      <dd translate="no"><pre tabIndex={0}>{plain(typeof value === 'string' ? value : JSON.stringify(value, null, 2))}</pre></dd>
+      <dd translate="no"><pre tabIndex={0}>{shownValue(value)}</pre></dd>
     </div>)}
   </dl>
 }
 
-function OpenCall({ call }: { call: ConnectionCall }) {
+/** Empty lines say how many they are: nobody scrolls past them to what comes after. */
+function Lines({ text }: { text: string }) {
+  const t = useT()
+  const parts = text.split(/(\n(?:[^\S\n]*\n){5,})/)
+  return parts.map((part, i) => i % 2
+    ? <Fragment key={i}>{'\n'}<span className="call__gap" translate="yes">{t('connect.calls.emptyLines', { count: part.split('\n').length - 2 })}</span>{'\n'}</Fragment>
+    : part)
+}
+
+/** What goes along with a call that waits. Nothing of it hides in a box that scrolls: a long value says how long it is and is opened with a button. */
+function WaitingArguments({ call, seen, onSeen }: { call: ConnectionCall; seen: string[]; onSeen: (name: string) => void }) {
+  const t = useT()
+  const id = useId()
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const rows = Object.entries(call.arguments ?? {})
+  if (!rows.length) return <p className="call__none">{t('connect.calls.noArguments')}</p>
+  return <dl className="call__args call__args--whole">
+    {rows.map(([name, value], i) => {
+      const text = shownValue(value)
+      const long = isLong(text)
+      const whole = !long || !!open[name]
+      return <div key={name}>
+        <dt translate="no">{plain(name)}</dt>
+        <dd>
+          {long && <button type="button" className={cx('btn btn--sm', seen.includes(name) ? 'btn--ghost' : 'btn--secondary')} aria-expanded={whole} aria-controls={`${id}-${i}`}
+            onClick={() => { setOpen({ ...open, [name]: !whole }); onSeen(name) }}>
+            {whole ? t('connect.calls.showLess') : t('connect.calls.showAll', { name: plain(name), n: integer(text.length) })}</button>}
+          <pre id={`${id}-${i}`} tabIndex={0} translate="no">{whole ? <Lines text={text} />
+            : <>{text.split('\n').slice(0, 6).join('\n').slice(0, 400)}{'\n'}<span className="call__gap" translate="yes">{t('connect.calls.goesOn')}</span></>}</pre>
+        </dd>
+      </div>
+    })}
+  </dl>
+}
+
+function OpenCall({ call, layout }: { call: ConnectionCall; layout: string }) {
   const t = useT()
   const id = useId()
   const announce = useAnnounce()
   const card = useRef<HTMLElement>(null)
   const [sent, setSent] = useState<boolean>()
   const [error, setError] = useState<string>()
+  const [seen, setSeen] = useState<string[]>([])
+  const settled = useRef(0)
   const waiting = call.state === 'waiting'
   const asks = waiting && !call.unasked
   const question = t('connect.calls.wants', { server: plain(call.server_name), tool: toolName(call) })
+  const unseen = asks && Object.entries(call.arguments ?? {}).some(([name, value]) => isLong(shownValue(value)) && !seen.includes(name))
 
+  useLayoutEffect(() => { settled.current = performance.now() + SETTLE_MS }, [layout])
   useEffect(() => {
     if (!asks) return
     card.current?.scrollIntoView?.({ block: 'nearest' })
@@ -69,10 +118,13 @@ function OpenCall({ call }: { call: ConnectionCall }) {
       {asks ? <Plug width={15} height={15} strokeWidth={1.75} aria-hidden /> : <Spinner size={14} />}
       <span>{asks ? question : t('connect.calls.runs', { server: plain(call.server_name), tool: toolName(call) })}</span>
     </h3>
-    <Arguments call={call} />
+    {asks ? <WaitingArguments call={call} seen={seen} onSeen={(name) => setSeen((before) => [...before, name])} /> : <Arguments call={call} />}
     {asks && <>
+      {unseen && <p className="call__hint" id={`${id}-u`}>{t('connect.calls.openFirst')}</p>}
       <div className="call__buttons">
-        <button type="button" className="btn btn--primary btn--sm" disabled={sent !== undefined} aria-describedby={`${id}-t`} onClick={() => void answer(true)}>
+        {/* the second click of a double click is not a decision about this card */}
+        <button type="button" className="btn btn--primary btn--sm" disabled={sent !== undefined || unseen} aria-describedby={unseen ? `${id}-t ${id}-u` : `${id}-t`}
+          onClick={(e) => { if (e.detail < 2 && performance.now() >= settled.current) void answer(true) }}>
           {sent === true && <Spinner size={13} />}{t('connect.calls.allow')}</button>
         <button type="button" className="btn btn--secondary btn--sm" disabled={sent !== undefined} aria-describedby={`${id}-t`} onClick={() => void answer(false)}>{t('connect.calls.deny')}</button>
       </div>
@@ -138,16 +190,16 @@ export function ConnectionsChip({ chatId, disabled }: { chatId: string | null; d
       toast(errorText(err), 'error')
     }
   }
-  const label = chosen.length ? t('connect.calls.chipOn', { names: chosen.map((s) => s.name).join(', ') }) : t('connect.calls.chipOff')
+  const label = chosen.length ? t('connect.calls.chipOn', { names: chosen.map((s) => plain(s.name)).join(', ') }) : t('connect.calls.chipOff')
   return <MenuButton label={label} className={cx('chip chip--menu', chosen.length > 0 && 'is-on')} placement="up" multi disabled={disabled} items={[
     { key: 'title', label: t('connect.calls.menu'), heading: true, onSelect: () => {} },
-    ...list.map((s) => ({ key: s.id, label: s.name, checked: s.on, disabled: !s.seen && !s.on, hint: s.seen ? t('connect.calls.tools', { count: s.tools }) : t('connect.calls.unseen'),
+    ...list.map((s) => ({ key: s.id, label: plain(s.name), checked: s.on, disabled: !s.seen && !s.on, hint: s.seen ? t('connect.calls.tools', { count: s.tools }) : t('connect.calls.unseen'),
       onSelect: () => void toggle(s) })),
     { key: 'settings', label: t('connect.calls.settings'), icon: <Plug width={14} height={14} strokeWidth={1.75} aria-hidden />, separated: true,
       onSelect: () => openSettingsAt(t('connect.mcp.title')) },
   ]}>
     <Plug width={15} height={15} strokeWidth={1.75} aria-hidden />
-    <span className="chip-label">{chosen.length === 1 ? chosen[0].name : chosen.length ? t('connect.calls.chip', { count: chosen.length }) : t('connect.calls.name')}</span>
+    <span className="chip-label">{chosen.length === 1 ? plain(chosen[0].name) : chosen.length ? t('connect.calls.chip', { count: chosen.length }) : t('connect.calls.name')}</span>
     <ChevronDown width={13} height={13} aria-hidden className="chip__chev" />
   </MenuButton>
 }

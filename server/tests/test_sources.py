@@ -5,7 +5,7 @@ import os
 import pytest
 
 from conftest import read_sse
-from studio_server import chat_html, chat_sources, export, sources
+from studio_server import chat_html, chat_sources, export, platform_support, sources
 from studio_server.chats import has_foreign_text
 from test_knowledge_idle import knowledge_home, low_threshold, open_client, wissen_app  # noqa: F401 - fixtures
 
@@ -112,7 +112,7 @@ def test_a_file_that_is_only_in_icloud_is_not_downloaded(shared, monkeypatch):
             self.st = st
 
         def __getattr__(self, name):
-            return sources.SF_DATALESS if name == "st_flags" else getattr(self.st, name)
+            return platform_support.SF_DATALESS if name == "st_flags" else getattr(self.st, name)
 
     monkeypatch.setattr(sources.Path, "lstat", lambda self: Cloud(lstat(self)) if self.name == "rezepte.txt" else lstat(self))
     assert [f["cloud"] for f in find(shared, "rezepte")["files"]] == [True]

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from conftest import posix_only
-from studio_server import ask, local_api
+from studio_server import ask, listener, local_api
 
 ROOT = Path(__file__).resolve().parents[2]
 TOKEN = "cfs_secret-token"
@@ -131,6 +131,67 @@ def test_each_problem_has_its_own_code_and_a_clear_text(studio, pipe, capsys):
     assert len(Fake.seen) == 4  # that program did not get the token
     studio.write(port=1)
     assert ask.main(["x"]) == ask.NOT_RUNNING and "läuft nicht" in capsys.readouterr().err
+
+
+def test_the_token_and_the_question_go_to_no_other_account(studio, pipe, capsys, monkeypatch):
+    seen = []
+    monkeypatch.setattr(listener, "owner", lambda *where: seen.append(where) or listener.OTHER)
+    pipe(b"private notes")
+    assert ask.main(["x", "--lang", "en"]) == ask.NOT_RUNNING
+    out, err = capsys.readouterr()
+    assert "another account" in err and TOKEN not in out + err
+    assert Fake.seen == [] and seen == [("127.0.0.1", studio.server_port)]
+    # what the system cannot say must not lock the person out
+    monkeypatch.setattr(listener, "owner", lambda *where: listener.UNKNOWN)
+    Fake.answer = [(200, chunk("stop", content="x"))]
+    assert ask.main(["x"]) == ask.OK
+
+
+def test_an_answer_cannot_steer_the_terminal(studio, pipe, monkeypatch):
+    trick = "ok\x1b]52;c;cm0=\x07\x9b2J\r\x7f\tä\n"
+
+    class Screen(io.StringIO):
+        def __init__(self, terminal):
+            super().__init__()
+            self.isatty = lambda: terminal
+
+    for terminal, shown in ((True, "ok]52;c;cm0=2J\tä\n"), (False, trick)):
+        out, err = Screen(terminal), Screen(terminal)
+        monkeypatch.setattr(sys, "stdout", out)
+        monkeypatch.setattr(sys, "stderr", err)
+        Fake.answer = [(200, chunk(reasoning_content=trick) + chunk(content=trick) + chunk("stop")),
+                       (200, {"choices": [{"message": {"content": trick}, "finish_reason": "stop"}]}),
+                       (500, {"error": {"code": "x", "message": trick}})]
+        assert ask.main(["x", "--think"]) == ask.OK
+        assert out.getvalue() == shown and err.getvalue() == shown + "\n\n"
+        assert ask.main(["x", "--no-stream"]) == ask.OK
+        assert out.getvalue() == shown * 2 + "\n"  # as it always was: one line break more
+        assert ask.main(["x"]) == ask.FAILED
+        assert err.getvalue() == shown + "\n\n" + shown + "\n"
+
+
+def test_words_from_the_environment(studio, pipe, monkeypatch):
+    """What studio.ps1 hands over: one word stays one word, whatever stands in it."""
+    monkeypatch.setattr(sys, "argv", ["ask"])
+    monkeypatch.setenv("STUDIO_ASK_ARGS", 'Explain: x" --port=1 "y\x1f--system\x1fC:\\dir x\\')
+    Fake.answer = [(200, chunk("stop", content="x"))] * 2
+    assert ask.main() == ask.OK
+    assert Fake.seen[0][1]["messages"] == [{"role": "system", "content": "C:\\dir x\\"}, {"role": "user", "content": 'Explain: x" --port=1 "y'}]
+    assert "STUDIO_ASK_ARGS" not in os.environ
+    monkeypatch.setenv("STUDIO_ASK_ARGS", "left over")
+    monkeypatch.setattr(sys, "argv", ["ask", "x"])
+    assert ask.main() == ask.OK
+    assert Fake.seen[1][1]["messages"] == [{"role": "user", "content": "x"}]
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not (ROOT / "server/.venv/Scripts/python.exe").is_file(), reason="Windows PowerShell 5.1")
+@pytest.mark.parametrize("text", ['Explain: x" --port=1 "y z', '"a b"', "C:\\dir x\\", "plain words"])
+def test_windows_powershell_keeps_the_question_together(studio, text):
+    Fake.answer = [(200, chunk(content="Hi") + chunk("stop") + b"data: [DONE]\n\n")]
+    result = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "& $env:SCRIPT $env:TEXT --max-tokens 50; exit $LASTEXITCODE"],
+                            env={**os.environ, "SCRIPT": str(ROOT / "studio.ps1"), "TEXT": text}, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    assert (result.returncode, result.stdout.split()) == (0, [b"Hi"]), result.stderr
+    assert Fake.seen[0][1]["messages"] == [{"role": "user", "content": text}] and Fake.seen[0][1]["max_tokens"] == 50
 
 
 def test_the_server_leaves_its_port_for_the_command(tmp_path):

@@ -1,7 +1,7 @@
-import { useDeferredValue } from 'react'
+import { useDeferredValue, useMemo } from 'react'
 import { useT } from '../i18n'
 import { useDraft } from '../lib/drafts'
-import { diffLines } from '../lib/diff'
+import { diffLines, sameLineEnds } from '../lib/diff'
 import { STEP_CHARS } from '../lib/step'
 import { DiffView } from './DiffView'
 import { Go } from './ToolPane'
@@ -12,7 +12,7 @@ const MAX = 2_000_000
 /** The differences as text for the model: marked lines, without the unchanged rest. */
 export function diffText(before: string, after: string): string {
   const mark = (sign: string, parts: { text: string }[]) => sign + ' ' + parts.map(part => part.text).join('')
-  return diffLines(before, after).flatMap(row => row.kind === 'same' ? []
+  return diffLines(sameLineEnds(before), sameLineEnds(after)).flatMap(row => row.kind === 'same' ? []
     : row.kind === 'changed' ? [mark('-', row.before), mark('+', row.after)]
     : [mark(row.kind === 'added' ? '+' : '-', [row])]).join('\n')
 }
@@ -47,7 +47,8 @@ export function CompareTexts({ source, busy, blocked, read, fail, explain }: {
     </WorkText>
   }
   const ready = !!(left && right)
-  const changes = ready && left !== right ? diffText(left, right) : ''
+  // the workspace draws this again and again, also while another tool is shown
+  const changes = useMemo(() => left && right && left !== right ? diffText(left, right) : '', [left, right])
   const reason = blocked ?? (changes.length > STEP_CHARS ? t('work.error.tooLong') : null)
   return <section className="text-tool">
     <header className="tool-head"><h3>{t('work.texts.title')}</h3><p>{t('work.texts.hint')}</p></header>

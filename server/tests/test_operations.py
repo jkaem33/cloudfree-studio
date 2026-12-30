@@ -15,6 +15,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -603,6 +604,7 @@ def test_error_ring_and_redaction():
     assert all("hunter22x" not in i["message"] and "abcd1234" not in i["message"] for i in items)
     assert redact("Zugangscode: 4711-2222") == "Zugangscode: ***"
     assert redact("key frame B-0012") == "key frame B-0012"
+    assert redact("POST /mcp?access_token=abcd1234&auth=efgh5678&x=1") == "POST /mcp?access_token=***&auth=***&x=1"
 
 
 def test_setup_logging_writes_private_file_without_secrets(tmp_path):
@@ -612,10 +614,13 @@ def test_setup_logging_writes_private_file_without_secrets(tmp_path):
     try:
         path = setup_logging(tmp_path / "logs")
         logging.getLogger("studio.test").warning("Start mit token=supergeheim99")
+        # the address of a connected program can hold a key anywhere
+        with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200))) as web:
+            web.get("http://127.0.0.1:3000/s/pfadgeheim77/mcp")
         for h in root.handlers:
             h.flush()
         text = path.read_text()
-        assert "token=***" in text and "supergeheim99" not in text
+        assert "token=***" in text and "supergeheim99" not in text and "pfadgeheim77" not in text
         assert mode_is(path, 0o600)
         assert mode_is(path.parent, 0o700)
         assert any(isinstance(f, RedactFilter) for h in root.handlers for f in h.filters)
@@ -629,6 +634,8 @@ def test_setup_logging_writes_private_file_without_secrets(tmp_path):
                 if h not in before:
                     logging.getLogger(name).removeHandler(h)
         root.setLevel(level)
+        for name in ("httpx", "httpcore"):
+            logging.getLogger(name).setLevel(logging.NOTSET)
 
 
 # ---- Engine-Update ----------------------------------------------------------------------------

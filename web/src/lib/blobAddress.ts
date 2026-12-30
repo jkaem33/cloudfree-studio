@@ -4,7 +4,7 @@
  */
 export function blobAddress(file: Blob): string {
   const url = URL.createObjectURL(file)
-  if (url.startsWith('blob:') && !/[<>"']/.test(url)) return url
+  if (url.startsWith('blob:') && !/["'&<>]/.test(url)) return url
   URL.revokeObjectURL(url)
   return ''
 }

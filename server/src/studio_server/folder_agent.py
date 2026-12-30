@@ -25,7 +25,6 @@ The page reads a run once and then follows numbered events (`assistant.Run`), al
 from __future__ import annotations
 
 import asyncio
-import difflib
 import logging
 import re
 import secrets
@@ -45,6 +44,7 @@ from .agent_protocol import (
     CHECK_PROMPT,
     LOOK,
     Action,
+    NotNow,
     Watch,
     parse,
     parse_verdict,
@@ -57,11 +57,11 @@ from .agent_states import States, Write
 from .assistant import Run
 from .documents import estimate_tokens, text_tokens
 from .i18n import msg
-from .knowledge import WissenError
+from .knowledge import WissenError, _fold
 from .llm import CacheUse
 from .prefix_cache import MIN_TOKENS as CACHE_FROM
 from .storage import now_iso, read_json, write_json
-from .text_edits import EditError, apply_blocks, leave_out, lines_of
+from .text_edits import EditError, LineDiff, apply_blocks, leave_out, lines_of, newlines
 
 log = logging.getLogger("studio.agent")
 
@@ -70,6 +70,7 @@ STEPS_MAX = 60  # each time the person starts the agent or lets it go on
 PLAN_STEPS_MAX = 15
 ROUNDS_MAX = 6
 TRIES = 3  # answers in a row that are no action
+NOT_NOW_MAX = 6  # answers in a row with a proper action that is not possible now
 SAME_MAX = 3  # the same action in a row
 ANSWER_TOKENS = 4096
 CONTINUES = 3  # a long new file goes on this often after the length limit
@@ -100,6 +101,8 @@ i18n.register({
     "agent.step.finish": {"en": "The agent is done", "de": "Der Agent ist fertig"},
     "agent.step.unclear": {
         "en": "The answer was not usable, the agent asks again", "de": "Die Antwort war nicht brauchbar, der Agent fragt noch einmal"},
+    "agent.step.not_now": {
+        "en": "That is not possible now, the agent asks again", "de": "Das geht jetzt nicht, der Agent fragt noch einmal"},
     "agent.step.no_fit": {
         "en": "The change did not fit the file, the agent tries again",
         "de": "Die Änderung passte nicht zur Datei, der Agent versucht es noch einmal"},
@@ -171,18 +174,27 @@ def _refused(exc: Refused) -> list[Any]:
 
 def counts(before: str, after: str) -> tuple[int, int]:
     """Lines added and removed."""
-    old, new = lines_of(before.removesuffix("\n")), lines_of(after.removesuffix("\n"))
-    start = 0
-    while start < min(len(old), len(new)) and old[start] == new[start]:
-        start += 1
-    end = 0
-    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
-        end += 1
-    old, new = old[start:len(old) - end], new[start:len(new) - end]
-    if not old or not new or len(old) * len(new) > 4_000_000:
-        return len(new), len(old)
-    same = sum(m.size for m in difflib.SequenceMatcher(None, old, new, False).get_matching_blocks())
-    return len(new) - same, len(old) - same
+    diff = LineDiff(lines_of(before.removesuffix("\n")), lines_of(after.removesuffix("\n")))
+    same = sum(block.size for block in diff.get_matching_blocks())
+    return len(diff.b) - same, len(diff.a) - same
+
+
+def difference(before: str, after: str) -> str:
+    """The changed places for the model, with some lines around each."""
+    diff = LineDiff(lines_of(before), lines_of(after))
+    if diff.rough:
+        added, removed = counts(before, after)
+        return f"({added} lines new, {removed} lines gone)"
+    rows = []
+    for group in diff.get_grouped_opcodes():
+        (_, a, _, b, _), (_, _, a2, _, b2) = group[0], group[-1]
+        rows.append(f"@@ -{a + 1},{a2 - a} +{b + 1},{b2 - b} @@")
+        for kind, a, a2, b, b2 in group:
+            if kind == "equal":
+                rows += [" " + line for line in diff.a[a:a2]]
+            else:
+                rows += ["-" + line for line in diff.a[a:a2]] + ["+" + line for line in diff.b[b:b2]]
+    return "\n".join(rows)
 
 
 def _cut(text: str, limit: int) -> str:
@@ -312,6 +324,7 @@ class FolderAgent:
                 if not (_ID.fullmatch(path.parent.name) and self._usable(data, path.parent.name)):
                     log.warning("A run of the agent is not readable and stays out")
                     continue
+                data.setdefault("last_change", max((c["id"] for c in data["changes"] if isinstance(c.get("id"), int)), default=0))
                 if data["status"] in RUNNING:
                     data |= {"status": "stopped", "reason": ["agent.run.interrupted", {}]}
                 self._jobs[data["id"]] = Job(path.parent, data)
@@ -352,7 +365,7 @@ class FolderAgent:
         job = Job(self.root / "runs" / run_id, {
             "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": str(root), "rights": body.rights,
             "plan_first": body.plan_first, "rounds_max": body.rounds, "round": 1, "status": "planning" if body.plan_first else "working",
-            "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "report": None,
+            "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "last_change": 0, "report": None,
             "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [],
         })
         self._prune()
@@ -448,8 +461,8 @@ class FolderAgent:
         look_first = data["plan_first"] and not data["plan"]
         text = f"Goal:\n{data['goal']}\n\nThe folder is called \"{folder.root.name}\". In it:\n{around}"
         if look_first:
-            text += ("\n\nFirst make a plan. Look around with \"list\", \"search\" and \"read\" as far as you need it, change nothing, "
-                     "then answer with \"plan\". The person reads the plan and decides about it.")
+            text += ("\n\nFirst make a plan. Look around with \"list\", \"search\" and \"read\" as far as you need it, "
+                     "then answer with \"plan\". The person reads the plan and decides about it. No other action is possible before that.")
         elif data["rights"] != "read":
             text += "\n\nStart now. If it takes several steps, begin with \"tasks\"."
         else:
@@ -460,9 +473,10 @@ class FolderAgent:
     async def _plan(self, job: Job) -> None:
         job.data["status"] = "planning"
         self._state(job)
-        last = len(job.data["steps"]) + PLAN_STEPS_MAX
+        last, told = len(job.data["steps"]) + PLAN_STEPS_MAX, False
         while len(job.data["steps"]) < last:
-            if len(job.data["steps"]) == last - 2:
+            if len(job.data["steps"]) >= last - 2 and not told:
+                told = True
                 job.say("Answer with \"plan\" now.")
             action = await self._turn(job, (*LOOK, "plan"), "plan")
             if action is not None and action.do == "plan":
@@ -480,6 +494,11 @@ class FolderAgent:
             self._state(job)
             verdict = await self._check(job)
             reached = verdict[0] if verdict else None
+            if data["wishes"]:  # written during the check: as if it came right after it
+                data |= {"round": 1, "check": None, "budget": len(data["steps"]) + STEPS_MAX}
+                missing = f"A check found that the goal is not reached yet: {verdict[1]}\n" if verdict and not reached else ""
+                job.say(job.take_notes() + missing + "Go on with that, then \"finish\" again.")
+                continue
             data["check"] = {"reached": reached, "reason": verdict[1] if verdict else msg("agent.run.not_checked"), "round": data["round"]}
             if reached:
                 for task in data["tasks"]:
@@ -518,25 +537,25 @@ class FolderAgent:
                 job.say(job.take_notes() + "Go on with that, then \"finish\" again.")  # written while the model wrote its report
         return "limit"
 
-    async def _turn(self, job: Job, allowed: Iterable[str], phase: str, last: str = "") -> Action | None:
+    async def _turn(self, job: Job, allowed: tuple[str, ...], phase: str, last: str = "") -> Action | None:
         """One action: ask the model, carry it out, write down the result. None: it was the same as `last`."""
         job.condense(self._room()[1])
         tries: list[dict[str, str]] = []
-        for _ in range(TRIES):
+        unclear = not_now = 0
+        while True:
             began = time.monotonic()
-            answer, tokens = await self._ask(job, [*job.history, *tries], Watch())
+            answer, tokens = await self._ask(job, [*job.history, *tries], Watch(allowed))
             try:
-                action = parse(answer)
-                if action.do not in allowed:
-                    raise EditError(f"\"{action.do}\" is not possible now. Possible are: {', '.join(allowed)}.")
+                action = parse(answer, allowed)
+                break
             except EditError as exc:
-                self._step(job, phase, "unclear", "", False, ["agent.step.unclear", {}], f"{answer}\n\n{exc}", began, tokens)
+                early = isinstance(exc, NotNow)
+                unclear, not_now = unclear + (not early), not_now + early
+                self._step(job, phase, "unclear", "", False, ["agent.step.not_now" if early else "agent.step.unclear", {}], f"{answer}\n\n{exc}", began, tokens)
+                if unclear >= TRIES or not_now >= NOT_NOW_MAX:
+                    raise Broken("agent.run.no_plan" if early and phase == "plan" else "agent.run.unclear", {}) from None
                 tries += [{"role": "assistant", "content": _cut(answer, 1500) or "…"},
                           {"role": "user", "content": f"This cannot be used. {exc}\nAnswer with exactly one JSON action."}]
-                continue
-            break
-        else:
-            raise Broken("agent.run.unclear", {})
         repeated = bool(last) and action.same_as == last
         async with job.lock:
             if job.stopping:
@@ -684,8 +703,7 @@ class FolderAgent:
             texts = job.texts(change)
             body = ""
             if change["kind"] != "delete" and change["state"] != "rejected" and texts["after"] is not None and left > 200:
-                body = texts["after"] if change["kind"] == "create" else "\n".join(
-                    list(difflib.unified_diff(lines_of(texts["before"] or ""), lines_of(texts["after"]), lineterm=""))[2:])
+                body = texts["after"] if change["kind"] == "create" else difference(texts["before"] or "", texts["after"])
                 body = "\n" + _cut(body, max(200, min(left, 6000)))
                 left -= len(body)
             rows.append(head + body)
@@ -698,6 +716,8 @@ class FolderAgent:
         if action.do in CHANGE and data["rights"] == "read":
             raise PermissionError(action.do)  # `_turn` lets no such action through; this is the last lock
         folder = self._folder(job)
+        if action.do in (*LOOK, *CHANGE):
+            await asyncio.to_thread(folder.still_there)  # also while a run rested; without the folder there is nothing to go on with
         try:
             if action.do == "plan":
                 data["tasks"] = [{"title": t, "state": "open"} for t in tasks_in(action.args)]
@@ -839,9 +859,15 @@ class FolderAgent:
         return any(row[:2] == [path, sha] and row[2] >= len(text.removesuffix("\n").split("\n")) for row in job.data["seen"])
 
     @staticmethod
-    def _current(job: Job, folder: Folder, raw: str) -> tuple[str, str, Any]:
-        """(path, text, file on the disk) with the open proposals of the agent. The file is None for a proposed text."""
+    def _named(job: Job, folder: Folder, raw: str) -> str:
+        """The path with the open proposals. A disk that ignores case finds the old file under its new spelling."""
         rel, _ = folder.path(raw, new=True)
+        return next((c["target"] for c in job.open if c["source"] == rel != c["target"] and c["target"]
+                     and _fold(c["target"]) == _fold(rel) and folder.path(c["target"], new=True)[0] == rel), rel)
+
+    def _current(self, job: Job, folder: Folder, raw: str) -> tuple[str, str, Any]:
+        """(path, text, file on the disk) with the open proposals of the agent. The file is None for a proposed text."""
+        rel = self._named(job, folder, raw)
         change = job.at(rel)
         if change is not None:
             text = job.texts(change)["after"]
@@ -861,7 +887,8 @@ class FolderAgent:
             after = apply_blocks(text, action.blocks)
             return self._edited(job, folder, rel, file, after)
         if action.do == "create":
-            rel, path = folder.path(action.path, new=True)
+            rel = self._named(job, folder, action.path)
+            path = folder.root / rel
             if secret_name(path.name):
                 raise Refused("agent.file.secret", path=rel)
             change = job.at(rel)
@@ -876,7 +903,7 @@ class FolderAgent:
             if job.leaves(rel):
                 raise Refused("agent.file.on_the_way", path=rel)
             return self._stage(job, None, None, rel, "", action.content or "", None)
-        rel, path = folder.path(action.path, new=True)
+        rel = self._named(job, folder, action.path)
         change = job.at(rel)
         if change is None:
             if job.leaves(rel):
@@ -886,7 +913,7 @@ class FolderAgent:
                 raise Refused("agent.file.secret", path=rel)
             sha = folder.sha(rel)
             try:
-                before = after = folder.read(rel, path).text
+                before = after = folder.read(rel).text
             except Refused as exc:
                 if exc.key not in ("agent.file.binary", "agent.file.too_big"):
                     raise
@@ -897,12 +924,12 @@ class FolderAgent:
             before, after, source, sha = texts["before"], texts["after"], change["source"], change["sha"]
         if action.do == "delete":
             return self._stage(job, change, source, None, before, None if before is None else "", sha)
-        new, target = folder.path(action.args.get("to") or action.args.get("new_path"), new=True)
-        if target.is_dir():
-            new, target = folder.path(f"{new}/{rel.rsplit('/', 1)[-1]}", new=True)
-        if secret_name(target.name):
+        new = folder.target(action.args.get("to") or action.args.get("new_path"), source)
+        if (folder.root / new).is_dir():
+            new = folder.path(f"{new}/{rel.rsplit('/', 1)[-1]}", new=True)[0]
+        if secret_name(new.rsplit("/", 1)[-1]):
             raise Refused("agent.file.secret", path=new)
-        if new != rel and (job.at(new) is not None or target.exists() and new != source):
+        if new != rel and (job.at(new) is not None or new != source and folder.taken(new, source)):
             raise Refused("agent.file.exists", path=new)
         return self._stage(job, change, source, new, before, after, sha)
 
@@ -920,6 +947,7 @@ class FolderAgent:
     def _stage(job: Job, change: dict[str, Any] | None, source: str | None, target: str | None, before: str | None,
                after: str | None, sha: str | None) -> dict[str, Any] | None:
         rows = job.data["changes"]
+        after = None if after is None else newlines(after)  # the page and `leave_out` count the same lines
         if source == target and before == after:  # also: a new file that is not wanted any more
             if change is not None:
                 rows.remove(change)
@@ -929,7 +957,9 @@ class FolderAgent:
             return None
         new = change is None
         if change is None:
-            change = {"id": max((c["id"] for c in rows), default=0) + 1, "rev": 0}
+            # never the number of a proposal that was withdrawn: a decision names the one the person saw
+            job.data["last_change"] += 1
+            change = {"id": job.data["last_change"], "rev": 0}
         added, removed = (0, 0) if before is None or after is None else counts(before, after)
         write_json(job.root / f"change-{change['id']}.json", {"before": before, "after": after}, mode=0o600)
         change |= {
@@ -1117,7 +1147,7 @@ class FolderAgent:
     def head(self, job: Job) -> dict[str, Any]:
         """A run without its steps: for the list and for every change of state."""
         data = job.data
-        view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget")}
+        view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget", "last_change")}
         return {
             **view, "folder_shown": self.studio.wissen.folders.display(Path(data["folder"])),
             "folder_name": Path(data["folder"]).name, "reason": _localized(data["reason"]), "steps_n": len(data["steps"]),

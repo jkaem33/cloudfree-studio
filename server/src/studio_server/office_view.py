@@ -22,7 +22,6 @@ Not shown and not named: several fonts in one cell, rotated text.
 
 from __future__ import annotations
 
-import asyncio
 import colorsys
 import json
 import logging
@@ -35,9 +34,9 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from functools import lru_cache
 from typing import Any, NamedTuple
 
-from . import documents, i18n, platform_support
+from . import documents, i18n
 from .i18n import msg
-from .office_text import MAX_CELL_CHARS, MAX_CHARS, Archive, OfficeError, _column, _shared_strings, _time_kind
+from .office_text import MAX_CELL_CHARS, MAX_CHARS, MAX_FORMATS, Archive, OfficeError, _column, _shared_strings, _time_kind
 
 log = logging.getLogger("studio.documents")
 
@@ -45,7 +44,6 @@ MAX_SHEETS = 200
 MAX_ROWS = 5_000
 MAX_COLUMNS = 200
 MAX_CELLS = 100_000
-MAX_FORMATS = 65_536  # Excel's own limit for cell formats, fonts, fills and borders
 EMPTY_ROWS = 200  # of a table below the last row with content; it can reach down to the end of the sheet
 VIEW_TIMEOUT = 60.0
 TOO_WIDE = "########"  # what Excel shows for a date it cannot show
@@ -422,7 +420,7 @@ class _Styles:
             elif part == "dxfs" and tag in ("font", "fill", "border"):
                 kind = tag + "s"
                 item = dxf[tag] = {}
-            elif part == "numFmts" and tag == "numFmt":
+            elif part == "numFmts" and tag == "numFmt" and len(self.codes) < MAX_FORMATS:
                 self.codes[_int(attrs.get("numFmtId"))] = attrs.get("formatCode") or "General"
             elif kind == "fonts":
                 if tag == "font":
@@ -1039,43 +1037,17 @@ async def sheets_isolated(data: bytes, timeout: float = VIEW_TIMEOUT) -> dict[st
     """Like `sheets`, in a separate process that is killed after `timeout` (see documents.extract_isolated)."""
     if len(data) > documents.MAX_UPLOAD_BYTES:
         raise documents._error(413, "docs.too_big", mb=documents._MB)
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-IB", "-X", "utf8", "-m", "studio_server.office_view", str(int(timeout) + 5), i18n.current_lang(),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,  # can quote the document
-        **platform_support.no_window_kwargs(),
-    )
-    try:
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(data), timeout)
-        except asyncio.TimeoutError:
-            raise documents._error(422, "docs.timeout") from None
-    finally:
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
+    out, code = await documents.read_apart("office_view", [i18n.current_lang()], data, timeout)
     try:
         return json.loads(out)["view"]
     except (ValueError, KeyError, TypeError):
-        log.warning("Excel view ended without a result (code %s)", proc.returncode)
+        log.warning("Excel view ended without a result (code %s)", code)
         raise documents._error(422, "docs.broken_office") from None
 
 
 def _child_main(argv: list[str]) -> int:
     """Child process: the file on stdin, JSON on stdout. argv: [prog, cpu_limit, lang]."""
-    try:
-        import resource
-
-        limit = int(argv[1])
-        resource.setrlimit(resource.RLIMIT_CPU, (limit, limit + 5))
-        if platform_support.IS_LINUX:  # macOS does not keep to this limit
-            resource.setrlimit(resource.RLIMIT_AS, (documents.EXTRACT_MEMORY, documents.EXTRACT_MEMORY))
-    except (ImportError, ValueError, OSError):
-        pass
+    documents.limit_reader(argv)
     with i18n.use_lang(argv[2]):
         try:
             payload = {"view": sheets(sys.stdin.buffer.read())}

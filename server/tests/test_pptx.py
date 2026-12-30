@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import re
+import time
 import zipfile
 from datetime import datetime
 from urllib.parse import quote
@@ -282,3 +283,42 @@ def test_the_routes_for_the_panel_and_the_download(client, fake_llm):
     assert [s["title"] for s in slides][1:] == ["Plan & Kosten", "Zwei"]
     whole = client.get(f"/api/chats/{cid}/office/pptx/slides", params={"lang": "de"}).json()["slides"]
     assert "Mach eine Präsentation" in [s["title"] for s in whole]
+
+
+def test_a_presentation_has_a_last_slide(monkeypatch):
+    monkeypatch.setattr(pptx_export, "MAX_SLIDES", 20)
+    with i18n.use_lang("en"):
+        for text in ("## a\n" * 5_000, "## a\n\n" + "word " * 50_000, "## a\n\n" + "- item\n" * 5_000 + "\na|b\n-|-\n1|2",
+                     "## a\n\na|b\n-|-\n" + "1|2\n" * 5_000):
+            _, slides = made(text)
+            assert len(slides) == 20 and slides[-1]["title"].startswith("The rest does not fit: a presentation holds 20 slides"), text[:20]
+        assert len(made("## a\n" * 19)[1]) == 20 and made("## a\n" * 19)[1][-1]["title"] == "a"
+        chat = {"messages": [{"role": "user", "content": "Q"}, {"role": "assistant", "content": "A"}] * 500}
+        slides = pptx_text.slides(pptx_export.chat(chat, "T", datetime(2026, 5, 4)))["slides"]
+    assert len(slides) == 20 and [s["title"] for s in slides].count("Q") == 18
+
+
+def test_lines_that_announce_the_next_one_do_not_wander_on():
+    _, slides = made("## a\n\n" + "a line:\n\n" * 400)
+    assert len(slides) < 60  # one line for each slide before
+
+
+def test_a_chart_stands_where_it_was_written_and_only_there():
+    block = '```chart\n{"type": "bar", "title": "%s", "labels": ["a"], "series": [{"values": [1]}]}\n```'
+    marker = "\ue0f0chart0\ue0f1"
+    _, data = pptx_export.answer("## A\n\n" + f"{marker}\n\n" * 50 + block % "Miete" + f"\n\n{marker}\n\n\ue0f0break\ue0f1\n\nchart{'9' * 5_000}", "T")
+    files = package(data)
+    assert [n for n in files if n.startswith("ppt/charts/chart")] == ["ppt/charts/chart1.xml"]
+    assert "break" in "".join(pptx_text.slide_text(s) for s in pptx_text.slides(data)["slides"])
+
+
+def test_a_line_that_never_ends_does_not_stop_the_server():
+    start = time.perf_counter()
+    for line in ("~" * 20_000 + "`", "~~~" + "a" * 100_000 + "`", "**Slide 1" + " " * 100_000 + "x**"):
+        assert pptx_export.blocks(line)
+    assert time.perf_counter() - start < 15
+
+
+def test_a_table_that_would_fill_the_memory_stays_text_on_the_slides():
+    huge = "a|" * 5_000 + "\n" + "-|" * 5_000 + "\n" + "|\n" * 20_000
+    assert [b["kind"] for b in pptx_export.blocks(huge)] == ["code"]

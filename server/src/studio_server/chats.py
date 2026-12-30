@@ -41,7 +41,7 @@ from typing import Any, Callable
 
 from . import i18n
 from .chat_images import message_image_ids
-from .storage import now_iso, read_json, unique_target, write_json
+from .storage import filled, fitting, now_iso, parse_json, unique_target, write_json
 
 log = logging.getLogger("studio.chats")
 
@@ -104,25 +104,37 @@ FOREIGN_FIELDS = ("documents", "wissen", "images", "chat_sources", "calls")
 
 def has_foreign_text(chat: dict[str, Any]) -> bool:
     """True if text the person did not write is or was in this chat: documents, passages, images, other
-    chats, calls of connected programs.
+    chats, calls of connected programs, notes of a research.
 
     The one rule for image orders, Enterprise and "Summarize and continue". An answer that quotes such
     text can outlive its source (an edited question, a summary), so `ChatStore` stores `foreign` for
     good. Messages in `replaced` may come back and count too. Continued chats from before that field
     count as foreign.
     """
-    return chat.get("foreign", "summary_of" in chat) or _any_message_with(chat, FOREIGN_FIELDS)
+    return (chat.get("foreign", "summary_of" in chat) or _any_message_with(chat, FOREIGN_FIELDS)
+            or any(_read_files(m.get("research")) for m in _all_messages(chat)))
+
+
+def _read_files(research: Any) -> bool:
+    """The notes of a research come from the passages it read, also when none of those fitted into the question."""
+    return isinstance(research, dict) and bool(research.get("found") or research.get("notes"))
 
 
 def has_skill_text(chat: dict[str, Any]) -> bool:
-    """True if instructions of a skill are or were in this chat. They may come from an imported file, and nothing tells
-    those apart. It counts only for connected programs that run without asking. `skilled`: the summary of such a chat."""
-    return chat.get("skilled") is True or _any_message_with(chat, ("skill", "skills"))
+    """True if instructions of a skill are or were in this chat, or an answer was written under a persona, a manner or a
+    base instruction from a file (`imported` on the answer, see `ChatContext.imported`). A skill may come from a file too,
+    and in older data nothing tells those apart. It counts only for connected programs that run without asking. Like
+    `foreign`, `skilled` is stored for good: the text of such an answer can outlive its marks."""
+    return chat.get("skilled") is True or _any_message_with(chat, ("skill", "skills", "imported"))
+
+
+def _all_messages(chat: dict[str, Any]) -> list[dict[str, Any]]:
+    lists = [part.get("messages") for part in (chat, chat.get("replaced")) if isinstance(part, dict)]
+    return [m for messages in lists if isinstance(messages, list) for m in messages if isinstance(m, dict)]
 
 
 def _any_message_with(chat: dict[str, Any], fields: tuple[str, ...]) -> bool:
-    messages = [*(chat.get("messages") or []), *((chat.get("replaced") or {}).get("messages") or [])]
-    return any(m.get(key) for m in messages if isinstance(m, dict) for key in fields)
+    return any(m.get(key) for m in _all_messages(chat) for key in fields)
 
 
 def chat_file_ids(chat: Any) -> set[str]:
@@ -167,7 +179,7 @@ def _valid_chat(data: Any, chat_id: str | None = None) -> bool:
         return False
     if chat_id is not None and data.get("id") != chat_id:
         return False
-    messages = data.get("messages", [])
+    messages = data.get("messages")
     if not isinstance(messages, list):
         return False
     # Every message an object with a role (text, if any): otherwise append/regenerate/
@@ -178,6 +190,61 @@ def _valid_chat(data: Any, chat_id: str | None = None) -> bool:
         if "content" in m and not isinstance(m["content"], str):
             return False
     return True
+
+
+# What else a chat holds, as far as the store, the model or the page would stumble over another kind (a restored
+# backup, for example)
+_NUMBER = (int, float)
+_NAMED = {"id": str, "name": str}
+_MESSAGE = {
+    **dict.fromkeys(("id", "content", "created_at", "thinking", "error", "answer_error", "edited_at", "bookmarked_at",
+                     "wissen_hinweis", "thinking_level", "profile"), str),
+    "answer_versions": [str], "knowledge_folders": [str], "auftraege_zu_viele": _NUMBER, "skill": _NAMED, "skills": [_NAMED],
+    "stats": {**dict.fromkeys(("tokens", "tokens_per_second", "seconds", "thinking_seconds", "context_tokens", "condensed_saved",
+                               "first_token_seconds", "prompt_tokens", "continued"), _NUMBER),
+              **dict.fromkeys(("finish_reason", "profile", "model"), str)},
+    "documents": [{**_NAMED, "kind": str, "text": str, "preview": str, "created_at": str, "pages": [{"n": _NUMBER, "text": str}],
+                   **dict.fromkeys(("size", "page_count", "pages_total", "chars", "chars_total", "tokens"), _NUMBER)}],
+    "images": [{**_NAMED, "width": _NUMBER, "height": _NUMBER}],
+    "wissen": [{**dict.fromkeys(("name", "rel", "pfad", "text", "chat_id", "message_id", "date"), str),
+                **dict.fromkeys(("n", "score", "seite", "zeile"), _NUMBER)}],
+    "chat_sources": [{"id": str, "title": str, "date": str, "text": str}],
+    "calls": [{**dict.fromkeys(("id", "fn", "server", "server_name", "tool", "title", "state", "result"), str),
+               "arguments": dict, "seconds": _NUMBER}],
+    "research": {**dict.fromkeys(("state", "step", "notes"), str), **dict.fromkeys(("round", "rounds", "found", "files", "seconds"), _NUMBER),
+                 "open": [str], "questions": [{"text": str, "round": _NUMBER, "found": _NUMBER}]},
+    "note_suggestions": [{"id": str, "text": str, "state": str}],
+    "auftraege": [{**dict.fromkeys(("job_id", "sheet", "prompt", "format", "state", "image_id", "error"), str),
+                   **dict.fromkeys(("width", "height", "seed"), _NUMBER)}],
+}
+_EDIT = {"message_id": str, "content": str, "answer": str}
+_CHAT = {
+    **dict.fromkeys(("title", "created_at", "updated_at", "pinned_at", "archived_at", "deleted_at", "persona_id", "projekt_id", "summary",
+                     "manner", "title_source"), str),
+    "messages": [_MESSAGE], "summary_of": {"id": str, "title": str}, "continued_in": {"id": str, "title": str},
+    "connections": [str], "refused_notes": [str], "imported": {"from": str, "at": str, "updated_at": str},
+    "interrupted_edit": _EDIT, "replaced": {"token": str, "messages": [_MESSAGE], "interrupted_edit": _EDIT},
+    "condensed": [{**dict.fromkeys(("id", "first", "last", "text", "created_at"), str), "saved": _NUMBER}],
+    "recap": {"message_id": str, "text": str, "at": str}, "follow_ups": dict,
+}
+
+
+def readable_chat(raw: bytes, chat_id: str | None = None) -> dict[str, Any] | None:
+    """The chat in a file, without fields of another kind than Studio writes. None: the file is damaged."""
+    try:
+        data = parse_json(raw)
+    except ValueError:
+        return None
+    if not _valid_chat(data, chat_id):
+        return None
+    chat = fitting(data, _CHAT)
+    replaced = chat.get("replaced")
+    if replaced:  # these may come back as messages
+        replaced["messages"] = [m for m in replaced.get("messages") or [] if isinstance(m.get("role"), str)]
+    for message in _all_messages(chat):
+        for doc in message.get("documents") or []:
+            doc["pages"] = [filled(page, {"n": number, "text": ""}) for number, page in enumerate(doc.get("pages") or [], 1)]
+    return chat
 
 
 def _row(chat: dict[str, Any]) -> dict[str, Any]:
@@ -226,11 +293,8 @@ class ChatStore:
             return None
         except OSError:
             return None
-        try:
-            data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            data = None
-        if _valid_chat(data, chat_id if chat_id is not None else path.stem):
+        data = readable_chat(raw, chat_id if chat_id is not None else path.stem)
+        if data is not None:
             self._forget_broken(path.name)
             # what lies on the disk is a saved chat, whatever a file from elsewhere says
             data.pop("temporary", None)
@@ -282,6 +346,8 @@ class ChatStore:
     def _write(self, chat: dict[str, Any]) -> None:
         if has_foreign_text(chat):
             chat["foreign"] = True
+        if has_skill_text(chat):
+            chat["skilled"] = True
         if chat.get("temporary"):
             self.temp[chat["id"]] = copy.deepcopy(chat)
             return
@@ -298,9 +364,11 @@ class ChatStore:
         summary: str | None = None,
         summary_of: dict[str, Any] | None = None,
         foreign: bool = False,
+        skilled: bool = False,
         temporary: bool = False,
         manner: str | None = None,
     ) -> dict[str, Any]:
+        """`foreign`, `skilled`: the first message or the summary repeats text of a chat with that mark."""
         now = now_iso()
         title = " ".join((title or "").split())[:TITLE_MAX]
         chat: dict[str, Any] = {
@@ -323,6 +391,10 @@ class ChatStore:
             chat["summary"] = summary
             chat["summary_of"] = summary_of or {}
             chat["foreign"] = foreign
+        elif foreign:
+            chat["foreign"] = True
+        if skilled:
+            chat["skilled"] = True
         self._write(chat)
         return chat
 
@@ -382,6 +454,8 @@ class ChatStore:
         msg = msgs[idx]
         msg.pop("answer_error", None)
         if msg.get("content") != content:
+            # they answered another question; until the new answer is there, they wait in `replaced`
+            msg.pop("answer_versions", None)
             msg["content"] = content
             msg["edited_at"] = now_iso()
         msg.update(extra or {})
@@ -672,15 +746,13 @@ class ChatStore:
         for path in self.dir.glob("*.json"):
             if not ID_RE.match(path.stem):
                 continue
-            chat = self._read(path)
-            if chat is None:
-                continue
-            if self._settle(chat):
-                try:
+            try:
+                chat = self._read(path)
+                if chat is not None and self._settle(chat):
                     self._write(chat)
                     fixed += 1
-                except OSError:
-                    log.exception("Chat %s: could not mark the interrupted answer", path.name)
+            except Exception:  # noqa: BLE001 - one chat must not keep Studio from starting
+                log.exception("Chat %s: could not mark the interrupted answer", path.name)
         return fixed
 
     def _settle(self, chat: dict[str, Any]) -> bool:
@@ -714,10 +786,10 @@ class ChatStore:
     # ---- Trash ------------------------------------------------------------
     def _trash_read(self, path: Path) -> dict[str, Any] | None:
         try:
-            chat = read_json(path)
-        except UnicodeDecodeError:
+            chat = readable_chat(path.read_bytes())
+        except OSError:
             return None
-        if not _valid_chat(chat):
+        if chat is None:
             return None
         chat.pop("temporary", None)  # as in _read
         return chat

@@ -11,7 +11,8 @@ import pytest
 
 from studio_server import documents, knowledge
 from studio_server.chats import ChatStore
-from studio_server.chat_search import ChatSearch, fold, parse_terms, snippet, spans
+from studio_server import chat_search
+from studio_server.chat_search import ChatSearch, fold, hit_snippet, parse_terms, snippet, spans
 from studio_server.documents import (
     MAX_DOC_CHARS,
     DocumentError,
@@ -107,6 +108,29 @@ def test_snippet_marks_the_original_text():
     s, e = marks[0]
     assert snip[s:e] == "Kaution"
     assert "\n" not in snip
+
+
+def test_a_run_of_hits_gives_a_short_snippet():
+    # hits that touch are one hit: this one is as long as the text
+    text = "er" * 1_000_000
+    snip, marks = snippet(text, [(0, len(text))])
+    assert len(snip) == 301 and marks == [[0, 300]]
+    assert hit_snippet("x" * 9_000 + text, "x" * 9_000 + text, ["er"])[1] == [[49, 301]]
+    # one long phrase stays whole
+    phrase = "lang " * 39 + "Ende"
+    assert snippet("Wort " * 20 + phrase + " Wort" * 20, [(100, 100 + len(phrase))])[0].count("lang") == 39
+
+
+def test_the_snippet_needs_only_the_text_around_the_first_hit(monkeypatch):
+    monkeypatch.setattr(chat_search, "PIECE_CHARS", 200)
+    for before in (0, 1, 199, 200, 201, 950):
+        text = "Größe " * before + "Straße in Köln, Straße in Bonn." + " Fu\u0308ße" * 300
+        folded, idx = fold(text)
+        for terms in (["strasse"], ["bonn", "koln"], ["fusse"], ["grosse", "strasse"]):
+            assert hit_snippet(text, folded, terms) == snippet(text, spans(folded, idx, terms))
+    # signs without a letter of their own between two letters of a hit
+    text = "e" + "\u0301" * 2_000 + "r"
+    assert hit_snippet(text, "er", ["er"])[0].startswith("e")
 
 
 # ---- Search through the API ---------------------------------------------------------------

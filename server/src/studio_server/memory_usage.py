@@ -18,19 +18,22 @@ and stable-diffusion.cpp in VRAM is not part of either figure.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import ctypes
 import ctypes.util
 import logging
 import os
 import re
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, AsyncIterator, Callable
 
 from . import platform_support
 
 log = logging.getLogger("studio.memory_usage")
 
 RUSAGE_INFO_V0 = 0
+LOOK_SECONDS = 0.1  # a reader can take a gigabyte in half a second
 
 
 class _RusageInfoV0(ctypes.Structure):
@@ -107,6 +110,34 @@ def footprint(pid: int | None) -> int | None:
         return None
     value = int(info.ri_phys_footprint)
     return value if value > 0 else None
+
+
+def too_much(pid: int, most: int) -> bool:
+    """Does the process take more than `most` bytes?"""
+    taken = footprint(pid)
+    if taken is None or taken <= most:
+        return False
+    log.warning("Process %s is ended: it takes %d MB, and %d MB are its limit", pid, taken // 1024**2, most // 1024**2)
+    return True
+
+
+@contextlib.asynccontextmanager
+async def held(proc: asyncio.subprocess.Process, most: int) -> AsyncIterator[None]:
+    """Ends `proc` as soon as it takes more than `most` bytes, as long as the block runs. For a process that reads a
+    file from outside: on macOS it cannot limit itself (`platform_support.limit_self`)."""
+    async def look() -> None:
+        while proc.returncode is None:
+            if await asyncio.to_thread(too_much, proc.pid, most):
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                return
+            await asyncio.sleep(LOOK_SECONDS)
+
+    looking = asyncio.create_task(look())
+    try:
+        yield
+    finally:
+        looking.cancel()
 
 
 def view(

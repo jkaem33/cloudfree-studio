@@ -89,11 +89,15 @@
 .si-exists p {
   margin: 0;
 }
-.si-exists .bt-check {
+.si-exists .bt-check,
+.si-on {
   align-items: flex-start;
+}
+.si-exists .bt-check {
   font-size: var(--fs-sm);
 }
-.si-exists input {
+.si-exists input,
+.si-on input {
   flex: none;
   margin-top: 2px;
 }

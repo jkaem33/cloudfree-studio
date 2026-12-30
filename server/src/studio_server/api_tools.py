@@ -27,7 +27,7 @@ import ast
 import json
 import re
 import secrets
-from typing import Any
+from typing import Any, Iterator
 
 from . import i18n, json_schema
 from .i18n import msg
@@ -171,6 +171,37 @@ def history_call(name: Any, arguments: Any, call_id: Any = None) -> dict[str, An
 
 
 # ---- what the model writes ------------------------------------------------------------------
+_FUNCTION_TAG = "<function="
+# No beginning of a call is longer: from here on it is text, however much white space goes on
+_BEGINNING_CHARS = 600
+
+
+def _call_begins(text: str, at: int, names: list[str]) -> bool | None:
+    """Does a call begin at this "<"? None: the text ends before that is clear.
+
+    The tag alone is none: an answer may write about `<tool_call>`. Behind it comes the JSON of a call or a function,
+    and behind the function its first parameter or its end."""
+    rest = text[at:at + _BEGINNING_CHARS]
+    unclear = None if len(rest) < _BEGINNING_CHARS else False
+    wrapped = rest.startswith(OPEN_TAG)
+    if wrapped:
+        rest = rest[len(OPEN_TAG):].lstrip()
+        if rest.startswith("{"):
+            rest = rest[1:].lstrip()
+            return rest[0] == '"' if rest else unclear
+    elif OPEN_TAG.startswith(rest):
+        return unclear
+    if not rest.startswith(_FUNCTION_TAG):
+        return unclear if _FUNCTION_TAG.startswith(rest) else False
+    name, closed, rest = rest[len(_FUNCTION_TAG):].partition(">")
+    if re.search(r"\s", name) or not wrapped and not any(n == name if closed else n.startswith(name) for n in names):
+        return False
+    if not closed:
+        return unclear
+    rest = rest.lstrip()
+    return rest[0] in "<{" if rest else unclear
+
+
 class ToolFilter:
     """Keeps tool calls out of the text, also across chunk boundaries (like `chat_tool.ToolCallFilter`).
 
@@ -178,85 +209,127 @@ class ToolFilter:
     that were offered, that counts as a call as well. White space before a call is no text either."""
 
     def __init__(self, names: list[str]) -> None:
-        self._tags = [OPEN_TAG, *(f"<function={name}>" for name in names)]
-        self._hold = ""
+        self._names = names
+        self._hold = self._gap = ""
+        self._forced = False
         self.raw = ""
         self.started = False
 
     def begin(self, raw: str) -> None:
         """The call was already started in the prompt."""
-        self.started, self.raw = True, raw
+        self.started, self._forced, self.raw = True, True, raw
 
     def feed(self, text: str) -> str:
         if self.started:
             self.raw += text
             return ""
         buf, self._hold = self._hold + text, ""
-        found = [at for at in map(buf.find, self._tags) if at >= 0]
-        if found:
-            self.started, self.raw = True, buf[min(found):]
-            return buf[:min(found)].rstrip()
-        start = buf.rfind("<")
-        if start < 0 or not any(tag.startswith(buf[start:]) for tag in self._tags):
-            start = len(buf)
-        ready = buf[:start].rstrip()
+        at = buf.find("<")
+        while at >= 0:
+            begins = _call_begins(buf, at, self._names)
+            if begins:
+                ready = buf[:at].rstrip()
+                self.started, self._gap, self.raw = True, buf[len(ready):at], buf[at:]
+                return ready
+            if begins is None:
+                break
+            at = buf.find("<", at + 1)
+        ready = buf[:at if at >= 0 else len(buf)].rstrip()
         self._hold = buf[len(ready):]
         return ready
 
     def flush(self) -> str:
+        """The rest of the text at the end of the answer, also what only looked like a call."""
+        if self.started and not self._forced and self._only_mentioned():
+            self.started, self._hold, self.raw = False, self._gap + self.raw, ""
         out, self._hold = self._hold, ""
         return "" if self.started else out
+
+    def _only_mentioned(self) -> bool:
+        """Nothing of it can be read, and it names no tool of the program: an example, not a broken call."""
+        calls, whole = parse_calls(self.raw, [])
+        return not calls and not whole and not any(f"={n}>" in self.raw or f'"{n}"' in self.raw for n in self._names)
 
 
 # A value ends at the `</parameter>` that something of the markup follows: a value may quote the tag itself
 _FUNCTION = re.compile(
     r"<function=([^>\s]{1,200})>(.*?)(?:</function>|(?=</tool_call>))(?=\s*(?:</tool_call>|<tool_call>|<function=|\Z))", re.S)
-_PARAMETER = re.compile(r"<parameter=([^>\s]{1,200})>(.*?)</parameter>(?=\s*(?:<parameter=|\Z))", re.S)
+_PARAMETER = re.compile(r"<parameter=([^>\s]{1,200})>")
+_PARAMETER_END = re.compile(r"</parameter>(?=\s*(?:<parameter=|\Z))")
 _START = re.compile(r"<tool_call>\s*|(?=<function=)")
 
 
-def _kinds(rule: Any, root: Any, depth: int = 0) -> set[str]:
-    """The JSON types a schema allows; empty: it does not say."""
-    if not isinstance(rule, dict) or depth > 8:
-        return set()
-    if isinstance(rule.get("$ref"), str):
-        try:
-            return _kinds(json_schema._target(root, rule["$ref"]), root, depth + 1)
-        except json_schema.SchemaError:
+def _parameters(block: str) -> Iterator[tuple[str, str]]:
+    """Name and text of each parameter. Reads on only while there is an end: many open marks take no longer than one."""
+    at = 0
+    while (start := _PARAMETER.search(block, at)) and (end := _PARAMETER_END.search(block, start.end())):
+        yield start[1], block[start.end():end.start()]
+        at = end.end()
+
+
+class _Steps:
+    """How many rules may be looked at for all parameters of an answer: a schema comes from another program."""
+
+    def __init__(self) -> None:
+        self.left = json_schema.MAX_STEPS
+
+    def spend(self, count: int) -> bool:
+        self.left -= count
+        return self.left >= 0
+
+
+def _kinds(rule: Any, root: Any, steps: _Steps) -> set[str]:
+    """The JSON types a schema allows; empty: it does not say, or it is too large to look."""
+    found: set[str] = set()
+    todo, seen = [rule], set()  # each rule once: a `$ref` can lead back to where it came from
+    while todo:
+        rule = todo.pop()
+        if not steps.spend(1):
             return set()
-    if "type" in rule:
-        names = rule["type"] if isinstance(rule["type"], list) else [rule["type"]]
-        return {n for n in names if isinstance(n, str)}
-    values = rule.get("enum") if isinstance(rule.get("enum"), list) else [rule["const"]] if "const" in rule else []
-    found = {n for v in values for n in (*json_schema.TYPES, "number") if json_schema._is(v, n)}
-    for key in ("anyOf", "oneOf", "allOf"):
-        for child in rule[key] if isinstance(rule.get(key), list) else ():
-            found |= _kinds(child, root, depth + 1)
+        if not isinstance(rule, dict) or id(rule) in seen:
+            continue
+        seen.add(id(rule))
+        if isinstance(rule.get("$ref"), str):
+            try:
+                todo.append(json_schema._target(root, rule["$ref"]))
+            except json_schema.SchemaError:
+                pass
+        elif "type" in rule:
+            names = rule["type"] if isinstance(rule["type"], list) else [rule["type"]]
+            if steps.spend(len(names)):
+                found |= {n for n in names if isinstance(n, str)}
+        else:
+            values = rule.get("enum") if isinstance(rule.get("enum"), list) else [rule["const"]] if "const" in rule else []
+            if steps.spend(len(values)):
+                found |= {n for v in values for n in (*json_schema.TYPES, "number") if json_schema._is(v, n)}
+            for key in ("anyOf", "oneOf", "allOf"):
+                todo.extend(rule[key] if isinstance(rule.get(key), list) else ())
     return found
+
+
+def _storable(value: Any) -> Any:
+    """ValueError for what could not be saved or sent on: NaN, infinity and half of an emoji."""
+    json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return value
 
 
 def _readings(text: str):
     """What a text may mean as a value: JSON first, then as Python writes it (small models mix them up)."""
-    def constant(name: str) -> None:
-        raise ValueError(name)
-
     try:
-        yield json.loads(text, parse_constant=constant)
+        yield _storable(json.loads(text))
     except (ValueError, RecursionError):
         pass
     if text in ("True", "False", "None") or text[:1] in ("[", "{"):
         try:
-            value = ast.literal_eval(text)
-            json.dumps(value, allow_nan=False)
-            yield value
+            yield _storable(ast.literal_eval(text))
         except (ValueError, SyntaxError, TypeError, RecursionError, MemoryError):
             pass
 
 
-def typed(text: str, rule: Any, root: Any) -> Any:
+def typed(text: str, rule: Any, root: Any, steps: _Steps | None = None) -> Any:
     """A parameter in the type its schema asks for. What does not fit stays text: the program that called
     checks the arguments itself, and its error helps the model more than a guess."""
-    kinds = _kinds(rule, root)
+    kinds = _kinds(rule, root, steps or _Steps())
     if not kinds - {"string"}:
         return text
     for value in _readings(text.strip()):
@@ -276,6 +349,7 @@ def parse_calls(raw: str, tools: list[dict[str, Any]]) -> tuple[list[dict[str, A
     """The complete calls in `raw` as [{name, arguments}], and whether everything in it was readable."""
     schemas = {t["function"]["name"]: t["function"]["parameters"] for t in tools}
     calls: list[dict[str, Any]] = []
+    steps = _Steps()
     at = 0
     while (start := _START.search(raw, at)) is not None:
         at = start.end()
@@ -287,7 +361,7 @@ def parse_calls(raw: str, tools: list[dict[str, Any]]) -> tuple[list[dict[str, A
             schema = schemas.get(block[1]) or {}
             known = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
             calls.append({"name": block[1], "arguments": {
-                name: typed(_value(text), known.get(name), schema) for name, text in _PARAMETER.findall(block[2])}})
+                name: typed(_value(text), known.get(name), schema, steps) for name, text in _parameters(block[2])}})
             continue
         try:
             data, at = json.JSONDecoder().raw_decode(raw, at)
@@ -296,6 +370,7 @@ def parse_calls(raw: str, tools: list[dict[str, Any]]) -> tuple[list[dict[str, A
                 arguments = json.loads(arguments)
             if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not isinstance(arguments or {}, dict):
                 raise ValueError("no call")
+            _storable([data["name"], arguments])
         except (ValueError, RecursionError):
             return calls, False
         calls.append({"name": data["name"], "arguments": arguments or {}})

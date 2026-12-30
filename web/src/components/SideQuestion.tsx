@@ -75,7 +75,7 @@ export function SideQuestion({ aside, onOwnChat, onToField, seq }: {
             <div key={i} className="aside__turn">
               {turn.quote && <blockquote className="aside__quote">{turn.quote}</blockquote>}
               <p className="aside__question">{turn.question}</p>
-              {turn.answer && <Markdown text={turn.answer} streaming={turn.state === 'running'} />}
+              {turn.answer && <Markdown answer text={turn.answer} streaming={turn.state === 'running'} />}
               {turn.state === 'waiting' && <p className="helper-card__status" role="status"><Spinner size={13} /> {t('flow.aside.waiting')}</p>}
               {turn.state === 'running' && !turn.answer && <p className="helper-card__status" role="status"><Spinner size={13} /> {t('flow.aside.thinking')}</p>}
               {turn.state === 'failed' && <ErrorNote>{t('flow.aside.failed', { error: turn.error ?? '' })}</ErrorNote>}

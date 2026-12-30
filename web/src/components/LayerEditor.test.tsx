@@ -20,6 +20,7 @@ async function act(step: () => unknown) {
   while (host.querySelector('fieldset.layer-tools:disabled'))
 }
 let size = { width: 40, height: 30 }
+const unpacked = vi.fn()
 const outer = { close: vi.fn(), cancel: vi.fn() }
 
 // Drafts outlive the editor: every test edits another picture
@@ -37,8 +38,16 @@ beforeEach(async () => {
   // jsdom has neither pictures nor a canvas; what is drawn is checked in the browsers
   const context = new Proxy({}, { get: (_, key) => key === 'getImageData' ? () => ({ data: new Uint8ClampedArray(4) }) : () => ({}), set: () => true })
   HTMLCanvasElement.prototype.getContext = (() => context) as never
-  vi.stubGlobal('createImageBitmap', async (from: { width?: number; height?: number }) =>
-    ({ ...(from instanceof HTMLCanvasElement ? { width: from.width, height: from.height } : size), close: () => {} }))
+  vi.stubGlobal('createImageBitmap', async (from: { width?: number; height?: number }) => {
+    if (!(from instanceof HTMLCanvasElement)) unpacked()
+    return { ...(from instanceof HTMLCanvasElement ? { width: from.width, height: from.height } : size), close: () => {} }
+  })
+  Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} })
+  vi.stubGlobal('Image', class {
+    get naturalWidth() { return size.width }
+    get naturalHeight() { return size.height }
+    set src(_: string) { queueMicrotask(() => (this as { onload?: () => void }).onload?.()) }
+  })
   // Plain text: the Response of Node.js 22 cannot read a Blob of jsdom
   vi.stubGlobal('fetch', async (path: string) => path.startsWith('/media/') ? await slow(new Response('x')) : Response.json({ models: [], active: {}, jobs: [] }))
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
@@ -96,6 +105,19 @@ it('cuts out on Windows and Linux too and says what the numbers mean there', asy
     computer.status = {}
     markUnsaved('layers:picture-pc', false)
   }
+})
+
+it('does not unpack a picture that says it has hundreds of megapixels, but takes the photo of a phone', async () => {
+  unpacked.mockClear()
+  size = { width: 20000, height: 20000 }
+  await add('huge.png')
+  expect(alert()).toContain('200 megapixels')
+  expect(unpacked).not.toHaveBeenCalled()
+  expect(layers()).toBe(1)
+  size = { width: 16320, height: 12240 }
+  await add('phone.jpg')
+  expect(alert()).toBeUndefined()
+  expect(layers()).toBe(2)
 })
 
 it('keeps its own close, Escape and cancelled file panel from the window around it', async () => {

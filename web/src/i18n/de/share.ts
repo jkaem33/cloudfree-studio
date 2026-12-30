@@ -15,6 +15,7 @@ export const share: Shape<typeof en> = {
     only: 'Nur Folien 1–{shown} von {total}',
     missing: 'Folie {page} hat das Chatmodell nicht bekommen: Die Präsentation war zu lang (nur Folien 1–{shown} von {total}).',
     cutWhy: 'Zu lang für eine Nachricht. Das Chatmodell hat nur die Folien 1–{shown} von {total} bekommen.',
+    earlier: 'Frühere Folien zeigen',
     nav: 'Folien',
     previous: 'Vorige Folie',
     next: 'Nächste Folie',
@@ -49,6 +50,7 @@ export const share: Shape<typeof en> = {
     both: 'Beide behalten, als „{name}“',
     leftOut: { one: '{count} weitere Datei in {name} wird nicht benutzt: {files}.', other: '{count} weitere Dateien in {name} werden nicht benutzt, zum Beispiel {files}.' },
     leftOutWhy: 'Studio nimmt nur die geschriebene Anleitung. Skripte aus einem Skill führt es nie aus.',
+    switchOn: 'Gleich einschalten. Sonst warten sie ausgeschaltet in der Liste.',
     save: { zero: 'Speichern', one: '{count} Skill speichern', other: '{count} Skills speichern' },
     saved: { one: '{count} Skill gespeichert', other: '{count} Skills gespeichert' },
     export: '„{name}“ als Datei sichern',
@@ -193,6 +195,10 @@ export const share: Shape<typeof en> = {
     done: {
       imported: { zero: 'Kein Chat wurde übernommen.', one: '{count} Chat wurde übernommen.', other: '{count} Chats wurden übernommen.' },
       updated: { one: '{count} Chat hat seine neuen Nachrichten bekommen.', other: '{count} Chats haben ihre neuen Nachrichten bekommen.' },
+      replaced: {
+        one: 'Der frühere Stand von {count} davon liegt unter „Gelöschte Chats“, weil die Datei nicht mehr alle seine Nachrichten hat.',
+        other: 'Die früheren Stände von {count} davon liegen unter „Gelöschte Chats“, weil die Datei nicht mehr alle ihre Nachrichten hat.',
+      },
       left: { one: '{count} Chat blieb, wie er ist, weil er hier benutzt wird.', other: '{count} Chats blieben, wie sie sind, weil sie hier benutzt werden.' },
       failed: { one: '{count} Chat ließ sich nicht speichern. Ist auf dem Laufwerk noch Platz?', other: '{count} Chats ließen sich nicht speichern. Ist auf dem Laufwerk noch Platz?' },
       where: 'Sie stehen mit ihrem alten Datum in der Chatliste, und die Suche findet sie.',

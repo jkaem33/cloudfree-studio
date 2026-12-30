@@ -36,7 +36,7 @@ from . import creative, enterprise, film, i18n, image_tools, picture_film, platf
 from .engine import EngineCancelled
 from .i18n import msg
 from .security import PATH_BODY_LIMITS
-from .storage import now_iso, read_json, replace, write_json
+from .storage import filled, fitting, name_damaged, now_iso, read_json, replace, write_json
 
 log = logging.getLogger("studio.videos")
 ENDPOINT = "/api/videos"
@@ -47,6 +47,12 @@ for _path, _bytes in ((ENDPOINT + "/picture", PICTURE_BYTES), (ENDPOINT + "/musi
 
 WAITING, RUNNING, DONE, FAILED, STOPPED = "waiting", "running", "done", "failed", "stopped"
 WORKING = (WAITING, RUNNING)
+_NUMBERS = ("width", "height", "duration", "parts", "frames", "length", "seed", "strength", "seconds", "each", "tried", "expected")
+_NOTE = {
+    **dict.fromkeys(("kind", "state", "title", "prompt", "created_at", "started_at", "finished_at", "deleted_at", "model", "model_name",
+                     "size", "suffix", "error", "note"), str),
+    **dict.fromkeys(_NUMBERS, (int, float)), "images": [str],
+}
 _ID = re.compile(r"[0-9a-f]{16}")
 _PICTURE = re.compile(r"upload:([0-9a-f]{16})|own:([0-9a-f]{16}):(\d{1,3})")
 _FILMS = {".mp4": "video/mp4", ".webm": "video/webm"}
@@ -136,6 +142,20 @@ class Stopped(Exception):
     pass
 
 
+def _stored(note: Path) -> dict[str, Any] | None:
+    """The note of a video, or None if it is damaged. A restored backup can bring any other kind of value."""
+    row = fitting(read_json(note), _NOTE)
+    if not _ID.fullmatch(note.stem) or row is None or row.get("state") not in (WAITING, RUNNING, DONE, FAILED, STOPPED) \
+            or row.get("kind") != "file" and (row.get("kind") not in ("clip", "film") or not re.fullmatch(r"\d{2,4}x\d{2,4}", row.get("size") or "")):
+        return None
+    for key in _NUMBERS:
+        if not 0 <= (row.get(key) or 0) <= 2**32:
+            del row[key]
+    if "images" in row:  # its own pictures have a number, any other name is one of the gallery
+        row["images"] = [i for i in row["images"] or () if not i.startswith("own:") or re.fullmatch(r"own:\.\d{1,3}\.picture", i)]
+    return filled(row, {"title": "", "prompt": "", "created_at": ""})
+
+
 def first_words(text: str) -> str:
     """A title from the description: its first few words."""
     line = " ".join(text.split())
@@ -178,8 +198,9 @@ class Videos:
         # The main folder last: a video that a backup brought back while it was in the trash is there again
         for folder in (self.trash, self.root):
             for note in folder.glob("*.json") if folder.is_dir() and not folder.is_symlink() else ():
-                row = read_json(note, None)
-                if not _ID.fullmatch(note.stem) or not isinstance(row, dict) or row.get("kind") not in ("clip", "film", "file"):
+                row = _stored(note)
+                if row is None:
+                    name_damaged(log, note)
                     continue
                 row["id"] = note.stem
                 row["deleted_at"] = (row.get("deleted_at") or now_iso()) if folder == self.trash else None  # where it lies counts
@@ -366,7 +387,7 @@ class Videos:
     def _readable(self, task: Any) -> Any:
         try:
             return task()
-        except image_tools.BildwerkError as exc:
+        except (image_tools.BildwerkError, film.MediaError) as exc:
             raise HTTPException(422, str(exc)) from exc
         except OSError as exc:
             log.warning("A video could not be prepared: %s", type(exc).__name__)
@@ -836,9 +857,7 @@ def register(app: Any, studio: Any) -> Videos:
 
         def seconds() -> float:
             import av
-            with av.open(str(target)) as source:
-                if not source.streams.audio:
-                    raise ValueError
+            with film.sound(target) as source:
                 return round((source.duration or 0) / av.time_base, 1)
         try:
             return {"music": token, "seconds": await asyncio.to_thread(seconds)}

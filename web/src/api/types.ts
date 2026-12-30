@@ -122,7 +122,10 @@ export interface EngineStatus {
 export type LlmUnloadReason = 'leerlauf' | 'manuell' | 'bild' | 'absturz' | 'wechsel'
 
 export interface LlmStatus {
+  /** The chosen chat model. */
   model: string
+  /** Another model that is in the memory for one answer. */
+  guest?: string | null
   state: LlmState
   /** Minutes without use before Qwen unloads itself (STUDIO_LLM_IDLE_MINUTES); 0 = never. */
   idle_unload_minutes?: number
@@ -251,12 +254,14 @@ export interface KnowledgeFolder {
   fehler: number
   /** The folder is not there right now (e.g. an external disk). */
   fehlt: boolean
-  /** Files over the limit per folder, not searched. */
+  /** Files over a limit, not searched. */
   uebersprungen?: number
   /** Files in formats that are not read. */
   andere?: number
   /** The folder or a part of it cannot be read (permission withdrawn). */
   gesperrt?: boolean
+  /** With `gesperrt`: hidden now, or replaced by a link. */
+  ersetzt?: boolean
 }
 
 /** GET /api/wissen */
@@ -416,6 +421,8 @@ export interface Skill {
   when: string
   text: string
   enabled: boolean
+  /** It came from a file: connected programs ask before each call while the model sees it. Stays when it is edited. */
+  imported?: true
 }
 
 /** A file attached to an own message. Plain text of any kind (tables, code) is `txt`. */

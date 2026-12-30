@@ -1,4 +1,5 @@
 import { request } from '../api/client'
+import { hidesText, plain } from './plainText'
 
 /** One call of a connected program in an answer (connections.py). */
 export interface ConnectionCall {
@@ -25,6 +26,8 @@ export interface ConnectionTool {
   allow: boolean
   /** New or different since the person last touched its switches. */
   changed: boolean
+  /** Stands for exactly this text. It goes back with every switch, so that a permission never lands on another one. */
+  print: string
   tokens: number
   arguments: string[]
 }
@@ -85,7 +88,9 @@ export const connectionsApi = {
   change: (id: string, body: ConnectionInput) => json<ConnectionsView>(server(id), 'PUT', body),
   remove: (id: string) => json<ConnectionsView>(server(id), 'DELETE'),
   run: (id: string, action: 'start' | 'stop' | 'test') => json<ConnectionsView>(server(id, `/${action}`), 'POST'),
-  tool: (id: string, name: string, change: { enabled?: boolean; allow?: boolean }) => json<ConnectionsView>(server(id, '/tool'), 'PATCH', { name, ...change }),
+  /** Without a change: the person has looked at it. 409 with the new `view` if the program changed it meanwhile. */
+  tool: (id: string, tool: Pick<ConnectionTool, 'name' | 'print'>, change: { enabled?: boolean; allow?: boolean } = {}) =>
+    json<ConnectionsView>(server(id, '/tool'), 'PATCH', { name: tool.name, print: tool.print, ...change }),
   chat: (chat: string) => json<{ servers: ChatConnection[] }>(chatPath(chat, 'connections')),
   choose: (chat: string, servers: string[]) => json<{ servers: ChatConnection[] }>(chatPath(chat, 'connections'), 'PUT', { servers }),
   answer: (chat: string, call: string, allow: boolean) => json<{ ok: boolean }>(chatPath(chat, `calls/${encodeURIComponent(call)}`), 'POST', { allow }),
@@ -114,7 +119,9 @@ export function withCall<M extends { calls?: ConnectionCall[] }>(message: M, dat
 
 export const callOpen = (call: ConnectionCall) => call.state === 'waiting' || call.state === 'running'
 
-/** Signs that turn or hide text become readable: what stands on a card is what runs. */
-export const plain = (text: string) =>
-  // eslint-disable-next-line no-control-regex
-  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+/** A program with its arguments, so that nobody has to guess where one ends. Hidden characters are spelled out. */
+export const commandLine = (parts: string[]) =>
+  parts.map((part) => plain(!part || /[\s"]/.test(part) || hidesText(part) ? JSON.stringify(part) : part)).join(' ')
+
+/** What stands on a card is what runs. */
+export { plain } from './plainText'

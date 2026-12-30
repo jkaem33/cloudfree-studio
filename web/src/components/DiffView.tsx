@@ -2,7 +2,8 @@ import { Fragment, useMemo, useRef, useState } from 'react'
 import { MessageSquarePlus } from 'lucide-react'
 import { useT } from '../i18n'
 import type { LineComment } from '../lib/codeFiles'
-import { countDiff, diffLines, type DiffCount, type Part, type Row } from '../lib/diff'
+import { countDiff, diffLines, sameLineEnds, type DiffCount, type Part, type Row } from '../lib/diff'
+import { hidesText, plain } from '../lib/plainText'
 import './review.css'
 
 /** Unchanged lines shown around a difference. */
@@ -18,7 +19,7 @@ export function DiffSummary({ count }: { count: DiffCount }) {
 }
 
 function Words({ parts, as: Tag }: { parts: Part[]; as: 'ins' | 'del' }) {
-  return <>{parts.map((part, i) => part.changed ? <Tag key={i}>{part.text}</Tag> : <Fragment key={i}>{part.text}</Fragment>)}</>
+  return <>{parts.map((part, i) => part.changed ? <Tag key={i}>{plain(part.text)}</Tag> : <Fragment key={i}>{plain(part.text)}</Fragment>)}</>
 }
 
 /** For a proposal of the model: the person takes or leaves each changed place and comments single lines. */
@@ -32,15 +33,20 @@ export interface Review {
   disabled?: boolean
 }
 
+const textOf = (row: Row) => row.kind === 'changed' ? row.after.map(part => part.text).join('') : row.text
+
 /** The line a comment on this row belongs to. */
 const lineOf = (row: Row): Omit<LineComment, 'text'> => row.kind === 'removed' ? { side: 'old', line: row.left, quote: row.text }
-  : { side: 'new', line: row.right, quote: row.kind === 'changed' ? row.after.map(part => part.text).join('') : row.text }
+  : { side: 'new', line: row.right, quote: textOf(row) }
 
-/** Two texts side by side. Differences carry a sign and a word, never colour alone. */
+/** Two texts side by side. Differences carry a sign and a word, never colour alone, and signs that hide or turn text are spelled out. */
 export function DiffView({ before, after, label, review }: { before: string; after: string; label: string; review?: Review }) {
   const t = useT()
-  const rows = useMemo(() => diffLines(before, after), [before, after])
+  const deciding = !!review
+  // the places of a review go by the lines as they are stored
+  const rows = useMemo(() => deciding ? diffLines(before, after) : diffLines(sameLineEnds(before), sameLineEnds(after)), [before, after, deciding])
   const count = useMemo(() => countDiff(rows), [rows])
+  const hides = useMemo(() => rows.some(row => (row.kind === 'added' || row.kind === 'changed') && hidesText(textOf(row))), [rows])
   // the first row of each run of differences
   const stops = useMemo(() => rows.flatMap((row, i) => row.kind !== 'same' && rows[i - 1]?.kind !== row.kind
     && (i === 0 || rows[i - 1].kind === 'same') ? [i] : []), [rows])
@@ -114,9 +120,10 @@ export function DiffView({ before, after, label, review }: { before: string; aft
         <label><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} /> {t('work.texts.only')}</label>
       </>}
     </div>
+    {hides && <p className="diff__hides">{t('work.texts.hides')}</p>}
     {review && stops.length > 0 && <p className="diff__how">{t(stops.length > 1 ? 'agent.review.howPlaces' : 'agent.review.how')}</p>}
     {stops.length > 0 && <div className="diff__scroll">
-      <table ref={table} aria-label={label}>
+      <table ref={table} aria-label={plain(label)}>
         <thead className="sr-only"><tr><th>{t('work.texts.before')}</th><th>{t('work.texts.after')}</th></tr></thead>
         <tbody>
           {visible.slice(0, shown).map(({ row, i, hidden }) => hidden
@@ -203,9 +210,9 @@ function DiffRow({ row, i, focusable, left, comment, onKeyDown, onFocus }: {
   return <tr data-row={i} tabIndex={focusable ? 0 : -1} className={left ? 'diff__left' : undefined} onKeyDown={onKeyDown} onFocus={onFocus}
     // a click on a line, not the end of marking text
     onClick={comment && (e => { if (!(e.target as Element).closest('button') && getSelection()?.isCollapsed !== false) comment() })}>
-    {row.kind === 'same' ? <>{cell(row.left, '', row.text, '', false)}{cell(row.right, '', row.text)}</>
-      : row.kind === 'removed' ? <>{cell(row.left, '−', <del>{row.text}</del>)}{empty}</>
-      : row.kind === 'added' ? <>{empty}{cell(row.right, '+', <ins>{row.text}</ins>)}</>
+    {row.kind === 'same' ? <>{cell(row.left, '', plain(row.text), '', false)}{cell(row.right, '', plain(row.text))}</>
+      : row.kind === 'removed' ? <>{cell(row.left, '−', <del>{plain(row.text)}</del>)}{empty}</>
+      : row.kind === 'added' ? <>{empty}{cell(row.right, '+', <ins>{plain(row.text)}</ins>)}</>
       : <>{cell(row.left, '−', <Words parts={row.before} as="del" />, t('work.texts.was'), false)}
           {cell(row.right, '+', <Words parts={row.after} as="ins" />, t('work.texts.now'))}</>}
   </tr>

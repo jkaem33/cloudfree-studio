@@ -101,7 +101,7 @@ export function ScheduleCards({ schedules, busy, blocked = null, locks = false }
     {items.length > 0 && <>
       <h4>{t('work.schedule.existing')}</h4>
       <fieldset disabled={busy || saving} className="schedule-cards">
-        {items.map(item => <Entry key={item.id} item={item} act={action => void send(`/${item.id}/${action}`, {})} />)}
+        {items.map(item => <Entry key={item.id} item={item} act={action => void send(`/${encodeURIComponent(item.id)}/${action}`, {})} />)}
       </fieldset>
       <h4>{t('work.schedule.create')}</h4>
     </>}
@@ -208,7 +208,7 @@ function Entry({ item, act }: { item: Scheduled; act: (action: Action) => void }
       {h.shortened && <p>{t('work.schedule.shortened')}</p>}
       {h.saved && <p>{t('connect.schedule.saved', { path: h.saved })}</p>}
       {h.save_error && <p className="result-error">{h.save_error}</p>}
-      {h.empty ? <p>{t('work.schedule.empty')}</p> : h.text && <div className="result-card__text md"><Markdown text={h.text} /></div>}
+      {h.empty ? <p>{t('work.schedule.empty')}</p> : h.text && <div className="result-card__text md"><Markdown answer text={h.text} /></div>}
     </details>)}
   </article>
 }

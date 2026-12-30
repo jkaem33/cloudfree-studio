@@ -58,6 +58,15 @@ it('forgets a failed request once the next one works', async () => {
   expect(host.querySelector('article')!.textContent).toMatch(/^Daily.*every day/)
 })
 
+it('sends the id of a damaged entry as one part of the address', async () => {
+  const paths: string[] = []
+  vi.stubGlobal('confirm', () => true)
+  vi.stubGlobal('fetch', async (path: string) => { paths.push(path); return Response.json([{ ...row, id: '../../update/check?x=', enabled: false, damaged: {} }]) })
+  await open()
+  await act(async () => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Remove')!.click())
+  expect(paths).toContain('/api/workspace/schedules/..%2F..%2Fupdate%2Fcheck%3Fx%3D/remove')
+})
+
 it('says why a due entry waits, what is missing and how a run ended', async () => {
   reply = () => Response.json([{ ...row, waiting: 'battery', history: [
     { at: 5, error: 'No memory' }, { at: 4, text: 'half', truncated: true }, { at: 3, text: '', empty: true }] }])

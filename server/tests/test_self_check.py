@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -100,6 +101,46 @@ def test_a_folder_without_access_is_a_problem(client, monkeypatch):
     monkeypatch.setattr(self_check, "_writable", lambda folder: folder != settings.media_dir)
     finding = next(iter(found(client, "folder:").values()))
     assert finding["level"] == "problem" and finding["steps"] and not finding["fixes"]
+
+
+def test_the_page_that_is_copied_for_others_holds_no_path(client, monkeypatch, tmp_path):
+    studio = client.app.state.studio
+    settings = studio.settings
+    client.headers["X-Cloudfree-Lang"] = "en"
+    monkeypatch.setattr(type(studio.backups.auto), "overdue", lambda self: True)
+    studio.backups.auto.error = f"Could not write to {tmp_path}/Erikas Platte."
+    late = found(client)["backup_late"]
+    assert "stands with the backups" in late["detail"] and "Erika" not in json.dumps(late)
+    studio.backups.auto.error = None  # overdue because its drive is away
+    assert found(client)["backup_late"]["detail"] is None
+
+    # the image engine names its program and its models with the whole path
+    program = tmp_path / "Erikas Programme" / "draw-things-cli"
+    monkeypatch.setattr(studio.engine, "binary", program, raising=False)
+    features = studio.features_view()
+    features["images"] |= {"supported": True, "available": False, "reason": "engine_missing",
+                           "detail": f"{program} not found. Model folder is missing: {settings.models_dir}"}
+    monkeypatch.setattr(studio, "features_view", lambda: features)
+    detail = found(client)["image_engine"]["detail"]
+    assert detail == f"draw-things-cli not found. Model folder is missing: {settings.models_dir.name}"
+
+    # and a models folder of the person's own can lie anywhere
+    monkeypatch.setattr(studio, "settings", replace(settings, models_root=tmp_path / "Erikas Platte" / "KI"))
+    (tmp_path / "Erikas Platte" / "KI").mkdir(parents=True)
+    monkeypatch.setattr(self_check, "_writable", lambda folder: False)
+    names = set(found(client, "folder:"))
+    assert "folder:KI" in names and f"folder:{settings.data_dir.name}" in names
+    assert "Erika" not in json.dumps(check(client))
+
+
+def test_a_folder_every_account_of_windows_can_read_is_named(client, settings, monkeypatch):
+    monkeypatch.setattr(platform_support, "open_to_all_accounts", lambda folder: False)
+    assert "open_folder" not in found(client)
+    asked = []
+    monkeypatch.setattr(platform_support, "open_to_all_accounts", lambda folder: asked.append(folder) or True)
+    finding = found(client)["open_folder"]
+    assert asked == [settings.data_dir]
+    assert finding["check"] == "private" and finding["level"] == "hint" and finding["steps"] and not finding["fixes"]
 
 
 def test_half_download_can_be_finished_or_removed(shop, settings):

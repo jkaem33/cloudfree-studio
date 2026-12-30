@@ -8,6 +8,7 @@ import wave
 from datetime import timedelta
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import numpy as np
@@ -16,7 +17,7 @@ from conftest import wait_for
 from fastapi import Response
 from PIL import Image
 
-from studio_server import backup, creative, enterprise, picture_film, platform_support, videos
+from studio_server import backup, creative, enterprise, film, picture_film, platform_support, temporal, videos
 
 pytestmark = pytest.mark.usefixtures("on_mac")
 
@@ -388,6 +389,95 @@ def test_film_from_pictures_needs_no_model(client, monkeypatch):
     assert one(client, again["id"], "done", "failed")["state"] == "done"
     assert client.post(videos.ENDPOINT + "/film", json={"images": ["gone"]}).status_code == 404
     assert client.post(videos.ENDPOINT + "/film", json={"images": shots * 30, "seconds": 30}).status_code == 422
+
+
+def tone(path, kind, codec, rate=44100, picture=False):
+    """Two seconds of a tone (at least one block) in a file of this kind."""
+    with av.open(str(path), mode="w", format=kind) as target:
+        if picture:
+            shown = target.add_stream("libx264", rate=1)
+            shown.cctx.width, shown.cctx.height, shown.cctx.pix_fmt = 64, 48, "yuv420p"
+        track = target.add_stream(codec, rate=rate)
+        track.cctx.layout = "stereo"
+        if picture:
+            for i in range(2):
+                frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48)))
+                frame.pts = i
+                target.mux(shown.encode(frame))
+            target.mux(shown.encode())
+        fit = av.AudioResampler(format=track.cctx.format.name, layout="stereo", rate=rate, frame_size=track.cctx.frame_size or 1024)
+        wave_ = np.repeat((np.sin(np.arange(max(rate * 2, 4096)) / 20) * 12000).astype("<i2"), 2)
+        frame = av.AudioFrame.from_ndarray(wave_.reshape(1, -1), format="s16", layout="stereo")
+        frame.sample_rate, frame.pts = rate, 0
+        for part in [*fit.resample(frame), *fit.resample(None)]:
+            target.mux(track.encode(part))
+        target.mux(track.encode())
+    return path
+
+
+@pytest.mark.parametrize("kind, codec, rate", [
+    ("mp3", "libmp3lame", 44100), ("ipod", "aac", 44100), ("ipod", "alac", 44100), ("mov", "aac", 48000), ("wav", "pcm_s16le", 44100),
+    ("wav", "pcm_s24le", 96000), ("ogg", "libopus", 48000), ("ogg", "flac", 44100), ("flac", "flac", 44100), ("flac", "flac", 192000),
+    ("adts", "aac", 44100), ("aiff", "pcm_s16be", 44100), ("caf", "pcm_s16le", 44100), ("webm", "libopus", 48000), ("au", "pcm_s16be", 8000)])
+def test_every_kind_of_song_the_page_offers_is_read(tmp_path, kind, codec, rate):
+    path = tone(tmp_path / "song", kind, codec, rate)
+    cover = b"ID3\x04\0\0" + bytes([0, 0, 8, 0]) + b"\0" * 1024
+    if kind in ("mp3", "flac", "adts"):  # a tag in front, and an MP3 that begins with something else
+        path.write_bytes(cover + (b"\0" * 999 if kind == "mp3" else b"") + path.read_bytes())
+    with film.sound(path) as source:
+        assert source.duration / av.time_base == pytest.approx(2, abs=.6)
+    sound = picture_film._music(path, 2)
+    assert sound.shape == (2, 96000) and .2 < np.abs(sound[:, 9000:20000]).max() < .5
+
+
+def test_a_song_that_is_a_list_opens_no_other_file(client):
+    token = client.post(videos.ENDPOINT + "/music", content=song()).json()["music"]
+    listed_song = f"ffconcat version 1.0\nfile {token}.upload\n".encode()
+    answer = client.post(videos.ENDPOINT + "/music", content=listed_song)
+    assert answer.status_code == 422 and answer.json()["detail"] == videos.msg("videos.music")
+    assert client.post(videos.ENDPOINT + "/music", content=b"#EXTM3U\n#EXTINF:9,\nother.mp3\n").status_code == 422
+
+
+@pytest.mark.parametrize("rate", [1, 25])
+def test_sound_with_a_few_samples_a_second_does_not_grow_to_gigabytes(client, tmp_path, rate):
+    small = tone(tmp_path / "small.flac", "flac", "flac", rate)
+    assert client.post(videos.ENDPOINT + "/music", content=small.read_bytes()).status_code == 422
+    with pytest.raises(film.MediaError):
+        picture_film._music(small, 4)
+
+
+def test_the_sound_of_a_clip_does_not_grow_either(tmp_path):
+    clip_ = tone(tmp_path / "small.mkv", "matroska", "flac", 25, picture=True)
+    with pytest.raises(film.MediaError):
+        temporal.reference_audio(clip_)
+    with film.opened(clip_) as source, pytest.raises(film.MediaError):
+        list(film.packets(source, source.streams.video[0]))
+
+
+def test_a_frame_of_sound_is_checked_even_if_the_file_says_something_else():
+    film.check_sound(SimpleNamespace(sample_rate=8000, samples=65535))
+    for rate, samples in ((25, 4096), (2_000_000_000, 4096), (8000, 200_000_000)):
+        with pytest.raises(film.MediaError):
+            film.check_sound(SimpleNamespace(sample_rate=rate, samples=samples))
+
+
+def test_going_on_from_a_video_keeps_to_the_limits_of_clips(area, monkeypatch, tmp_path):
+    first = one(area, order(area, length=1)["id"], "done")
+    monkeypatch.setattr(film, "MAX_PIXELS", 832 * 512 - 1)
+    answer = area.post(videos.ENDPOINT, json={"prompt": "on", "length": 1, "from_video": first["id"]})
+    assert answer.status_code == 422 and answer.json()["detail"] == videos.msg("film.pixels")
+    with pytest.raises(film.MediaError):
+        picture_film.join([tmp_path / "made-1.mp4"] * 2, tmp_path / "all.mp4")
+
+
+def test_a_film_of_exactly_ten_minutes_can_go_on(tmp_path):
+    path = tmp_path / "long.mp4"
+    clip(path, 1201, size=(64, 48), fps=2)  # its sound ends a moment later than its picture
+    assert picture_film.last_frame(path).size == (64, 48)
+    assert picture_film.facts(path)["duration"] == 600.5
+    clip(path, 604, size=(64, 48), fps=1)
+    with pytest.raises(film.MediaError):
+        picture_film.last_frame(path)
 
 
 def test_a_video_is_the_template_for_the_next_one(area):

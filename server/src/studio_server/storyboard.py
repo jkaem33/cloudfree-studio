@@ -12,6 +12,7 @@ deleted storyboards move to `storyboards/papierkorb/`.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 import shutil
@@ -20,7 +21,9 @@ from typing import Any
 
 from . import i18n
 from .i18n import msg
-from .storage import now_iso, read_json, unique_target, write_json
+from .storage import filled, fitting, name_damaged, now_iso, read_json, unique_target, write_json
+
+log = logging.getLogger("studio.storyboard")
 
 ID_RE = re.compile(r"^sb-[0-9a-f]{12}$")
 SHOT_ID_RE = re.compile(r"^s-[0-9a-f]{8}$")
@@ -54,6 +57,15 @@ SEED_MODES = ("gleich", "zufall")
 PLANNING = "plant"
 READY = "bereit"
 FAILED = "fehler"
+
+# What a stored storyboard may hold (a restored backup can bring any other kind), and what every reader relies on
+_SHOT = {**dict.fromkeys(("id", "titel", "beschreibung", "prompt", "job_id", "image_id", "sheet", "state", "error"), str), "seed": (int, float)}
+_BOARD = {**dict.fromkeys(("titel", "geschichte", "stil", "format", "seed_modus", "state", "error", "created_at", "updated_at",
+                           "gerendert_at"), str),
+          "anzahl": int, "seed": (int, float), "shots": [_SHOT]}
+_BOARD_NEEDS = {"titel": "", "geschichte": "", "stil": "", "format": "breit", "seed_modus": "gleich", "state": READY,
+                "created_at": "", "updated_at": "", "seed": 0}
+_SHOT_NEEDS = {"titel": "", "beschreibung": "", "prompt": ""}
 
 i18n.register({
     # Planning prompt: title and shot texts are shown in the UI, so they come in the UI
@@ -266,9 +278,13 @@ class StoryboardStore:
         path = self._path(sb_id)
         if path is None:
             return None
-        data = read_json(path)
-        if not isinstance(data, dict) or data.get("id") != sb_id or not isinstance(data.get("shots"), list):
+        data = fitting(read_json(path), _BOARD)
+        if data is None or data.get("id") != sb_id or data.get("shots") is None:
             return None
+        data = filled(data, _BOARD_NEEDS)
+        if not MIN_SHOTS <= (data.get("anzahl") or 0) <= MAX_SHOTS:
+            data["anzahl"] = DEFAULT_SHOTS
+        data["shots"] = [filled(shot, _SHOT_NEEDS) for shot in data["shots"] if shot.get("id")]
         return data
 
     def list(self) -> list[dict[str, Any]]:
@@ -279,7 +295,9 @@ class StoryboardStore:
             sb = self.get(path.stem)
             if sb is not None:
                 out.append(sb)
-        out.sort(key=lambda s: s.get("updated_at") or "", reverse=True)
+            else:
+                name_damaged(log, path)
+        out.sort(key=lambda s: s["updated_at"], reverse=True)
         return out
 
     def _write(self, sb: dict[str, Any]) -> dict[str, Any]:

@@ -9,6 +9,7 @@
 `read()` takes a SKILL.md, a plain Markdown or text file or a .zip with skill folders and gives a list
 of drafts; nothing is saved. Of a .zip only the files named SKILL.md are unpacked, in memory and with
 limits; what else is in it is counted and named, never opened: Studio does not run scripts of a skill.
+A draft holds only what can be seen: what the person reads before saving is all the model gets.
 `write()` and `write_all()` are the way back.
 
 The front matter is read by a small parser for what such files hold: plain and quoted values, values
@@ -28,9 +29,11 @@ from typing import Any
 
 from .i18n import register as texts
 from .skills import NAME_MAX, TEXT_MAX, WHEN_MAX
+from .visible_text import visible
 
 FILE_BYTES = 512 * 1024  # one SKILL.md
 ZIP_BYTES = 20 * 1024 * 1024
+UNPACKED_BYTES = 4 * 1024 * 1024  # all SKILL.md of one archive together
 ZIP_ENTRIES = 5_000
 FOUND_MAX = 100
 NAMED_MAX = 20
@@ -170,17 +173,21 @@ def _words(name: str) -> str:
     return name
 
 
+def _line(text: str) -> str:
+    return " ".join(visible(" ".join(text.split())).split())
+
+
 def draft(text: str, fallback: str = "") -> dict[str, Any]:
     """{"name", "when", "text", "problems"} from a SKILL.md or any Markdown. `problems`: what has to be changed before it can be
     saved: "name", "when", "text" (missing) or "name_long", "when_long", "text_long". Nothing is cut."""
     values, body = front_matter(text)
-    body = "\n".join(line.rstrip() for line in body.replace("\r\n", "\n").split("\n")).strip()
+    body = "\n".join(line.rstrip() for line in visible(body.replace("\r\n", "\n")).split("\n")).strip()
     heading = re.match(r"#{1,2}\s+(.+)", body)
     name = values.get("metadata.title") or _words(values.get("name", ""))
     if not name and heading:
         name = re.sub(r"[*_`]", "", heading[1].rstrip("# "))
-    name = " ".join((name or _words(fallback)).split())
-    when = " ".join((values.get("description") or values.get("when") or "").split())
+    name = _line(name) or _line(_words(fallback))
+    when = _line(values.get("description") or values.get("when") or "")
     problems = [key if not value else f"{key}_long"
                 for key, value, most in (("name", name, NAME_MAX), ("when", when, WHEN_MAX), ("text", body, TEXT_MAX))
                 if not value or len(value) > most]
@@ -224,7 +231,7 @@ def _read_zip(name: str, data: bytes) -> dict[str, Any]:
         raise SkillFileError("skillfiles.too_big")
     found: list[dict[str, Any]] = []
     others: list[str] = []
-    count = 0
+    count, left = 0, UNPACKED_BYTES
     wrong: SkillFileError | None = None
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -237,10 +244,15 @@ def _read_zip(name: str, data: bytes) -> dict[str, Any]:
                     continue
                 if parts[-1].lower() == "skill.md" and len(found) < FOUND_MAX:
                     try:
-                        if entry.flag_bits & 1:
-                            raise SkillFileError("skillfiles.broken_zip")  # with a password
+                        # With a password, or packed with a method that Python may unpack without a limit
+                        if entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                            raise SkillFileError("skillfiles.broken_zip")
                         with archive.open(entry) as file:
-                            text = _decode(file.read(FILE_BYTES + 1))
+                            raw = file.read(FILE_BYTES + 1)
+                        left -= len(raw)
+                        if left < 0:
+                            break
+                        text = _decode(raw)
                         found.append({**draft(text, parts[-2] if len(parts) > 1 else _stem(name)), "source": f"{name}: {'/'.join(parts)}"[-200:]})
                         continue
                     except SkillFileError as exc:  # the others are still good
@@ -252,6 +264,8 @@ def _read_zip(name: str, data: bytes) -> dict[str, Any]:
         if isinstance(exc, SkillFileError):
             raise
         raise SkillFileError("skillfiles.broken_zip") from exc
+    if left < 0:
+        raise SkillFileError("skillfiles.too_big")
     if not found:
         raise wrong or SkillFileError("skillfiles.no_skill")
     return {"skills": found, "left_out": others, "left_out_count": count}

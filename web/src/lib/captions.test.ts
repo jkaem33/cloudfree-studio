@@ -58,6 +58,13 @@ it('writes and reads SRT and WebVTT',()=>{
   expect(readSubtitles('00:01.000 --> 00:02.000\n<v.loud Ann>a <b>b</b> <00:01.500><c.red>c</c> <font color="#fff">d</font> 1 < 2 > 0 <<i>e</i>>')[0].text)
     .toBe('a b c d 1 < 2 > 0 <e>')
 })
+it('reads captions with endless digits in no time and keeps the ones around them',()=>{
+  const digits='1'.repeat(3_000_000), good='00:01.000 --> 00:02.000 line:0 position:50%\nshort'
+  const begin=Date.now()
+  expect(readSubtitles(`${good}\n\n${digits} --> \nno\n\n1:${digits} -->\nno\n\n${good}`)).toHaveLength(2)
+  expect(Date.now()-begin).toBeLessThan(5000)
+  expect(readSubtitles('1\n  123:04:05,6 --> 123:04:06.789\nlong ago')).toEqual([{from:442_800+245.6,to:442_800+246.789,text:'long ago'}])
+})
 it('breaks a long caption into lines that fit',()=>{
   const lines=wrapText('a sentence that is far too long for a narrow picture',20,line=>line.length)
   expect(lines.length).toBeGreaterThan(2)

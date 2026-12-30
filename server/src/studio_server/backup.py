@@ -9,6 +9,8 @@ images; `EXCLUDED` names everything else in the data folder and why it stays out
 - **Create** works while Studio runs. Studio replaces its files in one step, so a file that was
   read without a change in between is complete; a file that changed is read again. The copy grows
   in a hidden folder next to the destination and gets its name only when it is complete.
+- **Origin.** The manifest carries a proof made with a secret of this installation, which is in no backup (`_proof`).
+  Chats of a backup without it may hold text of somebody else and are marked `foreign` when they are restored.
 - **Restore into a fresh folder** (command line) or **into this Studio** (`stage_restore`): the
   checked copy waits in `STUDIO_HOME/.restore`, and `apply_pending` puts it in place at the next
   start, before anything opens the data. What was there moves to `before-restore-<time>/`, which is
@@ -22,10 +24,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -33,7 +37,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Collection, Iterator
 from uuid import uuid4
 
 from . import AlreadyRunning, acquire_instance_lock, i18n, platform_support
@@ -43,18 +47,21 @@ from .config import LAYOUTS, ConfigError, Settings, load_settings
 from .documents import ORIGINAL, DocumentStore
 from .i18n import msg
 from .storage import now_iso, read_json, unique_target, write_json
+from .visible_text import visible
 
 log = logging.getLogger("studio.backup")
 
 # What version 1 (Studio 3.0 builds) saved; only these parts are touched when one is restored
 PARTS_V1 = ("chats", "documents", "chat_images", "templates", "characters", "storyboards", "projects",
             "system_prompt", "personas", "notes", "settings", "timing", "schedules")
-PARTS = (*PARTS_V1, "skills", "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state", "manners", "videos")
+PARTS = (*PARTS_V1, "skills", "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state", "manners", "videos",
+         "system_prompt_origin")
 IMAGES = "images"
 IN_MEDIA = (IMAGES, "videos")  # the parts in the media folder
 EXCLUDED = {
     "chats_trash": "trash", "projects_trash": "trash",
     "local_api": "secret token",
+    "backup_key": "secret of this installation: it proves which backups are its own",
     "lock": "only while Studio runs",
     "logs": "about this computer", "metrics": "about this computer", "heat": "about this computer",
     "manifest": "about this computer's model files", "models_drive": "about this computer",
@@ -197,6 +204,11 @@ def fmt_bytes(n: int) -> str:
     return f"{i18n.fmt_decimal(size, 1)} {unit}"
 
 
+def _is_trash(name: str) -> bool:
+    """Also in a spelling that leads to the same folder on macOS or Windows."""
+    return (name if name.isascii() else visible(name)).casefold().rstrip(". ") in _TRASH
+
+
 # ---- What belongs to a backup ---------------------------------------------------------------
 def part_path(settings: Settings, part: str) -> Path:
     return settings.media_path(part) if part in IN_MEDIA else settings.data_path(part)
@@ -214,7 +226,7 @@ def _files(root: Path) -> Iterator[Path]:
         yield root
     elif root.is_dir():
         for entry in sorted(root.iterdir()):
-            if not _JUNK.fullmatch(entry.name) and entry.name not in _TRASH:
+            if not _JUNK.fullmatch(entry.name) and not _is_trash(entry.name):
                 yield from _files(entry)
 
 
@@ -450,6 +462,7 @@ def create(settings: Settings, destination: Path, control: Control | None = None
     _folders(settings)  # a drive that is missing from the start has its own message
     if not settings.data_dir.is_dir():
         raise BackupError(msg("backup.no_data", path=settings.home))
+    key = _key(settings, make=True)
     with _stage_beside(destination) as stage:
         done: dict[str, tuple[tuple[int, int, int], str]] = {}
         with _connected(settings):
@@ -480,19 +493,48 @@ def create(settings: Settings, destination: Path, control: Control | None = None
                     break
         if not done:
             raise BackupError(msg("backup.no_data", path=settings.home))
-        _write_manifest(settings, stage, {name: digest for name, (_, digest) in done.items()}, PARTS, auto)
+        _write_manifest(settings, stage, {name: digest for name, (_, digest) in done.items()}, PARTS, key, auto)
     return len(done)
 
 
-def _write_manifest(settings: Settings, folder: Path, files: dict[str, str], parts: tuple[str, ...],
+_key_lock = threading.Lock()
+
+
+def _key(settings: Settings, make: bool = False) -> bytes | None:
+    """The secret of this installation, None if it has none."""
+    path = settings.data_path("backup_key")
+    with _key_lock:
+        data = read_json(path)
+        key = data.get("key") if isinstance(data, dict) else None
+        if isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key):
+            return bytes.fromhex(key)
+        if not make:
+            return None
+        key = secrets.token_hex(32)
+        try:
+            write_json(path, {"version": 1, "key": key}, mode=0o600)
+        except OSError:
+            log.exception("No secret for the proof of origin")
+            return None  # the backup is worth more than its proof
+        return bytes.fromhex(key)
+
+
+def _proof(key: bytes, manifest: dict[str, Any]) -> str:
+    """Only who has the key can make it, and it fits only this list of files and checksums."""
+    signed = {name: value for name, value in manifest.items() if name != "proof"}
+    return hmac.new(key, json.dumps(signed, sort_keys=True).encode(), "sha256").hexdigest()
+
+
+def _write_manifest(settings: Settings, folder: Path, files: dict[str, str], parts: tuple[str, ...], key: bytes | None,
                     auto: str | None = None) -> None:
     from .update_check import current_version
 
-    write_json(folder / MANIFEST, {
+    manifest = {
         "version": VERSION, "layout": settings.layout, "created_at": now_iso(), "app": current_version(),
         "parts": list(parts), "files": dict(sorted(files.items())),
         **({"auto": auto} if auto else {}),
-    })
+    }
+    write_json(folder / MANIFEST, {**manifest, "proof": _proof(key, manifest)} if key else manifest)
 
 
 def made_by(folder: Path) -> str | None:
@@ -532,8 +574,11 @@ def _allowed(name: str, roots: list[PurePosixPath]) -> bool:
     return any(path == root if root.suffix else root in path.parents for root in roots)
 
 
-def read_manifest(folder: Path) -> tuple[Settings, dict[str, Any]]:
-    """The list of files in a backup. Every name in it is checked before it is used as a path."""
+def read_manifest(folder: Path, key: bytes | None = None) -> tuple[Settings, dict[str, Any]]:
+    """The list of files in a backup. Every name in it is checked before it is used as a path.
+
+    `own` in the answer: the installation with this `key` made the backup.
+    """
     folder = folder.expanduser().absolute()
     try:
         with (folder / MANIFEST).open("rb") as stream:
@@ -557,16 +602,18 @@ def read_manifest(folder: Path) -> tuple[Settings, dict[str, Any]]:
         for name, digest in files.items():
             if not re.fullmatch("[0-9a-f]{64}", digest) or not _allowed(name, roots):
                 raise ValueError(f"Unexpected entry {name!r}")
+        proof = data.get("proof")
+        own = bool(key) and isinstance(proof, str) and hmac.compare_digest(proof.encode(errors="replace"), _proof(key, data).encode())
     except BackupError:
         raise
     except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise BackupError(msg("backup.manifest", name=MANIFEST)) from None
     # Version 1 also listed files Finder had added to the data folder, and the Trash of the storyboards
     kept = {name: digest for name, digest in files.items()
-            if not any(_JUNK.fullmatch(p) or p in _TRASH for p in PurePosixPath(name).parts)}
+            if not any(_JUNK.fullmatch(p) or _is_trash(p) for p in PurePosixPath(name).parts)}
     if not kept:
         raise BackupError(msg("backup.empty", path=folder))
-    return source, {"version": version, "parts": parts, "files": kept, "created_at": data.get("created_at")}
+    return source, {"version": version, "parts": parts, "files": kept, "created_at": data.get("created_at"), "own": own}
 
 
 def _plain_file(folder: Path, name: str) -> Path | None:
@@ -600,25 +647,36 @@ def verify(folder: Path, control: Control | None = None) -> tuple[Settings, dict
 
 
 # ---- Restoring ------------------------------------------------------------------------------------
-def _adapt(settings: Settings, folder: Callable[[str], Path]) -> None:
+def _has(row: Any, field: str, values: Collection[str]) -> bool:
+    return isinstance(row, dict) and isinstance(row.get(field), str) and row[field] in values
+
+
+def _adapt(folder: Callable[[str], Path], own: bool) -> None:
     """What must not simply go on in another place or at another time. `folder(part)`: the copy."""
     from .jobs import TERMINAL_STATES
     from .night_shift import ACTIVE_PHASES
+    from .schedules import at_rest
     from .videos import STOPPED, WORKING
 
+    if not own and folder("chats").is_dir():
+        # Somebody else may have written them: nothing in them may start a tool or an order by itself
+        for path in [path for path in folder("chats").iterdir() if path.suffix.casefold() == ".json"]:
+            chat = read_json(path)
+            if isinstance(chat, dict) and chat.get("messages"):
+                write_json(path, {**chat, "foreign": True}, mode=0o600)
     path = folder("schedules")
     rows = read_json(path)
     if isinstance(rows, list):
         # The person switches each of them on again
-        write_json(path, [{**{k: v for k, v in row.items() if k not in ("manual", "by_hand")}, "enabled": False}
-                          if isinstance(row, dict) else row for row in rows], mode=0o600)
+        write_json(path, [at_rest(row) if isinstance(row, dict) else row for row in rows], mode=0o600)
     path = folder("jobs")
     data = read_json(path)
     shifts = [read_json(file) for file in folder("night_shift").glob("ns-*.json")]
     # The night shift waits with the queue until the person resumes it, also when only its rating is left
-    if isinstance(data, dict) and (any(isinstance(job, dict) and job.get("state") not in TERMINAL_STATES
-                                       for job in data.get("jobs") or [])
-                                   or any(isinstance(ns, dict) and ns.get("phase") in ACTIVE_PHASES for ns in shifts)):
+    orders = data.get("jobs") if isinstance(data, dict) else None
+    if isinstance(data, dict) and (any(isinstance(job, dict) and not _has(job, "state", TERMINAL_STATES)
+                                       for job in (orders if isinstance(orders, list) else []))
+                                   or any(_has(ns, "phase", ACTIVE_PHASES) for ns in shifts)):
         write_json(path, {**data, "pausiert": True})
     path = folder("model_state")
     data = read_json(path)
@@ -631,7 +689,7 @@ def _adapt(settings: Settings, folder: Callable[[str], Path]) -> None:
         write_json(path, {**data, "id": uuid4().hex}, mode=0o600)
     for path in folder("videos").glob("*.json"):
         row = read_json(path)
-        if isinstance(row, dict) and row.get("state") in WORKING:
+        if _has(row, "state", WORKING):
             write_json(path, {**row, "state": STOPPED})  # "Try again" starts it
 
 
@@ -642,23 +700,26 @@ def _copy_verified(source: Settings, files: dict[str, str], target: Callable[[st
             raise BackupError(msg("backup.damaged", count=1, names=name))
 
 
-def restore_to(folder: Path, destination: Path, control: Control | None = None) -> int:
-    """Restore into a new folder, for example the STUDIO_HOME of another computer."""
+def restore_to(folder: Path, destination: Path, control: Control | None = None, settings: Settings | None = None) -> int:
+    """Restore into a new folder, for example the STUDIO_HOME of another computer. `settings`: the Studio that may
+    recognize the backup as its own."""
     control = control or Control()
     destination = destination.expanduser().absolute()
-    source, files = verify(folder)
+    verify(folder)
+    source, manifest = read_manifest(folder, _key(settings) if settings else None)
+    files = manifest["files"]
     with _stage_beside(destination) as stage:
         control.total = backup_size(folder)
         _check_space([control.total], stage)
         _copy_verified(source, files, lambda name: stage / name, control)
-        _adapt(source, lambda part: stage / part_name(source, part))
+        _adapt(lambda part: stage / part_name(source, part), manifest["own"])
     return len(files)
 
 
 def pending(settings: Settings) -> dict[str, Any] | None:
     """The restore that waits for the next start."""
     plan = read_json(settings.home / STAGE / "plan.json")
-    return plan if isinstance(plan, dict) and isinstance(plan.get("parts"), dict) else None
+    return plan if isinstance(plan, dict) and isinstance(plan.get("parts"), dict) and isinstance(plan.get("stamp"), str) else None
 
 
 def discard_pending(settings: Settings) -> None:
@@ -671,7 +732,7 @@ def stage_restore(settings: Settings, folder: Path, control: Control | None = No
     """Check a backup and copy it into `.restore`. The plan is written last: without it, nothing happens."""
     control = control or Control()
     folder = folder.expanduser().absolute()
-    source, manifest = read_manifest(folder)
+    source, manifest = read_manifest(folder, _key(settings))
     _folders(settings)
     if settings.media_dir.exists() and settings.media_dir.stat().st_dev != settings.home.stat().st_dev \
             or settings.images_dir.is_symlink() or settings.data_dir.is_symlink():
@@ -696,7 +757,7 @@ def stage_restore(settings: Settings, folder: Path, control: Control | None = No
             return place
 
         _copy_verified(source, manifest["files"], target, control)
-        _adapt(settings, lambda part: stage / part_name(settings, part))
+        _adapt(lambda part: stage / part_name(settings, part), manifest["own"])
         plan = {
             "version": 1, "from": str(folder), "created_at": manifest["created_at"], "files": len(manifest["files"]),
             "stamp": unique_target(settings.home, f"{KEPT}{datetime.now():%Y-%m-%d-%H%M%S}").name.removeprefix(KEPT),
@@ -733,12 +794,13 @@ def _merge_current(settings: Settings, staged: Path, part: str) -> None:
         write_json(staged, {**data, **current})
     elif part == "workspace" and isinstance(current.get("values"), dict):
         # null removes in the browser what the person added after the backup (workspace_state.py)
-        write_json(staged, {**data, "values": {**dict.fromkeys(current["values"]), **(data.get("values") or {})}}, mode=0o600)
+        values = data.get("values") if isinstance(data.get("values"), dict) else {}
+        write_json(staged, {**data, "values": {**dict.fromkeys(current["values"]), **values}}, mode=0o600)
 
 
 def _trash_in(folder: Path) -> list[Path]:
     """Chats, storyboards and night shifts have their Trash inside their own folder."""
-    return [folder / name for name in sorted(_TRASH) if (folder / name).is_dir()]
+    return [path for path in sorted(folder.iterdir()) if _is_trash(path.name) and path.is_dir()] if folder.is_dir() else []
 
 
 def _fill_gaps(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
@@ -835,7 +897,7 @@ def apply_pending(settings: Settings) -> None:
                 move(staged, current)
         _remove_if_empty(kept)
         write_json(settings.data_path("restored"), {**result, "ok": True, "kept": str(kept) if kept.is_dir() else None})
-    except (OSError, BackupError) as exc:
+    except Exception as exc:  # whatever it is: without the way back, every later start would stop here again
         log.exception("Restore failed, moving everything back")
         reason = getattr(exc, "strerror", None) or str(exc)
         try:
@@ -869,7 +931,7 @@ def finish_kept(settings: Settings, control: Control | None = None) -> None:
             # Without a note (an earlier build) only what is there goes back, and nothing is removed for it
             parts = tuple(part for part in PARTS if (part in note["parts"] if note else part_path(source, part).exists()))
             files = {name: checksum(path, control) for name, path in content(source, parts).items()}
-            _write_manifest(source, kept, files, parts)
+            _write_manifest(source, kept, files, parts, _key(settings, make=True))
             (kept / KEPT_NOTE).unlink(missing_ok=True)
         except (BackupError, OSError):
             log.exception("%s has no list of checksums yet", kept.name)
@@ -914,7 +976,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "create":
             count = copy(settings, args.destination)
         else:
-            count = restore_to(args.source, args.destination)
+            count = restore_to(args.source, args.destination, settings=settings)
     except AlreadyRunning:
         print(msg("backup.cli.running"), file=sys.stderr)
         return 1

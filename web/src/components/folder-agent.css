@@ -61,6 +61,7 @@
 .agent-change__lines .is-in {color:var(--ok-ink)}
 .agent-change__lines .is-out {color:var(--err-ink)}
 .agent-change__body {padding:0 14px 4px}
+.agent-change__again {padding:8px 12px;border:1px solid var(--wait-line);border-radius:var(--r-md);background:var(--wait-soft);color:var(--wait-ink);font-size:var(--fs-sm)}
 .agent-wish {margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
 .workspace .agent-wish > * + * {margin-top:8px}
 .workspace .agent-wish textarea, .workspace .folder-agent label > textarea {font-family:inherit}

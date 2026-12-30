@@ -1,12 +1,15 @@
 """What the folder agent may read and write: only text files in the chosen folder, no secrets, no links."""
 
 import os
+import subprocess
 import sys
+import time
+import unicodedata
 from pathlib import Path
 
 import pytest
 
-from studio_server import agent_files
+from studio_server import agent_files, platform_support
 from studio_server.agent_files import NEW_FILE, Folder, Refused, decode, digest, secret_name, with_line_ends
 from studio_server.knowledge import Folders
 
@@ -106,6 +109,7 @@ def test_links_stay_closed(folder, tmp_path):
                                   "Passwörter.xlsx".replace("xlsx", "csv"), "my_password.txt", "service-account-1.json", "netrc"])
 def test_names_of_secrets(name):
     assert secret_name(name)
+    assert secret_name(unicodedata.normalize("NFD", name))  # as some programs on a Mac write it
 
 
 @pytest.mark.parametrize("name", ["environment.md", "password.tsx", "secrets.py", "keyboard.ts", "monkey.txt", "passwordless.md", "a.keys.ts",
@@ -154,6 +158,14 @@ def test_mixed_line_ends():
     assert NEW_FILE.encode("a\nb\n") == b"a\nb\n"
 
 
+def test_mixed_line_ends_of_a_large_file():
+    """Two changes far apart in many equal lines: the lines between them keep their ends, and it takes no hours."""
+    raw = "a\r\n" + "x\n" * 300_000 + "x\r\n" + "x\n" * 300_000 + "b"
+    began = time.monotonic()
+    text = with_line_ends(raw, "A\n" + "x\n" * 600_001 + "B")
+    assert text == "A" + raw[1:-1] + "B" and time.monotonic() - began < 15
+
+
 def test_a_character_the_encoding_does_not_know():
     file = decode("Grüße".encode("cp1252"), "a.txt")
     with pytest.raises(Refused) as error:
@@ -186,6 +198,140 @@ def test_write(folder):
         assert file.stat().st_mode & 0o777 == 0o640
     assert [p.name for p in file.parent.iterdir()] == ["a.txt"]
     assert folder.sha("new/a.txt") == digest(file.read_bytes()) and folder.sha("nothing.txt") is None
+
+
+def test_a_new_version_keeps_what_belongs_to_the_file(folder):
+    file = folder.root / "a.txt"
+    file.write_text("old")
+    os.utime(file, (1_000_000_000, 1_000_000_000))
+    before = file.stat()
+    if sys.platform == "win32":
+        Path(f"{file}:mark").write_text("from the internet")
+    elif sys.platform == "darwin":
+        subprocess.run(["/usr/bin/xattr", "-w", "com.apple.metadata:_kMDItemUserTags", "red", str(file)], check=True)
+    else:
+        try:
+            os.setxattr(file, "user.tag", b"red")
+        except OSError:
+            pytest.skip("no extended attributes on this drive")
+    time.sleep(0.1)
+    folder.write("a.txt", b"new")
+    after = file.stat()
+    assert file.read_bytes() == b"new" and after.st_mtime > time.time() - 3600
+    assert [p.name for p in folder.root.iterdir() if p.is_file()] == ["a.txt"]
+    if sys.platform == "win32":
+        assert Path(f"{file}:mark").read_text() == "from the internet" and after.st_birthtime == before.st_birthtime
+    elif sys.platform == "darwin":
+        tags = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.metadata:_kMDItemUserTags", str(file)], check=True, capture_output=True)
+        assert tags.stdout.strip() == b"red" and abs(after.st_birthtime - before.st_birthtime) < 0.001
+    else:
+        assert os.getxattr(file, "user.tag") == b"red"
+
+
+# ---- Links put in place of a folder after the check -----------------------------------------------------
+@pytest.fixture(params=["by folder", "by path"])
+def opened(request, monkeypatch):
+    """Both ways to open a file; Windows only has the second."""
+    if request.param == "by path":
+        monkeypatch.setattr(agent_files, "_BY_FOLDER", False)
+        monkeypatch.setattr(platform_support, "replace_text", lambda path, new: os.replace(new, path))
+    elif not agent_files._BY_FOLDER:
+        pytest.skip("not on this system")
+
+
+def swap(folder, tmp_path):
+    """Somebody else puts a link to another folder in place of "sub"."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.txt").write_text("private")
+    (folder.root / "sub").rename(tmp_path / "away")
+    try:
+        (folder.root / "sub").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links on this system")
+    return outside
+
+
+def after_the_check(folder, monkeypatch, then):
+    real = Folder.path
+
+    def path(self, *args, **kwargs):
+        found = real(self, *args, **kwargs)
+        monkeypatch.setattr(Folder, "path", real)
+        then()
+        return found
+
+    monkeypatch.setattr(Folder, "path", path)
+
+
+def test_a_folder_swapped_while_looking_around(folder, tmp_path, opened):
+    (folder.root / "sub" / "a.txt").write_text("mine")
+    walk, left_out = folder.walk(note=lambda *row: left_out.append(row)), []
+    assert next(walk)[0] == "sub"
+    swap(folder, tmp_path)
+    assert [name for name, *_ in walk if name.startswith("sub/")] == [] and ("sub", "agent.file.link") in left_out
+
+
+@pytest.mark.parametrize("call", [
+    lambda f: f.load("sub/a.txt"), lambda f: f.sha("sub/a.txt"), lambda f: f.write("sub/a.txt", b"x"), lambda f: f.write("sub/new/b.txt", b"x"),
+    lambda f: f.rename("b.txt", "sub/b.txt"), lambda f: f.rename("sub/a.txt", "a.txt"), lambda f: f.trash("sub/a.txt")],
+    ids=["read", "sha", "write", "new folder", "move in", "move out", "trash"])
+def test_a_folder_swapped_right_after_the_check(folder, tmp_path, monkeypatch, opened, call):
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "Trash"))
+    (folder.root / "sub" / "a.txt").write_text("mine")
+    (folder.root / "b.txt").write_text("b")
+    after_the_check(folder, monkeypatch, lambda: swap(folder, tmp_path))
+    assert refused(call, folder) == "agent.file.link"
+    assert [(p.name, p.read_text()) for p in (tmp_path / "outside").iterdir()] == [("a.txt", "private")]
+    assert sorted(p.name for p in folder.root.iterdir()) == ["b.txt", "studio", "sub"]
+
+
+def test_a_link_above_the_chosen_folder(folder, tmp_path, opened):
+    """Not the folder itself is swapped but one above it, also after the check of the folder."""
+    (folder.root / "a.txt").write_text("mine")
+    (tmp_path / "other" / "Work").mkdir(parents=True)
+    (tmp_path / "other" / "Work" / "a.txt").write_text("private")
+    home = folder.root.parent
+    home.rename(tmp_path / "away")
+    try:
+        home.symlink_to(tmp_path / "other", target_is_directory=True)
+    except OSError:
+        pytest.skip("no links on this system")
+    assert refused(folder.load, "a.txt") in ("agent.file.folder_gone", "agent.file.link")
+    assert refused(folder.write, "a.txt", b"x") in ("agent.file.folder_gone", "agent.file.link")
+    assert (tmp_path / "other" / "Work" / "a.txt").read_text() == "private"
+
+
+def test_both_ways_do_the_same(folder, opened):
+    folder.write("new/a.txt", b"x")
+    folder.write("new/a.txt", b"y")
+    folder.rename("new/a.txt", "other/b.txt")
+    assert folder.load("other/b.txt")[1].text == "y" and folder.sha("new/a.txt") is None and folder.search("y")[0] == [("other/b.txt", 1, "y")]
+    assert refused(folder.load, "sub") == "agent.file.not_a_file"
+    folder.write("c.txt", b"c")
+    assert refused(folder.rename, "c.txt", "other/b.txt") == "agent.file.exists"
+    assert sorted(p.name for p in folder.root.rglob("*")) == ["b.txt", "c.txt", "new", "other", "studio", "sub"]
+
+
+# ---- Upper and lower case ----------------------------------------------------------------------------
+def test_a_new_spelling_is_a_new_name(folder, ignores_case):
+    folder.write("readme.md", b"x")
+    assert folder.path("README.md")[0] == "readme.md" and folder.target("README.md", "readme.md") == "README.md"
+    assert not folder.taken("README.md", "readme.md") and folder.taken("README.md")
+    folder.rename("readme.md", "README.md")
+    assert [p.name for p in folder.root.iterdir() if p.is_file()] == ["README.md"]
+    # the same umlaut in another form is no new name
+    folder.write(unicodedata.normalize("NFD", "Übung.txt"), b"x")
+    assert folder.target("Übung.txt", folder.path("Übung.txt")[0]) == folder.path("Übung.txt")[0]
+
+
+def test_two_files_that_differ_only_in_case(folder):
+    folder.write("a.txt", b"1")
+    if (folder.root / "A.txt").exists():
+        pytest.skip("this disk ignores case")
+    folder.write("A.txt", b"2")
+    assert folder.taken("A.txt", "a.txt") and refused(folder.rename, "a.txt", "A.txt") == "agent.file.exists"
+    assert (folder.root / "A.txt").read_bytes() == b"2"
 
 
 def test_the_folder_itself_is_checked_again(folder, tmp_path):
