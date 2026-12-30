@@ -992,7 +992,9 @@ class LlamaCppBackend:
                 yield chunk
         if end is None or (stop is not None and stop.is_set()):
             return
-        closing = "" if ThinkParser.CLOSE in text else THINKING_CLOSING
+        thought = ThinkParser(thinking=True)
+        thought.feed(text)
+        closing = THINKING_CLOSING if thought.thinking else ""
         left = max_tokens - end.tokens - (THINKING_CLOSING_TOKENS if closing else 0)
         if left <= 0 or (end.context_tokens or 0) + THINKING_CLOSING_TOKENS >= self.ctx_size:
             yield end

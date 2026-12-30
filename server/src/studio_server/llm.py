@@ -180,6 +180,8 @@ class Chunk:
     context_tokens: int | None = None
     # The thinking was ended by `thinking_budget`, not by the model
     thinking_cut: bool = False
+    # The model has a token for the end of its thinking and has not given it yet: `</think>` in the text is only spelled out
+    thinking_open: bool = False
 
 
 @dataclass
@@ -538,7 +540,11 @@ class MlxBackend:
 
     def limits_thinking(self) -> bool:
         """The end of the thinking must be one token, or `ThinkingBudget` cannot see it."""
-        return len(self._encode(ThinkParser.CLOSE)) == 1
+        return self._thinking_end() is not None
+
+    def _thinking_end(self) -> int | None:
+        ids = self._encode(ThinkParser.CLOSE)
+        return ids[0] if len(ids) == 1 else None
 
     def _thinking_budget(self, budget: int | None, tool_names: Sequence[str]) -> ThinkingBudget | None:
         if budget is None:
@@ -794,9 +800,12 @@ class MlxBackend:
         if limit is not None:
             kwargs["logits_processors"] = [limit]  # mlx-vlm runs it after its own penalty
         seen: list[int] = []
+        end = self._thinking_end()
+        is_open = end is not None
         gen = vlm_stream_generate(self.model, self.processor, prompt, image=list(images or []) or None, **kwargs)
         try:
             for r in gen:
+                is_open = is_open and (r.token is None or int(r.token) != end)
                 if limit is not None and r.token is not None:
                     seen.append(int(r.token))
                 yield Chunk(
@@ -807,6 +816,7 @@ class MlxBackend:
                     finish_reason=r.finish_reason,
                     context_tokens=(r.prompt_tokens + r.generation_tokens) or None,
                     thinking_cut=limit is not None and limit.cut(seen),
+                    thinking_open=is_open,
                 )
         finally:
             close = getattr(gen, "close", None)
@@ -880,6 +890,8 @@ class MlxBackend:
         base = len(session.tokens) if session is not None else 0
         max_tokens = min(max_tokens, self.room(base + len(ids)))
         seen: list[int] = []
+        end = self._thinking_end()
+        is_open = end is not None
         gen = stream_generate(
             self.model,
             self.tokenizer,
@@ -893,6 +905,7 @@ class MlxBackend:
             for r in gen:
                 if r.token is not None:
                     seen.append(int(r.token))
+                    is_open = is_open and seen[-1] != end
                 yield Chunk(
                     text=r.text,
                     tokens=r.generation_tokens,
@@ -901,6 +914,7 @@ class MlxBackend:
                     finish_reason=r.finish_reason,
                     context_tokens=base + len(ids) + len(seen),
                     thinking_cut=limit is not None and limit.cut(seen),
+                    thinking_open=is_open,
                 )
         except Stopped:
             # While reading, before the first token: the cache holds a part of the question
@@ -975,10 +989,17 @@ class ThinkParser:
     """Separates `<think>...</think>` from the answer text, also across chunk boundaries.
 
     Thinking comes before the answer. Once there is more of it than white space, both marks are text: an answer may
-    explain them, and a file may hold them."""
+    explain them, and a file may hold them.
+
+    A model that thinks about `</think>` also spells it out. That ends nothing if it stands in quotes, or if the backend
+    knows that the token for the end is still to come (`spelled`). At the start of a line it ends the thinking all the
+    same: a model may have been taught to write its end in letters. In the thinking it stays in the changed form
+    (`visible_text.Marks`), so that the only `</think>` in front of an answer is the end."""
 
     OPEN = "<think>"
     CLOSE = "</think>"
+    SPELLED = "‹/think>"
+    QUOTES = frozenset("`'\"“”„‚‘’«»")
 
     def __init__(self, thinking: bool = False, lstrip: bool = True) -> None:
         self.thinking = thinking
@@ -986,6 +1007,7 @@ class ThinkParser:
         self._buf = ""
         # drop leading line breaks at the start of a section (not on "Continue" mid-text)
         self._lstrip = lstrip
+        self._line = ""  # the end of the line written last
 
     @property
     def kind(self) -> str:
@@ -998,12 +1020,23 @@ class ThinkParser:
                 return
             self._lstrip = False
         self._answered = self._answered or not self.thinking and bool(text.strip())
+        self._line = (self._line + text).rpartition("\n")[2][-200:]
         if out and out[-1][0] == self.kind:
             out[-1] = (self.kind, out[-1][1] + text)
         else:
             out.append((self.kind, text))
 
-    def feed(self, text: str) -> list[tuple[str, str]]:
+    def _is_text(self, idx: int, spelled: bool) -> bool | None:
+        """Is the end mark at `idx` a part of the thinking? None: the next character decides."""
+        line = (self._line + self._buf[:idx]).rpartition("\n")[2]
+        if spelled:
+            return bool(line.strip())
+        if line[-1:] not in self.QUOTES:
+            return False
+        behind = self._buf[idx + len(self.CLOSE):][:1]
+        return behind in self.QUOTES if behind else None
+
+    def feed(self, text: str, spelled: bool = False) -> list[tuple[str, str]]:
         out: list[tuple[str, str]] = []
         self._buf += text
         while True:
@@ -1015,6 +1048,13 @@ class ThinkParser:
                     self._emit(out, ready)
                 return out
             if idx != -1:
+                is_text = self._is_text(idx, spelled) if self.thinking else False
+                if is_text is None:
+                    return out
+                if is_text:
+                    self._emit(out, self._buf[:idx] + self.SPELLED)
+                    self._buf = self._buf[idx + len(tag) :]
+                    continue
                 if idx:
                     self._emit(out, self._buf[:idx])
                 self._buf = self._buf[idx + len(tag) :]
@@ -1034,9 +1074,11 @@ class ThinkParser:
 
     def flush(self) -> list[tuple[str, str]]:
         out: list[tuple[str, str]] = []
-        if self._buf:
-            self._emit(out, self._buf)
-            self._buf = ""
+        rest, self._buf = self._buf, ""
+        if self.thinking and rest.endswith(self.CLOSE):  # nothing came behind it
+            rest = rest.removesuffix(self.CLOSE)
+        if rest:
+            self._emit(out, rest)
         return out
 
 
@@ -1785,7 +1827,7 @@ class LLMService:
                     last = item
                     if stop.is_set():
                         continue  # after Stop emit nothing more, only wait for the thread to end
-                    for ev in parser.feed(item.text):
+                    for ev in parser.feed(item.text, item.thinking_open):
                         yield shown(*track(ev))
                 elif kind == "error":
                     raise item

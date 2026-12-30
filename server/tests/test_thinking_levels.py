@@ -9,6 +9,7 @@ import json
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -350,6 +351,48 @@ def test_stop_or_a_full_context_at_the_budget_sends_no_second_request(fake_llama
     b.ctx_size = len(PROMPT) // 4 + 3 + THINKING_CLOSING_TOKENS
     chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
     assert chunks[-1].finish_reason == "length" and not chunks[-1].thinking_cut and len(completions(log_path)) == 2
+
+
+@requires_posix_fake
+def test_a_thinking_that_only_quotes_its_end_is_still_cut(fake_llama):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), script=["Das `", "</think>", "` hier", "Ja"])
+    b = make()
+    b.load()
+    chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
+    assert THINKING_CLOSING in [c.text for c in chunks] and chunks[-1].thinking_cut and len(completions(log_path)) == 2
+
+
+# ---- MLX: which end is real -----------------------------------------------------------------
+@pytest.mark.anyio
+@pytest.mark.parametrize("images", [None, ["a.png"]])
+async def test_only_the_token_ends_the_thinking(monkeypatch, images):
+    written = [("Der Code: x = '", 5), ("</", 6), ("think", 7), (">", 8), ("'.\n", 9), ("</think>", END), ("\n\n", 10), ("So: </think>", 11)]
+
+    def generate(*_, **__):
+        for n, (text, token) in enumerate(written, 1):
+            yield SimpleNamespace(text=text, token=token, generation_tokens=n, generation_tps=1.0, prompt_tokens=3,
+                                  finish_reason="stop" if n == len(written) else None)
+
+    for name, module in {
+        "mlx_lm": SimpleNamespace(stream_generate=generate), "mlx_vlm": SimpleNamespace(stream_generate=generate),
+        "mlx_lm.sample_utils": SimpleNamespace(make_sampler=lambda **_: None, make_logits_processors=lambda **_: []),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    b = MlxBackend(Path("model"))
+    b.tokenizer, b.model, b.mode = Letters(), object(), "vision" if images else "text"
+    b.processor = object()
+    open_ = [c.thinking_open for c in b.stream("x", 50, images=images)]
+    assert open_ == [True] * 5 + [False] * 3
+    monkeypatch.setattr(b, "render_prompt", lambda *_, **__: PROMPT)
+    monkeypatch.setattr(b, "load", lambda *_, **__: None)
+    svc = LLMService(b)
+    got = {"thinking": "", "token": ""}
+    async for kind, value in svc.generate([user("x")], True, threading.Event(), images=images):
+        if kind != "stats":
+            got[kind] += value
+    svc.shutdown()
+    assert got == {"thinking": "Der Code: x = '‹/think>'.\n", "token": "So: </think>"}
 
 
 # ---- MLX: the logits processor --------------------------------------------------------------

@@ -51,7 +51,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **Reading aloud** leaves out source marks such as [W1] and formatting everywhere. It reads dates, years and list numbers at the start of a line ("14. März 2027"), and rows of numbers such as [1, 2, 3].
 - **Night shift:** the rating now also starts on a Mac with 32 GB. If too little memory is free for ten minutes, the night shift ends without the rating, says why and keeps your pictures. The note about waiting for memory goes away when the wait is over.
 - Picture descriptions no longer contain "none" or names such as "Style" or "Colors" as keywords.
-- **Signs such as `<think>` or `<tool_call>` in code and texts** come back unchanged, and an answer that explains them no longer loses a part of its text.
+- **Signs such as `<think>` or `<tool_call>` in code and texts** come back unchanged, and an answer that explains them no longer loses a part of its text. If the model thinks about such a sign, its thoughts no longer end up in the answer.
 - Very large presentations, comparisons, tables and pasted texts no longer freeze the window. Above a limit, Studio shows them as plain text and says so.
 - **Stop** also works while a model prepares your message.
 
