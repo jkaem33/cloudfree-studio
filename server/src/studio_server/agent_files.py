@@ -494,9 +494,10 @@ class Folder:
         return hits, len(files), len(hits) >= SEARCH_HITS
 
     # ---- Writing (only agent_states.write_all calls these, after it kept a copy) -------------------
-    def write(self, rel: str, data: bytes, like: Path | None = None) -> None:
+    def write(self, rel: str, data: bytes, like: Path | None = None, gone: int | None = None) -> None:
         """Replace or create a file in one step. A new version keeps what belongs to the old one besides its text.
-        `like`: an earlier state comes back, and this file, if it is there, has the rights and tags of that time."""
+        `like`: an earlier state comes back, and this file, if it is there, has the rights and tags of that time.
+        `gone`: the file that had this name until a moment ago, still open."""
         rel, path = self.path(rel, new=True)
         if secret_name(path.name):
             raise Refused("agent.file.secret", path=rel)
@@ -509,24 +510,31 @@ class Folder:
                 with os.fdopen(fd, "wb") as f:
                     if folder is None:
                         self._really_there(f"{above}/{part.name}" if above else part.name, fd)
-                    f.write(data)
-                    f.flush()
-                    if folder is not None:
-                        self._take_over(path.name, folder, fd, like)
-                    os.fsync(fd)
-                if folder is not None:
-                    os.replace(part.name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
-                elif path.exists():
-                    platform_support.replace_text(path, part)
-                else:
-                    replace(part, path)
+                    try:
+                        if folder is not None:  # before the text: a folder can hand on that others may read
+                            self._take_over(path.name, folder, fd, like, gone)
+                        f.write(data)
+                        f.flush()
+                        os.fsync(fd)
+                        if folder is not None:
+                            os.replace(part.name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
+                    except BaseException:
+                        if folder is not None:
+                            with contextlib.suppress(OSError):  # the list can also forbid to delete it
+                                platform_support.close_to_others(fd)
+                        raise
+                if folder is None:
+                    if path.exists():
+                        platform_support.replace_text(path, part)
+                    else:
+                        replace(part, path)
             except BaseException:
                 with contextlib.suppress(OSError):
                     os.unlink(here, dir_fd=folder)
                 raise
 
     @staticmethod
-    def _take_over(name: str, folder: int, new: int, like: Path | None) -> None:
+    def _take_over(name: str, folder: int, new: int, like: Path | None, gone: int | None) -> None:
         """Until now `new` is a private file. It stays one if nobody knows any more who could read the earlier state."""
         flags, opened = os.O_RDONLY | _NO_LINK | os.O_NONBLOCK, []
         try:
@@ -536,14 +544,12 @@ class Folder:
                     opened.append(kept := os.open(like, flags))
             with contextlib.suppress(FileNotFoundError):
                 opened.append(old := os.open(name, flags, dir_fd=folder))
+            if old is None:
+                old = gone
             if kept is not None:
-                # What is there now can be another file of that name, with a group and an access list of its own
-                platform_support.keep_traits(kept, new)
-                if old is not None:  # what the person closed to others since then stays closed
-                    now, then = (os.fstat(fd).st_mode for fd in (old, new))
-                    os.fchmod(new, then & now & 0o077 | (then | now) & 0o700)
+                platform_support.keep_traits(kept, new, back=True, now=old)
             elif like is not None:
-                pass
+                platform_support.close_to_others(new)
             elif old is not None:
                 platform_support.keep_traits(old, new)
             else:
@@ -554,12 +560,15 @@ class Folder:
 
     def narrow(self, rel: str, like: Path) -> None:
         """A file that was only moved back: nobody may read it who could not read the earlier one (`like`, as in `write`)."""
-        with contextlib.suppress(OSError):
-            then = stat_mod.S_IMODE(like.stat().st_mode)
-            with self.open(rel) as f:
-                now = stat_mod.S_IMODE(os.fstat(f.fileno()).st_mode)
-                if now & ~then & 0o077:
-                    os.fchmod(f.fileno(), now & (then | 0o700))
+        with contextlib.suppress(OSError), open(like, "rb") as kept, self.open(rel) as f:
+            before, after = os.fstat(kept.fileno()), os.fstat(f.fileno())
+            then, now = stat_mod.S_IMODE(before.st_mode), stat_mod.S_IMODE(after.st_mode)
+            if before.st_gid != after.st_gid:
+                then = platform_support.without_group(kept.fileno()) & platform_support.without_group(f.fileno())
+            if not platform_support.same_list(kept.fileno(), f.fileno()):
+                platform_support.close_to_others(f.fileno())
+            elif now & ~then & 0o077:
+                os.fchmod(f.fileno(), now & (then | 0o700))
 
     def rename(self, source: str, target: str) -> None:
         """Another name or another place in the folder. Nothing is overwritten."""

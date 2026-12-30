@@ -25,14 +25,19 @@ describe('plain', () => {
     expect(plain('👩\u200d\u200d')).toBe('👩\\u200d\\u200d')
     expect(plain('/tmp/1\ufe0f2 #\ufe0f *\ufe0f')).toBe('/tmp/1\\ufe0f2 #\\ufe0f *\\ufe0f')
     expect(plain('1\u20e3 1\ufe0f\ufe0f\u20e3')).toBe('1\u20e3 1\\ufe0f\\ufe0f\u20e3')
-    expect(plain('⭐\ufe0f\ufe0f ⭐\u200d⭐ 👍\ufe0f\u200d')).toBe('⭐\ufe0f\\ufe0f ⭐\\u200d⭐ 👍\ufe0f\\u200d')
+    expect(plain('⭐\ufe0f\ufe0f ⚡\u200d⚡ 👍\ufe0f\u200d')).toBe('⭐\ufe0f\\ufe0f ⚡\\u200d⚡ 👍\ufe0f\\u200d')
     expect(plain('🏴\u{e0061}\u{e0062}')).toBe('🏴\\u{e0061}\\u{e0062}')
     expect(hidesText('a1\ufe0f')).toBe(true)
   })
 
+  it('the same picture with and without a selector in one text is no accident', () => {
+    expect(plain('⭐\ufe0f⭐⭐\ufe0f ⚡\ufe0f')).toBe('⭐\\ufe0f⭐⭐\\ufe0f ⚡\ufe0f')
+    expect(hidesText('⭐\ufe0f⭐')).toBe(true)
+  })
+
   it('reads a long text in no time', () => {
     const begin = Date.now()
-    for (const part of ['1\ufe0f', '❤️', '👩\u200d', '12', 'a\u200b']) plain(part.repeat(200_000))
+    for (const part of ['1\ufe0f', '❤️', '👩\u200d', '12', 'a\u200b', '⭐\ufe0f⭐']) plain(part.repeat(200_000))
     expect(Date.now() - begin).toBeLessThan(10_000)
   }, 60_000)
 

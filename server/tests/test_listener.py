@@ -179,6 +179,15 @@ def test_a_busy_program_of_ours_gets_more_time(table, monkeypatch, system, holde
         assert far_end(HERE, THERE, busy=20) == whose
 
 
+@pytest.mark.parametrize("address, whose", [("127.0.0.1", OWN), ("0.0.0.0", OWN), ("::1", UNCLEAR)])
+def test_ours_on_another_address_gives_nobody_more_time(table, monkeypatch, address, whose):
+    """Another account can listen on 127.0.0.1 while our program has the same port on ::1."""
+    monkeypatch.setattr(listener, "ACCEPT_SECONDS", 0)
+    table.rows[:] = [link_rows("macos", listens(77, address))] * 3 + [link_rows("macos", taken(77))]
+    with platform_support.simulate_os("macos"):
+        assert far_end(HERE, THERE, busy=20) == whose
+
+
 def test_an_ended_connection_says_nothing_about_who_has_its_port_now(monkeypatch):
     name = "127.0.0.1:50000->127.0.0.1:8790"
     lines = "p77\ncmine\nf5\nPTCP\nn{}\nTST={}\nf6\nPTCP\nn127.0.0.1:8790\nTST=LISTEN\n"

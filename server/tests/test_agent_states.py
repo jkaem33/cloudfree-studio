@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import subprocess
+import struct
 import sys
 
 import pytest
@@ -282,6 +283,211 @@ def test_a_file_the_person_closed_since_then_stays_closed(states, folder, trash)
     assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"}
 
 
+def shut_out_group(path):
+    others = [gid for gid in os.getgroups() if gid != path.stat().st_gid] or ([path.stat().st_gid + 1] if os.getuid() == 0 else [])
+    if not others:
+        pytest.skip("this account is in one group only")
+    os.chown(path, -1, others[0])
+
+
+def entries(*named, group, other):
+    """An access list of Linux: rw for the person, `named` = (account, rights)."""
+    whole = [(1, 6, 0xffffffff), *((2, may, who) for who, may in named), (4, group, 0xffffffff), (16, 4, 0xffffffff), (32, other, 0xffffffff)]
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *one) for one in whole)
+
+
+def set_list(path, name, value):
+    try:
+        os.setxattr(path, f"system.posix_acl_{name}", value)
+    except OSError:
+        pytest.skip("this drive has no access lists")
+
+
+def let_in(path):
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "+a", "everyone allow read", str(path)], check=True)
+    else:
+        set_list(path, "access", entries((1234, 4), group=0, other=0))
+
+
+def keep_out(path):
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "+a", "nobody deny read", str(path)], check=True)
+    else:
+        set_list(path, "access", entries((1234, 0), group=4, other=4))
+
+
+def hand_on(root):
+    """What lies in this folder from now on can be read by others as well."""
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "+a", "everyone allow read,file_inherit", str(root)], check=True)
+    else:
+        set_list(root, "default", entries((1234, 4), group=4, other=0))
+
+
+def drop_list(path, mode=0o640):
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "-N", str(path)], check=True)
+    else:
+        os.removexattr(path, "system.posix_acl_access")
+        path.chmod(mode)  # the same bits as with the list: they say nothing about it
+
+
+def named_accounts(path):
+    with open(path, "rb") as f:
+        return platform_support._access_list(f.fileno())
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["group", "access list"])
+def test_whom_the_person_shut_out_since_then_stays_out(states, folder, trash, how):
+    """The bits of the mode are the same before and after."""
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", 0o640)
+    if how == "access list":
+        let_in(path)
+        assert named_accounts(path)
+    point = write(states, folder, "a.txt", "two")
+    assert rights(folder) == {"a.txt": "0o640"} and bool(named_accounts(path)) == (how == "access list")
+    (shut_out_group if how == "group" else drop_list)(path)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"} and not named_accounts(path)
+
+
+@posix_only
+def test_an_access_list_nobody_touched_comes_back(states, folder, trash):
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", 0o640)
+    let_in(path)
+    before = named_accounts(path)
+    point = write(states, folder, "a.txt", "two")
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o640"} and named_accounts(path) == before != []
+
+
+@posix_only
+def test_a_list_from_the_folder_stays_as_well(states, folder, trash):
+    hand_on(folder.root)
+    make(folder, "a.txt", "one", 0o640)
+    before = named_accounts(folder.root / "a.txt")
+    point = write(states, folder, "a.txt", "two")
+    assert named_accounts(folder.root / "a.txt") == before != []
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o640"}
+    assert named_accounts(folder.root / "a.txt") == before
+
+
+@posix_only
+def test_a_list_the_person_took_from_a_file_does_not_come_from_the_folder(states, folder, trash):
+    path = folder.root / "a.txt"
+    hand_on(folder.root)
+    make(folder, "a.txt", "one", 0o640)
+    first = write(states, folder, "a.txt", "two")
+    drop_list(path)
+    second = write(states, folder, "a.txt", "three")
+    assert rights(folder) == {"a.txt": "0o640"} and not named_accounts(path)
+    go_back(states, folder, second)
+    assert content(folder) == {"a.txt": "two"} and rights(folder) == {"a.txt": "0o640"} and not named_accounts(path)
+    go_back(states, folder, first)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"} and not named_accounts(path)
+
+
+@posix_only
+def test_whom_a_list_keeps_out_since_then_does_not_get_in_as_one_of_all_others(states, folder, trash):
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", 0o644)
+    point = write(states, folder, "a.txt", "two")
+    keep_out(path)
+    third = write(states, folder, "a.txt", "three")
+    assert rights(folder) == {"a.txt": "0o644"} and named_accounts(path)
+    go_back(states, folder, third)
+    assert rights(folder) == {"a.txt": "0o644"} and named_accounts(path)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"} and not named_accounts(path)
+
+
+@posix_only
+@pytest.mark.parametrize("before, since, after", [(0o644, 0o644, 0o644), (0o644, 0o640, 0o600), (0o604, 0o644, 0o600)])
+def test_another_group_gets_no_more_than_everybody(states, folder, trash, before, since, after):
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", before)
+    point = write(states, folder, "a.txt", "two")
+    shut_out_group(path)
+    path.chmod(since)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": oct(after)}
+
+
+@posix_only
+def test_a_deleted_file_comes_back_with_the_list_its_folder_still_hands_on(states, folder, trash):
+    hand_on(folder.root)
+    make(folder, "a.txt", "one", 0o640)
+    before = named_accounts(folder.root / "a.txt")
+    point = write(states, folder, "a.txt", None)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o640"}
+    assert named_accounts(folder.root / "a.txt") == before != []
+
+
+@posix_only
+def test_whom_the_folder_keeps_out_by_now_does_not_read_a_deleted_file(states, folder, trash):
+    make(folder, "a.txt", "one", 0o644)
+    point = write(states, folder, "a.txt", None)
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "+a", "nobody deny read,file_inherit", str(folder.root)], check=True)
+    else:
+        set_list(folder.root, "default", entries((1234, 0), group=4, other=4))
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"} and not named_accounts(folder.root / "a.txt")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only there the mode hides what the group may do")
+def test_the_group_of_a_file_with_a_list_is_not_judged_by_its_mode(states, folder, trash):
+    path = folder.root / "a.txt"
+    make(folder, "a.txt", "one", 0o644)
+    set_list(path, "access", entries((1234, 4), group=0, other=4))
+    point = write(states, folder, "a.txt", "two")
+    assert rights(folder) == {"a.txt": "0o644"}
+    shut_out_group(path)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="an access list that forbids to delete")
+@pytest.mark.parametrize("on", ["file", "folder"])
+def test_a_change_that_is_not_possible_leaves_nothing_behind(states, folder, trash, on):
+    if on == "file":
+        make(folder, "a.txt", "one", 0o644)
+    entry, where = ("everyone deny delete", folder.root / "a.txt") if on == "file" else ("everyone deny delete,file_inherit,only_inherit", folder.root)
+    subprocess.run(["chmod", "+a", entry, str(where)], check=True)
+    _, problems = states.write_all(folder, [Write("a.txt", b"two", folder.sha("a.txt"))], {})
+    assert problems and content(folder) == ({"a.txt": "one"} if on == "file" else {})
+    states.drop_all()
+    assert not list(states.traits_dir.glob("*"))
+    subprocess.run(["chmod", "-N", str(where)], check=True)  # so that pytest can clean up
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac notes what comes from the folder")
+def test_a_deleted_file_does_not_bring_back_what_the_folder_no_longer_hands_on(states, folder, trash):
+    hand_on(folder.root)
+    make(folder, "a.txt", "one", 0o640)
+    point = write(states, folder, "a.txt", None)
+    drop_list(folder.root)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"} and not named_accounts(folder.root / "a.txt")
+
+
+@posix_only
+def test_a_copy_that_is_moved_back_has_no_list_of_its_own(states, folder, trash):
+    make(folder, "a.txt", "private", 0o640)
+    first = write(states, folder, "b.txt", "private")
+    write(states, folder, "a.txt", None)
+    let_in(folder.root / "b.txt")
+    go_back(states, folder, first)
+    assert content(folder) == {"a.txt": "private"} and rights(folder) == {"a.txt": "0o600"}
+    assert not named_accounts(folder.root / "a.txt")
+
+
 @posix_only
 def test_a_file_that_was_copied_and_deleted_comes_back_as_private_as_it_was(states, folder, trash):
     """Going back moves the copy, which has the rights of any new file."""
@@ -324,8 +530,20 @@ def test_a_file_too_large_for_a_copy_does_not_open_it_either(states, folder, tra
 
 
 @posix_only
+def test_a_file_too_large_for_a_copy_keeps_out_whom_the_person_shut_out(states, folder, trash, monkeypatch):
+    make(folder, "a.csv", "one", 0o644)
+    point = write(states, folder, "a.csv", "two")
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    make(folder, "a.csv", "a lot of my own work", 0o600)
+    go_back(states, folder, point, also=["a.csv"])
+    assert content(folder) == {"a.csv": "one"} and rights(folder) == {"a.csv": "0o600"}
+
+
+@posix_only
 @pytest.mark.parametrize("lost", ["earlier version", "removed", "drive without rights"])
 def test_unknown_rights_are_those_of_a_private_file(states, folder, trash, monkeypatch, lost):
+    if lost == "removed":
+        hand_on(folder.root)
     make(folder, "a.txt", "text", 0o644)
     with monkeypatch.context() as m:
         if lost == "drive without rights":
@@ -342,6 +560,7 @@ def test_unknown_rights_are_those_of_a_private_file(states, folder, trash, monke
         assert data["files"][0]["traits"] is None and not list(states.traits_dir.iterdir())
     go_back(states, folder, point)
     assert content(folder) == {"a.txt": "text"} and rights(folder) == {"a.txt": "0o600"}
+    assert not named_accounts(folder.root / "a.txt")
 
 
 @posix_only
