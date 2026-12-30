@@ -4,6 +4,41 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Added
+- **Video, a mode of its own** beside Chat and Image (⌘3). Describe a short scene, or let one of your pictures come alive. The clip is made in the background while you go on working or close the page; longer clips are made in parts. You see the time left, can stop it, try again, continue a finished clip, change it and make it again, cut it or add sound. Favorites, a trash with undo, your own videos in the same list, and a note when a video is ready. Videos are part of the backup. A clip needs a video model; without one, the page offers the one that suits your computer.
+- **Film from pictures:** up to 60 pictures with slow camera movement, soft transitions and your song, without any model.
+- **Start page:** a new chat shows what Studio can do beside chatting, and your last chats.
+- **Write the next message while an answer is running.** Several can wait; **Send now** puts one first. **Side questions** do not become part of the chat. A question with buttons appears when the model needs a decision.
+- **Long chats go on:** Studio shows what fills a chat and summarizes the older part by itself before it is full. You keep every message and can correct or undo the short version.
+- **Find your way in a chat:** search in the open chat (⌘F), a list of your questions, bookmarks, an archive, two chats side by side, three views, a dot and a notification for answers you have not seen. ↑ in the empty field brings back earlier questions. **Undo** after deleting a chat brings it back with what you had not sent.
+- **More from an answer:** next questions, "What am I missing?", another model for one answer, quote or ask about a marked passage, own answer styles, a sentence about where you left off.
+- **@ brings in a file or an earlier chat.** **Research thoroughly** searches your folders in several rounds and shows its sources. The chat model can suggest a note, and you decide. Projects can have their own folders and notes.
+- **PowerPoint:** Studio reads and searches presentations and makes them from an answer, with real charts and speaker notes.
+- **Skills as files:** import and export `SKILL.md` and .zip, ten templates, a skill from a chat, how often each one is used.
+- **Chats from ChatGPT, Claude, JSON and Markdown** can be brought in. You choose which ones.
+- **An agent for a folder** reads the files you allow, makes a plan and proposes changes file by file. You choose whether it may only read, propose or write. It keeps a copy before each change, and you can go back.
+- **Code area:** the model changes only the places it has to, in files of up to 300,000 characters. An HTML page can run in a sealed frame without internet and without access to Studio.
+- **Schedules:** chosen weekdays, once, or for each new file in a folder; run now, a notification, the result as a file. Describe a workflow, and the chat model drafts the steps.
+- **Local API:** tools for programs that use it, the form Claude Code speaks, and `./studio "question"` in the terminal. Off by default, as before.
+- **Connections (MCP):** programs whose tools the chat model may ask for. Off by default; you see every call before it runs. Read [SECURITY.md](SECURITY.md) first: a connected program has your rights and may use the network.
+- **Talk with the chat model:** Studio listens, answers aloud and listens again. A dictation can be 10 minutes long.
+- **Help:** a short tour, "Check Studio", an overview of what you made, own keyboard shortcuts, colors that are easier to tell apart, and packages (`.cfspack`) to pass on personas, skills and settings.
+
+### Changed
+- **Fewer buttons, plain words.** The chat shows what you need often and puts the rest into short menus. The bar for images has words instead of icons, and every picture has a ⋯ menu. Storyboards and the night shift explain themselves. Settings have a search and six groups. Models are sorted by what you want to do.
+- **Workspace:** it starts with an overview of all tools and shows one tool at a time. Rare settings are folded and say what you changed. Every tool is also in the command palette.
+- **Welcome screen:** it says when you can write your first message. A small chat model answers while the large one is still loading.
+- **Studio's own folder is off limits** for knowledge folders, folders of schedules and the agent. A folder you had shared inside it is left out from the next start; move it to another place and add it again.
+- **Tools of connected programs that may run without asking** ask again as soon as a skill was used in the chat.
+
+### Fixed
+- Notices no longer cover the message field, and menus are no longer see-through or cut off.
+- The card "Remember as a note?" appeared below the visible part of the chat.
+- The song tool is offered only if its model is installed, and a saved layout of the workspace opens with its tool again.
+- A summary that gets ready no longer takes you out of the chat you opened meanwhile.
+- An idea you gave to **Improve description** in the chat comes back if the helper fails.
+- With 200 % zoom, the message field and **Stop** stay visible.
+
 ## [3.6.0] – 2026-12-29
 
 ### Added

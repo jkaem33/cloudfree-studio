@@ -133,7 +133,7 @@ Models from the online search never run in Enterprise. Studio checks each model,
 | Storyboard, night shift | yes | no | no |
 | Dictation, talking with the chat model | yes | no | no |
 | Speech, singing and music tools | yes | no | no |
-| Video tools | yes | no | no |
+| Video area and video tools | yes | no | no |
 | Workflows, schedules, text recognition for images and scanned PDFs | no | no | no |
 | Pictures you attach to a chat | yes | yes | yes |
 | Save workspace content | yes | yes | yes |

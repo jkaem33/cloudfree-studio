@@ -35,6 +35,10 @@ Namespaces, one file each, so several people can work in parallel:
 - `agent`: folder agent and code area
 - `connect`: schedules, workflows, connections
 - `appMore`: voice, self-check, overview, tour, shortcuts
+- `video`: the video area
+- `work`, `creative`: the workspace: overview and tools; timeline, music, picture and clip tools
+- `chatMore`: start page and menus of the chat
+- `backup`: backup and saving of the interface
 - `format`: texts built by `src/lib/format.ts` (presets, sizes, job progress)
 
 A new namespace: add `en/<ns>.ts` and `de/<ns>.ts` and list it in both `index.ts` files.

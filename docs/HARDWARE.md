@@ -16,7 +16,8 @@ This page says which features run on which computer, which engine build Studio p
 | Knowledge from your folders | llama.cpp embeddings (Metal) | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings | llama.cpp embeddings |
 | Dictation (Whisper) | yes (MLX) | yes, processor | as Windows | yes, processor | yes, processor | yes, processor |
 | Helper model (chat titles, prompt helper; image descriptions while idle) | yes (MLX) | with Qwen3.5 4B or 2B (GGUF), processor; descriptions need the 4B | as Windows | as Windows x64 | as Windows x64 | as Windows |
-| Video from text or a picture (Workspace) | Wan 2.1, Wan 2.2 | Wan 2.1, Wan 2.2 | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Clip from text or a first picture (Video) | Wan 2.1, Wan 2.2 | Wan 2.1, Wan 2.2 | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
+| Film from your pictures with movement and music (Video), no model | yes | yes | yes | yes | yes | yes |
 | Image comparison and LoRA styles (Workspace) | yes; styles for Qwen Image 2.1 (`.ckpt`) | yes; styles for the image model in use (`.safetensors`) | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
 | Guided pictures and clips | ControlNet (6 kinds), FLUX.2 Klein, Wan 2.2 | ControlNet Canny, Depth and OpenPose, FLUX.2 klein, Qwen Image 2.1; clips frame by frame, up to 240 frames | as Windows | Windows 11: as Windows x64 | as Linux x64 | macOS 26: as Windows |
 | Restoring detail with SeedVR2, MiniMax H3 | yes | – | – | – | – | – |

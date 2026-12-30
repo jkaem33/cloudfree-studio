@@ -4,7 +4,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 **⌘** is the key on a Mac; on Windows and Linux use **Ctrl**.
 
-**Contents:** [First steps](#first-steps) · [Chat](#chat) · [Knowledge](#knowledge-from-your-folders) · [Images](#images) · [Storyboards](#storyboards) · [Projects](#projects) · [Night shift](#night-shift) · [Workspace](#workspace) · [Workflows](#workflows-schedules-and-the-agent) · [Image editor](#image-editor) · [Video](#video-and-guided-pictures) · [Timeline](#timeline) · [Audio and music](#audio-and-music) · [Models](#models) · [Settings](#settings) · [Backup](#backup) · [Security](#security-and-network) · [Operations](#operations) · [Troubleshooting](#troubleshooting-image-engine) · [For developers](#for-developers)
+**Contents:** [First steps](#first-steps) · [Chat](#chat) · [Knowledge](#knowledge-from-your-folders) · [Images](#images) · [Storyboards](#storyboards) · [Projects](#projects) · [Night shift](#night-shift) · [Videos](#videos) · [Workspace](#workspace) · [Workflows](#workflows-schedules-and-the-agent) · [Image editor](#image-editor) · [Guided pictures and clips](#video-and-guided-pictures) · [Timeline](#timeline) · [Audio and music](#audio-and-music) · [Models](#models) · [Settings](#settings) · [Backup](#backup) · [Security](#security-and-network) · [Operations](#operations) · [Troubleshooting](#troubleshooting-image-engine) · [For developers](#for-developers)
 
 ## First steps
 
@@ -13,6 +13,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load. On power, and if enough memory is free, Studio starts loading while you type; on a Mac it then also reads the chat so far.
    The start page of a new chat shows what else Studio can do: a picture, a video, a question about a document, talking, learning, a task in a folder, and more under **More possibilities**. Below that you pick up your last chats.
 4. **Make an image.** Switch to **Image** at the top of the sidebar, say in any language what you want to see and choose **Create image**. **Improve description** makes a more precise description out of your idea first, if you like.
+5. **Make a video.** Switch to **Video**. Describe a short scene for a clip, or choose **Film from pictures**: that needs no model.
 
 ⌘K opens the command palette: it finds chats, images, earlier descriptions and actions, and also opens the workspace, switches light and dark and shows the security modes. `?` shows all keyboard shortcuts, and **Change shortcuts** there gives them other keys.
 
@@ -26,13 +27,13 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 - **Two windows:** a chat that is open twice stays in step. If one window missed newer messages, a changed question or **Regenerate** is refused there first; your text stays and the missing messages appear. If a chat is deleted in one window, the other one says so.
 - **Another answer:** **Regenerate** below the last answer writes a new one, with the thinking and the answer style of the question, not those the chips show now; to change them, edit the question. Up to ten earlier answers stay under **Previous answers**; **Use this answer** brings one back, but not while the current answer shows images.
 - **Change a question:** the pencil on your message. Everything after it is replaced. If the new answer breaks off, the old messages come back, and your changed question with the start of its answer waits above them to be used or discarded. A change you have started stays open when you look at another chat. To keep the old version, use **Branch from here** first: it copies the chat up to that message into a new one.
-- **Long chats:** ⋯ › **View** › **How full is this chat?** shows how much the model can still take in, for example "12k of 64k", what fills the chat (your messages, answers, documents, notes and more), and how fast the answers came. From three quarters on it stands in the header by itself. Before a chat is full, Studio summarizes its older part by itself: the chat model reads a short version from then on, and you keep every message. The card below that part shows the short version; correct it there or take it back with **Undo**. You can do it earlier with ⋯ › **Summarize** › **Summarize in this chat**, or for a part with **Summarize up to here** and **Summarize from here** in the ⋯ menu under an answer. **Go on in a new chat** in the same place starts a new one with the summary. Switch it off in Settings › **Small helpers**; a full chat then takes no more messages, and you go on in a new one.
-- **Write the next message already:** while an answer is running, Enter keeps your message for later. It goes out as soon as the answer is finished, and you can line up several, change or remove them. **Send now** (⌘Enter, on Windows and Linux Ctrl+Enter) stops the running answer and sends yours at once. If you press Stop, the waiting messages wait too until you click **Go on sending**.
-- **Ask something in between:** **+** › **Ask a side question …** or ⌘⇧Y. The model knows the chat, but question and answer are not kept in it. From there you can go on in a chat of its own.
+- **Long chats:** ⋯ › **View** › **How full is this chat?** shows how much the model can still take in, for example "12k of 64k", what fills the chat (your messages, answers, documents, notes and more), and how fast the answers came. From three quarters on it stands in the header by itself. Before a chat is full, Studio summarizes its older part by itself: the chat model reads a short version from then on, and you keep every message. The card below that part shows the short version; correct it there or take it back with **Undo**. You can do it earlier with ⋯ › **Summarize** › **Summarize in this chat**, or for a part with **Summarize up to here** and **Summarize from here** in the ⋯ menu under an answer. **Go on in a new chat** in the same place starts a new one with the summary. If you open another chat meanwhile, you stay there and a note offers **Open**. Switch it off in Settings › **Small helpers**; a full chat then takes no more messages, and you go on in a new one.
+- **Write the next message already:** while an answer is running, Enter keeps your message for later. It goes out as soon as the answer is finished, and you can line up several, change or remove them. A message you are changing does not go out until you are done; Esc keeps the old text. **Send now** (⌘Enter, on Windows and Linux Ctrl+Enter) stops the running answer and sends yours at once. If you press Stop, the waiting messages wait too until you click **Go on sending**.
+- **Ask something in between:** **+** › **Ask a side question …** or ⌘⇧Y. The model knows the chat, but question and answer are not kept in it. If a side question is still running in another chat, yours starts after it. From there you can go on in a chat of its own.
 - **Mark a passage** in the chat: **Quote** puts it into your message, **Ask about it** opens a side question, **Own chat** starts a new chat with it.
 - **When the model needs a decision,** it can ask with buttons. A click answers; you can also write something else.
 - **Let another model answer:** the round arrow under the last answer offers your other installed chat models, also after an error. It counts for this one answer.
-- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves, archives or deletes it; **Undo** brings a deleted one back at once. You also rename the open chat with a click on its title. A dot beside a title means an answer you have not seen yet. The ⋯ button next to the search field has **Bookmarks**, **Archived**, **Deleted chats** and **Bring in chats**. **Archived**, also at the end of the list, holds the chats you put away: nothing is deleted, the search still finds them, and a new message brings a chat back. **Archive older chats …** in there puts away everything nobody wrote in for 30 days to a year; it says how many first, leaves pinned chats alone and can be undone. **Deleted chats** shows what you deleted: read it, restore it, or delete it for good together with its images and documents.
+- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves, archives or deletes it; **Undo** brings a deleted one back at once, with the text you had not sent and the messages that were waiting. You also rename the open chat with a click on its title. A dot beside a title means an answer you have not seen yet. The ⋯ button next to the search field has **Bookmarks**, **Archived**, **Deleted chats** and **Bring in chats**. **Archived**, also at the end of the list, holds the chats you put away: nothing is deleted, the search still finds them, and a new message brings a chat back. **Archive older chats …** in there puts away everything nobody wrote in for 30 days to a year; it says how many first, leaves pinned chats alone and can be undone. **Deleted chats** shows what you deleted: read it, restore it, or delete it for good together with its images and documents.
 - **Save and print:** ⋯ › **Export and share** in the header offers Word (.docx), Excel (.xlsx), PowerPoint (.pptx), copy, print or PDF, Markdown and HTML. Word, Excel, PowerPoint and HTML open beside the chat first; the arrow at the top saves the file. The page symbol **Open as document** under an answer does the same with this one answer, as Word, Excel or PowerPoint. That file holds only the answer itself, without names and dates; it is named after the heading the answer starts with, or else after the chat. In Excel, a table starts in the first column. The HTML file is one page without scripts.
 - **Make a presentation:** ask for one ("Make a presentation about our move, six slides"), then **Open as document** › **PowerPoint**. Each heading of the answer becomes a slide with its points, tables and charts; what you should say stands in the speaker notes. Text that does not fit goes on on the next slide. The slides are plain on purpose: choose a design in PowerPoint, Keynote or LibreOffice afterwards. Studio shows their text, not how they look.
 - **Bring chats from other apps:** ⋯ next to the chat search › **Bring in chats**, or Settings › **Chats from other apps**. Ask ChatGPT or Claude for a copy of your data first (in their settings: *Export data*) and choose the .zip you get; chats saved as JSON or Markdown work too. Studio lists every chat with its date, you choose, and only then they are saved. They keep their title and date, the search finds them, and you can write on. Pictures and files stay in the other app, only their names come along. The same file a second time doubles nothing; it only adds new messages to chats you have not continued here.
@@ -109,7 +110,7 @@ Ask for a picture, for example "Paint me the workshop at night". The model order
 Studio can look up answers in folders you choose.
 
 1. Install **Qwen3 Embedding** on the Models page.
-2. Open Settings › **Knowledge** › **Add folder …**. Only folders inside your home folder are possible, not hidden ones and not Studio's own.
+2. Open Settings › **Knowledge** › **Add folder …**. Only folders inside your home folder are possible, not hidden ones and nothing inside Studio's own folder.
 3. Wait. Studio reads the files only while nothing else runs and the computer is on power.
 4. Turn on **Knowledge** below the chat field and ask. The answer names its sources as W1, W2 and so on; a click shows the passage. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
 
@@ -195,6 +196,34 @@ Your computer makes many images while you sleep, and in the morning you choose t
 
 Keep the computer on power. A MacBook with a closed lid goes to sleep.
 
+## Videos
+
+Switch to **Video** at the top of the sidebar (⌘3). Everything you make here is ordered and then made in the background: go on chatting or close the page, a note tells you when it is ready. Studio itself has to stay open.
+
+**A short clip.** Describe what should move, or choose **First picture** and let one of your pictures come alive. **Improve** turns your words into a full description in English, which video models understand best; **Back to my words** undoes it. Choose the format and the length, then **Create video**. The line below says about how long it takes; before your first clip Studio does not know that yet.
+
+- A clip needs a video model. Without one, the page offers the one that suits your computer and its size. **Wan 2.2** takes a first picture, **Wan 2.1** only text.
+- Clips of more than about two seconds are made in parts, each from the last picture of the one before. That takes longer, and movement can change at the joints.
+- Clips take long: count in minutes on a fast computer and in hours without a graphics card. They wait for each other and for pictures. Keep the computer on power.
+- **More settings** has the model, the **Freedom** from the first picture and the start number (seed). The same number with the same description gives the same clip.
+
+**A film from pictures.** Choose up to 60 pictures from your gallery or this computer, put them in order by dragging or with the arrows, and choose how long each one stays. Studio adds slow camera movement, soft transitions and, if you like, a song that ends softly. No model is needed. A film of 20 seconds takes a minute or two, one of 10 minutes, the longest possible, about an hour on a slow computer.
+
+**Your videos** stand by day. A click plays one. In the player and in the ⋯ menu of each video:
+
+| Action | What it does |
+| --- | --- |
+| Continue this video | a new clip that begins with its last picture |
+| Change and make again | brings description, pictures and settings back into the field |
+| Another version | the same once more with another start number |
+| Cut or add sound | opens it in the [timeline](#timeline) |
+| Save as a file | an MP4 on your computer |
+| Delete | into the trash of the video area; **Undo** brings it back |
+
+**Stop** ends a running order. If one did not work, it says why, and **Try again** starts it once more. **Remove for good** in the trash moves the files to the Trash of your computer. **Add your own video** takes an MP4 or WebM file with up to 1 GB into the list, so that you can go on from it or cut it.
+
+The words of a new video are kept until you send them. The pictures and the song of a film are not, so the browser asks before they are lost. Videos are part of a [backup](#backup).
+
 ## Workspace
 
 **Workspace** in the sidebar opens a window with everything you can do beside chat and pictures. It starts with **What would you like to do?**: each tool is one click away. ⌘K finds every tool by its name, too. Switch the areas with Alt+1 to Alt+7 (⌥ on a Mac).
@@ -217,7 +246,7 @@ Fields with a dashed frame take a file: use the button or drop the file on the f
 
 **View** at the top right arranges the window: the text on the left, on the right or above, and the whole width of the screen. There you also save such a view with its tool under **My layouts**. The question mark or F1 opens the help beside the tool you are using. Some tools can be detached or opened in a window of their own.
 
-Texts, compositions, workflows, prompts and layouts are saved with your Studio data. This includes text you have not sent or saved yet: the message in each chat, the text fields of the workspace, the song form, the story of a new storyboard and the prompts of a new night shift. Files attached to an unsent message, the reason why an answer failed and the layers of the image editor are kept too. **Pictures, sound and clips you make here are not, until you save them**, add them to the gallery or save a project; the same goes for layers on such a result. A finished video that did not reach the window is listed under **Image and video** the next time. A new result replaces the layers on the last one, and Studio asks first. The image editor of a result cannot be opened while something runs, and it closes when you move its tool to another window; the layers stay. The Mac app asks before it quits with unsaved work, an open form or an edit you have not saved.
+Texts, compositions, workflows, prompts and layouts are saved with your Studio data. This includes text you have not sent or saved yet: the message in each chat, the text fields of the workspace, the song form, the story of a new storyboard and the prompts of a new night shift. Files attached to an unsent or waiting message, the reason why an answer failed and the layers of the image editor are kept too. **Pictures, sound and clips you make here are not, until you save them**, add them to the gallery or save a project; the same goes for layers on such a result. A finished video that did not reach the window is listed under **Image and video** the next time. **Keep in Videos** at a finished film puts it into your list of videos. A new result replaces the layers on the last one, and Studio asks first. The image editor of a result cannot be opened while something runs, and it closes when you move its tool to another window; the layers stay. The Mac app asks before it quits with unsaved work, an open form or an edit you have not saved.
 
 While something runs, the bar at the top says what it does and has the button **Stop**. Afterwards **Go to the result** leads to it; a result stands at the tool that made it. In a tool with a window of its own, Esc puts it back.
 
@@ -255,17 +284,17 @@ The agent lists, searches and reads the files of one folder and proposes changes
 
 Before it writes, Studio checks that the file is still the one the agent read. If you or another program changed it in the meantime, nothing is written and the proposal is out of date. The encoding and the line ends of a file stay as they are.
 
-**Not read** are hidden files, files that look like passwords or keys (such as `.env`, `*.pem`, `id_rsa`), files that are no text or larger than 2 MB, links, and files that lie only in iCloud. The list under the run names them. The agent has no terminal, starts no programs and has no network. A text in one of the files cannot change what it may do.
+**Not read** are hidden files, files that look like passwords or keys (such as `.env`, `*.pem`, `id_rsa`), files that are no text or larger than 2 MB, links, files whose name cannot be read, and files that lie only in iCloud. The list under the run names them. The agent has no terminal, starts no programs and has no network. A text in one of the files cannot change what it may do.
 
 **Every step** shows what the agent did, what came out, how long it took and how many tokens; you can save it as Markdown. The last 20 runs stay under **Earlier runs** until you delete them.
 
-**Earlier states** keeps a copy of each file from before the change: up to 200 states and 300 MB, then the oldest go. Going back first shows the differences. A file that somebody else changed since stays as it is unless you tick it. Runs and copies are not in a backup of Studio, because they are about files outside of it.
+**Earlier states** keeps a copy of each file from before the change: up to 200 states and 300 MB, then the oldest go. A file over 20 MB has no copy; its old version goes to the Trash. Going back first shows the differences. A file that somebody else changed since stays as it is unless you tick it. Runs and copies are not in a backup of Studio, because they are about files outside of it.
 
 A small chat model can lose the thread. Then give it a smaller task, or choose a larger model.
 
 #### Running a page
 
-An HTML block in the chat and an .html file in the code area can **run**. The page works with its buttons and scripts, but in a sealed frame: no internet, no access to Studio or your files, and nothing it stores is kept. Pictures, scripts and fonts from the internet are missing; Studio says which. If the page reports an error, Studio shows it; in the code area **Ask the model to fix it** puts it into the task field. An endless loop is stopped after a few seconds, and **Close** ends everything at once. Only **Run** starts scripts, because a model wrote them; the preview never does. Not in Enterprise.
+An HTML block in the chat and an .html file in the code area can **run**. The page works with its buttons and scripts, but in a sealed frame: no internet, no access to Studio or your files, and nothing it stores is kept. Still, type no passwords into such a page. Pictures, scripts and fonts from the internet are missing; Studio says which. If the page reports an error, Studio shows it; in the code area **Ask the model to fix it** puts it into the task field. An endless loop is stopped after a few seconds, and **Close** ends everything at once. Only **Run** starts scripts, because a model wrote them; the preview never does. Not in Enterprise.
 
 ### Learn
 
@@ -355,9 +384,9 @@ Describe a picture and change at least one setting: steps, guidance, detail or n
 - FLUX.2 Klein takes a source picture (up to 8 MB) and up to three references.
 - **Image styles** (LoRA files) work with Qwen Image 2.1 on a Mac and with the image model in use on Windows and Linux. Up to four can be combined.
 
-### Make a video
+### A clip with every setting
 
-Under **Other models and styles**, choose **Wan 2.1** (text only) or **Wan 2.2** (text and an optional first picture). Clips have 17, 33 or 49 pictures in one of five sizes up to 832 × 512, so they last a few seconds at most. Prefer 832 × 512; smaller sizes can show blocks. In very short clips the small Wan 2.1 can add flecks in the last pictures: try another seed or cut the end. **Continue from this frame** uses a picture of the result as the start of the next clip.
+The simple way is the area [Videos](#videos). Here you set every detail yourself. Under **Other models and styles**, choose **Wan 2.1** (text only) or **Wan 2.2** (text and an optional first picture). Clips have 17, 33 or 49 pictures in one of five sizes up to 832 × 512, so they last a few seconds at most. Prefer 832 × 512; smaller sizes can show blocks. In very short clips the small Wan 2.1 can add flecks in the last pictures: try another seed or cut the end. **Continue from this frame** uses a picture of the result as the start of the next clip.
 
 ### Change a picture or clip
 
@@ -559,7 +588,7 @@ Many programs offer tools over the Model Context Protocol (MCP), for example for
 
 When the model wants to use a tool, a card shows the program, the tool and everything that goes to it. **Allow once** runs it, **Deny** does not, and the answer goes on either way. Without a click it goes on after five minutes. The calls and their results stay with the answer.
 
-- **Without asking** counts only until a document, a picture, a passage from your knowledge or a first result is in the chat. Text from outside could otherwise make the model call something you do not want.
+- **Without asking** counts only until a document, a picture, a passage from your knowledge, the instruction of a skill or a first result is in the chat. Text from outside could otherwise make the model call something you do not want.
 - Each result makes the model read the chat again, so such answers take longer. An answer can use at most ten calls. While a card waits, no other answer or picture is computed.
 - Studio passes on text only. Of a picture or sound from a tool, the model learns just that there was one.
 - Whether the model asks for the right tool depends on the model. Small ones often do not.
@@ -574,7 +603,7 @@ Settings › **Backup**. You can keep working meanwhile.
 - **Back up …** copies your content into a new folder, best on another drive, and compares the copy.
 - **Automatic backup** makes the same backup by itself, every day or every week, when Studio is idle. It is off until you choose a folder. Studio has to be open. If the drive is not connected, the backup follows later. Files that did not change take no extra space, except on exFAT drives. Older automatic backups are deleted for good after a new one succeeded; you choose how many stay. Backups you made yourself are never deleted, and neither is an automatic one that you renamed.
 - **Check …** reads a backup again and finds missing or changed files.
-- **Restore …** checks the backup first and puts it in place at the next start. Your present content moves to a folder named `before-restore-<time>`; **Go back to this** brings it back. The Trash and the lists of your community models and own style files stay. Schedules are paused afterwards, and so is the queue if the backup has unfinished jobs or a night shift that was still running.
+- **Restore …** checks the backup first and puts it in place at the next start. Your present content moves to a folder named `before-restore-<time>`; **Go back to this** brings it back. The Trash and the lists of your community models and own style files stay. Schedules are paused afterwards, and so is the queue if the backup has unfinished jobs or a night shift that was still running. Videos that were still waiting come back as stopped; **Try again** starts them.
 
 **In the backup:** chats, documents, images, videos, sound, projects, storyboards, workflows, prompts, settings, and the list of your knowledge folders.
 
@@ -608,7 +637,7 @@ If you replaced a model file on purpose, **Accept the current state …** there 
 
 - **Battery:** below 20 % no new image job starts. It goes on when plugged in or from 25 %.
 - **Disk space:** below 2 GB free, nothing is rendered. **Other** in the list is everything Studio does not name by itself. If the disk is full, Studio still starts and says what it could not save; free some space, then try again.
-- **Memory:** a render waits up to 10 minutes until 10 to 11 GB are free. The model display at the top right shows what uses memory; **Free the memory** takes the chat model out of it.
+- **Memory:** a picture waits up to 10 minutes until 10 to 11 GB are free. A video tries for about two minutes, then it says how much memory is missing and the next one starts. The model display at the top right shows what uses memory; **Free the memory** takes the chat model out of it.
 - **Export:** a ZIP with chats and images to read elsewhere. To move or save Studio, use a [backup](#backup).
 - **Log file:** `data/logs/studio.log`. It contains no prompts and no chat texts.
 - **Damaged files:** if a file cannot be read, Studio keeps a copy in `data/broken/` and says so.
