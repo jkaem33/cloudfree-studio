@@ -110,7 +110,7 @@ def test_plan_then_work_then_check(client, work, fake_llm):
     run = ended(client, run_id)
     assert run["status"] == "plan" and run["plan"] == "1. Zwei ändern\n2. Notiz anlegen\n\nNur wenig"
     assert run["changes"] == [] and "First make a plan" in fake_llm.messages[0][1]["content"]
-    assert "a.txt (15 B)" in fake_llm.messages[0][1]["content"]
+    assert f"a.txt ({(work / 'a.txt').stat().st_size} B)" in fake_llm.messages[0][1]["content"]  # Windows: CRLF, 18 B
 
     run = client.post(f"{RUNS}/{run_id}/plan", json={"action": "start", "text": "1. Zwei ändern\n2. Notiz im Unterordner"}).json()
     assert run["status"] == "working" and [t["title"] for t in run["tasks"]] == ["Zwei ändern", "Notiz im Unterordner"]

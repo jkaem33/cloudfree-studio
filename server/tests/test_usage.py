@@ -1,6 +1,7 @@
 """The overview of the own use: what counts, what does not, and that nothing is kept."""
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -113,7 +114,12 @@ def test_a_changed_and_a_deleted_chat_are_noticed_and_nothing_is_written(client,
     assert view(client)["totals"]["questions"] == 2
     assert client.delete(f"/api/chats/{key}").status_code == 204
     assert view(client)["totals"]["questions"] == 0
-    assert {p.name for p in settings.data_dir.iterdir()} - before <= {"workspace.json", "modell-manifest.json"}  # both from the start of Studio
+    # Both come from the start of Studio; the manifest is written in the background, first beside its place.
+    own = {"workspace.json", "modell-manifest.json"}
+    deadline = time.monotonic() + 5
+    while (new := {p.name for p in settings.data_dir.iterdir()} - before) - own and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert new <= own
 
 
 def test_switched_off_it_counts_nothing_and_forgets(client, put):
