@@ -303,12 +303,21 @@ async def test_shutdown_during_a_load(setup):
 
 
 @pytest.mark.anyio
-async def test_two_requests_during_the_measurement_load_once(setup):
+@pytest.mark.parametrize("first, then", [(0, 1), (1, 0)])
+async def test_two_requests_during_the_measurement_load_once(setup, first, then):
+    """The newer request decides, whichever measurement ends first."""
+    measuring: list[asyncio.Event] = []
+
     async def gate(_vision, _text, _knowledge):
-        await asyncio.sleep(0.02)
+        measuring.append(asyncio.Event())
+        await measuring[-1].wait()
 
     s = setup(gate=gate)
-    assert await asyncio.gather(s.preload(), s.preload(images=True)) == ["started", "started"]
+    requests = asyncio.gather(s.preload(), s.preload(images=True))
+    await until(lambda: len(measuring) == 2)
+    measuring[first].set()
+    measuring[then].set()
+    assert await requests == ["started", "started"]
     await s.assistant.preload_ended()
     assert s.log == ["llm.load.vision"]
     await s.end()

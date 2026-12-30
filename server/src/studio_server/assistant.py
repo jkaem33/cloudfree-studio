@@ -416,6 +416,7 @@ class Assistant:
         # the latest wish, also one that came while the model was loading
         self._preload_vision = False
         self._preload_chat: str | None = None
+        self._preload_wish = 0  # counts the requests: the newest one decides, whatever measurement ends last
         # `_read_ahead`: what ends it, and whether it runs (then loading is over)
         self._ahead_stop = threading.Event()
         self._reading = False
@@ -1609,6 +1610,8 @@ class Assistant:
                 raise AssistantError(404, msg("assistant.chat_not_found"))
             messages = [*self._system(chat)[0], *self._history(chat)]
         vision, text = self._load_mode(messages, images)
+        self._preload_wish += 1
+        wish = self._preload_wish
         while self._reading and (vision or chat_id != self._preload_chat):
             self._ahead_stop.set()  # the wish changed: start again from the gate
             await asyncio.wait({self._preload})
@@ -1617,7 +1620,8 @@ class Assistant:
             if reason and self._preload is None:
                 return {"state": "skipped", "reason": reason}
         if self._preload is not None and not self._reading:
-            self._preload_vision, self._preload_chat = vision, chat_id
+            if wish == self._preload_wish:
+                self._preload_vision, self._preload_chat = vision, chat_id
             return {"state": "started", "reason": None}
         ready = self.llm.fits(vision, text)
         if ready:
