@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Bookmark, Manner } from '../api/chatView'
 import type { ChatSummary, Status } from '../api/types'
 import { chatAction, setViewMode } from '../lib/chatView'
+import { chatDraft, draftOf, setDraft } from '../lib/drafts'
+import { questionList, rememberQuestions } from '../lib/inputHistory'
 import { saveNotifyPrefs } from '../lib/notify'
 import { useChatNotice } from '../state/chatNotice'
 import { useChats } from '../state/chats'
-import { QUEUE_KEY, enqueue } from '../state/queue'
+import { QUEUE_KEY, enqueue, heldIn, queued } from '../state/queue'
 import { CHAT_EVENT } from '../state/studio'
 import { BookmarksDialog } from './BookmarksDialog'
 import { chatCommands } from './chatCommands'
@@ -198,9 +200,11 @@ describe('the chat list', () => {
     expect($('dialog[open]')!.textContent).toContain('Deleted chats')
   })
 
-  it('deletes after a question, forgets what waited there, and brings the chat back with Undo', async () => {
+  it('deletes after a question, forgets what waited there, and brings all of it back with Undo', async () => {
     enqueue('c1', 'stays', {})
     enqueue('c2', 'goes', {})
+    setDraft(chatDraft('c2'), 'half a sen')
+    rememberQuestions('c2', ['What did we offer?'])
     await show(<Shelf />)
     await menuLine('Offer', 'Delete …')
     const yes = [...$('dialog[open]')!.querySelectorAll('button')].find((b) => b.textContent === 'Delete')!
@@ -208,9 +212,15 @@ describe('the chat list', () => {
     await settle()
     expect(titles()).toEqual(['Lisbon'])
     expect(Object.keys(JSON.parse(localStorage.getItem(QUEUE_KEY)!))).toEqual(['c1'])
+    expect(draftOf(chatDraft('c2'))).toBe('')
+    expect(questionList(null, [])).toEqual([])
     await click('Undo')
     expect(asked('POST', '/api/chats/papierkorb/k2/wiederherstellen')).toHaveLength(1)
     expect(titles()).toEqual(['Lisbon', 'Offer'])
+    // with what was not sent; it does not go out by itself
+    expect(draftOf(chatDraft('c2'))).toBe('half a sen')
+    expect(queued('c2').map((q) => q.text)).toEqual(['goes'])
+    expect(heldIn('c2')).toEqual({ why: 'stopped' })
   })
 
   it('says how many old chats it would archive before it does, and can undo all of them', async () => {
@@ -254,6 +264,15 @@ describe('bookmarks', () => {
     await click('How long for Sintra?')
     expect(onOpenChat).toHaveBeenCalledWith('c1')
     expect($('dialog')).toBeNull()
+  })
+
+  it('close before they leave the page, so that the focus finds its way back', async () => {
+    const attached: boolean[] = []
+    const close = vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { attached.push(this.isConnected) })
+    await openList()
+    await click('How long for Sintra?')
+    close.mockRestore()
+    expect(attached).toEqual([true])
   })
 
   it('can be taken off the list and put back', async () => {

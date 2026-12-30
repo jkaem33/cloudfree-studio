@@ -1,6 +1,7 @@
 """Schedules at a time of day, once, by hand, for new files, and results saved as files."""
 import asyncio
 import os
+import sys
 import time
 from datetime import datetime, timedelta
 
@@ -308,6 +309,35 @@ def test_each_new_file_runs_once_when_nobody_writes_to_it_any_more(client, tasks
     file.write_text("second")
     looks(client, tasks, 3)
     assert len(calls) == 2
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux allows such names")
+def test_a_name_that_is_no_text_does_not_stop_the_folder(client, tasks, home):
+    calls = answers(tasks, {"text": "x"})
+    watching(client, tasks, home)
+    with open(os.fsencode(home / "In") + b"/B\xfccher.txt", "w") as file:  # from an old .zip
+        file.write("latin")
+    looks(client, tasks, 3)
+    (home / "In" / "new.txt").write_text("new")
+    looks(client, tasks, 3)
+    assert [text for _, text, _ in calls] == ["new"]
+
+
+def test_a_file_runs_later_when_it_could_not_be_noted(client, tasks, home, monkeypatch):
+    calls = answers(tasks, {"text": "x"})
+    watching(client, tasks, home)
+    (home / "In" / "a.txt").write_text("a")
+    looks(client, tasks)
+
+    def full(*args, **more):
+        raise OSError("full")
+    with monkeypatch.context() as patch:
+        patch.setattr(schedule_files, "write_json", full)
+        with pytest.raises(OSError, match="full"):
+            looks(client, tasks)
+    assert not calls
+    looks(client, tasks)
+    assert [text for _, text, _ in calls] == ["a"]
 
 
 def test_studio_does_not_look_all_the_time_and_not_on_battery(client, tasks, home):

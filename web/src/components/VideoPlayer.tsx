@@ -4,6 +4,7 @@ import type { Video } from '../api/videos'
 import { useT } from '../i18n'
 import { duration, fullDate, sizeLabel, strengthText } from '../lib/format'
 import { formatBytes } from '../lib/models'
+import { pressed } from '../lib/shortcuts'
 import { useAbilities } from './VideoList'
 import { useVideoActions, videoActs } from './videoActions'
 import { IconButton, PHONE_QUERY, cx, useCopyAllowed, useMediaQuery, useToast, useToastHost } from './ui'
@@ -20,6 +21,8 @@ export function VideoPlayer({ videos, id, onId, onClose }: { videos: Video[]; id
   const dialog = useRef<HTMLDialogElement>(null)
   const [info, setInfo] = useState(!mobile)
   const [broken, setBroken] = useState(false)
+  // Windows does not move a file that is still playing
+  const [going, setGoing] = useState(false)
   useToastHost(dialog, true)
   const at = videos.findIndex((v) => v.id === id)
   const video = videos[at]
@@ -47,15 +50,23 @@ export function VideoPlayer({ videos, id, onId, onClose }: { videos: Video[]; id
   const remove = useCallback(() => {
     if (!video) return
     const next = videos[at + 1] ?? videos[at - 1]
-    void does.remove(video).then((gone) => { if (gone) { if (next) onId(next.id); else onClose() } })
+    setGoing(true)
+    void does.remove(video).then((gone) => {
+      setGoing(false)
+      if (!gone) return
+      if (next) onId(next.id)
+      else onClose()
+    })
   }, [video, videos, at, does, onId, onClose])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.defaultPrevented) return
       // in the player itself the arrows go through the video, and a text field keeps its keys
       if ((e.target as HTMLElement | null)?.closest?.('video, textarea, input, [role="menu"]')) return
-      const act = ({ ArrowLeft: () => go(-1), ArrowRight: () => go(1), Backspace: remove, Delete: remove, f: () => video && void does.change(video, { favorite: !video.favorite }) } as Record<string, () => void>)[e.key]
+      const act = pressed(e, 'viewer.favorite') ? () => video && void does.change(video, { favorite: !video.favorite })
+        : e.metaKey || e.ctrlKey || e.altKey ? null
+        : ({ ArrowLeft: () => go(-1), ArrowRight: () => go(1), Backspace: remove, Delete: remove } as Record<string, () => void>)[e.key]
       if (!act) return
       e.preventDefault()
       act()
@@ -113,7 +124,7 @@ export function VideoPlayer({ videos, id, onId, onClose }: { videos: Video[]; id
             {broken ? (
               <p className="video-player__broken" role="status">{t('video.player.broken')}</p>
             ) : (
-              <video key={video.id} src={video.url} poster={video.poster ?? undefined} controls autoPlay={!calm} loop={video.duration < 12} playsInline onError={() => setBroken(true)} aria-label={video.title} style={{ aspectRatio: `${video.width || 16} / ${video.height || 9}` }} />
+              <video key={`${video.id}${going}`} src={going ? undefined : video.url} poster={video.poster ?? undefined} controls autoPlay={!calm} loop={video.duration < 12} playsInline onError={() => !going && setBroken(true)} aria-label={video.title} style={{ aspectRatio: `${video.width || 16} / ${video.height || 9}` }} />
             )}
           </div>
           {!mobile && at > 0 && (

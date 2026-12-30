@@ -953,7 +953,7 @@ TABLE = [
      ["/api/wissen/ordner", "/api/wissen/neu-indizieren", "/api/agent", "/api/agent/runs", "/api/agent/states/a/restore"], "no no no"),
     ("Run a page the model wrote, with its scripts", ["/api/preview/page"], "no no no"),
     ("Save workspace content", ["/api/workspace/state"], "yes yes yes"),
-    ("Take over chats from other AI apps", ["/api/chat-import", "/api/chat-import/a"], "yes yes no"),
+    ("Bring in chats from other AI apps", ["/api/chat-import", "/api/chat-import/a"], "yes yes no"),
     ("Pass on or import packages with personas, skills and settings", ["/api/pack", "/api/pack/read", "/api/pack/apply"], "yes yes no"),
     ("Backup under Settings", ["/api/backup/create"], "no no no"),
     ("Online search, updates, local API, connections (MCP)",

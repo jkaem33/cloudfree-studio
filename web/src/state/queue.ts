@@ -7,7 +7,7 @@
  */
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
-import { chatDraft, staysHere } from '../lib/drafts'
+import { chatDraft, setDraft, staysHere } from '../lib/drafts'
 import { BusyError, type ChatsApi, type SendMode } from './chats'
 import { errorText } from './studio'
 
@@ -51,19 +51,33 @@ function stored(): Record<string, Queued[]> {
 
 export const queued = (chat: string | null): Queued[] => (chat ? (onPage.get(chat) ?? stored()[chat] ?? []) : [])
 
+function store(chat: string, list: Queued[]) {
+  const all = stored()
+  if (list.length) all[chat] = list
+  else delete all[chat]
+  if (Object.keys(all).length) localStorage.setItem(QUEUE_KEY, JSON.stringify(all))
+  else localStorage.removeItem(QUEUE_KEY)
+}
+
 function write(chat: string, list: Queued[]) {
+  // the server keeps these files as long as they are named here (`drafted_ids` in workspace_state.py)
+  for (const kind of ['documents', 'images'] as const) {
+    const files = list.flatMap((q) => (q.mode[kind] ?? []).map(({ id }) => ({ id })))
+    setDraft(`queue.${kind}.${chatDraft(chat)}`, files.length ? JSON.stringify(files) : '')
+  }
   if (staysHere(chatDraft(chat)) || onPage.has(chat)) {
     if (list.length) onPage.set(chat, list)
     else onPage.delete(chat)
   } else {
-    const all = stored()
-    if (list.length) all[chat] = list
-    else delete all[chat]
     try {
-      if (Object.keys(all).length) localStorage.setItem(QUEUE_KEY, JSON.stringify(all))
-      else localStorage.removeItem(QUEUE_KEY)
+      store(chat, list)
     } catch {
       if (list.length) onPage.set(chat, list) // the browser's store is full or blocked
+      try {
+        store(chat, []) // what it still held would go out a second time
+      } catch {
+        /* blocked: it holds nothing */
+      }
     }
   }
   if (!list.length) held.delete(chat)
@@ -90,6 +104,17 @@ export function editQueued(id: string, on: boolean) {
 /** The messages of deleted chats go with them; `exists` answers from a list that was just loaded. */
 export function forgetQueues(exists: (chat: string) => boolean) {
   for (const chat of new Set([...onPage.keys(), ...Object.keys(stored())])) if (!exists(chat)) write(chat, [])
+}
+
+/** Takes the messages of a chat that is being deleted; the answer puts them back ("Undo"). They wait for the person then. */
+export function leaveQueue(chat: string): () => void {
+  const list = queued(chat)
+  const why = held.get(chat) ?? { why: 'stopped' }
+  write(chat, [])
+  return () => {
+    if (list.length) write(chat, list)
+    hold(chat, why)
+  }
 }
 
 /** Why nothing goes out in this chat right now, although messages wait. */
@@ -165,7 +190,8 @@ export function useQueue(chats: ChatsApi, blocked: boolean, onSend: () => void) 
     running.current = streamChat
     if (ended && !streamChat) {
       if (steering.current === ended) steering.current = null
-      else if (outcome === 'stopped' || outcome === 'failed') hold(ended, { why: outcome })
+      // a refused message says why itself
+      else if (outcome === 'stopped' || (outcome === 'failed' && held.get(ended)?.why !== 'refused')) hold(ended, { why: outcome })
     }
     if (blocked || stream || sending.current) return
     const waiting = [...new Set([activeId, ...onPage.keys(), ...Object.keys(stored())])]
@@ -197,10 +223,10 @@ export function useQueue(chats: ChatsApi, blocked: boolean, onSend: () => void) 
     /** "Send now": the running answer stops, and this message goes out at once. */
     steer: async (chat: string, id: string) => {
       release(chat, id)
-      if (streamChat === chat || chats.remoteIn(chat)) {
-        steering.current = chat
-        await chats.stop()
-      }
+      if (streamChat !== chat && !chats.remoteIn(chat)) return
+      // an answer this page only follows does not end here: a later Stop would count as this one
+      if (streamChat === chat) steering.current = chat
+      await chats.stop()
     },
   }
 }

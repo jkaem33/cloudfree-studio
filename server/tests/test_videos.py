@@ -1,7 +1,9 @@
 """The video area: orders that wait for their turn, clips in parts, films from pictures, the list and its trash."""
 import asyncio
+import errno
 import io
 import json
+import os
 import wave
 from datetime import timedelta
 from fractions import Fraction
@@ -14,7 +16,7 @@ from conftest import wait_for
 from fastapi import Response
 from PIL import Image
 
-from studio_server import backup, creative, enterprise, picture_film, videos
+from studio_server import backup, creative, enterprise, picture_film, platform_support, videos
 
 pytestmark = pytest.mark.usefixtures("on_mac")
 
@@ -222,6 +224,120 @@ def test_trash_and_way_back(area, tmp_path, monkeypatch):
     assert not list(root.rglob("*.mp4")) and area.get(where + "/file").status_code == 404
     gone = list((tmp_path / "trash").rglob("*.mp4"))
     assert len(gone) == 1 and gone[0].parent.name.startswith("Mein See Morgen")
+
+
+def cut(client, tmp_path, title):
+    """A finished video in the list, without a model."""
+    path = tmp_path / "cut.mp4"
+    clip(path, 24, size=(320, 180))
+    return client.post(f"{videos.ENDPOINT}/file?title={title}", content=path.read_bytes()).json()["id"]
+
+
+def places(root):
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
+
+
+def test_forever_without_a_trash_on_this_drive_loses_nothing(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "trash"))
+    rename = platform_support.rename
+
+    def other_drive(source, target):
+        if target.is_relative_to(tmp_path / "trash"):
+            raise OSError(errno.EXDEV, "another drive")
+        rename(source, target)
+    monkeypatch.setattr(platform_support, "rename", other_drive)
+    root, video = client.app.state.studio.videos.root, cut(client, tmp_path, "See")
+    client.delete(f"{videos.ENDPOINT}/{video}")
+    assert client.delete(f"{videos.ENDPOINT}/{video}?forever=1").status_code == 200
+    kept = f".trash/See {video[:4]}/{video}"
+    assert places(root) == [kept + end for end in (".jpg", ".json", ".mp4")]
+    assert not videos.Videos(client.app.state.studio).rows
+    # a backup leaves this Trash out, and a restore leaves it alone
+    cut(client, tmp_path, "Berg")
+    settings = client.app.state.studio.settings
+    assert not any(".trash" in name for name in backup.content(settings))
+    backup.create(settings, tmp_path / "copy")
+    backup.stage_restore(settings, tmp_path / "copy")
+    backup.apply_pending(settings)
+    assert kept + ".mp4" in places(root)
+
+
+@pytest.mark.parametrize("step", ["trash", "restore", "forever", "system"])
+def test_a_video_that_is_open_somewhere_stays_whole(client, tmp_path, monkeypatch, step):
+    """Windows moves no file that a player still has open."""
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "trash"))
+    studio, video = client.app.state.studio, cut(client, tmp_path, "See")
+    where = f"{videos.ENDPOINT}/{video}"
+    if step != "trash":
+        client.delete(where)
+    before, replace = places(studio.videos.root), videos.replace
+
+    def in_use(source, target):
+        if source.suffix == ".mp4" or source.is_dir():
+            raise PermissionError(13, "in use")
+        replace(source, target)
+    with monkeypatch.context() as patch:
+        if step == "system":
+            patch.setattr(platform_support, "rename", in_use)
+        else:
+            patch.setattr(videos, "replace", in_use)
+        answer = client.post(where + "/restore") if step == "restore" else client.delete(where + ("" if step == "trash" else "?forever=1"))
+        assert answer.status_code == 409 and "schließ es" in answer.json()["detail"]
+    assert places(studio.videos.root) == before and not [p for p in studio.videos.root.iterdir() if p.is_dir() and p.name != "trash"]
+    for rows in (studio.videos.rows, videos.Videos(studio).rows):
+        assert rows[video]["state"] == "done" and bool(rows[video].get("deleted_at")) == (step != "trash")
+    assert client.delete(where + "?forever=1").status_code == 200 and not places(studio.videos.root)
+
+
+def test_a_full_disk_does_not_keep_a_video_from_the_trash(client, tmp_path, monkeypatch):
+    studio, video = client.app.state.studio, cut(client, tmp_path, "See")
+
+    def full(*args, **more):
+        raise OSError(errno.ENOSPC, "full")
+    with monkeypatch.context() as patch:
+        patch.setattr(videos, "write_json", full)
+        assert client.delete(f"{videos.ENDPOINT}/{video}").status_code == 200
+    assert videos.Videos(studio).rows[video]["deleted_at"]  # the note does not say it, the folder does
+
+
+def test_a_restored_backup_brings_a_video_back_from_the_trash_and_starts_nothing(client, tmp_path):
+    studio, video = client.app.state.studio, cut(client, tmp_path, "See")
+    root = studio.videos.root
+    base = dict(kind="clip", title="x", prompt="x", size="832x512", parts=5, frames=49, length=10, model="m", created_at=videos.now_iso())
+    for name, state in (("a", "waiting"), ("b", "running")):
+        (root / f"{name * 16}.json").write_text(json.dumps({**base, "state": state}))
+    backup.create(studio.settings, tmp_path / "copy")
+    client.delete(f"{videos.ENDPOINT}/{video}")
+    backup.stage_restore(studio.settings, tmp_path / "copy")
+    backup.apply_pending(studio.settings)
+    rows = videos.Videos(studio).rows
+    assert rows[video]["deleted_at"] is None and studio.videos.film(rows[video]).parent == root
+    assert rows["a" * 16]["state"] == rows["b" * 16]["state"] == "stopped"
+
+
+def test_sent_pictures_go_after_a_day_and_into_no_backup(client):
+    studio = client.app.state.studio
+    old, new = (upload(client, picture()) for _ in range(2))
+    path = studio.videos.root / f"{old}.upload"
+    os.utime(path, (path.stat().st_atime, path.stat().st_mtime - 90000))
+    assert not any(name.endswith(".upload") for name in backup.content(studio.settings))
+    upload(client, picture())
+    assert not path.exists() and (studio.videos.root / f"{new}.upload").is_file()
+
+
+def test_finished_parts_stay_when_the_memory_never_does(area, monkeypatch):
+    studio = area.app.state.studio
+    render, tries = studio.render_media, []
+
+    async def short(body, cancel, report):
+        if area.asked:
+            tries.append(1)
+            raise creative.Later("Zu wenig Speicher", memory=True)
+        return await render(body, cancel, report)
+    monkeypatch.setattr(studio, "render_media", short)
+    done = one(area, order(area, length=4)["id"], "done", "failed")
+    assert done["state"] == "done" and "1 von 2" in done["note"] and "Zu wenig Speicher" in done["note"]
+    assert len(tries) == videos.REFUSALS
 
 
 def test_a_restart_goes_on_but_not_forever(area):

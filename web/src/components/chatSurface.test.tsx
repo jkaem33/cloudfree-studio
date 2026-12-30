@@ -286,6 +286,15 @@ describe('a second chat beside the first', () => {
     await key('Escape', {}, side()!)
     expect(api().besideId).toBeNull()
   })
+  it('takes the place of the open one when that is deleted', async () => {
+    await open()
+    await act(async () => chatAction({ do: 'beside', id: 'c2' }))
+    await settle()
+    await act(async () => api().remove('c1'))
+    await settle()
+    expect([api().activeId, api().besideId]).toEqual(['c2', null])
+    expect($('main')!.dataset.beside).toBeUndefined()
+  })
   it('is not offered on a phone', async () => {
     narrow = true
     await open()

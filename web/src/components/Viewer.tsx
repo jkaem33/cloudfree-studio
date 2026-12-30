@@ -940,7 +940,13 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
                   <DownloadMenu img={img} />
                   {!failed && <LayerEditor key={img.id} draft={img.id} url={imageUrl(img)} icon={<Layers {...ICON} />} />}
-                  {more.length > 0 && (
+                  {more.length === 1 && (
+                    <button type="button" className="btn btn--secondary" disabled={more[0].disabled} onClick={more[0].onSelect}>
+                      {more[0].icon}
+                      <span className="btn__text">{more[0].label}</span>
+                    </button>
+                  )}
+                  {more.length > 1 && (
                     <MenuButton label={t('image.viewer.moreLabel')} className="btn btn--secondary" items={more}>
                       {discussing ? <Spinner size={14} /> : <Ellipsis {...ICON} />}
                       <span className="btn__text">{t('image.viewer.more')}</span>

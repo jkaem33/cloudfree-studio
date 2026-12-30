@@ -154,6 +154,55 @@ def test_a_large_file_has_no_copy(states, folder, trash, monkeypatch):
     assert states.restore(folder, point, seen["mark"])[1]["film.txt"].key == "agent.state.copy_lost"
 
 
+def test_what_has_no_copy_goes_to_the_trash_first(states, folder, trash, monkeypatch):
+    """Going back over a file that is too large for a copy: nothing the person wrote is gone."""
+    (folder.root / "a.csv").write_text("one")
+    point = write(states, folder, "a.csv", "two")
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    (folder.root / "a.csv").write_text("a lot of my own work")
+    go_back(states, folder, point, also=["a.csv"])
+    assert content(folder) == {"a.csv": "one"} and [p.read_text() for p in trash.iterdir()] == ["a lot of my own work"]
+
+
+def test_back_after_the_old_name_was_taken(states, folder, trash):
+    """Renamed, then a new file with the old name: the text is only in the renamed file."""
+    (folder.root / "a.txt").write_text("original")
+    point, _ = states.write_all(folder, [Write("b.txt", None, None, "a.txt", folder.sha("a.txt"))], {})
+    write(states, folder, "a.txt", "new")
+    seen = states.preview(folder, point)["files"]
+    assert {(f["path"], f["kind"], f["after"], f["lost"]) for f in seen} == {("a.txt", "edit", "original", False), ("b.txt", "remove", "", False)}
+    again = go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "original"}
+    go_back(states, folder, again)
+    assert content(folder) == {"a.txt": "new", "b.txt": "original"}
+
+
+def test_checked_again_right_before_each_write(states, folder, monkeypatch):
+    for name in ("a.txt", "b.txt"):
+        (folder.root / name).write_text("old")
+    real = Folder.write
+
+    def slow(self, rel, data):
+        real(self, rel, data)
+        (folder.root / "b.txt").write_text("saved by the person")
+
+    monkeypatch.setattr(Folder, "write", slow)
+    _, problems = states.write_all(folder, [Write(n, b"agent", digest(b"old")) for n in ("a.txt", "b.txt")], {})
+    assert problems["b.txt"].key == "agent.state.changed" and content(folder) == {"a.txt": "agent", "b.txt": "saved by the person"}
+    assert [f["path"] for f in states.listing()[0]["files"]] == ["a.txt"]
+
+
+def test_renamed_and_changed_or_neither(states, folder, monkeypatch):
+    (folder.root / "a.txt").write_text("old")
+
+    def full(*_args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Folder, "write", full)
+    point, problems = states.write_all(folder, [Write("b.txt", b"new", None, "a.txt", digest(b"old"))], {})
+    assert point is None and problems["b.txt"].key == "agent.file.denied" and content(folder) == {"a.txt": "old"} and states.listing() == []
+
+
 def test_a_damaged_note_or_copy_does_no_harm(states, folder):
     (folder.root / "a.txt").write_text("one")
     point = write(states, folder, "a.txt", "two")

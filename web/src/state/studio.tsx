@@ -136,7 +136,8 @@ interface StudioValue {
    * chat card kept aside while the Image composer uses the helper (null = no card).
    */
   chatHelper: HelperState | null
-  runPromptHelper: (idea: string, target?: HelperTarget) => Promise<void>
+  /** False: nothing came of it (failed, cancelled, replaced by another run). */
+  runPromptHelper: (idea: string, target?: HelperTarget) => Promise<boolean>
   cancelPromptHelper: () => void
   /** Chat target: drop the finished prompt card. */
   dismissHelperResult: () => void
@@ -1138,11 +1139,11 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const runPromptHelper = useCallback(
     async (idea: string, target: HelperTarget = 'draft') => {
       const text = idea.trim()
-      if (!text) return
+      if (!text) return false
       const cur = helperRef.current
       if (target === 'draft') {
         // never cut off the chat's run from the Image composer (the UI disables this too)
-        if (cur.target === 'chat' && cur.running) return
+        if (cur.target === 'chat' && cur.running) return false
         if (cur.target === 'chat' && (cur.result || cur.error))
           setParkedCard({ idea: cur.idea ?? null, result: cur.result ?? null, error: cur.error ?? null })
       } else {
@@ -1249,9 +1250,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
             result: (h.result ?? acc).trim() || null,
           }))
         }
+        return finished || !!acc.trim()
       } catch (err) {
         batcher.cancel()
-        if (helperAbort.current !== ctrl) return // replaced by a newer run
+        if (helperAbort.current !== ctrl) return false // replaced by a newer run
         const aborted = ctrl.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')
         // aborted or failed: the original idea comes back, never a half-written prompt
         if (toDraft) writeDraft({ prompt: before })
@@ -1265,6 +1267,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           idea: toDraft || aborted ? null : text,
           result: null,
         })
+        return false
       } finally {
         if (helperAbort.current === ctrl) helperAbort.current = null
       }

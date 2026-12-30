@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ChevronRight } from 'lucide-react'
 import { chatViewApi } from '../api/chatView'
 import { setArchived } from '../state/chatShelf'
@@ -54,7 +54,8 @@ function ArchiveOlder({ onClose, onChanged }: { onClose: () => void; onChanged: 
   const [count, setCount] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
+  // closed before it leaves the page: only then the focus goes back to where it was opened
+  useLayoutEffect(() => {
     const d = ref.current
     if (d && !d.open) d.showModal()
     return () => d?.close()

@@ -26,7 +26,9 @@ const NEW: Aside = { quote: null, turns: [] }
 /** `free`: no answer is being written in this chat, and the server can be reached. */
 export function useAside(chatId: string | null, free: boolean) {
   const [all, setAll] = useState<Record<string, Aside>>({})
-  const ctrl = useRef<AbortController | null>(null)
+  /** One at a time, in whichever chat; the next one starts when it ends. */
+  const ctrl = useRef<{ chat: string; stop: AbortController } | null>(null)
+  const [ended, setEnded] = useState(0)
   const open = chatId ? all[chatId] ?? null : null
   const last = open?.turns.at(-1)
 
@@ -37,8 +39,8 @@ export function useAside(chatId: string | null, free: boolean) {
   const run = useEffectEvent(async () => {
     if (!chatId || !open || !last || last.state !== 'waiting' || !free || ctrl.current) return
     const mine = new AbortController()
-    ctrl.current = mine
     const chat = chatId
+    ctrl.current = { chat, stop: mine }
     const earlier = open.turns.slice(0, -1).filter((a) => a.answer).map(({ question, answer }) => ({ question, answer }))
     patch(chat, () => ({ state: 'running' }))
     const batcher = createTextBatcher((d) => patch(chat, (turn) => ({ answer: turn.answer + d.content })))
@@ -53,6 +55,7 @@ export function useAside(chatId: string | null, free: boolean) {
     } finally {
       batcher.flush()
       ctrl.current = null
+      setEnded((n) => n + 1)
     }
     patch(chat, (turn) => {
       const nothing = !turn.answer.trim()
@@ -60,9 +63,10 @@ export function useAside(chatId: string | null, free: boolean) {
       return why && !mine.signal.aborted ? { state: 'failed', error: why } : { state: 'done' }
     })
   })
-  useEffect(() => void run(), [chatId, free, last?.state])
+  useEffect(() => void run(), [chatId, free, last?.state, ended])
   // leaving the page stops it; another chat does not
-  useEffect(() => () => ctrl.current?.abort(), [])
+  useEffect(() => () => ctrl.current?.stop.abort(), [])
+  const halt = () => { if (ctrl.current?.chat === chatId) ctrl.current.stop.abort() }
 
   return {
     open,
@@ -72,12 +76,12 @@ export function useAside(chatId: string | null, free: boolean) {
     ask: (question: string) => chatId && change(chatId, (a) => ({ quote: null, turns: [...a.turns, { question, quote: a.quote, answer: '', state: 'waiting' }] })),
     dropQuote: () => chatId && change(chatId, (a) => ({ ...a, quote: null })),
     stop: () => {
-      ctrl.current?.abort()
+      halt()
       if (chatId) patch(chatId, (turn) => (turn.state === 'waiting' ? { state: 'done' } : {}))
     },
     close: () => {
       if (!chatId) return
-      if (last?.state === 'running') ctrl.current?.abort()
+      halt()
       setAll(({ [chatId]: _, ...rest }) => rest)
     },
   }

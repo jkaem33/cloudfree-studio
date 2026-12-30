@@ -98,12 +98,12 @@ def fresh(values: dict[str, str | None] | None = None) -> dict[str, Any]:
 
 
 def drafted_ids(settings: Settings, kind: str) -> set[str]:
-    """Files (`documents` or `images`) of messages that are written but not sent yet (attachments.ts)."""
+    """Files (`documents` or `images`) of messages that are not sent yet (attachments.ts) or wait in their chat (queue.ts)."""
     data = read_json(settings.data_path("workspace"))
     values = data.get("values") if isinstance(data, dict) else None
     found: set[str] = set()
     for key, value in (values if isinstance(values, dict) else {}).items():
-        if key.startswith(f"studio.text.files.{kind}.") and isinstance(value, str):
+        if key.startswith((f"studio.text.files.{kind}.", f"studio.text.queue.{kind}.")) and isinstance(value, str):
             try:
                 files = json.loads(value)
             except (ValueError, RecursionError):

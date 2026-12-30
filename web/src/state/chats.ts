@@ -5,9 +5,10 @@ import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, Cha
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
-import { chatDraft, forgetChatDrafts, hasDraft, keepOnPage, setDraft, TEMPORARY_DRAFT } from '../lib/drafts'
+import { forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, TEMPORARY_DRAFT } from '../lib/drafts'
+import { forgetQuestions } from '../lib/inputHistory'
 import { storedProjekt } from '../lib/project'
-import { forgetQueues } from './queue'
+import { forgetQueues, leaveQueue } from './queue'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 import { chatViewApi } from '../api/chatView'
 import { useShelfNews } from './chatShelf'
@@ -299,8 +300,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const stopRetry = useRef<AbortController | null>(null)
   /** Chats whose answer the server is still writing without a live stream here. */
   const remoteChats = useRef(new Set<string>())
-  /** Chats deleted in this window: its own news about them is no news. */
-  const ownDeletes = useRef(new Set<string>())
+  /** Chats deleted in this window: its own news about them is no news. Each puts back what was not sent ("Undo"). */
+  const ownDeletes = useRef(new Map<string, () => void>())
   const pollTimers = useRef<Record<string, number>>({})
   const syncRef = useRef<(id: string, showLoading?: boolean, onlyNews?: boolean) => Promise<void>>(async () => {})
   /** Answers streamed here from start to end: the status stream tells nothing new about them. */
@@ -1137,6 +1138,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (d.deleted === true && !ownDeletes.current.has(d.id)) {
         // the chat stays readable where it is open, and the page says why nothing can be sent
         const id = d.id
+        forgetQuestions(id)
         setChats((list) => list.filter((c) => c.id !== id))
         if (convRef.current[id]) patchConv(id, (c) => ({ ...c, deleted: true }))
         return
@@ -1173,9 +1175,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
 
   /**
    * "Summarize and continue in a new chat": Qwen summarizes the open chat, the server starts a new chat
-   * that carries the summary, and the view switches to it. Resolves with the new chat's id.
+   * that carries the summary, and the view switches to it, unless another chat was opened meanwhile (`shown`).
    */
-  const summarize = useCallback(async (): Promise<string | null> => {
+  const summarize = useCallback(async (): Promise<{ id: string; shown: boolean } | null> => {
     const chatId = activeId
     if (!chatId || streamRef.current || summaryAbort.current) return null
     const ctrl = new AbortController()
@@ -1219,8 +1221,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       patchConv(chatId, (c) => ({ ...c, meta: { ...c.meta, continued_in: { id: created, title: newTitle } } }))
       void syncRef.current(chatId)
       await reloadChats()
-      rememberActive(created)
-      return created
+      const shown = activeRef.current === chatId
+      if (shown) rememberActive(created)
+      return { id: created, shown }
     }
     setSummary((s) => ({ chatId, text: s?.text ?? '', running: false, error: failed ?? t('chat.summary.aborted') }))
     return null
@@ -1290,23 +1293,26 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
 
   const remove = useCallback(
     async (id: string) => {
-      ownDeletes.current.add(id)
+      ownDeletes.current.set(id, () => {})
       try {
         await api.deleteChat(id)
       } catch (err) {
         ownDeletes.current.delete(id)
         throw err
       }
-      setDraft(chatDraft(id), '')
-      forgetQueues((chat) => chat !== id)
+      const back = [leaveDraft(id), leaveQueue(id)]
+      if (!chats.find((c) => c.id === id)?.temporary) ownDeletes.current.set(id, () => back.forEach((put) => put()))
+      forgetQuestions(id)
       remoteChats.current.delete(id)
       attachments.current.get(id)?.abort()
       resumeAt.current.delete(id)
       clearPoll(id)
       const rest = chats.filter((c) => c.id !== id)
       setChats(rest)
-      if (activeId === id) rememberActive(rest.find((c) => !c.archived)?.id ?? null)
-      if (besideRef.current === id) setBesideId(null)
+      const next = activeId === id ? rest.find((c) => !c.archived)?.id ?? null : activeId
+      if (activeId === id) rememberActive(next)
+      // the one beside takes the place of the open one: nothing is left to stand beside it
+      if (besideRef.current === id || besideRef.current === next) setBesideId(null)
       setConversations((all) => {
         const next = { ...all }
         delete next[id]
@@ -1315,6 +1321,14 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     },
     [activeId, chats, rememberActive, clearPoll],
   )
+
+  /** A deleted chat was restored: what was written in it and not sent comes back too. */
+  const restored = useCallback(async (id: string) => {
+    const putBack = ownDeletes.current.get(id)
+    ownDeletes.current.delete(id)
+    await reloadChats()
+    putBack?.()
+  }, [reloadChats])
 
   const active = activeId ? conversations[activeId] ?? null : null
   const activeSummary = activeId ? chats.find((c) => c.id === activeId) ?? null : null
@@ -1358,6 +1372,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     keep,
     editAnswer,
     remove,
+    restored,
     retryConversation: loadConversation,
     /** Manner of answering of the open chat; for a new chat null means: as in the settings. */
     manner: activeId ? (conversations[activeId]?.meta.manner ?? 'standard') : draftManner,

@@ -131,6 +131,7 @@ export const video = {
     sum: { one: '{count} picture, {time}', other: '{count} pictures, {time}' },
     tooLong: 'A film can be at most 10 minutes long.',
     tooMany: 'A film can have up to {max} pictures. The rest was left out.',
+    replaced: 'Pictures and settings replaced',
     clear: 'Remove all',
   },
   pick: {

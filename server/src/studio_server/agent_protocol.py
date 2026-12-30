@@ -28,6 +28,7 @@ _ALIASES = {
     "todo": "tasks", "task_list": "tasks",
 }
 _DECODER = json.JSONDecoder(strict=False)
+_HALF = re.compile(r"\\u[dD][89a-fA-F]")
 _COMMA = re.compile(r",(\s*[}\]])")
 _ITEM = re.compile(r"\s*(?:[-*•]|\d{1,2}[.)])\s+(?:\[[ xX]?\]\s*)?(.*\S)\s*")
 
@@ -91,7 +92,10 @@ def system_prompt(rights: str) -> str:
 
 def _json_at(text: str, start: int) -> tuple[Any, int] | None:
     try:
-        return _DECODER.raw_decode(text, start)
+        data, end = _DECODER.raw_decode(text, start)
+        if _HALF.search(text, start, end):  # half of a character (\ud83d alone) could not be saved
+            data = json.loads(json.dumps(data, ensure_ascii=False).encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
+        return data, end
     except ValueError:
         return None
 

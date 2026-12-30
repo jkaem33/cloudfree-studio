@@ -26,7 +26,7 @@ export interface AgentChange {
   error: string | null
   partial?: boolean
 }
-export interface AgentSkipped { path: string; why: 'hidden' | 'secret' | 'binary' | 'too_big' | 'cloud' | 'link' | 'studio' | 'skipped_dir' | 'denied' }
+export interface AgentSkipped { path: string; why: 'hidden' | 'secret' | 'binary' | 'too_big' | 'cloud' | 'link' | 'studio' | 'skipped_dir' | 'denied' | 'name' }
 
 interface Head {
   id: string; created: string; ended: string | null; goal: string; status: RunStatus; rights: Rights

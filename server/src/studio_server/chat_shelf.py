@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from .chats import ID_RE, ChatStore, display_title, preview
 from .i18n import msg, register as texts
+from .projects import ASSIGN_CHUNK
 from .storage import now_iso, read_json, write_json
 
 if TYPE_CHECKING:
@@ -312,15 +313,17 @@ def register(app: FastAPI, studio: Any) -> Shelf:
         ids = shelf.older_than(body.days)
         if body.dry_run:
             return {"ids": [], "count": len(ids)}
-        return _many(ids, True)
+        return await _many(ids, True)
 
     @app.post("/api/chats/archive/many")
     async def archive_many(body: ArchiveManyIn):
-        return _many(body.ids, body.archived)
+        return await _many(body.ids, body.archived)
 
-    def _many(ids: list[str], on: bool) -> dict[str, Any]:
+    async def _many(ids: list[str], on: bool) -> dict[str, Any]:
         done = []
-        for chat_id in dict.fromkeys(ids):
+        for n, chat_id in enumerate(dict.fromkeys(ids)):
+            if n and n % ASSIGN_CHUNK == 0:
+                await asyncio.sleep(0)  # thousands after an import: answers go on in between
             try:
                 if shelf.archive(chat_id, on) is not None:
                     done.append(chat_id)

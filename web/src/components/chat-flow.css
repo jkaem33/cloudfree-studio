@@ -1,5 +1,29 @@
 /* Working in a chat: messages that wait, side questions, marked text, condensed parts, questions with buttons. */
 
+/* ---------- above the message field ---------- */
+
+/* it scrolls when the window is low (200 % zoom); the field and Stop always stay in view */
+.composer-wrap--chat {
+  display: flex;
+  flex-direction: column;
+}
+.pane:not(.chat--empty) > .composer-wrap--chat {
+  flex-shrink: 1;
+  min-height: 0;
+}
+.composer-wrap--chat > :not(.jump, .composer-above) {
+  flex: none;
+  width: 100%;
+}
+.composer-above {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* the shadows of its cards need room */
+  margin-inline: -10px;
+  padding-inline: 10px;
+}
+
 /* ---------- next messages ---------- */
 
 .flow-queue {
@@ -10,6 +34,7 @@
   border-radius: var(--r-lg);
   background: var(--bg-side);
   font-size: var(--fs-sm);
+  overflow-anchor: none; /* a message that goes out does not move what stands below */
   animation: card-in 280ms var(--ease-out);
 }
 .flow-queue__head {
@@ -29,7 +54,7 @@
   flex: none;
 }
 .flow-queue__list {
-  max-height: 168px;
+  max-height: min(168px, 24vh);
   margin: 2px 0 0;
   padding: 0;
   overflow-y: auto;
@@ -49,7 +74,7 @@
   flex: 1;
   min-width: 0;
   display: -webkit-box;
-  padding: 5px 0;
+  margin: 5px 0; /* as padding it would show a sliver of the third line */
   overflow: hidden;
   overflow-wrap: anywhere;
   color: var(--ink);
@@ -109,6 +134,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   font-size: var(--fs-sm);
+}
+@media (max-height: 480px) {
+  .aside__turns {
+    max-height: 20vh;
+  }
 }
 .aside__turns:focus-visible {
   outline: 2px solid var(--focus);

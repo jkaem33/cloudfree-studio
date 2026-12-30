@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import logging
 import re
 import secrets
@@ -35,7 +36,7 @@ from . import creative, enterprise, film, i18n, image_tools, picture_film, platf
 from .engine import EngineCancelled
 from .i18n import msg
 from .security import PATH_BODY_LIMITS
-from .storage import now_iso, read_json, write_json
+from .storage import now_iso, read_json, replace, write_json
 
 log = logging.getLogger("studio.videos")
 ENDPOINT = "/api/videos"
@@ -54,6 +55,7 @@ LENGTHS = {1: (1, 33), 2: (1, 49), 4: (2, 49), 6: (3, 49), 10: (5, 49)}
 TEXT_LENGTHS = {1: (1, 17), 2: (1, 33), 3: (1, 49)}  # 16 frames a second
 STALE = timedelta(days=2)  # an older order does not start by itself any more
 RETRY = (3, 10, 20, 40, 60)
+REFUSALS = 6  # so often too little memory (about two minutes): the order ends, the next one gets its turn
 
 VIDEO_PROMPT_SYSTEM = (
     "You turn a short idea for a video (often written in German) into one English prompt for the "
@@ -86,6 +88,8 @@ i18n.register({
     "videos.interrupted": {"en": "Studio ended while this video was being made.", "de": "Studio wurde beendet, während dieses Video entstand."},
     "videos.shorter": {"en": "Only {done} of {total} parts are finished: {reason}", "de": "Nur {done} von {total} Teilen sind fertig: {reason}"},
     "videos.disk": {"en": "The video could not be saved. Check the free space.", "de": "Das Video ließ sich nicht speichern. Prüf den freien Speicherplatz."},
+    "videos.in_use": {"en": "The video could not be moved. If it is still open somewhere, close it and try again.",
+                      "de": "Das Video ließ sich nicht verschieben. Falls es noch irgendwo offen ist, schließ es und versuch es noch einmal."},
     "videos.from_pictures": {"en": "Film from pictures", "de": "Film aus Bildern"},
     "videos.cut": {"en": "My film", "de": "Mein Film"},
     "videos.idea_failed": {"en": "The idea could not be worked out. Try again.", "de": "Die Idee ließ sich nicht ausarbeiten. Versuch es noch einmal."},
@@ -171,21 +175,27 @@ class Videos:
     def load(self) -> None:
         if self.root.is_symlink() or not self.root.is_dir():
             return
-        for folder in (self.root, self.trash):
+        # The main folder last: a video that a backup brought back while it was in the trash is there again
+        for folder in (self.trash, self.root):
             for note in folder.glob("*.json") if folder.is_dir() and not folder.is_symlink() else ():
                 row = read_json(note, None)
                 if not _ID.fullmatch(note.stem) or not isinstance(row, dict) or row.get("kind") not in ("clip", "film", "file"):
                     continue
                 row["id"] = note.stem
+                row["deleted_at"] = (row.get("deleted_at") or now_iso()) if folder == self.trash else None  # where it lies counts
                 if row.get("state") == DONE and not self.film(row):
                     row.update(state=FAILED, error=msg("videos.gone"))
                 elif row.get("state") in WORKING:
                     self._after_restart(row)
                 self.rows[note.stem] = row
-        # Uploads nobody used
+        self._tidy()
+
+    def _tidy(self) -> None:
+        """Pictures and songs that were sent more than a day ago: an order has its own copy."""
         for left in self.root.glob("*.upload"):
-            if time.time() - left.stat().st_mtime > 86400:
-                left.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                if time.time() - left.stat().st_mtime > 86400:
+                    left.unlink()
 
     def _after_restart(self, row: dict[str, Any]) -> None:
         """What was waiting goes on. What brought Studio down twice does not, and neither does an old order."""
@@ -213,7 +223,7 @@ class Videos:
 
     def save(self, row: dict[str, Any], tell: bool = True) -> None:
         self.folder(row).mkdir(parents=True, exist_ok=True)
-        stored = {k: v for k, v in row.items() if k not in ("id", "percent", "hold", "part")}
+        stored = {k: v for k, v in row.items() if k not in ("id", "percent", "hold", "part", "refused")}
         write_json(self.path(row, ".json"), stored)
         if tell:
             self.tell(row)
@@ -462,15 +472,28 @@ class Videos:
         self.save(row)
         return self.view(row)
 
+    def _carry(self, row: dict[str, Any], source: Path, target: Path) -> None:
+        """All files of a video into another folder, or none: Windows does not let go of a file that is open."""
+        moved: list[Path] = []
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            # the note last: until then a restart finds the video where it was
+            for path in sorted(source.glob(row["id"] + ".*"), key=lambda p: p.suffix == ".json"):
+                replace(path, target / path.name)
+                moved.append(path)
+        except OSError as exc:
+            for path in moved:
+                with contextlib.suppress(OSError):
+                    replace(target / path.name, path)
+            raise HTTPException(409, msg("videos.in_use")) from exc
+
     def _move(self, row: dict[str, Any], deleted_at: str | None) -> None:
-        files = list(self.folder(row).glob(row["id"] + ".*"))
+        self._carry(row, self.folder(row), self.trash if deleted_at else self.root)
         row["deleted_at"] = deleted_at
-        target = self.folder(row)
-        target.mkdir(parents=True, exist_ok=True)
-        # the note last: until then a restart finds the video where it was
-        for path in sorted(files, key=lambda p: p.suffix == ".json"):
-            path.replace(target / path.name)
-        self.save(row, tell=False)
+        try:
+            self.save(row, tell=False)
+        except OSError:  # a full disk is no reason to keep a video; `load` goes by the folder
+            log.exception("The note of a video could not be written")
 
     def remove(self, video_id: str, forever: bool) -> None:
         row = self.get(video_id)
@@ -484,17 +507,18 @@ class Videos:
             return
         # Out of Studio, into the Trash of the computer: all files of the video in one folder with its name
         name = re.sub(r"[^\w -]+", "", row.get("title") or "").strip()[:60] or "Video"
-        with tempfile.TemporaryDirectory(dir=self.root, prefix=".gone-") as work:
-            bundle = Path(work) / f"{name} {video_id[:4]}"
-            bundle.mkdir()
-            for path in self.folder(row).glob(video_id + ".*"):
-                path.replace(bundle / path.name)
+        # Beside the videos and not in a temporary folder: without a Trash on this drive it stays here, in `.trash`
+        bundle, home = self.root / f"{name} {video_id[:4]}", self.folder(row)
+        try:
+            self._carry(row, home, bundle)
             try:
                 platform_support.move_to_trash(bundle)
             except OSError as exc:
-                for path in bundle.iterdir():
-                    path.replace(self.folder(row) / path.name)
-                raise HTTPException(409, msg("videos.disk")) from exc
+                self._carry(row, bundle, home)
+                raise HTTPException(409, msg("videos.in_use")) from exc
+        finally:
+            with contextlib.suppress(OSError):  # it is gone, or empty again
+                bundle.rmdir()
         self._forget(row)
 
     def restore(self, video_id: str) -> dict[str, Any]:
@@ -505,6 +529,7 @@ class Videos:
         return self.view(row)
 
     async def receive(self, request: Request, target: Path) -> None:
+        self._tidy()
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as file:
@@ -698,8 +723,14 @@ class Videos:
             if row.pop("hold", None):
                 self.tell(row)
             try:
-                return await self.studio.render_media(body, cancel, report)
+                answer = await self.studio.render_media(body, cancel, report)
+                row.pop("refused", None)
+                return answer
             except creative.Later as exc:
+                if exc.memory:
+                    row["refused"] = row.get("refused", 0) + 1
+                    if row["refused"] >= REFUSALS:
+                        raise HTTPException(409, exc.detail) from exc
                 if part == 0 or cancel.is_set():
                     raise
                 pause = RETRY[0] if exc.soon else RETRY[2]

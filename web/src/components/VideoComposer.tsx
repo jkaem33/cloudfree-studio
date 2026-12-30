@@ -8,6 +8,7 @@ import { approx, integer, randomSeed, strengthText } from '../lib/format'
 import { useFoldingBar } from '../lib/foldingBar'
 import { englishFieldProps, promptLang } from '../lib/promptTools'
 import { useDock } from '../lib/underlap'
+import { useUnsaved } from '../lib/unsaved'
 import { CLIP_SIZES, EACH, FILM_PICTURES, FILM_SECONDS, FILM_SIZES, filmSeconds, guessClip, loadVideoDraft, saveVideoDraft, sizeFor, type VideoDraft } from '../lib/videoDraft'
 import { errorText } from '../state/studio'
 import { putVideo, useVideos, type VideoStart } from '../state/videos'
@@ -64,6 +65,9 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
   useDock(wrap)
   useToastClearance(wrap, active, firstRun)
   const patch = useCallback((change: Partial<VideoDraft>) => setDraft((d) => ({ ...d, ...change })), [])
+  const toast = useToast()
+  // only the words are kept (videoDraft.ts)
+  useUnsaved(pictures.length > 0 || !!song)
 
   useEffect(() => {
     const later = window.setTimeout(() => saveVideoDraft(draft), 300)
@@ -74,6 +78,15 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
   // "Video from this picture" in the gallery, "Continue" and "Change" at a video
   const take = useEffectEvent((s: VideoStart) => {
     setError(null)
+    // what stood there and was not sent can come back, as in the image area
+    const film = s.like?.kind === 'film'
+    const words = s.prompt ?? s.like?.prompt
+    if (film ? pictures.length > 0 || !!song || !!draft.title.trim() : words !== undefined && (!!draft.prompt.trim() && draft.prompt !== words || !!s.like && !!first)) {
+      toast(tr(film ? 'video.film.replaced' : 'shell.app.promptReplaced'), 'neutral', {
+        label: tr('common.action.undo'),
+        onClick: () => { setDraft(draft); setFirst(first); setPictures(pictures.filter((p) => p.id)); setSong(song) },
+      })
+    }
     if (s.way) patch({ way: s.way })
     if (s.prompt) patch({ way: 'clip', prompt: s.prompt })
     if (s.film?.length) {
@@ -173,6 +186,9 @@ function useDrop(onFiles: (files: File[]) => void) {
   }
 }
 
+/** For pictures that are gone: the browser holds what `createObjectURL` named until then. */
+const free = (...urls: (string | null | undefined)[]) => urls.forEach((url) => { if (url?.startsWith('blob:')) URL.revokeObjectURL(url) })
+
 const withKeys = (go: () => void) => (e: React.KeyboardEvent) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
     e.preventDefault()
@@ -259,6 +275,10 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
 
   useEffect(() => () => writing?.abort(), [writing])
 
+  const begin = (next: First | null) => {
+    free(first?.url)
+    setFirst(next)
+  }
   const readFile = async (file: File | undefined) => {
     if (!file) return
     setError(null)
@@ -266,7 +286,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
     try {
       const { picture, width, height } = await videosApi.picture(file)
       patch({ size: sizeFor(width, height) })
-      setFirst({ send: { picture }, url: URL.createObjectURL(file), text: tr('video.start.fromPicture') })
+      begin({ send: { picture }, url: URL.createObjectURL(file), text: tr('video.start.fromPicture') })
       field.current?.focus({ preventScroll: true })
     } catch (err) {
       setError(errorText(err))
@@ -277,7 +297,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
   const choose = ([img]: StudioImage[]) => {
     setPicking(false)
     patch({ size: sizeFor(img.width, img.height) })
-    setFirst({ send: { image_id: img.id }, url: imageThumbUrl(img), text: tr('video.start.fromPicture') })
+    begin({ send: { image_id: img.id }, url: imageThumbUrl(img), text: tr('video.start.fromPicture') })
     requestAnimationFrame(() => field.current?.focus({ preventScroll: true }))
   }
   const go = async () => {
@@ -318,7 +338,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
   const startItems: MenuEntry[] = [
     { key: 'gallery', label: tr('video.start.gallery'), icon: <Images {...CHIP} />, onSelect: () => setPicking(true) },
     { key: 'file', label: tr('video.start.file'), icon: <Upload {...CHIP} />, onSelect: () => files.current?.click() },
-    ...(first ? [{ key: 'none', label: tr('video.start.remove'), icon: <X {...CHIP} />, separated: true, onSelect: () => setFirst(null) }] : []),
+    ...(first ? [{ key: 'none', label: tr('video.start.remove'), icon: <X {...CHIP} />, separated: true, onSelect: () => begin(null) }] : []),
   ]
   const parts = (seconds: number) => (model?.text_only ? 1 : Math.ceil(seconds / 2))
   const lengthItems: MenuEntry[] = lengths.map((n) => ({
@@ -352,7 +372,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
               {reading ? tr('video.start.reading') : model?.text_only ? tr('video.start.textOnly', { name: model.name }) : first?.text}
             </span>
             {!reading && (
-              <IconButton label={tr('video.start.remove')} size="sm" onClick={() => setFirst(null)}>
+              <IconButton label={tr('video.start.remove')} size="sm" onClick={() => begin(null)}>
                 <X width={15} height={15} strokeWidth={1.75} aria-hidden />
               </IconButton>
             )}
@@ -485,6 +505,10 @@ function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures,
     if (wanted.length > room) toast(tr('video.film.tooMany', { max: FILM_PICTURES }))
     return wanted.slice(0, room)
   }
+  const keep = (next: FilmPicture[]) => {
+    free(...pictures.filter((p) => !next.includes(p)).map((p) => p.url))
+    setPictures(next)
+  }
   const addFiles = async (all: File[]) => {
     setError(null)
     const chosen = fitting(all.filter(isPicture)).map((file) => ({ key: crypto.randomUUID(), file, url: URL.createObjectURL(file) }))
@@ -522,7 +546,8 @@ function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures,
         images: pictures.map((p) => p.id!), size: draft.filmSize, seconds: draft.each, motion: draft.motion, fade: draft.fade, title: draft.title.trim(), ...song?.send,
       }))
       announce(tr('video.act.orderedFilm'))
-      setPictures([])
+      free(...pictures.map((p) => p.url))
+      setPictures((now) => now.filter((p) => !pictures.includes(p)))
       setSong(null)
       patch({ title: '' })
       onOrdered()
@@ -548,7 +573,7 @@ function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures,
         onKeyDown={withKeys(() => void go())}
         {...drop}
       >
-        <FilmStrip pictures={pictures} onChange={setPictures} onGallery={() => setPicking(true)} onFiles={() => files.current?.click()} />
+        <FilmStrip pictures={pictures} onChange={keep} onGallery={() => setPicking(true)} onFiles={() => files.current?.click()} />
         <FilePicker picker={files} accept={PHOTO_ACCEPT} multiple onFiles={(all) => void addFiles(all)} />
         <FilePicker picker={songs} accept={SONGS} onFiles={([file]) => void addSong(file)} />
         <label htmlFor="video-title" className="sr-only">{tr('video.field.name')}</label>
@@ -586,7 +611,12 @@ function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures,
       {picking && (
         <PicturePick
           many
-          onTake={(images) => { setPicking(false); const taken = fitting(images); setPictures((now) => [...now, ...taken.map((img) => ({ key: crypto.randomUUID(), id: img.id, url: imageThumbUrl(img) }))]) }}
+          onTake={(images) => {
+            setPicking(false)
+            const taken = fitting(images)
+            setPictures((now) => [...now, ...taken.map((img) => ({ key: crypto.randomUUID(), id: img.id, url: imageThumbUrl(img) }))])
+            requestAnimationFrame(() => document.getElementById('film-add')?.focus())
+          }}
           onFiles={(all) => { setPicking(false); void addFiles(all) }}
           onClose={() => setPicking(false)}
         />

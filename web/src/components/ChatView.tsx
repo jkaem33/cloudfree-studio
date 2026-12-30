@@ -836,12 +836,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const next = await chats.summarize()
     // a full chat takes no message any more: what was typed goes on in the new one
     if (!next) return
-    carryOver(here, chatDraft(next))
-    late.follow(chatDraft(next))
+    carryOver(here, chatDraft(next.id))
+    late.follow(chatDraft(next.id))
     moved((n) => n + 1)
+    if (!next.shown) toast(t('chat.summary.ready'), 'neutral', { label: t('common.action.open'), onClick: () => chats.selectChat(next.id) })
   }
 
-  const helperFromComposer = () => {
+  const helperFromComposer = async () => {
     const idea = text.trim()
     if (!idea) {
       inputRef.current?.focus()
@@ -849,7 +850,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
     setText('')
     setHelperFor(here)
-    runPromptHelper(idea, 'chat')
+    // nothing came of it (failed, cancelled): the words come back
+    if (!(await runPromptHelper(idea, 'chat'))) late.write((now) => (now.trim() ? `${idea}\n${now}` : idea))
   }
   const helperHere = !!chatHelper && helperFor === here && (chatHelper.running || !!chatHelper.result || !!chatHelper.error)
 
@@ -1367,7 +1369,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         </div>
       </div>
 
-      <div className="composer-wrap" ref={wrapRef}>
+      <div className="composer-wrap composer-wrap--chat" ref={wrapRef}>
         {!empty && (
           <button
             type="button"
@@ -1384,52 +1386,54 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <ArrowDown width={16} height={16} strokeWidth={1.75} aria-hidden />
           </button>
         )}
-        {helperHere && <HelperCard onUse={onUsePrompt} />}
-        {summaryHere && (
-          <SummaryProgress
-            text={summaryHere.text}
-            running={summaryHere.running}
-            error={summaryHere.error}
-            onCancel={chats.cancelSummary}
-            onRetry={() => void summarize()}
-          />
-        )}
-        {!summaryHere && !flow.condensing && meta?.context && !meta.continued_in && (
-          <LongChatNote ctx={meta.context} onSummarize={() => void summarize()} onCondense={flow.condense} disabled={!canResend}
-            memoryShort={status?.betrieb?.memory.pressure === 'kritisch'} />
-        )}
-        {surface.above}
-        {flow.above}
-        {active?.deleted && (
-          <div className="composer-error">
-            <ErrorNote>{temporaryHere ? t('chatTools.temporary.gone') : t('chatMore.deletedElsewhere')}</ErrorNote>
-          </div>
-        )}
-        {temporaryHere && !active?.deleted && (
-          <p className="composer-info temporary-note">
-            <MessageCircleDashed width={14} height={14} strokeWidth={1.75} aria-hidden />
-            <span>{t('chatTools.temporary.note')} </span>
-            <button type="button" className="link-btn" onClick={() => void keepChat()}>{t('chatTools.temporary.keep')}</button>
-          </p>
-        )}
-        {sendError && (
-          <div className="composer-error">
-            <ErrorNote>{sendError}</ErrorNote>
-          </div>
-        )}
-        {sendNote ? (
-          <p className="composer-info" role="status">
-            <Hourglass width={14} height={14} aria-hidden />
-            {sendNote}
-          </p>
-        ) : (
-          (streamingElsewhere || remoteHere) && (
+        <div className="composer-above">
+          {helperHere && <HelperCard onUse={onUsePrompt} />}
+          {summaryHere && (
+            <SummaryProgress
+              text={summaryHere.text}
+              running={summaryHere.running}
+              error={summaryHere.error}
+              onCancel={chats.cancelSummary}
+              onRetry={() => void summarize()}
+            />
+          )}
+          {!summaryHere && !flow.condensing && meta?.context && !meta.continued_in && (
+            <LongChatNote ctx={meta.context} onSummarize={() => void summarize()} onCondense={flow.condense} disabled={!canResend}
+              memoryShort={status?.betrieb?.memory.pressure === 'kritisch'} />
+          )}
+          {surface.above}
+          {flow.above}
+          {active?.deleted && (
+            <div className="composer-error">
+              <ErrorNote>{temporaryHere ? t('chatTools.temporary.gone') : t('chatMore.deletedElsewhere')}</ErrorNote>
+            </div>
+          )}
+          {temporaryHere && !active?.deleted && (
+            <p className="composer-info temporary-note">
+              <MessageCircleDashed width={14} height={14} strokeWidth={1.75} aria-hidden />
+              <span>{t('chatTools.temporary.note')} </span>
+              <button type="button" className="link-btn" onClick={() => void keepChat()}>{t('chatTools.temporary.keep')}</button>
+            </p>
+          )}
+          {sendError && (
+            <div className="composer-error">
+              <ErrorNote>{sendError}</ErrorNote>
+            </div>
+          )}
+          {sendNote ? (
             <p className="composer-info" role="status">
               <Hourglass width={14} height={14} aria-hidden />
-              {streamingElsewhere ? t('chat.view.busyElsewhere') : t('chat.view.stillAnswering')}
+              {sendNote}
             </p>
-          )
-        )}
+          ) : (
+            (streamingElsewhere || remoteHere) && (
+              <p className="composer-info" role="status">
+                <Hourglass width={14} height={14} aria-hidden />
+                {streamingElsewhere ? t('chat.view.busyElsewhere') : t('chat.view.stillAnswering')}
+              </p>
+            )
+          )}
+        </div>
         {talking && <TalkPanel message={messages.at(-1)} busy={!!stream || remoteHere} onSend={async (said) => (await submit(said)) === true}
           onStopAnswer={stop} onClose={endTalk} />}
         <form

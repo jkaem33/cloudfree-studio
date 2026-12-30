@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from conftest import read_sse, wait_for
 from fastapi.testclient import TestClient
 
-from studio_server import answer_manners, i18n
+from studio_server import answer_manners, chat_shelf, i18n
 from studio_server.chat_context import ChatContext
 
 
@@ -145,6 +147,33 @@ def test_archive_older_counts_first_and_can_be_undone(client, settings):
     assert client.post("/api/chats/archive/many", json={"ids": [old, "gibtsnicht"], "archived": False}).json()["count"] == 1
     assert row(client, old)["archived"] is False
     assert client.post("/api/chats/archive/older", json={"days": 0}).status_code == 422
+
+
+def test_archiving_many_chats_lets_answers_go_on(client, monkeypatch):
+    monkeypatch.setattr(chat_shelf, "ASSIGN_CHUNK", 2)
+    chats = client.app.state.studio.chats
+    ids = [new_chat(client) for _ in range(6)]
+    patch, turns, seen = chats.patch, [0], []
+
+    def spy(chat_id, data):
+        seen.append(turns[0])
+        return patch(chat_id, data)
+    monkeypatch.setattr(chats, "patch", spy)
+
+    async def other_work():
+        while True:
+            turns[0] += 1
+            await asyncio.sleep(0)
+
+    async def both():
+        task = asyncio.create_task(other_work())
+        transport = httpx.ASGITransport(app=client.app, client=("127.0.0.1", 50000))
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8790") as page:
+            answer = await page.post("/api/chats/archive/many", json={"ids": ids, "archived": True})
+        task.cancel()
+        return answer.json()["count"]
+    assert client.portal.call(both) == 6
+    assert len(set(seen)) == 3  # after every second chat something else had its turn
 
 
 # ---- Unseen --------------------------------------------------------------------

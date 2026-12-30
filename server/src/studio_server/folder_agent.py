@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
 from . import i18n, local_api
-from .agent_files import NEW_FILE, READ_LINE_MAX, Folder, Refused, secret_name
+from .agent_files import NEW_FILE, READ_LINE_MAX, Folder, Refused, digest, secret_name
 from .agent_protocol import (
     CHANGE,
     CHECK_PROMPT,
@@ -355,8 +355,8 @@ class FolderAgent:
             "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "report": None,
             "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [],
         })
-        self.jobs[run_id] = job
         self._prune()
+        self.jobs[run_id] = job
         job.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._go(job, self._begin(job))
         return job
@@ -372,10 +372,10 @@ class FolderAgent:
             raise HTTPException(exc.status, exc.message) from None
 
     def _prune(self) -> None:
-        """Only the last runs stay; one with open proposals goes later than one without."""
+        """Room for one more run: only the last ones stay; one with open proposals goes later than one without."""
         rows = sorted((j for j in self.jobs.values() if j.task is None or j.task.done()),
                       key=lambda j: (bool(j.open) or j.data["status"] == "plan", j.data["created"]))
-        for job in rows[:max(0, len(self.jobs) - RUNS_KEPT)]:
+        for job in rows[:max(0, len(self.jobs) + 1 - RUNS_KEPT)]:
             self.remove(job)
 
     def remove(self, job: Job) -> None:
@@ -718,7 +718,10 @@ class FolderAgent:
             if change is None:
                 return True, ["agent.step.same", {}], "The file is already like this. Nothing changed."
             if data["rights"] == "allow":
-                problem = (await self._write(job, [(change, None)], "allow")).get(change["id"])
+                try:
+                    problem = (await self._write(job, [(change, None)], "allow")).get(change["id"])
+                except Refused as exc:
+                    problem = exc
                 if problem is not None:
                     data["changes"].remove(change)
                     raise problem
@@ -792,12 +795,11 @@ class FolderAgent:
 
     def _read(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
         path, text, _ = self._current(job, folder, action.path)
-        if path not in job.data["seen"]:
-            job.data["seen"].append(path)
         lines = lines_of(text)
         if lines and not lines[-1]:
             lines.pop()  # the line end of the last line
         if not lines:
+            self._saw(job, path, text)
             return True, ["agent.step.empty", {}], f"{path} is empty."
 
         def number(*names: str) -> int | None:
@@ -818,9 +820,23 @@ class FolderAgent:
             shown.append(line)
             size += len(line) + 1
         last = first + len(shown) - 1
+        self._saw(job, path, text, first, next((n for n in range(first, last + 1) if len(lines[n - 1]) > READ_LINE_MAX), last + 1) - 1)
         more = f"\n\n({len(lines) - last} more lines: read on from {last + 1})" if last < len(lines) else ""
         return True, ["agent.step.read", {"a": first, "b": last, "n": len(lines)}], (
             f"{path}, lines {first} to {last} of {len(lines)}:\n" + "\n".join(shown) + more)
+
+    @staticmethod
+    def _saw(job: Job, path: str, text: str, first: int = 1, last: int | None = None) -> None:
+        """What the model knows of a file: [path, digest of the text, lines from the top]. Without `last` all of it."""
+        rows, sha = job.data["seen"], digest(text.encode())
+        until = next((row[2] for row in rows if row[:2] == [path, sha]), 0)
+        last = text.count("\n") + 1 if last is None else last
+        rows[:] = [*(row for row in rows if row[0] != path), [path, sha, max(until, last) if first <= until + 1 else until]]
+
+    @staticmethod
+    def _knows(job: Job, path: str, text: str) -> bool:
+        sha = digest(text.encode())
+        return any(row[:2] == [path, sha] and row[2] >= len(text.removesuffix("\n").split("\n")) for row in job.data["seen"])
 
     @staticmethod
     def _current(job: Job, folder: Folder, raw: str) -> tuple[str, str, Any]:
@@ -852,7 +868,7 @@ class FolderAgent:
             if change is None and path.exists() and not job.leaves(rel):
                 # a model that writes the whole file again; only if it knows what it replaces
                 text, file = self._current(job, folder, rel)[1:]
-                if rel not in job.data["seen"] or len(text) > WHOLE_CHARS:
+                if not self._knows(job, rel, text) or len(text) > WHOLE_CHARS:
                     raise Refused("agent.file.exists_now", path=rel)
                 return self._edited(job, folder, rel, file, action.content or "")
             if change is not None:
@@ -929,10 +945,13 @@ class FolderAgent:
         folder = self._folder(job)
         reason = {"kind": kind, "run": job.data["id"], "goal": _cut(job.data["goal"], 200)}
         point, problems, texts = await asyncio.to_thread(self._write_now, job, folder, picks, reason)
-        for change, _ in picks:
+        for change, chosen in picks:
             problem = problems.get(change["id"])
             if problem is None:
                 before, after = texts[change["id"]]
+                source, target = change["source"], change["target"]
+                if target and after is not None and chosen is None and (source is None or self._knows(job, source, before or "")):
+                    self._saw(job, target, after)
                 change |= {"state": "written" if kind == "allow" else "accepted", "point": point, "error": None}
                 if before is not None and after is not None:
                     change["added"], change["removed"] = counts(before, after)
@@ -995,7 +1014,10 @@ class FolderAgent:
                     change["state"] = "rejected"
                 job.heard([f"The person rejected your proposal for {c['source'] or c['target']}. The file is unchanged." for c, _ in picks])
             else:
-                problems = await self._write(job, picks, "accept")
+                try:
+                    problems = await self._write(job, picks, "accept")
+                except Refused as exc:  # the folder is not there right now: the proposals stay
+                    raise HTTPException(409, exc.text()) from None
                 for change, chosen in picks:
                     name = change["target"] or change["source"]
                     if change["id"] in problems:

@@ -46,6 +46,8 @@ ENV_KEPT = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CT
             "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA",
             "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "PROGRAMFILES", "PROGRAMDATA", "PROCESSOR_ARCHITECTURE")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_HALF = re.compile(r"\\u[dD][89a-fA-F]")
+_LINE_END = re.compile(rb"\r\n|\n|\r(?!\Z)")
 
 i18n.register({
     "mcp.not_found": {
@@ -95,6 +97,16 @@ def loopback(url: str) -> bool:
         return False
 
 
+def _messages(raw: bytes) -> list[dict[str, Any]]:
+    """The messages in what was received; ValueError or RecursionError if it is no JSON. Half of a character, which JSON
+    can hold (\\ud83d alone), is replaced here once: nothing later could save it, send it or count it."""
+    text = raw.decode("utf-8-sig", "replace")
+    found = json.loads(text)
+    if _HALF.search(text):
+        found = json.loads(json.dumps(found, ensure_ascii=False).encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
+    return [one for one in (found if isinstance(found, list) else [found]) if isinstance(one, dict)]
+
+
 def search_path() -> str:
     """PATH, and where programs usually are: an app started from the Dock knows only the system's folders."""
     home = Path.home()
@@ -142,12 +154,11 @@ class Stdio:
         try:
             while line := await self.proc.stdout.readline():
                 try:
-                    message = json.loads(line)
+                    messages = _messages(line)
                 except (ValueError, RecursionError):
                     continue  # a greeting or a warning on the wrong output: other clients skip it as well
-                for one in message if isinstance(message, list) else [message]:
-                    if isinstance(one, dict):
-                        await session.received(one)
+                for one in messages:
+                    await session.received(one)
         except ValueError:  # longer than `limit`
             problem = msg("mcp.too_large", n=MESSAGE_MAX // 1024 // 1024)
         except OSError:
@@ -241,39 +252,47 @@ class Http:
             raise McpError(msg("mcp.unreachable", url=self.url[:200])) from exc
 
     @staticmethod
-    async def _body(res: httpx.Response) -> str:
-        body = b""
+    async def _body(res: httpx.Response) -> bytes:
+        body = bytearray()
         async for chunk in res.aiter_bytes():
             body += chunk
             if len(body) > MESSAGE_MAX:
                 raise McpError(msg("mcp.too_large", n=MESSAGE_MAX // 1024 // 1024))
-        return body.decode("utf-8", "replace")
+        return bytes(body)
 
     @classmethod
     async def _events(cls, res: httpx.Response, session: "Session") -> None:
-        data: list[str] = []
-        size = 0
-        async for line in res.aiter_lines():
-            size += len(line)
+        data: list[bytes] = []
+        size, rest = 0, bytearray()  # not `aiter_lines`: that keeps a line without an end, however long it gets
+        async for chunk in res.aiter_bytes():
+            size += len(chunk)
             if size > MESSAGE_MAX:
                 raise McpError(msg("mcp.too_large", n=MESSAGE_MAX // 1024 // 1024))
-            if line.startswith("data:"):
-                data.append(line[5:].removeprefix(" "))
-            elif not line and data:
-                await cls._take("\n".join(data), session)
-                data = []
+            known = max(0, len(rest) - 1)
+            rest += chunk
+            if _LINE_END.search(rest, known) is None:
+                continue
+            *lines, last = _LINE_END.split(bytes(rest))
+            rest = bytearray(last)
+            for line in lines:
+                if line.startswith(b"data:"):
+                    data.append(line[5:].removeprefix(b" "))
+                elif not line and data:
+                    await cls._take(b"\n".join(data), session)
+                    data = []
+        if rest.startswith(b"data:"):
+            data.append(bytes(rest[5:]))
         if data:
-            await cls._take("\n".join(data), session)
+            await cls._take(b"\n".join(data), session)
 
     @staticmethod
-    async def _take(text: str, session: "Session") -> None:
+    async def _take(raw: bytes, session: "Session") -> None:
         try:
-            message = json.loads(text)
+            messages = _messages(raw)
         except (ValueError, RecursionError) as exc:
             raise McpError(msg("mcp.no_mcp")) from exc
-        for one in message if isinstance(message, list) else [message]:
-            if isinstance(one, dict):
-                await session.received(one)
+        for one in messages:
+            await session.received(one)
 
     async def close(self) -> None:
         client, self.client = self.client, None

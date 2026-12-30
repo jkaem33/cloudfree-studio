@@ -271,7 +271,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       const gone = (await api.deletedChats()).find((c) => c.id === id)
       if (!gone) return setTrashOpen(true)
       const chat = await api.restoreChat(gone.key)
-      await chats.reloadChats()
+      await chats.restored(chat.id)
       onSelectChat(chat.id)
     } catch {
       setTrashOpen(true)
@@ -493,7 +493,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
         onClose={() => setTrashOpen(false)}
         onRestored={(id) => {
           setTrashOpen(false)
-          void chats.reloadChats().then(() => onSelectChat(id))
+          void chats.restored(id).then(() => onSelectChat(id))
         }}
       />
       <ConfirmDialog

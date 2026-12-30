@@ -33,7 +33,7 @@ from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chat_context import ChatContext, history_key
 from .chat_sources import render_chats
-from .chats import ChatStore, has_foreign_text, last_message_id
+from .chats import ChatStore, has_foreign_text, has_skill_text, last_message_id
 from .documents import estimate_tokens, message_text, prompt_tokens, text_tokens
 from .config import MODEL_NAME
 from .events import sse
@@ -266,6 +266,8 @@ class Run:
     noted_first: bool = False
     # calls of connected programs with their results (connections.py)
     calls: list[dict[str, Any]] = field(default_factory=list)
+    # was it asked for from the own account? (connections.py; None: not known)
+    own: asyncio.Future[bool] | None = field(default=None, repr=False)
     # "Regenerate" and "Edit": token of the messages this answer replaces (ChatStore.put_back)
     replaced: str | None = None
 
@@ -1008,6 +1010,8 @@ class Assistant:
                 temporary=bool(chat.get("temporary")),
                 manner=chat.get("manner"),
             )
+            if has_skill_text(chat):
+                self.chats.patch(new["id"], {"skilled": True})
             self.chats.patch(chat_id, {"continued_in": {"id": new["id"], "title": new["title"]}})
             return {"chat": {"id": new["id"], "title": new["title"], "updated_at": new["updated_at"]}}
 
@@ -1096,6 +1100,7 @@ class Assistant:
         offers_images = any(t["function"]["name"] == chat_tool.TOOL_NAME for t in tools)
         images = flat_images(messages) if vision else []
         run = run or Run(kind="chat", chat_id=chat_id)
+        run.own = self.connections.whose(chat) if self.connections is not None else None
         self.chat_runs[chat_id] = run
         partial_id: str | None = cont.get("id") if cont else None
         old_answer = (cont.get("content") or "") if cont else ""
@@ -1114,18 +1119,20 @@ class Assistant:
         def save_partial(answer: str, thought: str) -> None:
             """Save the partial answer; after a crash it shows as "interrupted"."""
             nonlocal partial_id
-            if not answer.strip() and not thought.strip():
+            # what programs answered and skills said is in this text: without them the chat would count as only the person's
+            heard = {"calls": run.calls} if any(c["state"] in ("done", "failed") for c in run.calls) else {}
+            if used := [s for s in run.skills if s["id"]]:
+                heard["skills"] = used
+            if not answer.strip() and not thought.strip() and "calls" not in heard:
                 return
             answer, thought = joined(answer, thought)
+            fields = {"content": answer, "thinking": thought or None, **heard}
             try:
                 if partial_id is None:
-                    saved = self.chats.append(
-                        chat_id,
-                        {"role": "assistant", "content": answer, "thinking": thought or None, "partial": True},
-                    )
+                    saved = self.chats.append(chat_id, {"role": "assistant", **fields, "partial": True})
                     partial_id = saved["id"] if saved else None
                 else:
-                    self.chats.update_message(chat_id, partial_id, {"content": answer, "thinking": thought or None})
+                    self.chats.update_message(chat_id, partial_id, fields)
             except OSError:
                 log.exception("Could not save the partial answer")
 
@@ -2015,7 +2022,8 @@ class Assistant:
         if self.connections is None or chat is None:
             return []
         free = min(CONTEXT_LIMIT, self.llm.context_limit) - (stats.get("context_tokens") or 0) - connections.ROOM_TOKENS
-        messages = await self.connections.calls(run, chat, tools, free, has_foreign_text(chat))
+        others = has_foreign_text(chat) or has_skill_text(chat) or any(s["id"] for s in run.skills)
+        messages = await self.connections.calls(run, chat, tools, free, others)
         if run.stop_async.is_set():
             stats["finish_reason"] = "stopped"
         return messages

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
-from studio_server import chat_import, enterprise
+from studio_server import chat_import, condense, enterprise
 from studio_server.chat_import import Skip, chatgpt, claude, convert, markdown, simple
 from studio_server.chats import has_foreign_text
 from studio_server.export import chat_markdown
@@ -239,6 +241,38 @@ def test_import_choose_and_import_again(client, settings):
     client.delete(f"/api/chats/{rome}")
     assert upload(client, [PLAIN])["chats"][0]["status"] == "deleted"
     assert not list(settings.chats_dir.glob("*.tmp"))
+
+
+def test_a_newer_export_keeps_bookmarks_and_summaries(client):
+    view = upload(client, [PLAIN])
+    take(client, view)
+    key, chats = view["chats"][0]["key"], client.app.state.studio.chats
+    question, answer = (m["id"] for m in chats.get(key)["messages"])
+    assert client.put(f"/api/chats/{key}/messages/{answer}/bookmark", json={"on": True}).status_code == 200
+    chats.patch(key, {"condensed": [{"id": "x", "first": question, "last": answer, "text": "Rom kostet 900 €", "saved": 9, "auto": False}]})
+    longer = gpt(*[node(n["id"], n["parent"], n["message"]["author"]["role"], n["message"]["content"]["parts"][0])
+                   for n in list(PLAIN["mapping"].values())[1:]], node("q2", "a", "user", "Und Paris?"), update_time=T + 100)
+    assert take(client, upload(client, [longer]))["updated"] == 1
+    chat = chats.get(key)
+    assert [m["id"] for m in chat["messages"]][:2] == [question, answer] and chat["messages"][2]["content"] == "Und Paris?"
+    assert [b["message_id"] for b in client.get("/api/bookmarks").json()["bookmarks"]] == [answer]
+    assert len(condense.active(chat)) == 1
+
+
+def test_a_small_archive_cannot_fill_the_drive(client, tmp_path, monkeypatch):
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps([gpt(node("q", "root", "user", "a" * 2000), cid=f"c-{n}") for n in range(3)]))
+    with monkeypatch.context() as patch, pytest.raises(OSError) as full:
+        patch.setattr(chat_import, "LOOK_BYTES", 1000)
+        patch.setattr(chat_import.shutil, "disk_usage", lambda path: SimpleNamespace(free=chat_import.FREE_BYTES + 500))
+        chat_import.scan(path, "export.json", tmp_path, lambda row: None)
+    assert full.value.errno == errno.ENOSPC and not (tmp_path / "chats.jsonl").stat().st_size
+    # and there has to be room for the chosen chats as well
+    view = upload(client, [PLAIN])
+    with monkeypatch.context() as patch:
+        patch.setattr(chat_import.shutil, "disk_usage", lambda path: SimpleNamespace(free=chat_import.FREE_BYTES))
+        assert client.post(f"/api/chat-import/{view['id']}", json={"keys": [view["chats"][0]["key"]]}).status_code == 507
+    assert take(client, view)["imported"] == 1
 
 
 def test_what_is_refused(client, settings):

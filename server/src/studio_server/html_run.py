@@ -2,7 +2,7 @@
 
 A document in `srcdoc` or from a blob takes over the content security policy of Studio, and that rightly allows no
 script inside a page. So the frame loads this address, which has a policy of its own: scripts and styles written in
-the page run, and nothing else. No request goes out, also not to Studio, no form is sent, and nothing can be framed.
+the page run, and nothing else. No request goes out, also not to Studio, no form is sent, and no address can be framed.
 `sandbox` stands here and at the frame: without "allow-same-origin" the page belongs to no origin, so it reaches
 neither the storage nor the interface of Studio, and without "allow-popups" and "allow-top-navigation" it opens
 nothing. Where the frame itself may go is limited by the policy of Studio around it (`security.py`).
@@ -30,6 +30,10 @@ POLICY = "; ".join([
 ])
 HEADERS = {
     "Content-Security-Policy": POLICY,
+    # Nothing but this address again (a page may start itself anew), and that also holds for what the policy has no word
+    # for: WebRTC, preconnect, prerender. Only a new Chromium knows it. For the others the script that `htmlRun.ts` puts
+    # in front of every page does what a page can do for itself
+    "Connection-Allowlist": "(response-origin)",
     "X-Frame-Options": "SAMEORIGIN",
     "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=(), microphone=(), display-capture=(), clipboard-read=(), midi=()",
     "Cache-Control": "no-store",

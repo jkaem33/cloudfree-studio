@@ -14,6 +14,7 @@ import re
 import struct
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import numpy as np
@@ -24,7 +25,7 @@ from PIL import Image
 
 from conftest import wait_for
 from studio_server import (catalog, compatibility, creative, engine, film, guided, hardware, i18n, image_sdcpp, platform_support,
-                           sdcpp_session, workflows)
+                           sdcpp_session, videos, workflows)
 from studio_server.image_sdcpp import SdCppEngine
 from test_sdcpp import POSIX, configure, fake_log, gpu_hw, install_fake
 
@@ -310,6 +311,42 @@ def test_cancelled_clip_ends_the_program(pc, monkeypatch):
     wait_for(lambda: not platform_support.process_alive(pid) if hasattr(platform_support, "process_alive") else True)
     assert studio.workbench.holder is None and not studio.engine.pid_file.exists()
     assert not list(studio.settings.work_dir.glob("eingabe-*"))
+
+
+def test_a_clip_that_never_fits_ends_and_lets_the_next_one_go(pc, monkeypatch):
+    client, studio, install, _ = pc
+    install(WAN, SMALL_WAN)
+    monkeypatch.setattr(videos, "RETRY", (.02,))
+    monkeypatch.setattr(SdCppEngine, "shot_memory", lambda self, entry, extra=0: (9 if entry.id == WAN else 2) * 1024**3)
+    monkeypatch.setattr(studio.betrieb, "memory_reader", lambda: {"available": 5 * 1024**3, "pressure": "normal"})
+    unloaded, unload = [], studio.llm.unload
+
+    async def spy(reason=None):
+        unloaded.append(reason)
+        return await unload(reason)
+    monkeypatch.setattr(studio.llm, "unload", spy)
+    ids = [client.post(videos.ENDPOINT, json={"prompt": "A lake", "model": model, "length": 1}).json()["id"] for model in (WAN, SMALL_WAN)]
+
+    def states():
+        return [client.app.state.studio.videos.rows[i]["state"] for i in ids]
+    assert wait_for(lambda: states() == ["failed", "done"], 30), states()
+    assert "5,0 GB frei, 9,0 GB nötig" in studio.videos.rows[ids[0]]["error"]
+    assert unloaded == ["bild"]  # only for the one that fits
+
+
+def test_could_fit_reckons_with_the_models_in_memory():
+    def studio(loaded, size=4, chat="chat", parked=False):
+        gb = 1024**3
+        services = {name: SimpleNamespace(loaded=False) for name in ("helper", "diktat", "seher", "einbettung")}
+        return SimpleNamespace(
+            betrieb=SimpleNamespace(memory={"available": 2 * gb}), llm=SimpleNamespace(guest_id=None, loaded=loaded, parked=parked),
+            models=SimpleNamespace(active_chat=chat, cat={"chat": SimpleNamespace(runtime_bytes=size * gb)}), _memory_need=lambda s: 3 * gb,
+            **{**services, "helper": SimpleNamespace(loaded=size == 5)})
+    assert not creative.could_fit(studio(False), 9 * 1024**3)
+    assert not creative.could_fit(studio(True), 9 * 1024**3)
+    assert creative.could_fit(studio(True, size=5), 9 * 1024**3)  # with the helper model
+    assert creative.could_fit(studio(True, chat="own"), 9 * 1024**3)  # how big it is, nobody knows
+    assert creative.could_fit(studio(False, parked=True), 9 * 1024**3) and creative.could_fit(studio(False), None)
 
 
 def test_clip_encoder_of_each_system(tmp_path):

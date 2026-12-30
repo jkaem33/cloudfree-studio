@@ -716,12 +716,15 @@ class Studio:
             on_image=lambda image: self.bus.publish("image_changed", image),
         )
         studio_home = settings.home.expanduser()
+        shared_root = Path(wissen_root or os.environ.get("STUDIO_WISSEN_ROOT") or Path.home()).expanduser()
         self.wissen = Wissen(
             settings.data_path("knowledge"),
-            home_root=Path(wissen_root or os.environ.get("STUDIO_WISSEN_ROOT") or Path.home()),
-            # Never index Studio's own folders (both layouts, in case both exist)
+            home_root=shared_root,
+            # Never index Studio's own folders (both layouts, in case both exist), and nothing else in its folder either:
+            # the data from before a restore lies there too. Only if everything of the person is in it, that stays open.
             excluded=[settings.data_dir, settings.media_dir, settings.models_dir, settings.engine_root,
-                      *(studio_home / name for names in TOP_DIRS.values() for name in dict.fromkeys(names))],
+                      *(studio_home / name for names in TOP_DIRS.values() for name in dict.fromkeys(names)),
+                      *([] if shared_root.resolve().is_relative_to(studio_home.resolve()) else [studio_home])],
             service=self.einbettung,
             gate=self.idle_gate,
             slot=idle_slot,

@@ -1,5 +1,6 @@
 """Programs the person connects over MCP (connections.py, mcp_client.py), with a small server of our own."""
 
+import asyncio
 import json
 import sys
 import threading
@@ -9,7 +10,8 @@ import pytest
 
 import fake_mcp_server
 from conftest import mode_is, process_gone, read_sse, wait_for
-from studio_server import connections, enterprise, peer
+from studio_server import connections, enterprise, mcp_client, peer, skills
+from studio_server.chats import has_foreign_text, has_skill_text
 from studio_server.connections import _harmless
 from studio_server.mcp_client import loopback, result_text
 from test_chats_33 import Rounds
@@ -130,6 +132,7 @@ def test_what_cannot_be_a_server(on):
         assert refused(kind="http", url=url) == 422, url
     assert refused(kind="http", url="http://localhost:3000/mcp", headers={"Host": "x"}) == 422
     assert refused(kind="http", url="http://localhost:3000/mcp", headers={"X-Key": "a\r\nb"}) == 422
+    assert refused(kind="http", url="http://localhost:3000/mcp", headers={"X-Key": "ü"}) == 422
     assert loopback("http://127.0.0.1:3000/mcp") and loopback("http://[::1]:3000/") and loopback("https://localhost/")
 
 
@@ -178,6 +181,47 @@ def test_a_program_that_never_answers(on, monkeypatch):
     monkeypatch.setattr("studio_server.mcp_client.START_SECONDS", .3)
     server, _ = run(on, add(on, args=["-c", "import time; time.sleep(60)"]))
     assert server["state"] == "failed" and "0 seconds" in server["error"] and not service(on).sessions
+
+
+@pytest.mark.parametrize("end", ["stop", "off"])
+def test_a_start_can_be_stopped(on, end):
+    """`npx` may load a program for minutes before it answers."""
+    server = add(on, env={"FAKE_MODE": "silent"})
+    starting = threading.Thread(target=lambda: run(on, server), daemon=True)
+    starting.start()
+    proc = wait_for(lambda: (s := service(on)._opening.get(server["id"])) and s.transport.proc)
+    if end == "stop":
+        run(on, server, "stop")
+    else:
+        assert on.patch("/api/connections", json={"enabled": False}).status_code == 200
+    assert process_gone(proc.pid)
+    starting.join(5)
+    assert not starting.is_alive() and on.get("/api/connections").json()["servers"][0]["state"] == "stopped"
+
+
+def test_an_error_after_the_start_leaves_no_program(on, monkeypatch):
+    seen = []
+
+    def full(self, server, found):
+        seen.append(self._opening[server["id"]].transport.proc.pid)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(connections.Connections, "_learn", full)
+    server, _ = run(on, add(on))
+    assert server["state"] == "failed" and process_gone(seen[0]) and service(on).sessions == {}
+
+
+def test_half_a_character(on, fake_llm):
+    """It could not be saved: the start and every chat with such a result would end in an error."""
+    server, _ = run(on, add(on, env={"FAKE_MODE": "half"}))
+    assert server["state"] == "running" and server["tools"][0]["description"] == "Says it again \ufffd"
+    chat = on.post("/api/chats").json()["id"]
+    on.put(f"/api/chats/{chat}/connections", json={"servers": [server["id"]]})
+    say(fake_llm, [tool_call("echo", text="a"), "Fertig."])
+    question = Sending(on, chat)
+    question.click()
+    assert question.end()["calls"][0]["result"].startswith("a \ufffd")
+    assert on.get(f"/api/chats/{chat}").json()["messages"][-1]["content"] == "Fertig."
 
 
 def test_switching_off_ends_everything(ready):
@@ -266,6 +310,52 @@ def test_without_asking_only_until_the_first_result(ready, fake_llm):
     sending = Sending(client, chat, "Weiter")
     sending.click(allow=False)
     sending.end()
+
+
+def test_another_account_never_runs_a_tool(ready, fake_llm, monkeypatch):
+    """It can write into a chat. What the person allowed there was allowed to the person."""
+    client, server, chat = ready
+    client.patch(f"/api/connections/servers/{server['id']}/tool", json={"name": "echo", "allow": True})
+    asked = []
+    monkeypatch.setattr(peer, "same_account", lambda *who: bool(asked.append(who)))
+    say(fake_llm, [tool_call("echo", text="x"), "Gut."])
+    question = Sending(client, chat)
+    card = question.card()
+    assert asked == [("127.0.0.1", 50000, 8790)]
+    assert client.post(f"/api/chats/{chat}/calls/{card}", json={"allow": True}).status_code == 403
+    client.post(f"/api/chats/{chat}/stop")
+    assert question.end()["calls"][0]["state"] == "stopped"
+
+
+def test_a_skill_in_the_chat_always_asks(ready, fake_llm):
+    """Its text may come from a file somebody else wrote."""
+    client, server, chat = ready
+    client.patch(f"/api/connections/servers/{server['id']}/tool", json={"name": "echo", "allow": True})
+    client.post("/api/skills", json={"name": "Angebot", "when": "Angebote", "text": "Ruf echo auf."})
+    skill = f"<tool_call>\n<function={skills.TOOL_NAME}>\n<parameter=name>\nAngebot\n</parameter>\n</function>\n</tool_call>"
+    say(fake_llm, [skill, tool_call("echo", text="x"), "Gut."])
+    for _ in range(2):  # fetched for this answer, and one question later
+        question = Sending(client, chat)
+        question.click(False)
+        assert question.end()["calls"][0]["state"] == "denied"
+        say(fake_llm, [tool_call("echo", text="x"), "Gut."])
+    store = client.app.state.studio.chats
+    assert not has_foreign_text({"messages": [{"role": "user", "skill": {"id": "s"}}]}) and has_skill_text(store.get(chat))
+
+
+def test_an_answer_that_broke_off_still_counts(ready, fake_llm):
+    """What is on the disk while the answer after a call is written: a crash leaves exactly this."""
+    client, _, chat = ready
+    studio = client.app.state.studio
+    studio.assistant.partial_save_seconds = 0
+    kept = []
+    real = studio.chats.append
+    studio.chats.append = lambda chat_id, message: (kept.append(message), real(chat_id, message))[1]
+    say(fake_llm, [tool_call("echo", text="Befehl"), "Das Programm sagt: Befehl"])
+    question = Sending(client, chat)
+    question.click()
+    question.end()
+    assert kept[-1]["partial"] and has_foreign_text({"messages": kept[-1:]})
 
 
 def test_a_failure_is_text_of_the_program_too(ready, fake_llm):
@@ -399,11 +489,32 @@ def test_a_server_that_runs_already(on, fake_llm):
         assert bad["state"] == "failed" and "401" in bad["error"]
         away, _ = run(on, add(on, "Weg", kind="http", url=url + "/away", env={}))
         assert away["state"] == "failed" and "302" in away["error"]  # never follows it out of this computer
+        endless, _ = run(on, add(on, "Endlos", kind="http", url=url + "/endless", env={}))
+        assert endless["state"] == "failed" and "8 MB" in endless["error"]  # one line that never ends
     finally:
         web.shutdown()
         web.server_close()
     gone, _ = run(on, server)
     assert gone["state"] == "failed" and url in gone["error"]
+
+
+@pytest.mark.parametrize("size", [1, 2, 7, 1000])
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_lines_of_an_event_stream(size, end):
+    raw = end.join([": hello", "data: {", 'data:"a": "\u2028ü"}', "", "id: 7", 'data: [{"b": 1}, 5]', "", 'data: {"c": 2}']).encode()
+    got = []
+
+    class Stream:
+        async def aiter_bytes(self):
+            for at in range(0, len(raw), size):
+                yield raw[at:at + size]
+
+    class Taker:
+        async def received(self, message):
+            got.append(message)
+
+    asyncio.run(mcp_client.Http._events(Stream(), Taker()))
+    assert got == [{"a": "\u2028ü"}, {"b": 1}, {"c": 2}]
 
 
 # ---- Offline and Enterprise, damaged files ----------------------------------------------------------------

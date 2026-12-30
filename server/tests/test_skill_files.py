@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 import zipfile
 
 import pytest
@@ -104,6 +105,19 @@ def test_files_that_are_refused(name, data, key):
     with pytest.raises(SkillFileError) as err:
         read(name, data)
     assert err.value.key == key
+
+
+@pytest.mark.parametrize("bad", ["", b"a" * (skill_files.FILE_BYTES + 1), b"a\x00b"])
+def test_one_bad_skill_does_not_keep_the_others_out(bad):
+    found = read("all.zip", packed({"a/SKILL.md": MINUTES, "b/SKILL.md": bad, "c/SKILL.md": MINUTES}))
+    assert len(found["skills"]) == 2 and found["left_out"] == ["b/SKILL.md"] and found["left_out_count"] == 1
+
+
+@pytest.mark.parametrize("text", ["---\nname: x\nab{}b\n---\nText", "# a{}b\nText"])
+def test_a_long_line_does_not_hold_up_studio(text):
+    start = time.perf_counter()
+    read("a.md", text.format(" " * 400_000).encode())
+    assert time.perf_counter() - start < 2
 
 
 def test_a_zip_with_too_many_entries(monkeypatch):

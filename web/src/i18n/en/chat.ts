@@ -292,6 +292,7 @@ export const chat = {
     after: 'Then it continues in a new chat.',
     failed: 'Summarizing failed.',
     aborted: 'The summary broke off.',
+    ready: 'The chat was summarized. It continues in a new chat.',
   },
   continued: {
     from: 'Summary of “{title}”',

@@ -161,6 +161,7 @@ export const agent: Shape<typeof en> = {
       studio: 'gehört zu Studio',
       skipped_dir: 'ein Ordner mit Dateien von Programmen',
       denied: 'keine Berechtigung',
+      name: 'der Name ist nicht lesbar',
     },
     log: 'Alle Schritte ({count})',
     saveLog: 'Als Markdown sichern',

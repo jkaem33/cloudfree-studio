@@ -110,6 +110,11 @@ def secret_name(name: str) -> bool:
     return bool(_SECRET.fullmatch(name))
 
 
+def printable(name: str) -> str:
+    """A name on Linux can be any bytes. What is no UTF-8 in it cannot be shown, saved or sent to the page."""
+    return os.fsencode(name).decode("utf-8", "replace")
+
+
 @dataclass(frozen=True)
 class TextFile:
     """A text file as it is on the disk now. `text` has "\\n" as the line end and no byte order mark."""
@@ -214,7 +219,7 @@ class Folder:
         for part in parts:
             if part == "..":
                 raise Refused("agent.file.outside", path=text)
-            if len(part) > 200 or any(ord(c) < 32 or ord(c) == 127 for c in part) or platform_support.IS_WINDOWS and (
+            if len(part) > 200 or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) < 0xE000 for c in part) or platform_support.IS_WINDOWS and (
                     re.search(r'[<>:"|?*]', part) or part.endswith((" ", ".")) or _WINDOWS_NAMES.fullmatch(part)):
                 raise Refused("agent.file.name", path=text)
         return parts
@@ -256,9 +261,14 @@ class Folder:
         if part in names:
             return part, True
         same = [name for name in names if unicodedata.normalize("NFC", name) == unicodedata.normalize("NFC", part)]
-        if not same and (not new or os.path.lexists(folder / part)):
+        there = os.path.lexists(folder / part)
+        if not same and (not new or there):
             same = [name for name in names if _fold(name) == _fold(part)]
-        return (same[0], True) if len(same) == 1 else (part, False)
+        if len(same) == 1:
+            return same[0], True
+        if there:  # the short name of Windows (STUDIO~1): a second name, under which none of the checks would know the file
+            raise Refused("agent.file.name", path=part)
+        return part, False
 
     # ---- Reading ----------------------------------------------------------------------------
     def load(self, raw: Any) -> tuple[str, TextFile]:
@@ -314,9 +324,11 @@ class Folder:
                     why = "agent.file.studio"
                 elif not is_dir and secret_name(entry.name):
                     why = "agent.file.secret"
+                elif printable(name) != name:
+                    why = "agent.file.name"
                 if why:
                     if note:
-                        note(name, why)
+                        note(printable(name), why)
                     continue
                 yield name, path, is_dir, size
                 if is_dir and left > 1:

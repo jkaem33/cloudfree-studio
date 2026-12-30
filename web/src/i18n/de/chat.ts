@@ -277,6 +277,7 @@ export const chat: Shape<typeof en> = {
     after: 'Danach geht es in einem neuen Chat weiter.',
     failed: 'Zusammenfassen ist fehlgeschlagen.',
     aborted: 'Die Zusammenfassung ist abgebrochen.',
+    ready: 'Der Chat ist zusammengefasst. In einem neuen Chat geht es weiter.',
   },
   continued: {
     from: 'Zusammenfassung von „{title}“',

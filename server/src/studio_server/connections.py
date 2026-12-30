@@ -7,7 +7,9 @@ rights and may use the network, whatever Studio does. The rules, all of them kep
 - A chat offers only the tools of the servers the person chose for it (`connections` on the chat, default none).
 - Every call shows the program, the tool and all arguments, and waits for "Allow once" or "Deny".
   "Without asking" is a switch of the person per tool. It counts only while no text the person did not write is in
-  the chat (`has_foreign_text`), and an answer of a tool is such text: after the first result Studio asks again.
+  the chat (`has_foreign_text`), and an answer of a tool is such text: after the first result Studio asks again. The
+  instructions of a skill count too, because they may come from a file. And only if the answer was asked for from
+  the account Studio runs under: everybody on this computer can write into a chat.
 - What comes back is data. It goes to the model with that note and without the marks of the chat template, and the
   chat counts as one with foreign text from then on (no image orders by themselves, no suggested notes).
 - Another account on this computer reaches Studio's address too. It cannot change anything here (`peer.py`).
@@ -27,6 +29,7 @@ import logging
 import re
 import secrets
 import time
+from contextvars import ContextVar
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -97,8 +100,8 @@ i18n.register({
         "de": "„{name}“ lässt sich nicht als Kopfzeile setzen.",
     },
     "connections.value": {
-        "en": "The value of “{name}” does not work here (too long or with a line break).",
-        "de": "Der Wert von „{name}“ geht hier nicht (zu lang oder mit Zeilenumbruch).",
+        "en": "The value of “{name}” does not work here (too long, with a line break, or a header with other characters than ASCII).",
+        "de": "Der Wert von „{name}“ geht hier nicht (zu lang, mit Zeilenumbruch oder eine Kopfzeile mit Zeichen außerhalb von ASCII).",
     },
     "connections.import.json": {
         "en": "This is not readable JSON. Paste the whole block with “mcpServers”.",
@@ -140,6 +143,21 @@ i18n.register({
     "connections.result.stopped": {"en": "The user stopped the answer here.", "de": "Der Nutzer hat die Antwort hier gestoppt."},
     "connections.cut": {"en": "[shortened by Studio: {n} characters left out]", "de": "[von Studio gekürzt: {n} Zeichen fehlen]"},
 })
+
+
+# Who sent the request this runs for: address, port and the port it reached
+_caller: ContextVar[tuple[str, int, int] | None] = ContextVar("cloudfree_caller", default=None)
+
+
+class CallerMiddleware:
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        client, server = scope.get("client"), scope.get("server") or ("", 0)
+        if client:
+            _caller.set((client[0], client[1], server[1] or 0))
+        await self.app(scope, receive, send)
 
 
 def is_call(name: Any) -> bool:
@@ -216,6 +234,7 @@ class Connections:
         self.chats = chats
         self.changed = changed or (lambda: None)
         self.sessions: dict[str, Session] = {}
+        self._opening: dict[str, Session] = {}  # not answered yet
         self.states: dict[str, dict[str, Any]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._idle: dict[str, asyncio.TimerHandle] = {}
@@ -269,7 +288,7 @@ class Connections:
                 if not (_HEADER if header else _ENV_NAME).fullmatch(name) or header and name.lower() in _OWN_HEADERS:
                     raise HTTPException(422, msg("connections.header" if header else "connections.env", name=name[:100]))
                 value = stored.get(name, "") if value is None else value
-                if len(value) > 8000 or "\0" in value or header and re.search(r"[\r\n]", value):
+                if len(value) > 8000 or "\0" in value or header and not (value.isascii() and value.isprintable()):
                     raise HTTPException(422, msg("connections.value", name=name))
                 out[name] = value
             return out
@@ -398,31 +417,39 @@ class Connections:
         self._need()
         server = self.server(server_id)
         async with self._locks.setdefault(server_id, asyncio.Lock()):
+            self._need()  # it may have been switched off meanwhile
             session = self.sessions.get(server_id)
             if session is not None and session.alive:
                 if session.tools_changed:
-                    self._learn(server, await session.tools())
+                    self._opening[server_id] = session
+                    try:
+                        self._learn(server, await session.tools())
+                    finally:
+                        del self._opening[server_id]
                 self._used(server_id)
                 return session
             if session is not None:
                 del self.sessions[server_id]
                 await session.close()
-            session = self._open(server)
+            session = self._opening[server_id] = self._open(server)
             self._state(server_id, "starting")
             began = time.monotonic()
             try:
                 found = await session.open()
-            except McpError as exc:
-                self._state(server_id, "failed", str(exc), list(session.transport.output))
-                log.info("Connection %s did not start", server_id)
-                raise
+                if not self.on or server not in self.servers:  # switched off or removed while it started
+                    raise McpError(msg("connections.off"))
+                self._learn(server, found)
+            except Exception as exc:
+                await session.close()
+                problem = exc if isinstance(exc, McpError) else McpError(msg("mcp.no_start", error=type(exc).__name__))
+                self._state(server_id, "failed", str(problem), list(session.transport.output))
+                log.info("Connection %s did not start (%s)", server_id, type(exc).__name__)
+                raise problem from exc
             except BaseException:
                 self._state(server_id, "stopped")
                 raise
-            if not self.on or server not in self.servers:  # switched off or removed while it started
-                await session.close()
-                raise McpError(msg("connections.off"))
-            self._learn(server, found)
+            finally:
+                del self._opening[server_id]
             self.sessions[server_id] = session
             self._used(server_id)
             self._state(server_id, "running")
@@ -430,6 +457,8 @@ class Connections:
             return session
 
     async def stop(self, server_id: str) -> None:
+        if server_id in self._opening:  # it holds the lock until it has answered, which can take minutes
+            await self._opening[server_id].close()
         async with self._locks.setdefault(server_id, asyncio.Lock()):
             if server_id in self._idle:
                 self._idle.pop(server_id).cancel()
@@ -439,7 +468,7 @@ class Connections:
             self._state(server_id, "stopped")
 
     async def stop_all(self) -> None:
-        await asyncio.gather(*(self.stop(i) for i in list(self.sessions)), return_exceptions=True)
+        await asyncio.gather(*(self.stop(i) for i in {*self.sessions, *self._opening}), return_exceptions=True)
 
     async def shutdown(self) -> None:
         for task in list(self._tasks):
@@ -539,6 +568,14 @@ class Connections:
             raise HTTPException(409, msg("connections.too_late"))
         future.set_result(allow)
 
+    def whose(self, chat: dict[str, Any]) -> "asyncio.Future[bool] | None":
+        """Does the request that starts this answer come from the own account? Looked up now, while its connection stands,
+        and only if a tool could run without asking. None: nobody knows, so Studio asks."""
+        caller = _caller.get()
+        if caller is None or not any(t["allow"] and not t["off"] for s in self.chosen(chat) for t in s["tools"]):
+            return None
+        return asyncio.ensure_future(asyncio.to_thread(peer.same_account, *caller))
+
     async def calls(self, run: Any, chat: dict[str, Any], tools: list[dict[str, Any]], free: int, foreign: bool) -> list[dict[str, Any]]:
         """What the model asked for in this round, asked, called and as messages for the next one; [] for nothing.
 
@@ -546,7 +583,7 @@ class Connections:
         wanted = [c for c in api_tools.parse_calls(run.tool_raw, tools)[0] if is_call(c["name"])][: CALLS_MAX - len(run.calls)]
         offers = {spec["function"]["name"]: (server, tool) for spec, server, tool in self._offers(chat)}
         # what a program says about its failure is its text as well
-        ask = foreign or any(row["state"] in ("done", "failed") for row in run.calls)
+        ask = foreign or any(row["state"] in ("done", "failed") for row in run.calls) or run.own is None or not await run.own
         rows: list[tuple[dict[str, Any], dict[str, Any] | None, asyncio.Future[bool] | None]] = []
         for call in wanted:
             server, tool = offers.get(call["name"], (None, None))
@@ -687,6 +724,7 @@ def _own_account(request: Request) -> None:
 
 def register(app: FastAPI, studio: Any) -> Connections:
     service = Connections(studio.settings.data_path("connections"), studio.chats, studio.publish_status)
+    app.add_middleware(CallerMiddleware)
     base = "/api/connections"
     own = [Depends(_own_account)]
 

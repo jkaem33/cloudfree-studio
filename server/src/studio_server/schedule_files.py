@@ -109,16 +109,24 @@ def save(folders: knowledge.Folders, target: dict[str, str], name: str, text: st
     raise WissenError(409, i18n.msg("schedule.save.many", folder=shown))
 
 
+def _writable(name: str) -> bool:
+    try:
+        return bool(name.encode())
+    except UnicodeEncodeError:
+        return False
+
+
 def _present(folder: Path, types: list[str]) -> dict[str, str] | None:
     """Name and "size:date" of the files of these types right in the folder. None: too many.
 
-    A file that iCloud has not downloaded, an empty one and one that is a link are not there yet (or never)."""
+    A file that iCloud has not downloaded, an empty one and one that is a link are not there yet (or never).
+    One whose name is no text (from an old .zip or stick, on Linux) is left out: it cannot be written down."""
     endings = tuple(end for kind in types for end in EXTENSIONS[kind])
     found: dict[str, str] = {}
     with os.scandir(folder) as entries:
         for entry in entries:
             if not entry.name.lower().endswith(endings) or not entry.is_file(follow_symlinks=False) or \
-                    knowledge.left_out(Path(entry.path)):
+                    knowledge.left_out(Path(entry.path)) or not _writable(entry.name):
                 continue
             st = entry.stat(follow_symlinks=False)
             if st.st_size and not getattr(st, "st_flags", 0) & SF_DATALESS:
@@ -204,8 +212,14 @@ class Inbox:
     def take(self, uid: str, name: str) -> None:
         """From now on this file is known: a run that fails does not take it again by itself."""
         with self.lock:
-            self.known[uid]["files"][name] = self.pending.get(uid, {}).pop(name, "0:0")
-            self.store()
+            files, waiting = self.known[uid]["files"], self.pending.get(uid, {})
+            files[name] = waiting.get(name, "0:0")
+            try:
+                self.store()
+            except BaseException:
+                del files[name]  # it did not run: the next look finds it again
+                raise
+            waiting.pop(name, None)
 
     def wrote(self, path: Path) -> None:
         """Studio's own result is no new file, for no schedule: two of them could keep each other busy for ever."""

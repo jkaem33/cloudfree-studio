@@ -21,7 +21,8 @@ export const TEMPORARY_DRAFT = 'chat.temporary'
 const pageOnly = new Set([TEMPORARY_DRAFT])
 /** What belongs to a message besides its text (attachments.ts): files, and earlier chats as sources. */
 const ATTACHED = ['files.documents.', 'files.images.', 'files.chats.']
-const ofMessage = (name: string) => name.replace(/^files\.(documents|images|chats)\./, '')
+/** `queue.`: files of messages that wait in the chat (state/queue.ts). */
+const ofMessage = (name: string) => name.replace(/^(files|queue)\.(documents|images|chats)\./, '')
 /** Is anything written or attached there? */
 export const hasDraft = (message: string) => ['', ...ATTACHED].some((kind) => !!draftOf(kind + message))
 /** A message of a temporary chat: nothing about it is stored. */
@@ -102,6 +103,14 @@ export function useDraft(name: string) {
 
 /** The unsent message of a chat; null: of the new chat. */
 export const chatDraft = (id: string | null) => 'chat.' + (id ?? 'new')
+
+/** Takes the unsent message of a chat that is being deleted, with its files; the answer puts it back ("Undo"). */
+export function leaveDraft(id: string): () => void {
+  const names = ['', ...ATTACHED].map((kind) => kind + chatDraft(id))
+  const were = names.map(draftOf)
+  for (const name of names) setDraft(name, '')
+  return () => names.forEach((name, i) => were[i] && setDraft(name, were[i]))
+}
 
 /** Another chat goes on with the message, for example the one that was just created for it. */
 export function moveDraft(from: string, to: string) {

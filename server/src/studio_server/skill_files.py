@@ -59,7 +59,7 @@ class SkillFileError(ValueError):
 
 
 # ---- Front matter ------------------------------------------------------------------------------
-_KEY = re.compile(r"([A-Za-z_][\w .-]*?)\s*:(?:\s+(.*)|\s*)$")
+_KEY = re.compile(r"[A-Za-z_][\w .-]*")
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "", "a": "", "b": "", "e": "", "f": "", "v": "", "N": "\n", "_": "\u00a0", " ": " ",
             '"': '"', "/": "/", "\\": "\\"}
 
@@ -127,13 +127,20 @@ def front_matter(text: str) -> tuple[dict[str, str], str]:
     return _values(head), text[opened.end() + closed.end():]
 
 
+def _pair(line: str) -> tuple[str, str] | None:
+    """"key: value" as (key, value). Split first: a pattern for the whole line takes minutes for one long line."""
+    key, colon, value = line.partition(":")
+    key = key.rstrip()
+    return (key, value.strip()) if colon and (not value or value[0].isspace()) and _KEY.fullmatch(key) else None
+
+
 def _values(lines: list[str], prefix: str = "") -> dict[str, str]:
     out: dict[str, str] = {}
     i = 0
     while i < len(lines):
         line = lines[i]
         i += 1
-        found = _KEY.match(line) if line[:1] not in (" ", "\t", "#", "-", "") else None
+        found = _pair(line)
         if not found:
             continue
         start = i
@@ -142,7 +149,7 @@ def _values(lines: list[str], prefix: str = "") -> dict[str, str]:
         more = lines[start:i]
         while more and not more[-1].strip():
             more.pop()
-        key, first = prefix + found[1].strip().lower(), found[2] or ""
+        key, first = prefix + found[0].lower(), found[1]
         if not first and more and not prefix:
             depth = min(_indent(line) for line in more if line.strip())
             below = _values([line[depth:] for line in more], key + ".")
@@ -168,10 +175,10 @@ def draft(text: str, fallback: str = "") -> dict[str, Any]:
     saved: "name", "when", "text" (missing) or "name_long", "when_long", "text_long". Nothing is cut."""
     values, body = front_matter(text)
     body = "\n".join(line.rstrip() for line in body.replace("\r\n", "\n").split("\n")).strip()
-    heading = re.match(r"#{1,2}\s+(.+?)\s*#*(?:\n|$)", body)
+    heading = re.match(r"#{1,2}\s+(.+)", body)
     name = values.get("metadata.title") or _words(values.get("name", ""))
     if not name and heading:
-        name = re.sub(r"[*_`]", "", heading[1])
+        name = re.sub(r"[*_`]", "", heading[1].rstrip("# "))
     name = " ".join((name or _words(fallback)).split())
     when = " ".join((values.get("description") or values.get("when") or "").split())
     problems = [key if not value else f"{key}_long"
@@ -218,6 +225,7 @@ def _read_zip(name: str, data: bytes) -> dict[str, Any]:
     found: list[dict[str, Any]] = []
     others: list[str] = []
     count = 0
+    wrong: SkillFileError | None = None
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             entries = archive.infolist()
@@ -227,22 +235,25 @@ def _read_zip(name: str, data: bytes) -> dict[str, Any]:
                 parts = [p for p in re.split(r"[/\\]", entry.filename) if p]
                 if entry.is_dir() or not parts or "__MACOSX" in parts or parts[-1] == ".DS_Store":
                     continue
-                if parts[-1].lower() != "skill.md" or len(found) >= FOUND_MAX:
-                    count += 1
-                    if len(others) < NAMED_MAX:
-                        others.append("/".join(parts)[-120:])
-                    continue
-                if entry.flag_bits & 1:
-                    raise SkillFileError("skillfiles.broken_zip")  # with a password
-                with archive.open(entry) as file:
-                    text = _decode(file.read(FILE_BYTES + 1))
-                found.append({**draft(text, parts[-2] if len(parts) > 1 else _stem(name)), "source": f"{name}: {'/'.join(parts)}"[-200:]})
+                if parts[-1].lower() == "skill.md" and len(found) < FOUND_MAX:
+                    try:
+                        if entry.flag_bits & 1:
+                            raise SkillFileError("skillfiles.broken_zip")  # with a password
+                        with archive.open(entry) as file:
+                            text = _decode(file.read(FILE_BYTES + 1))
+                        found.append({**draft(text, parts[-2] if len(parts) > 1 else _stem(name)), "source": f"{name}: {'/'.join(parts)}"[-200:]})
+                        continue
+                    except SkillFileError as exc:  # the others are still good
+                        wrong = exc
+                count += 1
+                if len(others) < NAMED_MAX:
+                    others.append("/".join(parts)[-120:])
     except (zipfile.BadZipFile, zlib.error, NotImplementedError, OSError, EOFError, ValueError) as exc:
         if isinstance(exc, SkillFileError):
             raise
         raise SkillFileError("skillfiles.broken_zip") from exc
     if not found:
-        raise SkillFileError("skillfiles.no_skill")
+        raise wrong or SkillFileError("skillfiles.no_skill")
     return {"skills": found, "left_out": others, "left_out_count": count}
 
 

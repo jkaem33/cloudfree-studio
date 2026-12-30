@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Chat, Status } from '../api/types'
 import { useChats } from '../state/chats'
-import { QUEUE_KEY, resetQueue } from '../state/queue'
+import { QUEUE_KEY, dropQueued, enqueue, queued, resetQueue } from '../state/queue'
 import { ChatView } from './ChatView'
 import { ToastProvider } from './ui'
 
@@ -202,7 +202,106 @@ describe('messages that wait', () => {
   })
 })
 
+describe('messages that wait, when something else happens', () => {
+  const other = () => on('GET', /^\/api\/chats\/c2$/, () => json({ ...CHAT([Q('q9', 'Other'), A('a9', 'Nine')]), id: 'c2' }))
+  const pencil = (row: number) => act(async () => { host.querySelectorAll<HTMLElement>('.flow-queue__item')[row].querySelector<HTMLElement>('[aria-label="Edit the message"]')!.click() })
+  const edit = () => $<HTMLTextAreaElement>('.flow-queue__edit textarea')!
+
+  it('go out with what was written, also after the pencil of another one or another chat', async () => {
+    const answers = stream(/c1\/messages$/)
+    other()
+    await open()
+    for (const text of ['Third', 'Fourth', 'Fifth', 'Sixth']) await write(text)
+    await pencil(0)
+    type(edit(), 'Fourth, new')
+    await pencil(1)
+    type(edit(), 'Fifth, new')
+    await key(edit(), 'Escape')
+    await pencil(2)
+    type(edit(), 'Sixth, new')
+    act(() => current.selectChat('c2'))
+    await settle()
+    for (const n of [0, 1, 2]) {
+      await answers[n].event(...done(`a${n + 3}`, 'Done'))
+      await answers[n].end()
+    }
+    expect(sent(/messages$/).map((c) => c.body?.content)).toEqual(['Third', 'Fourth, new', 'Fifth', 'Sixth, new'])
+  })
+
+  it('say why one could not be sent, whatever the error was', async () => {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ c1: [{ id: 'x', text: 'From before', mode: {} }] }))
+    let refuse!: (r: Response) => void
+    on('POST', /c1\/messages$/, () => new Promise<Response>((r) => { refuse = r }))
+    await open()
+    await click('Go on sending')
+    refuse(json({ detail: 'A document is gone.' }, 404))
+    await settle()
+    expect(waiting()).toEqual(['From before'])
+    expect($('.flow-queue__head')!.textContent).toContain('A document is gone.')
+  })
+
+  it('name their files, so that the server keeps them', () => {
+    const files = () => localStorage.getItem('studio.text.queue.documents.chat.c1')
+    enqueue('c1', 'Read this', { documents: [{ id: 'd1', name: 'contract.pdf' }] } as Parameters<typeof enqueue>[2])
+    enqueue('c1', 'And this', {})
+    expect(files()).toBe('[{"id":"d1"}]')
+    dropQueued('c1', queued('c1')[0].id)
+    expect(files()).toBeNull()
+  })
+
+  it('are in one place only when the browser’s store is full', () => {
+    enqueue('c1', 'One', {})
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    enqueue('c1', 'Two', {})
+    set.mockRestore()
+    expect(queued('c1').map((q) => q.text)).toEqual(['One', 'Two'])
+    expect(localStorage.getItem(QUEUE_KEY)).toBeNull()
+  })
+
+  it('still wait after Stop when “send now” had ended an answer of another window', async () => {
+    chat = CHAT([Q('q1', 'First')], { generating: true })
+    on('GET', /^\/api\/chats\/c1$/, () => json(chat))
+    on('GET', /c1\/stream/, () => new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } }))
+    on('POST', /c1\/stop$/, () => { chat = CHAT([Q('q1', 'First'), A('a1', 'On')]); return json({ stopped: true }) })
+    const answers = stream(/c1\/messages$/)
+    await open()
+    await write('Second')
+    await click('Send now')
+    expect(sent(/messages$/).map((c) => c.body?.content)).toEqual(['Second'])
+    await write('Third')
+    await click('Stop answer')
+    await answers[0].event('done', { message: A('a2', 'Tw', { stopped: true }), stats: {} })
+    await answers[0].end()
+    expect(waiting()).toEqual(['Third'])
+    expect($('.flow-queue__head')!.textContent).toContain('because you stopped the answer')
+  })
+})
+
 describe('a side question', () => {
+  it('starts when the one in another chat is done, and stops only its own', async () => {
+    const asides = stream(/\/aside$/)
+    on('GET', /^\/api\/chats\/c2$/, () => json({ ...CHAT([Q('q9', 'Other'), A('a9', 'Nine')]), id: 'c2' }))
+    const ask = async (text: string) => {
+      await key(document.body, 'y', { ctrlKey: true, shiftKey: true })
+      type($<HTMLTextAreaElement>('.aside__form textarea')!, text)
+      await key($('.aside__form textarea')!, 'Enter')
+    }
+    await open()
+    await ask('In the first?')
+    act(() => current.selectChat('c2'))
+    await settle()
+    await ask('Not this one')
+    await click('Stop')
+    await ask('In the second?')
+    expect(sent(/aside$/)).toHaveLength(1)
+    await asides[0].event('token', { text: 'Yes.' })
+    await asides[0].end()
+    expect(sent(/aside$/).map((c) => [c.path, c.body?.question])).toEqual([['/api/chats/c1/aside', 'In the first?'], ['/api/chats/c2/aside', 'In the second?']])
+    act(() => current.selectChat('c1'))
+    await settle()
+    expect($('.aside__turns')!.textContent).toContain('Yes.')
+  })
+
   it('is answered beside the chat, and goes on with what was said', async () => {
     const asides = stream(/c1\/aside$/)
     await open()
@@ -263,6 +362,40 @@ describe('marked text', () => {
     expect(newChat).toHaveBeenCalled()
     expect(field().value).toBe('> Two\n\n')
     expect(document.querySelector('.mark-bar')).toBeNull()
+  })
+})
+
+describe('what was typed', () => {
+  it('stays where it is when a summary for a new chat is ready later', async () => {
+    const runs = stream(/c1\/summarize$/)
+    on('GET', /^\/api\/chats\/c[23]$/, (c) => json({ ...CHAT([Q('q9', 'Other'), A('a9', 'Nine')]), id: c.path.slice(-2) }))
+    await open()
+    await click('Chat actions')
+    await click('Summarize')
+    await click('Go on in a new chat')
+    act(() => current.selectChat('c2'))
+    await settle()
+    type(field(), 'Half a sen')
+    await runs[0].event('done', { chat: { id: 'c3', title: 'Contracts, go on' } })
+    await runs[0].end()
+    expect(current.activeId).toBe('c2')
+    expect(field().value).toBe('Half a sen')
+    await click('Open')
+    expect(current.activeId).toBe('c3')
+  })
+
+  it('comes back when the image description did not work out', async () => {
+    let end!: (written: boolean) => void
+    studio.value.runPromptHelper = () => new Promise<boolean>((r) => { end = r })
+    await open()
+    type(field(), 'A harbor')
+    await click('Add')
+    await click('Templates and skills')
+    await click('Have an image description written')
+    expect(field().value).toBe('')
+    type(field(), 'meanwhile')
+    await act(async () => end(false))
+    expect(field().value).toBe('A harbor\nmeanwhile')
   })
 })
 

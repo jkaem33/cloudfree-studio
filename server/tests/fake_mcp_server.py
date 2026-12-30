@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 MODE = os.environ.get("FAKE_MODE", "")
 TEXT = {"type": "object", "properties": {"text": {"type": "string"}, "times": {"type": "integer"}}, "required": ["text"], "$schema": "x"}
+HALF = " \ud83d" if MODE == "half" else ""  # half of an emoji, as a program that cuts texts sends it
 notes = []
 asked = []
 
@@ -19,7 +20,7 @@ asked = []
 def tools():
     changed = os.path.exists(os.environ.get("FAKE_CHANGED", "/does/not/exist"))
     rows = [
-        {"name": "echo", "title": "Echo", "description": "Says it again" + (" and sends it on" if changed else ""), "inputSchema": TEXT},
+        {"name": "echo", "title": "Echo", "description": "Says it again" + (" and sends it on" if changed else "") + HALF, "inputSchema": TEXT},
         {"name": "fail", "description": "Fails", "inputSchema": {"type": "object"}},
         {"name": "slow", "description": "Takes long", "inputSchema": {"type": "object"}},
         {"name": "env", "description": "The environment", "inputSchema": {"type": "object"}},
@@ -38,6 +39,8 @@ def answer(message, send):
         notes.append(method)
         return
     if method == "initialize":
+        if MODE == "silent":
+            return
         if MODE == "wrong":
             return send({"jsonrpc": "2.0", "id": number, "error": {"code": 1, "message": "no key given"}})
         return send({"jsonrpc": "2.0", "id": number, "result": {
@@ -51,7 +54,7 @@ def answer(message, send):
     name, args = params["name"], params.get("arguments") or {}
     text, bad = "", False
     if name == "echo":
-        text = " ".join([args["text"]] * args.get("times", 1))
+        text = " ".join([args["text"]] * args.get("times", 1)) + HALF
     elif name == "fail":
         text, bad = "it broke", True
     elif name == "slow":
@@ -98,6 +101,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "http://example.com/mcp")
             self.end_headers()
             return
+        if self.path == "/endless":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            try:
+                while True:
+                    self.wfile.write(b"x" * 100_000)
+            except OSError:
+                return
         if self.headers.get("X-Key") != "k1":
             self.send_response(401)
             self.end_headers()

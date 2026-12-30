@@ -65,7 +65,7 @@ export const work = {
       plain: { name: 'Explain simply', text: 'Rewrite the text in plain words that everyone understands.' },
       spelling: { name: 'Correct mistakes', text: 'Correct spelling, grammar and punctuation. Change nothing else.' },
       tasks: { name: 'Make a task list', text: 'Turn the text into a list of tasks with a date where there is one.' },
-      translate: { name: 'Translate', text: 'Translate the text into German.' },
+      translate: { name: 'Translate', text: 'Translate the text into Spanish.' },
       reply: { name: 'Draft a reply', text: 'Write a friendly, short reply to this text.' },
     },
     needText: 'Put in a text on this page first.',

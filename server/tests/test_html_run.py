@@ -24,6 +24,8 @@ def test_the_page_is_sealed(client):
     assert set(rules["sandbox"].split()) == {"allow-scripts", "allow-forms"}
     assert answer.headers["x-dns-prefetch-control"] == "off" and answer.headers["cache-control"] == "no-store"
     assert "camera=()" in answer.headers["permissions-policy"]
+    # no connection to anywhere else, also of the kinds the policy does not know (WebRTC, preconnect)
+    assert answer.headers["connection-allowlist"] == "(response-origin)"
     # only the window around it can fill it
     assert "event.source !== parent" in answer.text and "http" not in answer.text
 

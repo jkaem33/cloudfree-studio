@@ -100,6 +100,7 @@ class States:
                 return None, {**problems, **{w.path: Refused("agent.state.no_copy", path=w.path, reason=exc.strerror or "") for w, _ in todo}}
             for write, rows in todo:
                 try:
+                    self._check(folder, write)  # once more: the files before it took their time
                     self._write(folder, write)
                 except Refused as exc:
                     problems[write.path] = exc
@@ -120,17 +121,23 @@ class States:
                 log.exception("Old states of the agent could not be cleaned up")
             return point["id"], problems
 
-    def _keep(self, folder: Folder, write: Write) -> list[dict[str, Any]]:
-        """Check that the files are as expected, and keep their content. The rows for the restore point."""
+    @staticmethod
+    def _check(folder: Folder, write: Write) -> None:
+        """The files are still as the person saw them."""
         now = folder.sha(write.path)
         if now != write.expect:
             raise Refused("agent.state.changed" if write.expect or now is None else "agent.file.exists", path=write.path)
+        if write.source is not None and folder.sha(write.source) != write.expect_source:
+            raise Refused("agent.state.changed", path=write.source)
+
+    def _keep(self, folder: Folder, write: Write) -> list[dict[str, Any]]:
+        """Check that the files are as expected, and keep their content. The rows for the restore point."""
+        self._check(folder, write)
+        now = write.expect
         after = digest(write.data) if write.data is not None else write.expect_source if write.source is not None else None
         kind = "remove" if after is None else "edit" if now else "create"
         rows = [{"path": write.path, "before": self._copy(folder, write.path, now), "after": after, "kind": kind}]
         if write.source is not None:
-            if folder.sha(write.source) != write.expect_source:
-                raise Refused("agent.state.changed", path=write.source)
             rows[0] |= {"kind": "rename", "from": write.source}
             before = write.expect_source if after == write.expect_source else self._copy(folder, write.source, write.expect_source)
             rows.append({"path": write.source, "before": before, "after": None, "kind": "moved"})
@@ -168,8 +175,7 @@ class States:
             return None
         return data if digest(data) == sha else None
 
-    @staticmethod
-    def _write(folder: Folder, write: Write) -> None:
+    def _write(self, folder: Folder, write: Write) -> None:
         if write.source is not None:
             source, target = folder.path(write.source)[1], folder.path(write.path, new=True)[1]
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -177,10 +183,16 @@ class States:
                 raise Refused("agent.file.exists", path=write.path)
             platform_support.rename(source, target)
             if write.data is not None and digest(write.data) != write.expect_source:
-                folder.write(write.path, write.data)
+                try:
+                    folder.write(write.path, write.data)
+                except BaseException:
+                    platform_support.rename(target, source)  # all or nothing
+                    raise
         elif write.data is None:
             platform_support.move_to_trash(folder.path(write.path)[1])
         else:
+            if write.expect is not None and self._data(write.expect) is None:  # too large for a copy: the Trash keeps it
+                platform_support.move_to_trash(folder.path(write.path)[1])
             folder.write(write.path, write.data)
 
     # ---- Points -----------------------------------------------------------------------------
@@ -244,6 +256,19 @@ class States:
         return {row["path"]: spare[row["target"]].pop() for row in rows
                 if row["now"] is None and row["target"] is not None and spare.get(row["target"])}
 
+    def _content(self, folder: Folder, rows: Iterable[dict[str, Any]], sha: str) -> bytes | None:
+        """The kept copy of an earlier content. A file that was only renamed has none, so then from the file that has it now."""
+        data = self._data(sha)
+        holder = next((row["path"] for row in rows if row["now"] == sha), None) if data is None else None
+        if holder is None:
+            return data
+        try:
+            path = folder.path(holder)[1]
+            data = path.read_bytes() if path.stat().st_size <= COPY_MAX_BYTES else b""
+        except (OSError, Refused):
+            return None
+        return data if digest(data) == sha else None
+
     @staticmethod
     def _mark(rows: Iterable[dict[str, Any]]) -> str:
         return digest(repr([(r["path"], r["now"], r["target"]) for r in rows]).encode("utf-8", "surrogatepass"))
@@ -257,7 +282,7 @@ class States:
         for row in rows:
             if row["path"] in back.values():
                 continue  # shown with the name it gets back
-            old = new = None
+            old = new = data = None
             source = back.get(row["path"])
             try:
                 old = folder.load(source or row["path"])[1].text if row["now"] or source else ""
@@ -267,14 +292,14 @@ class States:
                 new = ""
             elif source:
                 new = old
-            elif (data := self._data(row["target"])) is not None:
+            elif (data := self._content(folder, rows, row["target"])) is not None:
                 try:
                     new = decode(data, row["path"]).text
                 except Refused:
                     pass
             files.append({"path": row["path"], "before": old, "after": new, "changed": row["changed"], **({"from": source} if source else {}),
                           "kind": "rename" if source else "create" if row["now"] is None else "remove" if row["target"] is None else "edit",
-                          "lost": not source and row["target"] is not None and self._data(row["target"]) is None})
+                          "lost": not source and row["target"] is not None and data is None})
         return {"id": pid, "mark": self._mark(rows), "files": files}
 
     def restore(self, folder: Folder, pid: str, mark: str, also: Sequence[str] = ()) -> tuple[str | None, dict[str, Refused]]:
@@ -284,10 +309,10 @@ class States:
             raise Refused("agent.state.moved_on")
         problems: dict[str, Refused] = {}
         writes: dict[str, Write] = {}
-        rows = [row for row in rows if not row["changed"] or row["path"] in also]
+        every, rows = rows, [row for row in rows if not row["changed"] or row["path"] in also]
         back = self._names_back(rows)
         for row in rows:
-            data = None if row["target"] is None else self._data(row["target"])
+            data = None if row["target"] is None or row["path"] in back else self._content(folder, every, row["target"])
             if row["path"] in back:
                 writes[row["path"]] = Write(row["path"], None, None, back[row["path"]], row["target"])
             elif row["target"] is not None and data is None:

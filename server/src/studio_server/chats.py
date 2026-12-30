@@ -111,10 +111,18 @@ def has_foreign_text(chat: dict[str, Any]) -> bool:
     good. Messages in `replaced` may come back and count too. Continued chats from before that field
     count as foreign.
     """
-    if chat.get("foreign", "summary_of" in chat):
-        return True
+    return chat.get("foreign", "summary_of" in chat) or _any_message_with(chat, FOREIGN_FIELDS)
+
+
+def has_skill_text(chat: dict[str, Any]) -> bool:
+    """True if instructions of a skill are or were in this chat. They may come from an imported file, and nothing tells
+    those apart. It counts only for connected programs that run without asking. `skilled`: the summary of such a chat."""
+    return chat.get("skilled") is True or _any_message_with(chat, ("skill", "skills"))
+
+
+def _any_message_with(chat: dict[str, Any], fields: tuple[str, ...]) -> bool:
     messages = [*(chat.get("messages") or []), *((chat.get("replaced") or {}).get("messages") or [])]
-    return any(m.get(key) for m in messages if isinstance(m, dict) for key in FOREIGN_FIELDS)
+    return any(m.get(key) for m in messages if isinstance(m, dict) for key in fields)
 
 
 def chat_file_ids(chat: Any) -> set[str]:
@@ -392,7 +400,8 @@ class ChatStore:
             if message.get("id") != message_id:
                 continue
             now = now_iso()
-            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "temporary", "manner", "condensed") if key in source}
+            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "skilled", "temporary", "manner", "condensed")
+                      if key in source}
             branch.update(id=secrets.token_hex(16), title=("⑂ " + source["title"])[:TITLE_MAX],
                           auto_title=False, created_at=now, updated_at=now,
                           messages=source["messages"][:index + 1])

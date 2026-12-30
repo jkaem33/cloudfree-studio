@@ -403,11 +403,24 @@ async def monitor(request, event):
 
 class Later(HTTPException):
     """Not now, for a reason that passes: a window shows it, the queue of the video area tries again.
-    `soon`: only another job is in front of it."""
+    `soon`: only another job is in front of it. `memory`: too little memory, which may never pass."""
 
-    def __init__(self, detail, soon=False):
+    def __init__(self, detail, soon=False, memory=False):
         super().__init__(409, detail)
-        self.soon = soon
+        self.soon, self.memory = soon, memory
+
+
+def could_fit(studio, needed):
+    """Is there any point in unloading the models for a render that needs more memory than is free right now?
+
+    Reckoned with half as much again as a model is said to hold, so only a clear no counts."""
+    free = studio.betrieb.memory.get("available")
+    chat = studio.models.cat.get(studio.llm.guest_id or studio.models.active_chat or "")
+    if free is None or needed is None or studio.llm.parked or studio.llm.loaded and chat is None:
+        return True
+    small = [s for s in (studio.helper, studio.diktat, studio.seher, studio.einbettung) if s.loaded]
+    held = sum(map(studio._memory_need, small)) + (chat.runtime_bytes if studio.llm.loaded else 0)
+    return free + held * 1.5 >= needed
 
 
 class Progress:
@@ -803,12 +816,20 @@ def register(app, studio):
                 gate = studio.betrieb.queue_gate()
                 if gate:
                     raise Later(gate[1])
+                ops = studio.betrieb
+                if sdcpp:
+                    needed = await asyncio.to_thread(backend.shot_memory, entry)
+                else:
+                    needed = (getattr(entry, "memory_bytes", None) or 16 * 1024**3) if item.kind in ("video", "image") else None
+                # A render that cannot fit in any case leaves the chat model where it is, and copies and checks nothing
+                gate = await asyncio.to_thread(ops.memory_gate, engine.DEFAULT_PRESET, needed, False)
+                if gate and not could_fit(studio, needed):
+                    raise Later(gate[1], memory=True)
                 if sdcpp:
                     shot = await asyncio.to_thread(sdcpp_shot, backend, item, body, Path(work), entry, styles)
                     output = shot.output
                 else:
                     argv, output = await asyncio.to_thread(command, backend, item, body, Path(work), entry, root, styles, cancel)
-                ops = studio.betrieb
                 if studio.jobs.user_paused or studio.update_locked() or cancel.is_set():
                     raise Later(i18n.msg("creative.busy"))
                 gate = await asyncio.to_thread(ops.disk_check_now) or ops.queue_gate()
@@ -818,11 +839,9 @@ def register(app, studio):
                 await studio._free_small_models()
                 if sdcpp:
                     needed = await asyncio.to_thread(backend.shot_memory, entry, sum(p.stat().st_size for p, _ in shot.styles))
-                else:
-                    needed = (getattr(entry, "memory_bytes", None) or 16 * 1024**3) if item.kind in ("video", "image") else None
                 gate = await asyncio.to_thread(ops.memory_gate, engine.DEFAULT_PRESET, needed, False)
                 if gate:
-                    raise Later(gate[1])
+                    raise Later(gate[1], memory=True)
                 dims = {"video": VIDEO_SIZES[body.video_size], "image": (body.width, body.height)}.get(item.kind, (1024, 1024))
                 steps = {"video": 30 if getattr(item, "text_only", False) or item.name == "wan-2.1-t2v-1.3b" else 26,
                          "image": getattr(item, "steps", None)}.get(item.kind)

@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Video, VideoList } from '../api/videos'
 import { setLang } from '../i18n'
+import { setShortcut } from '../lib/shortcuts'
+import { anyUnsaved } from '../lib/unsaved'
 import { VIDEO_EVENT, loadVideos, showShelf } from '../state/videos'
 import { filmSeconds, guessClip, sizeFor } from '../lib/videoDraft'
 import { VideoMode, type VideoModeProps } from './VideoMode'
@@ -59,6 +61,7 @@ beforeEach(() => {
   setLang('en')
   localStorage.clear()
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
   Element.prototype.scrollTo = () => {}
   list = { videos: [], models: [WAN], blocked: null, trash: 0 }
   calls = []
@@ -138,6 +141,53 @@ it('puts the pictures of a film in order and orders it', async () => {
   await click(get('button', /Create film/))
   expect(sent('/api/videos/film')).toEqual([{ images: ['three', 'two'], size: '1920x1080', seconds: 4, motion: true, fade: false, title: 'Summer' }])
   await until(() => shows('Choose pictures or drop them here'))
+})
+
+it('gives back what “Change” replaced', async () => {
+  const { again } = await page()
+  await write(field('Describe the clip'), 'My own words')
+  again({ start: { seq: 1, start: { like: video() } } })
+  await until(() => shows('Description replaced'))
+  expect(field('Describe the clip').value).toBe('Waves at the beach')
+  await click(get('button', 'Undo'))
+  expect(field('Describe the clip').value).toBe('My own words')
+
+  again({ start: { seq: 2, start: { film: [{ id: 'one', url: '/1.png' }, { id: 'two', url: '/2.png' }] } } })
+  await until(() => shows('2 pictures, 7 s'))
+  again({ start: { seq: 3, start: { like: video({ kind: 'film', film: { images: [{ id: 'three', url: '/3.png' }], seconds: 4, motion: true, fade: true, music: false } }) } } })
+  await until(() => shows('Pictures and settings replaced'))
+  expect(shows('1 picture, 4 s')).toBe(true)
+  await click(all('button', 'Undo').at(-1)!)
+  expect(shows('2 pictures, 7 s')).toBe(true)
+})
+
+it('asks before the pictures of a film are lost, and closes the picture choice where it was opened', async () => {
+  const attached: boolean[] = []
+  HTMLDialogElement.prototype.close = function () { attached.push(this.isConnected) }
+  const { again } = await page()
+  expect(anyUnsaved()).toBe(false)
+  again({ start: { seq: 1, start: { film: [{ id: 'one', url: '/1.png' }] } } })
+  await until(() => shows('1 picture, 4 s'))
+  expect(anyUnsaved()).toBe(true)
+  await click(get('button', 'Add pictures'))
+  await click(get('button', 'Cancel', get('dialog', /Choose pictures/)))
+  expect(attached).toEqual([true])
+  await click(get('button', 'Remove picture 1'))
+  expect(anyUnsaved()).toBe(false)
+})
+
+it('uses the person’s own key for a favorite', async () => {
+  list.videos = [video()]
+  await page({ videoId: 'a'.repeat(16) })
+  const press = (key: string) => act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'Key' + key.toUpperCase(), bubbles: true, cancelable: true })) })
+  const asked = () => sent(`/api/videos/${'a'.repeat(16)}`, 'PATCH')
+  answers[`PATCH /api/videos/${'a'.repeat(16)}`] = video({ favorite: true })
+  act(() => setShortcut('viewer.favorite', 'q'))
+  await press('f')
+  expect(asked()).toEqual([])
+  await press('q')
+  expect(asked()).toEqual([{ favorite: true }])
+  act(() => setShortcut('viewer.favorite', null))
 })
 
 it('follows the server: progress, then the finished video', async () => {

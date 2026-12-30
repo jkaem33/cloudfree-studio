@@ -153,9 +153,6 @@ export const api = {
     json<Persona>(`/api/personas/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(p) }),
   deletePersona: (id: string) => json<unknown>(`/api/personas/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   notes: async () => (await json<{ notizen: Note[] }>('/api/notizen')).notizen,
-  addNote: (text: string) => json<Note>('/api/notizen', body({ text })),
-  updateNote: (id: string, text: string) =>
-    json<Note>(`/api/notizen/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ text }) }),
   deleteNote: (id: string) => json<unknown>(`/api/notizen/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   chat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}`),
   renameChat: (id: string, title: string) =>
@@ -320,7 +317,6 @@ export const api = {
   createProjekt: (p: ProjektInput) => json<Projekt>('/api/projekte', body(p)),
   patchProjekt: (id: string, p: Partial<ProjektInput>) =>
     json<Projekt>(`/api/projekte/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(p) }),
-  deleteProjekt: (id: string) => json<unknown>(`/api/projekte/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Into a project (null: out of any project). */
   assignProjekt: (projektId: string | null, opts: { chat_ids?: string[]; image_ids?: string[] }) =>
     json<{ projekt_id: string | null; chats: string[]; images: string[] }>('/api/projekte/zuordnen', body({ projekt_id: projektId, ...opts })),

@@ -189,6 +189,42 @@
   text-overflow: ellipsis;
 }
 
+/* a low window (200 % zoom): the form gets small, and the videos keep the height of a row to click */
+@media (max-height: 480px) {
+  .pane:not(.images--empty) .video-composer {
+    max-height: calc(100% - var(--header-h) - 88px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .video-way {
+    margin-bottom: 4px;
+  }
+  .film-empty {
+    margin-bottom: 0;
+    padding: 6px;
+  }
+  .film-empty :is(.film-empty__title, .film-empty__note) {
+    display: none;
+  }
+  .film-empty__ways {
+    margin-top: 0;
+  }
+  .film-strip {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    margin-bottom: 0;
+  }
+  .film-strip ul {
+    flex: 1;
+    min-width: 0;
+  }
+  .film-card,
+  .film-add button {
+    height: 62px;
+  }
+}
+
 /* ---------- no video model yet ---------- */
 .video-missing {
   display: flex;
@@ -505,7 +541,7 @@
 }
 .picture-pick__search {
   position: relative;
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 .picture-pick__search svg {

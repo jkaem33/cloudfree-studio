@@ -133,6 +133,7 @@ export const video: Shape<typeof en> = {
     sum: { one: '{count} Bild, {time}', other: '{count} Bilder, {time}' },
     tooLong: 'Ein Film kann höchstens 10 Minuten lang sein.',
     tooMany: 'Ein Film kann bis zu {max} Bilder haben. Der Rest wurde weggelassen.',
+    replaced: 'Bilder und Einstellungen ersetzt',
     clear: 'Alle entfernen',
   },
   pick: {

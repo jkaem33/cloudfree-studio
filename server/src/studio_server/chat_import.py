@@ -21,10 +21,12 @@ the model wrote beside the chat (canvas, artifacts) come along in the answer.
 from __future__ import annotations
 
 import codecs
+import errno
 import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import zipfile
 import zlib
@@ -41,6 +43,8 @@ CHATS_MAX = 50_000
 ENTRIES_MAX = 400_000
 NAMES_MAX = 5
 MEMORY = 3 * 1024**3
+FREE_BYTES = 500 * 1024**2  # must stay free on the drive
+LOOK_BYTES = 16 * 1024**2  # after so much written, look at the free space again: a small .zip can hold many gigabytes
 TITLE_MAX = 120
 
 _CONVERSATIONS = re.compile(r"conversations(?:[-_]\d+)?\.json", re.I)
@@ -498,6 +502,7 @@ def values(feed: Feed) -> Iterator[Any]:
 # ---- The process -------------------------------------------------------------------------------
 class Work:
     def __init__(self, folder: Path, total: int, say: Callable[[dict[str, Any]], None]) -> None:
+        self.folder, self.looked = folder, 0
         self.out = (folder / "chats.jsonl").open("wb")
         self.total, self.say = max(total, 1), say
         self.read = self.said = 0
@@ -526,6 +531,10 @@ class Work:
         self.keys.add(chat["key"])
         row = json.dumps(chat, ensure_ascii=False).encode("utf-8", "replace") + b"\n"
         at = self.out.tell()
+        if at + len(row) - self.looked > LOOK_BYTES:
+            self.looked = at
+            if shutil.disk_usage(self.folder).free < FREE_BYTES + len(row):
+                raise OSError(errno.ENOSPC, "FREE_BYTES")
         self.out.write(row)
         self.say({"chat": {**{k: chat[k] for k in ("key", "source", "title", "created_at", "updated_at", "attachments")},
                            "title": chat["title"] or line(next((m["content"] for m in chat["messages"] if m["content"]), ""), 80),
@@ -609,7 +618,7 @@ def _main(argv: list[str]) -> int:
     except zipfile.BadZipFile:
         say({"error": "zip"})
     except OSError as exc:
-        say({"error": "disk" if exc.errno == 28 else "read"})
+        say({"error": "disk" if exc.errno == errno.ENOSPC else "read"})
     except MemoryError:
         say({"error": "memory"})
     out.flush()

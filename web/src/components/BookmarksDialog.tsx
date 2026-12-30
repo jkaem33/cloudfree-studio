@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { BookmarkX, X } from 'lucide-react'
 import { chatViewApi, type Bookmark } from '../api/chatView'
 import { useChatAction } from '../lib/chatView'
@@ -39,7 +39,8 @@ function Bookmarks({ onClose, onOpenChat }: { onClose: () => void; onOpenChat: (
     }
   }, [])
   useEffect(() => void load(), [load, version])
-  useEffect(() => {
+  // closed before it leaves the page: only then the focus goes back to where it was opened
+  useLayoutEffect(() => {
     const d = ref.current
     if (d && !d.open) d.showModal()
     return () => d?.close()

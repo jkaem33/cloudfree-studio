@@ -29,7 +29,7 @@ from fastapi import HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from . import i18n, platform_support
-from .chat_import import CHATS_MAX, line
+from .chat_import import CHATS_MAX, FREE_BYTES, line
 from .chats import ChatStore, _row, auto_title
 from .i18n import msg
 from .security import PATH_BODY_LIMITS
@@ -42,7 +42,6 @@ log = logging.getLogger("studio.chat_import")
 
 PATH = "/api/chat-import"
 FILE_BYTES = 4 * 1024**3
-FREE_BYTES = 500 * 1024**2  # must stay free on the drive
 SCAN_SECONDS = 1800
 KEEP_SECONDS = 3600
 TITLES_MAX = 20  # named per reason for skipping
@@ -69,8 +68,8 @@ i18n.register({
         "de": "Diese .zip-Datei ist beschädigt. Lade den Export noch einmal herunter.",
     },
     "import.full": {
-        "en": "The drive ran full while the file was read. Free some space and try again.",
-        "de": "Das Laufwerk war voll, bevor die Datei gelesen war. Schaff etwas Platz und versuch es noch einmal.",
+        "en": "The free space on the drive was not enough to read this file. Free some space and try again.",
+        "de": "Der freie Platz auf dem Laufwerk reichte nicht, um diese Datei zu lesen. Schaff etwas Platz und versuch es noch einmal.",
     },
     "import.read": {"en": "The file could not be read.", "de": "Die Datei ließ sich nicht lesen."},
     "import.none": {
@@ -148,7 +147,11 @@ def store_chat(store: ChatStore, chat: dict[str, Any]) -> str:
     assert path is not None
     if state == "newer":
         old = store._read(path, chat["id"]) or {}
-        chat = {**{k: v for k, v in old.items() if k not in ("messages",)}, **chat}
+        before = old.get("messages") or []
+        # A message that is still the same stays the one it was: its bookmark and the summaries go by its id
+        chat = {**old, **chat, "messages": [
+            before[n] if n < len(before) and all(before[n].get(k) == m[k] for k in ("role", "content")) else m
+            for n, m in enumerate(chat["messages"])]}
     store._write(chat)
     st = path.stat()
     store._rows[path.name] = ((st.st_ino, st.st_size, st.st_mtime_ns), _row(chat))  # or the next list reads every new file again
@@ -179,6 +182,11 @@ class ChatImports:
             await asyncio.gather(job.task, return_exceptions=True)
         await asyncio.to_thread(shutil.rmtree, job.folder, True)
 
+    def _space(self, size: int) -> None:
+        missing = size + FREE_BYTES - shutil.disk_usage(self.work).free
+        if missing > 0:
+            raise HTTPException(507, msg("import.space", gb=f"{missing / 1024**3:.1f}"))
+
     async def receive(self, request: Request, name: str) -> Job:
         if self.arriving or self.job is not None and self.job.state == "importing":
             raise HTTPException(409, msg("import.busy"))
@@ -190,9 +198,7 @@ class ChatImports:
         try:
             await self.discard()
             self.work.mkdir(parents=True, exist_ok=True)
-            missing = size * 2 + FREE_BYTES - shutil.disk_usage(self.work).free
-            if missing > 0:
-                raise HTTPException(507, msg("import.space", gb=f"{missing / 1024**3:.1f}"))
+            self._space(size * 2)
             folder = self.work / (FOLDER + secrets.token_hex(6))
             folder.mkdir(mode=0o700)
             job = Job(folder, line(name, 200))
@@ -292,6 +298,7 @@ class ChatImports:
         if job.state != "ready":
             raise HTTPException(409, msg("import.not_ready"))
         chosen = [row for row in job.rows if row["key"] in keys]
+        self._space(sum(row["size"] for row in chosen))
         job.state, job.progress = "importing", 0.0
         job.task = asyncio.create_task(self._store(job, chosen, i18n.current_lang()))
 

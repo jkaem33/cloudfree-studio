@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Search, Upload, X } from 'lucide-react'
 import { api, imageThumbUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
@@ -30,9 +30,11 @@ export function PicturePick({ many, onTake, onFiles, onClose }: {
   const [again, setAgain] = useState(0)
   useToastHost(ref, true)
 
-  useEffect(() => {
+  // closed before it leaves the page: only then the focus goes back to where it was opened
+  useLayoutEffect(() => {
     const d = ref.current
     if (d && !d.open) d.showModal()
+    return () => d?.close()
   }, [])
   useEffect(() => {
     const wait = window.setTimeout(() => setAsked(query.trim()), 250)

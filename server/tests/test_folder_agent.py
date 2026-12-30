@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from studio_server import agent_protocol, folder_agent
+from studio_server import agent_files, agent_protocol, folder_agent
 from studio_server.agent_protocol import Watch, parse, parse_verdict, plan_text, system_prompt, tasks_of
 from studio_server.folder_agent import counts
 from studio_server.text_edits import EditError
@@ -208,6 +208,20 @@ def test_only_folders_that_may_be_shared(client, work, fake_llm, folder, setting
     assert client.get("/api/agent").json()["runs"] == []
 
 
+def test_never_the_folder_of_studio(work, make_app, settings, monkeypatch):
+    """Also what lies beside its data there, as the data from before a restore."""
+    monkeypatch.setenv("STUDIO_WISSEN_ROOT", str(settings.home.parent))
+    old = settings.home / "before-restore-2026-12-01-101010" / "chats"
+    old.mkdir(parents=True)
+    with TestClient(make_app(), base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+        for folder in (settings.home, old):
+            assert c.post(RUNS, json={"folder": str(folder), "goal": "x"}).status_code == 422
+        rel = agent_files.Folder(settings.home.parent, c.app.state.studio.wissen.folders)
+        with pytest.raises(agent_files.Refused) as error:
+            rel.path(f"{settings.home.name}/{old.parent.name}")
+        assert error.value.key == "agent.file.studio"
+
+
 def test_secrets_are_named_and_not_read(client, work, fake_llm):
     run = ended(client, start(client, work, fake_llm, ['{"do":"read","path":"key.pem"}', '{"do":"list"}', finish(), OK]))
     assert {(s["path"], s["why"]) for s in run["skipped"]} == {(".env", "hidden"), ("key.pem", "secret")}
@@ -299,6 +313,28 @@ def test_the_whole_file_again(client, work, fake_llm):
         create("a.txt", "alles neu"), '{"do":"read","path":"a.txt"}', create("a.txt", "alles neu"), finish(), OK]))
     assert [s["ok"] for s in run["steps"]][:3] == [False, True, True]
     assert [(c["kind"], c["added"], c["removed"]) for c in run["changes"]] == [("edit", 1, 3)]
+
+
+def test_the_whole_file_only_after_all_of_it(client, work, fake_llm, monkeypatch):
+    monkeypatch.setattr(folder_agent, "READ_LINES", 2)
+    again = create("a.txt", "eins\nzwei\ndrei\nvier")
+    run = ended(client, start(client, work, fake_llm, [
+        '{"do":"read","path":"a.txt"}', again, '{"do":"read","path":"a.txt","from":3}', again, again.replace("vier", "fünf"), finish(), OK],
+        rights="allow"))
+    # after its own change the model still knows the file
+    assert [s["ok"] for s in run["steps"]][:5] == [True, False, True, True, True]
+    assert (work / "a.txt").read_text(encoding="utf-8") == "eins\nzwei\ndrei\nfünf\n"
+
+
+def test_a_folder_that_is_gone_for_now(client, work, fake_llm):
+    run_id = start(client, work, fake_llm, [create("n.txt", "x"), finish(), OK])
+    change = ended(client, run_id)["changes"][0]
+    body = {"accept": True, "changes": [{"id": change["id"], "rev": change["rev"]}]}
+    work.rename(work.with_name("Away"))
+    answer = client.post(f"{RUNS}/{run_id}/decide", json=body)
+    assert answer.status_code == 409 and "Work" in answer.json()["detail"]
+    work.with_name("Away").rename(work)
+    assert client.post(f"{RUNS}/{run_id}/decide", json=body).json()["changes"][0]["state"] == "accepted"
 
 
 def test_other_kinds_of_files_can_be_moved(client, work, fake_llm):
@@ -452,6 +488,15 @@ def test_only_the_last_runs_stay(client, work, fake_llm, monkeypatch):
         ids.append(start(client, work, fake_llm, [finish(), OK]))
         ended(client, ids[-1])
     assert [r["id"] for r in client.get("/api/agent").json()["runs"]] == [ids[2], with_proposal]
+
+
+def test_a_new_run_stays_beside_open_proposals(client, work, fake_llm, monkeypatch):
+    monkeypatch.setattr(folder_agent, "RUNS_KEPT", 2)
+    ids = []
+    for n in range(3):
+        ids.append(start(client, work, fake_llm, [create(f"{n}.txt", "x"), finish(), OK]))
+        assert ended(client, ids[-1])["status"] == "done"
+    assert [r["id"] for r in client.get("/api/agent").json()["runs"]] == [ids[2], ids[1]]
 
 
 # ---- Enterprise ------------------------------------------------------------------------------------

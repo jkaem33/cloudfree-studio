@@ -18,7 +18,8 @@ export function rememberQuestions(chat: string, questions: string[]) {
   seen.delete(chat)
   seen.set(chat, questions.slice(-MOST))
 }
-export const forgetQuestions = () => seen.clear()
+/** Of a deleted chat; without one, of all. */
+export const forgetQuestions = (chat?: string) => void (chat === undefined ? seen.clear() : seen.delete(chat))
 
 /** Newest first; a text that comes several times stands where it was used last. */
 export function questionList(chat: string | null, own: string[]): string[] {

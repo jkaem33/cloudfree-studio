@@ -49,10 +49,13 @@ class _Reader:
         self.size = 0
 
     def count(self, text: str) -> str:
-        self.size += len(text) + 1
+        self.room(len(text) + 1)
+        return text
+
+    def room(self, size: int) -> None:
+        self.size += size
         if self.size > MAX_CHARS:
             raise _Full
-        return text
 
     def order(self) -> list[str]:
         """Parts of the slides in the order of the presentation."""
@@ -194,6 +197,7 @@ class _Reader:
         labels = {i: text for s in reversed(series) for i, text in s["cat"].items()}
         points = sorted({i for s in series for i in s["val"]} | set(labels))
         if points and series:
+            self.room(len(points) * len(series))  # also the empty cells: one number per series makes a square of them
             out.append({"rows": [["", *(s["tx"].get(0, "") for s in series)],
                                  *([labels.get(i, str(i + 1)), *(_plain_number(s["val"].get(i, "")) for s in series)] for i in points)]})
         return out

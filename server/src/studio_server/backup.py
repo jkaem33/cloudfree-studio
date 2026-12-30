@@ -77,11 +77,12 @@ KEPT_NOTE = "kept.json"  # in a kept folder until it has its manifest: which par
 MARGIN_BYTES = 200 * 1024 * 1024
 MAX_ROUNDS = 5
 CHUNK = 1024 * 1024
-_TRASH = {"papierkorb", "trash"}
+_TRASH = {"papierkorb", "trash", ".trash"}  # the last one: platform_support.move_to_trash on a drive without a Trash
 # These describe model files on this computer: a restore adds to them and removes nothing
 _MODEL_LISTS = ("model_state", "hub_models", "adapters")
-# Files of Finder, Explorer and external drives, and half-written files of storage.write_json
-_JUNK = re.compile(r"\._.*|\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\..*\.tmp|"
+# Files of Finder, Explorer and external drives, half-written files of storage.write_json, and what
+# was sent to the video area: an order has its own copy
+_JUNK = re.compile(r"\._.*|\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\..*\.tmp|.*\.upload|"
                    r"\.(Spotlight-V100|Trashes|fseventsd|TemporaryItems|DocumentRevisions-V100)", re.IGNORECASE)
 
 i18n.register({
@@ -603,6 +604,7 @@ def _adapt(settings: Settings, folder: Callable[[str], Path]) -> None:
     """What must not simply go on in another place or at another time. `folder(part)`: the copy."""
     from .jobs import TERMINAL_STATES
     from .night_shift import ACTIVE_PHASES
+    from .videos import STOPPED, WORKING
 
     path = folder("schedules")
     rows = read_json(path)
@@ -627,6 +629,10 @@ def _adapt(settings: Settings, folder: Callable[[str], Path]) -> None:
     data = read_json(path)
     if isinstance(data, dict):
         write_json(path, {**data, "id": uuid4().hex}, mode=0o600)
+    for path in folder("videos").glob("*.json"):
+        row = read_json(path)
+        if isinstance(row, dict) and row.get("state") in WORKING:
+            write_json(path, {**row, "state": STOPPED})  # "Try again" starts it
 
 
 def _copy_verified(source: Settings, files: dict[str, str], target: Callable[[str], Path], control: Control) -> None:

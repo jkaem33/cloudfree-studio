@@ -52,6 +52,7 @@ async function open(patch: Partial<StudioImage> = {}) {
   expect(host.textContent).toContain('use prompt')
 }
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
   for (const f of [seen.setDraft, seen.focus, seen.toast]) f.mockReset()

@@ -52,6 +52,24 @@ def test_one_file_has_one_name(folder):
     assert folder.path("übung.TXT")[0] == "Übung.txt"
 
 
+def test_no_second_name(folder, monkeypatch):
+    """The short names of Windows are no entry of the folder: STUDIO~1 would go past every check."""
+    (folder.root / "studio" / "chats.json").write_text("x")
+    real = os.path.lexists
+    monkeypatch.setattr(agent_files.os.path, "lexists", lambda p: Path(p).name == "STUDIO~1" or real(p))
+    for new in (True, False):
+        assert refused(folder.path, "STUDIO~1/chats.json", new=new) == "agent.file.name"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems have no such names")
+def test_a_name_that_is_no_text(folder):
+    (folder.root / os.fsdecode(b"\xfcber.txt")).write_text("needle")
+    left_out = []
+    assert "needle" not in str(folder.search("needle")) and [n for n, *_ in folder.walk(note=lambda *row: left_out.append(row))] == ["sub"]
+    assert ("\ufffdber.txt", "agent.file.name") in left_out
+    assert refused(folder.path, os.fsdecode(b"\xfcber.txt")) == "agent.file.name"
+
+
 def test_closed_files(folder):
     root = folder.root
     for name in (".hidden", ".git/config", "node_modules/x.js", "studio/chats.json"):

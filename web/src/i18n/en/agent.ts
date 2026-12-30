@@ -161,6 +161,7 @@ export const agent = {
       studio: 'belongs to Studio',
       skipped_dir: 'a folder with files of programs',
       denied: 'no permission',
+      name: 'its name cannot be read',
     },
     log: 'Every step ({count})',
     saveLog: 'Save as Markdown',

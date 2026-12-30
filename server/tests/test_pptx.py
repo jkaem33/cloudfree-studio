@@ -99,6 +99,18 @@ def test_limits_of_one_file(monkeypatch):
     assert view["total"] == 5 and 0 < len(view["slides"]) < 5
 
 
+def test_a_chart_with_a_number_in_each_of_many_series_is_no_huge_table():
+    space = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+
+    def chart(count):
+        series = "".join(f'<c:ser><c:val><c:pt idx="{n}"><c:v>1</c:v></c:pt></c:val></c:ser>' for n in range(count))
+        return pptx_text.slides(deck(f'<p:graphicFrame><c:chart xmlns:c="{space}" r:id="c1"/></p:graphicFrame>', extra={
+            "ppt/slides/_rels/slide1.xml.rels": rels(c1=("chart", "../charts/chart1.xml")),
+            "ppt/charts/chart1.xml": f'<c:chartSpace xmlns:c="{space}"><c:chart><c:plotArea>{series}</c:plotArea></c:chart></c:chartSpace>'}))
+    assert len(chart(40)["slides"][0]["blocks"][0]["rows"]) == 41
+    assert chart(2000) == {"slides": [], "total": 1}
+
+
 def test_the_view_is_read_in_its_own_process():
     assert asyncio.run(pptx_text.slides_isolated(TWO)) == pptx_text.slides(TWO)
     with pytest.raises(DocumentError):

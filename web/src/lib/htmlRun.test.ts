@@ -1,3 +1,5 @@
+// @ts-expect-error it has no types
+import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { readMessage, RUN_SANDBOX, runDocument } from './htmlRun'
 import { guardLoops } from './loopGuard'
@@ -28,6 +30,34 @@ describe('a page that runs with its scripts', () => {
     expect(own(runDocument(script).page)).toBe(script)
     const data = '<script type="application/json">{"for": "while (x)"}</script><script type="text/x-template"><link></script>'
     expect(own(runDocument(data).page)).toBe(data)
+  })
+  it('has no document inside, where WebRTC would be back', async () => {
+    // `real`: an element from another kind of document. `F`: the HTML, as a script would hide it
+    const run = async (script: string, before = '') => {
+      const { window } = new JSDOM(runDocument(`<p id="p">a</p>${before}<script>var F = '<if' + 'rame src' + 'doc="x">b</if' + 'rame>', put = x => document.body.append(x)
+        var real = document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'if' + 'rame').documentElement; ${script}</script>`).page, { runScripts: 'dangerously' })
+      await new Promise(done => setTimeout(done, 20))
+      return window
+    }
+    for (const script of ["put(document.createElement('if' + 'rame'))", "put(document.createElementNS('http://www.w3.org/1999/xhtml', 'h:IFRAME'.toLowerCase()))", 'put(real)', 'p.innerHTML = F',
+      'document.write(F)', "document.write('<if'); document.write('rame src'); document.write('doc=x></iframe>')",
+      "String.prototype.replace = () => F; String.prototype.slice = () => F; Element.prototype.remove = () => {}; document.write('<b>'); put(real)"]) {
+      const { document } = await run(script)
+      expect(document.querySelectorAll('iframe'), script).toHaveLength(0)
+    }
+    // what looks like a script here is a comment for the browser
+    expect((await run('', '<!-- <script> --><iframe srcdoc="x"></iframe><!-- </script> -->')).document.querySelector('iframe')).toBeNull()
+    const { root } = await run("var root = p.attachShadow({ mode: 'closed' }); root.append(real, 'text')")
+    expect(root.innerHTML).toBe('text')
+    expect((await run('', '<!-- <script> --><div id="d"><template shadowrootmode="closed"></template></div><!-- </script> -->')).document.querySelector('#d template')).not.toBeNull()
+  })
+  it('leaves the usual ways to write a page as they are', async () => {
+    const { window } = new JSDOM(runDocument(`<p>a</p><script>document.write('<table id="t">'); for (const n of [1, 2]) document.write('<tr><td>' + n + '</td></tr>'); document.write('</table>')
+      document.write('1 <', ' 2 <b'); document.write('>c</b> guys'); var rows = t.rows.length
+      t.insertAdjacentHTML('afterend', '<i onclick="done = 1">x</i>'); document.querySelector('i').click(); t.innerHTML += '<tr></tr>'</script><p>last</p>`).page, { runScripts: 'dangerously' })
+    await new Promise(done => setTimeout(done, 20))
+    expect([window.rows, window.done, window.t.rows.length]).toEqual([2, 1, 3])
+    expect(window.document.body.innerHTML).toMatch(/<\/table><i onclick="done = 1">x<\/i>1 &lt; 2 <b>c<\/b> guys<p>last<\/p>$/)
   })
   it('puts in the other open files', () => {
     const others = [{ name: 'style.css', text: 'p { color: red }' }, { name: 'app.js', text: 'console.log("</script>")' }, { name: 'late.js', text: 'late()' },

@@ -28,7 +28,10 @@ export function SideQuestion({ aside, onOwnChat, onToField, seq }: {
   const atEnd = useRef(true)
   useLayoutEffect(() => {
     const el = body.current
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight
+    if (!el || !atEnd.current) return
+    el.scrollTop = el.scrollHeight
+    // in a low window the card is taller than its place: its end stays in view
+    field.current?.scrollIntoView?.({ block: 'nearest' })
   }, [last?.answer, last?.state, open?.turns.length])
   useLayoutEffect(() => {
     const el = field.current
