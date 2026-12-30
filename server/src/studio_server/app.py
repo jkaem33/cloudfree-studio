@@ -114,7 +114,7 @@ from .image_engines import create_image_engine
 from . import catalog, hardware
 from . import knowledge as knowledge_module
 from . import audio_tools, creative, layers, note_tool, platform_support, research, sources, workflows, workspace_state
-from . import answer_manners, chat_hints, chat_shelf
+from . import answer_manners, chat_flow, chat_hints, chat_shelf, condense
 from . import folder_agent, html_run
 from .chat_sources import quote_chats
 from .netwatch import NetWatch
@@ -292,6 +292,8 @@ class RegenerateIn(BaseModel):
     profile: Profile | None = None
     # Last message the page shows; if the chat has newer ones, nothing is replaced (409 `stale`)
     last_message_id: str | None = Field(default=None, max_length=64)
+    # Another installed chat model for this answer only (id from the catalog)
+    model: str | None = Field(default=None, max_length=200)
 
 
 class EditIn(BaseModel):
@@ -454,6 +456,7 @@ class EinstellungenIn(BaseModel):
     suggest_notes: StrictBool | None = None
     chat_follow_ups: StrictBool | None = None
     chat_recap: StrictBool | None = None
+    auto_condense: StrictBool | None = None
     chat_check: StrictBool | None = None
     answer_manner: str | None = Field(default=None, max_length=40)
     usage_overview: StrictBool | None = None
@@ -794,7 +797,10 @@ class Studio:
         ):
             tokens = self.assistant._estimate_history(chat)
             estimated = True
-        return {"tokens": tokens, "limit": limit, "warn_at": int(limit * CONTEXT_WARN), "estimated": estimated}
+        warn_at = int(limit * CONTEXT_WARN)
+        # the page then says that there is nothing to do, and a full chat still takes a question
+        condenses = (tokens or 0) >= warn_at and self.einstellungen.get("auto_condense") and condense.pick(chat, keep=1) is not None
+        return {"tokens": tokens, "limit": limit, "warn_at": warn_at, "estimated": estimated, **({"condenses": True} if condenses else {})}
 
     def update_locked(self) -> bool:
         """An update changed (or is changing) the files on disk: start no new work until the restart."""
@@ -2238,6 +2244,7 @@ def create_app(
             "persona_id": chat.get("persona_id"),
             "context": studio.chat_context_info(chat),
             "meter": chat_meter(chat),
+            "condensed": condense.view(chat),
         }
 
     def check_persona(persona_id: str | None) -> str | None:
@@ -2247,12 +2254,15 @@ def create_app(
             raise HTTPException(422, msg("app.persona_missing"))
         return persona_id
 
-    def chat_stream(run) -> EventSourceResponse:
+    def chat_stream(run, stop_on_disconnect: bool = False) -> EventSourceResponse:
         return EventSourceResponse(
-            studio.assistant.stream(run, stop_on_disconnect=False),
+            studio.assistant.stream(run, stop_on_disconnect=stop_on_disconnect),
             ping=SSE_PING_SECONDS,
             headers=SSE_HEADERS,
         )
+
+    condense.register(app, studio, chat_stream)
+    chat_flow.register(app, studio, chat_stream)
 
     @app.get("/api/chats")
     async def list_chats():
@@ -2751,11 +2761,18 @@ def create_app(
 
     @app.post("/api/chats/{chat_id}/regenerate")
     async def regenerate(chat_id: str, body: RegenerateIn | None = None):
+        found = await studio.models.guest(body.model) if body and body.model else None
         run = studio.assistant.start_regenerate(
             chat_id, body.thinking if body else None, body.profile if body else None,
             level=body.thinking_level if body else None,
             last_seen=body.last_message_id if body else None,
+            guest=(found[0].id, found[1], found[0].name) if found else None,
         )
+        if found and run.task is not None:
+            # its files stay until the answer is there
+            using = studio.models.using(found[0])
+            using.__enter__()
+            run.task.add_done_callback(lambda _: using.__exit__(None, None, None))
         return chat_stream(run)
 
     @app.post("/api/chats/{chat_id}/messages/{message_id}/edit")

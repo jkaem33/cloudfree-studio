@@ -4,6 +4,7 @@
 import type { ModelsStatus } from './models'
 import type { ChatSource, NoteSuggestion, ResearchState } from './sources'
 import type { ConnectionCall } from '../lib/connections'
+import type { CondensedPart } from './flow'
 
 export type LlmState = 'unloaded' | 'loading' | 'ready' | 'generating'
 export type Workbench = 'frei' | 'text' | 'bild'
@@ -721,6 +722,8 @@ export interface ChatContextInfo {
   warn_at: number
   /** The count is an estimate (no measured context from the model yet). 2.1; absent on older servers. */
   estimated?: boolean
+  /** Studio condenses the older part by itself before the chat is full (condense.py). */
+  condenses?: boolean
 }
 
 /** The last answer of a chat: speed and time (chat meter, 2.1). */
@@ -753,6 +756,8 @@ export interface InterruptedEdit {
 
 export interface Chat extends ChatSummary {
   messages: ChatMessage[]
+  /** Parts the model reads as a short version (api/flow.ts). */
+  condensed?: CondensedPart[]
   /** The server is still writing an answer in this chat (it keeps going if the client disconnects). */
   generating?: boolean
   /** Qwen is summarizing this chat for a continuation. */
@@ -1025,6 +1030,8 @@ export interface Settings {
   bilder_im_chat: boolean
   /** The chat model may suggest notes (tool "suggest_note"). */
   suggest_notes?: boolean
+  /** Condense the older part of a chat before it is full. */
+  auto_condense?: boolean
   /** Beside a chat (chat_hints.py): next questions, "where we stood", "What am I missing?" after longer answers. */
   chat_follow_ups?: boolean
   chat_recap?: boolean
@@ -1056,7 +1063,7 @@ export interface Settings {
 }
 
 export type SettingsPatch = Partial<
-  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat' | 'suggest_notes' | 'language' | 'chat_follow_ups' | 'chat_recap' | 'chat_check' | 'answer_manner' | 'usage_overview'>
+  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat' | 'suggest_notes' | 'auto_condense' | 'language' | 'chat_follow_ups' | 'chat_recap' | 'chat_check' | 'answer_manner' | 'usage_overview'>
 >
 
 /* ---------- Projects: chats, images and a style bundled; the context goes to Qwen ---------- */

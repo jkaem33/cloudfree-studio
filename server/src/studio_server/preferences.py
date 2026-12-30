@@ -21,6 +21,7 @@ steps, sampler, shift) stay fixed and are deliberately not adjustable here (SPEC
 - `bilder_im_chat`: Qwen may order drafts in the chat itself (tool "bild_erzeugen");
   False = Qwen does not get the tool.
 - `suggest_notes`: the model may suggest a note about the person (note_tool.py); only a click saves it.
+- `auto_condense`: condense the older part of a chat before it is full (condense.py).
 - `chat_follow_ups`, `chat_recap`, `chat_check`: short extra runs beside the chat (chat_hints.py):
   next questions, "where we stood" after a break, and a look for something overlooked.
 - `answer_manner`: manner of answering for new chats (answer_manners.py); None = standard.
@@ -56,6 +57,7 @@ DEFAULTS: dict[str, Any] = {
     # Big ideas: images right in the chat
     "bilder_im_chat": True,
     "suggest_notes": True,
+    "auto_condense": True,
     # Beside the chat (chat_hints.py); the look after every answer costs time, so it is off
     "chat_follow_ups": True,
     "chat_recap": True,
@@ -64,7 +66,7 @@ DEFAULTS: dict[str, Any] = {
     "usage_overview": True,
 }
 # Switches (true/false) instead of a choice
-BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren", "bilder_im_chat", "suggest_notes", "chat_follow_ups", "chat_recap", "chat_check", "usage_overview")
+BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren", "bilder_im_chat", "suggest_notes", "auto_condense", "chat_follow_ups", "chat_recap", "chat_check", "usage_overview")
 
 i18n.register({
     "settings.unknown_format": {"en": "Unknown format.", "de": "Unbekanntes Format."},

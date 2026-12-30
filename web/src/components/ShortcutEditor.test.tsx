@@ -45,14 +45,14 @@ it('records new keys; nothing else in Studio hears them', () => {
   click(button(row('New chat'), /^Change the keys/))
   expect(row('New chat').textContent).toContain('Press the new keys')
   press('Shift', { shiftKey: true })
-  expect(press('y', { ctrlKey: true, shiftKey: true, code: 'KeyY' }).defaultPrevented).toBe(true)
-  expect(shortcut('app.newChat')).toBe('mod+shift+y')
+  expect(press('s', { ctrlKey: true, shiftKey: true, code: 'KeyS' }).defaultPrevented).toBe(true)
+  expect(shortcut('app.newChat')).toBe('mod+shift+s')
   expect(app).not.toHaveBeenCalled()
-  expect(row('New chat').textContent).toContain('Ctrl⇧Y')
+  expect(row('New chat').textContent).toContain('Ctrl⇧S')
   window.removeEventListener('keydown', app)
   // the overview shows the changed keys
   click(button(host, /^Done$/))
-  expect(host.querySelector('.keys-list')!.textContent).toContain('Ctrl⇧Y')
+  expect(host.querySelector('.keys-list')!.textContent).toContain('Ctrl⇧S')
 })
 
 it('names what already has the keys and takes them only after a click', () => {

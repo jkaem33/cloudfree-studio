@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager
 
-from . import chat_tool, connections, i18n, note_tool, skills, talk
+from . import chat_tool, condense, connections, i18n, note_tool, skills, talk
 from .api_tools import ToolsUnsupported
 from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
@@ -452,6 +452,8 @@ class Assistant:
         self.on_skill: Callable[[str | None, str, str], None] | None = None
         # connected programs (connections.py), set when the routes are registered
         self.connections: connections.Connections | None = None
+        # condensing a part of a chat (condense.py), likewise
+        self.condenser: condense.Condenser | None = None
         # finished chat runs (by run id), still resumable for a short while
         self._recent: dict[str, Run] = {}
         self.resume_keep_seconds = RESUME_KEEP_SECONDS
@@ -544,8 +546,9 @@ class Assistant:
         # attached images as `images` (id and name), resolved in `_vision_history`.
         # Answers with image jobs (tool "bild_erzeugen") carry `auftraege`; `_with_tools`
         # turns them into tool calls with results, otherwise into notes in the text
+        # Condensed parts (condense.py) stand there as one exchange
         out: list[dict[str, Any]] = []
-        for m in chat.get("messages") or []:
+        for m in condense.for_model(chat):
             auftraege = [a for a in (m.get("auftraege") or []) if isinstance(a, dict)] if m.get("role") == "assistant" else []
             calls = m.get("calls") if m.get("role") == "assistant" else None
             if m.get("role") not in ("user", "assistant") or (not m.get("content") and not auftraege and not calls):
@@ -723,7 +726,9 @@ class Assistant:
             if value is None and stats.get("prompt_tokens") is not None:
                 value = int(stats.get("prompt_tokens") or 0) + int(stats.get("tokens") or 0)
             if value:
-                return int(value)
+                # parts condensed (or taken back) since this measurement
+                moved = int(stats.get("condensed_saved") or 0) - condense.saved_tokens(chat)
+                return max(1, int(value) + moved)
         return None
 
     def _estimate_history(self, chat: dict[str, Any]) -> int:
@@ -732,11 +737,12 @@ class Assistant:
 
     def _used(self, chat: dict[str, Any], before: list[dict[str, Any]]) -> int:
         """Tokens in the context after the messages `before`, estimated while nothing is measured."""
-        base = self.context_tokens({"messages": before})
+        shown = {"messages": before, "condensed": chat.get("condensed")}
+        base = self.context_tokens(shown)
         if base is None:
             # nothing measured yet (a measurement already contains base instruction and notes)
             system, _ = self._system(chat)
-            base = self._estimate_history({"messages": before}) + estimate_tokens(sum(len(m["content"]) for m in system))
+            base = self._estimate_history(shown) + estimate_tokens(sum(len(m["content"]) for m in system))
         return base
 
     def room(self, chat: dict[str, Any], level: str) -> int:
@@ -848,13 +854,18 @@ class Assistant:
             user_msg["skill"] = {k: skill[k] for k in ("id", "name", "text")}
         if spoken:
             user_msg["spoken"] = True
-        self._check_room(chat, chat["messages"], user_msg, level)
+        # a chat that is nearly full: condense its older part first (setting `auto_condense`)
+        span = self.condenser.plan(chat, user_msg, level) if self.condenser is not None and begin is None else None
+        self._check_room(self.condenser.shadow(chat, span) if span else chat, chat["messages"], user_msg, level)
         saved = self.chats.append(chat_id, user_msg)
         if skill and self.on_skill:
             self.on_skill(chat_id, skill["id"], "hand")
         if begin is not None and saved is not None:
             return begin(chat_id, saved["id"], level, profile)
-        run = self._start_chat_run(chat_id, level, profile)
+        if span and saved is not None:
+            run = self.condenser.begin(chat_id, saved["id"], level, profile, span)
+        else:
+            run = self._start_chat_run(chat_id, level, profile)
         if wissen is not None:
             self._show_passages(run, user_msg)
         return run
@@ -867,8 +878,9 @@ class Assistant:
     def start_regenerate(
         self, chat_id: str, thinking: bool | None = None, profile: str | None = None, *,
         level: str | None = None, last_seen: str | None = None,
+        guest: tuple[str, Callable[[], Any], str] | None = None,
     ) -> Run:
-        """"Regenerate": replace the answers after the last own message."""
+        """"Regenerate": replace the answers after the last own message. `guest`: another model writes (`_start_chat_run`)."""
         chat = self.check_can_start(chat_id, as_shown=True, last_seen=last_seen)
         msgs = chat["messages"]
         at = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=None)
@@ -884,7 +896,7 @@ class Assistant:
         if question.get("wissen") != last_user.get("wissen"):
             self.chats.update_message(chat_id, last_user["id"],
                                       {k: question[k] for k in ("wissen", "wissen_hinweis")})
-        return self._start_chat_run(chat_id, level, profile, replaces=True)
+        return self._start_chat_run(chat_id, level, profile, replaces=True, guest=guest)
 
     def start_edit(
         self,
@@ -1051,9 +1063,10 @@ class Assistant:
 
     def _start_chat_run(
         self, chat_id: str, level: str, profile: str | None = None, mode: str = "answer", replaces: bool = False,
-        run: Run | None = None,
+        run: Run | None = None, guest: tuple[str, Callable[[], Any], str] | None = None,
     ) -> Run:
-        """`run`: goes on with this one (research.py) instead of a new one."""
+        """`run`: goes on with this one (research.py) instead of a new one. `guest`: id, factory and name of
+        another model that writes this answer (LLMService.borrow)."""
         thinking = level != "off"
         chat = self.chats.get(chat_id)
         if chat is None:
@@ -1073,6 +1086,11 @@ class Assistant:
         prompt = self._chat_prompt(chat, thinking, cont)
         messages, history, system_key = prompt.messages, prompt.history, prompt.system_key
         tools, vision, cache = prompt.tools, prompt.vision, prompt.cache
+        if guest is not None:
+            # another model for this answer only: it knows neither the tools nor the cache of this chat
+            messages = [*self._system(chat)[0], *self._as_text(self._history(chat))]
+            tools, vision, cache = [], False, None
+        out_of_context = condense.saved_tokens(chat)
         foreign = has_foreign_text(chat)
         # a call the model was not offered orders nothing (images off, or a temporary chat)
         offers_images = any(t["function"]["name"] == chat_tool.TOOL_NAME for t in tools)
@@ -1203,9 +1221,11 @@ class Assistant:
                     "continued": int(prev.get("continued") or 0) + 1,
                     **{k: True for k in THINKING_NOTES if prev.get(k)},
                 }
-            if self.llm.model_name:
+            if guest is not None or self.llm.model_name:
                 # the name above the answer and in exports: a chat can switch models in between
-                stats = {**stats, "model": self.llm.model_name}
+                stats = {**stats, "model": guest[2] if guest is not None else self.llm.model_name}
+            if out_of_context:
+                stats = {**stats, "condensed_saved": out_of_context}
             fields = {
                 "content": answer,
                 "thinking": thought or None,
@@ -1276,6 +1296,7 @@ class Assistant:
             level=level,
             **({"images": images} if images else {}),
             **({"tools": tools, "tools_fallback": prompt.fallback} if tools else {}),
+            **({"guest": guest[:2]} if guest is not None else {}),
         )
         self._chat_changed(run)
         return run

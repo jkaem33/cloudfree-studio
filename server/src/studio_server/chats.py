@@ -392,7 +392,7 @@ class ChatStore:
             if message.get("id") != message_id:
                 continue
             now = now_iso()
-            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "temporary", "manner") if key in source}
+            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "temporary", "manner", "condensed") if key in source}
             branch.update(id=secrets.token_hex(16), title=("⑂ " + source["title"])[:TITLE_MAX],
                           auto_title=False, created_at=now, updated_at=now,
                           messages=source["messages"][:index + 1])

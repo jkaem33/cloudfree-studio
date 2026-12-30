@@ -19,7 +19,7 @@ from typing import Any
 from xml.sax.saxutils import quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import charts, i18n
+from . import choices, charts, i18n
 from .export import document_label, source_label
 from .i18n import msg
 from .markdown_html import render
@@ -95,6 +95,7 @@ def blocks(markdown: str) -> list[dict[str, Any]]:
     lines: list[str] = []
     found: list[dict[str, Any]] = []
     fence, language, start = "", "", 0
+    markdown = choices.plain(markdown)
     for line in markdown.replace("\r\n", "\n").split("\n"):
         if fence:
             lines.append(line)

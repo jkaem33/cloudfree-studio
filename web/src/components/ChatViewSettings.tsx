@@ -26,6 +26,8 @@ export function ChatViewRows({ settings: s, save, row }: {
         onChange={(v) => void save('chat_recap', { chat_recap: v })} {...row('chat_recap')} />
       <ToggleRow label={t('chatView.settings.check')} hint={t('chatView.settings.checkHint')} checked={!!s.chat_check}
         onChange={(v) => void save('chat_check', { chat_check: v })} {...row('chat_check')} />
+      <ToggleRow label={t('flow.condense.settings')} hint={t('flow.condense.settingsHint')} checked={s.auto_condense !== false}
+        onChange={(v) => void save('auto_condense', { auto_condense: v })} {...row('auto_condense')} />
     </>
   )
 }

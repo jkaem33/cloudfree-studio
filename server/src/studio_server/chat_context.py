@@ -273,6 +273,16 @@ i18n.register({
               "eine Überschrift (##), darunter wenige kurze Stichpunkte, eine Tabelle oder ein Diagramm, und was gesagt "
               "werden soll in einer Zeile, die mit Notizen: beginnt.",
     },
+    # Questions with buttons (web: ChoiceBlock.tsx)
+    "context.choice": {
+        "en": "If you cannot go on without a decision by the user, ask for it with a block with the language choice and this JSON: "
+              "{\"question\": \"…\", \"options\": [\"…\", \"…\"]}, with two to five short options. The user picks one with a click or "
+              "writes something else. Put it at the end of your message, and use it only when the answer really changes what you do.",
+        "de": "Wenn du ohne eine Entscheidung des Nutzers nicht weiterkommst, frag danach mit einem Block mit der Sprache choice und "
+              "diesem JSON: {\"question\": \"…\", \"options\": [\"…\", \"…\"]}, mit zwei bis fünf kurzen Möglichkeiten. Der Nutzer wählt "
+              "eine per Klick oder schreibt etwas anderes. Setz ihn ans Ende deiner Nachricht, und nur, wenn die Antwort wirklich "
+              "ändert, was du tust.",
+    },
     "context.earlier_chat": {"en": "an earlier chat", "de": "einem früheren Chat"},
     "context.continues": {
         "en": "This chat continues “{origin}”. Summary of the conversation so far:",
@@ -649,7 +659,14 @@ class ChatContext:
         pid = (chat or {}).get("persona_id")
         return self.personas.get(pid) if isinstance(pid, str) and pid else None
 
-    def build(self, chat: dict[str, Any] | None, now: datetime | None = None) -> tuple[str, str]:
+    def sections(self, chat: dict[str, Any] | None) -> list[tuple[str, str]]:
+        """The parts of the system message with a name each, for "what fills this chat" (chat_flow.py)."""
+        parts: list[tuple[str, str]] = []
+        self.build(chat, parts=parts)
+        return parts
+
+    def build(self, chat: dict[str, Any] | None, now: datetime | None = None,
+              parts: list[tuple[str, str]] | None = None) -> tuple[str, str]:
         """(system message, key). The key changes when the content changes (instruction,
         persona, notes, summary, date, language), but not with the time of day: so the
         prompt cache of a chat stays valid through the day."""
@@ -665,23 +682,25 @@ class ChatContext:
                 projekt = None
         notes = self.notes_for(projekt)
         values = date_values(now, lang)
-        parts = [render_template(template, now, lang), msg("context.charts", lang)]
+        named = parts if parts is not None else []
+        named += [("instruction", render_template(template, now, lang)),
+                  ("instruction", msg("context.charts", lang) + "\n" + msg("context.choice", lang))]
         if persona and persona.get("prompt"):
-            parts.append(msg("context.role", lang, name=persona["name"]) + "\n" + persona["prompt"])
+            named.append(("persona", msg("context.role", lang, name=persona["name"]) + "\n" + persona["prompt"]))
         manner = self.manners.text_for(chat, lang)
         if manner:
-            parts.append(manner)
+            named.append(("manner", manner))
         if projekt:
             from .projects import context_text
 
-            parts.append(context_text(projekt))
+            named.append(("project", context_text(projekt)))
         if notes:
             lines = "\n".join(f"- {n['text']}" for n in notes if n.get("text"))
-            parts.append(msg("context.notes", lang) + "\n" + lines)
+            named.append(("notes", msg("context.notes", lang) + "\n" + lines))
         if isinstance(summary, str) and summary.strip():
             origin = ((chat or {}).get("summary_of") or {}).get("title") or msg("context.earlier_chat", lang)
-            parts.append(msg("context.continues", lang, origin=origin) + "\n" + summary.strip())
-        text = "\n\n".join(p for p in parts if p.strip())
+            named.append(("summary", msg("context.continues", lang, origin=origin) + "\n" + summary.strip()))
+        text = "\n\n".join(p for _, p in named if p.strip())
         key_src = json.dumps(
             {
                 "template": template,
@@ -689,7 +708,7 @@ class ChatContext:
                 "persona": persona and {"name": persona["name"], "prompt": persona["prompt"]},
                 "notes": [n["text"] for n in notes],
                 "summary": summary if isinstance(summary, str) else None,
-                "charts": msg("context.charts", lang),
+                "charts": msg("context.charts", lang) + msg("context.choice", lang),
                 # only with a project: without one the key stays as before (existing prompt caches stay valid)
                 **({"projekt": {k: projekt.get(k) for k in ("name", "kontext", "stil")}} if projekt else {}),
                 # likewise: the standard manner adds nothing

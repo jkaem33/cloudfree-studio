@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from . import documents, i18n, knowledge, office_export
+from . import choices, documents, i18n, knowledge, office_export
 from .knowledge import SF_DATALESS, WissenError
 from .storage import read_json, write_json
 
@@ -81,7 +81,7 @@ def save(folders: knowledge.Folders, target: dict[str, str], name: str, text: st
     if folder is None:
         raise WissenError(404, i18n.msg("schedule.save.gone", folder=shown))
     fmt = target["format"]
-    data = office_export.answer(text, name, "docx")[1] if fmt == "docx" else (text.rstrip() + "\n").encode("utf-8")
+    data = office_export.answer(text, name, "docx")[1] if fmt == "docx" else (choices.plain(text).rstrip() + "\n").encode("utf-8")
     # Characters no file name may have on Windows, for every system: the folder may be shared with one
     base = " ".join(re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name).split()).strip(". ")[:80] or "Studio"
     stem = f"{base} {datetime.now():%Y-%m-%d %H-%M}"

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Check, ChevronDown, ChevronRight, ScrollText, Square } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, FoldVertical, ScrollText, Square } from 'lucide-react'
 import type { ChatContextInfo } from '../api/types'
 import { tokensShort } from '../lib/chatExport'
 import { meterLevel, type MeterLevel } from '../lib/meter'
@@ -23,18 +23,24 @@ export interface MenuEntry {
   hint?: ReactNode
   /** Not an item: the name of the group that follows. */
   heading?: boolean
+  /** Opens these in the same menu, with a way back; `onSelect` is then `NOTHING`. */
+  items?: MenuEntry[]
 }
+
+export const NOTHING = () => {}
+const BACK = '\u0000back'
 
 /**
  * A trigger with a menu that opens from it (down-right in the header, upward from the
  * composer). Arrow keys move, Escape closes and returns focus, a click outside closes.
+ * An item with `items` shows them in its place, with a way back (also ArrowRight, ArrowLeft and Escape).
  * `multi`: checkbox items toggle without closing the menu (several picks in one go).
  */
 export function MenuButton({
   label,
   className,
   children,
-  items,
+  items: all,
   placement = 'down',
   title,
   disabled,
@@ -56,10 +62,24 @@ export function MenuButton({
   const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const menuId = useId()
+  /** Key of the item whose own items are shown. */
+  const [page, setPage] = useState<string | null>(null)
+  const group = all.find((i) => i.key === page && i.items)
+  const items: MenuEntry[] = group ? [{ key: BACK, onSelect: NOTHING, label: group.label, icon: <ChevronLeft width={15} height={15} strokeWidth={1.75} aria-hidden /> }, ...group.items!] : all
   const radio = items.some((i) => i.checked !== undefined)
+  const back = useRef<(() => void) | null>(null)
+  back.current = group ? () => goTo(null, group.key) : null
+  const goTo = (next: string | null, focus?: string) => {
+    setPage(next)
+    requestAnimationFrame(() => {
+      const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
+      ;(focus ? list.find((b) => b.dataset.key === focus) : list[1] ?? list[0])?.focus()
+    })
+  }
 
   useEffect(() => {
     if (!open) return
+    setPage(null)
     requestAnimationFrame(() => {
       const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
       const checked = items.find((b) => b.getAttribute('aria-checked') === 'true')
@@ -73,8 +93,18 @@ export function MenuButton({
         // preventDefault too: inside a modal <dialog> (viewer) Esc would otherwise also close it
         e.preventDefault()
         e.stopPropagation()
+        if (back.current) return back.current()
         setOpen(false)
         trigger.current?.focus()
+        return
+      }
+      if (e.key === 'ArrowLeft' && back.current) {
+        e.preventDefault()
+        return back.current()
+      }
+      if (e.key === 'ArrowRight' && document.activeElement instanceof HTMLButtonElement && document.activeElement.getAttribute('aria-haspopup') === 'menu' && menu.current?.contains(document.activeElement)) {
+        e.preventDefault()
+        document.activeElement.click()
         return
       }
       if (e.key === 'Tab') {
@@ -137,7 +167,7 @@ export function MenuButton({
     if (dx) el.style.translate = `${Math.round(dx)}px 0`
     const room = (placement === 'up' ? tr.top : window.innerHeight - tr.bottom) - 6 - pad
     el.style.maxHeight = `${Math.max(120, Math.floor(room))}px`
-  }, [mounted, placement])
+  }, [mounted, placement, page])
 
   return (
     <div className="menu-anchor" ref={wrap}>
@@ -177,13 +207,17 @@ export function MenuButton({
               key={it.key}
               type="button"
               tabIndex={-1}
+              data-key={it.key}
+              aria-haspopup={it.items ? 'menu' : undefined}
               role={radio && it.checked !== undefined ? (multi ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem'}
               aria-checked={it.checked !== undefined ? it.checked : undefined}
               aria-labelledby={`${menuId}-${i}-l`}
               aria-describedby={it.hint ? `${menuId}-${i}-h` : undefined}
-              className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep')}
+              className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep', it.key === BACK && 'menu__item--back')}
               disabled={it.disabled}
               onClick={() => {
+                if (it.key === BACK) return back.current?.()
+                if (it.items) return goTo(it.key)
                 // independent switches: stay open for the next pick, focus stays on this item
                 if (multi && it.checked !== undefined) {
                   it.onSelect()
@@ -212,6 +246,7 @@ export function MenuButton({
                   </span>
                 )}
               </span>
+              {it.items && <ChevronRight width={14} height={14} strokeWidth={1.75} aria-hidden className="menu__into" />}
             </button>
           ))}
         </div>
@@ -264,11 +299,14 @@ const LONG_FOR_SHORT_MEMORY = 24_000
 export function LongChatNote({
   ctx,
   onSummarize,
+  onCondense = null,
   disabled,
   memoryShort = false,
 }: {
   ctx: ChatContextInfo
   onSummarize: () => void
+  /** Makes room in this chat itself; null: not now. */
+  onCondense?: (() => void) | null
   disabled: boolean
   /** The computer is really out of memory (pressure critical): say so, but never block the chat. */
   memoryShort?: boolean
@@ -281,16 +319,26 @@ export function LongChatNote({
     // no live region: the text changes after every answer; ChatView announces level changes once
     <div className={cx('long-note', level === 'full' && 'is-full')}>
       <span className="long-note__text">
-        {level === 'full'
+        {ctx.condenses && !lowMemory
+          ? t(level === 'full' ? 'flow.condense.fullAuto' : 'flow.condense.longAuto', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })
+          : level === 'full'
           ? t('chat.context.longFull', { limit: tokensShort(ctx.limit) })
           : lowMemory
             ? t('chat.context.lowMemory', { used: tokensShort(ctx.tokens ?? 0) })
             : t('chat.context.longWarn', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })}
       </span>
-      <button type="button" className="btn btn--secondary btn--xs" onClick={onSummarize} disabled={disabled}>
-        <ScrollText width={13} height={13} aria-hidden />
-        {t('chat.menu.summarize')}
-      </button>
+      <span className="long-note__actions">
+        {onCondense && (
+          <button type="button" className="btn btn--secondary btn--xs" onClick={onCondense}>
+            <FoldVertical width={13} height={13} aria-hidden />
+            {t('flow.condense.menu')}
+          </button>
+        )}
+        <button type="button" className={cx('btn btn--xs', onCondense ? 'btn--ghost' : 'btn--secondary')} onClick={onSummarize} disabled={disabled}>
+          <ScrollText width={13} height={13} aria-hidden />
+          {onCondense ? t('flow.condense.newChat') : t('chat.menu.summarize')}
+        </button>
+      </span>
     </div>
   )
 }

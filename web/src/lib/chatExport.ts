@@ -5,6 +5,7 @@
  * Thinking stays out; it is the model's scratch work, not part of the conversation.
  */
 
+import { plainChoices } from './choice'
 import { passagePlace } from './knowledgeLinks'
 import { dateFormat, formatNumber, t } from '../i18n'
 
@@ -53,7 +54,7 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
   }
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue
-    const text = (m.content ?? '').trimEnd()
+    const text = plainChoices((m.content ?? '').trimEnd())
     if (!text) continue
     const when = stamp(m.created_at)
     lines.push(`## ${m.role === 'user' ? t('shell.export.you') : m.stats?.model || t('chat.answer.heading')}${when ? ` · ${when}` : ''}`, '')

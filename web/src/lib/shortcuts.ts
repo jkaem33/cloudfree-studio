@@ -44,6 +44,8 @@ export const SHORTCUTS = [
   { id: 'chat.previousQuestion', scope: 'chat', keys: 'mod+alt+ArrowUp', text: 'chatView.keys.previous' },
   { id: 'chat.nextQuestion', scope: 'chat', keys: 'mod+alt+ArrowDown', text: 'chatView.keys.next' },
   { id: 'chat.outline', scope: 'chat', keys: 'mod+shift+g', text: 'chatView.keys.outline' },
+  { id: 'chat.aside', scope: 'chat', keys: 'mod+shift+y', text: 'flow.keys.aside' },
+  { id: 'chat.quote', scope: 'chat', keys: 'mod+shift+h', text: 'flow.keys.quote' },
   { id: 'chat.view', scope: 'chat', keys: 'mod+shift+x', text: 'chatView.keys.view' },
   { id: 'image.selectAll', scope: 'image', keys: 'mod+a', text: 'shell.keys.row.selectAll' },
   { id: 'viewer.prompt', scope: 'viewer', keys: 'p', text: 'shell.keys.row.usePrompt' },

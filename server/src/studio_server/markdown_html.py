@@ -24,7 +24,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from . import charts
+from . import charts, choices
 
 log = logging.getLogger("studio.markdown_html")
 
@@ -44,7 +44,7 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 # ---- public ------------------------------------------------------------------------------
 def render(text: str) -> str:
     """Markdown -> HTML fragment (block level)."""
-    text = _CONTROL.sub("", text or "")
+    text = choices.plain(_CONTROL.sub("", text or ""))
     try:
         lines = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
         return _Blocks(lines, 0).render()

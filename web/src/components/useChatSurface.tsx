@@ -3,8 +3,9 @@
  * manner of answering, and what Studio says beside a chat. ChatView only places the pieces.
  */
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArchiveRestore, Columns2, ListTree, MessageSquareText, Search } from 'lucide-react'
+import { Archive, ArchiveRestore, Columns2, ListTree, MessageSquareText, Rows3, Search } from 'lucide-react'
 import { VIEW_MODES, setViewMode, useChatAction, useShownView, useViewMode, type ViewMode } from '../lib/chatView'
+import { asksChoice } from '../lib/choice'
 import { useInputHistory } from '../lib/inputHistory'
 import { pressed } from '../lib/shortcuts'
 import { useChatHints } from '../state/chatHints'
@@ -14,7 +15,7 @@ import { useT, type MessageKey } from '../i18n'
 import { AnswerButtons, CheckNote, NextQuestions, RecapNote } from './AnswerExtras'
 import { ArchivedNote, useArchive } from './Archive'
 import { ChatBeside } from './ChatBeside'
-import type { MenuEntry } from './ChatExtras'
+import { NOTHING, type MenuEntry } from './ChatExtras'
 import { ChatFind } from './ChatFind'
 import { ChatOutline, OutlineButton, useQuestions } from './ChatOutline'
 import { useMannerMenu } from './Manners'
@@ -100,7 +101,7 @@ export interface ChatSurface {
   narrow: boolean
   onInputKey: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean
   /** For one answer: buttons in its foot, and what stands below it. */
-  answer: (m: UiMessage, last: boolean) => { buttons: ReactNode; below: ReactNode } | null
+  answer: (m: UiMessage, last: boolean, more?: MenuEntry[]) => { buttons: ReactNode; below: ReactNode } | null
 }
 
 export function useChatSurface({ chats, visible, phone, pane, scroller, input, home, text, setText, busy, panelOpen, closePanel, editManners }: Options): ChatSurface {
@@ -230,6 +231,13 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
     { key: 'find', separated: true, label: t('chatView.menu.find'), icon: <Search {...icon} />, disabled: !messages.length, onSelect: openFind },
     { key: 'outline', label: t('chatView.menu.outline'), icon: <ListTree {...icon} />, disabled: !questions.questions.length, onSelect: toggleOutline },
     ...(phone ? [] : [{ key: 'beside', label: t('chatView.menu.beside'), icon: <Columns2 {...icon} />, onSelect: chooseBeside }]),
+    { key: 'view', label: t('chatView.view.title'), hint: mode === 'normal' ? undefined : t(VIEWS[mode].name), icon: <Rows3 {...icon} />, onSelect: NOTHING, items: VIEW_MODES.map((m) => ({
+      key: `view-${m}`,
+      label: t(VIEWS[m].name),
+      hint: VIEWS[m].hint && t(VIEWS[m].hint),
+      checked: m === mode,
+      onSelect: () => setViewMode(m),
+    })) },
     ...(activeId && !temporary ? [{
       key: 'archive',
       label: t(archived ? 'chatView.menu.unarchive' : 'chatView.menu.archive'),
@@ -237,14 +245,6 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
       disabled: !!active?.deleted,
       onSelect: () => void archive(activeId, !archived),
     }] : []),
-    { key: 'view-title', label: t('chatView.view.title'), heading: true, onSelect: () => {} },
-    ...VIEW_MODES.map((m) => ({
-      key: `view-${m}`,
-      label: t(VIEWS[m].name),
-      hint: VIEWS[m].hint && t(VIEWS[m].hint),
-      checked: m === mode,
-      onSelect: () => setViewMode(m),
-    })),
   ]
 
   return {
@@ -270,14 +270,14 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
         <ChatBeside chats={chats} open={besideOpen} pane={pane} focusAfter={input} onClose={closeBeside} />
       </>
     ),
-    answer: (m, last) => {
+    answer: (m, last, more) => {
       if (!activeId || !m.id || m.pending || !m.content || active?.deleted) return null
       return {
-        buttons: <AnswerButtons chat={activeId} m={m} hints={hints} />,
+        buttons: <AnswerButtons chat={activeId} m={m} hints={hints} more={more} />,
         below: (
           <>
             <CheckNote id={m.id} check={hints.checks[m.id]} hints={hints} />
-            {last && !busy && <NextQuestions questions={hints.follow_ups} onTake={take} />}
+            {last && !busy && !asksChoice(m.content) && <NextQuestions questions={hints.follow_ups} onTake={take} />}
           </>
         ),
       }

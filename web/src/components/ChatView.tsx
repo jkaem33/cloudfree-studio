@@ -8,7 +8,7 @@ import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
 import { Prompts, savedPrompts } from './Prompts'
 import { AutoRead, Speech } from './Speech'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -24,6 +24,7 @@ import {
   History,
   Hourglass,
   ImagePlus,
+  ListPlus,
   Menu,
   MessageCircleDashed,
   Paperclip,
@@ -48,14 +49,16 @@ import {
 } from 'lucide-react'
 import { ApiError, api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
-import { BusyError, CHATS_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
+import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
+import { QUEUE_MAX, enqueue } from '../state/queue'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
+import { plainChoices } from '../lib/choice'
 import { approx, decimal, loadingText } from '../lib/format'
 import { chatModelName } from '../lib/models'
 import { askedFormat } from '../lib/madeFormat'
 import { ChatSettings, profileLabel, type SettingsTab } from './ChatSettings'
-import { ChipMenu, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
+import { ChipMenu, NOTHING, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
 import { ImportedFrom } from './ImportedFrom'
 import { Markdown } from './Markdown'
 import { SkillFromChat } from './SkillFromChat'
@@ -87,6 +90,8 @@ import { ProjectFoldersLine, moveKnowledge, useProjectKnowledge } from './Projec
 import { ResearchCard } from './ResearchCard'
 import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, useAnnounce, useMediaQuery, useCopyAllowed, useNow, useToast, useToastClearance } from './ui'
 import { useNameWithKeys } from './ShortcutKeys'
+import { ChoiceContext, type ChoiceTarget } from './ChoiceBlock'
+import { useChatFlow } from './useChatFlow'
 import { useChatSurface } from './useChatSurface'
 import { useFolded } from '../lib/chatView'
 import { promptLang } from '../lib/promptTools'
@@ -576,17 +581,33 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
   }
 
+  const say = useAnnounce()
+  const regenerateRef = useRef<(model?: string) => void>(() => {})
+  const flow = useChatFlow({
+    chats, visible, offline, busy: streamingHere || remoteHere, input: inputRef, say,
+    onCondensed: () => {
+      setTail(null)
+      requestAnimationFrame(() => [...(scroller.current?.querySelectorAll('.condensed') ?? [])].at(-1)?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }))
+    }, scroller, text, setText, onNewChat, copying: mayCopy,
+    onSend: () => { pinNext.current = true },
+    regenerate: (model) => regenerateRef.current(model),
+  })
+
   // a spoken conversation takes the place of the message field while it runs (Talk.tsx)
   const { talking, start: startTalk, end: endTalk, follow: talkFollows } = useTalk(here, visible, useCallback(() => {
     requestAnimationFrame(() => inputRef.current?.focus())
   }, []))
-  /** `said`: spoken, not typed; what stands in the field stays there. True once the answer is complete. */
-  const submit = async (said?: string) => {
+  /**
+   * `said`: spoken, not typed; what stands in the field stays there. True once the answer is complete.
+   * While an answer runs, the message waits; `now` stops that answer first.
+   */
+  const submit = async (said?: string, now?: 'now') => {
     const msg = (said ?? text).trim()
     const attached = docs.ready
     const pics = images.ready
-    if ((!msg && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || stream || offline || remoteHere)
-      return
+    if ((!msg && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || offline) return
+    const waits = !!stream || remoteHere || flow.condensing
+    if (waits && (!activeId || said !== undefined)) return
     if (tooLong(msg)) return
     setSendError(here, null)
     setSendNote(here, null)
@@ -604,6 +625,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       talkFollows(home)
       moved((n) => n + 1)
     }
+    const mode = { documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge, folders: projectFolders ? undefined : foldersForSearch, chats: withChats, sources: refs.chosen, research: refs.research, skill }
+    if (waits && activeId) {
+      // the message waits in its chat and goes out by itself (state/queue.ts)
+      const first = now === 'now'
+      if (!enqueue(activeId, msg, mode, first)) return void setSendNote(here, t('flow.queue.full', { count: QUEUE_MAX }))
+      setText('')
+      chooseSkill(home, null)
+      for (const done of [images.take(), docs.take()]) done(true)
+      refs.take()(true, home)
+      if (first) flow.steer()
+      else say(t('flow.queue.announced'))
+      return
+    }
     if (said === undefined) setText('')
     chooseSkill(home, null)
     pinNext.current = true
@@ -613,7 +647,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const sentRefs = refs.take()
     let ok = false
     try {
-      ok = await chats.send(msg, { kind: 'message', documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge, folders: projectFolders ? undefined : foldersForSearch, chats: withChats, sources: refs.chosen, research: refs.research, skill, spoken: said !== undefined, created })
+      ok = await chats.send(msg, { ...mode, kind: 'message', spoken: said !== undefined, created })
       if (!ok) putBack()
     } catch (err) {
       pinNext.current = false
@@ -682,7 +716,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
   }
 
-  const canResend = !stream && !offline && !remoteHere && !active?.remote && !summaryHere?.running
+  const canResend = !stream && !offline && !remoteHere && !active?.remote && !summaryHere?.running && !flow.condensing
 
   /** Regenerate, edit or continue: same error handling as sending. */
   const run = async (text: string, mode: SendMode, pin = true) => {
@@ -709,7 +743,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   }
 
   // "Regenerate": the last answer makes way for a new one
-  const regenerate = () => void run('', { kind: 'regenerate' })
+  const regenerate = (model?: string) => void run('', { kind: 'regenerate', ...(model ? { model } : {}) })
+  regenerateRef.current = regenerate
   // "Continue": the answer was cut at the length limit
   const continueAnswer = () => void run('', { kind: 'continue' }, false)
 
@@ -811,21 +846,18 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   }
   const helperHere = !!chatHelper && helperFor === here && (chatHelper.running || !!chatHelper.result || !!chatHelper.error)
 
-  const chatFull = ctxLevel === 'full'
+  const chatFull = ctxLevel === 'full' && !meta?.context?.condenses
   const typed = usePreload({
     draft: here, chatId: activeId, text, pictures: images.ready.length, documents: docs.ready.length,
     knowledge: knowledgeOffered && withKnowledge,
     blocked: offline || !!stream || remoteHere || chatFull || !!summaryHere?.running,
   })
-  const canSend =
+  /** Something is written that could go out, now or after the running answer. */
+  const written =
     (!!text.trim() || docs.ready.length > 0 || images.ready.length > 0) &&
-    !docs.uploading &&
-    !images.uploading &&
-    !stream &&
-    !offline &&
-    !remoteHere &&
-    !chatFull &&
-    !summaryHere?.running
+    !docs.uploading && !images.uploading && !offline && !chatFull && !summaryHere?.running
+  const waiting = !!stream || remoteHere || flow.condensing
+  const canSend = written && (!waiting || !!activeId)
   // which documents an answer's "(p. 3)" points to: those of the nearest own message before it
   const answerDocs = useMemo(() => {
     const map = new Map<string, ChatDocument[]>()
@@ -882,6 +914,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     chats, visible, phone: compact, pane, scroller, input: inputRef, home: here, text, setText, busy: streamingHere || remoteHere,
     panelOpen: !!panel, closePanel: () => setPanel(null), editManners: () => openSettings('manners'),
   })
+  /** The answer to a question with buttons goes out at once; what stands in the field stays there. */
+  const answerChoice = (answer: string) => void run(answer, { kind: 'message', wissen: knowledgeOffered && withKnowledge, folders: projectFolders ? undefined : foldersForSearch, chats: withChats })
   const openMade = (format: MadeFormat, messageId: string | null = null) => {
     if (activeId) setPanel({ type: 'made', chatId: activeId, messageId, name: messageId ? t('chat.docs.answerFile', { title }) : title, format, ...opening() })
   }
@@ -912,9 +946,31 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       },
     },
     ...surface.menu,
+    { ...flow.condenseMenu, separated: true },
+    {
+      key: 'sum',
+      label: t('chat.menu.summarize'),
+      icon: <ScrollText width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled:
+        !activeId || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend || !!meta?.continued_in,
+      onSelect: () => void summarize(),
+    },
+    {
+      key: 'skill',
+      label: t('share.skills.fromChat'),
+      icon: <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: !activeId || !!active?.deleted || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend,
+      onSelect: () => setSkillFrom(activeId),
+    },
+    {
+      key: 'export',
+      label: t('flow.export'),
+      icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: messages.length === 0,
+      onSelect: NOTHING,
+      items: [
     {
       key: 'md',
-      separated: true,
       label: t('chat.menu.markdown'),
       icon: <Download width={15} height={15} strokeWidth={1.75} aria-hidden />,
       disabled: messages.length === 0,
@@ -952,21 +1008,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       // in the Mac app: PrintBridge.swift
       onSelect: () => window.print(),
     }] : []),
-    {
-      key: 'sum',
-      label: t('chat.menu.summarize'),
-      icon: <ScrollText width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      separated: true,
-      disabled:
-        !activeId || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend || !!meta?.continued_in,
-      onSelect: () => void summarize(),
-    },
-    {
-      key: 'skill',
-      label: t('share.skills.fromChat'),
-      icon: <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
-      disabled: !activeId || !!active?.deleted || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend,
-      onSelect: () => setSkillFrom(activeId),
+      ],
     },
     {
       key: 'settings',
@@ -1025,6 +1067,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const plusItems: MenuEntry[] = [
     { key: 'attach', label: attachLabel, hint: vision ? t('chatMore.plus.attachHintVision') : t('chatMore.plus.attachHint'), icon: <Paperclip {...icon} />, onSelect: () => filePicker.current?.click() },
     ...refs.plus,
+    ...flow.plus,
     { key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, disabled: chatFull, onSelect: startTalk },
     { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, onSelect: togglePrompts },
     { key: 'past', label: withChats ? t('chatTools.past.turnOff') : t('chatTools.past.turnOn'), hint: t('chatTools.past.hint'), icon: <History {...icon} />, onSelect: () => setWithChats(!withChats) },
@@ -1038,6 +1081,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     entries: [
       { key: 'attach', label: attachLabel, icon: <Paperclip {...icon} />, run: () => filePicker.current?.click() },
       ...refs.slash,
+      ...flow.slash,
       ...(chatFull ? [] : [{ key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, run: startTalk }]),
       { key: 'thinking', label: thinks ? t('chatMore.slash.thinkingOff') : t('chatMore.slash.thinkingOn'), icon: <Brain {...icon} />, run: () => chats.setThinkingLevel(thinks ? 'off' : 'full') },
       ...profileItems.filter((p) => !p.checked).map((p) => ({ key: 'style-' + p.key, label: t('chat.composer.style', { style: String(p.label) }), icon: <SlidersHorizontal {...icon} />, run: p.onSelect })),
@@ -1094,7 +1138,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         </h1>
         <ProjektTag projekt={chatProjekt} />
         {/* on a phone the header has no room for it; the long-chat note above the composer still warns */}
-        {!compact && <ChatMeter ctx={meta?.context} meter={chatMeter} />}
+        {!compact && <ChatMeter ctx={meta?.context} meter={chatMeter} chat={activeId && messages.length ? activeId : null} onCondense={flow.condense} />}
         {!activeId && (
           <IconButton
             label={t('chatTools.temporary.label')}
@@ -1141,10 +1185,12 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           )}
           {meta?.imported && <ImportedFrom {...meta.imported} />}
           {messages.map((m, i) => {
+            const next = messages[i + 1]
             if (m.role !== 'user') {
-              const isLastMsg = !messages[i + 1]
+              const isLastMsg = !next
               return (
-                <div key={m.key} className="msg-turn" data-msg-id={m.id}>
+                <Fragment key={m.key}>
+                <div className={cx('msg-turn', flow.isCondensed(m) && 'is-condensed')} data-msg-id={m.id}>
                   <AssistantMessage
                     m={m}
                     chatId={activeId}
@@ -1158,14 +1204,18 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     onOpenFile={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => openMade(askedFormat(messages[i - 1]?.content), m.id) : undefined}
                     onBranch={activeId && m.id && !m.pending ? () => void branchFrom(m.id!) : undefined}
                     branching={branching}
-                    onRegenerate={isLastMsg && !m.pending ? regenerate : undefined}
+                    onRegenerate={isLastMsg && !m.pending ? () => regenerate() : undefined}
                     onContinue={isLastMsg && !m.pending && m.stats?.finish_reason === 'length' && !chatFull ? continueAnswer : undefined}
                     canRegenerate={canResend}
                     pageDocs={answerDocs.get(m.key)}
                     onOpenPage={openPage}
                     sources={answerSources.get(m.key)}
                     onOpenSource={setShownPassage}
-                    around={surface.answer(m, isLastMsg)}
+                    around={surface.answer(m, isLastMsg, flow.more(m, i <= 1, isLastMsg))}
+                    again={flow.again}
+                    choice={isLastMsg && !m.pending && canResend && !chatFull
+                      ? { onAnswer: answerChoice, onOther: () => inputRef.current?.focus() }
+                      : { answered: next?.role === 'user' ? next.content : null }}
                   >
                     {noteDraft && isLastMsg && messages[i - 1]?.key === noteDraft.key && (
                       <NoteCard
@@ -1184,16 +1234,17 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     )}
                   </AssistantMessage>
                 </div>
+                {flow.card(m)}
+                </Fragment>
               )
             }
-            const next = messages[i + 1]
             // no answer follows this question and none is on its way: the turn was lost
             const lost = next ? next.role === 'user' : !streamingHere && !remoteHere && !active?.remote
             const isEditing = !!m.id && editing?.id === m.id
             /** Its answer is on the way. */
             const answering = (streamingHere || remoteHere) && !messages[i + 2]
             return (
-              <div key={m.key} className="msg-turn" data-msg-id={m.id}>
+              <div key={m.key} className={cx('msg-turn', flow.isCondensed(m) && 'is-condensed')} data-msg-id={m.id}>
                 <h2 className="sr-only">{t('chat.view.you')}</h2>
                 {!!m.answer_versions?.length && !isEditing && (
                   <AnswerVersions
@@ -1245,7 +1296,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 )}
                 {m.research && !isEditing && (
                   <ResearchCard research={m.research} live={answering} passages={m.wissen ?? []} onSource={setShownPassage}
-                    onWrite={!answering && !next?.content && !messages[i + 2] ? regenerate : undefined} disabled={!canResend} />
+                    onWrite={!answering && !next?.content && !messages[i + 2] ? () => regenerate() : undefined} disabled={!canResend} />
                 )}
                 {lost && !isEditing && !(m.research && !next) && (
                   <LostReply
@@ -1290,11 +1341,12 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             onRetry={() => void summarize()}
           />
         )}
-        {!summaryHere && meta?.context && !meta.continued_in && (
-          <LongChatNote ctx={meta.context} onSummarize={() => void summarize()} disabled={!canResend}
+        {!summaryHere && !flow.condensing && meta?.context && !meta.continued_in && (
+          <LongChatNote ctx={meta.context} onSummarize={() => void summarize()} onCondense={flow.condense} disabled={!canResend}
             memoryShort={status?.betrieb?.memory.pressure === 'kritisch'} />
         )}
         {surface.above}
+        {flow.above}
         {active?.deleted && (
           <div className="composer-error">
             <ErrorNote>{temporaryHere ? t('chatTools.temporary.gone') : t('chatMore.deletedElsewhere')}</ErrorNote>
@@ -1374,6 +1426,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             placeholder={
               offline
                 ? t('chat.composer.placeholderOffline')
+                : waiting && activeId
+                  ? t('flow.queue.placeholder')
                 : chatFull
                   ? t('chat.composer.placeholderFull')
                   : docs.ready.length > 1
@@ -1405,7 +1459,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!coarse || e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
                 e.stopPropagation()
-                submit()
+                // with ⌘ or Ctrl a message does not wait for the running answer
+                submit(undefined, (e.metaKey || e.ctrlKey) && !coarse ? 'now' : undefined)
               }
             }}
             disabled={offline}
@@ -1453,7 +1508,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               on={!!persona}
               className="chip--fold"
             />
-            {streamingHere || remoteHere ? (
+            {(streamingHere || remoteHere) && (
               <button
                 type="button"
                 className="send send--stop"
@@ -1464,7 +1519,12 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               >
                 {stopping ? <Spinner size={16} /> : <Square width={14} height={14} fill="currentColor" aria-hidden />}
               </button>
-            ) : (
+            )}
+            {waiting && activeId && (written || !(streamingHere || remoteHere)) ? (
+              <button type="submit" className="send" aria-label={t('flow.queue.addShort')} title={coarse ? t('flow.queue.addShort') : t('flow.queue.add')} disabled={!written}>
+                <ListPlus width={18} height={18} aria-hidden strokeWidth={2} />
+              </button>
+            ) : !(streamingHere || remoteHere) && (
               <button
                 type="submit"
                 className="send"
@@ -1518,6 +1578,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         onClose={() => setPanel(null)}
       />
       {surface.overlay}
+      {flow.overlay}
       <ChatImageViewer image={shownImage} onClose={() => setShownImage(null)} />
       <AnswerEditor
         answer={answerEdit?.content ?? null}
@@ -1677,6 +1738,19 @@ function SkillsUsed({ skills }: { skills: { name: string }[] }) {
   )
 }
 
+/** After a failed answer: let another installed model try. */
+function OtherModel({ again, disabled }: { again: MenuEntry[]; disabled: boolean }) {
+  const t = useT()
+  const others = again.filter((m) => m.key !== 'same')
+  if (!others.length) return null
+  return (
+    <MenuButton label={t('flow.model.failed')} className="btn btn--secondary btn--xs" placement="up" items={others} disabled={disabled}>
+      <RotateCw width={13} height={13} aria-hidden />
+      {t('flow.model.failed')}
+    </MenuButton>
+  )
+}
+
 /** The way out of an error that comes from a missing chat model. */
 function NoModelHelp() {
   const { status } = useStudio()
@@ -1828,6 +1902,8 @@ function AssistantMessage({
   sources,
   onOpenSource,
   around,
+  again,
+  choice,
   children,
 }: {
   m: UiMessage
@@ -1859,6 +1935,10 @@ function AssistantMessage({
   onOpenSource?: (p: KnowledgePassage) => void
   /** Bookmark and "What am I missing?" in the foot, notes and next questions below it. */
   around?: { buttons: React.ReactNode; below: React.ReactNode } | null
+  /** Ways to answer again, with other installed models; empty: only the plain button. */
+  again: MenuEntry[]
+  /** What a question with buttons in this answer can do. */
+  choice: ChoiceTarget
   /** The card for a note. Inside, because the room kept free below the newest question would hide it. */
   children?: React.ReactNode
 }) {
@@ -1948,6 +2028,13 @@ function AssistantMessage({
       )
     }
     if (phase === 'sending' && stream?.note === RESEARCH_NOTE) return null // ResearchCard
+    if (phase === 'sending' && stream?.note === CONDENSE_NOTE)
+      return (
+        <div className="msg-status">
+          <Spinner size={15} />
+          <span>{t('flow.condense.first')}</span>
+        </div>
+      )
     if (phase === 'sending' && (stream?.note === KNOWLEDGE_NOTE || stream?.note === CHATS_NOTE))
       return (
         <div className="msg-status">
@@ -2011,6 +2098,7 @@ function AssistantMessage({
         <ConnectionCalls calls={m.calls?.filter((call) => !callOpen(call))} />
         {!m.calls?.some(callOpen) && statusLine}
         {m.content && (
+          <ChoiceContext value={choice}>
           <Markdown
             text={m.content}
             onUsePrompt={onUsePrompt}
@@ -2022,6 +2110,7 @@ function AssistantMessage({
             sourceLabel={sourceLabel}
             maxSource={sources?.length ?? 0}
           />
+          </ChoiceContext>
         )}
         {live && stream?.note === TOOL_NOTE && (
           <div className="msg-status">
@@ -2040,6 +2129,7 @@ function AssistantMessage({
           </div>
         )}
         {m.error && !m.interrupted && <ErrorNote>{m.error} <NoModelHelp /></ErrorNote>}
+        {m.error && !m.interrupted && !done && onRegenerate && <div className="msg-again"><OtherModel again={again} disabled={!canRegenerate} /></div>}
         {live && <div className="msg__foot is-pending" aria-hidden />}
         {done && m.interrupted && (
           <div className="msg-cut" title={m.error ?? undefined}>
@@ -2057,6 +2147,7 @@ function AssistantMessage({
                 {t('chat.answer.regenerate')}
               </button>
             )}
+            {onRegenerate && <OtherModel again={again} disabled={!canRegenerate} />}
           </div>
         )}
         {done && cut && !m.interrupted && onContinue && (
@@ -2094,7 +2185,7 @@ function AssistantMessage({
                 type="button"
                 className="msg__copy"
                 onClick={async () => {
-                  if (await copyText(m.content)) {
+                  if (await copyText(plainChoices(m.content))) {
                     announce(t('chat.answer.copied'))
                     setCopied(true)
                     window.setTimeout(() => setCopied(false), 1600)
@@ -2118,8 +2209,13 @@ function AssistantMessage({
             )}
             {onBranch && <button type="button" className="msg__copy" onClick={onBranch} disabled={branching}
               title={t('models.library.branch')} aria-label={t('models.library.branch')}><GitFork size={15} /></button>}
-            {m.content && !live && <Speech text={m.content} />}
-            {onRegenerate && !m.interrupted && (
+            {m.content && !live && <Speech text={plainChoices(m.content)} />}
+            {onRegenerate && !m.interrupted && again.length > 0 && canRegenerate && (
+              <MenuButton label={t('flow.model.regenerate')} title={t('chat.answer.regenerateFootTitle')} className="msg__copy" placement="up" items={again}>
+                <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />
+              </MenuButton>
+            )}
+            {onRegenerate && !m.interrupted && !(again.length > 0 && canRegenerate) && (
               <button
                 type="button"
                 className="msg__copy"

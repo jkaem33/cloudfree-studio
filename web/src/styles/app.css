@@ -5463,24 +5463,30 @@ textarea {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 10px;
+  flex-direction: column;
+  gap: 1px;
 }
-/* the label has priority: it wraps instead of being cut; a hint that does not fit beside it
-   moves into a second line, still on the right */
+/* the label has priority: it wraps instead of being cut; a hint stands below it, in the same column */
 .menu__label {
   flex: 0 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .menu__hint {
-  flex: 0 1 auto;
-  margin-left: auto;
   font-size: var(--fs-xs);
   font-weight: 400;
+  line-height: 1.35;
   color: var(--ink-3);
-  text-align: right;
+  text-wrap: pretty;
+}
+.menu__into {
+  flex: none;
+  color: var(--ink-3);
+}
+/* back to the menu this one belongs to: the name of the group */
+.menu__item--back {
+  margin-bottom: 4px;
+  color: var(--ink-3);
 }
 .menu__item[aria-checked='true'] {
   color: var(--ink);
@@ -5699,7 +5705,10 @@ textarea {
   min-width: 16em;
   text-wrap: pretty;
 }
-.long-note .btn {
+.long-note__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-left: auto;
 }
 

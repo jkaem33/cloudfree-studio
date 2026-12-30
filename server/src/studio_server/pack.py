@@ -83,6 +83,7 @@ texts({
     "pack.setting.standardformat": {"en": "Default format of images", "de": "Standardformat für Bilder"},
     "pack.setting.bilder_im_chat": {"en": "Images in the chat", "de": "Bilder im Chat"},
     "pack.setting.chat_follow_ups": {"en": "Suggest next questions", "de": "Nächste Fragen vorschlagen"},
+    "pack.setting.auto_condense": {"en": "Condense the older part of a chat before it is full", "de": "Den älteren Teil eines Chats zusammenfassen, bevor er voll ist"},
     "pack.setting.chat_recap": {"en": "Say after a break where the chat stood", "de": "Nach einer Pause sagen, wo der Chat stand"},
     "pack.setting.chat_check": {"en": "Look for something overlooked after longer answers", "de": "Nach längeren Antworten nach Übersehenem suchen"},
     "pack.setting.nacht_ab": {"en": "Night begins at", "de": "Die Nacht beginnt um"},
@@ -282,7 +283,7 @@ class LayoutEntry(_Entry):
 
 
 #: Nothing here deletes, opens a folder, starts work by itself or names something of this computer.
-SETTINGS = ("standardformat", "bilder_im_chat", "chat_follow_ups", "chat_recap", "chat_check", "nacht_ab", "abkuehlen_minuten")
+SETTINGS = ("standardformat", "bilder_im_chat", "auto_condense", "chat_follow_ups", "chat_recap", "chat_check", "nacht_ab", "abkuehlen_minuten")
 
 
 class SettingEntry(_Entry):

@@ -11,6 +11,7 @@ import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf,
 import { chatViewApi } from '../api/chatView'
 import { useShelfNews } from './chatShelf'
 import { handOverConnections, withCall } from '../lib/connections'
+import type { CondensedPart } from '../api/flow'
 import type { ChatSource } from '../api/sources'
 import { RESEARCH_NOTE, parseResearch, researchStart, withResearch } from './research'
 
@@ -38,6 +39,8 @@ export interface ChatMeta {
   /** Manner of answering (Manners.tsx); null: the standard. */
   manner?: string | null
   imported?: Chat['imported']
+  /** Parts the model reads as a short version. */
+  condensed?: CondensedPart[]
 }
 
 export interface Conversation {
@@ -54,8 +57,8 @@ export interface Conversation {
 
 /** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Continue". */
 export type SendMode =
-  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean; folders?: string[]; /** Look into earlier chats, whatever the question says */ chats?: boolean; /** Earlier chats chosen with @ */ sources?: ChatSource[]; /** Search the folders several times before the answer (research.ts) */ research?: boolean; /** Chosen by hand for this message */ skill?: { id: string; name: string } | null; /** Said in a spoken conversation: a short answer to listen to, without thinking first (lib/talk.ts) */ spoken?: boolean; /** The new chat for this message exists now. */ created?: (id: string) => void }
-  | { kind: 'regenerate' }
+  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean; folders?: string[]; /** Look into earlier chats, whatever the question says */ chats?: boolean; /** Earlier chats chosen with @ */ sources?: ChatSource[]; /** Search the folders several times before the answer (research.ts) */ research?: boolean; /** Chosen by hand for this message */ skill?: { id: string; name: string } | null; /** Said in a spoken conversation: a short answer to listen to, without thinking first (lib/talk.ts) */ spoken?: boolean; /** The new chat for this message exists now. */ created?: (id: string) => void; /** Another chat than the open one (state/queue.ts) */ chatId?: string }
+  | { kind: 'regenerate'; /** Another installed chat model, for this answer only */ model?: string }
   | { kind: 'edit'; messageId: string }
   | { kind: 'continue' }
 
@@ -134,6 +137,8 @@ export const VISION_NOTE = 'vision'
 export const KNOWLEDGE_NOTE = 'wissen'
 /** The same while only earlier chats are searched. */
 export const CHATS_NOTE = 'chats'
+/** Stream note while the older part of a full chat is condensed before the answer. */
+export const CONDENSE_NOTE = 'condense'
 /** Stream note while Qwen writes a call of the tool "bild_erzeugen" (the call itself stays hidden). */
 export const TOOL_NOTE = 'werkzeug'
 
@@ -215,6 +220,7 @@ function metaOf(chat: Chat): ChatMeta {
     temporary: !!chat.temporary,
     manner: chat.manner ?? null,
     imported: chat.imported ?? null,
+    condensed: chat.condensed ?? [],
   }
 }
 
@@ -474,6 +480,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               case 'werkzeug':
                 patchPending((m) => ({ ...m, note: t('chat.answer.orderingImage') }))
                 break
+              case 'condense':
+                patchPending((m) => ({ ...m, note: (ev.data as { state?: string } | null)?.state === 'running' ? t('flow.condense.first') : liveNote() }))
+                break
               case 'skill':
                 patchPending((m) => withSkill(m, ev.data))
                 break
@@ -638,7 +647,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const needsText = mode.kind === 'message' || mode.kind === 'edit'
       if ((needsText && !content) || streamRef.current) return false
       if (mode.kind !== 'message' && !activeId) return false
-      let id = activeId
+      let id = (mode.kind === 'message' && mode.chatId) || activeId
       if (id && remoteChats.current.has(id)) throw new BusyError()
       const ctrl = new AbortController()
       abortRef.current = ctrl
@@ -803,6 +812,15 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             setStream((s) => s && { ...s, phase: 'sending', note: found?.state === 'running' ? RESEARCH_NOTE : null, waitSeconds: null })
             break
           }
+          case 'condense': {
+            // the older part becomes a short version first; the answer follows in the same run
+            const data = ev.data as { state?: string; condensed?: CondensedPart[] } | null
+            const now = data?.condensed
+            if (Array.isArray(now)) patchConv(chatId, (c) => ({ ...c, meta: { ...c.meta, condensed: now } }))
+            phaseNow = 'sending'
+            setStream((s) => s && { ...s, phase: 'sending', note: data?.state === 'running' ? CONDENSE_NOTE : null, waitSeconds: null })
+            break
+          }
           case 'waiting':
             phaseNow = 'waiting'
             setStream((s) => s && { ...s, phase: 'waiting', note: detailText(ev.data, t('chat.answer.waitImage')), waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
@@ -915,7 +933,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           const think = { thinking: level !== 'off', thinking_level: level }
           const target =
             mode.kind === 'regenerate'
-              ? ['regenerate', seen]
+              ? ['regenerate', { ...seen, ...(mode.model ? { model: mode.model } : {}) }]
               : mode.kind === 'continue'
                 ? ['continue', {}]
                 : mode.kind === 'edit'
@@ -1047,6 +1065,17 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     [activeId, patchConv],
   )
 
+  /** Only what the server knows about the chat besides its messages: its fill, and what is condensed. */
+  const refreshMeta = useCallback(async (id: string) => {
+    if (!convRef.current[id]?.loaded || streamRef.current?.chatId === id) return
+    try {
+      const chat = await api.chat(id)
+      if (streamRef.current?.chatId !== id) patchConv(id, (c) => ({ ...c, meta: metaOf(chat) }))
+    } catch {
+      /* the next answer brings it */
+    }
+  }, [patchConv])
+
   /** "Discard" for an edit that broke off. */
   const discardEdit = useCallback(async () => {
     if (!activeId) return
@@ -1098,9 +1127,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   // interrupted, so there may have been news
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent<{ id?: unknown; generating?: unknown; run?: unknown; last_message_id?: unknown; missed?: unknown; deleted?: unknown }>).detail
+      const d = (e as CustomEvent<{ id?: unknown; generating?: unknown; run?: unknown; last_message_id?: unknown; missed?: unknown; deleted?: unknown; condensed?: unknown }>).detail
       if (d?.missed) return catchUp(activeId)
       if (typeof d?.id !== 'string') return
+      if (d.condensed === true) return void refreshMeta(d.id)
       if (d.deleted === true && !ownDeletes.current.has(d.id)) {
         // the chat stays readable where it is open, and the page says why nothing can be sent
         const id = d.id
@@ -1117,7 +1147,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
     window.addEventListener(CHAT_EVENT, on)
     return () => window.removeEventListener(CHAT_EVENT, on)
-  }, [activeId, catchUp, reloadChats, patchConv])
+  }, [activeId, catchUp, reloadChats, patchConv, refreshMeta])
 
   // a new AI title (helper model) arrives over the status stream
   useEffect(() => {
@@ -1299,6 +1329,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     stop,
     chooseVersion,
     discardEdit,
+    refreshMeta,
+    /** An answer is being written in this chat by another window, or was left behind by this one. */
+    remoteIn: (id: string) => !!conversations[id]?.remote,
     stream,
     outcome,
     thinkingLevel,
@@ -1317,6 +1350,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     /** The open chat is a temporary one, or the next new chat will be. */
     temporary: activeId ? !!(activeSummary?.temporary ?? active?.meta.temporary) : draftTemporary,
     setDraftTemporary,
+    setDraftPersona,
     keep,
     editAnswer,
     remove,

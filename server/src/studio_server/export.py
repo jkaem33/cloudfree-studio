@@ -20,7 +20,7 @@ import zipfile
 from datetime import datetime
 from typing import Any, Iterator
 
-from . import i18n
+from . import choices, i18n
 from .chat_sources import export_line
 from .chats import ChatStore
 from .i18n import msg
@@ -145,7 +145,7 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
             # Sources from your folders: so that [W1] in the answer stays readable
             lines.append(msg("export.sources", lang, sources="; ".join(source_label(p, lang) for p in found)))
             lines.append("")
-        lines.append((m.get("content") or "").rstrip())
+        lines.append(choices.plain(m.get("content") or "").rstrip())
         if m.get("interrupted"):
             lines.append("")
             lines.append(msg("export.stopped", lang))

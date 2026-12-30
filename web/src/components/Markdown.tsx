@@ -7,7 +7,9 @@ import { HtmlRun } from './HtmlRun'
 import { Spinner, copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
 import { splitMarkdownBlocks } from '../lib/markdownBlocks'
+import { ChoiceBlock, ChoiceWait } from './ChoiceBlock'
 import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
+import { parseChoice } from '../lib/choice'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { mightHaveMath, normalizeMath } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
@@ -129,6 +131,9 @@ function CodeBlock({
   const drawn = !!lang && DRAWN_LANGS.has(lang.toLowerCase())
   const drawing = useMemo(() => (live || !drawn ? null : readDrawing(lang.toLowerCase(), code)), [live, drawn, lang, code])
   const [view, setView] = useState<'picture' | 'table' | 'code'>('picture')
+  // a question with buttons; one that is not complete or not readable stays code
+  const asks = lang?.toLowerCase() === 'choice'
+  const choice = useMemo(() => (asks ? parseChoice(code) : null), [asks, code])
   // a fence without a language is how Qwen hands over prose, above all image prompts: wrap it
   const prose = !lang || lang === 'text' || lang === 'plaintext' || lang === 'prompt'
   const lines = useHighlight(code, lang, !live && !prose)
@@ -141,6 +146,10 @@ function CodeBlock({
   // with its scripts only after a click, and not in Enterprise (where copying is off too)
   const canRun = canPreview && mayCopy && /^x?html?$/i.test(lang ?? '')
 
+  if (choice) return <ChoiceBlock choice={choice} />
+  if (asks && live) return <ChoiceWait />
+  // stopped in the middle of it: half a question helps nobody
+  if (asks && !code.trimEnd().endsWith('}')) return null
   if (drawn && (drawing || live) && view !== 'code') {
     const chart = drawing?.kind === 'chart' ? drawing.chart : null
     return (

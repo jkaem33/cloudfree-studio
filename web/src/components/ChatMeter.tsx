@@ -5,6 +5,7 @@ import { tokensShort } from '../lib/chatExport'
 import { decimal, duration, integer } from '../lib/format'
 import { meterLevel, meterPercent, meterShare } from '../lib/meter'
 import { numberFormat, useT } from '../i18n'
+import { ChatFill } from './ChatFill'
 import { cx, usePresence } from './ui'
 
 /** "19%" / "19 %": whole percent in the active language (may exceed 100). */
@@ -18,7 +19,13 @@ function percentText(n: number): string {
  * and tabular numbers, so a new answer never moves the header. Near the limit the meter turns
  * amber, at the limit red, each with a warning icon and words (never colour alone).
  */
-export function ChatMeter({ ctx, meter }: { ctx: ChatContextInfo | null | undefined; meter: ChatMeterInfo }) {
+export function ChatMeter({ ctx, meter, chat = null, onCondense = null }: {
+  ctx: ChatContextInfo | null | undefined
+  meter: ChatMeterInfo
+  /** The open chat: its parts are listed, and it can be condensed from here. */
+  chat?: string | null
+  onCondense?: (() => void) | null
+}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const { mounted, closing } = usePresence(open, 120)
@@ -147,7 +154,8 @@ export function ChatMeter({ ctx, meter }: { ctx: ChatContextInfo | null | undefi
             )}
           </dl>
           {!last && <p className="pop__note">{t('chat.meter.none')}</p>}
-          {alert && (
+          {chat && <ChatFill chat={chat} onCondense={onCondense && (() => { setOpen(false); onCondense() })} />}
+          {alert && !ctx.condenses && (
             <p className={cx('chat-meter__note', level === 'full' && 'is-full')}>
               <TriangleAlert width={14} height={14} aria-hidden className="chat-meter__note-icon" />
               {level === 'full' ? t('chat.meter.fullNote') : t('chat.meter.warnNote')}

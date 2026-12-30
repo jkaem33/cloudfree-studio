@@ -196,7 +196,11 @@ describe('the view', () => {
   it('goes from answers only to all details, is remembered and has a shortcut', async () => {
     await open()
     const main = () => $('main')!.dataset.view
-    await item('Chat actions', 'Answers only')
+    await click('Chat actions')
+    const line = (name: string) => [...document.querySelectorAll<HTMLElement>('[role^=menuitem]')].find((b) => b.querySelector('.menu__label')?.textContent === name)!
+    await act(async () => line('View').click())
+    await act(async () => line('Answers only').click())
+    await settle()
     expect(main()).toBe('answers')
     expect(localStorage.getItem('studio.chatView.v1')).toBe('answers')
     await key('x', { ctrlKey: true, shiftKey: true })
