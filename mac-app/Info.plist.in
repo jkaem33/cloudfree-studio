@@ -24,5 +24,6 @@
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>CloudfreeRepoPath</key><string>@REPO@</string>
 	<key>CloudfreePort</key><string>8790</string>
+	<key>CloudfreeTrial</key><true/>
 </dict>
 </plist>

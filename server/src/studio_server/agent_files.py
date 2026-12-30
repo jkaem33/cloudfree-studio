@@ -507,7 +507,8 @@ class Folder:
             here = part if folder is None else part.name
             fd = os.open(here, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BYTES | _NO_LINK, 0o600, dir_fd=folder)
             try:
-                with os.fdopen(fd, "wb") as f:
+                with os.fdopen(fd, "wb") as made, self._apart(folder, part.name, made) as (f, at):
+                    fd = f.fileno()
                     if folder is None:
                         self._really_there(f"{above}/{part.name}" if above else part.name, fd)
                     try:
@@ -517,7 +518,7 @@ class Folder:
                         f.flush()
                         os.fsync(fd)
                         if folder is not None:
-                            os.replace(part.name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
+                            os.replace(part.name, path.name, src_dir_fd=at, dst_dir_fd=folder)
                     except BaseException:
                         if folder is not None:
                             with contextlib.suppress(OSError):  # the list can also forbid to delete it
@@ -532,6 +533,36 @@ class Folder:
                 with contextlib.suppress(OSError):
                     os.unlink(here, dir_fd=folder)
                 raise
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _apart(folder: int | None, name: str, made: BinaryIO) -> Iterator[tuple[BinaryIO, int | None]]:
+        """(the new file for a text, the open folder it is in). That is `made`, unless others could have opened it by now:
+        then a second one, in a folder that nobody else can enter, with the list that `made` has from its folder."""
+        if folder is None or not platform_support.open_from_birth(made.fileno()):
+            yield made, folder
+            return
+        room = f".studio-{secrets.token_hex(8)}"
+        os.mkdir(room, 0o700, dir_fd=folder)
+        try:
+            at = os.open(room, _FOLDER | _NO_LINK, dir_fd=folder)
+            try:
+                platform_support.close_to_others(at)  # an error if somebody put another folder in its place
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_LINK, 0o600, dir_fd=at)
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        platform_support.take_list(made.fileno(), fd)
+                        platform_support.close_to_others(made.fileno())  # the list can also forbid to delete it
+                        os.unlink(name, dir_fd=folder)
+                        yield f, at
+                finally:
+                    with contextlib.suppress(OSError):  # else it has its place by now
+                        os.unlink(name, dir_fd=at)
+            finally:
+                os.close(at)
+        finally:
+            with contextlib.suppress(OSError):
+                os.rmdir(room, dir_fd=folder)
 
     @staticmethod
     def _take_over(name: str, folder: int, new: int, like: Path | None, gone: int | None) -> None:
@@ -558,9 +589,10 @@ class Folder:
             for fd in opened:
                 os.close(fd)
 
-    def narrow(self, rel: str, like: Path) -> None:
-        """A file that was only moved back: nobody may read it who could not read the earlier one (`like`, as in `write`)."""
-        with contextlib.suppress(OSError), open(like, "rb") as kept, self.open(rel) as f:
+    def narrow(self, rel: str, like: Path | int) -> None:
+        """A file that was only moved back: nobody may read it who could not read the earlier one (`like`, as in `write`,
+        or an open file)."""
+        with contextlib.suppress(OSError), open(like, "rb", closefd=not isinstance(like, int)) as kept, self.open(rel) as f:
             before, after = os.fstat(kept.fileno()), os.fstat(f.fileno())
             then, now = stat_mod.S_IMODE(before.st_mode), stat_mod.S_IMODE(after.st_mode)
             if before.st_gid != after.st_gid:

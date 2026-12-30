@@ -1347,8 +1347,23 @@ def without_group(fd: int) -> int:
     return mode & 0o700 | both << 3 | both
 
 
+def open_from_birth(fd: int) -> bool:
+    """macOS: does a file that was just made for its owner alone have a list from its folder all the same? Whoever that lets
+    in may have opened it already, and keeps it open. Linux: the rights it was made with limit such a list too."""
+    try:
+        return IS_MACOS and bool(_access_list(fd))
+    except OSError:  # a drive that cannot say
+        return False
+
+
+def take_list(old: int, new: int) -> None:
+    """macOS and Linux: `new` gets the access list of `old`, or an error."""
+    if not _take_list(old, new):
+        raise PermissionError(errno.EACCES, "The access list of a file could not be kept")
+
+
 def close_to_others(fd: int) -> None:
-    """macOS and Linux: only the person can read this file from now on, whatever the folder hands on."""
+    """macOS and Linux: only the person can read this file or open this folder from now on, whatever its folder hands on."""
     os.fchmod(fd, os.fstat(fd).st_mode & 0o700)
     _drop_list(fd)
 

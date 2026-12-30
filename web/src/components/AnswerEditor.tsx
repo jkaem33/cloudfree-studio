@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Undo2, X } from 'lucide-react'
 import { errorText } from '../state/studio'
-import { newNumbers, passageAt, passageFits, passageFrom, passageRequest } from '../lib/passage'
+import { newNumbers, passageAt, passageFits, passageFrom, passageRequest, turned } from '../lib/passage'
 import { runStep } from '../lib/step'
 import { useUnsaved } from '../lib/unsaved'
 import { useT } from '../i18n'
@@ -65,7 +65,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const [wish, setWish] = useState('')
   const [working, setWorking] = useState<AbortController | null>(null)
   /** What the model suggests for one passage. Nothing changes until it is taken over. */
-  const [offer, setOffer] = useState<{ start: number; end: number; text: string; numbers: string[] } | null>(null)
+  const [offer, setOffer] = useState<{ start: number; end: number; text: string; checks: string[] } | null>(null)
   const [past, setPast] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -86,7 +86,21 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const some = !!text.slice(...marked).trim() && text.slice(start, end) !== text.trim()
   const passage = text.slice(start, end)
 
-  /** `said`: what the person wrote; numbers from there are not made up. */
+  /** What the person should look at before taking the suggestion. `said`: what they asked for; numbers from there are not
+   * made up, and who asks freely may want something to go. */
+  const checksOf = (next: string, said: string) => {
+    const list = (numbers: string[]) => numbers.slice(0, 8).join(' · ') + (numbers.length > 8 ? ' …' : '')
+    const added = newNumbers(next, text + '\n' + said)
+    const lost = said ? [] : newNumbers(passage, next)
+    const not = said ? {} : turned(passage, next)
+    return [
+      ...(added.length ? [t('chatTools.editor.numbers', { numbers: list(added) })] : []),
+      ...(lost.length ? [t('chatTools.editor.numbersLost', { numbers: list(lost) })] : []),
+      ...(not.gone ? [t('chatTools.editor.notGone', { word: not.gone })] : []),
+      ...(not.added ? [t('chatTools.editor.notAdded', { word: not.added })] : []),
+    ]
+  }
+
   const change = async (instruction: string, said = '') => {
     if (!instruction.trim() || locked || !passage) return
     if (!passageFits(passage.length)) {
@@ -101,7 +115,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       const next = passageFrom(result.text, passage)
       if (result.truncated) setError(t('chatTools.editor.cut'))
       else if (!next) setError(t('chatTools.editor.empty'))
-      else setOffer({ start, end, text: next, numbers: newNumbers(next, text + '\n' + said) })
+      else setOffer({ start, end, text: next, checks: checksOf(next, said) })
     } catch (err) {
       if (!control.signal.aborted) setError(errorText(err))
     } finally {
@@ -180,10 +194,10 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       <div className="bt__body answer-editor__body">
         {offer ? (
           <>
-            {offer.numbers.length > 0 && (
-              <p id={`${id}-numbers`} className="answer-editor__check">
-                {t('chatTools.editor.numbers', { numbers: offer.numbers.slice(0, 8).join(' · ') + (offer.numbers.length > 8 ? ' …' : '') })}
-              </p>
+            {offer.checks.length > 0 && (
+              <div id={`${id}-checks`} className="answer-editor__check">
+                {offer.checks.map((check) => <p key={check}>{check}</p>)}
+              </div>
             )}
             <DiffView before={text.slice(offer.start, offer.end)} after={offer.text} label={t('chatTools.editor.offer')} />
           </>
@@ -205,7 +219,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       {offer ? (
         <footer className="bt__foot dc-foot">
           <button type="button" className="btn btn--ghost btn--sm" onClick={discard}>{t('chatTools.editor.discard')}</button>
-          <button type="button" className="btn btn--primary btn--sm" autoFocus aria-describedby={offer.numbers.length ? `${id}-numbers` : undefined} onClick={take}>{t('chatTools.editor.take')}</button>
+          <button type="button" className="btn btn--primary btn--sm" autoFocus aria-describedby={offer.checks.length ? `${id}-checks` : undefined} onClick={take}>{t('chatTools.editor.take')}</button>
         </footer>
       ) : (
         <>

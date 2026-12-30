@@ -2,11 +2,15 @@
 
     python3 scripts/app_smoke.py mac-app/build/Cloudfree.app standard offline
 
-Uses a new home folder for every start. Standard needs port 8790, so do not test it where a Studio is running.
+Uses a new home folder for every start. WebKit and the settings of macOS do not look at it: they take the ones of the
+account. So the app is told to keep nothing (`CLOUDFREE_TRIAL`), and one that does not know that word (up to 4.0.0) is
+not started: its page would write into the browser store of the person's own Studio.
+Standard needs port 8790, so do not test it where a Studio is running.
 Enterprise is left out: it needs a passphrase that only a person types.
 """
 import http.client
 import os
+import plistlib
 import signal
 import socket
 import subprocess
@@ -54,7 +58,7 @@ def start(app, mode, home):
     root.mkdir(parents=True, mode=0o700)
     (root / "mode").write_text(mode)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("STUDIO_", "PYTHON"))}
-    env |= {"HOME": str(home), "CFFIXED_USER_HOME": str(home), "STUDIO_HOME": str(home / "studio")}
+    env |= {"CLOUDFREE_TRIAL": "1", "HOME": str(home), "CFFIXED_USER_HOME": str(home), "STUDIO_HOME": str(home / "studio")}
     begin = time.monotonic()
     proc = subprocess.Popen([str(app / "Contents/MacOS/Cloudfree")], env=env, cwd=home, start_new_session=True)
     try:
@@ -84,6 +88,8 @@ def start(app, mode, home):
 
 def main():
     app = Path(sys.argv[1]).resolve(strict=True)
+    if not plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("CloudfreeTrial"):
+        raise SystemExit("This app cannot be tried without writing into the browser store of this account. Nothing was started.")
     for mode in sys.argv[2:]:
         with tempfile.TemporaryDirectory() as home:
             start(app, mode, Path(home))

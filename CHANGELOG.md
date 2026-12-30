@@ -4,6 +4,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Fixed
+- **If the model stops in the middle of its thinking**, it now writes its answer all the same. Until now the chat only said that no answer came and offered **Regenerate**.
+- **With GGUF models**, thoughts that only mention the sign `</think>` no longer end up in the answer. This already worked with MLX models.
+- **"Shorter" and "Simpler"** tell the chat model that the meaning comes first: who does what, and what "not", "only" or "if" applies to. Above the suggestion, Studio now also says when a number is gone, or when a "not" is missing or new.
+- **Agent for a folder, going back:** files over 20 MB that took each other's names get their own names back. Until now one of them could land in the Trash. If you leave out a file, the ones that depend on it stay where they are, and Studio names them.
+- **Films from old camcorders** (two half pictures in one) are no longer mistaken for an old clip of Wan 2.2 and changed when you use them in a video tool.
+
+### Security
+- **Agent for a folder on a Mac:** if a folder gives other accounts the right to read its new files, they could open a new file while it was still empty and later read what the agent wrote into it, even if they may not read that file. This is no longer possible.
+
 ## [4.0.0] – 2026-12-30
 
 ### Added

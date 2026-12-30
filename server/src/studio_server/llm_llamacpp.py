@@ -534,11 +534,18 @@ class _PortTaken(Exception):
     pass
 
 
+class _Ids(list[int]):
+    """The ids of the tokens an answer was written with."""
+
+    of_turn = 0  # so many at the end came without a text: they ended the turn
+
+
 class LlamaCppBackend:
     """`llama-server` as a child process. All calls except `close` run in one worker thread."""
 
     backend_id = "llamacpp"
     accepts_stop = True
+    thinking_first = True
 
     def __init__(
         self,
@@ -581,6 +588,7 @@ class LlamaCppBackend:
         # Filled from /props after loading (for the UI and diagnostics)
         self.props: dict[str, Any] = {}
         self._marks: Marks | None = None
+        self._tokens: dict[str, int | None] = {}
         # Why the last start uses no graphics card although the build is made for one (cpu_reason())
         self.cpu_reason: str | None = None
 
@@ -970,7 +978,10 @@ class LlamaCppBackend:
         stop: threading.Event | None = None,
         thinking_budget: int | None = None,
         tool_names: Sequence[str] = (),
+        in_thinking: bool = False,
     ) -> Iterator[Chunk]:
+        """`in_thinking`: the prompt ends inside the thinking, as it does with a `thinking_budget` too. Then a second
+        request can follow: when the budget is used up, or when the model ended its turn before it answered."""
         cfg = sampling or sampling_for(DEFAULT_PROFILE, False)
         self._require()
         payload: Any = prompt
@@ -978,63 +989,72 @@ class LlamaCppBackend:
             if self._loaded_mmproj is None:
                 raise RuntimeError(msg("llm.no_vision"))
             payload = {"prompt_string": prompt, "multimodal_data": [_b64(p) for p in images]}
-        if thinking_budget is None:
+        if thinking_budget is None and not in_thinking:
             yield from self._complete(payload, max_tokens, cfg, stop)
             return
         text = ""
-        ids: list[int] = []
+        ids = _Ids()
         end: Chunk | None = None
-        for chunk in self._complete(payload, min(thinking_budget, max_tokens), cfg, stop, ids):
+        thought = ThinkParser(thinking=True)
+        first = max_tokens if thinking_budget is None else min(thinking_budget, max_tokens)
+        for chunk in self._complete(payload, first, cfg, stop, ids, end=self._token("</think>")):
             text += chunk.text
-            if chunk.finish_reason == "length":
-                end = chunk
-            else:
+            thought.feed(chunk.text, chunk.thinking_open)
+            if chunk.finish_reason is None:
                 yield chunk
+            else:
+                end = chunk
         if end is None or (stop is not None and stop.is_set()):
             return
-        thought = ThinkParser(thinking=True)
-        thought.feed(text)
-        closing = THINKING_CLOSING if thought.thinking else ""
+        over = end.finish_reason == "length"  # else the model ended its turn
+        closing = "" if not thought.thinking else THINKING_CLOSING if over else "\n</think>\n\n"
         left = max_tokens - end.tokens - (THINKING_CLOSING_TOKENS if closing else 0)
-        if left <= 0 or (end.context_tokens or 0) + THINKING_CLOSING_TOKENS >= self.ctx_size:
+        if left <= 0 or (thinking_budget is None if over else not closing) or (end.context_tokens or 0) + THINKING_CLOSING_TOKENS >= self.ctx_size:
             yield end
             return
         if closing:
-            yield replace(end, text=closing, finish_reason=None, thinking_cut=True)
+            yield replace(end, text=end.text + closing, finish_reason=None, thinking_cut=over, thinking_open=False)
+        if ids.of_turn:
+            del ids[-ids.of_turn:]
         if images:
             payload["prompt_string"] = prompt + text.replace(MEDIA_MARKER, "<media>") + closing
-        elif ids and len(ids) == end.tokens:
+        elif ids and len(ids) + ids.of_turn == end.tokens:
             payload = [prompt, *ids, *([closing] if closing else [])]
         else:
             # The ids of a character made of several tokens do not all arrive: then the text goes back.
             # One string: llama-server answers a list without ids as separate prompts.
             payload = prompt + text + closing
-        block = self._tool_call_token() if closing and unplanned_tools(text, tool_names) else None
+        block = self._token(TOOL_CALL) if closing and over and unplanned_tools(text, tool_names) else None
         for chunk in self._complete(payload, left, cfg, stop, block=block):
             yield replace(
-                chunk, tokens=end.tokens + chunk.tokens, prompt_tokens=end.prompt_tokens, thinking_cut=bool(closing)
+                chunk, tokens=end.tokens + chunk.tokens, prompt_tokens=end.prompt_tokens, thinking_cut=over and bool(closing)
             )
 
     def limits_thinking(self) -> bool:
         return True
 
-    def _tool_call_token(self) -> int | None:
-        """Its id, if the model has one token for it. (`logit_bias` with a text would block "<" as well.)
+    def _token(self, mark: str) -> int | None:
+        """The id of `mark`, if the model has one token for it. (`logit_bias` with a text would block "<" as well.)
 
-        An answer is already running: an error here only leaves out the block, the next request reports a crash."""
-        try:
-            r = self._require().post(
-                "/tokenize", json={"content": TOOL_CALL, "add_special": False, "parse_special": True}, timeout=5.0)
-            ids = r.json().get("tokens") or [] if r.status_code == 200 else []
-        except (httpx.HTTPError, ValueError):
-            return None
-        return ids[0] if len(ids) == 1 else None
+        An answer is already running: an error here only leaves out what needs the id, the next request reports a crash."""
+        if mark not in self._tokens:
+            try:
+                r = self._require().post(
+                    "/tokenize", json={"content": mark, "add_special": False, "parse_special": True}, timeout=5.0)
+                ids = r.json().get("tokens") or [] if r.status_code == 200 else None
+            except (httpx.HTTPError, ValueError):
+                ids = None
+            if ids is None:
+                return None
+            self._tokens[mark] = ids[0] if len(ids) == 1 else None
+        return self._tokens[mark]
 
     def _complete(
         self, payload: Any, max_tokens: int, cfg: dict[str, float], stop: threading.Event | None,
-        ids: list[int] | None = None, block: int | None = None,
+        ids: _Ids | None = None, block: int | None = None, end: int | None = None,
     ) -> Iterator[Chunk]:
-        """One `/completion` request. `ids` collects the ids of the written tokens, `block` is a token that must not come."""
+        """One `/completion` request. `ids` collects the ids of the written tokens, `block` is a token that must not come,
+        `end` is the one that ends the thinking the prompt is in."""
         client = self._require()
         body = {
             "prompt": payload,
@@ -1074,8 +1094,12 @@ class LlamaCppBackend:
                         raise _error(data["error"])
                     text = str(data.get("content") or "")
                     final = bool(data.get("stop"))
+                    new = data.get("tokens") or []
                     if ids is not None:
-                        ids.extend(data.get("tokens") or [])
+                        ids.extend(new)
+                        ids.of_turn = 0 if text else ids.of_turn + len(new)
+                    if end in new or text and not new:
+                        end = None  # over, or a server that does not tell
                     if text:
                         n += 1
                     timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
@@ -1093,7 +1117,7 @@ class LlamaCppBackend:
                     if text or final:
                         yield Chunk(
                             text=text, tokens=tokens, tps=tps, prompt_tokens=prompt_tokens, finish_reason=finish,
-                            context_tokens=(prompt_tokens + tokens) or None,
+                            context_tokens=(prompt_tokens + tokens) or None, thinking_open=end is not None,
                         )
                     if final:
                         break

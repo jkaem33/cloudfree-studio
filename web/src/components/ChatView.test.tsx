@@ -1159,6 +1159,29 @@ describe('an answer as a document', () => {
     expect(sent(/workspace\/step$/)[1].body!.instruction).toContain('Say that it came on May 3, 2026 at five')
   })
 
+  it('says when a number or the only negation is gone, but not when the person asked freely', async () => {
+    const notes = () => [...host.querySelectorAll('.answer-editor__check p')].map((p) => p.textContent)
+    const reply = (text: string) => on('POST', /workspace\/step$/, () => json({ text, truncated: false }))
+    type(area(), 'You must not cancel before May 14.')
+    reply('You must cancel in May.')
+    await chip('Simpler')
+    expect(notes()).toEqual(['Check the numbers. Gone now: 14', 'Check the meaning. A negation is missing now: “not”'])
+    await chip('Discard')
+    reply('Do not cancel before May 14.')
+    await chip('Simpler')
+    expect(notes()).toEqual([])
+    await chip('Discard')
+    reply('Cancel.')
+    type(host.querySelector<HTMLInputElement>('.answer-editor__row input')!, 'Turn it around, without the date')
+    await chip('Change')
+    expect(host.querySelector('.answer-editor .diff')).not.toBeNull()
+    expect(notes()).toEqual([])
+    await chip('Use this change')
+    reply('Never cancel.')
+    await chip('Shorter')
+    expect(notes()).toEqual(['Check the meaning. A negation is new: “Never”'])
+  })
+
   it('changes nothing when the passage broke off, was empty or failed', async () => {
     for (const [reply, say] of [
       [() => json({ text: 'lazy', truncated: true }), 'stopped in the middle'],

@@ -31,6 +31,7 @@ from studio_server.llm import (
     LLMService,
     MlxBackend,
     ThinkingBudget,
+    ThinkingFirst,
     max_tokens_for,
     names_of,
     sampling_for,
@@ -267,7 +268,7 @@ def test_thinking_that_ended_in_time_gets_no_closing_text(fake_llama):  # noqa: 
     chunks = list(b.stream(PROMPT, 100, thinking_budget=3))
     assert "".join(c.text for c in chunks) == "Kurz nach</think>Die Antwort"
     second = completions(log_path)[1]
-    assert second["prompt"] == [PROMPT, 101, 102, 103] and second["n_predict"] == 97
+    assert second["prompt"] == [PROMPT, 101, 102, FAKE_SPECIAL["</think>"]] and second["n_predict"] == 97
     assert not any(c.thinking_cut for c in chunks)
 
 
@@ -363,6 +364,82 @@ def test_a_thinking_that_only_quotes_its_end_is_still_cut(fake_llama):  # noqa: 
     assert THINKING_CLOSING in [c.text for c in chunks] and chunks[-1].thinking_cut and len(completions(log_path)) == 2
 
 
+# ---- llama-server: the model ends its turn before it answered ----------------------------------------------
+@requires_posix_fake
+@pytest.mark.parametrize("turn_id", [False, True])
+@pytest.mark.parametrize("budget", [None, 10])
+def test_a_turn_that_ends_inside_the_thinking_goes_on_with_the_answer(fake_llama, budget, turn_id):  # noqa: F811
+    make, exe, log_path = fake_llama
+    configure(exe, log=str(log_path), turn_id=turn_id, scripts=[["Ich ", "weiß ", "es"], ["Die ", "Antwort"]])
+    b = make()
+    b.load()
+    chunks = list(b.stream(PROMPT, 100, in_thinking=True, thinking_budget=budget, tool_names=["bild_erzeugen"]))
+    assert "".join(c.text for c in chunks) == "Ich weiß es\n</think>\n\nDie Antwort"
+    assert [c.finish_reason for c in chunks] == [None] * (len(chunks) - 1) + ["stop"]
+    assert not any(c.thinking_cut for c in chunks) and chunks[-1].tokens == (7 if turn_id else 5)
+    first, second = completions(log_path)
+    assert first["n_predict"] == (budget or 100)
+    assert second["prompt"] == [PROMPT, 101, 102, 103, "\n</think>\n\n"] and "logit_bias" not in second
+    assert second["n_predict"] == 100 - (4 if turn_id else 3) - THINKING_CLOSING_TOKENS
+
+
+@requires_posix_fake
+def test_only_one_more_try_and_none_after_a_stop_or_an_answer(fake_llama):  # noqa: F811
+    make, exe, log_path = fake_llama
+    b = make()
+    b.load()
+    stop = threading.Event()
+
+    def asked(**more):
+        before = len(completions(log_path))
+        chunks = []
+        for chunk in b.stream(PROMPT, 100, in_thinking=True, stop=stop, **more):
+            chunks.append(chunk)
+            if more:
+                stop.set()
+        return "".join(c.text for c in chunks), chunks[-1].finish_reason, len(completions(log_path)) - before
+
+    configure(exe, log=str(log_path), scripts=[["Ich ", "weiß "]])
+    assert asked() == ("Ich weiß \n</think>\n\nIch weiß ", "stop", 2)
+    configure(exe, log=str(log_path), scripts=[["Ich ", "</think>", "\n\nJa"]])
+    assert asked() == ("Ich </think>\n\nJa", "stop", 1)
+    configure(exe, log=str(log_path), scripts=[["Ich ", "</think>"]])
+    assert asked() == ("Ich </think>", "stop", 1)
+    configure(exe, log=str(log_path), scripts=[["Ich "] * 100])  # no room left
+    assert asked()[1:] == ("stop", 1)
+    configure(exe, log=str(log_path), scripts=[["Ich "] * 101])
+    assert asked()[1:] == ("length", 1)
+    configure(exe, log=str(log_path), scripts=[["Ich ", "weiß "]])
+    assert asked(tool_names=["stops"])[1:] == (None, 1)
+
+
+@requires_posix_fake
+@pytest.mark.anyio
+async def test_a_gguf_model_ends_its_thinking_with_the_token_not_with_letters(fake_llama):  # noqa: F811
+    make, exe, log_path = fake_llama
+    written = ["Der Code sucht ", "</", "think", ">", " und liest weiter.", "</think>", "\n\n", "So: ", "</", "think", ">"]
+    b = make()
+    svc = LLMService(b)
+    await svc.ensure_loaded()
+
+    async def answer(**more):
+        got = {"thinking": "", "token": ""}
+        async for kind, value in svc.generate([user("x")], True, threading.Event(), **more):
+            if kind != "stats":
+                got[kind] += value
+        return got
+
+    right = {"thinking": "Der Code sucht ‹/think> und liest weiter.", "token": "So: </think>"}
+    configure(exe, log=str(log_path), scripts=[written])
+    assert await answer() == right and await answer(level="short") == right
+    configure(exe, log=str(log_path), lost_ids=20, scripts=[["Kurz ", "</think>", "Ja"]])  # a server that does not tell
+    assert await answer() == {"thinking": "Kurz ", "token": "Ja"}
+    configure(exe, log=str(log_path), scripts=[["Ich ", "weiß "]])
+    assert await answer() == {"thinking": "Ich weiß \n", "token": "Ich weiß "}
+    assert len([e for e in read_log(log_path) if e.get("path") == "/tokenize"]) == 1
+    svc.shutdown()
+
+
 # ---- MLX: which end is real -----------------------------------------------------------------
 @pytest.mark.anyio
 @pytest.mark.parametrize("images", [None, ["a.png"]])
@@ -393,6 +470,69 @@ async def test_only_the_token_ends_the_thinking(monkeypatch, images):
             got[kind] += value
     svc.shutdown()
     assert got == {"thinking": "Der Code: x = '‹/think>'.\n", "token": "So: </think>"}
+
+
+# ---- MLX: a model that ends its turn inside the thinking -----------------------------------------------------
+def test_who_wants_to_end_the_turn_ends_the_thinking():
+    mx = pytest.importorskip("mlx.core", reason="MLX exists only on macOS arm64")
+
+    first = ThinkingFirst(END, [990, 991])
+    prompt = [END, 7, 7]  # an end in the prompt belongs to an earlier answer
+    wish = mx.zeros((1, 1000)).at[0, 990].add(20.0)
+
+    def after(*written):
+        return first(mx.array([*prompt, *written]), wish)
+
+    for written in ((), (5,), (5, 6)):
+        now = after(*written)
+        assert now.dtype == wish.dtype and mx.argmax(now).item() == END
+        assert mx.isinf(now).sum().item() == 2 and mx.isinf(now[0, 990:992]).all().item()
+        assert abs(now[0, END].item() - 20.0) < 1e-3 and now[0, 5].item() == 0
+    assert mx.array_equal(after(5, END), wish).item() and mx.array_equal(after(5, END, 6), wish).item()
+
+
+def test_only_an_open_thinking_is_ended(backend, monkeypatch):  # noqa: F811
+    assert backend._thinking_first(False) is None
+    first = backend._thinking_first(True)
+    assert first.end == END and SPECIAL["<|im_end|>"] in first.turn and END not in first.turn
+    monkeypatch.delitem(SPECIAL, "</think>")
+    assert backend._thinking_first(True) is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("level", ["full", "short"])
+async def test_an_mlx_model_that_stops_in_its_thinking_still_answers(backend, monkeypatch, level):  # noqa: F811
+    """The 4th token would end the turn. After that the model writes on, and ends its turn after 5 more."""
+    import mlx.core as mx
+    from mlx_lm import sample_utils
+
+    turn = SPECIAL["<|im_end|>"]
+
+    def make(**_):
+        start = None
+
+        def process(tokens, logits):
+            nonlocal start
+            start = tokens.size if start is None else start
+            ids, n = mx.arange(logits.shape[-1]), tokens.size - start
+            if n in (3, 9):
+                return mx.where(ids == turn, 0.0, -50.0).astype(logits.dtype)[None]
+            return mx.where(ids >= 990, -mx.inf, logits)
+
+        return [process]
+
+    monkeypatch.setattr(sample_utils, "make_logits_processors", make)
+    mx.random.seed(3)
+    svc = LLMService(backend)
+    await svc.ensure_loaded()
+    got = {"thinking": "", "token": ""}
+    async for kind, value in svc.generate([user("x")], True, threading.Event(), level=level, cache=CacheUse("c1", "k0", "x", True)):
+        if kind == "stats":
+            assert value["finish_reason"] == "stop" and "thinking_cut" not in value
+        else:
+            got[kind] += value
+    svc.shutdown()
+    assert len(got["thinking"]) == 3 and got["token"]
 
 
 # ---- MLX: the logits processor --------------------------------------------------------------

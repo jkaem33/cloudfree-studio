@@ -39,6 +39,15 @@ export function newNumbers(suggestion: string, known: string): string[] {
   return [...new Set(text.match(/\d+(?:[.,:/'’\u00a0\u202f-]\d+)*/g) ?? [])].filter((number) => numbersIn(number).some((n) => !have.has(n)))
 }
 
+/** "nicht", "kein", "without": a passage with one that comes back without any may say the opposite now, and the other way round. */
+const NOT = /(?<!\p{L})(?:nicht|nichts|kein(?:e[mnrs]?)?|nie|niemals|niemand(?:e[mn])?|nirgends|ohne|weder|not|no(?!\.)|never|none|nobody|nothing|without|neither|cannot|\p{L}+n['’]t)(?!\p{L})/iu
+
+/** What became of the negations: the first one of the side that has some, if the other side has none. */
+export function turned(before: string, after: string): { gone?: string; added?: string } {
+  const [was, is] = [NOT.exec(before)?.[0], NOT.exec(after)?.[0]]
+  return was && !is ? { gone: was } : is && !was ? { added: is } : {}
+}
+
 /** The answer of the model as a passage: without the marks, and without a code fence the passage did not have. */
 export function passageFrom(answer: string, before: string): string {
   let out = answer.trim()

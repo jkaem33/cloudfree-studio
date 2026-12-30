@@ -307,7 +307,7 @@ async def test_thinking_off_and_continue_prefix(setup):
 async def test_marks_in_the_answer(setup):
     """The ones of the prompt come back, and `<think>` behind the beginning of an answer is text."""
     make, exe, log_path = setup
-    configure(exe, log=str(log_path), script=["So</th", "ink>\n\n", "a = '‹|im_", "end|>‹/thi", "nk>'  # <think>b</think>"])
+    configure(exe, log=str(log_path), script=["So", "</think>", "\n\n", "a = '‹|im_", "end|>‹/thi", "nk>'  # <think>b</think>"])
     svc = LLMService(make(), idle_minutes=0)
     try:
         await svc.ensure_loaded()
